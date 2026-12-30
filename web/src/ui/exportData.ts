@@ -10,6 +10,7 @@ export interface ShortlistExportContext {
   readonly maxRentGbp?: number | null;
   readonly maxCrimePer1k?: number | null;
   readonly hasCrime?: boolean;
+  readonly areaLimitsLabel?: string;
 }
 
 const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
@@ -170,6 +171,9 @@ export function formatShortlistMarkdown(
     context.maxCrimePer1k !== null
   ) {
     metaParts.push(`<=${context.maxCrimePer1k}/1k`);
+  }
+  if (context?.areaLimitsLabel) {
+    metaParts.push(context.areaLimitsLabel);
   }
   if (context?.sortLabel) {
     metaParts.push(context.sortLabel);

@@ -1,4 +1,5 @@
 import { explain, notes } from "./figureInfo";
+import type { AreaLimits } from "../map/areaLimits";
 import {
   COMMUTE_LEGEND_STOPS,
   CRIME_LEGEND_STOPS,
@@ -15,6 +16,7 @@ import {
   type ReachabilitySummary,
 } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
+import { AreaLimitsSection } from "./areaLimitsSection";
 import { createInitialAppState, type AppState } from "../state/appState";
 import {
   MAX_SAVED_SEARCHES,
@@ -176,6 +178,7 @@ export function hasNonDefaultFilters(state: AppState): boolean {
     state.rentBedrooms !== DEFAULT_APP_STATE.rentBedrooms ||
     (state.hasCrime &&
       state.maxCrimePer1k !== DEFAULT_APP_STATE.maxCrimePer1k) ||
+    Object.keys(state.areaLimits).length > 0 ||
     state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
     state.showTransitLines !== DEFAULT_APP_STATE.showTransitLines ||
     // Omit pinB: it is only active when coupleMode is enabled (default false).
@@ -237,6 +240,7 @@ export interface ControlPanelHandlers {
   readonly onDeleteSavedSearch?: (id: string) => boolean | void;
   readonly onSavedPopoverOpenChange?: (open: boolean) => void;
   readonly onStartAddPlace?: () => void;
+  readonly onAreaLimitsChange?: (limits: AreaLimits) => void;
   readonly onQuickTripsChange?: (places: readonly PinInput[]) => void;
 }
 
@@ -328,6 +332,7 @@ export class ControlPanel {
   private readonly rentSlider: HTMLInputElement;
   private readonly rentValueEl: HTMLElement;
 
+  private readonly areaLimits: AreaLimitsSection;
   private readonly overlayCommuteBtn: HTMLButtonElement;
   private readonly overlayRentBtn: HTMLButtonElement;
   private readonly overlayCrimeBtn: HTMLButtonElement;
@@ -923,6 +928,10 @@ export class ControlPanel {
     });
     rentField.append(rentRow, this.rentSlider);
 
+    this.areaLimits = new AreaLimitsSection((limits) =>
+      this.handlers.onAreaLimitsChange?.(limits),
+    );
+
     const overlayRow = document.createElement("div");
     overlayRow.className = "inline-control-row inline-control-row--overlay";
     const overlayLabel = document.createElement("span");
@@ -985,6 +994,7 @@ export class ControlPanel {
       togglesRow,
       rentBedroomsGroup,
       rentField,
+      this.areaLimits.root,
       overlayRow,
     );
 
@@ -1444,6 +1454,8 @@ export class ControlPanel {
         ? "All rents"
         : `\u2264\u00a3${state.maxRentGbp.toLocaleString("en-GB")}/mo`;
 
+    this.areaLimits.update(state);
+
     this.overlayCommuteBtn.classList.toggle(
       "is-active",
       state.overlayMode === "commute",
@@ -1485,6 +1497,7 @@ export class ControlPanel {
       state.overlayMode,
       state.maxRentGbp < MAX_RENT_UNCAPPED_GBP,
       state.hasCrime && state.maxCrimePer1k !== null,
+      Boolean(state.areaFigures) && Object.keys(state.areaLimits).length > 0,
       state.rentBedrooms,
     );
 
@@ -1948,6 +1961,7 @@ export class ControlPanel {
     overlayMode: MapOverlayMode,
     rentCapped: boolean,
     crimeCapped: boolean,
+    areaLimited: boolean,
     rentBedrooms: RentBedroomBand,
   ): void {
     const stops =
@@ -1983,7 +1997,7 @@ export class ControlPanel {
     }
 
     const excludedLabel =
-      rentCapped && crimeCapped
+      areaLimited || (rentCapped && crimeCapped)
         ? "Excluded by Filters"
         : rentCapped
           ? "Excluded by Rent Filter"

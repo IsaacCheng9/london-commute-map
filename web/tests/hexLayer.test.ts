@@ -868,8 +868,8 @@ describe("hexLayer", () => {
 
     const excludedMissingRent = geo.features[0]!.properties;
     const allowedMissingRent = geo.features[1]!.properties;
-    expect(excludedMissingRent.withinCrimeLimit).toBe(false);
-    expect(allowedMissingRent.withinCrimeLimit).toBe(true);
+    expect(excludedMissingRent.withinAreaLimits).toBe(false);
+    expect(allowedMissingRent.withinAreaLimits).toBe(true);
 
     const paintRent = (props: HexFeatureProperties) => ({
       color: evaluate(getHexFillColorExpression("rent"), props),

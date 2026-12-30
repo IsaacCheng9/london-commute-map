@@ -1,0 +1,347 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  describeAreaLimits,
+  findAllowedAreas,
+  type AreaLimits,
+} from "../src/map/areaLimits";
+import {
+  buildHexGeoJson,
+  computeReachabilitySummary,
+  type HexFeatureCollection,
+} from "../src/map/hexLayer";
+import { createInitialAppState } from "../src/state/appState";
+import {
+  hasUrlState,
+  parseUrlState,
+  serializeUrlState,
+} from "../src/state/urlState";
+import { formatShortlistMarkdown } from "../src/ui/exportData";
+import { buildTopAreasShortlist } from "../src/ui/shortlistPanel";
+import { LondonDemoEngine } from "../src/worker/demoEngine";
+import { createRouterWorkerHandler } from "../src/worker/routerWorker";
+import {
+  getOfficeHub,
+  hubToPinInput,
+  type AreaFigures,
+  type SchoolKey,
+  type WorkerRequest,
+} from "../src/worker/types";
+import { installPopovers, removePopovers } from "./popovers";
+
+const drawn: HexFeatureCollection[] = [];
+
+vi.mock("maplibre-gl", () => ({
+  default: {
+    addProtocol: vi.fn(),
+    NavigationControl: class {},
+    AttributionControl: class {},
+    ScaleControl: class {},
+    Map: class {
+      on() {}
+      once(name: string, listener: (event: unknown) => void) {
+        if (name === "style.load") queueMicrotask(() => listener({}));
+      }
+      addLayer() {}
+      addControl() {}
+      removeControl() {}
+      addSource() {}
+      getSource = (id: string) => ({
+        setData: (data: HexFeatureCollection) => {
+          if (id === "commute-hexes") drawn.push(data);
+        },
+      });
+      setFilter() {}
+      setPaintProperty() {}
+      setLayoutProperty() {}
+      queryRenderedFeatures = () => [];
+      getCanvas = () => document.body;
+      getZoom = () => 10;
+      easeTo() {}
+      remove() {}
+    },
+    Marker: class {
+      setLngLat() {
+        return this;
+      }
+      addTo() {
+        return this;
+      }
+      remove() {}
+    },
+  },
+}));
+
+// Areas: all good, no secondary in range, nothing known, on the doorstep.
+const FIGURES: AreaFigures = {
+  h3Indexes: ["good", "noSecondary", "unknown", "doorstep"],
+  parkWalkMins: Uint8Array.of(8, 10, 255, 0),
+  no2Ugm3X10: Uint16Array.of(150, 181, 0, 220),
+  schoolWalkMins: {
+    good_any: Uint8Array.of(5, 5, 255, 0),
+    good_primary: Uint8Array.of(5, 9, 255, 0),
+    good_secondary: Uint8Array.of(15, 255, 255, 0),
+    outstanding_any: Uint8Array.of(16, 5, 255, 0),
+    outstanding_primary: Uint8Array.of(16, 5, 255, 0),
+    outstanding_secondary: Uint8Array.of(30, 255, 255, 0),
+  },
+};
+const allowed = (
+  limits: AreaLimits,
+  schoolKey: SchoolKey = "good_any",
+  figures: AreaFigures | null = FIGURES,
+) => {
+  const areas = findAllowedAreas(figures, limits, schoolKey);
+  return areas && [...areas];
+};
+
+describe("findAllowedAreas", () => {
+  it("applies each limit, counting the limit itself and leaving out unknowns", () => {
+    expect(allowed({})).toBeNull();
+    expect(allowed({ maxPark: 10 })).toEqual(["good", "noSecondary", "doorstep"]);
+    expect(allowed({ maxPark: 5 })).toEqual(["doorstep"]);
+    expect(allowed({ maxNo2: 15 })).toEqual(["good"]);
+    expect(allowed({ maxNo2: 18 })).toEqual(["good"]);
+    expect(allowed({ maxNo2: 22 })).toEqual(["good", "noSecondary", "doorstep"]);
+    expect(allowed({ maxSecondary: 30 })).toEqual(["good", "doorstep"]);
+    expect(allowed({ maxPrimary: 10, maxPark: 10, maxNo2: 20 })).toEqual([
+      "good",
+      "noSecondary",
+    ]);
+  });
+
+  it("follows the chosen minimum rating whatever the chosen type", () => {
+    for (const type of ["any", "primary", "secondary"] as const) {
+      expect(allowed({ maxPrimary: 10 }, `outstanding_${type}`)).toEqual([
+        "noSecondary",
+        "doorstep",
+      ]);
+    }
+    // Fall back to Good or better, as area details do.
+    expect(allowed({ maxPrimary: 5 }, "expected_any")).toEqual([
+      "good",
+      "doorstep",
+    ]);
+  });
+
+  it("applies nothing, and says so, when the data cannot answer", () => {
+    const old = { h3Indexes: FIGURES.h3Indexes, schoolWalkMins: {} };
+    const limits = { maxPrimary: 15, maxPark: 10 };
+    expect(allowed(limits, "good_any", old)).toBeNull();
+    expect(allowed(limits, "good_any", null)).toBeNull();
+    expect(describeAreaLimits(old, limits, "good_any")).toBe(
+      "Primary school limit not available, park limit not available",
+    );
+  });
+});
+
+describe("area limits on the map, count and shortlist", () => {
+  const engine = new LondonDemoEngine();
+  const { cells } = engine.computeIsochrone({
+    requestId: 1,
+    maxCutoffMins: 60,
+    mode: "p90",
+    trip: "morning",
+    pinA: hubToPinInput(getOfficeHub("kings_cross")),
+    pinB: hubToPinInput(getOfficeHub("canary_wharf")),
+  });
+  const cell = { ...cells.find((c) => c.p90Mins !== null)!, p90Mins: 20, scheduledMins: 15 };
+  const three = [
+    { ...cell, h3Index: "89194ad14d3ffff", medianRent1BedGbp: 1500 },
+    { ...cell, h3Index: "89194e699c3ffff", medianRent1BedGbp: 3000 },
+    { ...cell, h3Index: "89194ad32c7ffff", medianRent1BedGbp: 1500 },
+  ];
+  const allowedAreas = new Set(["89194ad14d3ffff", "89194e699c3ffff"]);
+  const options = { mode: "p90", maxCutoffMins: 60, maxRentGbp: 2000, allowedAreas } as const;
+
+  it("fades an area over either limit in the same way", () => {
+    const features = buildHexGeoJson(three, options).features;
+    expect(features.map((f) => f.properties.withinBudget)).toEqual([true, false, false]);
+    expect(features.map((f) => f.properties.withinAreaLimits)).toEqual([true, true, false]);
+  });
+
+  it("combines with rent in the count and Top areas, and labels the export", () => {
+    const summary = computeReachabilitySummary(three, "p90", 60, 2000, "1bed", null, true, allowedAreas);
+    expect(summary.reachableHexes).toBe(1);
+    expect(summary.scheduledReachableHexes).toBe(1);
+    const areas = buildTopAreasShortlist(three, options);
+    expect(areas.map((a) => a.hexId)).toEqual(["89194ad14d3ffff"]);
+    expect(
+      formatShortlistMarkdown(areas, { areaLimitsLabel: "Park within 10 min" }),
+    ).toContain("### Top areas (Park within 10 min)");
+  });
+});
+
+describe("area limits in links", () => {
+  const read = (search: string) =>
+    parseUrlState(search, createInitialAppState()).areaLimits;
+
+  it("round-trips limits, leaves out defaults and ignores invalid values", () => {
+    const areaLimits = { maxPrimary: 15, maxSecondary: 20, maxPark: 10, maxNo2: 18 };
+    const search = serializeUrlState({ ...createInitialAppState(), areaLimits });
+    expect(search).toBe("?maxPrimary=15&maxSecondary=20&maxPark=10&maxNo2=18");
+    expect(read(search)).toEqual(areaLimits);
+    expect(hasUrlState("?maxPark=10")).toBe(true);
+    expect(serializeUrlState(createInitialAppState())).toBe("");
+    for (const bad of ["", "0", "-5", "12", "10.0", "1e1", "abc", "999"]) {
+      expect(read(`?maxPark=${bad}&maxNo2=${bad}`), bad).toEqual({});
+    }
+  });
+});
+
+describe("area limits in the app", () => {
+  const engine = new LondonDemoEngine();
+  const figures = engine.getAreaFigures();
+  const listeners: [string, EventListenerOrEventListenerObject][] = [];
+  const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    document.querySelector<T>(selector)!;
+  const select = (key: string) => el<HTMLSelectElement>(`#area-limit-${key}`);
+  const summary = () => el(".area-limits__summary").textContent;
+  const count = () => el(".reach-stat__value").textContent;
+  const choose = (key: string, value: string) => {
+    select(key).value = value;
+    select(key).dispatchEvent(new Event("change"));
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  const withLimits = (limits: AreaLimits, key: SchoolKey = "good_any") =>
+    findAllowedAreas(figures, limits, key)!;
+  /** Check that every drawing with areas in it already applied the limits. */
+  const expectOnlyDrew = (areas: ReadonlySet<string>) => {
+    const draws = drawn.filter((data) => data.features.length > 0);
+    expect(draws.length).toBeGreaterThan(0);
+    for (const { features } of draws) {
+      for (const { properties } of features) {
+        expect(properties.withinBudget).toBe(areas.has(properties.h3Index));
+      }
+    }
+  };
+
+  async function start(search: string, hasFigures = true) {
+    window.history.replaceState(null, "", `/${search}`);
+    drawn.length = 0;
+    const port = new EventTarget() as EventTarget & Record<string, unknown>;
+    const handle = createRouterWorkerHandler({
+      postMessage: (data) =>
+        port.dispatchEvent(new MessageEvent("message", { data })),
+      demoEngine: {
+        computeIsochrone: (request) => engine.computeIsochrone(request),
+        explainHex: (...args) => engine.explainHex(...args),
+        quickCheckTrips: (...args) => engine.quickCheckTrips(...args),
+        ...(hasFigures ? { getAreaFigures: () => figures } : {}),
+      },
+    });
+    port.postMessage = (request: WorkerRequest) => void handle(request);
+    port.terminate = () => {};
+    vi.stubGlobal("Worker", class { constructor() { return port; } });
+    await import("../src/main");
+    await settle();
+    await settle();
+  }
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Offline"); }));
+    const add = window.addEventListener.bind(window);
+    vi.spyOn(window, "addEventListener").mockImplementation(
+      (type: string, listener: EventListenerOrEventListenerObject, options?: unknown) => {
+        listeners.push([type, listener]);
+        add(type, listener, options as AddEventListenerOptions);
+      },
+    );
+    document.body.innerHTML =
+      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+  });
+
+  afterEach(() => {
+    removePopovers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    for (const [type, listener] of listeners.splice(0)) {
+      window.removeEventListener(type, listener);
+    }
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("starts closed, filters at once, counts, and clears with Reset", async () => {
+    await start("");
+    expect(el<HTMLDetailsElement>(".area-limits").open).toBe(false);
+    expect(summary()).toBe("No limits");
+    const before = count();
+
+    drawn.length = 0;
+    choose("maxPrimary", "10");
+    choose("maxPrimary", "");
+    choose("maxNo2", "18");
+    expect(window.location.search).toBe("?maxNo2=18");
+    expect(summary()).toBe("NO\u2082 up to 18 \u00b5g/m\u00b3");
+    expect(count()).not.toBe(before);
+    expect(el(".legend-keys").textContent).toContain("Excluded by Filters");
+    const areas = withLimits({ maxNo2: 18 });
+    for (const { properties } of drawn.at(-1)!.features) {
+      expect(properties.withinBudget).toBe(areas.has(properties.h3Index));
+    }
+
+    el(".header-action-btn--reset").click();
+    await settle();
+    expect(window.location.search).toBe("");
+    expect(select("maxNo2").value).toBe("");
+    expect(count()).toBe(before);
+  });
+
+  it("never draws unfiltered areas when opening a shared link", async () => {
+    await start("?maxPrimary=10&maxPark=5&school=outstanding_any");
+    expect(summary()).toBe("Primary school within 10 min, park within 5 min");
+    expect(select("maxPrimary").value).toBe("10");
+    expect(el(".area-limits").textContent).toContain(
+      "Minimum school rating: Outstanding only.",
+    );
+    expectOnlyDrew(withLimits({ maxPrimary: 10, maxPark: 5 }, "outstanding_any"));
+  });
+
+  it("redraws the map when the minimum school rating changes", async () => {
+    installPopovers();
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?maxPrimary=10&hex=${hex}`);
+    drawn.length = 0;
+    const rating = [...document.querySelectorAll<HTMLElement>(".school-options button")]
+      .find((button) => button.textContent === "Outstanding only")!;
+    el(".inspector-card .school-options-btn").click();
+    rating.click();
+    expect(window.location.search).toContain("school=outstanding_any");
+    const areas = withLimits({ maxPrimary: 10 }, "outstanding_any");
+    expect(areas).not.toEqual(withLimits({ maxPrimary: 10 }));
+    expectOnlyDrew(areas);
+  });
+
+  it("restores the limits from a saved search", async () => {
+    await start("?maxSecondary=15");
+    el(".header-action-btn--saved").click();
+    el(".saved-searches-form__submit").click();
+    el(".header-action-btn--reset").click();
+    await settle();
+    expect(summary()).toBe("No limits");
+    if (el(".saved-searches-popover").hidden) {
+      el(".header-action-btn--saved").click();
+    }
+    drawn.length = 0;
+    el(".saved-searches-item__apply").click();
+    await settle();
+    expect(window.location.search).toBe("?maxSecondary=15");
+    expectOnlyDrew(withLimits({ maxSecondary: 15 }));
+    window.localStorage.clear();
+  });
+
+  it("cannot be opened, and says why, without the data", async () => {
+    await start("?maxPark=10", false);
+    const summaryEl = el(".area-limits > summary");
+    expect(summary()).toBe("Not available in this map's data");
+    expect(summaryEl.getAttribute("aria-disabled")).toBe("true");
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    summaryEl.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(select("maxPark").disabled).toBe(true);
+    // Keep the limit in the link, since a later visit may have the data.
+    expect(window.location.search).toBe("?maxPark=10");
+    expect(el(".legend-keys").textContent).not.toContain("Excluded");
+  });
+});

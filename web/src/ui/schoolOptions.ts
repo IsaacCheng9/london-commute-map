@@ -30,6 +30,11 @@ const RATING_LABELS: Readonly<Record<string, string>> = {
   outstanding: "Outstanding",
 };
 
+/** Spell out a minimum rating in the words of its button. */
+export function describeRating(rating: string): string {
+  return GROUPS[0].choices.find(([value]) => value === rating)![1];
+}
+
 export type SchoolTrigger = (walks: SchoolWalks) => HTMLElement | null;
 
 /** Check that the data can answer more than one of a group's choices. */

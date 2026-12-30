@@ -522,6 +522,7 @@ describe("quick trips in the app", () => {
       rentBedrooms: "3bed",
       maxRentGbp: 2350,
       maxCrimePer1k: 110,
+      areaLimits: { maxPrimary: 15, maxSecondary: 15, maxPark: 15, maxNo2: 15 },
       schoolKey: "outstanding_secondary",
       shortlistSort: "commute",
       shortlistWeights: { commute: 33, rent: 33, crime: 34 },

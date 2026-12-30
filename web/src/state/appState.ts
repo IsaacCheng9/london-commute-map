@@ -1,3 +1,4 @@
+import type { AreaLimits } from "../map/areaLimits";
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
 import {
@@ -14,6 +15,7 @@ import {
   getOfficeHub,
   hubToPinInput,
   type AccessMode,
+  type AreaFigures,
   type EngineSource,
   type HexCommuteCell,
   type HexExplanation,
@@ -58,6 +60,9 @@ export interface AppState {
   readonly maxRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
   readonly maxCrimePer1k: number | null;
+  readonly areaLimits: AreaLimits;
+  /** Undefined while loading, or null if the data has no such figures. */
+  readonly areaFigures?: AreaFigures | null;
   readonly schoolKey: SchoolKey;
   readonly shortlistSort: ShortlistSortBy;
   readonly shortlistWeights: ShortlistWeights;
@@ -104,6 +109,7 @@ export function createInitialAppState(): AppState {
     maxRentGbp: 4000,
     rentBedrooms: DEFAULT_RENT_BEDROOM_BAND,
     maxCrimePer1k: null,
+    areaLimits: {},
     schoolKey: DEFAULT_SCHOOL_KEY,
     shortlistSort: "rent",
     shortlistWeights: DEFAULT_SHORTLIST_WEIGHTS,

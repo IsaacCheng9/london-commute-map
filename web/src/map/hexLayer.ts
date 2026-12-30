@@ -58,7 +58,7 @@ export interface HexFeatureProperties {
   readonly activeMins: number;
   readonly reachable: boolean;
   readonly withinBudget: boolean;
-  readonly withinCrimeLimit: boolean;
+  readonly withinAreaLimits: boolean;
   readonly scheduledMins: number;
   readonly p50Mins: number;
   readonly p90Mins: number;
@@ -107,6 +107,8 @@ export interface BuildHexGeoJsonOptions {
   readonly rentBedrooms?: RentBedroomBand;
   readonly maxCrimePer1k?: number | null;
   readonly hasCrime?: boolean;
+  /** Areas that meet the school, park and air limits, or null for no limit. */
+  readonly allowedAreas?: ReadonlySet<string> | null;
 }
 
 const boundaryCache = new Map<string, readonly (readonly [number, number])[]>();
@@ -149,13 +151,14 @@ export function buildHexGeoJson(
     const active = getModeMinutes(cell, options.mode);
     const reachable = active !== null && active <= options.maxCutoffMins;
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
-    const withinCrimeLimit = isWithinCrimeLimit(
-      cell.crimeRatePer1k ?? 0,
-      options.maxCrimePer1k,
-      options.hasCrime,
-    );
+    const withinAreaLimits =
+      isWithinCrimeLimit(
+        cell.crimeRatePer1k ?? 0,
+        options.maxCrimePer1k,
+        options.hasCrime,
+      ) && (options.allowedAreas?.has(cell.h3Index) ?? true);
     const withinBudget =
-      isWithinRentBudget(activeRentGbp, options.maxRentGbp) && withinCrimeLimit;
+      isWithinRentBudget(activeRentGbp, options.maxRentGbp) && withinAreaLimits;
     const fragilityMins =
       cell.scheduledMins !== null && cell.p90Mins !== null
         ? Math.max(0, cell.p90Mins - cell.scheduledMins)
@@ -169,7 +172,7 @@ export function buildHexGeoJson(
         activeMins: active ?? -1,
         reachable,
         withinBudget,
-        withinCrimeLimit,
+        withinAreaLimits,
         scheduledMins: cell.scheduledMins ?? -1,
         p50Mins: cell.p50Mins ?? -1,
         p90Mins: cell.p90Mins ?? -1,
@@ -200,8 +203,8 @@ export function buildHexGeoJson(
 
 /**
  * Compute reachable cell counts, estimated area, and contraction delta
- * relative to the Scheduled baseline under the active commute, rent, and crime
- * filters.
+ * relative to the Scheduled baseline under the active commute, rent, crime
+ * and area filters.
  */
 export function computeReachabilitySummary(
   cells: readonly HexCommuteCell[],
@@ -211,6 +214,7 @@ export function computeReachabilitySummary(
   rentBedrooms: RentBedroomBand = DEFAULT_RENT_BEDROOM_BAND,
   maxCrimePer1k: number | null = null,
   hasCrime = true,
+  allowedAreas: ReadonlySet<string> | null = null,
 ): ReachabilitySummary {
   let reachableHexes = 0;
   let scheduledReachableHexes = 0;
@@ -220,7 +224,8 @@ export function computeReachabilitySummary(
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
     const withinBudget =
       isWithinRentBudget(activeRentGbp, maxRentGbp) &&
-      isWithinCrimeLimit(cell.crimeRatePer1k, maxCrimePer1k, hasCrime);
+      isWithinCrimeLimit(cell.crimeRatePer1k, maxCrimePer1k, hasCrime) &&
+      (allowedAreas?.has(cell.h3Index) ?? true);
     if (!withinBudget) continue;
     if (activeRentGbp > 0) affordableHexes += 1;
 
@@ -317,7 +322,7 @@ export const UNREACHABLE_FILL: HexFillStyle = {
   outline: "#475569",
 };
 
-/** Style routable cells that the rent or crime filter excludes. */
+/** Style routable cells that a rent, crime or area filter excludes. */
 export const RENT_EXCLUDED_FILL: HexFillStyle = {
   color: "#64748b",
   opacity: 0.16,
@@ -426,7 +431,7 @@ function matchHexState(
       "case",
       IS_UNREACHABLE,
       values.unreachable,
-      ["!", ["get", "withinCrimeLimit"]],
+      ["!", ["get", "withinAreaLimits"]],
       values.rentExcluded,
       ["==", ["get", "medianRentGbp"], 0],
       values.noData,
@@ -535,7 +540,7 @@ export function getHexFillColorExpression(
 /**
  * Build the MapLibre fill-opacity expression that keeps within-cutoff hexes
  * vivid, dims routable hexes beyond the cutoff, and mutes unreachable and
- * rent- or crime-excluded hexes.
+ * excluded hexes.
  */
 export function getHexFillOpacityExpression(
   overlayMode: MapOverlayMode,
