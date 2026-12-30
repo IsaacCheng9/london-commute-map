@@ -2032,6 +2032,10 @@ function bootstrap(): void {
     applySavedSearch(example);
     if (example.opensTopAreas) {
       shortlistPanel.expand();
+      // Move focus off About, which the open sheet covers on phones.
+      document
+        .querySelector<HTMLElement>(".shortlist-drawer__close")
+        ?.focus();
     }
   });
   // Open shared links straight on the map they describe.

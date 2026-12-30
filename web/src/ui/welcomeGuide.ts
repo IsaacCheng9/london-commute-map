@@ -67,15 +67,15 @@ function guideHtml(): string {
     <div class="welcome-guide__scroll">
       <p class="welcome-guide__name">London Commute Map</p>
       <h2 id="welcome-guide-title" tabindex="-1" autofocus>Where in London could you live?</h2>
-      <p id="welcome-guide-lead">This map shows how long it takes to get to work from areas across London, including on bad days when services run late. It adds rent, crime and other local details to help you decide where to live.</p>
+      <p id="welcome-guide-lead">This map shows how long it takes to get to work from areas across London, including on bad days when services run late. It also shows rent and, where available, crime and other local details to help you decide where to live.</p>
       <div class="welcome-guide__columns">
         <div>
           <section>
             <h3>How to use it</h3>
             <ol>
-              <li><strong>Choose your workplace.</strong> Search for it, pick a preset or drop a pin. If there are two of you, add a second workplace and each area shows the longer commute.</li>
-              <li><strong>Set a time limit and budget.</strong> Areas over either limit fade. On a phone, tap Filters first.</li>
-              <li><strong>Click or tap an area.</strong> See the journey step by step, with rent, crime and, where available, council tax.</li>
+              <li><strong>Choose your workplace.</strong> Search for it, pick a preset or drop a pin. If you see a Filters button, tap it for presets, pins and limits. If there are two of you, add a second workplace and each area shows the longer commute.</li>
+              <li><strong>Set a time limit and budget.</strong> Areas over either limit fade.</li>
+              <li><strong>Click or tap an area.</strong> See the journey step by step, with rent and, where available, crime and council tax.</li>
               <li><strong>Compare areas.</strong> Put up to three side by side with Compare, or open Top areas for a ranked list.</li>
             </ol>
           </section>
@@ -88,7 +88,7 @@ function guideHtml(): string {
         <div>
           <section>
             <h3>How to read it</h3>
-            <p>Colours show the door-to-door time. Blue is quickest and red is slowest. Grey areas have no route or are over your budget.</p>
+            <p>Colours show the door-to-door time. Blue is quickest and red is slowest. Grey areas have no route. Once you set a budget, areas over it or without a rent figure go grey too.</p>
             <div class="legend-bar" style="background: linear-gradient(90deg, ${gradient})"></div>
             <div class="legend-labels">${ticks}</div>
             <dl>
@@ -97,14 +97,14 @@ function guideHtml(): string {
               <dt>P90</dt>
               <dd><strong>A bad day.</strong> About 1 journey in 10 takes longer. The map shows this first.${journeyDots(9)}</dd>
             </dl>
-            <p>You can also colour the map by rent, crime or fragility, which is how many minutes a bad day adds to the timetable.</p>
+            <p>You can also colour the map by rent, by fragility (how many minutes a bad day adds to the timetable) or, where available, by crime. In the rent view, purple areas have no rent figure.</p>
           </section>
           <section>
             <h3>Where the numbers come from</h3>
             <ul>
               <li><strong>Journey times</strong> are estimates from published timetables, walking times and simulated delays. They do not change with today's disruption.</li>
               <li><strong>Rents</strong> are area estimates from official statistics, not live listings.</li>
-              <li><strong>Crime</strong> is police-recorded crime per 1,000 residents, so places with many visitors can look worse.</li>
+              <li><strong>Crime</strong> is police-recorded crime per 1,000 residents. It covers offences such as violence, burglary and vehicle crime, but not shoplifting or drugs. Places with many visitors can look worse.</li>
               <li><strong>Coverage varies.</strong> Some transport services and local details may be missing. If you see 'Demo mode', all the figures are made up.</li>
             </ul>
           </section>

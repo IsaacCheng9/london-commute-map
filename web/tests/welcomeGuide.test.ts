@@ -120,13 +120,17 @@ describe("WelcomeGuide", () => {
   it("uses only valid settings in the examples", () => {
     for (const { query } of WELCOME_EXAMPLES) {
       const state = parseUrlState(query, createInitialAppState());
-      const params = new URLSearchParams(query);
-      expect(state.pinA.hubId).toBe(params.get("a"));
-      expect(state.maxCutoffMins).toBe(45);
-      if (params.has("b")) {
-        expect(state.pinB.hubId).toBe(params.get("b"));
+      const kept = new URLSearchParams(serializeUrlState(state));
+      for (const [name, value] of new URLSearchParams(query)) {
+        // Read workplaces from the state, as the URL leaves out defaults.
+        const actual =
+          name === "a"
+            ? state.pinA.hubId
+            : name === "b"
+              ? state.pinB.hubId
+              : kept.get(name);
+        expect(actual, `${name} in ${query}`).toBe(value);
       }
-      expect(serializeUrlState(state)).not.toBe("");
     }
   });
 });
@@ -179,5 +183,6 @@ describe("welcome guide on app start", () => {
     el(".welcome-guide__example").click();
     expect(window.location.search).toBe("?cutoff=45&a=bank_monument");
     expect(el(".shortlist-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(el(".shortlist-drawer__close"));
   });
 });
