@@ -283,10 +283,11 @@ export class WasmEngine {
   private readonly rentIds = new Map<string, number>();
   private readonly crimeIds = new Map<string, number>();
   private readonly neighbourhoodIds = new Map<string, number>();
-  private readonly quickTripCache = new Map<
-    string,
-    { readonly soho: TripLookup | null; readonly heathrow: TripLookup | null }
-  >();
+  private quickTripCache?: {
+    readonly key: string;
+    readonly soho: TripLookup | null;
+    readonly heathrow: TripLookup | null;
+  };
   private readonly nearestWalk = new Map<
     string,
     { stop: number; mins: number }
@@ -766,8 +767,7 @@ export class WasmEngine {
     maxAccessMins: number,
   ): QuickCheckTrips {
     const key = `${accessMode}/${maxAccessMins}`;
-    let entry = this.quickTripCache.get(key);
-    if (!entry) {
+    if (this.quickTripCache?.key !== key) {
       const buildLookup = (pin: PinInput): TripLookup | null => {
         try {
           const targets = this.resolveTargets(pin);
@@ -782,15 +782,19 @@ export class WasmEngine {
           return null;
         }
       };
-      entry = {
+      this.quickTripCache = {
+        key,
         soho: buildLookup(QUICK_CHECK_SOHO_PIN),
         heathrow: buildLookup(QUICK_CHECK_HEATHROW_PIN),
       };
-      this.quickTripCache.set(key, entry);
     }
     return {
-      heathrowP90Mins: entry.heathrow ? entry.heathrow(hexId).p90Mins : null,
-      sohoP90Mins: entry.soho ? entry.soho(hexId).p90Mins : null,
+      heathrowP90Mins: this.quickTripCache.heathrow
+        ? this.quickTripCache.heathrow(hexId).p90Mins
+        : null,
+      sohoP90Mins: this.quickTripCache.soho
+        ? this.quickTripCache.soho(hexId).p90Mins
+        : null,
     };
   }
 

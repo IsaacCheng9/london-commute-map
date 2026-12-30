@@ -6485,11 +6485,14 @@ describe("routerWorker message handler", () => {
     expect(exp2.quickTrips?.sohoP90Mins).toBeLessThanOrEqual(10);
     expect(exp2.quickTrips?.heathrowP90Mins).toBeNull();
 
-    // Changing maxAccessMins refreshes quickTrips once for the new access limit.
+    // Changing maxAccessMins replaces the single active quickTrips cache slot.
     wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 15);
     expect(queryIso).toHaveBeenCalledTimes(6);
     wasmEngine.explainHex(sohoHex, "p90", "morning", pinA, null, undefined, "walk", 15);
     expect(queryIso).toHaveBeenCalledTimes(6);
+    // Returning to 30m recomputes rather than keeping an unbounded map of past limits.
+    wasmEngine.explainHex(homeHex, "p90", "morning", pinA, null, undefined, "walk", 30);
+    expect(queryIso).toHaveBeenCalledTimes(9);
   });
 
   it("provides deterministic neighbourhood metadata and quickTrips in LondonDemoEngine", () => {

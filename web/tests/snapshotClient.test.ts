@@ -2390,7 +2390,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         }),
       ),
     ).toThrow(/UTF-8/i);
-    // string_table_bytes < 2.
+    // string_table_bytes < 2 and num_hexes > 65535.
     const shortStrBuf = new ArrayBuffer(LCMN_HEADER_BYTES + 1);
     writeAscii(new Uint8Array(shortStrBuf), 0, "LCMN");
     const shortStrView = new DataView(shortStrBuf);
@@ -2401,6 +2401,41 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(() => parseNeighbourhoodBinary(shortStrBuf)).toThrow(
       /string_table_bytes/,
     );
+
+    const tooManyHexesBuf = new ArrayBuffer(LCMN_HEADER_BYTES);
+    writeAscii(new Uint8Array(tooManyHexesBuf), 0, "LCMN");
+    const tooManyHexesView = new DataView(tooManyHexesBuf);
+    tooManyHexesView.setUint16(4, LCMN_VERSION_V1, true);
+    tooManyHexesView.setUint16(6, 0, true);
+    tooManyHexesView.setUint32(8, 65536, true);
+    tooManyHexesView.setUint32(12, 3, true);
+    expect(() => parseNeighbourhoodBinary(tooManyHexesBuf)).toThrow(
+      /num_hexes exceeds u16 index limit/,
+    );
+
+    // Truncated string table (stringCount exceeds remaining entries) and truncated entry byteLen.
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          // count = 3, entry 0 = "", no bytes left for entry 1
+          rawStringTableBytes: new Uint8Array([3, 0, 0]),
+          boroughNameIdx: [0],
+          outcodeIdx: [0],
+        }),
+      ),
+    ).toThrow(/Truncated LCMN string table at entry 1/);
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({
+          ...oneHexBase,
+          // count = 2, entry 0 = "", entry 1 declares 5 bytes with only 2 present
+          rawStringTableBytes: new Uint8Array([2, 0, 0, 5, 0x41, 0x42]),
+          boroughNameIdx: [0],
+          outcodeIdx: [0],
+        }),
+      ),
+    ).toThrow(/Truncated LCMN string entry 1/);
   });
 
   it("validates optional hasNeighbourhood on manifest.json and loads neighbourhood.bin gracefully", async () => {

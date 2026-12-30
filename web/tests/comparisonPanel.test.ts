@@ -693,7 +693,7 @@ describe("ComparisonPanel", () => {
       /\.comparison-cell__couple\s*\{[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/,
     );
     expect(stylesCss).toMatch(
-      /@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.comparison-table__label\s*\{[^}]*white-space:\s*normal/,
+      /\.comparison-table__label\s*\{[^}]*white-space:\s*normal/,
     );
   });
 
@@ -1062,6 +1062,7 @@ describe("ComparisonPanel", () => {
               supermarketWalkMins: 3,
               gymWalkMins: 4,
               gigabitPct: 91,
+              medianDownloadMbps: 145,
               no2Ugm3: 24.5,
             },
             quickTrips: {
@@ -1103,11 +1104,13 @@ describe("ComparisonPanel", () => {
       ...tray.querySelectorAll('tr[data-metric="broadband-air"] td'),
     ];
     expect(broadbandCells[0]?.textContent).toBe("92% \u00b7 22.4");
-    expect(broadbandCells[1]?.textContent).toBe("91% \u00b7 24.5");
+    expect(broadbandCells[1]?.textContent).toBe("91% (145 Mbps) \u00b7 24.5");
 
-    const quickCells = [
-      ...tray.querySelectorAll('tr[data-metric="quick-trips"] td'),
-    ];
+    const quickRow = tray.querySelector('tr[data-metric="quick-trips"]')!;
+    expect(quickRow.querySelector("th")?.textContent).toBe(
+      "Soho / Heathrow (P90)",
+    );
+    const quickCells = [...quickRow.querySelectorAll("td")];
     expect(quickCells[0]?.textContent).toBe("24m / 52m");
     expect(quickCells[1]?.textContent).toBe("18m / \u2014");
 

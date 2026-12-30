@@ -1143,6 +1143,7 @@ body {
 }
 
 .inspector-card__area {
+  flex-basis: 100%;
   font-weight: 600;
   color: var(--ink-primary);
 }
@@ -3335,10 +3336,6 @@ select:focus-visible {
 
   .comparison-table__corner {
     width: 98px;
-  }
-
-  .comparison-table__label {
-    white-space: normal;
   }
 
   .comparison-col {

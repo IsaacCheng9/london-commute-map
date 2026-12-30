@@ -1109,6 +1109,9 @@ export class ComparisonPanel {
       return (
         nb !== undefined &&
         (nb.gigabitPct !== undefined ||
+          (nb.medianDownloadMbps !== undefined &&
+            Number.isFinite(nb.medianDownloadMbps) &&
+            nb.medianDownloadMbps > 0) ||
           (nb.no2Ugm3 !== undefined && nb.no2Ugm3 > 0))
       );
     });
@@ -1131,6 +1134,12 @@ export class ComparisonPanel {
           nb?.gigabitPct !== undefined && Number.isFinite(nb.gigabitPct)
             ? `${nb.gigabitPct}%`
             : null;
+        const mbps =
+          nb?.medianDownloadMbps !== undefined &&
+          Number.isFinite(nb.medianDownloadMbps) &&
+          nb.medianDownloadMbps > 0
+            ? `${nb.medianDownloadMbps.toLocaleString("en-GB")} Mbps`
+            : null;
         const no2 =
           nb?.no2Ugm3 !== undefined &&
           Number.isFinite(nb.no2Ugm3) &&
@@ -1141,12 +1150,16 @@ export class ComparisonPanel {
           main.textContent =
             cell !== undefined || view.loading ? "\u2026" : "Unavailable";
           main.classList.add("is-muted");
-        } else if (giga === null && no2 === null) {
+        } else if (giga === null && mbps === null && no2 === null) {
           main.textContent = "\u2014";
           main.classList.add("is-muted");
         } else {
-          main.textContent = `${giga ?? "\u2014"} \u00b7 ${no2 ?? "\u2014"}`;
-          main.title = `Gigabit ${giga ?? "No data"} \u00b7 NO\u2082 ${no2 ? `${no2} \u00b5g/m\u00b3` : "No data"}`;
+          const broadbandPart =
+            giga !== null && mbps !== null
+              ? `${giga} (${mbps})`
+              : (giga ?? mbps ?? "\u2014");
+          main.textContent = `${broadbandPart} \u00b7 ${no2 ?? "\u2014"}`;
+          main.title = `Gigabit ${giga ?? "No data"}${mbps ? ` (${mbps} median)` : ""} \u00b7 NO\u2082 ${no2 ? `${no2} \u00b5g/m\u00b3` : "No data"}`;
         }
         td.append(main);
         tr.append(td);
@@ -1168,7 +1181,7 @@ export class ComparisonPanel {
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
-      labelTh.textContent = "Soho / Heathrow";
+      labelTh.textContent = "Soho / Heathrow (P90)";
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {
