@@ -19,6 +19,7 @@ from pyproj import Transformer
 import commute_etl.neighbourhood as nb_mod
 from commute_etl import cli
 from commute_etl.neighbourhood import (
+    BROADBAND_FALLBACK_DIST_M,
     DEFAULT_BROADBAND_PERFORMANCE_URL,
     LONDON_LAD_CODE_TO_NAME,
     MAX_HEXES,
@@ -27,6 +28,7 @@ from commute_etl.neighbourhood import (
     NEIGHBOURHOOD_HEADER_SIZE,
     NEIGHBOURHOOD_HEADER_STRUCT,
     NO_DATA_U8,
+    POSTCODE_MAX_DIST_M,
     NeighbourhoodSourceError,
     NeighbourhoodTable,
     build_neighbourhood_snapshot,
@@ -42,7 +44,7 @@ from commute_etl.neighbourhood import (
     read_neighbourhood_bin,
     serialize_neighbourhood_binary,
 )
-from commute_etl.walks import WalksTable, write_walks_bin
+from commute_etl.walks import WalksTable, haversine_m, write_walks_bin
 
 
 def _hex(lat: float, lon: float) -> int:
@@ -258,6 +260,26 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     assert len(payload) == (
         NEIGHBOURHOOD_HEADER_SIZE + 2 * NEIGHBOURHOOD_BYTES_PER_HEX + str_bytes
     )
+
+    # Pin exact LCMN v1 column byte offsets so swapping any two columns fails.
+    n = num_hexes
+    assert struct.unpack_from(f"<{n}Q", payload, 16) == (h1, h2)
+    assert struct.unpack_from(f"<{n}H", payload, 16 + 8 * n) == (3, 4)
+    assert struct.unpack_from(f"<{n}H", payload, 16 + 10 * n) == (2, 1)
+    assert struct.unpack_from(f"<{n}H", payload, 16 + 12 * n) == (1028, 1050)
+    assert struct.unpack_from(f"<{n}B", payload, 16 + 14 * n) == (0, 255)
+    assert struct.unpack_from(f"<{n}B", payload, 16 + 15 * n) == (4, 254)
+    assert struct.unpack_from(f"<{n}B", payload, 16 + 16 * n) == (7, 255)
+    assert struct.unpack_from(f"<{n}B", payload, 16 + 17 * n) == (100, 255)
+    assert struct.unpack_from(f"<{n}H", payload, 16 + 18 * n) == (480, 0)
+    assert struct.unpack_from(f"<{n}H", payload, 16 + 20 * n) == (245, 331)
+    assert struct.unpack_from(f"<{n}H", payload, 16 + 22 * n) == (89, 105)
+    expected_str_table = struct.pack("<H", len(strings)) + b"".join(
+        bytes([len(enc)]) + enc for enc in (s.encode("utf-8") for s in strings)
+    )
+    assert struct.unpack_from("<H", payload, 16 + 24 * n) == (len(strings),)
+    assert payload[16 + 24 * n :] == expected_str_table
+    assert len(expected_str_table) == str_bytes
 
     decoded = parse_neighbourhood_binary(payload)
     assert decoded == table
@@ -885,11 +907,19 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     # Adjacent hex ~280 m away (within 500 m broadband fallback radius).
     nearby_hex = _hex(51.4643, -0.1384)
     assert nearby_hex != direct_hex
+    # Hex ~1 km away (beyond 500 m broadband fallback, within 1500 m postcode).
+    mid_hex = _hex(51.4708, -0.1384)
+    mid_lat, mid_lon = h3.cell_to_latlng(h3.int_to_str(mid_hex))
+    assert (
+        BROADBAND_FALLBACK_DIST_M
+        < haversine_m(mid_lat, mid_lon, 51.4618, -0.1384)
+        < POSTCODE_MAX_DIST_M
+    )
     far_hex = _hex(51.5500, -0.1384)
 
     # Default broadband_performance_source (None): gigabit populated, speed 0.
     tbl_default, stats_default = build_neighbourhood_table(
-        target_hexes=[direct_hex, nearby_hex, far_hex],
+        target_hexes=[direct_hex, nearby_hex, mid_hex, far_hex],
         council_tax_source=None,
         onspd_path=onspd_csv,
         osm_path=None,
@@ -905,13 +935,16 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     assert by_hex_default[direct_hex]["median_download_mbps"] == 0
     assert by_hex_default[nearby_hex]["gigabit_pct"] in (0, 100)
     assert by_hex_default[nearby_hex]["median_download_mbps"] == 0
+    assert by_hex_default[mid_hex]["borough_name"] == "Wandsworth"
+    assert by_hex_default[mid_hex]["gigabit_pct"] == NO_DATA_U8
+    assert by_hex_default[mid_hex]["median_download_mbps"] == 0
     assert by_hex_default[far_hex]["gigabit_pct"] == NO_DATA_U8
     assert by_hex_default[far_hex]["median_download_mbps"] == 0
     assert stats_default["broadband_hexes"] == 2
 
     # Explicit postcode performance CSV populates median_download_mbps.
     tbl_perf, stats_perf = build_neighbourhood_table(
-        target_hexes=[direct_hex, nearby_hex, far_hex],
+        target_hexes=[direct_hex, nearby_hex, mid_hex, far_hex],
         council_tax_source=None,
         onspd_path=onspd_csv,
         osm_path=None,
@@ -927,6 +960,8 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     assert by_hex_perf[direct_hex]["gigabit_pct"] == 67
     assert by_hex_perf[direct_hex]["median_download_mbps"] == 110
     assert by_hex_perf[nearby_hex]["median_download_mbps"] in (100, 110, 900)
+    assert by_hex_perf[mid_hex]["gigabit_pct"] == NO_DATA_U8
+    assert by_hex_perf[mid_hex]["median_download_mbps"] == 0
     assert by_hex_perf[far_hex]["median_download_mbps"] == 0
     assert stats_perf["broadband_hexes"] == 2
 

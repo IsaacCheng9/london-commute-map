@@ -918,6 +918,13 @@ def load_council_tax(
 
     Returns:
         Mapping from canonical borough name to annual Band D GBP integer.
+
+    Raises:
+        FileNotFoundError: If a local `source` path does not exist.
+        ValueError: If a local `source` is a directory, malformed, or has no
+            Greater London Band D rows.
+        NeighbourhoodSourceError: If a remote `source` fails to download,
+            cannot be parsed, or omits any Greater London borough.
     """
     is_remote = _is_http_url(source)
 
@@ -1069,6 +1076,11 @@ def load_onspd_postcodes(path: Path) -> list[_PostcodeRow]:
 
     Returns:
         Deduplicated list of `_PostcodeRow` records inside Greater London bbox.
+
+    Raises:
+        FileNotFoundError: If `path` does not exist.
+        ValueError: If `path` is a directory, malformed, or missing required
+            postcode, latitude, or longitude columns.
     """
     if not path.exists():
         raise FileNotFoundError(f"ONSPD file not found: {path}")
@@ -1308,6 +1320,11 @@ def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
 
     Returns:
         OsmAmenities with park boundary points/polygons, supermarkets, gyms.
+
+    Raises:
+        FileNotFoundError: If `osm_path` does not exist.
+        ValueError: If `osm_path` is a directory or cannot be parsed as OSM
+            data.
     """
     if not osm_path.exists():
         raise FileNotFoundError(f"OSM file not found: {osm_path}")
@@ -1341,6 +1358,13 @@ def load_defra_pcm_grid(
 
     Returns:
         List of `(lat, lon, value)` tuples for valid Greater London cells.
+
+    Raises:
+        FileNotFoundError: If a local `source` path does not exist.
+        ValueError: If a local `source` is a directory, malformed, or has no
+            valid Greater London grid cells.
+        NeighbourhoodSourceError: If a remote `source` fails to download or
+            cannot be parsed.
     """
 
     def _parse(path: Path) -> tuple[list[float], list[float], list[float]]:
@@ -1522,6 +1546,13 @@ def load_ofcom_broadband_coverage(
 
     Returns:
         Mapping from normalised London postcode to gigabit availability %.
+
+    Raises:
+        FileNotFoundError: If a local `source` path does not exist.
+        ValueError: If a local `source` is a directory, malformed, missing
+            required columns, or has no London postcode rows.
+        NeighbourhoodSourceError: If a remote `source` fails to download or
+            cannot be parsed.
     """
 
     def _parse(path: Path) -> dict[str, float]:
@@ -1587,6 +1618,13 @@ def load_ofcom_broadband_performance(
 
     Returns:
         Mapping from normalised London postcode to median download Mbps.
+
+    Raises:
+        FileNotFoundError: If a local `source` path does not exist.
+        ValueError: If a local `source` is a directory, malformed, missing a
+            median download speed column, or has no usable London rows.
+        NeighbourhoodSourceError: If a remote `source` fails to download or
+            cannot be parsed.
     """
 
     def _parse(path: Path) -> dict[str, float]:
@@ -1769,6 +1807,13 @@ def build_neighbourhood_table(
 
     Returns:
         Tuple of `(NeighbourhoodTable, coverage_stats)`.
+
+    Raises:
+        FileNotFoundError: If a configured local input file does not exist.
+        ValueError: If `target_hexes` is invalid or exceeds `MAX_HEXES`, or
+            a local input source is invalid or malformed.
+        NeighbourhoodSourceError: If a remote data source fails to download
+            or cannot be parsed.
     """
     sorted_hexes = sorted(set(target_hexes))
     if len(sorted_hexes) > MAX_HEXES:
@@ -1991,6 +2036,14 @@ def build_neighbourhood_snapshot(
 
     Returns:
         NeighbourhoodBuildResult with byte count and per-layer coverage.
+
+    Raises:
+        FileNotFoundError: If a configured local input file does not exist.
+        OSError: If writing the staged binary or Parquet output fails.
+        ValueError: If path arguments conflict, an output would overwrite an
+            input, or any local input is invalid or malformed.
+        NeighbourhoodSourceError: If a remote data source fails to download
+            or cannot be parsed.
     """
     if (walks_path is None) == (target_hexes is None):
         raise ValueError("Provide exactly one of walks_path or target_hexes")
