@@ -54,6 +54,7 @@ import { formatPlaceMins, placeFigure, showPlaces } from "./placeFigure";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
   attachSheetSwipeDismiss,
+  createSheetHandle,
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
 import {
@@ -401,7 +402,7 @@ export class ComparisonPanel {
   private readonly clearBtn: HTMLButtonElement;
   private readonly closeBtn: HTMLButtonElement;
   private readonly tableWrapEl: HTMLDivElement;
-  private readonly handleBar: HTMLDivElement;
+  private readonly handleBar: HTMLButtonElement;
   private readonly sheetSwipe: SheetSwipeDismissHandle;
 
   private fullScreen = false;
@@ -447,12 +448,7 @@ export class ComparisonPanel {
     this.trayEl.setAttribute("aria-label", "Area comparison");
     this.trayEl.hidden = true;
 
-    this.handleBar = document.createElement("div");
-    this.handleBar.className = "sheet-handle comparison-tray__handle";
-    this.handleBar.setAttribute("aria-hidden", "true");
-    const handlePill = document.createElement("span");
-    handlePill.className = "mobile-handle";
-    this.handleBar.append(handlePill);
+    this.handleBar = createSheetHandle("sheet-handle comparison-tray__handle");
 
     const header = document.createElement("header");
     header.className = "comparison-tray__header";
@@ -510,12 +506,12 @@ export class ComparisonPanel {
 
     this.sheetSwipe = attachSheetSwipeDismiss({
       sheetEl: this.trayEl,
+      handleEl: this.handleBar,
       headerSelector: ".comparison-tray__handle, .comparison-tray__header",
       isActive: () =>
         Boolean(this.view?.open) &&
         !this.root.hidden &&
-        !this.trayEl.hidden &&
-        window.getComputedStyle(this.handleBar).display !== "none",
+        !this.trayEl.hidden,
       onDismiss: () => {
         const active = document.activeElement;
         const focusInside =
@@ -583,7 +579,7 @@ export class ComparisonPanel {
     );
 
     if (hidden) {
-      this.sheetSwipe.clearDrag();
+      this.sheetSwipe.reset();
       this.trayEl.hidden = true;
       this.toggleBtn.setAttribute("aria-expanded", "false");
       this.toggleChevronEl.textContent = "\u25b4";
@@ -605,7 +601,7 @@ export class ComparisonPanel {
     this.trayEl.hidden = !view.open;
 
     if (!view.open) {
-      this.sheetSwipe.clearDrag();
+      this.sheetSwipe.reset();
       if (canRestoreFocus) {
         this.focusToggle();
       }

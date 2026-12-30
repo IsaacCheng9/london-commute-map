@@ -3907,9 +3907,8 @@ select:focus-visible {
     left: 0;
     right: 0;
     width: auto;
-    height: 100%;
-    max-height: 60vh;
-    max-height: 60dvh;
+    --sheet-low: 60dvh;
+    max-height: var(--sheet-low);
     padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
     gap: 0;
     z-index: 14;
@@ -3931,9 +3930,29 @@ select:focus-visible {
     align-items: center;
     justify-content: center;
     padding: 8px 0 4px;
+    position: relative;
+    width: 100%;
+    border: none;
+    background: none;
+    -webkit-tap-highlight-color: transparent;
     flex-shrink: 0;
     touch-action: none;
     cursor: grab;
+  }
+
+  /* Give a finger more to tap than the thin bar, without a taller header. */
+  .inspector-card__handle::after,
+  .sheet-handle::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    width: 56px;
+    height: 28px;
+  }
+
+  .inspector-card__handle:focus-visible,
+  .sheet-handle:focus-visible {
+    outline-offset: -3px;
   }
 
   .inspector-card__header {
@@ -3990,8 +4009,8 @@ select:focus-visible {
 
   .shortlist-drawer {
     width: 100%;
-    max-height: 62vh;
-    max-height: 62dvh;
+    --sheet-low: 62dvh;
+    max-height: var(--sheet-low);
     border-radius: 18px 18px 0 0;
     border-bottom: none;
     padding: 0 calc(14px + env(safe-area-inset-right, 0px))
@@ -4057,8 +4076,8 @@ select:focus-visible {
     bottom: 0;
     transform: none;
     width: auto;
-    max-height: 62vh;
-    max-height: 62dvh;
+    --sheet-low: 62dvh;
+    max-height: var(--sheet-low);
     border-radius: 18px 18px 0 0;
     border-bottom: none;
     padding: 0 calc(14px + env(safe-area-inset-right, 0px))
@@ -4774,8 +4793,7 @@ select:focus-visible {
   .shortlist-drawer,
   .comparison-tray,
   .inspector-card {
-    max-height: 70vh;
-    max-height: 70dvh;
+    --sheet-low: 70dvh;
   }
 }
 
@@ -5515,6 +5533,29 @@ select:focus-visible {
     .comparison-listings {
       font-size: 0.74rem;
     }
+  }
+}
+
+/* Let bottom sheets grow from their usual height to just below the top. */
+@media screen and (max-width: 768px) {
+  .inspector-card {
+    min-height: var(--sheet-low);
+  }
+
+  :is(.inspector-card, .shortlist-drawer, .comparison-tray).sheet--tall {
+    max-height: max(var(--sheet-low), 100dvh - var(--sheet-top, 100dvh));
+    /* Hide the chosen area's label on the map, which this now covers. */
+    background: #fbf9f4;
+  }
+
+  :is(.inspector-card, .shortlist-drawer, .comparison-tray):not(.is-dragging) {
+    transition-property: transform, max-height;
+  }
+}
+
+@media screen and (max-width: 768px) and (prefers-reduced-motion: reduce) {
+  :is(.inspector-card, .shortlist-drawer, .comparison-tray):not(.is-dragging) {
+    transition: none;
   }
 }
 

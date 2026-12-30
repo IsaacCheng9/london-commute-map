@@ -1136,6 +1136,15 @@ function bootstrap(): void {
   );
   mobileTopChrome.append(mobileSearchSlot, mobileChipRow);
   bannerHost.appendChild(mobileTopChrome);
+  // Stop a tall bottom sheet just below whatever is showing at the top.
+  const topSizes = new ResizeObserver(() => {
+    const bottoms = [mobileTopChrome, topPillsHost].map((el) =>
+      el.offsetHeight > 0 ? el.offsetTop + el.offsetHeight : 0,
+    );
+    bannerHost.style.setProperty("--sheet-top", `${Math.max(...bottoms) + 8}px`);
+  });
+  topSizes.observe(mobileTopChrome);
+  topSizes.observe(topPillsHost);
 
   const locationSearch = new LocationSearch(controlPanel.searchContainer, {
     onInspectPlace: (place: SearchPlace) => {
@@ -2168,6 +2177,7 @@ function bootstrap(): void {
       state.selectedHexId !== null ||
         (state.comparisonOpen && state.interactionMode === "inspect"),
     );
+    if (state.selectedHexId === null) inspectorCard.resetHeight();
     refreshCoverageBadge();
     refreshTflStatusControl();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
