@@ -718,15 +718,15 @@ def test_osm_amenities_extraction_and_park_edge_distance(tmp_path: Path) -> None
     amenities = extract_osm_amenities(osm_path)
     assert len(amenities.park_polygons) == 1
     assert len(amenities.park_points) > 4
-    assert len(amenities.supermarket_points) == 2
-    assert len(amenities.gym_points) == 2
+    assert len(amenities.supermarkets) == 2
+    assert len(amenities.gyms) == 2
 
     # Hex inside park -> 0 mins; hex ~300 m east -> small mins; far -> 255.
     inside_hex = _hex(51.4615, -0.1425)
     near_edge_hex = _hex(51.4618, -0.1350)
     far_hex = _hex(51.6000, 0.2000)
 
-    tbl, stats = build_neighbourhood_table(
+    tbl, stats, _places = build_neighbourhood_table(
         target_hexes=[inside_hex, near_edge_hex, far_hex],
         council_tax_source=None,
         onspd_path=None,
@@ -1126,7 +1126,7 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     far_hex = _hex(51.5500, -0.1384)
 
     # Default broadband_performance_source (None): gigabit populated, speed 0.
-    tbl_default, stats_default = build_neighbourhood_table(
+    tbl_default, stats_default, _places = build_neighbourhood_table(
         target_hexes=[direct_hex, nearby_hex, mid_hex, far_hex],
         council_tax_source=None,
         onspd_path=onspd_csv,
@@ -1151,7 +1151,7 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     assert stats_default["broadband_hexes"] == 2
 
     # Explicit postcode performance CSV populates median_download_mbps.
-    tbl_perf, stats_perf = build_neighbourhood_table(
+    tbl_perf, stats_perf, _places = build_neighbourhood_table(
         target_hexes=[direct_hex, nearby_hex, mid_hex, far_hex],
         council_tax_source=None,
         onspd_path=onspd_csv,
@@ -1424,7 +1424,7 @@ def test_osm_park_multipolygon_holes_multi_outer_and_access(tmp_path: Path) -> N
     in_private = _hex(51.5515, -0.1975)
     in_no_access = _hex(51.5615, -0.1975)
 
-    tbl, _ = build_neighbourhood_table(
+    tbl, _, _places = build_neighbourhood_table(
         target_hexes=[
             in_donut_ring,
             in_donut_hole,
@@ -1492,7 +1492,7 @@ def test_osm_concave_c_shaped_park_no_phantom_centroid(tmp_path: Path) -> None:
     cavity_hex = _hex(centroid_lat, centroid_lon)
     inside_spine_hex = _hex(51.4550, -0.1492)
 
-    tbl, _ = build_neighbourhood_table(
+    tbl, _, _places = build_neighbourhood_table(
         target_hexes=[cavity_hex, inside_spine_hex],
         council_tax_source=None,
         onspd_path=None,
@@ -1711,7 +1711,7 @@ def test_tiny_positive_speed_and_pollutants_clamp_to_one(tmp_path: Path) -> None
         tmp_path / "pm25_tiny.csv", "pm252024g", [(1, x_coord, y_coord, "0.03")]
     )
 
-    tbl, stats = build_neighbourhood_table(
+    tbl, stats, _places = build_neighbourhood_table(
         target_hexes=[target],
         council_tax_source=None,
         onspd_path=onspd_csv,
@@ -1819,10 +1819,9 @@ def test_osm_gym_detection_whole_word_regex(tmp_path: Path) -> None:
     osm_path = tmp_path / "gyms.osm"
     osm_path.write_text(xml, encoding="utf-8")
     amenities = extract_osm_amenities(osm_path)
-    assert len(amenities.gym_points) == 2
-    assert (51.5000, -0.1000) not in amenities.gym_points
-    assert (51.5010, -0.1000) in amenities.gym_points
-    assert (51.5020, -0.1000) in amenities.gym_points
+    assert len(amenities.gyms) == 2
+    gym_points = {gym[:2] for gym in amenities.gyms}
+    assert gym_points == {(51.5010, -0.1000), (51.5020, -0.1000)}
 
 
 def test_archive_runtime_errors_and_source_error_passthrough(tmp_path: Path) -> None:
@@ -1907,7 +1906,7 @@ def test_outer_london_postcode_areas_bromley_tn16_coverage(tmp_path: Path) -> No
         encoding="utf-8",
     )
 
-    tbl, stats = build_neighbourhood_table(
+    tbl, stats, _places = build_neighbourhood_table(
         target_hexes=[biggin_hill_hex],
         council_tax_source=None,
         onspd_path=onspd_csv,
@@ -1952,7 +1951,7 @@ def test_onspd_zip_preserves_neighbouring_commuter_outcodes(
 
     slough_hex = _hex(slough_lat, slough_lon)
     hillingdon_hex = _hex(ub7_lat, ub7_lon)
-    tbl, _stats = build_neighbourhood_table(
+    tbl, _stats, _places = build_neighbourhood_table(
         target_hexes=[slough_hex, hillingdon_hex],
         council_tax_source=ct_csv,
         onspd_path=onspd_zip,
@@ -2039,15 +2038,15 @@ def test_osm_gp_surgery_and_hospital_extraction_and_walk_mins(
 
     amenities = extract_osm_amenities(osm_path)
     # 4 GP nodes + 1 GP area = 5 GP points; veterinary nodes excluded.
-    assert len(amenities.gp_points) == 5
+    assert len(amenities.gps) == 5
     # 1 hospital node + 1 hospital area = 2 hospital points.
-    assert len(amenities.hospital_points) == 2
+    assert len(amenities.hospitals) == 2
 
     near_clapham = _hex(51.4618, -0.1384)
     near_vet_only = _hex(51.5500, -0.2500)
     far_east = _hex(51.5500, 0.2500)
 
-    tbl, stats = build_neighbourhood_table(
+    tbl, stats, _places = build_neighbourhood_table(
         target_hexes=[near_clapham, near_vet_only, far_east],
         council_tax_source=None,
         onspd_path=None,
@@ -2130,7 +2129,9 @@ def test_ofsted_schools_legacy_post2024_postcode_and_coords(
         encoding="utf-8",
     )
     pts_ll = load_ofsted_schools(ofsted_latlon_csv)
-    assert pts_ll == [OfstedSchool(51.4618, -0.1384, outstanding=True)]
+    assert pts_ll == [
+        OfstedSchool(51.4618, -0.1384, outstanding=True, name="London Primary")
+    ]
 
     # 3. OSGB36 Easting/Northing CSV (works without ONSPD).
     to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
@@ -2177,7 +2178,7 @@ def test_ofsted_schools_legacy_post2024_postcode_and_coords(
     # 7. End-to-end table build: near school vs far hex, and omitted -> 255.
     clapham_hex = _hex(51.4618, -0.1384)
     far_hex = _hex(51.6000, 0.2500)
-    tbl_with, stats_with = build_neighbourhood_table(
+    tbl_with, stats_with, _places = build_neighbourhood_table(
         target_hexes=[clapham_hex, far_hex],
         council_tax_source=None,
         onspd_path=onspd_csv,
@@ -2195,7 +2196,7 @@ def test_ofsted_schools_legacy_post2024_postcode_and_coords(
     assert by_hex_with[far_hex]["school_walk_mins"] == NO_DATA_U8
     assert stats_with["school_hexes"] == 1
 
-    tbl_without, stats_without = build_neighbourhood_table(
+    tbl_without, stats_without, _places = build_neighbourhood_table(
         target_hexes=[clapham_hex, far_hex],
         council_tax_source=None,
         onspd_path=onspd_csv,
@@ -2686,7 +2687,7 @@ def test_school_columns_add_expected_standard_without_changing_good(
     )
 
     def _build() -> dict[str, int]:
-        table, _stats = build_neighbourhood_table(
+        table, _stats, _places = build_neighbourhood_table(
             target_hexes=[_hex(51.4618, -0.1384)],
             council_tax_source=None,
             ofsted_source=path,
@@ -2747,7 +2748,7 @@ def test_school_columns_find_nearest_match_for_each_choice(tmp_path: Path) -> No
     path.write_text(header + body, encoding="utf-8")
 
     def _build() -> NeighbourhoodTable:
-        table, _stats = build_neighbourhood_table(
+        table, _stats, _places = build_neighbourhood_table(
             target_hexes=[_hex(51.4618, -0.1384)],
             council_tax_source=None,
             ofsted_source=path,
@@ -2791,7 +2792,9 @@ def test_ofsted_cp1252_unjudged_and_remote_cache_paths(tmp_path: Path) -> None:
         b"400002,Unjudged Academy,51.5084,-0.1210,Not judged,NULL,,\n"
     )
     pts = load_ofsted_schools(cp1252_csv)
-    assert pts == [OfstedSchool(51.4618, -0.1384, expected=True)]
+    assert pts == [
+        OfstedSchool(51.4618, -0.1384, expected=True, name="St Mary\u2019s Primary")
+    ]
 
     # 2. Remote cache_dir hit (calls == 1 across two loads).
     valid_bytes = (
@@ -2810,7 +2813,9 @@ def test_ofsted_cp1252_unjudged_and_remote_cache_paths(tmp_path: Path) -> None:
     with httpx.Client(transport=httpx.MockTransport(_valid_handler)) as client:
         first = load_ofsted_schools(url, cache_dir=cache_dir, client=client)
         second = load_ofsted_schools(url, cache_dir=cache_dir, client=client)
-    assert first == [OfstedSchool(51.4618, -0.1384, outstanding=True)]
+    assert first == [
+        OfstedSchool(51.4618, -0.1384, outstanding=True, name="Cached School")
+    ]
     assert second == first
     assert calls == 1
 
@@ -2907,7 +2912,7 @@ def test_ofsted_empty_csv_widened_osgb_and_cache_preserved_without_postcodes(
         loaded = load_ofsted_schools(
             pc_url, postcodes=postcodes, cache_dir=pc_cache_dir, client=client
         )
-        assert loaded == [OfstedSchool(51.4618, -0.1384)]
+        assert loaded == [OfstedSchool(51.4618, -0.1384, name="Clapham Good")]
         assert pc_calls == 1
         cached_files = list(pc_cache_dir.iterdir())
         assert len(cached_files) == 1

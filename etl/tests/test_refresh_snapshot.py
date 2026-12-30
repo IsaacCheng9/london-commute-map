@@ -54,6 +54,7 @@ from commute_etl.snapshot import (
     SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_FILES,
     SNAPSHOT_NEIGHBOURHOOD_FILE,
+    SNAPSHOT_PLACES_FILE,
     PlannedUpload,
     SnapshotFileInfo,
     SnapshotManifest,
@@ -4408,6 +4409,7 @@ def test_resolve_neighbourhood_input_local_r2_build_and_no_reuse(
     store, _ = _make_store(
         {
             f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}": nb_bytes,
+            f"snapshots/latest/{SNAPSHOT_PLACES_FILE}": b"places",
             "custom/nb.bin": nb_bytes,
         }
     )
@@ -4442,6 +4444,8 @@ def test_resolve_neighbourhood_input_local_r2_build_and_no_reuse(
     )
     assert p_r2 is not None and p_r2.read_bytes() == nb_bytes
     assert src_r2 == f"r2:snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}"
+    # Bring the names along, and manage without them when there are none.
+    assert p_r2.with_name(SNAPSHOT_PLACES_FILE).read_bytes() == b"places"
 
     p_custom, src_custom = rs.resolve_neighbourhood_input(
         build_neighbourhood=False,
@@ -4453,6 +4457,7 @@ def test_resolve_neighbourhood_input_local_r2_build_and_no_reuse(
     )
     assert p_custom is not None and p_custom.read_bytes() == nb_bytes
     assert src_custom == "r2:custom/nb.bin"
+    assert not p_custom.with_name(SNAPSHOT_PLACES_FILE).exists()
 
     assert rs.resolve_neighbourhood_input(
         build_neighbourhood=False,
@@ -4573,6 +4578,7 @@ def test_refresh_snapshot_build_neighbourhood_end_to_end_and_cli(
     expected_order = (
         *SNAPSHOT_BINARY_FILES,
         SNAPSHOT_NEIGHBOURHOOD_FILE,
+        SNAPSHOT_PLACES_FILE,
         "manifest.json",
     )
     assert [key for key, _ in s3_client.upload_log] == [

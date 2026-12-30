@@ -67,6 +67,7 @@ from commute_etl.neighbourhood import (
     parse_neighbourhood_binary,
     read_neighbourhood_bin,
 )
+from commute_etl.places import parse_places, read_matching_places
 from commute_etl.r2 import R2Store
 from commute_etl.rent_trends import fetch_rent_trends, parse_rent_trends
 from commute_etl.rents import (
@@ -117,6 +118,7 @@ SNAPSHOT_BUSES_FILES: tuple[str, ...] = (
 )
 SNAPSHOT_CRIME_FILE = "crime.bin"
 SNAPSHOT_NEIGHBOURHOOD_FILE = "neighbourhood.bin"
+SNAPSHOT_PLACES_FILE = "places.bin"
 SNAPSHOT_MANIFEST_FILE = "manifest.json"
 SNAPSHOT_FILES: tuple[str, ...] = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_MANIFEST_FILE)
 
@@ -192,6 +194,8 @@ class SnapshotManifest:
             when False).
         has_neighbourhood: Whether optional `neighbourhood.bin` is bundled
             (omitted from JSON when False).
+        has_places: Whether optional `places.bin` is bundled (omitted from
+            JSON when False).
         rent_trends: Optional borough rent changes (omitted from JSON when
             None). They live here because they are only about 3 KB.
     """
@@ -209,6 +213,7 @@ class SnapshotManifest:
     has_buses: bool = False
     has_crime: bool = False
     has_neighbourhood: bool = False
+    has_places: bool = False
     rent_trends: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -233,6 +238,8 @@ class SnapshotManifest:
             payload["hasCrime"] = True
         if self.has_neighbourhood:
             payload["hasNeighbourhood"] = True
+        if self.has_places:
+            payload["hasPlaces"] = True
         if self.rent_trends is not None:
             payload["rentTrends"] = self.rent_trends
         return payload
@@ -318,6 +325,7 @@ def _ordered_snapshot_files(
     include_buses: bool = False,
     include_crime: bool = False,
     include_neighbourhood: bool = False,
+    include_places: bool = False,
 ) -> tuple[str, ...]:
     """Return snapshot filenames ordered with binaries before manifest.json."""
     files = list(SNAPSHOT_BINARY_FILES)
@@ -329,6 +337,8 @@ def _ordered_snapshot_files(
         files.append(SNAPSHOT_CRIME_FILE)
     if include_neighbourhood:
         files.append(SNAPSHOT_NEIGHBOURHOOD_FILE)
+    if include_places:
+        files.append(SNAPSHOT_PLACES_FILE)
     files.append(SNAPSHOT_MANIFEST_FILE)
     return tuple(files)
 
@@ -976,6 +986,10 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
             )
         has_neighbourhood = raw_has_neighbourhood
 
+    has_places = raw.get("hasPlaces", False)
+    if not isinstance(has_places, bool):
+        raise ValueError("Invalid snapshot manifest: 'hasPlaces' must be a boolean")
+
     return SnapshotManifest(
         schema_version=MANIFEST_SCHEMA_VERSION,
         snapshot_id=snapshot_id,
@@ -990,6 +1004,7 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
         has_buses=has_buses,
         has_crime=has_crime,
         has_neighbourhood=has_neighbourhood,
+        has_places=has_places,
         rent_trends=(
             parse_rent_trends(raw["rentTrends"]) if "rentTrends" in raw else None
         ),
@@ -1004,8 +1019,8 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
     (LCMR v1/v2/v3), `manifest.json` (Schema v1), optional `h3_cycles.bin`
     (LCMW v1), optional `timetable_buses.bin` (LCMT v1) +
     `h3_walks_buses.bin` (LCMW v1), optional `crime.bin` (LCMC v1), and
-    optional `neighbourhood.bin` (LCMN v1-v4), and verifies cross-file
-    consistency:
+    optional `neighbourhood.bin` (LCMN v1-v4) with its optional `places.bin`
+    (LCMP v1), and verifies cross-file consistency:
       - `walks.num_stations <= timetable.num_stops`
       - `manifest.stations == walks.num_stations`
       - `manifest.hexes == len(walks.hex_h3_indices)`
@@ -1027,6 +1042,8 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         (`hasNeighbourhood`); when present, `neighbourhood.num_hexes > 0`,
         at least one hex has populated data, and at least one H3 cell overlaps
         `h3_walks.bin` when `walks.num_hexes > 0`
+      - `places.bin` presence matches `manifest.has_places` (`hasPlaces`);
+        when present, it was built with this exact `neighbourhood.bin`
 
     Args:
         snapshot_dir: Directory containing the snapshot files.
@@ -1310,6 +1327,24 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             sha256=hashlib.sha256(nb_payload).hexdigest(),
         )
         nb_num_hexes = nb_table.num_hexes
+
+    places_path = snapshot_dir / SNAPSHOT_PLACES_FILE
+    if places_path.is_file() != manifest.has_places:
+        raise ValueError(
+            f"{SNAPSHOT_PLACES_FILE} presence does not match manifest hasPlaces "
+            f"({manifest.has_places}): {places_path}"
+        )
+    if manifest.has_places:
+        if not nb_present:
+            raise ValueError(f"{SNAPSHOT_PLACES_FILE} needs a neighbourhood.bin")
+        places_payload = places_path.read_bytes()
+        parse_places(places_payload, nb_path.read_bytes())
+        files[SNAPSHOT_PLACES_FILE] = SnapshotFileInfo(
+            filename=SNAPSHOT_PLACES_FILE,
+            path=places_path,
+            size_bytes=len(places_payload),
+            sha256=hashlib.sha256(places_payload).hexdigest(),
+        )
 
     return ValidatedSnapshot(
         snapshot_dir=snapshot_dir,
@@ -1600,7 +1635,8 @@ def build_snapshot(
         crime_inputs: Optional pre-validated `CrimeSourceData` from
             `load_crime_inputs` to avoid reloading sources during
             `build_crime`.
-        neighbourhood_bin_path: Optional pre-built `neighbourhood.bin`
+        neighbourhood_bin_path: Optional pre-built `neighbourhood.bin`, whose
+            matching `places.bin` in the same folder is copied too
             (LCMN v1-v4) to copy and validate (mutually exclusive with
             `build_neighbourhood`).
         build_neighbourhood: Build optional `neighbourhood.bin` from public
@@ -1837,6 +1873,7 @@ def build_snapshot(
             *SNAPSHOT_BUSES_FILES,
             SNAPSHOT_CRIME_FILE,
             SNAPSHOT_NEIGHBOURHOOD_FILE,
+            SNAPSHOT_PLACES_FILE,
         )
     ]
     for target in target_outputs:
@@ -1970,6 +2007,7 @@ def build_snapshot(
         staged_rents = stage_dir / "rents.bin"
         staged_crime = stage_dir / SNAPSHOT_CRIME_FILE
         staged_neighbourhood = stage_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
+        staged_places = stage_dir / SNAPSHOT_PLACES_FILE
         staged_manifest = stage_dir / SNAPSHOT_MANIFEST_FILE
 
         # 1. Build empirical delay profiles before parsing timetables so
@@ -2271,6 +2309,7 @@ def build_snapshot(
 
             nb_result = build_neighbourhood_snapshot(
                 out_path=staged_neighbourhood,
+                places_out_path=staged_places,
                 walks_path=staged_walks,
                 buses_walks_path=(
                     staged_buses_walks if buses_walks_table is not None else None
@@ -2299,12 +2338,23 @@ def build_snapshot(
         elif neighbourhood_bin_path is not None:
             shutil.copyfile(neighbourhood_bin_path, staged_neighbourhood)
             neighbourhood_table = read_neighbourhood_bin(staged_neighbourhood)
+            prebuilt_places = neighbourhood_bin_path.with_name(SNAPSHOT_PLACES_FILE)
+            places_bytes = read_matching_places(staged_neighbourhood, prebuilt_places)
+            if places_bytes is not None:
+                staged_places.write_bytes(places_bytes)
+            elif prebuilt_places.exists():
+                print(
+                    f"warning: leaving out {prebuilt_places}, which does not "
+                    "match its neighbourhood.bin",
+                    file=sys.stderr,
+                )
 
         # 5. Build manifest.json from counts parsed from written binaries.
         include_cycles = cycles_table is not None
         include_buses = buses_timetable_header is not None
         include_crime = crime_table is not None
         include_neighbourhood = neighbourhood_table is not None
+        include_places = staged_places.exists()
         manifest_sources = dict(cleaned_sources)
         if crime_table is not None and "crime" not in manifest_sources:
             latest_crime_ym = (
@@ -2353,6 +2403,7 @@ def build_snapshot(
             has_buses=include_buses,
             has_crime=include_crime,
             has_neighbourhood=include_neighbourhood,
+            has_places=include_places,
             rent_trends=rent_trends,
         )
         staged_manifest.write_text(
@@ -2370,6 +2421,7 @@ def build_snapshot(
             include_buses=include_buses,
             include_crime=include_crime,
             include_neighbourhood=include_neighbourhood,
+            include_places=include_places,
         ):
             os.replace(stage_dir / filename, out_dir / filename)
         if not include_cycles:
@@ -2381,6 +2433,8 @@ def build_snapshot(
             (out_dir / SNAPSHOT_CRIME_FILE).unlink(missing_ok=True)
         if not include_neighbourhood:
             (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).unlink(missing_ok=True)
+        if not include_places:
+            (out_dir / SNAPSHOT_PLACES_FILE).unlink(missing_ok=True)
 
     final_files = {
         filename: SnapshotFileInfo(
@@ -2478,6 +2532,7 @@ def _build_upload_plan(
         include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in validated.files,
         include_crime=SNAPSHOT_CRIME_FILE in validated.files,
         include_neighbourhood=SNAPSHOT_NEIGHBOURHOOD_FILE in validated.files,
+        include_places=SNAPSHOT_PLACES_FILE in validated.files,
     )
     plan: list[PlannedUpload] = []
     for base_key, cache_control in targets:
@@ -2510,10 +2565,11 @@ def publish_snapshot(
     Uploads the binary assets before `manifest.json` and verifies each
     object's remote byte length immediately via `head_content_length` so
     readers never observe a manifest pointing at missing or truncated binaries.
-    When publishing a snapshot without cycles, buses, crime, or neighbourhood,
-    deletes any stale `h3_cycles.bin`, `timetable_buses.bin`,
-    `h3_walks_buses.bin`, `crime.bin`, and `neighbourhood.bin` objects under
-    the target prefix(es) after all uploads and size checks complete.
+    When publishing a snapshot without cycles, buses, crime, neighbourhood, or
+    places, deletes any stale `h3_cycles.bin`, `timetable_buses.bin`,
+    `h3_walks_buses.bin`, `crime.bin`, `neighbourhood.bin`, and `places.bin`
+    objects under the target prefix(es) after all uploads and size checks
+    complete.
 
     Args:
         snapshot_dir: Directory containing the snapshot artefacts.
@@ -2587,6 +2643,10 @@ def publish_snapshot(
     if not validated.manifest.has_neighbourhood:
         stale_keys.extend(
             f"{base_key}/{SNAPSHOT_NEIGHBOURHOOD_FILE}" for base_key, _ in targets
+        )
+    if not validated.manifest.has_places:
+        stale_keys.extend(
+            f"{base_key}/{SNAPSHOT_PLACES_FILE}" for base_key, _ in targets
         )
     if stale_keys:
         active_store.delete_keys(stale_keys)
@@ -2719,6 +2779,7 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
         include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in result.files,
         include_crime=SNAPSHOT_CRIME_FILE in result.files,
         include_neighbourhood=SNAPSHOT_NEIGHBOURHOOD_FILE in result.files,
+        include_places=SNAPSHOT_PLACES_FILE in result.files,
     ):
         info = result.files[filename]
         print(f"  {filename}: {info.size_bytes} bytes sha256={info.sha256}")
@@ -3073,14 +3134,17 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "--neighbourhood-bin",
         type=Path,
         default=None,
-        help="Optional pre-built neighbourhood.bin (LCMN v1-v4) to copy and validate.",
+        help=(
+            "Optional pre-built neighbourhood.bin (LCMN v1-v4) to copy and "
+            "validate, with the matching places.bin beside it if there is one."
+        ),
     )
     build_parser.add_argument(
         "--build-neighbourhood",
         action="store_true",
         help=(
-            "Build optional neighbourhood.bin (LCMN v4) from public London "
-            "datasets (mutually exclusive with --neighbourhood-bin)."
+            "Build optional neighbourhood.bin (LCMN v4) and places.bin from "
+            "public London datasets (mutually exclusive with --neighbourhood-bin)."
         ),
     )
     build_parser.add_argument(

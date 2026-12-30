@@ -7,6 +7,7 @@ import os
 import struct
 import zipfile
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,7 @@ from commute_etl.snapshot import (
     SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_FILES,
     SNAPSHOT_NEIGHBOURHOOD_FILE,
+    SNAPSHOT_PLACES_FILE,
     _derive_modes,
     _normalize_prefix,
     build_snapshot,
@@ -2693,6 +2695,8 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
         f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
         f"snapshots/2026-12-28/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
         f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
+        f"snapshots/2026-12-28/{SNAPSHOT_PLACES_FILE}",
+        f"snapshots/latest/{SNAPSHOT_PLACES_FILE}",
     ]
     assert client.delete_log == [expected_optional_deletes]
     assert (bucket, versioned_cycles) in client.objects
@@ -2782,6 +2786,7 @@ def test_publish_snapshot_walk_only_without_latest_keeps_latest_cycles(
             f"snapshots/2026-12-28/{SNAPSHOT_BUSES_WALKS_FILE}",
             f"snapshots/2026-12-28/{SNAPSHOT_CRIME_FILE}",
             f"snapshots/2026-12-28/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
+            f"snapshots/2026-12-28/{SNAPSHOT_PLACES_FILE}",
         ]
     ]
     assert (bucket, versioned_cycles) not in client.objects
@@ -3510,6 +3515,8 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
             f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
             f"snapshots/2027-01-19/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
             f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
+            f"snapshots/2027-01-19/{SNAPSHOT_PLACES_FILE}",
+            f"snapshots/latest/{SNAPSHOT_PLACES_FILE}",
         ]
     ]
     client.delete_log.clear()
@@ -3545,6 +3552,8 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
             f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
             f"snapshots/2027-01-19/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
             f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
+            f"snapshots/2027-01-19/{SNAPSHOT_PLACES_FILE}",
+            f"snapshots/latest/{SNAPSHOT_PLACES_FILE}",
         ]
     ]
     for key in stale_bus_keys:
@@ -4133,7 +4142,7 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
     )
 
     assert sorted(p.name for p in built_dir.iterdir()) == sorted(
-        (*SNAPSHOT_FILES, SNAPSHOT_NEIGHBOURHOOD_FILE)
+        (*SNAPSHOT_FILES, SNAPSHOT_NEIGHBOURHOOD_FILE, SNAPSHOT_PLACES_FILE)
     )
     assert result.manifest.has_neighbourhood is True
     assert result.neighbourhood_num_hexes == result.walks_num_hexes
@@ -4148,6 +4157,7 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
 
     raw_manifest = json.loads((built_dir / "manifest.json").read_text(encoding="utf-8"))
     assert raw_manifest["hasNeighbourhood"] is True
+    assert raw_manifest["hasPlaces"] is True
     assert "neighbourhood" in raw_manifest["sources"]
 
     # Same-file overwrite guard rejects copying out_dir/neighbourhood.bin.
@@ -4175,6 +4185,11 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
     assert (prebuilt_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == (
         (built_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
     )
+    # The matching places.bin beside it comes too.
+    assert copied.manifest.has_places is True
+    assert (prebuilt_dir / SNAPSHOT_PLACES_FILE).read_bytes() == (
+        (built_dir / SNAPSHOT_PLACES_FILE).read_bytes()
+    )
 
     # Publish uploads neighbourhood.bin before manifest.json and deletes stale
     # neighbourhood.bin when a subsequent publish omits it.
@@ -4193,6 +4208,7 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
     expected_order = (
         *SNAPSHOT_BINARY_FILES,
         SNAPSHOT_NEIGHBOURHOOD_FILE,
+        SNAPSHOT_PLACES_FILE,
         "manifest.json",
     )
     assert [key for key, _ in client.upload_log] == [
@@ -4214,6 +4230,7 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
     )
     assert rebuilt.manifest.has_neighbourhood is False
     assert not (built_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).exists()
+    assert not (built_dir / SNAPSHOT_PLACES_FILE).exists()
 
     client.delete_log.clear()
     publish_snapshot(
@@ -4230,6 +4247,56 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
         bucket,
         f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
     ) not in client.objects
+    assert (bucket, f"snapshots/latest/{SNAPSHOT_PLACES_FILE}") not in client.objects
+
+
+def test_places_file_must_match_its_neighbourhood_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Leave out a stale places.bin when copying, and refuse to publish one."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
+    snap_dir = tmp_path / "snap"
+    built = build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=stop_times,
+        osm_path=osm,
+        build_neighbourhood=True,
+        neighbourhood_no2_source=nb_inputs["no2"],
+        neighbourhood_pm25_source=nb_inputs["pm25"],
+        snapshot_id="2026-12-28",
+    )
+    assert built.manifest.has_places is True
+
+    # Change neighbourhood.bin alone, as if it came from another build.
+    nb_path = snap_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
+    table = read_neighbourhood_bin(nb_path)
+    nb_path.write_bytes(
+        serialize_neighbourhood_binary(replace(table, noise_db=(1,) * table.num_hexes))
+    )
+    with pytest.raises(ValueError, match="different neighbourhood.bin"):
+        validate_snapshot_dir(snap_dir)
+
+    copied = build_snapshot(
+        out_dir=tmp_path / "copied",
+        stop_times_path=stop_times,
+        osm_path=osm,
+        neighbourhood_bin_path=nb_path,
+        snapshot_id="2026-12-28",
+    )
+    assert copied.manifest.has_neighbourhood is True
+    assert copied.manifest.has_places is False
+    assert not (tmp_path / "copied" / SNAPSHOT_PLACES_FILE).exists()
+    assert "does not match its neighbourhood.bin" in capsys.readouterr().err
+
+    # The manifest must say whether the file is there.
+    (snap_dir / SNAPSHOT_PLACES_FILE).unlink()
+    with pytest.raises(ValueError, match="does not match manifest hasPlaces"):
+        validate_snapshot_dir(snap_dir)
+    manifest = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
+    with pytest.raises(ValueError, match="'hasPlaces' must be a boolean"):
+        parse_snapshot_manifest({**manifest, "hasPlaces": "yes"})
 
 
 def test_validate_snapshot_dir_neighbourhood_invariants_and_guards(

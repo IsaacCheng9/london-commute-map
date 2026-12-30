@@ -37,7 +37,7 @@ on:
         type: boolean
         default: true
       build_neighbourhood:
-        description: "Build neighbourhood.bin from MHCLG Council Tax, OSM, Defra PCM, and Ofcom broadband (if off, non-dry-run publish removes any existing copy under the target prefixes)"
+        description: "Build neighbourhood.bin and places.bin from MHCLG Council Tax, OSM, Ofsted, Defra PCM, and Ofcom broadband (if off, non-dry-run publish removes any existing copies under the target prefixes)"
         required: false
         type: boolean
         default: true
