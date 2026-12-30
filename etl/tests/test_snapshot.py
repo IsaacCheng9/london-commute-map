@@ -388,13 +388,20 @@ def test_build_snapshot_with_prebuilt_walks_and_rents(tmp_path: Path) -> None:
     )
 
     out_dir = tmp_path / "out_prebuilt"
+    trends = {
+        "month": "2026-11",
+        "boroughs": {"Camden": {"oneYearPct": 3.9, "fiveYearPct": 39.1}},
+    }
     result = build_snapshot(
         out_dir=out_dir,
         stop_times_path=stop_times,
         walks_bin_path=walks_bin,
         rents_bin_path=rents_bin,
+        rent_trends=trends,
         snapshot_id="prebuilt-v1",
     )
+    assert result.manifest.rent_trends == trends
+    assert result.manifest.sources["rent_trends"].endswith("to 2026-11")
 
     assert result.manifest.stations == 4
     assert result.manifest.hexes == 1
@@ -716,6 +723,7 @@ def test_parse_snapshot_manifest_enforces_schema_v1_rules() -> None:
         {**valid, "sources": None},
         {**valid, "sources": {"tfl": ""}},
         {**valid, "sources": {"": "v"}},
+        {**valid, "rentTrends": {}},
     ]
     for bad in bad_payloads:
         with pytest.raises(ValueError):

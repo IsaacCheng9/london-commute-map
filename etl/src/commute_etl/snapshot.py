@@ -68,6 +68,7 @@ from commute_etl.neighbourhood import (
     read_neighbourhood_bin,
 )
 from commute_etl.r2 import R2Store
+from commute_etl.rent_trends import fetch_rent_trends, parse_rent_trends
 from commute_etl.rents import (
     RENTS_SCHEMA,
     _is_same_file,
@@ -191,6 +192,8 @@ class SnapshotManifest:
             when False).
         has_neighbourhood: Whether optional `neighbourhood.bin` is bundled
             (omitted from JSON when False).
+        rent_trends: Optional borough rent changes (omitted from JSON when
+            None). They live here because they are under 3 KB.
     """
 
     schema_version: int
@@ -206,6 +209,7 @@ class SnapshotManifest:
     has_buses: bool = False
     has_crime: bool = False
     has_neighbourhood: bool = False
+    rent_trends: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the manifest to its camelCase Schema v1 JSON dict."""
@@ -229,6 +233,8 @@ class SnapshotManifest:
             payload["hasCrime"] = True
         if self.has_neighbourhood:
             payload["hasNeighbourhood"] = True
+        if self.rent_trends is not None:
+            payload["rentTrends"] = self.rent_trends
         return payload
 
 
@@ -975,6 +981,9 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
         has_buses=has_buses,
         has_crime=has_crime,
         has_neighbourhood=has_neighbourhood,
+        rent_trends=(
+            parse_rent_trends(raw["rentTrends"]) if "rentTrends" in raw else None
+        ),
     )
 
 
@@ -1481,6 +1490,7 @@ def build_snapshot(
     neighbourhood_broadband_performance_source: str | Path | None = None,
     neighbourhood_cache_dir: Path | None = None,
     neighbourhood_client: httpx.Client | None = None,
+    rent_trends: dict[str, Any] | None = None,
     snapshot_id: str | None = None,
     modes: Sequence[str] | None = None,
     coverage_note: str | None = None,
@@ -1608,6 +1618,7 @@ def build_snapshot(
             neighbourhood downloads when `build_neighbourhood` is True.
         neighbourhood_client: Optional httpx.Client injected into
             `build_neighbourhood_snapshot` when `build_neighbourhood` is True.
+        rent_trends: Optional borough rent changes from `fetch_rent_trends`.
         snapshot_id: Optional safe version slug; defaults to UTC `YYYY-MM-DD`.
         modes: Optional transit mode labels; derived from built routes if None.
         coverage_note: Optional human-readable manifest coverage summary.
@@ -2293,6 +2304,11 @@ def build_snapshot(
             manifest_sources["neighbourhood"] = (
                 _format_neighbourhood_source_attribution(nb_layer_counts)
             )
+        if rent_trends is not None:
+            manifest_sources.setdefault(
+                "rent_trends",
+                f"ONS Price Index of Private Rents to {rent_trends['month']}",
+            )
         all_route_modes = set(timetable_header.route_modes)
         if buses_timetable_header is not None:
             all_route_modes.update(buses_timetable_header.route_modes)
@@ -2320,6 +2336,7 @@ def build_snapshot(
             has_buses=include_buses,
             has_crime=include_crime,
             has_neighbourhood=include_neighbourhood,
+            rent_trends=rent_trends,
         )
         staged_manifest.write_text(
             json.dumps(manifest.to_dict(), indent=2) + "\n",
@@ -2633,6 +2650,7 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
                 args.neighbourhood_broadband_performance_source
             ),
             neighbourhood_cache_dir=args.neighbourhood_cache_dir,
+            rent_trends=fetch_rent_trends() if args.build_rent_trends else None,
             snapshot_id=args.snapshot_id,
             modes=args.modes,
             coverage_note=args.coverage_note,
@@ -2987,6 +3005,11 @@ def register_snapshot_commands(subparsers: Any) -> None:
         type=Path,
         default=None,
         help="Pre-built rents.bin (LCMR v1/v2/v3) to copy and validate.",
+    )
+    build_parser.add_argument(
+        "--build-rent-trends",
+        action="store_true",
+        help="Add borough rent changes from the ONS rent index to manifest.json.",
     )
     build_parser.add_argument(
         "--crime-bin",

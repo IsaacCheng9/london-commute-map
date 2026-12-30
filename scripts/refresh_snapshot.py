@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 from xml.etree import ElementTree as ET
 
@@ -70,11 +71,17 @@ from commute_etl.neighbourhood import (
     load_onspd_postcodes,
 )
 from commute_etl.r2 import R2Store
+from commute_etl.rent_trends import (
+    RentTrendsSourceError,
+    fetch_rent_trends,
+    parse_rent_trends,
+)
 from commute_etl.snapshot import (
     DEFAULT_SNAPSHOT_PREFIX,
     SNAPSHOT_BUSES_TIMETABLE_FILE,
     SNAPSHOT_CRIME_FILE,
     SNAPSHOT_CYCLES_FILE,
+    SNAPSHOT_MANIFEST_FILE,
     SNAPSHOT_NEIGHBOURHOOD_FILE,
     SnapshotPublishResult,
     ValidatedSnapshot,
@@ -1331,6 +1338,41 @@ def resolve_rents_input(
     return None, None
 
 
+def resolve_rent_trends(
+    *,
+    prefix: str,
+    staging_dir: Path,
+    store: R2Store | None,
+    client: httpx.Client | None = None,
+) -> dict[str, Any] | None:
+    """Fetch borough rent changes, or reuse the last published ones.
+
+    Args:
+        prefix: Normalised R2 snapshot prefix.
+        staging_dir: Local staging directory for downloaded files.
+        store: Optional R2Store instance.
+        client: Optional httpx.Client for dependency injection.
+
+    Returns:
+        Rent changes for `manifest.json`, or None when neither source has any.
+    """
+    try:
+        return fetch_rent_trends(client)
+    except RentTrendsSourceError as exc:
+        logger.warning("%s; reusing the last published rent trends.", exc)
+
+    latest_key = f"{prefix}/latest/{SNAPSHOT_MANIFEST_FILE}"
+    if store is None or not _r2_key_exists(store, latest_key):
+        return None
+    staged = staging_dir / "published_manifest.json"
+    store.download_file(latest_key, staged)
+    try:
+        return parse_rent_trends(json.loads(staged.read_bytes())["rentTrends"])
+    except (KeyError, TypeError, ValueError) as exc:
+        logger.warning("No reusable rent trends in %s: %r", latest_key, exc)
+        return None
+
+
 def resolve_crime_input(
     *,
     build_crime: bool,
@@ -2032,6 +2074,7 @@ def refresh_snapshot(
     neighbourhood_cache_dir: Path | None = None,
     rents_bin: str | None = None,
     reuse_r2_rents: bool = True,
+    build_rent_trends: bool = False,
     prefix: str = DEFAULT_SNAPSHOT_PREFIX,
     update_latest: bool = False,
     dry_run: bool = False,
@@ -2114,6 +2157,8 @@ def refresh_snapshot(
         neighbourhood_cache_dir: Optional local cache directory for
             `build_neighbourhood` remote downloads.
         rents_bin: Optional local path or `r2`/`r2://<key>` for `rents.bin`.
+        build_rent_trends: Add borough rent changes from ONS, or the last
+            published ones when ONS is unavailable (the CLI always does).
         reuse_r2_rents: Preserve `<prefix>/latest/rents.bin` from R2 when
             `rents_bin` is omitted.
         prefix: R2 key prefix (default `"snapshots"`).
@@ -2591,6 +2636,17 @@ def refresh_snapshot(
             store=active_store,
         )
 
+        rent_trends = (
+            resolve_rent_trends(
+                prefix=clean_prefix,
+                staging_dir=staging_dir,
+                store=active_store,
+                client=client,
+            )
+            if build_rent_trends
+            else None
+        )
+
         resolved_crime_bin, crime_source = resolve_crime_input(
             build_crime=build_crime,
             crime_bin=crime_bin,
@@ -2885,6 +2941,7 @@ def refresh_snapshot(
                         client if active_build_neighbourhood else None
                     ),
                     rents_bin_path=resolved_rents_bin,
+                    rent_trends=rent_trends,
                     snapshot_id=resolved_snapshot_id,
                     sources=sources,
                     built_at_utc=now_utc,
@@ -3145,6 +3202,7 @@ def format_markdown_summary(result: RefreshResult) -> str:
         ),
         f"| Delay profiles | {manifest.delay_profiles:,} |",
         f"| Rent hexes | {snapshot.rents_num_hexes:,} |",
+        f"| Rent trends | {manifest.sources.get('rent_trends', 'omitted')} |",
         crime_summary_row,
         neighbourhood_summary_row,
         (
@@ -3635,6 +3693,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             neighbourhood_cache_dir=args.neighbourhood_cache_dir,
             rents_bin=args.rents_bin,
             reuse_r2_rents=not args.no_reuse_r2_rents,
+            build_rent_trends=True,
             prefix=args.prefix,
             update_latest=args.update_latest,
             dry_run=args.dry_run,
