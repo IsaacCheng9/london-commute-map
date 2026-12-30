@@ -1,5 +1,6 @@
 """Unit and end-to-end tests for commute_etl.snapshot."""
 
+import gzip
 import hashlib
 import io
 import json
@@ -856,6 +857,7 @@ def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
         assert extra == {
             "ContentType": BINARY_CONTENT_TYPE,
             "CacheControl": IMMUTABLE_CACHE_CONTROL,
+            "ContentEncoding": "gzip",
         }
     assert client.upload_log[4][1] == {
         "ContentType": MANIFEST_CONTENT_TYPE,
@@ -868,11 +870,20 @@ def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
         assert extra == {
             "ContentType": BINARY_CONTENT_TYPE,
             "CacheControl": LATEST_CACHE_CONTROL,
+            "ContentEncoding": "gzip",
         }
     assert client.upload_log[9][1] == {
         "ContentType": MANIFEST_CONTENT_TYPE,
         "CacheControl": LATEST_CACHE_CONTROL,
     }
+
+    # The next refresh reads these files back, so it must get the originals.
+    for name in (*SNAPSHOT_BINARY_FILES, "manifest.json"):
+        copy = tmp_path / "copy" / name
+        store.download_file(f"snapshots/latest/{name}", copy)
+        assert copy.read_bytes() == (snap_dir / name).read_bytes()
+    stored = client.objects[("commute-bucket", "snapshots/latest/timetable.bin")]
+    assert gzip.decompress(stored) == (snap_dir / "timetable.bin").read_bytes()
 
 
 def test_publish_snapshot_verifies_head_size_before_uploading_manifest(
@@ -2303,10 +2314,12 @@ def test_build_snapshot_build_cycles_rent_union_and_publish(tmp_path: Path) -> N
     assert client.upload_log[4][1] == {
         "ContentType": BINARY_CONTENT_TYPE,
         "CacheControl": IMMUTABLE_CACHE_CONTROL,
+        "ContentEncoding": "gzip",
     }
     assert client.upload_log[10][1] == {
         "ContentType": BINARY_CONTENT_TYPE,
         "CacheControl": LATEST_CACHE_CONTROL,
+        "ContentEncoding": "gzip",
     }
 
 
