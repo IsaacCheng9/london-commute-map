@@ -170,7 +170,7 @@ The copy only changes when you publish from a machine that can reach TfL, with `
 
 ### If Ofcom's broadband figures can't be downloaded
 
-Ofcom also refuses downloads from GitHub. The refresh then keeps the broadband figures from the last published map and rebuilds the rest, such as council tax and schools. Areas new to the map have no broadband figure, and the run summary says that the figures were kept.
+Ofcom also refuses downloads from GitHub. The refresh then keeps the broadband figures from the last published map and rebuilds the rest, such as council tax and schools. Areas without a published figure stay blank, and the run summary says that the figures were kept. If no published file can be read either, nothing about neighbourhoods is rebuilt, and the run log says why.
 
 Ofcom updates its figures twice a year. To use new ones, change the link in [`neighbourhood.py`](../etl/src/commute_etl/neighbourhood.py) and publish from a machine that can reach Ofcom. Later refreshes keep them.
 
@@ -184,7 +184,7 @@ Fares, railcard discounts, council tax and some other figures are typed into the
 
 [check-dates.yml](../.github/workflows/check-dates.yml) reads these comments every Sunday and fails once a date has passed. GitHub emails you about it by default, and the run lists each file and line. The map and the weekly refresh carry on as normal. It also checks the age of the [stored copy of TfL's timetables](#if-tfls-timetables-cant-be-downloaded).
 
-To clear a figure, compare the figures with their sources, update any that changed, and move the date on. If TfL has announced new fares that haven't started yet, move the date to the day they start.
+To clear a group of figures, compare them with their sources, update any that changed, and move the date on. If TfL has announced new fares that haven't started yet, move the date to the day they start.
 
 To add a group, write the same comment beside it in any `.ts` file under `web/src` or `.py` file under `etl/src`. To see what is due on a given day, run:
 

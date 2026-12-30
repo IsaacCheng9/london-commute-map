@@ -409,14 +409,18 @@ def test_select_target_dates_falls_back_to_most_recent_when_window_ends(
 def test_select_target_dates_rejects_a_stored_copy_that_has_ended(
     tmp_path: Path,
 ) -> None:
-    """Accept the last day, then fail instead of going back to old dates."""
+    """Accept the last day, then fail even if River Bus carries on."""
+    river_bus = _txc_document(code="21-RB1", line="RB1").replace(
+        "</OperatingProfile>", "</OperatingProfile><Mode>ferry</Mode>"
+    )
     archive = _write_tfl_archive(
         tmp_path / "tfl.zip",
         [
             (
                 "tfl_1-VIC-_-y05-1.xml",
                 _txc_document(start="2026-12-01", end="2026-12-31"),
-            )
+            ),
+            ("tfl_21-RB1-_-y05-1.xml", river_bus),
         ],
     )
     weekday, _, _ = rs.select_target_dates(
@@ -5517,17 +5521,13 @@ def test_refresh_snapshot_http_onspd_cache_outage_and_corruption(
 
 def test_refresh_snapshot_keeps_published_broadband_when_ofcom_refuses(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Rebuild every other figure, and fall back if nothing is published."""
+    """Rebuild every other figure, or fall back if that fails too."""
     archive_path = _write_tfl_archive(
         tmp_path / "timetables.zip",
-        [
-            (
-                "tfl_1-VIC-_-y05-1.xml",
-                _txc_document(start="2026-12-01", end="2027-03-31"),
-            )
-        ],
+        [("tfl_1-VIC-_-y05-1.xml", _txc_document())],
     )
     nb_csvs = _write_sample_nb_csvs(tmp_path)
     old = tmp_path / "old.bin"
@@ -5573,6 +5573,19 @@ def test_refresh_snapshot_keeps_published_broadband_when_ofcom_refuses(
     assert f"| Broadband | {note} |" in rs.format_markdown_summary(result)
 
     assert refresh("none", {}).neighbourhood_source == "omitted"
+
+    # Publish the whole earlier file, without the note, if the build then fails.
+    real_build = rs.build_snapshot
+
+    def fail_new_figures(**kwargs: Any) -> Any:
+        if kwargs["build_neighbourhood"]:
+            raise rs.NeighbourhoodSourceError("Council tax is unreadable")
+        return real_build(**kwargs)
+
+    monkeypatch.setattr(rs, "build_snapshot", fail_new_figures)
+    result = refresh("failed", {key: published})
+    assert result.neighbourhood_source == "preserved"
+    assert "broadband" not in result.publish_result.snapshot.manifest.sources
 
 
 def test_refresh_snapshot_remote_freshness_checks_and_zero_served_fallback(
@@ -6782,7 +6795,7 @@ def test_refresh_snapshot_r2_fallback_and_mirror_upload_flows(
 def test_refresh_snapshot_never_publishes_a_fallback_that_has_ended(
     tmp_path: Path,
 ) -> None:
-    """Leave the live map alone when TfL refuses and the copy has run out."""
+    """Leave the live map alone, unless both dates or the copy were chosen."""
     archive = _write_tfl_archive(
         tmp_path / "tfl.zip",
         [
@@ -6794,20 +6807,31 @@ def test_refresh_snapshot_never_publishes_a_fallback_that_has_ended(
     )
     store, s3 = _make_store({rs.DEFAULT_TFL_R2_FALLBACK_KEY: archive.read_bytes()})
     refuse = httpx.MockTransport(lambda request: httpx.Response(403, request=request))
-    with (
-        httpx.Client(transport=refuse) as client,
-        pytest.raises(ValueError, match="ended on 2026-12-31"),
-    ):
-        rs.refresh_snapshot(
-            out_dir=tmp_path / "out",
-            osm_path=_write_sample_osm(tmp_path / "london.osm"),
-            lookback_days=0,
-            update_latest=True,
-            today=date(2027, 1, 3),
-            store=store,
-            client=client,
-        )
+
+    def refresh(**chosen: Any) -> Any:
+        with httpx.Client(transport=refuse) as client:
+            return rs.refresh_snapshot(
+                out_dir=tmp_path / "out",
+                osm_path=_write_sample_osm(tmp_path / "london.osm"),
+                lookback_days=0,
+                update_latest=True,
+                today=date(2027, 1, 3),
+                store=store,
+                client=client,
+                **chosen,
+            )
+
+    weekday = {"weekday": date(2026, 12, 29)}
+    for chosen in ({}, weekday):
+        with pytest.raises(ValueError, match="ended on 2026-12-31"):
+            refresh(**chosen)
     assert s3.upload_log == []
+
+    both = weekday | {"saturday": date(2026, 12, 26)}
+    copy = {"tfl_archive_path": f"r2://{rs.DEFAULT_TFL_R2_FALLBACK_KEY}"}
+    for chosen in (both, copy):
+        manifest = refresh(**chosen, dry_run=True).publish_result.snapshot.manifest
+        assert "2026-12-29" in str(manifest)
 
 
 def test_refresh_snapshot_writes_summary_when_mirror_upload_fails(

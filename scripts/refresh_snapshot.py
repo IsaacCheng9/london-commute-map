@@ -673,9 +673,9 @@ def select_target_dates(
         saturday_override: Optional explicit Saturday date.
         rail_feed: Optional gb-transit GTFS zip. Avoids its holidays and
             engineering work, and rejects overrides that fall on them.
-        stored_copy: Whether the archive is the copy in R2. Nobody chose its
-            age, so rejects it once its timetables have ended instead of
-            going back to dates in the past.
+        stored_copy: Whether the archive is the copy in R2, used because TfL
+            refused the download. Nobody chose its age, so rejects it once
+            its timetables have ended instead of going back to past dates.
 
     Returns:
         Tuple of `(weekday, saturday, skipped_modes)`, where `skipped_modes`
@@ -1249,6 +1249,22 @@ def _reject_r2_walks_spec(spec: str) -> None:
         )
 
 
+def _download_osm(url: str, dest_path: Path, *, client: httpx.Client | None) -> None:
+    """Download a street map, waiting out about three minutes of failures.
+
+    GitHub sometimes cannot reach the server for a minute, which the usual few
+    seconds of retries do not cover.
+    """
+    download_file(
+        url,
+        dest_path,
+        client=client,
+        max_retries=6,
+        base_backoff_s=4.0,
+        max_backoff_s=60.0,
+    )
+
+
 def resolve_walks_input(
     *,
     osm_path: Path | None,
@@ -1302,7 +1318,7 @@ def resolve_walks_input(
         if osm_cache_path.is_file() and osm_cache_path.stat().st_size > 0:
             logger.info("Reusing cached OSM file at %s", osm_cache_path)
             return osm_cache_path, None, f"cached:{osm_cache_path.name}"
-        download_file(osm_url, osm_cache_path, client=client)
+        _download_osm(osm_url, osm_cache_path, client=client)
         return (
             osm_cache_path,
             None,
@@ -1310,7 +1326,7 @@ def resolve_walks_input(
         )
 
     target = staging_dir / _url_basename(osm_url, "greater-london-latest.osm.pbf")
-    download_file(osm_url, target, client=client)
+    _download_osm(osm_url, target, client=client)
     return target, None, f"url:{target.name}"
 
 
@@ -1834,10 +1850,10 @@ def _resolve_broadband_coverage(
     Args:
         source: Coverage path or URL, or None for the default URL.
         published_key: R2 key of the published `neighbourhood.bin`, if usable.
-        staging_dir: Local staging directory for downloaded files.
-        store: Optional R2Store holding the published file.
+        staging_dir: Directory for the published file.
+        store: Where the published file is, if anywhere.
         cache_dir: Directory that keeps the download for `build_snapshot`.
-        client: Optional httpx.Client for dependency injection.
+        client: Client to download with.
 
     Returns:
         `source` unchanged, or the path of the published `neighbourhood.bin`.
@@ -1855,8 +1871,8 @@ def _resolve_broadband_coverage(
         if published_key is None or store is None:
             raise
         logger.warning(
-            "%s. Keeping the published broadband figures, so areas new to the "
-            "map have none.",
+            "%s. Keeping the published broadband figures, and leaving areas "
+            "without one blank.",
             exc,
         )
         kept = staging_dir / "published_broadband.bin"
@@ -2720,7 +2736,13 @@ def refresh_snapshot(
             weekday_override=weekday,
             saturday_override=saturday,
             rail_feed=rail_feed,
-            stored_copy=tfl_archive_source.startswith("r2://"),
+            # Dates or a copy named by hand were chosen on purpose, such as to
+            # rebuild an old map.
+            stored_copy=(
+                tfl_archive_spec is None
+                and tfl_archive_source.startswith("r2://")
+                and (weekday is None or saturday is None)
+            ),
         )
 
         if active_store is not None and lookback_days > 0:
