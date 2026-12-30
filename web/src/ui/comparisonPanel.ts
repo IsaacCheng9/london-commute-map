@@ -951,8 +951,8 @@ export class ComparisonPanel {
       appendRow(
         "travel",
         view.coupleMode
-          ? "Travel to both workplaces (adult monthly)"
-          : "Travel (adult monthly)",
+          ? "Travel to both workplaces (adult, 5-day commute)"
+          : "Travel (adult, 5-day commute)",
         travelCosts.map(
           (travel) =>
             travel && {
