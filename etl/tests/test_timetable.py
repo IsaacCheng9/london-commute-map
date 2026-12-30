@@ -885,7 +885,7 @@ def _unpack_route_modes(payload: bytes) -> tuple[int, ...]:
 def test_build_supports_tram_and_river_bus_modes_access_and_delays(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Encode Tram (6) and River Bus (7), 1-min surface access, and delay IDs."""
+    """Encode Tram (6) and River Bus (7), 1-min access, and delay IDs."""
     assert timetable.MODES["tram"] == 6
     assert timetable.MODES["Tram"] == 6
     assert timetable.MODES["river_bus"] == 7
@@ -918,7 +918,7 @@ def test_build_supports_tram_and_river_bus_modes_access_and_delays(
     assert _unpack_route_modes(payload) == (7, 6)
     assert _unpack_timetable_delay_ids(payload) == (3, 2)
 
-    # Verify exact byte layout parity with Rust router-core for mode bytes 6 & 7.
+    # Verify byte layout parity with Rust router-core for mode bytes 6 and 7.
     golden_bytes = _GOLDEN.read_bytes()
     for mode_code in (6, 7):
         trips = [
@@ -930,7 +930,8 @@ def test_build_supports_tram_and_river_bus_modes_access_and_delays(
             ["A", "B", "C"], [route], [(2, 0, 7), (0, 2, 9), (0, 1, 5)]
         )
         assert len(encoded) == len(golden_bytes)
-        # Only the single route_mode byte differs from the shared DLR (3) golden file.
+        # Only the single route_mode byte differs from the shared DLR (3)
+        # golden file.
         diffs = [
             (idx, a, b)
             for idx, (a, b) in enumerate(zip(golden_bytes, encoded, strict=True))

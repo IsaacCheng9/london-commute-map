@@ -29,17 +29,12 @@ STOP_TIMES_SCHEMA: dict[str, pl.DataType] = {
 _NS = {"t": "http://www.transxchange.org.uk/"}
 _TXC_ROOT_TAG = f"{{{_NS['t']}}}TransXChange"
 _RAIL_ARCHIVE_PREFIX = "LULDLR"
-_EXTRA_ARCHIVE_PREFIXES = ("TRAM", "RIVER")
-# TfL prefixes Tube files with operator group 1, DLR with 25, and Tram with 63.
+# TfL prefixes Tube files with operator group 1 and DLR files with 25.
 _TUBE_OR_DLR_FILE = re.compile(r"tfl_(?:1|25)-", re.IGNORECASE)
-_TRAM_FILE = re.compile(r"tfl_63-|(?:^|[-_])TR(?:M|\d)?[-_.]", re.IGNORECASE)
-_RIVER_BUS_FILE = re.compile(r"tfl_[^/]*-RB\d", re.IGNORECASE)
 _RIVER_BUS_LINE = re.compile(r"^RB\d+[A-Z]?$", re.IGNORECASE)
-_IGNORED_XML_MODES = frozenset({"cablecar", "telecabin", "bus", "coach", "air"})
 _RIVER_XML_MODES = frozenset({"ferry", "water", "river"})
 _PLATFORM_CODE = re.compile(r"9400(ZZ(?:(?:LU|DL|CR)[A-Z0-9]{3}|[A-Z]+))\d*")
-_PIER_ALPHA_CODE = re.compile(r"9300([A-Z]+)\d*")
-_PIER_ALNUM_CODE = re.compile(r"9300([A-Z0-9]+)")
+_PIER_CODE = re.compile(r"9300([A-Z]+)\d*")
 _BOARDING_SUFFIX = re.compile(r" (?:Platform|Berth|Boarding Point) .*$")
 _STATION_SUFFIX = re.compile(
     r"(?:(?: DLR| Underground)? Station(?: DLR| \(London\))?| Tram Stop| DLR|\.)$"
@@ -64,8 +59,6 @@ _DAY_TAGS: dict[str, frozenset[int]] = {
 }
 
 type _Calls = list[tuple[str, int, int]]
-# (name, x_or_lon, y_or_lat, is_wgs84)
-type _StopPointInfo = tuple[str, float, float, bool]
 
 
 def _text(element: ET.Element, path: str) -> str:
@@ -126,12 +119,9 @@ def _station_id(platform_code: str) -> str:
     match = _PLATFORM_CODE.fullmatch(platform_code)
     if match is not None:
         return f"940G{match[1]}"
-    pier_alpha = _PIER_ALPHA_CODE.fullmatch(platform_code)
-    if pier_alpha is not None:
-        return f"930G{pier_alpha[1]}"
-    pier_alnum = _PIER_ALNUM_CODE.fullmatch(platform_code)
-    if pier_alnum is not None:
-        return f"930G{pier_alnum[1]}"
+    pier = _PIER_CODE.fullmatch(platform_code)
+    if pier is not None:
+        return f"930G{pier[1]}"
     raise ValueError(f"Unsupported TfL platform code {platform_code!r}")
 
 
@@ -207,10 +197,8 @@ def _pattern_calls(root: ET.Element) -> dict[str, _Calls]:
         links = [
             link
             for ref in pattern.iterfind("t:JourneyPatternSectionRefs", _NS)
-            for link in sections.get(ref.text or "", ())
+            for link in sections[ref.text or ""]
         ]
-        if not links:
-            continue
         calls: _Calls = [(_text(links[0], "t:From/t:StopPointRef"), 0, 0)]
         elapsed_s = 0
         for link in links:
@@ -239,7 +227,7 @@ def _classify_service_mode(
     Args:
         filename: Logical XML filename inside the archive.
         service: `<Service>` element from the TransXChange document.
-        is_tube_or_dlr_file: Whether the filename matches `tfl_1-` or `tfl_25-`.
+        is_tube_or_dlr_file: True if filename matches `tfl_1-` or `tfl_25-`.
         include_trams: Whether to include London Trams (Tramlink) services.
         include_river_bus: Whether to include River Bus services.
 
@@ -253,38 +241,13 @@ def _classify_service_mode(
     if is_tube_or_dlr_file:
         if line_name == "DLR" or basename.lower().startswith("tfl_25-"):
             return "dlr"
-        if xml_mode == "tram":
-            return "tram" if include_trams else None
-        if xml_mode in _RIVER_XML_MODES:
-            return "river_bus" if include_river_bus else None
         return "tube"
 
-    if xml_mode in _IGNORED_XML_MODES:
-        return None
-    if xml_mode == "tram" or (not xml_mode and _TRAM_FILE.search(basename) is not None):
+    if xml_mode == "tram":
         return "tram" if include_trams else None
-    if (
-        xml_mode in _RIVER_XML_MODES
-        or _RIVER_BUS_FILE.search(basename) is not None
-        or _RIVER_BUS_LINE.match(line_name) is not None
-    ):
+    if xml_mode in _RIVER_XML_MODES and _RIVER_BUS_LINE.match(line_name) is not None:
         return "river_bus" if include_river_bus else None
     return None
-
-
-def _select_nested_archives(
-    outer: zipfile.ZipFile, *, include_trams: bool, include_river_bus: bool
-) -> list[str]:
-    """Return nested TfL zip archive names to inspect inside a bundle."""
-    prefixes: tuple[str, ...] = (_RAIL_ARCHIVE_PREFIX,)
-    if include_trams or include_river_bus:
-        prefixes = (*prefixes, *_EXTRA_ARCHIVE_PREFIXES)
-    return sorted(
-        name
-        for name in outer.namelist()
-        if name.lower().endswith(".zip")
-        and Path(name).name.upper().startswith(prefixes)
-    )
 
 
 def _iter_mode_documents(
@@ -308,64 +271,47 @@ def _iter_mode_documents(
         ValueError: If a Tube/DLR document lacks `<Service>` or the archive
             contains no matching timetables.
     """
-    sources: list[Path | io.BytesIO] = []
     with zipfile.ZipFile(archive) as outer:
-        nested = _select_nested_archives(
-            outer,
-            include_trams=include_trams,
-            include_river_bus=include_river_bus,
+        nested = sorted(
+            name
+            for name in outer.namelist()
+            if name.lower().endswith(".zip")
+            and Path(name).name.upper().startswith(_RAIL_ARCHIVE_PREFIX)
         )
-        if nested:
-            sources.extend(io.BytesIO(outer.read(name)) for name in nested)
-        else:
-            sources.append(archive)
+        source: Path | io.BytesIO = (
+            io.BytesIO(outer.read(nested[0])) if nested else archive
+        )
 
     found_any = False
-    for source in sources:
-        with zipfile.ZipFile(source) as zf:
-            xml_names = sorted(
-                name
-                for name in zf.namelist()
-                if name.lower().endswith(".xml") and not name.startswith("__MACOSX/")
-            )
-            for name in xml_names:
-                basename = Path(name).name
-                is_tube_or_dlr = _TUBE_OR_DLR_FILE.match(basename) is not None
+    with zipfile.ZipFile(source) as zf:
+        xml_names = sorted(
+            name
+            for name in zf.namelist()
+            if name.lower().endswith(".xml") and not name.startswith("__MACOSX/")
+        )
+        for name in xml_names:
+            basename = Path(name).name
+            is_tube_or_dlr = _TUBE_OR_DLR_FILE.match(basename) is not None
+            if not is_tube_or_dlr and not (include_trams or include_river_bus):
+                continue
+            root = ET.fromstring(zf.read(name))
+            if not is_tube_or_dlr and root.tag != _TXC_ROOT_TAG:
+                continue
+            service = root.find("t:Services/t:Service", _NS)
+            if service is None:
                 if is_tube_or_dlr:
-                    root = ET.fromstring(zf.read(name))
-                    service = root.find("t:Services/t:Service", _NS)
-                    if service is None:
-                        raise ValueError("TransXChange document has no Service")
-                    mode = _classify_service_mode(
-                        name,
-                        service,
-                        is_tube_or_dlr_file=True,
-                        include_trams=include_trams,
-                        include_river_bus=include_river_bus,
-                    )
-                    if mode is not None:
-                        found_any = True
-                        yield mode, root
-                elif include_trams or include_river_bus:
-                    try:
-                        root = ET.fromstring(zf.read(name))
-                    except ET.ParseError:
-                        continue
-                    if root.tag != _TXC_ROOT_TAG:
-                        continue
-                    service = root.find("t:Services/t:Service", _NS)
-                    if service is None:
-                        continue
-                    mode = _classify_service_mode(
-                        name,
-                        service,
-                        is_tube_or_dlr_file=False,
-                        include_trams=include_trams,
-                        include_river_bus=include_river_bus,
-                    )
-                    if mode is not None:
-                        found_any = True
-                        yield mode, root
+                    raise ValueError("TransXChange document has no Service")
+                continue
+            mode = _classify_service_mode(
+                name,
+                service,
+                is_tube_or_dlr_file=is_tube_or_dlr,
+                include_trams=include_trams,
+                include_river_bus=include_river_bus,
+            )
+            if mode is not None:
+                found_any = True
+                yield mode, root
 
     if not found_any:
         raise ValueError(
@@ -406,31 +352,14 @@ def _clean_station_name(raw_name: str) -> str:
     return _STATION_SUFFIX.sub("", cleaned).strip()
 
 
-def _parse_stop_point(point: ET.Element) -> tuple[str, _StopPointInfo]:
-    """Extract ATCO code, common name, and OSGB36 or WGS84 coordinates."""
-    atco = _text(point, "t:AtcoCode")
-    name = _text(point, "t:Descriptor/t:CommonName")
-    easting = point.findtext("t:Place/t:Location/t:Easting", namespaces=_NS)
-    northing = point.findtext("t:Place/t:Location/t:Northing", namespaces=_NS)
-    if easting and northing:
-        return atco, (name, float(easting), float(northing), False)
-    lat = point.findtext("t:Place/t:Location/t:Latitude", namespaces=_NS)
-    lon = point.findtext("t:Place/t:Location/t:Longitude", namespaces=_NS)
-    if lat and lon:
-        return atco, (name, float(lon), float(lat), True)
-    # Trigger the standard missing-element error.
-    _text(point, "t:Place/t:Location/t:Easting")
-    raise AssertionError("unreachable")
-
-
 def _build_stations(
-    platforms: Mapping[str, _StopPointInfo],
+    platforms: Mapping[str, tuple[str, int, int]],
 ) -> pl.DataFrame:
     """Group platforms and piers into named, geolocated stations.
 
     Args:
         platforms: Mapping from platform or pier ATCO code to
-            `(name, x_or_lon, y_or_lat, is_wgs84)`.
+            `(name, easting, northing)`.
 
     Returns:
         DataFrame of platform, station_id, station_name, lat, and lon. Stations
@@ -466,20 +395,10 @@ def _build_stations(
         ):
             name += " Pier"
 
-        if all(not platforms[p][3] for p in members):
-            lon, lat = to_wgs84.transform(
-                sum(platforms[p][1] for p in members) / len(members),
-                sum(platforms[p][2] for p in members) / len(members),
-            )
-        else:
-            coords = [
-                (platforms[p][1], platforms[p][2])
-                if platforms[p][3]
-                else to_wgs84.transform(platforms[p][1], platforms[p][2])
-                for p in members
-            ]
-            lon = sum(c[0] for c in coords) / len(coords)
-            lat = sum(c[1] for c in coords) / len(coords)
+        lon, lat = to_wgs84.transform(
+            sum(platforms[p][1] for p in members) / len(members),
+            sum(platforms[p][2] for p in members) / len(members),
+        )
         rows.extend((platform, station, name, lat, lon) for platform in members)
     return pl.DataFrame(
         rows,
@@ -527,7 +446,7 @@ def build_tfl_stop_times(
 
     trips: list[tuple[str, str, str, str, str, int]] = []
     calls: dict[str, _Calls] = {}
-    platforms: dict[str, _StopPointInfo] = {}
+    platforms: dict[str, tuple[str, int, int]] = {}
     timetables: dict[tuple[str, str, str], str] = {}
 
     for doc_idx, (mode, root) in enumerate(
@@ -588,13 +507,14 @@ def build_tfl_stop_times(
             continue
         patterns = _pattern_calls(root)
         calls.update(
-            (f"{doc_idx}:{pattern}", patterns[pattern])
-            for pattern in used_patterns
-            if pattern in patterns
+            (f"{doc_idx}:{pattern}", patterns[pattern]) for pattern in used_patterns
         )
         for point in root.iterfind("t:StopPoints/t:StopPoint", _NS):
-            atco, info = _parse_stop_point(point)
-            platforms[atco] = info
+            platforms[_text(point, "t:AtcoCode")] = (
+                _text(point, "t:Descriptor/t:CommonName"),
+                int(_text(point, "t:Place/t:Location/t:Easting")),
+                int(_text(point, "t:Place/t:Location/t:Northing")),
+            )
 
     for name, day in (("weekday", weekday), ("saturday", saturday)):
         if not any(service_day == name for service_day, _, _ in timetables):

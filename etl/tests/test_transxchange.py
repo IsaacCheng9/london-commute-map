@@ -4,6 +4,7 @@ import io
 import zipfile
 from datetime import date
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import polars as pl
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from commute_etl import cli
 from commute_etl.transxchange import (
     STOP_TIMES_SCHEMA,
+    _build_stations,
     _parse_duration_s,
     _station_id,
     build_tfl_stop_times,
@@ -99,7 +101,7 @@ def _archive(tmp_path: Path, *documents: str) -> Path:
     with zipfile.ZipFile(rail, "w") as inner:
         for index, document in enumerate(documents):
             inner.writestr(f"tfl_1-DOC-_-y05-{index}.xml", document)
-        inner.writestr("tfl_62-CAB-_-y05-1.xml", "<not-a-supported-file")
+        inner.writestr("tfl_62-CAB-_-y05-1.xml", "<TransXChange/>")
     path = tmp_path / "timetables.zip"
     with zipfile.ZipFile(path, "w") as outer:
         outer.writestr("BUS FULL.zip", b"ignored")
@@ -323,7 +325,6 @@ def test_build_rejects_archive_without_rail_timetables(tmp_path: Path) -> None:
         ("9300WMP1", "930GWMP"),
         ("9300WMP2", "930GWMP"),
         ("9300CWY", "930GCWY"),
-        ("93000001", "930G0001"),
     ],
 )
 def test_station_id_strips_only_the_platform(platform: str, station: str) -> None:
@@ -385,7 +386,7 @@ def _named_archive(
 
 
 def test_build_parses_trams_and_river_bus_alongside_tube(tmp_path: Path) -> None:
-    """Extract Tramlink (9400ZZCR) and River Bus (9300) with Tube and skip cable car."""
+    """Extract Tramlink and River Bus with Tube and skip cable car."""
     tube_xml = _document(
         code="1-DIS",
         line="District",
@@ -494,23 +495,23 @@ def test_build_parses_trams_and_river_bus_alongside_tube(tmp_path: Path) -> None
     assert set(trams_only_opt["mode"].unique().to_list()) == {"tube", "tram"}
 
 
-def test_build_supports_water_mode_weekday_rb6_and_wgs84_coords(
+def test_build_supports_water_mode_and_weekday_rb6(
     tmp_path: Path,
 ) -> None:
-    """Match <Mode>water</Mode>, MondayToSaturday, weekday-only RB6, and WGS84."""
-    wgs84_river_xml = """<?xml version="1.0" encoding="utf-8"?>
+    """Match <Mode>water</Mode>, MondayToSaturday, and weekday-only RB6."""
+    water_river_xml = """<?xml version="1.0" encoding="utf-8"?>
 <TransXChange xmlns="http://www.transxchange.org.uk/">
 <StopPoints>
   <StopPoint><AtcoCode>9300PUT1</AtcoCode>
     <Descriptor><CommonName>Putney Pier</CommonName></Descriptor>
     <Place><Location>
-      <Longitude>-0.2145</Longitude><Latitude>51.4668</Latitude>
+      <Easting>524140</Easting><Northing>175730</Northing>
     </Location></Place>
   </StopPoint>
   <StopPoint><AtcoCode>9300BFR1</AtcoCode>
     <Descriptor><CommonName>Blackfriars Pier</CommonName></Descriptor>
     <Place><Location>
-      <Longitude>-0.1038</Longitude><Latitude>51.5105</Latitude>
+      <Easting>531700</Easting><Northing>180780</Northing>
     </Location></Place>
   </StopPoint>
 </StopPoints>
@@ -545,9 +546,10 @@ def test_build_supports_water_mode_weekday_rb6_and_wgs84_coords(
     mon_to_sat = (
         "<RegularDayType><DaysOfWeek><MondayToSaturday/></DaysOfWeek></RegularDayType>"
     )
-    tram_by_filename = _document(
+    tram_sat = _document(
         code="63-CR1",
         line="Tram",
+        mode="tram",
         profile=mon_to_sat,
         journeys=_journey("TRAM_SAT", "08:00:00"),
         stops=(
@@ -560,8 +562,8 @@ def test_build_supports_water_mode_weekday_rb6_and_wgs84_coords(
     archive = _named_archive(
         tmp_path,
         {
-            "tfl_63-CR1-_-y05-1.xml": tram_by_filename,
-            "river_rb6.xml": wgs84_river_xml,
+            "tfl_63-CR1-_-y05-1.xml": tram_sat,
+            "river_rb6.xml": water_river_xml,
         },
         flat=True,
     )
@@ -577,8 +579,9 @@ def test_build_supports_water_mode_weekday_rb6_and_wgs84_coords(
     rb6 = df.filter(pl.col("line") == "RB6")
     assert rb6["service_day"].unique().to_list() == ["weekday"]
     assert rb6["station_id"].to_list() == ["930GPUT", "930GBFR"]
-    assert rb6["lat"][0] == pytest.approx(51.4668, abs=1e-6)
-    assert rb6["lon"][0] == pytest.approx(-0.2145, abs=1e-6)
+    # Putney Pier sits around 51.467 N, 0.214 W.
+    assert rb6["lat"][0] == pytest.approx(51.467, abs=0.005)
+    assert rb6["lon"][0] == pytest.approx(-0.214, abs=0.005)
     assert rb6["arrival_mins"].to_list() == [465, 500]
     assert (
         df.filter(
@@ -656,3 +659,109 @@ def test_build_defaults_to_tube_and_dlr_only(tmp_path: Path) -> None:
     df = build_tfl_stop_times(archive, weekday=WEEKDAY, saturday=SATURDAY)
     assert set(df["mode"].unique().to_list()) == {"tube", "dlr"}
     assert set(df["line"].unique().to_list()) == {"Victoria", "DLR"}
+
+
+def test_build_raises_parse_error_on_truncated_tram_xml(tmp_path: Path) -> None:
+    """Propagate ET.ParseError when a tram XML entry is truncated."""
+    archive = _named_archive(
+        tmp_path,
+        {
+            "tfl_1-VIC-_-y05-1.xml": _document(),
+            "tfl_63-TRM-_-y05-1.xml": "<TransXChange><Services>",
+        },
+    )
+    with pytest.raises(ET.ParseError):
+        build_tfl_stop_times(
+            archive,
+            weekday=WEEKDAY,
+            saturday=SATURDAY,
+            include_trams=True,
+        )
+
+
+def test_build_excludes_woolwich_ferry_from_river_bus(tmp_path: Path) -> None:
+    """Skip non-RB ferry services such as Woolwich Ferry."""
+    woolwich_ferry_xml = _document(
+        code="35-WFF",
+        line="Woolwich Ferry",
+        mode="ferry",
+        journeys=_journey("WFF1", "08:00:00"),
+        stops=(
+            ("9300WFS1", "Woolwich Ferry South Pier", 543200, 179300),
+            ("9300WFN1", "Woolwich Ferry North Pier", 543250, 179800),
+            ("9300WFS2", "Woolwich Ferry South Pier", 543200, 179300),
+        ),
+    )
+    river_bus_xml = _document(
+        code="21-RB1",
+        line="RB1",
+        mode="ferry",
+        journeys=_journey("RB1_1", "08:10:00"),
+        stops=(
+            ("9300WMP1", "Westminster Pier", 530300, 179750),
+            ("9300EMB1", "Embankment Pier", 530500, 180350),
+            ("9300CWY1", "Canary Wharf Pier", 537200, 180300),
+        ),
+    )
+    archive = _named_archive(
+        tmp_path,
+        {
+            "tfl_1-VIC-_-y05-1.xml": _document(),
+            "tfl_35-WFF-_-y05-1.xml": woolwich_ferry_xml,
+            "tfl_21-RB1-_-y05-1.xml": river_bus_xml,
+        },
+    )
+
+    df = build_tfl_stop_times(
+        archive,
+        weekday=WEEKDAY,
+        saturday=SATURDAY,
+        include_river_bus=True,
+    )
+    assert set(df["line"].unique().to_list()) == {"Victoria", "RB1"}
+    assert "Woolwich Ferry" not in df["line"].to_list()
+
+
+def test_build_raises_value_error_on_missing_northing(tmp_path: Path) -> None:
+    """Raise ValueError rather than AssertionError when Northing is missing."""
+    missing_northing = _document().replace("<Northing>181200</Northing>", "")
+    with pytest.raises(ValueError, match="is missing t:Place/t:Location/t:Northing"):
+        _build(tmp_path, missing_northing)
+
+
+def test_build_raises_key_error_on_broken_journey_pattern_ref(
+    tmp_path: Path,
+) -> None:
+    """Fail loudly with KeyError on broken section or pattern references."""
+    bad_section = _document().replace(
+        "<JourneyPatternSectionRefs>S1</JourneyPatternSectionRefs>",
+        "<JourneyPatternSectionRefs>MISSING</JourneyPatternSectionRefs>",
+    )
+    with pytest.raises(KeyError, match="MISSING"):
+        _build(tmp_path, bad_section)
+
+    bad_pattern = _document().replace(
+        "<JourneyPatternRef>JP_1-VIC</JourneyPatternRef>",
+        "<JourneyPatternRef>JP_MISSING</JourneyPatternRef>",
+    )
+    with pytest.raises(KeyError, match="JP_MISSING"):
+        _build(tmp_path, bad_pattern)
+
+
+def test_build_stations_appends_pier_on_tube_name_collision() -> None:
+    """Append Pier when a 9300 pier name matches a Tube station without it."""
+    df = _build_stations(
+        {
+            "9400ZZLUWSM1": ("Westminster Underground Station", 530100, 179700),
+            "9400ZZLUCYF1": ("Canary Wharf Underground Station", 537500, 180200),
+            "9300WMP1": ("Westminster", 530300, 179750),
+            "9300CWY1": ("Canary Wharf Pier", 537200, 180300),
+        }
+    )
+    names = dict(df.select("station_id", "station_name").unique().rows())
+    assert names == {
+        "940GZZLUWSM": "Westminster",
+        "940GZZLUCYF": "Canary Wharf",
+        "930GWMP": "Westminster Pier",
+        "930GCWY": "Canary Wharf Pier",
+    }

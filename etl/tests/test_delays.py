@@ -2435,7 +2435,7 @@ def test_calibrated_bus_delay_profiles_and_append() -> None:
     ],
 )
 def test_normalize_tram_and_river_bus_line_names(raw: str, expected: str) -> None:
-    """Normalise Tram and River Bus aliases to canonical delay profile names."""
+    """Normalise Tram and River Bus aliases to canonical profile names."""
     assert normalize_line_name(raw) == expected
 
 
@@ -2461,7 +2461,7 @@ def test_tram_and_river_bus_ejt_operated_and_fallback_priors(
     operated = load_tfl_operated_pct(wide_op_csv)
     assert operated == {"River Bus": 97.0, "Tram": 98.0, "Victoria": 96.5}
 
-    # Verify fallback priors round-trip through LCMD v1 and append idempotently.
+    # Verify fallback priors round-trip via LCMD v1 and append idempotently.
     priors = delays.tram_and_river_bus_delay_profiles()
     assert [p.line for p in priors] == ["Tram", "River Bus"]
     assert all(p.window_mask == WINDOW_ALL for p in priors)
