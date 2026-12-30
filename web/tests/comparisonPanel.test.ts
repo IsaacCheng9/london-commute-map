@@ -1276,7 +1276,13 @@ describe("ComparisonPanel", () => {
       [...row().querySelectorAll("td")].map((cell) => cell.textContent);
 
     panel.update(view);
-    expect(row().querySelector("th")!.contains(button)).toBe(true);
+    // Keep the button with the school part, and out of the row's name.
+    const label = row().querySelector("th")!;
+    expect(button.previousElementSibling!.textContent).toBe("School (Good+)");
+    expect(button.nextSibling!.textContent).toBe(" / GP / Hospital");
+    expect(label.getAttribute("aria-label")).toBe(
+      "School (Good+) / GP / Hospital",
+    );
     expect(cells()).toEqual(["6m / 4m / \u2014", "8m / 5m / \u2014"]);
 
     panel.update({ ...view, schoolKey: "outstanding_any" });

@@ -2760,13 +2760,18 @@ body {
 }
 
 /* School options pop-out */
+/* Hold the button's space on the last word before it, so they wrap together. */
+span:has(+ .school-options-btn) {
+  padding-right: 16px;
+}
+
 .school-options-btn {
   display: inline-grid;
   place-items: center;
   vertical-align: middle;
   width: 26px;
   height: 26px;
-  margin: -4px 0;
+  margin: -4px -6px -4px -20px;
   padding: 0;
   border: none;
   border-radius: 50%;

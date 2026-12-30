@@ -1182,11 +1182,12 @@ export class ComparisonPanel {
         .find(Boolean);
       const schoolLabel =
         describeSchool(schoolWalks, view.schoolKey)?.label ?? "School";
-      labelTh.textContent = `${schoolLabel} / GP / Hospital`;
+      const school = document.createElement("span");
+      school.textContent = schoolLabel;
+      const button = schoolWalks && this.handlers.schoolTrigger?.(schoolWalks);
+      labelTh.append(school, button ?? "", " / GP / Hospital");
+      // Name the row without its buttons' names.
       explain(labelTh, notes.services);
-      if (schoolWalks) {
-        labelTh.append(this.handlers.schoolTrigger?.(schoolWalks) ?? "");
-      }
       tr.append(labelTh);
 
       for (const { exp, cell } of entries) {

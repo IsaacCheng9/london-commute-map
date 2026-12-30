@@ -1792,7 +1792,10 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       "School (Outstanding, primary) 14m \u00b7 GP 4m",
     );
     expect(trigger).toHaveBeenCalledWith(schoolWalks);
-    expect(value.contains(button)).toBe(true);
+    expect(button.previousElementSibling!.textContent).toBe(
+      "School (Outstanding, primary) 14m",
+    );
+    expect(button.nextSibling!.textContent).toBe(" \u00b7 GP 4m");
 
     card.setSchoolKey("outstanding_secondary");
     expect(container.contains(value)).toBe(true);
