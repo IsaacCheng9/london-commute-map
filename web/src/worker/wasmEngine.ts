@@ -872,6 +872,12 @@ export class WasmEngine {
     // Keep the nearest rail stop alongside a closer bus stop so bus-inclusive
     // snapshots never degrade rail commutes for non-hub workplace pins.
     pushTarget(railEdge);
+    // Try every station in the pin's own area too, because a quiet neighbour,
+    // such as a river pier, can have the shortest walk.
+    for (const { id, mins } of this.canonicalRailStationsByHex.get(cell) ?? []) {
+      const stop = Number(id);
+      if (stop !== railEdge?.stop) pushTarget({ stop, mins });
+    }
     if (walkEdge && walkEdge.stop !== railEdge?.stop) {
       pushTarget(walkEdge);
     }

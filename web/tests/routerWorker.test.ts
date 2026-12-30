@@ -1493,7 +1493,7 @@ describe("routerWorker message handler", () => {
 
   it("passes configured morning and evening times to WasmEngine and selectively invalidates only changed windows", async () => {
     const { handler, router } = await setupWasm();
-    const [lat, lng] = cellToLatLng(second);
+    const [lat, lng] = cellToLatLng(first);
     // Custom pin snaps to Canary Wharf (stop 0) with a 4-minute office walk.
     const customPin = { label: "Custom", lat, lng };
 
@@ -6181,6 +6181,55 @@ describe("routerWorker message handler", () => {
     expect(place()).toEqual([station(3), undefined]);
     expect(place(["89194e699d7ffff"])).toEqual([station(3), undefined]);
     expect(place([])).toEqual([station(3), undefined]);
+  });
+
+  it("times a pin through every station in its area, not only the closest", () => {
+    const base = makeMockBundle();
+    const [lat, lng] = cellToLatLng(second);
+    const trainMins = [30, 10];
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (stop: number) => ["Embankment Pier", "Embankment"][stop],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: () =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      query_isochrone_with_access: (stop: number) => ({
+        num_hexes: 2,
+        scheduled_mins: [trainMins[stop]!, 0],
+        p50_mins: [trainMins[stop]!, 0],
+        p90_mins: [trainMins[stop]!, 0],
+      }),
+      explain_hex_with_access: vi.fn(),
+    };
+    const engine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      {
+        ...base,
+        walks: {
+          header: { ...base.walks.header, numHexes: 2, numStations: 2, numEdges: 2 },
+          hexH3Indices: [first, second],
+          stationEdgeOffsets: new Uint32Array([0, 1, 2]),
+          edgeHexIds: new Uint16Array([1, 1]),
+          edgeWalkMins: new Uint8Array([3, 4]),
+        },
+      },
+    );
+    const { cells, pinA } = engine.computeIsochrone({
+      requestId: 1,
+      mode: "scheduled",
+      trip: "morning",
+      pinA: { lat, lng, label: "Workplace" },
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+
+    expect(pinA.snappedStationName).toBe("Embankment Pier");
+    expect(cells[0]?.scheduledMins).toBe(14);
   });
 
   it("resolves a rail station with tied 0-min walk hexes to its canonical 0-min cycle hex across walk, cycle, and both", () => {
