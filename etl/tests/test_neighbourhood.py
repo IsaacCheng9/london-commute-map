@@ -1341,12 +1341,15 @@ def test_zip_decompression_size_limits_rejected(
         load_ofcom_broadband_coverage(outer_zip)
 
     # 3. Oversized ONSPD CSV inside ZIP.
+    # ONSPD November 2026 UK CSV is 1,484,728,512 bytes uncompressed.
+    assert nb_mod.MAX_ONSPD_CSV_BYTES > 1_484_728_512
     onspd_zip = tmp_path / "onspd_big.zip"
     with zipfile.ZipFile(onspd_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
             "Data/ONSPD_test.csv",
             "pcds,lat,long,oslaua\n" + ("SW4 7AB,51.4618,-0.1384,E09000032\n" * 20),
         )
+
     monkeypatch.setattr(nb_mod, "MAX_ONSPD_CSV_BYTES", 64)
     with pytest.raises(ValueError, match="exceeds limit"):
         load_onspd_postcodes(onspd_zip)
@@ -1712,3 +1715,49 @@ def test_outer_london_postcode_areas_bromley_tn16_coverage(tmp_path: Path) -> No
     assert row["gigabit_pct"] == 85
     assert row["gigabit_pct"] != NO_DATA_U8
     assert stats["broadband_hexes"] == 1
+
+
+def test_onspd_zip_preserves_neighbouring_commuter_outcodes(
+    tmp_path: Path,
+) -> None:
+    """Read full ONSPD CSV from ZIP so non-London border postcodes remain."""
+    slough_lat, slough_lon = 51.4840, -0.5170
+    ub7_lat, ub7_lon = 51.4840, -0.5047
+    dist_m = haversine_m(slough_lat, slough_lon, ub7_lat, ub7_lon)
+    assert 800.0 < dist_m < POSTCODE_MAX_DIST_M
+
+    full_csv = (
+        "pcds,lat,long,oslaua,doterm\n"
+        f"SL3 0AA,{slough_lat},{slough_lon},E06000039,\n"
+        f"UB7 0AA,{ub7_lat},{ub7_lon},E09000017,\n"
+    )
+    ub_shard_csv = (
+        f"pcds,lat,long,oslaua,doterm\nUB7 0AA,{ub7_lat},{ub7_lon},E09000017,\n"
+    )
+    onspd_zip = tmp_path / "ONSPD_NOV_2026.zip"
+    with zipfile.ZipFile(onspd_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("Data/ONSPD_NOV_2026_UK.csv", full_csv)
+        zf.writestr("Data/multi_csv/ONSPD_NOV_2026_UK_UB.csv", ub_shard_csv)
+
+    ct_csv = tmp_path / "council_tax.csv"
+    ct_csv.write_text("Authority,Band D\nHillingdon,1950.00\n", encoding="utf-8")
+
+    slough_hex = _hex(slough_lat, slough_lon)
+    hillingdon_hex = _hex(ub7_lat, ub7_lon)
+    tbl, _stats = build_neighbourhood_table(
+        target_hexes=[slough_hex, hillingdon_hex],
+        council_tax_source=ct_csv,
+        onspd_path=onspd_zip,
+        osm_path=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    by_hex = {row["hex_h3"]: row for row in tbl.to_dataframe().iter_rows(named=True)}
+    assert by_hex[slough_hex]["outcode"] == "SL3"
+    assert by_hex[slough_hex]["borough_name"] == ""
+    assert by_hex[slough_hex]["council_tax_band_d_gbp"] == 0
+    assert by_hex[hillingdon_hex]["outcode"] == "UB7"
+    assert by_hex[hillingdon_hex]["borough_name"] == "Hillingdon"
+    assert by_hex[hillingdon_hex]["council_tax_band_d_gbp"] == 1950
