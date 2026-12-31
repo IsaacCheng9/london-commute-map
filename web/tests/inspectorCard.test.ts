@@ -2731,7 +2731,7 @@ describe("HexInspectorCard from one area to the next", () => {
     expect(new URL(tfl.href).searchParams.get("InputFrom")).toBe("51.8820,-0.4140");
     park.click();
     const tip = document.querySelector(".figure-tip")!;
-    expect(tip.querySelector("strong")!.textContent).toBe("Wardown Park");
+    expect(tip.querySelector("a")!.textContent).toBe("Wardown Park");
     expect(tip.querySelector("a")!.href).toMatch(/query=51\.9,-0\.42$/);
     expect(listing.href).toContain("LU1");
     card.dispose();

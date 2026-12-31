@@ -136,7 +136,7 @@ it("names the nearest convenience store", () => {
   const button = root.querySelector('[data-place="convenience"] button')!;
   expect(button.textContent).toBe("Convenience store 2m");
   expect(button.getAttribute("aria-description")).toBe(
-    "Unnamed convenience store, Nearest convenience store",
+    "Unnamed convenience store, nearest convenience store",
   );
 });
 

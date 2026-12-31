@@ -311,6 +311,25 @@ def test_three_parks_are_nearest_first(tmp_path: Path) -> None:
     assert len(_parks(tmp_path, [parks[2], parks[4]])) == 1
 
 
+def test_one_park_has_a_name_if_any_in_reach_does(tmp_path: Path) -> None:
+    """Swap the third unnamed park for a further one that people can look up."""
+    lats = (51.5, 51.51, 51.515, 51.52)
+    unnamed = [("", [_square(0.002, lat)]) for lat in lats]
+    nearest = _parks(tmp_path, unnamed)
+    assert [name for _, name in nearest] == ["", "", ""]
+    # Without a name to offer, a further park must not take third place.
+    assert nearest == _parks(tmp_path, unnamed[:3])
+    named = [
+        (name, [_square(0.002, lat)]) for name, lat in (("B", 51.53), ("A", 51.525))
+    ]
+    *first, (mins, name) = _parks(tmp_path, [*unnamed, *named])
+    assert (first, name) == (nearest[:2], "A")
+    assert mins > nearest[2][0]
+    # Keep the nearest three when one of them has a name already.
+    second = [unnamed[0], ("Second", unnamed[1][1]), *unnamed[2:], *named]
+    assert [name for _, name in _parks(tmp_path, second)] == ["", "Second", ""]
+
+
 @pytest.mark.parametrize(
     ("parks", "expected"),
     [
@@ -481,7 +500,9 @@ def test_places_must_give_the_published_minutes(tmp_path: Path) -> None:
             with pytest.raises(ValueError, match=f"{len(parks)} areas, not 4"):
                 check_places(table, whole._replace(parks=parks))
     row = next(row for row, parks in enumerate(places.parks) if len(parks) > 1)
-    for parks in (places.parks[row][::-1], []):
+    first, second = places.parks[row]
+    late, early = (9, second[1]), (5, second[1])
+    for parks in ([second, first], [first, late, early], []):
         changed = [*places.parks]
         changed[row] = parks
         with pytest.raises(ValueError, match="has parks"):
