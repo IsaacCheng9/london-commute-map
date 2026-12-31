@@ -135,17 +135,21 @@ _PERMITTED_FOOT_VALUES: frozenset[str] = frozenset({"yes", "designated", "permis
 _RESTRICTED_FOOT_ALLOW_VALUES: frozenset[str] = frozenset(
     {"yes", "designated", "sidewalk"}
 )
-# Leave out 'separate', which means the pavement is mapped as its own path.
-_WALKABLE_SIDEWALK_VALUES: frozenset[str] = frozenset({"yes", "both", "left", "right"})
+# With 'separate', the pavement is also mapped as its own path.
+_WALKABLE_SIDEWALK_VALUES: frozenset[str] = frozenset(
+    {"yes", "both", "left", "right", "separate"}
+)
 _SIDEWALK_KEYS: tuple[str, ...] = (
     "sidewalk",
     "sidewalk:left",
     "sidewalk:right",
     "sidewalk:both",
 )
-# Trunk roads this slow are mostly ordinary main roads. Of those in London with a
-# pavement tag in December 2026, 87% by length had a pavement.
+# Homes front trunk roads this slow, but seldom faster ones.
 _SLOW_SPEED_LIMITS: frozenset[str] = frozenset({"20 mph", "30 mph"})
+# Most trunk roads this slow have a pavement. Of those in and around London that
+# said either way in December 2026, 75% at 40 mph did, but only 10% at 60 mph.
+_PAVED_SPEED_LIMITS: frozenset[str] = _SLOW_SPEED_LIMITS | {"40 mph"}
 _FORBIDDEN_BICYCLE_VALUES: frozenset[str] = frozenset({"no", "private", "dismount"})
 _PERMITTED_BICYCLE_VALUES: frozenset[str] = frozenset(
     {"yes", "designated", "permissive"}
@@ -428,10 +432,11 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 def is_walkable_way(tags: Mapping[str, str] | Any) -> bool:
     """Return True if OSM way tags describe a pedestrian-accessible way.
 
-    Excludes ways with foot=no/private, ways with access=no/private unless
-    foot=yes/designated/permissive, and motorway/trunk classes unless explicit
-    foot=yes/designated/sidewalk or a walkable sidewalk tag is present. Assumes
-    that a 20 or 30 mph trunk road has a pavement when no tag says either way.
+    Exclude ways with foot=no/private, and ways with access=no/private unless
+    foot=yes/designated/permissive. Motorways need foot=yes/designated/sidewalk
+    or a pavement tag. So do trunk roads, but assume that one of 40 mph or less
+    has a pavement when no tag says either way. Pedestrians are banned from
+    motorroad=yes unless foot says otherwise.
 
     Args:
         tags: Mapping or osmium TagList supporting .get(key).
@@ -451,15 +456,17 @@ def is_walkable_way(tags: Mapping[str, str] | Any) -> bool:
     if access in _FORBIDDEN_ACCESS_VALUES and foot not in _PERMITTED_FOOT_VALUES:
         return False
 
-    if highway in RESTRICTED_HIGHWAYS:
-        sidewalks = {tags.get(key) for key in _SIDEWALK_KEYS} - {None}
-        if foot is None and not sidewalks:
-            return highway == "trunk" and tags.get("maxspeed") in _SLOW_SPEED_LIMITS
-        return foot in _RESTRICTED_FOOT_ALLOW_VALUES or not sidewalks.isdisjoint(
-            _WALKABLE_SIDEWALK_VALUES
-        )
-
-    return highway in WALKABLE_HIGHWAYS
+    if highway not in RESTRICTED_HIGHWAYS:
+        return highway in WALKABLE_HIGHWAYS
+    if foot is not None:
+        return foot in _RESTRICTED_FOOT_ALLOW_VALUES
+    if tags.get("motorroad") == "yes":
+        return False
+    sidewalks = {tags.get(key) for key in _SIDEWALK_KEYS} - {None}
+    if sidewalks:
+        return not sidewalks.isdisjoint(_WALKABLE_SIDEWALK_VALUES)
+    is_trunk = highway in {"trunk", "trunk_link"}
+    return is_trunk and tags.get("maxspeed") in _PAVED_SPEED_LIMITS
 
 
 def is_cyclable_way(tags: Mapping[str, str] | Any) -> bool:
@@ -601,7 +608,13 @@ class _WalkGraphHandler(osmium.SimpleHandler):
                 self._steps_penalty if w.tags.get("highway") == "steps" else 1.0
             )
 
-        if w.tags.get("highway") in _STREET_HIGHWAYS:
+        highway = w.tags.get("highway")
+        # Walks along a bypass are useful, but nobody's walk starts there.
+        if highway in _STREET_HIGHWAYS and (
+            self._access_mode == "cycle"
+            or highway != "trunk"
+            or w.tags.get("maxspeed") in _SLOW_SPEED_LIMITS
+        ):
             self.street_ids.extend([node.ref for node in w.nodes])
 
         has_segment = False
