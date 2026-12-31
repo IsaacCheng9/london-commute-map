@@ -139,6 +139,9 @@ export const DAILY_CAP_GBP = [
 /** Most that a day's off-peak trips cost, however far they go. */
 const OFF_PEAK_CAP_GBP = 16.3;
 
+/** Typical price of a day at a station car park, until someone enters theirs. */
+export const DEFAULT_PARKING_GBP = 8;
+
 export interface TravelCost {
   /** Monthly price in GBP, or null when it cannot be worked out. */
   readonly gbp: number | null;
@@ -503,8 +506,7 @@ export function getRouteTravelCost(
     ticket = { gbp: card.gbp, note: `${formatZones(card)} Travelcard` };
   }
 
-  const getMonthly = (dailyGbp: number) =>
-    Math.round(dailyGbp * ((officeDays * 52) / 12) * 100) / 100;
+  const getMonthly = (dailyGbp: number) => getMonthlyGbp(dailyGbp, officeDays);
   /** Price a month of pay as you go, with daily caps, on one railcard. */
   const getPayAsYouGo = (card: Railcard): number => {
     const fares = [
@@ -551,11 +553,45 @@ export function getRouteTravelCost(
   };
 }
 
+/** Turn a price for each office day into one for a month of 52/12 weeks. */
+const getMonthlyGbp = (dailyGbp: number, officeDays: number) =>
+  Math.round(dailyGbp * ((officeDays * 52) / 12) * 100) / 100;
+
 /**
- * Price monthly travel for an area. With two workplaces, add the cheaper option
- * for each, because the rent and council tax are for the whole home.
+ * Price a month of station parking. Count it once a day for two workplaces, as
+ * if they share the car.
+ */
+const getParkingGbp = ({
+  officeDays = DEFAULT_OFFICE_DAYS,
+  parkingGbp = DEFAULT_PARKING_GBP,
+}: Partial<TravelOptions> = {}) => getMonthlyGbp(parkingGbp, officeDays);
+
+/**
+ * Price monthly travel for an area, with parking if anyone drives to the
+ * station. An unknown fare stays unknown, as parking alone would look cheap.
  */
 export function getTravelCost(
+  exp: PricedRoute,
+  twoWorkplaces: boolean,
+  options?: Omit<RouteCostOptions, "officeWalkMins">,
+): TravelCost {
+  const fares = getFareCost(exp, twoWorkplaces, options);
+  const isDriven = [exp.accessMode, exp.pinAAccessMode, exp.pinBAccessMode]
+    .includes("drive");
+  const parkingGbp = isDriven ? getParkingGbp(options) : 0;
+  if (fares.gbp === null || parkingGbp === 0) return fares;
+  return {
+    ...fares,
+    gbp: fares.gbp + parkingGbp,
+    note: `Includes ${formatMonthlyGbp(parkingGbp).replace("/mo", "")} parking. ${fares.note}`,
+  };
+}
+
+/**
+ * Price monthly tickets. With two workplaces, add the cheaper option for each,
+ * because the rent and council tax are for the whole home.
+ */
+function getFareCost(
   exp: PricedRoute,
   twoWorkplaces: boolean,
   options?: Omit<RouteCostOptions, "officeWalkMins">,
@@ -610,7 +646,7 @@ export function getMonthlyTotal(
 
 /** Price the route behind every area, once for each different route. */
 export function getAreaTravel(
-  { h3Indexes, routes, pinA, pinB }: AreaRoutes,
+  { h3Indexes, routes, pinA, pinB, drives }: AreaRoutes,
   options: Omit<RouteCostOptions, "officeWalkMins">,
 ): AreaTravel {
   const prices = routes.map(
@@ -623,7 +659,9 @@ export function getAreaTravel(
   );
   const travelGbp = Float64Array.from(pinA, (route, i) => {
     const a = prices[route]!.gbp;
-    return (pinB ? addTravelGbp(a, prices[pinB[i]!]!.gbp) : a) ?? NaN;
+    const gbp = pinB ? addTravelGbp(a, prices[pinB[i]!]!.gbp) : a;
+    const parkingGbp = drives.has(h3Indexes[i]!) ? getParkingGbp(options) : 0;
+    return (gbp ?? NaN) + parkingGbp;
   });
   const upTo = new Set(
     h3Indexes.filter(

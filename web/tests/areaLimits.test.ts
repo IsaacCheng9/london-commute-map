@@ -851,6 +851,27 @@ describe("area limits in the app", () => {
     expect(sentTypes()).toContain("AREA_TRAVEL");
   });
 
+  it("prices travel again for a new parking price", async () => {
+    await start("?access=drive&overlay=total");
+    const totals = () =>
+      drawn.at(-1)!.map((hex) => hex.totalGbp);
+    const before = totals();
+    sent.length = 0;
+    const box = [...document.querySelectorAll(".current-home__row")]
+      .find((row) => row.textContent.startsWith("Station parking"))!
+      .querySelector("input")!;
+    box.value = "0";
+    box.dispatchEvent(new Event("change"));
+    await settle();
+    expect(sentTypes()).toEqual(["AREA_TRAVEL"]);
+    // Five days at 8 pounds is 173.33 a month, and other areas don't change.
+    const saved = totals().map((total, i) => before[i]! - total);
+    expect(new Set(saved.map((gbp) => Math.round(gbp / 10)))).toEqual(
+      new Set([0, 17]),
+    );
+    expect(window.location.search).toBe("?access=drive&parking=0&overlay=total");
+  });
+
   it("prices the routes that the limit on changes allows", async () => {
     await start("?overlay=total");
     const drawnTotals = () =>

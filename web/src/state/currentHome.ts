@@ -21,15 +21,22 @@ export function getHomeHex({ lat, lng }: Pick<PinInput, "lat" | "lng">): string 
 }
 
 /**
- * Read a typed monthly cost such as "1,250". Return null when it is empty, or
+ * Read a typed price such as "1,250". Return null when it is empty, or
  * undefined when it is not a sensible amount.
  */
-export function parseHousingGbp(text: string): number | null | undefined {
+export function parsePounds(
+  text: string,
+  max: number,
+): number | null | undefined {
   const digits = text.replace(/[\s,\u00a3]/g, "");
   if (digits === "") return null;
   const gbp = /^\d+(\.\d{1,2})?$/.test(digits) ? Number(digits) : NaN;
-  return gbp <= MAX_HOUSING_GBP ? gbp : undefined;
+  return gbp <= max ? gbp : undefined;
 }
+
+/** Read a typed monthly rent or council tax, as `parsePounds` does. */
+export const parseHousingGbp = (text: string) =>
+  parsePounds(text, MAX_HOUSING_GBP);
 
 /** Read a value kept in this browser, or null when there is none to trust. */
 export function readPrivate(key: string): any {

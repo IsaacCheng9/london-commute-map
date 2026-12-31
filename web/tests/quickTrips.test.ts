@@ -337,7 +337,12 @@ describe("quick trips in the app", () => {
       seen.push(request.type);
       if (request.type === "INIT") {
         const { requestId } = request;
-        await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+        await reply({
+          type: "INIT_READY",
+          requestId,
+          engineSource: "demo",
+          hasDrives: true,
+        });
       } else if (request.type === "COMPUTE_ISOCHRONE") {
         const result = engine.computeIsochrone(request.payload);
         const cells = result.cells.filter(({ h3Index }) =>
@@ -574,8 +579,9 @@ describe("quick trips in the app", () => {
       morningArriveMins: 450,
       eveningDepartMins: 1170,
       maxCutoffMins: 75,
-      accessMode: "cycle",
+      accessMode: "drive",
       maxAccessMins: 15,
+      parkingGbp: 17.25,
       walkSpeed: "slower",
       maxChanges: 1,
       includeBuses: false,

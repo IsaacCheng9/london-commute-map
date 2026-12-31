@@ -1476,6 +1476,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       requestId: 1,
       engineSource: "wasm",
       hasCycles: false,
+      hasDrives: false,
       hasBuses: false,
       hasCrime: false,
       transitNetwork: {
@@ -1512,6 +1513,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       requestId: 2,
       engineSource: "wasm",
       hasCycles: false,
+      hasDrives: false,
       hasBuses: false,
       hasCrime: false,
       transitNetwork: {

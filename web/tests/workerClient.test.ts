@@ -328,8 +328,8 @@ describe("RouterWorkerClient", () => {
       travelGbp: Float64Array.of(1),
       upTo: new Set<string>(),
     };
-    const old = client.areaTravel(request, { officeDays: 5, railcard: "none" });
-    const latest = client.areaTravel(request, { officeDays: 1, railcard: "none" });
+    const old = client.areaTravel(request, { officeDays: 5, railcard: "none", parkingGbp: 8 });
+    const latest = client.areaTravel(request, { officeDays: 1, railcard: "none", parkingGbp: 8 });
     await expect(old).rejects.toBeInstanceOf(SupersededRequestError);
     port.emit({ type: "AREA_TRAVEL_RESULT", requestId: 1, areaTravel });
     const settled = vi.fn();

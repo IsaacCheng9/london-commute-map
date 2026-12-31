@@ -1474,7 +1474,7 @@ export class CommuteMapController {
     const rentText = formatHousing(hex.medianRentGbp, "/mo");
     const priceText = formatHousing(hex.medianPriceKGbp, "k");
 
-    const accessUnit = hex.accessMode === "cycle" ? "cycle" : "walk";
+    const accessUnit = hex.accessMode ?? "walk";
     const prefix =
       station && walkMins !== undefined && walkMins >= 0
         ? `${station} (${walkMins}m ${accessUnit}) \u00b7 `

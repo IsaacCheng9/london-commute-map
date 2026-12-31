@@ -88,7 +88,7 @@ function guideHtml(): string {
         <div>
           <section>
             <h3>How to read it</h3>
-            <p>Colours show the door-to-door time. Blue is quickest and red is slowest. Grey areas have no route within your walking, cycling or changes limit, or a bad day makes them too late to time. Once you set a budget, areas over it or without a rent figure go grey too.</p>
+            <p>Colours show the door-to-door time. Blue is quickest and red is slowest. Grey areas have no route within your limits on changes or on getting to a station, or a bad day makes them too late to time. Once you set a budget, areas over it or without a rent figure go grey too.</p>
             <div class="legend-bar" style="background: linear-gradient(90deg, ${gradient})"></div>
             <div class="legend-labels">${ticks}</div>
             <dl>
@@ -102,7 +102,7 @@ function guideHtml(): string {
           <section>
             <h3>Where the numbers come from</h3>
             <ul>
-              <li><strong>Journey times</strong> are estimates from published timetables, walking times and simulated delays. They do not change with today's disruption.</li>
+              <li><strong>Journey times</strong> are estimates from published timetables, walking times and simulated delays. They do not change with today's disruption. If you choose to drive to the station, they leave out road traffic and whether the car park is full.</li>
               <li><strong>National Rail, Elizabeth line and Overground</strong> times, where shown, use Rail Delivery Group data converted by <a href="https://github.com/planarnetwork/gb-transit" target="_blank" rel="noopener noreferrer">gb-transit</a>. Without line-level data, their delays are averages for each train operator from the <a href="https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/" target="_blank" rel="noopener noreferrer">Office of Rail and Road</a>.</li>
               <li><strong>Rents</strong> are area estimates from official statistics, not live listings.</li>
               <li><strong>Crime</strong> is police-recorded crime per 1,000 residents. It covers offences such as violence, burglary and vehicle crime, but not shoplifting or drugs. Places with many visitors can look worse.</li>

@@ -1225,7 +1225,7 @@ describe("monthly cost display", () => {
         .getAttribute("aria-description");
     };
     expect(explained()).not.toContain(notes.railcard);
-    card.setTravelOptions({ officeDays: 5, railcard: "anytime" });
+    card.setTravelOptions({ officeDays: 5, railcard: "anytime", parkingGbp: 8 });
     expect(explained()).toContain(notes.railcard);
   });
 

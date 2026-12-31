@@ -7,6 +7,7 @@ import {
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
 import { parseOfficeDays } from "../ui/officeDays";
 import { withOfficeWalk } from "../ui/officeWalk";
+import { parseParkingGbp } from "../ui/parkingRow";
 import { parseRailcard } from "../ui/railcard";
 import {
   SHORTLIST_WEIGHT_PRESETS,
@@ -31,6 +32,8 @@ import {
   formatClockMins,
   getOfficeHub,
   hubToPinInput,
+  clampMaxAccessMins,
+  defaultMaxAccessMinsFor,
   maxAccessMinsFor,
   type AccessMode,
   type OfficeHub,
@@ -546,7 +549,7 @@ function appendPinParams(
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] = [
   ...AREA_LIMIT_KEYS,
-  ..."mode trip am pm cutoff access walk speed changes buses highspeed rent beds maxCrime school days railcard sort w overlay lines couple a al aw b bl bw hex cmp qt".split(
+  ..."mode trip am pm cutoff access walk speed changes buses highspeed rent beds maxCrime school days railcard parking sort w overlay lines couple a al aw b bl bw hex cmp qt".split(
     " ",
   ),
 ];
@@ -605,6 +608,10 @@ export function parseUrlState(search: string, base: AppState): AppState {
   const schoolKey = SCHOOL_KEYS.find((key) => key === school);
   const officeDays = parseOfficeDays(params.get("days"));
   const railcard = parseRailcard(params.get("railcard"));
+  const parking = params.get("parking") ?? "";
+  const parkingGbp = STRICT_FLOAT_RE.test(parking)
+    ? parseParkingGbp(parking)
+    : undefined;
   const shortlistSort = parseShortlistSort(params.get("sort"));
   const shortlistWeights = parseShortlistWeights(params.get("w"));
   const overlayMode = parseOverlayMode(params.get("overlay"));
@@ -622,7 +629,10 @@ export function parseUrlState(search: string, base: AppState): AppState {
     eveningDepartMins: eveningDepartMins ?? base.eveningDepartMins,
     maxCutoffMins: maxCutoffMins ?? base.maxCutoffMins,
     accessMode: accessMode ?? base.accessMode,
-    maxAccessMins: maxAccessMins ?? base.maxAccessMins,
+    maxAccessMins: clampMaxAccessMins(
+      maxAccessMins ?? base.maxAccessMins,
+      accessMode ?? base.accessMode,
+    ),
     walkSpeed: walkSpeed ?? base.walkSpeed,
     maxChanges: maxChanges ?? base.maxChanges,
     includeBuses: includeBuses ?? base.includeBuses,
@@ -634,6 +644,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     schoolKey: schoolKey ?? base.schoolKey,
     officeDays: officeDays ?? base.officeDays,
     railcard: railcard ?? base.railcard,
+    parkingGbp: parkingGbp ?? base.parkingGbp,
     shortlistSort: shortlistSort ?? base.shortlistSort,
     shortlistWeights: shortlistWeights ?? base.shortlistWeights,
     overlayMode: overlayMode ?? base.overlayMode,
@@ -695,7 +706,7 @@ export function serializeUrlState(state: AppState): string {
     MIN_ACCESS_MINS,
     maxAccessMinsFor(state.accessMode),
   );
-  if (maxAccess !== DEFAULT_STATE.maxAccessMins) {
+  if (maxAccess !== defaultMaxAccessMinsFor(state.accessMode)) {
     parts.push(`walk=${maxAccess}`);
   }
 
@@ -754,6 +765,14 @@ export function serializeUrlState(state: AppState): string {
 
   if (state.railcard !== DEFAULT_STATE.railcard) {
     parts.push(`railcard=${state.railcard}`);
+  }
+
+  // The price has no effect, and no box to change it, without driving.
+  if (
+    state.accessMode === "drive" &&
+    state.parkingGbp !== DEFAULT_STATE.parkingGbp
+  ) {
+    parts.push(`parking=${state.parkingGbp}`);
   }
 
   if (

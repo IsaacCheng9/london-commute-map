@@ -5,6 +5,8 @@ import { formatRailcard, RAILCARD_OPTIONS, type Railcard } from "./railcard";
 export interface TravelOptions {
   readonly officeDays: number;
   readonly railcard: Railcard;
+  /** Daily price of station parking, for areas that drive there. */
+  readonly parkingGbp: number;
 }
 
 /** Turn the choices in a finished row label into menus that change them. */

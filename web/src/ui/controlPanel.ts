@@ -38,6 +38,8 @@ import type { CurrentHome } from "../state/currentHome";
 import { buildOfficeWalkRow } from "./officeWalk";
 import { CurrentHomeSection } from "./currentHomeSection";
 import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
+import { DEFAULT_PARKING_GBP } from "./monthlyCost";
+import { buildParkingRow } from "./parkingRow";
 import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
 import { buildWalkSpeedRow } from "./walkSpeedRow";
@@ -55,6 +57,7 @@ import {
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
+  defaultMaxAccessMinsFor,
   maxAccessMinsFor,
   type AccessMode,
   type MaxChanges,
@@ -95,38 +98,13 @@ interface SheetDragState {
   horizontalAborted: boolean;
 }
 
-function formatAccessModeLabel(mode: AccessMode): string {
-  switch (mode) {
-    case "walk":
-      return "Walk";
-    case "cycle":
-      return "Cycle";
-    case "both":
-      return "Both";
-  }
-}
-
-function formatMaxAccessLabel(mode: AccessMode): string {
-  switch (mode) {
-    case "walk":
-      return "Max Walk";
-    case "cycle":
-      return "Max Cycle";
-    case "both":
-      return "Max Access";
-  }
-}
-
-function formatMaxAccessTitle(mode: AccessMode): string {
-  switch (mode) {
-    case "walk":
-      return "Max Walk to Station";
-    case "cycle":
-      return "Max Cycle to Station";
-    case "both":
-      return "Max Access to Station";
-  }
-}
+/** Each way to a station: its button, the name of its limit, and a hint. */
+const ACCESS_TEXT: Record<AccessMode, readonly [string, string, string]> = {
+  walk: ["Walk", "Max Walk", ""],
+  cycle: ["Cycle", "Max Cycle", ""],
+  both: ["Both", "Max Access", "Walk or cycle to station"],
+  drive: ["Drive", "Max Drive and Parking", "Drive or walk to station"],
+};
 
 const TRIP_OPTIONS: readonly (readonly [WeekdayTrip, string])[] = [
   ["morning", "To work (arrive)"],
@@ -147,20 +125,18 @@ function formatMobileSummary(state: AppState): [string, string] {
   const base = ` ${limit}${horizon} \u00b7 ${state.maxCutoffMins}m`;
   const accessChanged = state.accessMode !== DEFAULT_APP_STATE.accessMode;
   const maxAccessChanged =
-    state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins;
+    state.maxAccessMins !== defaultMaxAccessMinsFor(state.accessMode);
   if (!accessChanged && !maxAccessChanged) {
     return [workplace, base];
   }
   if (maxAccessChanged) {
-    const unit =
-      state.accessMode === "cycle"
-        ? "cycle"
-        : state.accessMode === "both"
-          ? "walk/cycle"
-          : "walk";
+    const unit = state.accessMode === "both" ? "walk/cycle" : state.accessMode;
     return [workplace, `${base} \u00b7 \u2264${state.maxAccessMins}m ${unit}`];
   }
-  const modeLabel = state.accessMode === "cycle" ? "Cycle" : "Walk/Cycle";
+  const modeLabel =
+    state.accessMode === "both"
+      ? "Walk/Cycle"
+      : ACCESS_TEXT[state.accessMode][0];
   return [workplace, `${base} \u00b7 ${modeLabel}`];
 }
 
@@ -192,7 +168,9 @@ function countMoreOptions(state: AppState): number {
     state.coupleMode !== DEFAULT_APP_STATE.coupleMode,
     state.quickTripPlaces.length > 0,
     state.accessMode !== DEFAULT_APP_STATE.accessMode,
-    state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins,
+    state.maxAccessMins !== defaultMaxAccessMinsFor(state.accessMode),
+    state.accessMode === "drive" &&
+      state.parkingGbp !== DEFAULT_APP_STATE.parkingGbp,
     state.walkSpeed !== DEFAULT_APP_STATE.walkSpeed,
     state.maxChanges !== DEFAULT_APP_STATE.maxChanges,
     state.hasBuses && state.includeBuses !== DEFAULT_APP_STATE.includeBuses,
@@ -260,6 +238,7 @@ export interface ControlPanelHandlers {
   readonly onEveningDepartChange: (mins: number) => void;
   readonly onCutoffChange: (mins: number) => void;
   readonly onAccessModeChange: (mode: AccessMode) => void;
+  readonly onParkingChange?: (gbpPerDay: number) => void;
   readonly onMaxAccessMinsChange: (mins: number) => void;
   readonly onWalkSpeedChange?: (walkSpeed: WalkSpeed) => void;
   readonly onMaxChangesChange?: (maxChanges: MaxChanges) => void;
@@ -376,6 +355,10 @@ export class ControlPanel {
   );
   private readonly maxChangesSelect: HTMLSelectElement;
   private readonly accessModeButtons = new Map<AccessMode, HTMLButtonElement>();
+  private readonly driveNote = document.createElement("p");
+  private readonly parkingRow = buildParkingRow((gbp) =>
+    this.handlers.onParkingChange?.(gbp),
+  );
   private readonly maxAccessLabelEl: HTMLLabelElement;
   private readonly maxAccessSlider: HTMLInputElement;
   private readonly maxAccessValueEl: HTMLElement;
@@ -882,12 +865,6 @@ export class ControlPanel {
     maxAccessRow.className = "slider-row";
     this.maxAccessLabelEl = document.createElement("label");
     this.maxAccessLabelEl.htmlFor = "max-access-slider";
-    this.maxAccessLabelEl.textContent = formatMaxAccessLabel(
-      DEFAULT_APP_STATE.accessMode,
-    );
-    this.maxAccessLabelEl.title = formatMaxAccessTitle(
-      DEFAULT_APP_STATE.accessMode,
-    );
     this.maxAccessValueEl = document.createElement("span");
     this.maxAccessValueEl.className = "slider-value";
     maxAccessRow.append(this.maxAccessLabelEl, this.maxAccessValueEl);
@@ -918,7 +895,7 @@ export class ControlPanel {
       btn.type = "button";
       btn.className = "segmented-control__btn";
       btn.dataset.accessMode = mode;
-      btn.textContent = formatAccessModeLabel(mode);
+      btn.textContent = ACCESS_TEXT[mode][0];
       btn.addEventListener("click", () =>
         this.handlers.onAccessModeChange(mode),
       );
@@ -926,6 +903,8 @@ export class ControlPanel {
       accessModeGroup.appendChild(btn);
     }
     accessRow.append(accessModeLabel, accessModeGroup);
+    this.driveNote.className = "snap-caption";
+    this.driveNote.setAttribute("role", "status");
 
     const changesRow = document.createElement("div");
     changesRow.className = "inline-control-row";
@@ -1145,7 +1124,9 @@ export class ControlPanel {
           this.currentHome.root,
           this.flats?.root ?? "",
           accessRow,
+          this.driveNote,
           maxAccessField,
+          this.parkingRow.root,
           this.walkSpeedRow.root,
           changesRow,
           togglesRow,
@@ -1570,18 +1551,28 @@ export class ControlPanel {
 
     for (const [mode, btn] of this.accessModeButtons.entries()) {
       const active = mode === state.accessMode;
-      const disabled = mode !== "walk" && !state.hasCycles;
+      const disabled =
+        (mode === "cycle" || mode === "both") && !state.hasCycles;
+      if (mode === "drive") btn.hidden = !state.hasDrives;
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-pressed", String(active));
       btn.disabled = disabled;
       btn.title = disabled
         ? "Cycling data unavailable in this snapshot"
-        : mode === "both"
-          ? "Walk or cycle to station"
-          : "";
+        : ACCESS_TEXT[mode][2];
     }
-    this.maxAccessLabelEl.textContent = formatMaxAccessLabel(state.accessMode);
-    this.maxAccessLabelEl.title = formatMaxAccessTitle(state.accessMode);
+    const isDrive = state.accessMode === "drive";
+    this.driveNote.textContent = !isDrive
+      ? state.drivesStatus === "failed"
+        ? "Drive times didn't load. Choose Drive to try again."
+        : ""
+      : state.drivesStatus !== "ready"
+        ? "Loading drive times\u2026"
+        : `Uses whichever is quicker: a drive, with 5 min to park and walk in, or a walk of up to 30 min. \u00a3${DEFAULT_PARKING_GBP} a day is typical for parking, so enter your own price, or 0 if someone drops you off.`;
+    this.parkingRow.update(isDrive, state.parkingGbp);
+    const [, limitName] = ACCESS_TEXT[state.accessMode];
+    this.maxAccessLabelEl.textContent = limitName;
+    this.maxAccessLabelEl.title = `${limitName} to Station`;
     this.maxAccessSlider.max = String(maxAccessMinsFor(state.accessMode));
     this.maxAccessSlider.value = String(state.maxAccessMins);
     this.maxAccessValueEl.textContent = `${state.maxAccessMins} mins`;

@@ -48,6 +48,7 @@ import {
   formatSoldPriceSample,
 } from "./housing";
 import {
+  DEFAULT_PARKING_GBP,
   formatHomeZone,
   formatMonthlyGbp,
   getMonthlyTotal,
@@ -247,6 +248,7 @@ export class HexInspectorCard {
   private travelOptions: TravelOptions = {
     officeDays: DEFAULT_OFFICE_DAYS,
     railcard: DEFAULT_RAILCARD,
+    parkingGbp: DEFAULT_PARKING_GBP,
   };
   private redrawCosts?: () => void;
   private h3Index = "";
@@ -416,12 +418,14 @@ export class HexInspectorCard {
   }
 
   /** Update the costs in place, keeping the scroll position and focus. */
-  public setTravelOptions({ officeDays, railcard }: TravelOptions): void {
-    const current = this.travelOptions;
-    if (officeDays === current.officeDays && railcard === current.railcard) {
-      return;
-    }
-    this.travelOptions = { officeDays, railcard };
+  public setTravelOptions({
+    officeDays,
+    railcard,
+    parkingGbp,
+  }: TravelOptions): void {
+    const options = { officeDays, railcard, parkingGbp };
+    if (JSON.stringify(options) === JSON.stringify(this.travelOptions)) return;
+    this.travelOptions = options;
     const focused = document.activeElement;
     this.redrawCosts?.();
     this.redrawHome?.();
@@ -515,7 +519,7 @@ export class HexInspectorCard {
     const walkTag = document.createElement("span");
     walkTag.textContent = headerDirectWalkOnly
       ? `${explanation.walkMins} min direct walk${homebound ? " home" : ""}`
-      : `${explanation.walkMins} min ${headerAccessMode === "cycle" ? "cycle" : "walk"} ${homebound ? "home" : "to station"}`;
+      : `${explanation.walkMins} min ${headerAccessMode} ${homebound ? "home" : "to station"}`;
 
     const areaParts = [
       explanation.neighbourhood?.boroughName?.trim(),
@@ -1512,15 +1516,17 @@ export class HexInspectorCard {
     const resolvedOfficeStationName =
       officeStationName ?? pin.snappedStationName;
     const resolvedOfficeWalkMins = officeWalkMins ?? pin.snapWalkMins;
-    const homeAccessLabel =
-      accessMode === "cycle"
-        ? homebound
-          ? `Cycle home from ${stationName}`
-          : `Cycle to ${stationName}`
-        : homebound
-          ? `Walk home from ${stationName}`
-          : `Walk to ${stationName}`;
-    const homeWalk = this.walkItem(homeAccessLabel, walkMins);
+    const verb = { walk: "Walk", cycle: "Cycle", drive: "Drive" }[accessMode];
+    const homeWalk = this.walkItem(
+      `${verb} ${homebound ? "home from" : "to"} ${stationName}`,
+      walkMins,
+    );
+    if (accessMode === "drive") {
+      const note = document.createElement("p");
+      note.className = "snap-caption";
+      note.textContent = `${homebound ? "Includes 5 min to walk to the car." : "Includes 5 min to park and walk in."} Leaves out traffic on the day and whether the car park is full.`;
+      homeWalk.append(note);
+    }
     const officeWalk = this.walkItem(
       homebound
         ? `Walk to ${resolvedOfficeStationName}`

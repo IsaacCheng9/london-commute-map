@@ -496,9 +496,7 @@ export function buildTopAreasShortlist(
     const accessMode: ResolvedAccessMode | null =
       walkMins === null
         ? null
-        : cell.accessMode === "cycle"
-          ? "cycle"
-          : "walk";
+        : (cell.accessMode ?? "walk");
 
     eligible.push({
       hexId: cell.h3Index,
@@ -1391,8 +1389,7 @@ export class ShortlistPanel {
 
         const walkEl = document.createElement("span");
         walkEl.className = "shortlist-row__walk";
-        const accessUnit = area.accessMode === "cycle" ? "cycle" : "walk";
-        walkEl.textContent = `${area.walkMins}m ${accessUnit}`;
+        walkEl.textContent = `${area.walkMins}m ${area.accessMode ?? "walk"}`;
 
         metaEl.append(sepEl, walkEl);
       }
