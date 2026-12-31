@@ -201,7 +201,7 @@ class Station:
 
 @dataclass(frozen=True, slots=True)
 class WalkGraph:
-    """Pedestrian or bicycle routing graph extracted from OSM ways.
+    """Walking, cycling or driving routing graph extracted from OSM ways.
 
     Number the points from 0 in order of OSM node ID and keep them in flat
     arrays, because dictionaries of the 6.7 million around London take 7 GB.
@@ -212,8 +212,8 @@ class WalkGraph:
         offsets: Where each point's links start in the next two arrays, plus
             the total. The links of point i are offsets[i]:offsets[i + 1].
         neighbours: Point number at the far end of each link, searching outward
-            (symmetric in walk mode; directed and reversed from direction of
-            travel in cycle mode).
+            (symmetric in walk mode; otherwise directed and reversed from the
+            direction of travel).
         secs: Travel seconds along each link.
         ways_parsed: Count of routable OSM ways contributing edges.
         home_cells: H3 cells that a residential street runs through.
@@ -372,12 +372,12 @@ def _validate_parameters(
     """Validate access-shed build parameters before parsing OSM data.
 
     Args:
-        max_walk_mins: Maximum access cutoff in minutes (0..=45 in 'walk' mode,
-            0..=30 in 'cycle' mode).
+        max_walk_mins: Maximum access cutoff in minutes (0 to the mode's
+            maximum: 45 for 'walk', 30 for 'cycle' and 20 for 'drive').
         walk_speed_kmh: Travel speed in km/h (> 0).
         max_snap_m: Maximum station-to-graph snap radius in metres (>= 0).
         steps_penalty: Multiplicative cost penalty on highway=steps (>= 1).
-        access_mode: Access mode, either 'walk' or 'cycle'.
+        access_mode: Access mode: 'walk', 'cycle' or 'drive'.
         access_overhead_mins: Fixed station overhead in minutes (>= 0).
 
     Raises:
@@ -565,7 +565,7 @@ def _cycle_way_directions(tags: Mapping[str, str] | Any) -> tuple[bool, bool]:
 
 
 class _WalkGraphHandler(osmium.SimpleHandler):
-    """Extract pedestrian or bicycle routing edges from one or more OSM files."""
+    """Extract routing edges for one access mode from one or more OSM files."""
 
     def __init__(
         self,
@@ -806,8 +806,9 @@ def extract_walk_graph(
     Args:
         osm_path: Path to an .osm.pbf or .osm XML file, or a non-empty
             sequence of paths to merge into one graph.
-        walk_speed_kmh: Travel speed in km/h (defaults to 4.8 in 'walk' mode
-            and 15.0 in 'cycle' mode).
+        walk_speed_kmh: Travel speed in km/h (defaults to 4.8 for 'walk' and
+            15.0 for 'cycle'). Unused in 'drive' mode, where each road has
+            its own.
         steps_penalty: Time multiplier applied to highway=steps ways in 'walk'
             mode.
         access_mode: Routing network mode: 'walk', 'cycle' or 'drive'.
@@ -1056,7 +1057,7 @@ def _dijkstra_bounded(
     """Run single-source Dijkstra pruned strictly at max_walk_secs.
 
     Args:
-        graph: Pedestrian or bicycle WalkGraph.
+        graph: WalkGraph for one access mode.
         start: Number of the point to start from.
         initial_secs: Initial access seconds (snap time plus any fixed
             overhead) to reach the first point from the station.
@@ -1155,17 +1156,16 @@ def compute_walks_table(
     country outside London is left out.
 
     Args:
-        graph: Pedestrian or bicycle WalkGraph.
+        graph: WalkGraph for one access mode.
         stations: Sequence of stations with contiguous station_id 0..N-1.
         max_walk_mins: Inclusive access-time cutoff in minutes (defaults to
-            the maximum: 45 in 'walk' mode and 30 in 'cycle' mode).
-        walk_speed_kmh: Travel speed in km/h used for snap distance timing
-            (defaults to 4.8 in 'walk' mode and 15.0 in 'cycle' mode).
+            the maximum: 45 for 'walk', 30 for 'cycle' and 20 for 'drive').
+        walk_speed_kmh: Speed in km/h between the station (or car park) and
+            the nearest node (defaults to 4.8 for 'walk' and 15.0 otherwise).
         max_snap_m: Maximum station-to-graph snap distance in metres.
-        access_mode: Access mode, either 'walk' or 'cycle'.
-        access_overhead_mins: Fixed station overhead in minutes added to
-            network travel times (defaults to 0.0 in 'walk' mode and 2.0 in
-            'cycle' mode).
+        access_mode: Access mode: 'walk', 'cycle' or 'drive'.
+        access_overhead_mins: Fixed station overhead in minutes (defaults to
+            0.0 for 'walk', 2.0 for 'cycle' and 5.0 for 'drive').
 
     Returns:
         WalksComputeResult containing the validated WalksTable and snap stats.
@@ -1668,16 +1668,17 @@ def build_walks(
         parquet_out: Optional path for a (station_id, hex_h3, walk_mins) ZSTD
             Parquet export.
         max_walk_mins: Maximum access cutoff in minutes (defaults to the
-            maximum: 45 in 'walk' mode and 30 in 'cycle' mode).
-        walk_speed_kmh: Travel speed in km/h (defaults to 4.8 in 'walk' mode
-            and 15.0 in 'cycle' mode).
+            maximum: 45 for 'walk', 30 for 'cycle' and 20 for 'drive').
+        walk_speed_kmh: Travel speed in km/h (defaults to 4.8 for 'walk' and
+            15.0 otherwise). It only affects the way out of the car park in
+            'drive' mode.
         max_snap_m: Maximum station-to-graph snap radius in metres (default
             300.0).
         steps_penalty: Multiplicative penalty for highway=steps in 'walk' mode
             (default 1.25).
-        access_mode: Access mode, either 'walk' or 'cycle' (default 'walk').
+        access_mode: Access mode: 'walk' (default), 'cycle' or 'drive'.
         access_overhead_mins: Fixed station overhead in minutes (defaults to
-            0.0 in 'walk' mode and 2.0 in 'cycle' mode).
+            0.0 for 'walk', 2.0 for 'cycle' and 5.0 for 'drive').
 
     Returns:
         WalksBuildResult summarising the generated snapshot and statistics.
