@@ -144,6 +144,9 @@ impl std::error::Error for QueryError {}
 #[derive(Debug, Clone, Copy)]
 pub struct RaptorQuery<'a> {
     pub target_stops: &'a [u16],
+    /// Minutes to walk between each target stop and the workplace, or none if
+    /// people work at the stop.
+    pub target_walks: &'a [u8],
     pub mode: QueryMode,
     pub time_mins: u16,
     pub max_rounds: u8,
@@ -155,6 +158,7 @@ impl<'a> RaptorQuery<'a> {
     pub const fn arrive_by(target_stops: &'a [u16], arrival_mins: u16, window_mask: u8) -> Self {
         Self {
             target_stops,
+            target_walks: &[],
             mode: QueryMode::ArriveBy,
             time_mins: arrival_mins,
             max_rounds: DEFAULT_MAX_ROUNDS,
@@ -166,6 +170,7 @@ impl<'a> RaptorQuery<'a> {
     pub const fn depart_after(target_stops: &'a [u16], depart_mins: u16, window_mask: u8) -> Self {
         Self {
             target_stops,
+            target_walks: &[],
             mode: QueryMode::DepartAfter,
             time_mins: depart_mins,
             max_rounds: DEFAULT_MAX_ROUNDS,
@@ -455,7 +460,9 @@ impl<const N: usize> Labels for [Planned; N] {
         let mut fewer = Planned::NEVER;
         for label in self {
             // Nobody rides on just to arrive in the minutes that rank higher.
-            if label.arrive() >= end || (at..EARLY).contains(&label.arrive()) {
+            // Riding on beats a longer walk that takes as long.
+            let is_tie = label.arrive() == end && label.ride() == NO_RIDE;
+            if !is_tie && (label.arrive() >= end || (at..EARLY).contains(&label.arrive())) {
                 *label = Planned::new(end, stop, NO_RIDE);
             }
             // That can leave a journey with fewer rides ranked first, which
@@ -596,8 +603,11 @@ pub(crate) struct Search<'a> {
     /// First and last minutes that the search looks at.
     first: u16,
     limit: u16,
-    /// Walk from each stop to the nearest target stop.
+    /// Walk from each stop to the workplace, or to the nearest target stop.
     finish: Vec<u16>,
+    /// Walk to the workplace from each target stop, for journeys without a
+    /// ride. People may cycle or drive to a stop near work.
+    no_ride: Vec<u16>,
     /// Whether each stop has rail trips, and buses or boats.
     kinds: Vec<[bool; 2]>,
     /// Walks that someone could take before boarding at each stop: where from,
@@ -661,6 +671,7 @@ impl<'a> Search<'a> {
             first,
             limit,
             finish: vec![UNREACHABLE; num_stops],
+            no_ride: vec![UNREACHABLE; num_stops],
             kinds: vec![[false; 2]; num_stops],
             walk_starts: Vec::new(),
             walks: Vec::new(),
@@ -670,12 +681,18 @@ impl<'a> Search<'a> {
             arrive: vec![0; num_stops],
             open: Open::AnyRides(Vec::new()),
         };
-        for &target in query.target_stops {
-            search.finish[usize::from(target)] = 0;
+        for (i, &target) in query.target_stops.iter().enumerate() {
+            let last = query.target_walks.get(i).copied();
+            let last_mins = u16::from(last.unwrap_or(0));
+            let finish = &mut search.finish[usize::from(target)];
+            *finish = last_mins.min(*finish);
+            search.no_ride[usize::from(target)] = last_mins;
             let (stops, walks) = search.walks_to(target);
             for (&stop, &walk) in stops.iter().zip(walks) {
-                let finish = &mut search.finish[usize::from(stop)];
-                *finish = (*finish).min(walk.into());
+                if last.is_none() || can_walk_on(timetable, target, stop) {
+                    let finish = &mut search.finish[usize::from(stop)];
+                    *finish = (last_mins + u16::from(walk)).min(*finish);
+                }
             }
         }
         search.collect_calls(
@@ -739,11 +756,11 @@ impl<'a> Search<'a> {
             _ => at,
         };
         let mut choices: Vec<Option<Choice>> = search
-            .finish
+            .no_ride
             .iter()
             .map(|&walk| {
-                (walk == 0).then_some(Choice {
-                    leave: goal,
+                Some(Choice {
+                    leave: goal.checked_sub(walk)?,
                     arrive: rank_end(goal),
                     rides: 0,
                     ride: NO_RIDE,
@@ -767,6 +784,7 @@ impl<'a> Search<'a> {
             durations: vec![UNREACHABLE; num_stops],
             departures: vec![UNREACHABLE; num_stops],
             target_stops: query.target_stops.to_vec(),
+            target_walks: query.target_walks.to_vec(),
             first_rides: vec![NO_RIDE; num_stops],
             rides: Vec::new(),
         };
@@ -846,16 +864,6 @@ impl<'a> Search<'a> {
         );
     }
 
-    /// Return whether people can walk between `home`, where their journey starts
-    /// (or ends), and `stop`, as well as between their home and `home`.
-    fn can_walk_on(&self, home: u16, stop: u16) -> bool {
-        let modes = |stop: u16| {
-            let routes = self.timetable.routes_at_stop(stop.into()).iter();
-            routes.map(|&route| self.timetable.route_transit_mode(route.into()))
-        };
-        modes(home).len() == 0 && modes(stop).all(|mode| mode != TransitMode::Bus)
-    }
-
     /// List the walks to each stop, leaving out those from a stop where nobody
     /// starts or gets off.
     fn list_walks(&mut self) {
@@ -864,7 +872,7 @@ impl<'a> Search<'a> {
         for stop in 0..self.kinds.len() as u16 {
             let (peers, walks) = self.walks_to(stop);
             for (&peer, &walk) in peers.iter().zip(walks) {
-                if self.can_walk_on(peer, stop) {
+                if can_walk_on(self.timetable, peer, stop) {
                     self.walks.push((peer, FIRST_WALK, walk));
                 } else if self.kinds[usize::from(peer)] != [false; 2] {
                     self.walks.push((peer, WALK, walk));
@@ -1012,7 +1020,7 @@ impl<'a> Search<'a> {
         let mut open = vec![L::NEVER; self.leave.len()];
         for (stop, &leave) in self.leave.iter().enumerate() {
             if leave != UNREACHABLE {
-                let can_walk = |peer| self.can_walk_on(stop as u16, peer);
+                let can_walk = |peer| can_walk_on(self.timetable, stop as u16, peer);
                 self.reach_from(&mut open, stop as u16, L::within(leave, 1), can_walk);
             }
         }
@@ -1199,15 +1207,6 @@ impl<'a> Search<'a> {
                     }
                 },
             );
-            for (stop, found) in found.iter_mut().enumerate() {
-                let leave = leave[stop];
-                *found = match *found {
-                    _ if self.finish[stop] == 0 => 0,
-                    _ if leave == UNREACHABLE => UNREACHABLE,
-                    NEVER.. => UNREACHABLE,
-                    at => at.max(arrive[stop]) - leave,
-                };
-            }
         } else {
             // On the mirrored clock, find the last minute to leave home and
             // still reach the workplace when people really left it. Only the
@@ -1237,17 +1236,31 @@ impl<'a> Search<'a> {
                     }
                 },
             );
-            for (stop, found) in found.iter_mut().enumerate() {
-                let (leave, arrive) = (leave[stop], arrive[stop]);
-                let at = *found;
-                *found = if self.finish[stop] == 0 {
-                    0
-                } else if leave == UNREACHABLE || at + MAX_LATE_HOME_MINS < leave {
-                    UNREACHABLE
-                } else {
-                    arrive - at.min(leave)
-                };
-            }
+        }
+        self.count_mins(found);
+    }
+
+    /// Turn the minute found for each stop on a simulated day into how long the
+    /// planned journey takes. That is the arrival at work, or on the way back,
+    /// the mirrored minute of getting home.
+    fn count_mins(&self, found: &mut [u16]) {
+        for (stop, found) in found.iter_mut().enumerate() {
+            let (leave, arrive) = (self.leave[stop], self.arrive[stop]);
+            // Someone by work can walk there instead of waiting for a train.
+            let no_ride = self.no_ride[stop];
+            *found = if leave == UNREACHABLE {
+                UNREACHABLE
+            } else if self.mode == QueryMode::ArriveBy {
+                match leave.saturating_add(no_ride).min(*found) {
+                    NEVER.. => UNREACHABLE,
+                    at => at.max(arrive) - leave,
+                }
+            } else {
+                match arrive.saturating_sub(no_ride).max(*found) {
+                    at if at + MAX_LATE_HOME_MINS < leave => UNREACHABLE,
+                    at => arrive - at.min(leave),
+                }
+            };
         }
     }
 
@@ -1428,6 +1441,16 @@ fn settle<L: Labels>(
     }
 }
 
+/// Return whether people can walk between `end`, where their journey starts or
+/// ends, and `stop`, as well as between their home or work and `end`.
+fn can_walk_on(timetable: &Timetable, end: u16, stop: u16) -> bool {
+    let modes = |stop: u16| {
+        let routes = timetable.routes_at_stop(stop.into()).iter();
+        routes.map(|&route| timetable.route_transit_mode(route.into()))
+    };
+    modes(end).len() == 0 && modes(stop).all(|mode| mode != TransitMode::Bus)
+}
+
 /// Return the shortest time to change at one stop.
 const fn change_mins(both_rail: bool) -> u16 {
     if both_rail {
@@ -1446,6 +1469,7 @@ pub struct RaptorResult {
     /// Minute each journey leaves its first stop, or [`UNREACHABLE`].
     pub departures: Vec<u16>,
     target_stops: Vec<u16>,
+    target_walks: Vec<u8>,
     first_rides: Vec<u32>,
     rides: Vec<Ride>,
 }
@@ -1491,7 +1515,8 @@ impl RaptorResult {
 
     /// List the legs of the journey planned for `stop_id`, in the order people
     /// travel: towards a target stop for [`QueryMode::ArriveBy`], or from one
-    /// for [`QueryMode::DepartAfter`].
+    /// for [`QueryMode::DepartAfter`]. A walk between a target stop and the
+    /// workplace has no name at the workplace's end.
     pub fn reconstruct_legs(
         &self,
         stop_id: u16,
@@ -1514,11 +1539,53 @@ impl RaptorResult {
             at = current.alight;
             ride = current.next;
         }
-        legs.extend(self.walk_leg(at, &self.target_stops, timetable));
+        if self.target_walks.is_empty() {
+            legs.extend(self.walk_leg(at, &self.target_stops, timetable));
+        } else {
+            let targets = self.target_stops.iter().zip(&self.target_walks);
+            let ends = targets.filter_map(|(&target, &last)| {
+                if target == at {
+                    return Some((last.into(), target, last));
+                }
+                // Without a ride, people walk straight there from their stop.
+                if legs.is_empty() {
+                    return None;
+                }
+                let (_, walk) = self.nearest(at, &[target], timetable)?;
+                can_walk_on(timetable, target, at).then_some((
+                    u16::from(walk) + u16::from(last),
+                    target,
+                    last,
+                ))
+            });
+            let (_, target, last) = ends.min().expect("a journey ends near the workplace");
+            legs.extend(self.walk_leg(at, &[target], timetable));
+            let mut walk = self.describe_walk([target; 2], last, timetable);
+            let workplace = if to_work {
+                &mut walk.to_stop_name
+            } else {
+                &mut walk.from_stop_name
+            };
+            workplace.clear();
+            legs.push(walk);
+        }
         if !to_work {
             legs.reverse();
         }
         legs
+    }
+
+    /// Find the nearest of `ends` to walk to from `stop`, with its minutes.
+    fn nearest(&self, stop: u16, ends: &[u16], timetable: &Timetable) -> Option<(u16, u8)> {
+        let (peers, walks) = if self.mode == QueryMode::ArriveBy {
+            timetable.transfers_from(stop.into())
+        } else {
+            timetable.transfers_to(stop.into())
+        };
+        let walks = peers.iter().copied().zip(walks.iter().copied());
+        walks
+            .filter(|(peer, _)| ends.contains(peer))
+            .min_by_key(|&(_, walk)| walk)
     }
 
     /// Describe the shortest walk from `stop` to one of `ends`, if any.
@@ -1526,19 +1593,16 @@ impl RaptorResult {
         if ends.contains(&stop) {
             return None;
         }
-        let to_work = self.mode == QueryMode::ArriveBy;
-        let (peers, walks) = if to_work {
-            timetable.transfers_from(stop.into())
-        } else {
-            timetable.transfers_to(stop.into())
-        };
-        let (&end, &walk) = peers
-            .iter()
-            .zip(walks)
-            .filter(|(peer, _)| ends.contains(peer))
-            .min_by_key(|&(_, walk)| walk)?;
-        let (from, to) = if to_work { (stop, end) } else { (end, stop) };
-        Some(JourneyLeg {
+        let (end, walk) = self.nearest(stop, ends, timetable)?;
+        Some(self.describe_walk([stop, end], walk, timetable))
+    }
+
+    fn describe_walk(&self, mut ends: [u16; 2], mins: u8, timetable: &Timetable) -> JourneyLeg {
+        if self.mode == QueryMode::DepartAfter {
+            ends.reverse();
+        }
+        let [from, to] = ends;
+        JourneyLeg {
             kind: LegKind::Transfer,
             route_name: None,
             mode: None,
@@ -1548,12 +1612,12 @@ impl RaptorResult {
             to_stop_name: timetable.stop_name(to.into()).to_owned(),
             departure_mins: None,
             arrival_mins: None,
-            duration_mins: walk.into(),
+            duration_mins: mins.into(),
             delay_profile_id: None,
             p_cancel_bps: 0,
             p50_delay_s: 0,
             p90_delay_s: 0,
-        })
+        }
     }
 
     fn ride_leg(&self, ride: &Ride, timetable: &Timetable, delays: &DelayTable) -> JourneyLeg {

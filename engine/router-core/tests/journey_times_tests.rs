@@ -29,6 +29,11 @@ const TIME: u16 = 500;
 /// Build a small network with loops, skipped stops, and walks of 1 to 6 minutes.
 /// With `has_far_trains`, start some up to four hours from the chosen time.
 fn build_random_network(rng: &mut Xoshiro256StarStar, has_far_trains: bool) -> Timetable {
+    let builder = add_random_network(rng, has_far_trains);
+    builder.build().expect("valid random network")
+}
+
+fn add_random_network(rng: &mut Xoshiro256StarStar, has_far_trains: bool) -> TimetableBuilder {
     let mut builder = TimetableBuilder::new();
     for stop in 0..STOPS {
         builder.add_stop(format!("Stop {stop}"));
@@ -85,7 +90,7 @@ fn build_random_network(rng: &mut Xoshiro256StarStar, has_far_trains: bool) -> T
             );
         }
     }
-    builder.build().expect("valid random network")
+    builder
 }
 
 /// List every stop and minute that someone could arrive at after setting off
@@ -256,6 +261,7 @@ fn journeys_match_a_slow_exact_search() {
             for max_rounds in 1..=DEFAULT_MAX_ROUNDS {
                 let query = RaptorQuery {
                     target_stops: &[work],
+                    target_walks: &[],
                     mode,
                     time_mins: TIME,
                     max_rounds,
@@ -340,6 +346,7 @@ fn time_line(
     let tt = builder.build().unwrap();
     let query = RaptorQuery {
         target_stops: &[office],
+        target_walks: &[],
         mode,
         time_mins,
         max_rounds: DEFAULT_MAX_ROUNDS,
@@ -714,6 +721,7 @@ fn a_day_without_delays_goes_as_planned() {
             for max_rounds in 1..=DEFAULT_MAX_ROUNDS {
                 let query = RaptorQuery {
                     target_stops: &target,
+                    target_walks: &[],
                     mode,
                     time_mins: TIME,
                     max_rounds,
@@ -956,5 +964,194 @@ fn equal_journeys_name_the_nearer_stop() {
             assert_eq!(routes.routes, [shown.legs], "{mode:?}");
             assert_eq!(routes.uses_extra, [access == "cycle"]);
         }
+    }
+}
+
+#[test]
+fn walks_to_the_workplace_match_a_stop_without_services_there() {
+    let mut rng = Xoshiro256StarStar::seed_from_u64(23);
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: vec![],
+        delay_quantiles_s: vec![],
+    };
+    let (mut trips, mut walked_on) = (0, 0);
+    let (mut walks_only, mut saved_late) = ([0, 0], 0);
+    for network in 0..DELAY_FREE_NETWORKS {
+        let same_rng = rng.clone();
+        let tt = build_random_network(&mut rng, network % 2 == 1);
+        let ends: Vec<(u16, u8)> = (0..STOPS)
+            .map(|stop| (stop, rng.next_bounded_u16(27) as u8))
+            .filter(|&(_, walk)| (1..10).contains(&walk))
+            .collect();
+        let (targets, walks): (Vec<_>, Vec<_>) = ends.iter().copied().unzip();
+        let day_delays: Vec<u16> = (0..tt.num_trips())
+            .map(|_| rng.next_bounded_u16(4) * rng.next_bounded_u16(4))
+            .collect();
+        for mode in [QueryMode::ArriveBy, QueryMode::DepartAfter] {
+            // Link the workplace to the stops in reach, and through a station
+            // entrance, which has no services, to its platforms.
+            let mut builder = add_random_network(&mut same_rng.clone(), network % 2 == 1);
+            let work = builder.add_stop("");
+            let mut link = |stop: u16, walk: u8| match mode {
+                QueryMode::ArriveBy => builder.add_transfer(stop, work, walk),
+                QueryMode::DepartAfter => builder.add_transfer(work, stop, walk),
+            };
+            for &(end, last) in &ends {
+                link(end, last);
+                let (peers, walks) = match mode {
+                    QueryMode::ArriveBy => tt.transfers_to(end.into()),
+                    QueryMode::DepartAfter => tt.transfers_from(end.into()),
+                };
+                for (&stop, &walk) in peers.iter().zip(walks) {
+                    let mut routes = tt.routes_at_stop(stop.into()).iter();
+                    let has_buses = routes
+                        .any(|&route| tt.route_transit_mode(route.into()) == TransitMode::Bus);
+                    if tt.routes_at_stop(end.into()).is_empty() && !has_buses {
+                        link(stop, walk + last);
+                    }
+                }
+            }
+            let linked = builder.build().unwrap();
+            let target = [work];
+            for max_rounds in [2, DEFAULT_MAX_ROUNDS] {
+                let query = RaptorQuery {
+                    target_stops: &targets,
+                    target_walks: &walks,
+                    mode,
+                    time_mins: TIME,
+                    max_rounds,
+                    window_mask: WINDOW_WEEKDAY_AM,
+                };
+                let linked_query = RaptorQuery {
+                    target_stops: &target,
+                    target_walks: &[],
+                    ..query
+                };
+                let context = format!("network {network}, {mode:?}, {max_rounds} rides");
+                if targets.is_empty() {
+                    continue;
+                }
+                let planned = run_raptor(&tt, &query).unwrap();
+                let expected = run_raptor(&linked, &linked_query).unwrap();
+                let day = time_day(&tt, &query, &day_delays).unwrap();
+                let expected_day = time_day(&linked, &linked_query, &day_delays).unwrap();
+                for stop in 0..STOPS {
+                    let index = usize::from(stop);
+                    let context = format!("{context}, stop {stop}");
+                    let (depart, mins) = (expected.departures[index], expected.durations[index]);
+                    let mut plan = (depart, mins, expected_day[index]);
+                    // Nobody in the other network walks the whole way, but
+                    // people who cycle or drive to a stop by work can.
+                    let last = ends.iter().find(|&&(end, _)| end == stop);
+                    let last = last.map(|&(_, walk)| u16::from(walk));
+                    if let Some(last) = last {
+                        // Count the wait for the half hour to start or end.
+                        let wait = match mode {
+                            _ if mins == UNREACHABLE => 0,
+                            QueryMode::ArriveBy => {
+                                (TIME - CHOICE_MINS).saturating_sub(depart + mins)
+                            }
+                            QueryMode::DepartAfter => depart.saturating_sub(TIME + CHOICE_MINS),
+                        };
+                        plan = match mode {
+                            _ if mins.saturating_add(wait) < last => {
+                                (depart, mins, plan.2.min(last))
+                            }
+                            QueryMode::ArriveBy => (TIME - last, last, last),
+                            QueryMode::DepartAfter => (TIME, last, last),
+                        };
+                        walks_only[usize::from(mode == QueryMode::ArriveBy)] +=
+                            usize::from(plan.1 == last && plan.1 < mins);
+                        saved_late += usize::from(plan.2 < expected_day[index] && mins < last);
+                    }
+                    let found = (
+                        planned.departures[index],
+                        planned.durations[index],
+                        day[index],
+                    );
+                    assert_eq!(found, plan, "{context}");
+
+                    let legs = planned.reconstruct_legs(stop, &tt, &delays);
+                    let expected = expected.reconstruct_legs(stop, &linked, &delays);
+                    if found.1 == UNREACHABLE {
+                        assert!(legs.is_empty(), "{context}");
+                        continue;
+                    }
+                    if !legs.iter().any(|leg| leg.kind == LegKind::Transit) {
+                        let [walk] = &legs[..] else {
+                            panic!("one walk to the workplace, {context}: {legs:?}");
+                        };
+                        let mut names = [&walk.from_stop_name[..], &walk.to_stop_name];
+                        if mode == QueryMode::DepartAfter {
+                            names.reverse();
+                        }
+                        assert_eq!(names, [&format!("Stop {stop}")[..], ""], "{context}");
+                        assert_eq!(Some(walk.duration_mins), last, "{context}");
+                        continue;
+                    }
+                    assert_eq!(leg_times(&legs), leg_times(&expected), "{context}");
+                    let rides = |legs: &[JourneyLeg]| -> Vec<JourneyLeg> {
+                        let is_ride = |leg: &&JourneyLeg| leg.kind == LegKind::Transit;
+                        legs.iter().filter(is_ride).cloned().collect()
+                    };
+                    assert_eq!(rides(&legs), rides(&expected), "{context}");
+                    // Name the stop that people walk from, but not the workplace.
+                    let is_last = |leg: &JourneyLeg| match mode {
+                        QueryMode::ArriveBy => leg.to_stop_name.is_empty(),
+                        QueryMode::DepartAfter => leg.from_stop_name.is_empty(),
+                    };
+                    let last = legs.iter().filter(|leg| is_last(leg)).collect::<Vec<_>>();
+                    let [last] = last[..] else {
+                        panic!("one walk to the workplace, {context}: {legs:?}");
+                    };
+                    assert!(
+                        ends.iter().any(|&(end, walk)| last.from_stop_id == end
+                            && last.duration_mins == u16::from(walk)
+                            && [&last.from_stop_name, &last.to_stop_name]
+                                .contains(&&format!("Stop {end}"))),
+                        "{context}: {last:?}"
+                    );
+                    trips += 1;
+                    walked_on += usize::from(legs.len() > expected.len());
+                }
+            }
+        }
+    }
+    assert!(trips > 10_000 && walked_on > 100, "{trips} {walked_on}");
+    // Late days when walking from the stop beats waiting for the train.
+    assert!(walks_only.iter().all(|&n| n > 1_000), "{walks_only:?}");
+    assert!(saved_late > 100, "{saved_late}");
+}
+
+#[test]
+fn riding_on_beats_a_longer_walk_that_takes_as_long() {
+    for mode in [QueryMode::ArriveBy, QueryMode::DepartAfter] {
+        let mut builder = TimetableBuilder::new();
+        let [home, far, near] = ["Home", "Far", "Near"].map(|name| builder.add_stop(name));
+        let (stops, times) = if mode == QueryMode::ArriveBy {
+            (vec![home, far, near], vec![510, 525, 530])
+        } else {
+            (vec![near, far, home], vec![550, 555, 570])
+        };
+        let line = builder.add_route("Line", TransitMode::Tube, 1, stops);
+        let profile = NO_DELAY_PROFILE;
+        builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+        let tt = builder.build().unwrap();
+        let query = RaptorQuery {
+            target_walks: &[10, 5],
+            mode,
+            ..RaptorQuery::arrive_by(&[1, 2], 540, WINDOW_WEEKDAY_AM)
+        };
+        let planned = run_raptor(&tt, &query).unwrap();
+        assert_eq!(planned.durations[usize::from(home)], 25, "{mode:?}");
+        let delays = DelayTable {
+            flags: 0,
+            p_cancel_bps: vec![],
+            delay_quantiles_s: vec![],
+        };
+        let legs = planned.reconstruct_legs(home, &tt, &delays);
+        let walk = legs.iter().find(|leg| leg.kind == LegKind::Transfer);
+        assert_eq!(walk.unwrap().duration_mins, 5, "{mode:?}");
     }
 }

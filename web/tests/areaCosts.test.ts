@@ -237,6 +237,124 @@ describe("travel for every area", () => {
   });
 });
 
+describe("a searched workplace", () => {
+  it.each(REQUESTS)("counts the engine's walk from its best stop once (%#)", (request) => {
+    const { engine, hexes, router } = makeEngine();
+    const WORKPLACE = 3;
+    const workplace_stop = vi.fn(() => WORKPLACE);
+    Object.assign(router, {
+      workplace_stop,
+      stops_near: () => [0, 6, 2, 9],
+      ride_timing: vi.fn(),
+    });
+    // Mark the workplace by a walk that has no name at that end.
+    const explain = router.explain_hex_with_access.getMockImplementation()!;
+    const list = router.hex_routes_with_access.getMockImplementation()!;
+    const addWalk = (legs: ReturnType<typeof explain>["legs"], direction: number) => {
+      if (legs.length === 0) return legs;
+      const station = direction === 0 ? legs.at(-1)!.to_stop_name : legs[0]!.from_stop_name;
+      const walk = {
+        ...legs[0]!,
+        kind: "Transfer" as unknown as "Transit",
+        from_stop_name: direction === 0 ? station : "",
+        to_stop_name: direction === 0 ? "" : station,
+        duration_mins: 6,
+      };
+      return direction === 0 ? [...legs, walk] : [walk, ...legs];
+    };
+    router.explain_hex_with_access.mockImplementation((...args) => {
+      const found = explain(...args);
+      return args[1] === WORKPLACE
+        ? { ...found, departure_mins: 490, legs: addWalk(found.legs, args[2]) }
+        : found;
+    });
+    router.hex_routes_with_access.mockImplementation((...args) => {
+      const found = list(...args);
+      return args[0] === WORKPLACE
+        ? { ...found, routes: found.routes.map((legs) => addWalk(legs, args[1])) }
+        : found;
+    });
+
+    const [lat, lng] = cellToLatLng(hexes[1]!);
+    const pin = { lat, lng, label: "Pin" };
+    for (const pins of [
+      { pinA: pin, pinB: request.pinB },
+      { pinA: request.pinA, pinB: pin },
+    ]) {
+      const asked = { ...request, ...pins };
+      const side = pins.pinA === pin ? "A" : "B";
+      const { cells, ...map } = engine.computeIsochrone({
+        ...asked,
+        requestId: 1,
+        maxCutoffMins: 90,
+      });
+      const routes = engine.areaRoutes(asked);
+      const [ids, shown] =
+        side === "A" ? [routes.pinA, map.pinA] : [routes.pinB!, map.pinB!];
+      expect(shown).toMatchObject({
+        snappedStationName: "the quickest station or stop nearby",
+        snapWalkMins: 0,
+      });
+      const byArea = new Map(cells.map((cell) => [cell.h3Index, cell]));
+      for (const [i, hex] of hexes.entries()) {
+        const { explanation } = priceDetails(engine, hex, asked);
+        const cell = byArea.get(hex);
+        expect(cell?.scheduledMins).toBe(explanation.scheduledMins);
+        expect(cell?.p90Mins).toBe(explanation.p90Mins);
+        const legs = side === "A" ? explanation.legs : explanation.pinBLegs!;
+        if (legs.length === 0) continue;
+        const end = legs[isHomebound(request.trip) ? 0 : legs.length - 1]!;
+        const station = isHomebound(request.trip) ? end.fromStop : end.toStop;
+        // Time the ride to the real stops, as other calls reject the number.
+        const ride = explanation.ridesRequest!.rides.find(
+          ({ workplace }) => (workplace ?? "A") === side,
+        )!;
+        expect(ride.args.slice(6, 8)).toEqual([
+          Uint16Array.of(0, 2),
+          Uint8Array.of(6, 9),
+        ]);
+        // Show the walk as the office walk, and not among the legs as well.
+        expect(legs).toHaveLength(1);
+        expect(explanation).toMatchObject({
+          [`pin${side}OfficeStationName`]: station,
+          [`pin${side}OfficeWalkMins`]: 6,
+        });
+        expect(routes.routes[ids[i]!]).toMatchObject({
+          officeWalkMins: 6,
+          legs: [{ fromStop: legs[0]!.fromStop, toStop: legs[0]!.toStop }],
+        });
+      }
+    }
+    expect(workplace_stop).toHaveBeenCalledWith(BigInt(`0x${hexes[1]}`));
+    // The engine counts the walk, so keep the time that people chose.
+    const times = resolveCommuteTimes(request);
+    const chosen = isHomebound(request.trip)
+      ? times.eveningDepartMins
+      : times.morningArriveMins;
+    const searches = router.query_isochrone_with_access.mock.calls;
+    expect(searches.some(([stop]) => stop === WORKPLACE)).toBe(true);
+    expect(searches.every(([, , time]) => time === chosen)).toBe(true);
+  });
+
+  it("uses the nearest stops if the engine cannot place it", () => {
+    const { engine, hexes, router } = makeEngine();
+    Object.assign(router, { workplace_stop: () => undefined });
+    const [lat, lng] = cellToLatLng(hexes[1]!);
+    const { pinA } = engine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: { lat, lng, label: "Pin" },
+      pinB: null,
+      maxCutoffMins: 90,
+    });
+    expect(pinA).toMatchObject({
+      snappedStationName: "Canary Wharf",
+      snapWalkMins: 4,
+    });
+  });
+});
+
 describe("high-speed trains", () => {
   it("keep the walk to a dropped pin in the route without them", async () => {
     const { engine, hexes } = makeEngine(await readGoldenTimetable([17, 16]), [
@@ -712,8 +830,8 @@ function makeEngine(timetableBytes?: Uint8Array, saved?: Savings) {
         route_name:
           route === HIGH_SPEED ? "Southeastern High Speed to Kent" : "Ride",
         mode,
-        from_stop_name: from,
-        to_stop_name: to,
+        from_stop_name: from as string,
+        to_stop_name: to as string,
         duration_mins: 10 + route,
         departure_mins: 500,
         p_cancel_bps: 30,

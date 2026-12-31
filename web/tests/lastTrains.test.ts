@@ -18,6 +18,9 @@ import type {
 import type { WasmRouterBindings } from "../src/worker/wasmEngine";
 import { readGoldenTimetable } from "./goldenTimetable";
 
+/** Choose for someone who works at the station. */
+const choose = (times: number[]) => chooseLastTrain([[0, times]]);
+
 const at = (time: string) => {
   const [hours, mins] = time.split(":").map(Number);
   // A night runs from the evening to 04:00.
@@ -32,13 +35,13 @@ afterEach(() => vi.unstubAllGlobals());
 describe("choosing the last train home", () => {
   it("takes the last one on an ordinary night", () => {
     const times = night(["22:30", 40], ["23:30", 45], ["00:34", 50]);
-    expect(chooseLastTrain(times)).toEqual({ leaveMins: at("00:34") });
-    expect(chooseLastTrain([])).toBeUndefined();
+    expect(choose(times)).toEqual({ leaveMins: at("00:34") });
+    expect(choose([])).toBeUndefined();
   });
 
   it("skips one that takes over half an hour longer than usual", () => {
     const start: [string, number][] = [["23:00", 33], ["23:30", 33], ["00:13", 33]];
-    const last = (mins: number) => chooseLastTrain(night(...start, ["00:20", mins]));
+    const last = (mins: number) => choose(night(...start, ["00:20", mins]));
     expect(last(63)).toEqual({ leaveMins: at("00:20") });
     expect(last(64)).toEqual({ leaveMins: at("00:13") });
   });
@@ -46,13 +49,30 @@ describe("choosing the last train home", () => {
   it("never waits for the first trains of the morning", () => {
     const morning: [string, number][] = [["03:10", 30], ["03:20", 30]];
     const times = night(["23:30", 30], ["00:30", 30], ...morning);
-    expect(chooseLastTrain(times)).toEqual({ leaveMins: at("00:30") });
-    expect(chooseLastTrain(night(...morning))).toBeUndefined();
+    expect(choose(times)).toEqual({ leaveMins: at("00:30") });
+    expect(choose(night(...morning))).toBeUndefined();
+  });
+
+  it("tells a night train by when it goes, not by when to leave work", () => {
+    const times = night(["00:20", 30], ["02:20", 30]);
+    expect(chooseLastTrain([[10, times]])).toEqual({ leaveMins: at("00:10") });
+  });
+
+  it.each([
+    // A gap counts if the train that ends it goes after midnight, even if
+    // people leave work before then.
+    { before: ["22:55", "00:05", "01:10"], nightGapMins: 70 },
+    { before: ["22:30", "23:55", "01:00"], nightGapMins: 77 },
+  ])("counts night trains and gaps by when trains go %#", ({ before, nightGapMins }) => {
+    // People leave work at 02:07, when ordinary last trains still run.
+    const times = night(...[...before, "02:17"].map((time): [string, number] => [time, 30]));
+    const last = { leaveMins: at("02:07"), nightGapMins };
+    expect(chooseLastTrain([[10, times]])).toEqual(last);
   });
 
   it("recognises trains that run all night", () => {
     const hourly = night(["23:40", 40], ["00:40", 40], ["01:35", 40], ["02:40", 40]);
-    expect(chooseLastTrain(hourly)).toEqual({
+    expect(choose(hourly)).toEqual({
       leaveMins: at("02:40"),
       nightGapMins: 65,
     });
@@ -126,6 +146,7 @@ describe("finding last trains in the worker", () => {
     isDamaged = false,
     masks = [4, 4] as [number, number],
     hasBuses = false,
+    near = undefined as readonly number[] | undefined,
   } = {}) {
     const journeys_home = vi.fn((_home: Uint16Array, _from: number, _mask: number) =>
       Uint16Array.from(night(["23:30", 40], ["00:34", 40])),
@@ -187,6 +208,7 @@ describe("finding last trains in the worker", () => {
               stop_name: (stop: number) => names[stop],
               has_cycles: () => true,
               load_drives: () => undefined,
+              ...(near && { workplace_stop: () => 3, stops_near: () => near }),
               hex_h3_indices_for_access: () =>
                 walks.hexH3Indices.map((h3) => BigInt(`0x${h3}`)),
             }),
@@ -313,6 +335,42 @@ describe("finding last trains in the worker", () => {
       expect(await ask([home], { pin })).toMatchObject({
         lastTrains: { [home]: { leaveMins: at("00:30") - walk } },
       });
+    }
+  });
+
+  it("compares every station near a searched workplace by when to leave work", async () => {
+    // Pimlico is nearer than Victoria. King's Cross is by home as well.
+    const { ask, journeys_home } = await setUp({ near: [0, 20, 1, 25, 2, 3] });
+    const [lat, lng] = cellToLatLng(between);
+    const pin = { label: "Work", lat, lng };
+    const last = async (fromVictoria: [string, number]) => {
+      journeys_home.mockImplementation((_home, from) =>
+        Uint16Array.from(night(["23:30", 40], from === 0 ? fromVictoria : ["00:10", 40])),
+      );
+      const answer = await ask([home], { pin });
+      return (answer as { lastTrains: Record<string, unknown> }).lastTrains[home];
+    };
+    // Leave at 00:07 for Pimlico, or at 00:10 for the later train.
+    expect(await last(["00:27", 40])).toEqual({ leaveMins: at("00:07") });
+    expect(await last(["00:30", 40])).toEqual({ leaveMins: at("00:10") });
+    // Count the longer walk in how much longer than usual that takes.
+    expect(await last(["00:30", 60])).toEqual({ leaveMins: at("00:07") });
+    // Nobody needs a train from a station that they can walk home from.
+    expect(new Set(journeys_home.mock.calls.map(([, from]) => from))).toEqual(
+      new Set([0, 2]),
+    );
+  });
+
+  it("needs no train if home is near the station nearest a searched workplace", async () => {
+    const [lat, lng] = cellToLatLng(between);
+    const pin = { label: "Work", lat, lng };
+    for (const [near, trains] of [
+      [[0, 20, 1, 5], 0],
+      [[0, 5, 1, 20], 1],
+    ] as const) {
+      const { ask, journeys_home } = await setUp({ near });
+      await ask([home], { pin });
+      expect(journeys_home).toHaveBeenCalledTimes(trains);
     }
   });
 

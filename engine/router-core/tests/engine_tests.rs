@@ -968,6 +968,7 @@ fn in_round_stop_mark_does_not_skip_downstream_route_depart_after() {
     // With max_rounds = 1, C must be reached in round 1 via Transfer(A->B) + R1.
     let q1 = RaptorQuery {
         target_stops: &target,
+        target_walks: &[],
         mode: QueryMode::DepartAfter,
         time_mins: 480,
         max_rounds: 1,
@@ -982,6 +983,7 @@ fn in_round_stop_mark_does_not_skip_downstream_route_depart_after() {
     // With DEFAULT_MAX_ROUNDS = 4, F must be reached across 4 transit legs.
     let q4 = RaptorQuery {
         target_stops: &target,
+        target_walks: &[],
         mode: QueryMode::DepartAfter,
         time_mins: 480,
         max_rounds: DEFAULT_MAX_ROUNDS,
@@ -1072,6 +1074,7 @@ fn in_round_stop_mark_does_not_skip_downstream_route_arrive_by() {
     let target = [stop_f];
     let query = RaptorQuery {
         target_stops: &target,
+        target_walks: &[],
         mode: QueryMode::ArriveBy,
         time_mins: 540,
         max_rounds: DEFAULT_MAX_ROUNDS,

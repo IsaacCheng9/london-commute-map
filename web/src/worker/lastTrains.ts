@@ -19,27 +19,40 @@ const ALL_NIGHT_FROM_MINS = 26 * 60 + 15;
 const MAX_NIGHT_GAP_MINS = 90;
 
 /**
- * Choose the last journey home worth taking from leaving and arriving times,
- * which come in pairs from the last to the first.
+ * Choose the last journey home worth taking. Each station near work has its
+ * walk, then pairs of leaving and arriving times from the last to the first.
  */
-export function chooseLastTrain(times: ArrayLike<number>): LastTrain | undefined {
-  const journeys = Array.from({ length: times.length / 2 }, (_, i) => ({
-    leave: times[2 * i]!,
-    mins: times[2 * i + 1]! - times[2 * i]!,
-  }));
+export function chooseLastTrain(
+  stations: readonly (readonly [walkMins: number, times: ArrayLike<number>])[],
+): LastTrain | undefined {
+  let soonest = Infinity;
+  const journeys = stations
+    .flatMap(([walkMins, times]) =>
+      Array.from({ length: times.length / 2 }, (_, i) => ({
+        train: times[2 * i]!,
+        leave: times[2 * i]! - walkMins,
+        arrive: times[2 * i + 1]!,
+        mins: times[2 * i + 1]! - times[2 * i]! + walkMins,
+      })),
+    )
+    .sort((a, b) => b.leave - a.leave || a.arrive - b.arrive)
+    // Leave out any that a later one from another station catches up.
+    .filter(({ arrive }) => arrive < soonest && (soonest = arrive));
   const byLength = journeys.map(({ mins }) => mins).sort((a, b) => a - b);
   const usual = byLength[Math.floor(byLength.length / 2)]!;
   let nightGapMins = 0;
   let last: number | undefined;
-  for (const { leave, mins } of journeys.reverse()) {
+  let isAllNight = false;
+  for (const { train, leave, mins } of journeys.reverse()) {
     if (mins > usual + MAX_EXTRA_MINS) continue;
     const gap = leave - (last ?? -Infinity);
-    if (leave >= ALL_NIGHT_FROM_MINS && gap > MAX_NIGHT_GAP_MINS) break;
-    if (leave >= 24 * 60 && last) nightGapMins = Math.max(nightGapMins, gap);
+    if (train >= ALL_NIGHT_FROM_MINS && gap > MAX_NIGHT_GAP_MINS) break;
+    if (train >= 24 * 60 && last) nightGapMins = Math.max(nightGapMins, gap);
     last = leave;
+    isAllNight = train >= ALL_NIGHT_FROM_MINS;
   }
   if (last === undefined) return undefined;
-  return { leaveMins: last, ...(last >= ALL_NIGHT_FROM_MINS && { nightGapMins }) };
+  return { leaveMins: last, ...(isAllNight && { nightGapMins }) };
 }
 
 /** Find an area's last train, or nothing if none is known or needed. */
@@ -72,15 +85,11 @@ export async function loadLastTrains(
     const shift = highSpeed && search.includeHighSpeed ? HIGH_SPEED_SHIFT : 0;
     const mask = WEEKNIGHT_MASK << shift;
     const changes = search.maxChanges ?? undefined;
-    let best: LastTrain | undefined;
-    for (const { stop, snapWalkMins } of targets) {
-      const train = chooseLastTrain(
+    return chooseLastTrain(
+      targets.map(({ stop, snapWalkMins }) => [
+        snapWalkMins,
         router.journeys_home(homeStops, stop, mask, changes),
-      );
-      if (!train) continue;
-      const leaveMins = train.leaveMins - snapWalkMins;
-      if (leaveMins > (best?.leaveMins ?? 0)) best = { ...train, leaveMins };
-    }
-    return best;
+      ]),
+    );
   };
 }

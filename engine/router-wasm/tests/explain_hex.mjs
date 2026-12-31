@@ -73,6 +73,18 @@ try {
         return { result, detail };
     };
 
+    // A workplace in Hatfield's area ends with an unnamed walk from its station.
+    const workplace = router.workplace_stop(hatfield);
+    assert.equal(workplace, router.num_stops());
+    assert.equal(router.workplace_stop(1n), undefined);
+    const evening = [workplace, 0, 1140, 4, 10, 42n];
+    const toHatfield = router.query_isochrone(...evening);
+    const home = toHatfield.scheduled_mins.findIndex((mins, i) => i !== index && mins < unreachable);
+    const walk = router.explain_hex(home, ...evening).legs.at(-1);
+    assert.equal(walk.from_stop_name, 'Hatfield');
+    assert.equal(walk.to_stop_name, '');
+    assert.equal(walk.duration_mins, explanation.walk_mins);
+
     // Exercise weekday evening Depart-After from King's Cross and London Bridge.
     const eveningPins = [0, 18];
     const eveningArgs = [1, 1050, 4, 10, 42n];

@@ -60,9 +60,9 @@ struct SearchKey {
 }
 
 impl SearchKey {
-    fn query<'a>(&self, target_stops: &'a [u16; 1]) -> Result<RaptorQuery<'a>, String> {
+    fn query<'a>(&self, targets: &'a Targets) -> Result<RaptorQuery<'a>, String> {
         build_query(
-            target_stops,
+            targets,
             self.mode,
             self.time_mins,
             self.window_mask,
@@ -71,13 +71,20 @@ impl SearchKey {
     }
 }
 
-/// Keep enough for two dropped pins, each with a station and a bus stop, at all
-/// 13 times home, and for every quick trip.
-const MAX_KEPT_SEARCHES: usize = 72;
+/// Stops to end a search at, and any walks from them to work.
+type Targets = (Vec<u16>, Vec<u8>);
+
+/// Longest walk between a station and a searched workplace. Those from a bus
+/// stop are shorter in the walk table.
+const WORKPLACE_MAX_WALK_MINS: u8 = 30;
+
+/// Keep enough for two workplaces at all 13 times home, and for every quick
+/// trip.
+const MAX_KEPT_SEARCHES: usize = 46;
 
 /// Let searches with delays take room from quick ones only up to this many,
-/// enough for two such pins at 5 times of day.
-const MAX_DELAYED_SEARCHES: usize = 20;
+/// enough for two workplaces at 5 times of day.
+const MAX_DELAYED_SEARCHES: usize = 10;
 
 /// The journeys planned from every station, and how long they take.
 type SearchResult = (RaptorResult, MonteCarloStationResult);
@@ -99,7 +106,7 @@ fn resolve_max_rounds(max_changes: Option<u8>) -> Result<u8, String> {
 
 /// Build the scheduled query that every call for a workplace shares.
 fn build_query(
-    target_stops: &[u16],
+    (target_stops, target_walks): &Targets,
     mode: u8,
     time_mins: u16,
     window_mask: u8,
@@ -107,6 +114,7 @@ fn build_query(
 ) -> Result<RaptorQuery<'_>, String> {
     Ok(RaptorQuery {
         target_stops,
+        target_walks,
         mode: QueryMode::from_u8(mode).map_err(|e| e.to_string())?,
         time_mins,
         max_rounds: resolve_max_rounds(max_changes)?,
@@ -123,6 +131,8 @@ pub struct WasmRouter {
     rents: RentTable,
     cycles: Option<ExtraAccess>,
     drives: Option<ExtraAccess>,
+    /// Areas of searched workplaces, which are numbered after the last stop.
+    workplaces: RefCell<Vec<(u64, Targets)>>,
     /// Recent searches, with the latest used last.
     searches: RefCell<Vec<(SearchKey, Rc<SearchResult>)>>,
 }
@@ -154,8 +164,16 @@ impl WasmRouter {
             rents,
             cycles: None,
             drives: None,
+            workplaces: RefCell::default(),
             searches: RefCell::default(),
         })
+    }
+
+    fn targets(&self, id: u16) -> Targets {
+        let index = usize::from(id).checked_sub(self.timetable.num_stops());
+        let workplaces = self.workplaces.borrow();
+        let known = index.and_then(|i| workplaces.get(i));
+        known.map_or_else(|| (vec![id], Vec::new()), |(_, targets)| targets.clone())
     }
 
     /// Find the time from every station, unless a recent search did. To make
@@ -167,8 +185,8 @@ impl WasmRouter {
         let entry = if let Some(found) = kept.iter().position(|(other, _)| *other == key) {
             kept.remove(found)
         } else {
-            let target_stops = [key.target_stop_id];
-            let query = key.query(&target_stops)?;
+            let targets = self.targets(key.target_stop_id);
+            let query = key.query(&targets)?;
             let result = plan_and_simulate(
                 &self.timetable,
                 &self.delays,
@@ -470,8 +488,8 @@ impl WasmRouter {
         max_changes: Option<u8>,
     ) -> Result<HexRoutes, String> {
         let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
-        let target_stops = [target_stop_id];
-        let query = build_query(&target_stops, mode, time_mins, window_mask, max_changes)?;
+        let targets = self.targets(target_stop_id);
+        let query = build_query(&targets, mode, time_mins, window_mask, max_changes)?;
         let (tables, num_hexes) = match access {
             ResolvedAccess::Single { table, .. } => {
                 (vec![(table, None, max_access_mins)], table.num_hexes())
@@ -511,8 +529,8 @@ impl WasmRouter {
         num_draws: u16,
         seed: u64,
     ) -> Result<MonteCarloHexResult, String> {
-        let target_stops = [target_stop_id];
-        let query = build_query(&target_stops, mode, time_mins, window_mask, None)?;
+        let targets = self.targets(target_stop_id);
+        let query = build_query(&targets, mode, time_mins, window_mask, None)?;
         let station_res =
             run_monte_carlo_sequential(&self.timetable, &self.delays, &query, num_draws, seed)
                 .map_err(|e| e.to_string())?;
@@ -548,8 +566,8 @@ impl WasmRouter {
         num_draws: u16,
         seed: u64,
     ) -> Result<HexExplanation, String> {
-        let target_stops = [target_stop_id];
-        let query = build_query(&target_stops, mode, time_mins, window_mask, None)?;
+        let targets = self.targets(target_stop_id);
+        let query = build_query(&targets, mode, time_mins, window_mask, None)?;
         explain_hex(
             hex_index as usize,
             &self.timetable,
@@ -595,6 +613,36 @@ impl WasmRouter {
     pub fn stop_name(&self, stop_id: u16) -> Option<String> {
         let idx = usize::from(stop_id);
         (idx < self.timetable.num_stops()).then(|| self.timetable.stop_name(idx).to_owned())
+    }
+
+    /// Return the number to pass as a target stop for a workplace in this area,
+    /// or `None` if no stop is near it. The search then chooses the best of the
+    /// stops that are, and counts the walk.
+    #[wasm_bindgen]
+    pub fn workplace_stop(&self, h3_index: u64) -> Option<u16> {
+        let area = self.walks.find_hex_index(h3_index)? as u16;
+        let mut workplaces = self.workplaces.borrow_mut();
+        let known = workplaces.iter().position(|(other, _)| *other == h3_index);
+        let index = known.or_else(|| {
+            let walks_here = (0..self.walks.num_stations()).filter_map(|stop| {
+                let (areas, walks) = self.walks.station_edges(stop);
+                let walk = walks[areas.binary_search(&area).ok()?];
+                (walk <= WORKPLACE_MAX_WALK_MINS).then_some((stop as u16, walk))
+            });
+            let targets: Targets = walks_here.unzip();
+            (!targets.0.is_empty()).then(|| workplaces.push((h3_index, targets)))?;
+            Some(workplaces.len() - 1)
+        })?;
+        u16::try_from(self.timetable.num_stops() + index).ok()
+    }
+
+    /// List each stop near a workplace that `workplace_stop` numbered, followed
+    /// by the minutes to walk there.
+    #[wasm_bindgen]
+    pub fn stops_near(&self, workplace_stop: u16) -> Vec<u16> {
+        let (stops, walks) = self.targets(workplace_stop);
+        let pairs = stops.into_iter().zip(walks);
+        pairs.flat_map(|(stop, walk)| [stop, walk.into()]).collect()
     }
 
     /// Runs a single-pin Monte Carlo isochrone query and returns `{ scheduled_mins, p50_mins, p90_mins, num_hexes }`.
@@ -855,10 +903,10 @@ impl WasmRouter {
             return Err(QueryError::StopOutOfBounds { stop_id, num_stops }.to_string());
         }
         let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
-        let target_stops = [board_stop];
+        let targets = (vec![board_stop], Vec::new());
         let lost = mins_lost(window_mask, departure_mins, arrival_mins, |time_mins| {
             let query = build_query(
-                &target_stops,
+                &targets,
                 QueryMode::DepartAfter as u8,
                 time_mins,
                 window_mask,
@@ -976,7 +1024,7 @@ impl LateTrains {
     ) -> Result<Vec<u16>, JsValue> {
         let mode = QueryMode::ArriveBy as u8;
         build_query(
-            home_stops,
+            &(home_stops.to_vec(), Vec::new()),
             mode,
             MAX_STOP_TIME_MINS,
             window_mask,
@@ -996,7 +1044,7 @@ mod tests {
 
     use router_core::fixtures::{TimetableBuilder, build_london_validation_fixture};
     use router_core::monte_carlo::NO_ROUTE;
-    use router_core::raptor::UNREACHABLE;
+    use router_core::raptor::{JourneyLeg, UNREACHABLE};
     use router_core::snapshot::{
         DelayTable, RentTable, TransitMode, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM,
         WINDOW_WEEKDAY_PM, WalkTable,
@@ -1073,9 +1121,9 @@ mod tests {
         // A new walking limit needs no search, so only these four are kept.
         assert_eq!(router.searches.borrow().len(), 4);
 
-        // Fit two dropped pins at every time, and quick trips to 7 places with
+        // Fit two workplaces at every time, and quick trips to 7 places with
         // two stops each, beside these four.
-        const { assert!(MAX_KEPT_SEARCHES >= 4 + 2 * 2 * 13 + 7 * 2) };
+        const { assert!(MAX_KEPT_SEARCHES >= 4 + 2 * 13 + 7 * 2) };
 
         // Drop the quick searches first, so an area's own stay ready.
         let (slow, _) = router.searches.borrow()[0];
@@ -1095,20 +1143,20 @@ mod tests {
         assert_eq!(kept_keys().len(), MAX_KEPT_SEARCHES);
         assert_eq!(count_delayed(), 4);
 
-        // Try 8 times of day with two dropped pins, then repeat a chart that
+        // Try 8 times of day with two workplaces, then repeat a chart that
         // was ready before. Nothing it needs may have gone.
-        let chart: Vec<SearchKey> = (0..2 * 2 * 13).map(|i| quick_at(700 + i)).collect();
+        let chart: Vec<SearchKey> = (0..2 * 13).map(|i| quick_at(700 + i)).collect();
         for key in &chart {
             router.search(*key).unwrap();
         }
-        for time in 541..541 + 8 * 4 {
+        for time in 541..541 + 8 * 2 {
             map(&router, kgx, time, 30);
         }
         assert_eq!(kept_keys().len(), MAX_KEPT_SEARCHES);
         assert_eq!(count_delayed(), MAX_DELAYED_SEARCHES);
         assert!(chart.iter().all(|key| kept_keys().contains(key)));
         // Keep the latest with delays, as the map is showing them.
-        assert!((569..573).all(|time_mins| kept_keys().contains(&SearchKey { time_mins, ..slow })));
+        assert!((553..557).all(|time_mins| kept_keys().contains(&SearchKey { time_mins, ..slow })));
         assert!(explain(&router, fx.walks.num_hexes() as u32, kgx, None).is_err());
     }
 
@@ -2285,6 +2333,153 @@ mod tests {
                     assert_eq!(found[hex], total);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn searched_workplaces_use_the_best_stop_nearby_both_ways() {
+        // Work is 4 minutes from Near, 12 from Far, and too far from Express.
+        // Trains take 30, 10 and 1 minutes to them. Another area is by Far, and
+        // the last one is a short ride or drive from Near.
+        let table = |walks: [&[(u16, u8)]; 4]| WalkTable {
+            flags: 0,
+            hex_h3_indices: vec![1, 2, 3, 4, 5],
+            station_edge_offsets: (0..=4)
+                .map(|end| walks[..end].concat().len() as u32)
+                .collect(),
+            edge_hex_ids: walks.concat().iter().map(|walk| walk.0).collect(),
+            edge_walk_mins: walks.concat().iter().map(|walk| walk.1).collect(),
+        };
+        let walks = table([
+            &[(0, 9)],
+            &[(1, 4)],
+            &[(1, 12), (2, 2)],
+            &[(1, 31), (3, 31)],
+        ]);
+        let quicker = table([&[(0, 3)], &[(4, 3)], &[], &[]]).to_bytes().unwrap();
+        let delays = DelayTable {
+            flags: 0,
+            p_cancel_bps: vec![0],
+            delay_quantiles_s: vec![0; 9],
+        };
+        let rents = RentTable {
+            flags: 0,
+            hex_h3_indices: vec![],
+            median_rent_gbp: vec![],
+            median_rent_1bed_gbp: vec![],
+            median_rent_2bed_gbp: vec![],
+            median_rent_3bed_gbp: vec![],
+            median_price_k_gbp: vec![],
+            price_sales_count: vec![],
+            last_sold_days: vec![],
+        };
+        let mut b = TimetableBuilder::new();
+        let [home, near, far, express] =
+            ["Home", "Near", "Far", "Express"].map(|name| b.add_stop(name));
+        for (stop, mins) in [(near, 30), (far, 10), (express, 1)] {
+            for (ends, leave) in [(vec![home, stop], 520 - mins), (vec![stop, home], 560)] {
+                let line = b.add_route("Line", TransitMode::Tube, 1, ends);
+                let times = vec![leave, leave + mins];
+                b.add_trip(line, WINDOW_WEEKDAY_AM, 0, times.clone(), times);
+            }
+        }
+        let mut router = WasmRouter::from_snapshot_slices(
+            &b.build().unwrap().to_bytes().unwrap(),
+            &delays.to_bytes().unwrap(),
+            &walks.to_bytes().unwrap(),
+            &rents.to_bytes().unwrap(),
+        )
+        .unwrap();
+        router.load_cycles_slice(&quicker).unwrap();
+        router.load_drives_slice(&quicker).unwrap();
+
+        let work = router.workplace_stop(2).unwrap();
+        let other = router.workplace_stop(3).unwrap();
+        assert_eq!([work, other], [4, 5]);
+        assert_eq!(router.stops_near(work), [1, 4, 2, 12]);
+        assert_eq!(router.workplace_stop(2), Some(work));
+        for unknown_or_far in [9, 4] {
+            assert_eq!(router.workplace_stop(unknown_or_far), None);
+        }
+
+        let window = WINDOW_WEEKDAY_AM;
+        for mode in [0, 1] {
+            for (access, way, mins) in [
+                (0, "walk", 9_u8),
+                (1, "cycle", 3),
+                (2, "cycle", 3),
+                (3, "drive", 3),
+            ] {
+                for (stop, last) in [(work, 12), (other, 2)] {
+                    let context = format!("{mode} {way} {stop}");
+                    let total = u16::from(mins) + 10 + last;
+                    let times = router
+                        .compute_isochrone_with_access(
+                            stop, mode, 540, window, 5, 42, access, 30, None,
+                        )
+                        .unwrap();
+                    for found in [&times.scheduled_mins, &times.p50_mins, &times.p90_mins] {
+                        assert_eq!(found[0], total, "{context}");
+                    }
+                    let shown = router
+                        .compute_hex_explanation_with_access(
+                            0, stop, mode, 540, window, 5, 42, access, 30, None,
+                        )
+                        .unwrap();
+                    assert_eq!(shown.scheduled_mins, total, "{context}");
+                    assert_eq!(shown.access_mode.as_deref(), Some(way));
+                    let leave = [510 - u16::from(mins), 560 - last][usize::from(mode)];
+                    assert_eq!(shown.departure_mins, Some(leave), "{context}");
+                    let ends =
+                        |leg: &JourneyLeg| [leg.from_stop_name.clone(), leg.to_stop_name.clone()];
+                    let mut legs: Vec<_> = shown.legs.iter().map(ends).collect();
+                    if mode == 1 {
+                        legs.reverse();
+                        for ends in &mut legs {
+                            ends.reverse();
+                        }
+                    }
+                    assert_eq!(legs, [["Home", "Far"], ["Far", ""]], "{context}");
+                    let routes = router
+                        .compute_hex_routes_with_access(stop, mode, 540, window, access, 30, None)
+                        .unwrap();
+                    assert_eq!(routes.routes[usize::from(routes.hex_routes[0])], shown.legs);
+                }
+            }
+            // Nobody needs a train from a station by work, on any day.
+            for (access, way) in [(1, "cycle"), (2, "cycle"), (3, "drive")] {
+                let context = format!("{mode} {way}");
+                let shown = router
+                    .compute_hex_explanation_with_access(
+                        4, work, mode, 540, window, 5, 42, access, 30, None,
+                    )
+                    .unwrap();
+                let times = [shown.scheduled_mins, shown.p50_mins, shown.p90_mins];
+                assert_eq!(times, [3 + 4; 3], "{context}");
+                assert_eq!(shown.access_mode.as_deref(), Some(way));
+                let leave = [540 - 4 - 3, 540][usize::from(mode)];
+                assert_eq!(shown.departure_mins, Some(leave), "{context}");
+                let [walk] = &shown.legs[..] else {
+                    panic!("{context}: {:?}", shown.legs);
+                };
+                let mut names = [&walk.from_stop_name[..], &walk.to_stop_name];
+                names.sort_unstable();
+                assert_eq!((names, walk.duration_mins), (["", "Near"], 4), "{context}");
+                let times = router
+                    .compute_isochrone_with_access(work, mode, 540, window, 5, 42, access, 30, None)
+                    .unwrap();
+                let times = [times.scheduled_mins, times.p50_mins, times.p90_mins];
+                assert_eq!(times.map(|mins| mins[4]), [3 + 4; 3], "{context}");
+                let routes = router
+                    .compute_hex_routes_with_access(work, mode, 540, window, access, 30, None)
+                    .unwrap();
+                assert_eq!(routes.routes[usize::from(routes.hex_routes[4])], shown.legs);
+            }
+            // The older calls take the same number.
+            let times = router.compute_isochrone(work, mode, 540, window, 5, 42);
+            assert_eq!(times.unwrap().scheduled_mins[0], 31);
+            let shown = router.compute_hex_explanation(0, work, mode, 540, window, 5, 42);
+            assert_eq!(shown.unwrap().scheduled_mins, 31);
         }
     }
 

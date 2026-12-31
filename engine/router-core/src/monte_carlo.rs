@@ -407,8 +407,8 @@ pub struct HexExplanation {
     /// Station access time in minutes, by whichever way `access_mode` says. A
     /// drive includes the time to park.
     pub walk_mins: Option<u8>,
-    /// Minute the scheduled journey leaves home, or the target station on the
-    /// way back.
+    /// Minute the scheduled journey leaves home, or on the way back, the
+    /// target station or the workplace near it.
     pub departure_mins: Option<u16>,
     /// Selected access mode (`"walk"`, `"cycle"` or `"drive"`) for access-aware
     /// queries, or `None` for legacy queries and unreachable hexes.
