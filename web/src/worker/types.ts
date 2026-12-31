@@ -574,7 +574,34 @@ export interface NeighbourhoodSummary {
   readonly noiseDb?: number | null;
   /** Share of land at risk of flooding. Null means unknown for this area. */
   readonly floodPct?: number | null;
+  /** How these compare with the rest of the map. Demo data has none. */
+  readonly compared?: ComparedFigures;
 }
+
+/** A figure's place among every area on the map. */
+export interface ComparedFigure {
+  /** 1 for the best fifth of the map to 5 for the worst. */
+  readonly level: 1 | 2 | 3 | 4 | 5;
+  /** The share of areas that it is as good as or better than. */
+  readonly matchesPct: number;
+}
+
+/** Walks go by their place, and the rest have names of their own. */
+export type ComparedKey =
+  | PlaceKey
+  | "green"
+  | "gigabit"
+  | "mbps100"
+  | "mbps30"
+  | "no2"
+  | "pm25"
+  | "noise"
+  | "flood";
+
+/** Leaves out figures that are not known. */
+export type ComparedFigures = Readonly<
+  Partial<Record<ComparedKey, ComparedFigure>>
+>;
 
 /**
  * Figures that limit, rank and colour areas, one entry per area in the order

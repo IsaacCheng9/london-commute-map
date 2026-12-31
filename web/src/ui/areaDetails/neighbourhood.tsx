@@ -2,6 +2,7 @@
 import { Fragment } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import type {
+  ComparedFigure,
   NearestPlaces,
   NeighbourhoodSummary,
   PlaceKey,
@@ -25,8 +26,13 @@ import {
   noiseNote,
   noiseReading,
 } from "../noiseFlood";
-import { PlaceFigure, formatQuickest } from "../placeFigure";
+import {
+  PlaceFigure,
+  formatPlaceMins,
+  formatQuickest,
+} from "../placeFigure";
 import { SchoolOptions, describeSchool } from "../schoolOptions";
+import { ComparedDot } from "./comparedDot";
 import { getCrimeSection } from "./crime";
 import { loadingSection, type Section } from "./fold";
 import type { AreaActions } from "./panel";
@@ -34,10 +40,12 @@ import { getPeopleSection } from "./people";
 
 const SEPARATOR = " \u00b7 ";
 
-/** The time to a place, which names its place once that is known. */
-interface Walk {
-  readonly place: PlaceKey;
+/** One figure in a row. */
+interface Part {
   readonly text: string;
+  readonly compared?: ComparedFigure | undefined;
+  /** Where a walking time leads, so that it can name the place. */
+  readonly place?: PlaceKey;
   /** The nearest schools of each kind, for the school's own figure. */
   readonly schoolWalks?: SchoolWalks;
 }
@@ -48,11 +56,31 @@ interface AreaRow {
   readonly label: string;
   /** Explain the row. Most rows share the note in the group's heading. */
   readonly note: string;
-  readonly value: string | readonly Walk[];
+  /** Words that go for every figure. */
+  readonly lead?: string | null;
+  /** Leave out figures that are missing. */
+  readonly parts: readonly (Part | false | null | undefined)[];
 }
 
 const join = (...parts: readonly (string | false | null)[]): string =>
   parts.filter(Boolean).join(SEPARATOR);
+
+/** Write the time to a place, comparing walks only, as the map's times are. */
+function timePlace(
+  { compared }: NeighbourhoodSummary,
+  place: PlaceKey,
+  label: string,
+  mins: number | null,
+  drives: boolean,
+): Part {
+  const time = formatQuickest(mins, drives);
+  const isWalk = time === formatPlaceMins(mins);
+  return {
+    place,
+    text: `${label} ${time}`,
+    compared: isWalk ? compared?.[place] : undefined,
+  };
+}
 
 function getAmenities(area: NeighbourhoodSummary, drives: boolean): AreaRow {
   const walks: readonly NearbyWalk[] = [
@@ -64,20 +92,27 @@ function getAmenities(area: NeighbourhoodSummary, drives: boolean): AreaRow {
     key: "amenities",
     label: "Amenities",
     note: getAmenitiesNote(area, drives),
-    value: walks.flatMap(([place, label, mins]) =>
-      mins === undefined
-        ? []
-        : [{ place, text: `${label} ${formatQuickest(mins, drives)}` }],
+    parts: walks.map(
+      ([place, label, mins]) =>
+        mins !== undefined && timePlace(area, place, label, mins, drives),
     ),
   };
 }
 
-function getGreenSpace({ greenSpacePct: pct }: NeighbourhoodSummary): AreaRow {
+function getGreenSpace({
+  greenSpacePct: pct,
+  compared,
+}: NeighbourhoodSummary): AreaRow {
   return {
     key: "green",
     label: "Green Space",
     note: notes.green,
-    value: pct === null ? "Unavailable" : `${pct}% of nearby land`,
+    parts: [
+      {
+        text: pct === null ? "Unavailable" : `${pct}% of nearby land`,
+        compared: compared?.green,
+      },
+    ],
   };
 }
 
@@ -95,24 +130,28 @@ function getGoingOut({ goingOut }: NeighbourhoodSummary): AreaRow {
     key: "going-out",
     label: "15-Minute Walk",
     note: notes.goingOut,
-    value: !goingOut ? "" : isEmpty ? "No pubs, restaurants or caf\u00e9s" : counts,
+    // Don't compare these, as more isn't better for everyone.
+    parts: [
+      goingOut && {
+        text: isEmpty ? "No pubs, restaurants or caf\u00e9s" : counts,
+      },
+    ],
   };
 }
 
 function getServices(
-  { schoolWalks, gpWalkMins, hospitalWalkMins }: NeighbourhoodSummary,
+  area: NeighbourhoodSummary,
   schoolKey: SchoolKey,
   drives: boolean,
 ): AreaRow {
-  const school = describeSchool(schoolWalks, schoolKey, drives);
+  const { schoolWalks, gpWalkMins, hospitalWalkMins } = area;
+  const school = describeSchool(schoolWalks, schoolKey);
   const health = [
     ["gp", "GP", gpWalkMins],
     ["hospital", "Hospital", hospitalWalkMins],
   ] as const;
   const healthWalks = health.flatMap(([place, label, mins]) =>
-    mins === undefined
-      ? []
-      : [{ place, text: `${label} ${formatQuickest(mins, drives)}` }],
+    mins === undefined ? [] : [timePlace(area, place, label, mins, drives)],
   );
   const [label, note] = !school
     ? ["Health", notes.health]
@@ -123,70 +162,92 @@ function getServices(
     key: "schools-health",
     label,
     note: drives ? note + notes.driving : note,
-    value: [
-      ...(school
-        ? [
-            {
-              place: school.key,
-              text: `${school.label} ${school.value}`,
-              schoolWalks,
-            },
-          ]
-        : []),
+    parts: [
+      school && {
+        ...timePlace(
+          area,
+          school.key,
+          school.label,
+          schoolWalks![school.key]!,
+          drives,
+        ),
+        schoolWalks,
+      },
       ...healthWalks,
     ],
   };
 }
 
 function getBroadband(area: NeighbourhoodSummary): AreaRow {
+  const median = formatMedianSpeed(area);
   return {
     key: "broadband",
     label: "Broadband",
     note: getBroadbandNote(area),
-    value: join(
-      ...listBroadband(area).map((share) => share.join(" ")),
-      formatMedianSpeed(area),
-    ),
+    parts: [
+      ...listBroadband(area).map(([speed, pct, key]) => ({
+        text: `${speed} ${pct}`,
+        compared: area.compared?.[key],
+      })),
+      median !== null && { text: median },
+    ],
   };
 }
 
-function getAir({ no2Ugm3, pm25Ugm3 }: NeighbourhoodSummary): AreaRow {
+function getAir({
+  no2Ugm3,
+  pm25Ugm3,
+  compared,
+}: NeighbourhoodSummary): AreaRow {
   const no2 = rateAir("no2", no2Ugm3);
   const pm25 = rateAir("pm25", pm25Ugm3);
+  // Say a rating that they share only once.
+  const shared = no2 && no2.rating === pm25?.rating ? no2.rating : null;
   return {
     key: "air",
     label: "Air Quality",
     note: notes.air,
-    // Say a rating that they share only once.
-    value:
-      no2 && no2.rating === pm25?.rating
-        ? `${no2.rating}: NO\u2082 ${no2.amount} \u00b7 PM2.5 ${pm25.amount} ${AIR_UNIT}`
-        : join(
-            no2 && `NO\u2082 ${airReading("no2", no2Ugm3)}`,
-            pm25 && `PM2.5 ${airReading("pm25", pm25Ugm3)}`,
-          ),
+    lead: shared && `${shared}: `,
+    parts: [
+      no2 && {
+        text: `NO\u2082 ${shared ? no2.amount : airReading("no2", no2Ugm3)}`,
+        compared: compared?.no2,
+      },
+      pm25 && {
+        text: `PM2.5 ${shared ? `${pm25.amount} ${AIR_UNIT}` : airReading("pm25", pm25Ugm3)}`,
+        compared: compared?.pm25,
+      },
+    ],
   };
 }
 
-function getNoise({ noiseDb }: NeighbourhoodSummary): AreaRow {
+function getNoise({ noiseDb, compared }: NeighbourhoodSummary): AreaRow {
   const noise = noiseReading(noiseDb);
   return {
     key: "noise",
     label: "Road & Rail Noise",
     note: noiseNote,
-    value: noise
-      ? `${noise.band} (${noise.text}) \u00b7 excludes aircraft`
-      : "Unavailable",
+    parts: noise
+      ? [
+          { text: `${noise.band} (${noise.text})`, compared: compared?.noise },
+          { text: "excludes aircraft" },
+        ]
+      : [{ text: "Unavailable" }],
   };
 }
 
-function getFlood({ floodPct }: NeighbourhoodSummary): AreaRow {
+function getFlood({ floodPct, compared }: NeighbourhoodSummary): AreaRow {
   const flood = floodReading(floodPct);
   return {
     key: "flood",
     label: "Flood Risk",
     note: floodNote,
-    value: flood ? `${flood.band} (${flood.text})` : "Unavailable",
+    parts: [
+      {
+        text: flood ? `${flood.band} (${flood.text})` : "Unavailable",
+        compared: compared?.flood,
+      },
+    ],
   };
 }
 
@@ -206,36 +267,44 @@ function listRows(
     getAir(area),
     ...(area.noiseDb === undefined ? [] : [getNoise(area)]),
     ...(area.floodPct === undefined ? [] : [getFlood(area)]),
-  ].filter(({ value }) => value.length > 0);
+  ].filter((row) => listParts(row).length > 0);
 }
 
-const readRow = ({ value }: AreaRow): string =>
-  typeof value === "string"
-    ? value
-    : value.map(({ text }) => text).join(SEPARATOR);
+const listParts = ({ parts }: AreaRow): Part[] =>
+  parts.flatMap((part) => part || []);
 
-function Walks({
-  walks,
+const readRow = (row: AreaRow): string =>
+  (row.lead ?? "") + join(...listParts(row).map(({ text }) => text));
+
+function Figures({
+  row,
   places,
   drives,
   schoolKey,
   onSchoolChange,
 }: {
-  readonly walks: readonly Walk[];
+  readonly row: AreaRow;
   readonly places: NearestPlaces | undefined;
   readonly drives: boolean;
   readonly schoolKey: SchoolKey;
   readonly onSchoolChange: AreaActions["onSchoolChange"];
 }) {
-  return walks.map(({ place, text, schoolWalks }, index) => {
+  return listParts(row).map(({ text, compared, place, schoolWalks }, index) => {
     const figure = (
-      <PlaceFigure id={place} text={text} places={places} drives={drives} />
+      <span className="compared-figure">
+        {compared && <ComparedDot {...compared} />}
+        {place ? (
+          <PlaceFigure id={place} text={text} places={places} drives={drives} />
+        ) : (
+          text
+        )}
+      </span>
     );
     return (
       // Another kind of school takes the place of the last one, so keep the
       // same elements for it.
-      <Fragment key={schoolWalks ? "school" : place}>
-        {index > 0 && SEPARATOR}
+      <Fragment key={schoolWalks ? "school" : (place ?? index)}>
+        {index > 0 ? SEPARATOR : row.lead}
         {schoolWalks ? (
           <>
             <span className="school-figure">{figure}</span>
@@ -279,32 +348,33 @@ export function getNeighbourhoodSection(
     title,
     line: join(others[0] ? readRow(others[0]) : rows[0]!.label, crimeLine),
     value: engineSource === "demo" ? "Illustrative" : "",
-    note: others.map(({ note }) => note).join("\n\n"),
+    note: [
+      ...(area?.compared ? [notes.compared] : []),
+      ...others.map(({ note }) => note),
+    ].join("\n\n"),
     content: (
       <section className="inspector-section inspector-neighbourhood">
         <dl className="neighbourhood-list">
-          {rows.map(({ key: row, label, note, value }) => (
+          {rows.map((row) => (
             <div
-              key={row}
+              key={row.key}
               className="neighbourhood-row"
-              data-neighbourhood-row={row}
+              data-neighbourhood-row={row.key}
             >
               <dt className="neighbourhood-row__label">
-                {label}
-                {row === "schools-health" && <Explain name={label} note={note} />}
+                {row.label}
+                {row.key === "schools-health" && (
+                  <Explain name={row.label} note={row.note} />
+                )}
               </dt>
               <dd className="neighbourhood-row__value">
-                {typeof value === "string" ? (
-                  value
-                ) : (
-                  <Walks
-                    walks={value}
-                    places={places}
-                    drives={drives}
-                    schoolKey={schoolKey}
-                    onSchoolChange={onSchoolChange}
-                  />
-                )}
+                <Figures
+                  row={row}
+                  places={places}
+                  drives={drives}
+                  schoolKey={schoolKey}
+                  onSchoolChange={onSchoolChange}
+                />
               </dd>
             </div>
           ))}

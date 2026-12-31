@@ -2116,6 +2116,41 @@ body {
   text-align: right;
 }
 
+/* Keep a dot beside its figure. */
+.compared-figure {
+  white-space: nowrap;
+}
+
+/* Use the map's own colours, which also differ in brightness. */
+.compared-dot {
+  --level: #e6b34a;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--level);
+  vertical-align: 1px;
+  forced-color-adjust: none;
+  print-color-adjust: exact;
+}
+
+.compared-dot[data-level="1"] {
+  --level: #2a9d8f;
+}
+
+.compared-dot[data-level="2"] {
+  --level: #74b47e;
+}
+
+.compared-dot[data-level="4"] {
+  --level: #e76f51;
+}
+
+.compared-dot[data-level="5"] {
+  --level: #9b1d36;
+}
+
 .inspector-quick-trips {
   flex-flow: row wrap;
   align-items: baseline;

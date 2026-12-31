@@ -40,7 +40,18 @@ export function getCrimeSection({
         </div>
         <div className="inspector-crime__headline">
           <strong className="inspector-crime__rate">{rate}</strong>
-          {rank && <span className="inspector-crime__pct">{rank}</span>}
+          {rank && (
+            <span className="inspector-crime__pct">
+              {/* Visitors make a busy area's rate look worse than it is. */}
+              {!crime.highFootfall && (
+                <span
+                  className="compared-dot"
+                  data-level={Math.ceil(percentileRank / 20)}
+                />
+              )}
+              {rank}
+            </span>
+          )}
         </div>
         <p className="inspector-crime__breakdown">{breakdown}</p>
         {crime.totalRatePer1k > crime.residentialRatePer1k && (
