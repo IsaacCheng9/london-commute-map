@@ -1,6 +1,6 @@
 # How Many Days Should the Map Simulate?
 
-**100 by rail and 50 with buses, with good and bad days spread evenly.** That is twice as many days as before, no longer drawn at random. The two changes helped about equally, and together they halved the error in the bad-day time. Measured on 31 December 2026.
+**100 by rail and 50 with buses, with good and bad days spread evenly.** That is twice as many days as before, no longer drawn at random. The two changes helped about equally, and together they nearly halved the error in the bad-day time. Measured on 31 December 2026.
 
 ## The Question
 
@@ -21,11 +21,13 @@ More days even out the luck, but each takes time, and people wait for the result
 - Four sets of random numbers for each number of days, the same for every workplace, giving 32 maps for each figure below
 - The same maps made with 8,000 random days, to stand in for the right answer
 
-The typical error is the root mean square, which counts a big miss for more than several small ones. The 8,000 days were run as two halves, which differed from each other by 0.7 minutes on this measure. A map made with 4,000 evenly spread days was about as close to each half (0.6 to 0.8), so both methods aim at the same answer.
+The error below is the root mean square, which gives extra weight to big misses. The average miss is about half as large: 0.8 minutes by rail and 1.2 with buses at the current settings.
+
+The 8,000 days were run as two halves, which differed from each other by 0.7 minutes on this measure. That puts their average about 0.3 to 0.4 minutes out, which makes the 400-day figures read slightly high, by less than 0.1. A map made with 4,000 evenly spread days was about as close to each half (0.6 to 0.8), so both methods aim at the same answer.
 
 ## Results
 
-Typical error in the bad-day time, in minutes, with the map's current settings in bold:
+Error in the bad-day time, in minutes, with the map's current settings in bold:
 
 | Days | Rail, random | Rail, evenly spread | With buses, random | With buses, evenly spread |
 | ---: | ---: | ---: | ---: | ---: |
@@ -35,9 +37,9 @@ Typical error in the bad-day time, in minutes, with the map's current settings i
 | 200 | 1.8 | 1.2 | 1.7 | 1.2 |
 | 400 | 1.3 | 0.9 | 1.2 | 0.9 |
 
-- **Spreading the days evenly cut the error by 25 to 35%.** An evenly spread set did about as well as twice as many random days.
-- **Doubling the days cut it by 24 to 31%.** Halving the error takes about four times as many.
-- **Both together halved it**, from 3.4 to 1.6 minutes by rail and from 4.3 to 2.2 with buses. #193 reported 3.4 to 1.8 and 4.3 to 2.5 on the data of the time.
+- **Spreading the days evenly cut the error by about a quarter to a third.** An evenly spread set did about as well as twice as many random days.
+- **Doubling the days cut it by about the same.** Halving the error takes about four times as many.
+- **Both together nearly halved it**, from 3.4 to 1.6 minutes by rail and from 4.3 to 2.2 with buses. #193 reported 3.4 to 1.8 and 4.3 to 2.5 on the data of the time. With only four sets of random numbers, these cuts could be a few points out: a repeat with other numbers gave 46% by rail and 43% with buses, instead of 51% and 48%.
 
 Areas at least 5 minutes out fell from 9% to 2% by rail, and from 13% to 4% with buses.
 
