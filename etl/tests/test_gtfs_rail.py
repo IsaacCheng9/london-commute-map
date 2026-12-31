@@ -2,7 +2,7 @@
 
 import zipfile
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -246,6 +246,17 @@ def test_calendar_and_its_changes_decide_which_trains_run(tmp_path: Path) -> Non
         ("weekday", "nr:ADDED"),
         ("saturday", "nr:SAT"),
     }
+
+
+def test_a_weekday_needs_the_day_after_in_the_feed(tmp_path: Path) -> None:
+    """Refuse the feed's last day, as its last trains home are missing."""
+    last = date(2027, 3, 30)
+    feed = _feed(
+        tmp_path / "feed.zip", {"DAY": [("VICTRIC", "08:00"), ("ECROYDN", "08:20")]}
+    )
+    build_gtfs_stop_times(feed, weekday=last - timedelta(days=1), saturday=SATURDAY)
+    with pytest.raises(ValueError, match="the day after must be in it too"):
+        build_gtfs_stop_times(feed, weekday=last, saturday=SATURDAY)
 
 
 def test_each_night_includes_the_next_days_trains_before_four(tmp_path: Path) -> None:

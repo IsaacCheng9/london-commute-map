@@ -24,6 +24,7 @@ from test_refresh_snapshot import (
 from commute_etl import gtfs_rail, snapshot
 from commute_etl.delays import parse_delays_binary
 from commute_etl.snapshot import build_snapshot
+from commute_etl.timetable import Route, Trip, serialize_timetable
 
 TODAY = date(2026, 12, 27)
 TUESDAY, SATURDAY = date(2027, 1, 5), date(2027, 1, 2)
@@ -477,6 +478,20 @@ def test_late_trains_get_a_file_that_the_manifest_lists(tmp_path: Path) -> None:
     (out / "timetable_late.bin").unlink()
     with pytest.raises(ValueError, match="hasLateTrains is True"):
         snapshot.validate_snapshot_dir(out)
+
+    # Refuse other station numbers, which would send people to wrong stations.
+    names_by_number = snapshot.parse_timetable_binary(late).stop_names
+    trips = [Trip(4, [1400, 1410], [1400, 1410])]
+    for stops, mode, message in (
+        (names_by_number[1:], 0, "lists other stations"),
+        (names_by_number, 5, "mode"),
+    ):
+        route = Route("Route", mode, 0, [0, 1], trips)
+        (out / "timetable_late.bin").write_bytes(
+            serialize_timetable(stops, [route], [])
+        )
+        with pytest.raises(ValueError, match=message):
+            snapshot.validate_snapshot_dir(out)
     (out / "timetable_late.bin").write_bytes(late)
 
     # The Night Tube makes Friday unlike other weeknights.

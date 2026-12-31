@@ -144,6 +144,9 @@ def test_late_timetable_keeps_only_late_trains_on_the_same_stations(
     late = [
         _trip("LATE", "Victoria", [("S3", 1410), ("S1", 1420)]),
         _trip("NIGHT", "Victoria", [("S3", 1500), ("S1", 1510)]),
+        # Keep trains on their way at 22:00, and those from 03:00 to 04:00.
+        _trip("RUNNING", "Victoria", [("S3", 1315), ("S1", 1325)]),
+        _trip("LAST", "Victoria", [("S3", 1650), ("S1", 1660)]),
         _trip("SAT", "Victoria", [("S3", 1600), ("S1", 1610)], day="saturday"),
         # Belongs to the night before this weekday.
         _trip("BEFORE", "Victoria", [("S3", 30), ("S1", 40)]),
@@ -167,8 +170,10 @@ def test_late_timetable_keeps_only_late_trains_on_the_same_stations(
         for trip in route.trips
     ] == [
         ("DLR to A", 4, [1415, 1425]),
+        ("Victoria line to A", 4, [1650, 1660]),
         ("Victoria line to A", 4, [1410, 1420]),
         ("Victoria line to A", 4, [1500, 1510]),
+        ("Victoria line to A", 4, [1315, 1325]),
     ]
 
 

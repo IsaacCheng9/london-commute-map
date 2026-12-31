@@ -194,7 +194,7 @@ _MODE_DISPLAY_ORDER: tuple[str, ...] = (
 
 @dataclass(frozen=True, slots=True)
 class TimetableHeader:
-    """Validated counts and modes from an LCMT v1 `timetable.bin`."""
+    """Validated counts, modes and stops from an LCMT v1 `timetable.bin`."""
 
     num_stops: int
     num_routes: int
@@ -204,6 +204,7 @@ class TimetableHeader:
     num_transfers: int
     num_stop_routes: int
     route_modes: tuple[int, ...] = ()
+    stop_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -855,11 +856,12 @@ def parse_timetable_binary(
         field_name="stop_name_offsets",
     )
     stop_names_bytes = _skip_bytes(stop_names_len, "stop_names_utf8")
+    stop_names: list[str] = []
     for idx in range(num_stops):
         start = stop_name_offsets[idx]
         end = stop_name_offsets[idx + 1]
         try:
-            bytes(stop_names_bytes[start:end]).decode("utf-8")
+            stop_names.append(bytes(stop_names_bytes[start:end]).decode("utf-8"))
         except UnicodeDecodeError as exc:
             raise ValueError(
                 f"Invalid UTF-8 in LCMT stop_names_utf8 at entry {idx}"
@@ -896,6 +898,7 @@ def parse_timetable_binary(
         num_transfers=num_transfers,
         num_stop_routes=num_stop_routes,
         route_modes=tuple(sorted(distinct_modes)),
+        stop_names=tuple(stop_names),
     )
 
 
@@ -1302,8 +1305,10 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         late_header = parse_timetable_binary(
             late_payload, num_delay_profiles=0, allowed_modes=_VALID_RAIL_ROUTE_MODES
         )
-        if late_header.num_stops < walks_table.num_stations:
-            raise ValueError(f"{late_path} has fewer stops than h3_walks.bin stations")
+        # The walking times find stations by number, so both files must agree.
+        stations = slice(walks_table.num_stations)
+        if late_header.stop_names[stations] != timetable_header.stop_names[stations]:
+            raise ValueError(f"{late_path} lists other stations than timetable.bin")
         files[SNAPSHOT_LATE_FILE] = SnapshotFileInfo(
             filename=SNAPSHOT_LATE_FILE,
             path=late_path,
@@ -2238,8 +2243,8 @@ def build_snapshot(
         )
         staged_timetable.write_bytes(timetable_bytes)
         stations_df.write_parquet(staged_stations)
-        # Only the GTFS feed gives the trains after midnight on a weeknight. The
-        # Night Tube runs on Fridays, so they don't stand for other nights.
+        # Of the rail inputs, only the GTFS feed includes the next morning's
+        # trains. The Night Tube makes Fridays unlike other weeknights.
         include_late = (
             rail_gtfs_path is not None and weekday is not None and weekday.weekday() < 4
         )
