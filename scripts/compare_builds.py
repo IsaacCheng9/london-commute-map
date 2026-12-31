@@ -50,7 +50,8 @@ def _figures(keys: object, figures: object) -> pl.DataFrame:
 def read_build(folder: Path, engine: Path) -> tuple[Build, pl.DataFrame]:
     """Return a map's figures by kind and name, and the station near each area."""
     build: Build = {}
-    ways = {"": (False, 0), " with buses": (True, 0), " on a slow day": (False, 50)}
+    # Simulate as many days as the map does for rail, so that luck moves little.
+    ways = {"": (False, 0), " with buses": (True, 0), " on a slow day": (False, 100)}
     works = ("Bank", "Canary Wharf", "Victoria")
     trips = list(product(works, ("09:00", "18:00"), ways))
     queries = [

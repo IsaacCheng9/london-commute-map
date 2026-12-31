@@ -208,7 +208,7 @@ def test_reads_what_people_see(
     # Arrive in the morning or leave in the evening, on foot, for Bank first.
     assert len(asked) == 18
     assert asked[0] == "asked 0 0 540 1 0 42 0 30"
-    assert asked[5] == "asked 0 1 1080 4 50 42 0 30"
+    assert asked[5] == "asked 0 1 1080 4 100 42 0 30"
     figures = {name: dict(table.rows()) for (_, name), table in build.items()}
     first, second = map(str, _AREAS)
     assert figures["To Bank by 09:00"] == {first: 40}
