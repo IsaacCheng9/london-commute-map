@@ -1,21 +1,23 @@
 # Data Pipeline
 
-Python commands that turn public transport, street and housing data into the files used by the [routing engine](../engine/README.md).
+Python commands that turn public timetables, streets, rents and other open data into the files that the [map](../web/README.md) and its [routing engine](../engine/README.md) read. A full set of files is called a snapshot.
+
+The live map's data is rebuilt every Sunday by [the weekly refresh](#the-weekly-refresh), so you need the commands below only to build a snapshot yourself or to change how one is made.
 
 | Command | What it does | Needs a key |
 | --- | --- | --- |
 | [`tfl timetable`](#tube-and-dlr-timetables) | Reads TfL's published Tube and DLR timetables | No |
-| [`rail timetable`](#national-rail-timetables) | Reads National Rail ATOC CIF timetables | No (feed download needs a Rail Data Marketplace account) |
+| [`rail timetable`](#national-rail-timetables) | Reads National Rail timetables, as CIF or from gb-transit | No for gb-transit. Yes to download CIF, from the Rail Data Marketplace |
 | [`timetable build`](#tube-and-dlr-timetables) | Builds `timetable.bin` and the station list | No |
 | [`walks build`](#walking-times) | Builds `h3_walks.bin`, the walking times around each station | No |
-| [`delays build`](#delays-and-cancellations) | Builds `delays.bin` from TfL performance exports, National Rail HSP and live recordings | No |
-| [`rents prep`](#rents-and-sale-prices) | Downloads and tidies ONS rents, ONSPD postcodes and HM Land Registry PPD | No |
-| [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the median rents and sale prices, which the weekly refresh also does | No |
-| [`crime build`](#street-crime) | Builds `crime.bin`, normalised street crime rates | No |
-| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` (`LCMN` v4) and `places.bin` (`LCMP` v1), council tax, amenities, schools, GP/hospitals, broadband, air quality, noise and flood risk | No |
+| [`delays build`](#delays-and-cancellations) | Builds `delays.bin`, how late trains run and how often they are cancelled | No |
+| [`rents prep`](#rents-and-sale-prices) | Downloads and tidies rents, postcodes and sale prices | No |
+| [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the typical rents and sale prices | No |
+| [`crime build`](#street-crime) | Builds `crime.bin`, the street crime rates | No |
+| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` and `places.bin`: council tax, parks, shops, schools, doctors, broadband, air, noise and flood risk | No |
 | [`python -m commute_etl.crowding`](#train-crowding) | Rewrites the map's file of how full TfL trains are, once a year | No |
-| [`snapshot build`](#packaging-and-publishing-snapshots) | Assembles and validates a complete v1 snapshot directory | No |
-| [`snapshot publish`](#packaging-and-publishing-snapshots) | Validates and uploads a snapshot directory to Cloudflare R2 | Cloudflare R2 |
+| [`snapshot build`](#packaging-and-publishing-snapshots) | Builds and checks a whole snapshot | No |
+| [`snapshot publish`](#packaging-and-publishing-snapshots) | Checks a snapshot and uploads it to Cloudflare R2 | Cloudflare R2 |
 | [`tfl compact`](#live-tfl-data) | Merges each finished day of live train recordings into one file | Cloudflare R2 |
 | [`hsp probe`](#national-rail-performance) | Downloads past National Rail performance for one corridor | Rail Data Marketplace |
 | [`hsp backfill`](#national-rail-performance) | Batch-downloads National Rail performance across London corridors and windows | Rail Data Marketplace |
@@ -81,26 +83,26 @@ Always build both together, because walking times refer to stations by their pos
 | Weekday evening | 16:00 and 22:30 | `4` |
 | Saturday afternoon | 12:00 and 14:00 | `8` |
 
-The Saturday afternoon window is for quick trips that arrive by 14:00, so it gives right answers for journeys of up to 90 minutes, and a longer one may miss a shorter trip that starts before 12:00. Its trips come last in the file. A trip's random delays depend on its place in the file, so mixing them in would change the weekday P50 and P90 times. The window has no delay profiles of its own, because Saturday daytime delays aren't known. The website shows only its timetabled times.
+The Saturday afternoon window is for quick trips that arrive by 14:00. A journey of over 90 minutes may miss a shorter one that starts before 12:00. Its trips come last in the file, because a trip's random delays depend on its place there, and mixing them in would change the weekday times. It has no delay profiles, as Saturday daytime delays aren't known.
 
 The evening runs until 22:30 so that long journeys home from 19:30 can finish on a bad day. Delays aren't measured after 21:00, so later trains and buses use the same ones as the rest of the evening, which may be worse than they really are.
 
-`snapshot build --rail-gtfs` also writes `timetable_late.bin`, which holds the trains between 22:00 and 04:00 on that weeknight (mask `4`), to find [the last train home](../web/README.md#how-results-are-calculated).
+`snapshot build --rail-gtfs` also writes `timetable_late.bin`, which holds the trains between 22:00 and 04:00 on that weeknight (mask `4`), to find [the last train home](../web/README.md#last-train-home).
 
 - It is a separate file because these trains would add to the first download and slow evening searches. The compact copy is about 110 KB with gzip.
 - It has the same stations in the same order as `timetable.bin`, so the walking times fit both. It leaves out buses, river buses and delays.
 - Trains after midnight count towards the night before, so those of an ordinary Tuesday come partly from Wednesday's timetable.
 - It covers one night, so late engineering work on that night shows in it. In a check of seven weeknights, a single night's last train was within 5 minutes of the usual one for about 87% of station pairs, and over 30 minutes out for about 6%, mostly too early.
-- It has no Saturday, because weekend engineering work moves too many last trains. From King's Cross to Hatfield, it was 01:36 on one Saturday and 00:29 on the next.
+- It has no Saturday, because weekend engineering work moves too many last trains. One was over an hour earlier than a week before.
 - It isn't built when the weekday is a Friday, because the Night Tube makes that night unlike the others, or without `--rail-gtfs`, as other inputs may lack weeknight trains after midnight.
 
 To keep the bus download small, Saturday bus times that the website never asks about are blank: those before 12:00 or after 14:00, and those before 23:30 late at night. A bus stop used only on Saturday afternoons is left out.
 
-Walks to buses follow real streets for up to 15 minutes: from home, between buses, and between a bus and a train. Keeping every one would make searches much slower, so the file keeps one stop of each route and direction for each place. Between buses, that is the nearest. For a train, it is the quickest by the timetable, as getting off early to walk can beat staying on in traffic. Dropping the rest makes up to about 1% of areas slower, usually by 1–3 minutes, but by up to an hour for the few that then miss an infrequent bus. Near a few searched workplaces it is up to 11%.
+Walks to buses follow real streets for up to 15 minutes: from home, between buses, and between a bus and a train. Keeping every one would make searches much slower, so for each place the file keeps one stop of each route and direction: the nearest between buses, and the quickest by the timetable for a train. This makes about 1% of areas slower, or up to 11% near a few searched workplaces, usually by 1–3 minutes, but by up to an hour for the few that then miss an infrequent bus.
 
 TfL's timetables don't say how long it takes to reach platforms or change trains, so these are estimates:
 
-- Moving between a station entrance and platform takes 1 minute for sub-surface, DLR, Overground and National Rail platforms, 2 minutes for platforms on deep-level Tube lines and the Elizabeth line (including their surface stations), and 3–5 minutes at deep-level stations with long escalators, lifts or large concourses (3 minutes at smaller deep stations such as Old Street, 4 minutes at major hubs such as King's Cross St. Pancras and Angel, and 5 minutes at Hampstead).
+- Moving between a station entrance and a platform takes 1 minute for sub-surface, DLR, Overground and National Rail platforms, and 2 for deep-level Tube lines and the Elizabeth line. Deep stations with long escalators or lifts take 3 to 5, such as 3 at Old Street, 4 at King's Cross St. Pancras and 5 at Hampstead.
 - Changing lines at a station takes 4 minutes by default, or 5–6 minutes at major interchanges (such as Bank, King's Cross St. Pancras and Waterloo).
 - Snapshots built with the [gb-transit feed](#national-rail-timetables) use longer times for trains, based on each station's [official change time](#change-times-for-trains).
 - The Circle, District, Hammersmith & City and Metropolitan lines share platforms, so changing between them takes no extra time.
@@ -108,7 +110,7 @@ TfL's timetables don't say how long it takes to reach platforms or change trains
 
 ## National Rail Timetables
 
-Convert a National Rail ATOC CIF `.zip` archive or loose `.MCA` schedule file into `stop_times.parquet` with the same schema as `tfl timetable`:
+Convert a National Rail CIF `.zip` archive or loose `.MCA` file into the same `stop_times.parquet` layout as `tfl timetable`:
 
 ```bash
 uv run commute-etl rail timetable \
@@ -119,9 +121,9 @@ uv run commute-etl rail timetable \
   --out ../data/stop_times_all.parquet
 ```
 
-- `--msn` points to an explicit Master Station Names (`.MSN`) file; if omitted, it is auto-discovered from the archive or sibling directory.
-- `--merge-with` concatenates the parsed National Rail stop times onto an existing `stop_times.parquet` (such as TfL Tube and DLR), ready for `timetable build`.
-- By default, stops are filtered to the London commuter-belt bounding box (`50.7` to `52.3` latitude, `-1.4` to `1.0` longitude). Pass `--no-bbox` to keep all Great Britain stations.
+- `--msn` names the station list (`.MSN`) if it isn't in the archive or beside the file.
+- `--merge-with` adds the trains to an existing file, such as TfL's, ready for `timetable build`.
+- Only stops from 50.7 to 52.3 latitude and -1.4 to 1.0 longitude are kept, unless you pass `--no-bbox`.
 
 ### From the gb-transit Feed
 
@@ -141,7 +143,7 @@ uv run commute-etl rail timetable --gtfs \
 
 - Only stations within 60 km of Charing Cross are kept, which takes in towns such as Reading, Luton, Stevenage, Chelmsford and Southend. Trains that go further are cut at the last station inside that area.
 - Southeastern's high-speed trains to and from St Pancras cost more than normal ones, so the website can search with or without them. The files hold each one twice: the whole train, on a line called `Southeastern High Speed`, and the part within Kent, where it costs the normal fare. For example, people who avoid them can still ride one from Gravesend to Rochester.
-  - `trip_window_mask` says which searches can use each version ([values](../engine/README.md)). Older versions of the website go on leaving the dearer part out.
+  - `trip_window_mask` says which searches can use each version ([values](../engine/README.md#timetablebin)). Older versions of the website go on leaving the dearer part out.
   - Their delays are the average for all of Southeastern, because no figures are published for these trains alone. The real ones may differ, as these trains use their own line as far as Ebbsfleet.
   - The walk between their platforms and the Tube station at King's Cross St Pancras is 8 minutes, as in TfL's planner.
 - With `--merge-with`, a station within 500 m of a TfL station of the same name becomes part of it. Canary Wharf stays separate, because the Elizabeth line station is a six-minute walk from the Tube.
@@ -201,7 +203,7 @@ uv run commute-etl walks build \
 
 ## Driving Times
 
-`snapshot build --build-drives` estimates the drive to each station outside London, and writes it to `h3_drives.bin` in the same format as `h3_walks.bin`. For example, Panshanger to Welwyn Garden City station takes 12 minutes: 7 of driving, and 5 to park and walk in. [`drives.py`](src/commute_etl/drives.py) and [`roads.py`](src/commute_etl/roads.py) hold the rules.
+`snapshot build --build-drives` estimates the drive to each station outside London, and writes it to `h3_drives.bin` in the same format as `h3_walks.bin`. A time of 12 minutes means 7 of driving, and 5 to park and walk in. [`drives.py`](src/commute_etl/drives.py) and [`roads.py`](src/commute_etl/roads.py) hold the rules.
 
 - **Times** run from 5 to 20 minutes, so at most 15 of driving. As with walking, each hexagon gets the time from its typical street, and open country is left out.
 - **Stations** need a car park mapped in OpenStreetMap within 150 m, as 273 of the 314 outside London do. Private and on-street parking don't count, and parking for customers only counts within 50 m, because further away it mostly belongs to shops and pubs. Other stations have no rows. The map can't tell whether a car park is full.
@@ -213,7 +215,7 @@ The times were checked against the DfT's own [morning peak car times](https://ww
 
 ## Delays and Cancellations
 
-Build `delays.bin` (`LCMD` v1) from TfL performance exports, National Rail HSP `serviceMetrics` and/or live TfL recordings in Parquet:
+Build `delays.bin` from any of TfL's performance exports, National Rail's Historical Service Performance (HSP) figures and recordings of live TfL trains:
 
 ```bash
 uv run commute-etl delays build \
@@ -227,12 +229,18 @@ uv run commute-etl delays build \
   --profiles-out ../data/delay_profiles.parquet
 ```
 
-- `--tfl-service-status` accepts a CSV/Parquet file or directory of TfL Trains Service Status Messages; `--tfl-operated` accepts a long or wide CSV/Parquet TfL Service Operated % table; `--ejt` accepts a CSV or Parquet table of TfL Excess Journey Time (EJT) / Lost Customer Hours priors.
-- `--hsp` accepts an HSP `serviceMetrics` `.parquet`/`.pq` file or directory tree from `hsp probe` or `hsp backfill`; `--min-hsp-services` sets the minimum distinct matched services per `(operator, window)` (default `30`).
-- `--tfl-statuses` and `--tfl-arrivals` each accept a Parquet file or directory of daily recordings; `--min-live-samples` sets the minimum live observations per `(line, window)` (default `50`).
-- Precedence per `(line, window)` runs from highest empirical fidelity to coarsest prior: live TfL data overrides all priors once it reaches `--min-live-samples`; HSP supplies National Rail operators (and any non-live-poll overlaps); for TfL priors, `--tfl-service-status` beats `--ejt`, and `--tfl-operated` floors cancellation rates on `--tfl-service-status` or acts as fallback for lines lacking both (such as DLR).
-- `--profiles-out` writes a `.parquet` or `.json` profile mapping table for `commute-etl timetable build --delay-profiles`.
-- `snapshot build`, but not `delays build`, gives rail lines from the gb-transit feed without any of the data above their operator's average from the Office of Rail and Road (ORR). It covers [punctuality within 1, 3 and 15 minutes and cancellations](https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/) (Tables 3133 and 3123) for the year to September 2026. These averages cover the operator's whole network and every time of day, so they are not specific to a line, station or train. ORR updates them each quarter; copy new figures into `_ORR_PERFORMANCE` in `delays.py`.
+| Option | Takes |
+| --- | --- |
+| `--tfl-service-status` | TfL Trains Service Status Messages, as a CSV or Parquet file or folder |
+| `--tfl-operated` | TfL Service Operated %, as a long or wide CSV or Parquet table |
+| `--ejt` | TfL Excess Journey Time or Lost Customer Hours, as a CSV or Parquet table |
+| `--hsp` | A Parquet file or folder from [`hsp probe` or `hsp backfill`](#national-rail-performance) |
+| `--tfl-statuses`, `--tfl-arrivals` | A Parquet file or folder of daily recordings |
+
+- For each line and time of day, live recordings win once there are at least `--min-live-samples` (default `50`). HSP supplies National Rail companies with at least `--min-hsp-services` matched services (default `30`).
+- Without those, `--tfl-service-status` beats `--ejt`. `--tfl-operated` sets the lowest cancellation rate for the first, or is used alone for lines with neither, such as the DLR.
+- `--profiles-out` writes a `.parquet` or `.json` table for `timetable build --delay-profiles`.
+- `snapshot build`, but not `delays build`, gives trains from the gb-transit feed that have none of the data above their company's average from the Office of Rail and Road (ORR). It covers [punctuality within 1, 3 and 15 minutes and cancellations](https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/) (Tables 3133 and 3123) for the year to September 2026. These averages cover the company's whole network and every time of day, not one line, station or train. ORR updates them each quarter; copy new figures into `_ORR_PERFORMANCE` in `delays.py`.
 
 ## Rents and Sale Prices
 
@@ -254,7 +262,7 @@ This combines rents from the Office for National Statistics (ONS) with sale pric
 
 ### By Hand
 
-You only need this for other areas, dates or sources. Use `rents prep` to download and tidy raw ONS workbooks or CSVs (such as ONS PIPR), ONSPD postcode archives and HM Land Registry Price Paid Data CSVs into ready-to-use Parquet tables:
+You only need this for other areas, dates or sources. `rents prep` turns ONS rent workbooks, the ONS Postcode Directory (ONSPD) and HM Land Registry's Price Paid Data into tidy Parquet tables:
 
 ```bash
 uv run commute-etl rents prep \
@@ -271,7 +279,7 @@ uv run commute-etl rents prep \
 - `--out-dir` writes `postcodes.parquet`, `ons_rents.parquet` and `ppd.parquet` (or override individual paths with `--onspd-out`, `--ons-out` and `--ppd-out`).
 - `--ons-sheet` and `--rent-column` override workbook detection when needed; `--bbox` sets the ONSPD WGS84 bounding box (default `50.9,-1.1,52.1,0.8`, about 60 km around Charing Cross); `--since-date`, `--postcodes` and `--postcode-prefix` filter PPD rows.
 
-Then aggregate them onto H3 resolution-9 hexagons (`LCMR` v3 with `1-bed`, `2-bed`, `3-bed` and all-property rents plus sold-price sample counts and latest sale dates):
+Then work out the typical figures for each hexagon:
 
 ```bash
 uv run commute-etl rents build \
@@ -292,43 +300,21 @@ Where a small area has no rent, or fewer sales than `--min-ppd-sales`, the figur
 <details>
 <summary>Input file requirements</summary>
 
-At least one of `--ons-rents` or `--ppd` is required. The `--hex-filter` flag accepts a walks snapshot (`LCMW` v1), a rents snapshot (`LCMR` v1, v2 or v3) or a CSV or Parquet file with a `hex_h3` column. All cells must be valid H3 Resolution-9 indices. Tabular filters accept decimal integers and hexadecimal strings with or without a `0x` prefix, and reject null or blank cells.
+Pass `--ons-rents`, `--ppd` or both. Every table can be CSV or Parquet, and column names ignore case. [`rents.py`](src/commute_etl/rents.py) lists the other column names it accepts.
 
-All tabular inputs can be CSV or Parquet, chosen by the `.parquet` or `.pq` suffix. Column names are case-insensitive. Where several aliases are present, the first one listed is used. Input paths must name a single file, not a glob or directory, and an output cannot be a directory or the same file as an input or the other output. If either output cannot be written, neither existing file is replaced.
-
-`--postcodes` needs one row per postcode, such as an ONS Postcode Directory (ONSPD) extract. Rows with a blank postcode or invalid coordinates are ignored, and the first row is kept for repeated postcodes.
-
-| Column | Accepted aliases, in order | Use |
+| Input | Needs | Notes |
 | --- | --- | --- |
-| Postcode | `postcode`, `pcds`, `pcd` | Required; case and spaces are ignored |
-| Latitude | `lat`, `latitude` | Required, in WGS84 degrees |
-| Longitude | `lon`, `long`, `longitude`, `lng` | Required, in WGS84 degrees |
-| LSOA code | `lsoa21cd`, `lsoa21`, `lsoa`, `lsoa11cd`, `lsoa11` | Required |
-| MSOA code | `msoa21cd`, `msoa21`, `msoa`, `msoa11cd`, `msoa11` | Optional; enables the MSOA fallback |
-| LAD code | `ladcd`, `lad`, `oslaua`, then the latest year of `ladYYcd` (such as `lad25cd`) | Optional; enables the LAD fallback |
+| `--postcodes` | `postcode`, `lat`, `lon`, `lsoa21cd` | One row per postcode, keeping the first of any repeats. `msoa21cd` and `ladcd` are optional, and allow the larger areas above |
+| `--ons-rents` | `median_rent_gbp` and `area_code`, in pounds a month | The table from `rents prep`, not the ONS workbook. `median_rent_1bed_gbp`, `median_rent_2bed_gbp` and `median_rent_3bed_gbp` are optional |
+| `--ppd` | `Price`, `Postcode` | HM Land Registry's own file without headings also works. `Date of Transfer` is needed with `--since-date`, which includes that day |
+| `--hex-filter` | An `LCMW` or `LCMR` file, or a table with `hex_h3` | Cells must be H3 resolution 9, as decimal numbers or hexadecimal text |
 
-`--ons-rents` needs a tidy table with rents in columns (produced by `rents prep`), not the original ONS workbook.
+- Area codes must be from the same census year as those in the postcode table.
+- Each number of bedrooms falls back to larger areas separately. Hidden rents, such as `[c]` or `..`, and zeros count as missing.
+- Only standard sales (category A) count, and deleted records are left out, if the file has those columns.
+- If either output can't be written, neither existing file is replaced.
 
-| Column | Accepted aliases, in order | Use |
-| --- | --- | --- |
-| `median_rent_gbp` | | Required, in pounds per month; thousands separators are allowed |
-| `median_rent_1bed_gbp`, `median_rent_2bed_gbp`, `median_rent_3bed_gbp` | Short forms such as `rent_1bed_gbp`, `one_bedroom`, `1_bed`, `1bed` (and `2`/`3` equivalents) | Optional, in pounds per month; encoded alongside overall rent in `LCMR` v3 (`0` when missing) |
-| `area_code` | | LSOA, MSOA or LAD code; takes precedence over the columns below |
-| LSOA, MSOA or LAD code | As for `--postcodes` | At least one is required without `area_code`; each row uses its first non-blank code in LSOA, MSOA, LAD order |
-
-Area codes must match those in the postcode lookup, including the LSOA and MSOA census year. Each hex resolves `median_rent_gbp` and each bedroom band (`median_rent_1bed_gbp`, `median_rent_2bed_gbp`, `median_rent_3bed_gbp`) independently, using the median LSOA rent across its postcodes, then the median MSOA rent, then the median LAD rent. Suppressed rents (blank, `..`, `:`, `-`, `NA`, `N/A`, `NULL`, `[c]`, `[x]`, `[z]`, `[u]`, `[low]` or `suppressed`), other non-numeric values, and zero or negative rents count as missing, so they trigger the fallback. Repeated area codes use the median of their rents per band.
-
-`--ppd` accepts the standard headerless 16-column HM Land Registry CSV or a CSV or Parquet file with named columns.
-
-| Column | Accepted aliases | Use |
-| --- | --- | --- |
-| `Price` | | Required, in pounds |
-| `Postcode` | | Required for the postcode lookup |
-| `Date of Transfer` | `date_of_transfer` | Required with `--since-date`, which includes sales on the cutoff date, excludes blank dates and rejects others that are not `YYYY-MM-DD`, with or without a time; when present, also populates each hex's latest sale date (`last_sold_days`, days since `1970-01-01` UTC) in `LCMR` v3 |
-| `PPD Category Type` | `ppd_category_type`, `ppd_cat` | Keep only category A when present |
-| `Record Status` | `record_status` | Exclude deletions (D) when present |
-
-Each hex records its winning sold-price sample size (`price_sales_count`, clamped to `65535`) and latest sale date (`last_sold_days`, days since `1970-01-01` UTC, clamped to `65535`) from the same geography level that supplied `median_price_k_gbp` (`0` when no price qualifies or no valid transfer date is present); fallback prices are weighted by postcode count (matching ONS rents), while fallback geographies are deduplicated per hex before summing sales counts so each qualifying LSOA, MSOA or LAD's sales count once.
+Each hexagon also records the number of sales and the latest sale date (days since `1970-01-01`) behind its price, both up to `65535`, or `0` if there is no price. Prices from larger areas are weighted by postcode count, as rents are, while the sales of each larger area count once.
 
 </details>
 
@@ -349,7 +335,7 @@ Each hex records its winning sold-price sample size (`price_sales_count`, clampe
 
 ## Street Crime
 
-Build `crime.bin` (`LCMC` v1) from the street crime records of each police force on the map (`data.police.uk`) normalised by ONS Census 2021 TS001 LSOA usual-resident population:
+Build `crime.bin` from each police force's street crime records on `data.police.uk`, divided by the residents counted in the 2021 Census:
 
 ```bash
 uv run commute-etl crime build \
@@ -359,9 +345,15 @@ uv run commute-etl crime build \
   --out ../data/crime.bin
 ```
 
-- By default, `--police-source` fetches only the ZIP Central Directory, the three newest street CSVs from every force and the latest `--months` (default `12`) from forces on the map from `https://data.police.uk/data/archive/latest.zip` via HTTP Range requests (about 155 MB instead of the full 1.7 GB national archive), caching a trimmed ZIP when `--cache-dir` is set. Local `.zip` archives, `.csv` files and CSV directories are also accepted.
-- `--population-source` downloads ONS Census 2021 TS001 (`census2021-ts001.zip`) by default or reads a local `.zip`, `.csv` or `.parquet` file.
-- `LCMC` v1 stores a 16-byte header (`<4sHHIHH`) and 22 bytes per strictly ascending H3 Res-9 cell: annualised residential-relevant rate per 1,000 residents (8 categories split into violence/weapons, ASB/public order/criminal damage, burglary/robbery and vehicle crime), all-category total rate, 4 category bucket rates, London residential percentile (`1..=100`, `0` = no data) and a high-footfall warning flag (`1 << 0`, set when non-residential share is at least 40%, residential rate is at least 250 per 1,000 residents, or matched resident population is under 500). Hexes with no directly observed street crime fall back to the nearest LSOA centroid within 1 km.
+- By default, the command reads only the parts it needs of the 1.7 GB national archive, about 155 MB: three months from every force, and the latest `--months` (default `12`) from forces on the map. `--cache-dir` keeps them. `--police-source` also takes a local `.zip`, `.csv` or folder of CSVs.
+- `--population-source` downloads Census table TS001, or reads a local `.zip`, `.csv` or `.parquet` file.
+- An area with no recorded street crime uses the nearest census area (LSOA) within 1 km.
+
+`LCMC` v1 has a 16-byte header (`<4sHHIHH`), then 22 bytes for each H3 cell in ascending order:
+
+- The yearly rate per 1,000 residents of crimes that matter most to residents, the rate for all crime, and four rates that make up the first: violence and weapons; anti-social behaviour, public order and criminal damage; burglary and robbery; and vehicle crime
+- How it compares with London, from `1` to `100`, or `0` for no data
+- A `Busy area` flag, set when at least 40% of crimes are of other kinds, the residential rate is at least 250 per 1,000, or fewer than 500 residents were matched
 
 Forces outside London follow the areas in the map rather than a fixed list:
 
@@ -373,7 +365,7 @@ Forces outside London follow the areas in the map rather than a fixed list:
 
 ## Neighbourhood Data
 
-Build `neighbourhood.bin` (`LCMN` v4, 37 bytes/hex) for every H3 Res-9 cell on the map from MHCLG Band D Council Tax, ONSPD borough/outcode centroids, OpenStreetMap parks/supermarkets/gyms, NHS GP surgeries and hospitals, Ofsted-rated state schools, Ofcom Connected Nations broadband, Defra PCM air quality (NO2 and PM2.5) and a stored summary of [noise and flood risk](#noise-and-flood-risk):
+Build `neighbourhood.bin` and `places.bin` for every area on the map:
 
 ```bash
 uv run commute-etl neighbourhood build \
@@ -388,10 +380,29 @@ uv run commute-etl neighbourhood build \
   --places-output ../data/places.bin
 ```
 
-- `--onspd-path` enables borough, outcode, council tax (`--council-tax-source`, defaulting to MHCLG Table 10) and broadband (`--broadband-coverage-source`, defaulting to Ofcom Connected Nations, plus optional `--broadband-performance-source`), and [GP surgeries and hospitals](#gps-and-hospitals), which the NHS lists by postcode. Use the full ONSPD file, because `postcodes.parquet` leaves out withdrawn postcodes and the NHS still lists a few hospitals under one. When omitted, those layers are skipped and only OSM amenities (`--osm-path`), optional Ofsted schools (`--ofsted-csv`, if coordinates are embedded) and Defra PCM air quality (`--no2-source` / `--pm25-source`) are populated.
-- `--ofsted-csv` accepts a local CSV or HTTP(S) URL of GOV.UK Ofsted state-funded schools management information (supporting 2026 report-card and legacy OEIF schemas) and computes walking minutes to the nearest school for three minimum ratings (Expected standard or better, Good or better, and Outstanding only) and three types (any, primary and secondary). See [school ratings and types](#school-ratings-and-types).
-- `--format-version` defaults to `4` (`LCMN` v4); pass `3`, `2` or `1` to emit an older 35, 27 or 24-byte/hex file. A website deployed before v4 support hides the whole Neighbourhood section when it meets a v4 file, so deploy the website first.
-- `LCMN` v4 stores a 16-byte header (`<4sHHII`), 37 bytes per strictly ascending H3 Res-9 cell (the 24-byte v1 columns: borough/outcode string indices, Band D council tax GBP, walk minutes to nearest major park/supermarket/gym, gigabit broadband percentage, median download Mbps, NO2 and PM2.5 x10 ug/m3; followed by 3 `u8` columns for nearest Ofsted Good/Outstanding school, NHS GP surgery and NHS hospital walk minutes with `255` = no data; and then the 8 `u8` columns v3 adds for the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary, Outstanding secondary, Expected standard or better school, Expected or better primary and Expected or better secondary; and then the 2 `u8` columns v4 adds for typical noise in decibels and the percentage of land at risk of flooding, with `255` = no data) and a UTF-8 string table. In the school and hospital columns, `255` means none within 5 km, unless the whole column is `255`, which means the source could not answer. In the GP column it can also mean that only an unconfirmed branch surgery is nearby. The website says that no hospital is nearby only if `sources.neighbourhood` in `manifest.json` lists `NHS`, because older files missed hospitals outside their street map.
+| Option | Adds | Default source |
+| --- | --- | --- |
+| `--onspd-path` | Borough, outcode, and everything below that says it needs postcodes | None |
+| `--council-tax-source` | Band D council tax (needs postcodes) | Table 10 from the Ministry of Housing, Communities and Local Government |
+| `--broadband-coverage-source`, `--broadband-performance-source` | Gigabit coverage and typical speed (needs postcodes) | Ofcom Connected Nations for coverage, and none for speed |
+| None | [GP surgeries and hospitals](#gps-and-hospitals) (needs postcodes) | NHS |
+| `--osm-path` | Parks, supermarkets and gyms | None |
+| `--ofsted-csv` | [Schools by rating and type](#school-ratings-and-types), from a file or web address | None |
+| `--no2-source`, `--pm25-source` | Air quality | Defra |
+| None | [Noise and flood risk](#noise-and-flood-risk) | A summary in this repository |
+
+- Use the full ONSPD file. `postcodes.parquet` leaves out withdrawn postcodes, and the NHS still lists a few hospitals under one.
+- Without `--onspd-path`, schools need coordinates in the Ofsted file.
+- `--format-version` (default `4`) can write an older file. A website from before version 4 hides the whole Neighbourhood section when it meets a newer file, so deploy the website first.
+
+`LCMN` v4 has a 16-byte header (`<4sHHII`), then 37 bytes for each H3 cell in ascending order, then a UTF-8 string table:
+
+1. **24 bytes from version 1:** borough and outcode (positions in the string table), council tax in pounds, minutes to the nearest large park, supermarket and gym, gigabit coverage in percent, typical download speed in Mbps, and nitrogen dioxide and PM2.5 in tenths of a µg/m³
+2. **3 `u8` from version 2:** minutes to the nearest Good or better school, GP and hospital
+3. **8 `u8` from version 3:** minutes to the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary, Outstanding secondary, Expected standard or better school, Expected or better primary, and Expected or better secondary
+4. **2 `u8` from version 4:** typical noise in decibels and the percentage of land at risk of flooding
+
+`255` means no data. For schools and hospitals it means none within 5 km, unless the whole column is `255`, which means the source couldn't answer. For GPs it can also mean that only an unconfirmed branch surgery is nearby. The website says that no hospital is near only if `sources.neighbourhood` in `manifest.json` lists `NHS`, because older files missed some.
 
 ### Place Names
 
@@ -402,7 +413,7 @@ uv run commute-etl neighbourhood build \
 - An area inside a park gets that park's name. Where parks overlap, one with a name wins.
 - Names of GP surgeries and hospitals come from the NHS lists, changed from capitals to normal lettering. A few hospital names are corrected in [`nhs.py`](src/commute_etl/nhs.py). Where several share a postcode, one name stands for all of them.
 
-The file is gzipped, because R2 sends binary files uncompressed: about 470 KB, or 1.7 MB unpacked, for London and the towns around it. Unpacked, `LCMP` v1 is little-endian and holds:
+The file is gzipped, because R2 sends binary files uncompressed: about 480 KB, or 1.8 MB unpacked, for London and the towns around it. Unpacked, `LCMP` v1 is little-endian and holds:
 
 1. A 48-byte header (`<4sHHII32s`): magic, version, flags, number of areas, number of places, and the SHA-256 of the `neighbourhood.bin` built with it. Readers must ignore the file if that doesn't match, or if the file's own SHA-256 differs from `placesSha256` in `manifest.json`. The second check catches two builds with the same walking times but different names, such as after a school is renamed.
 2. Fourteen `u16` columns, one per walking time, in the order of `PLACE_COLUMNS` in [`places.py`](src/commute_etl/places.py). Areas follow the order of `neighbourhood.bin`. `0` means no place, and `1` is the first place in the table.
@@ -412,8 +423,8 @@ The file is gzipped, because R2 sends binary files uncompressed: about 470 KB, o
 
 Each source is read for the areas on the map plus 5 km around them, so a wider map needs no other setting:
 
-- **Council:** the name comes from the council tax table, matched by the ONS code of the nearest postcode. It can be a borough, city or district, such as `St Albans`
-- **Council tax:** the Band D figure covers the whole bill: the council, any county, police and fire service, and the average parish charge. For example, St Albans is £2,419 for 2026–27, of which £1,858 goes to Hertfordshire. A home's own parish can charge more or less than the average
+- **Council:** the name comes from the council tax table, matched by the ONS code of the nearest postcode. It can be a borough, city or district, such as `Guildford`
+- **Council tax:** the Band D figure covers the whole bill: the council, any county, police and fire service, and the average parish charge. A home's own parish can charge more or less than the average
 - **Parks, shops and gyms:** these only cover the street map given to `--osm-path`, which also confirms branch GP surgeries. Areas beyond it measure to the nearest place inside it, so give it a street map that covers the whole map
 
 ### Noise and Flood Risk
@@ -522,7 +533,7 @@ The figures change once a year, so they are a small file shipped with the map ([
 
 ## Packaging and Publishing Snapshots
 
-`snapshot build` assembles and cross-validates the snapshot files (`timetable.bin`, `delays.bin`, `h3_walks.bin`, optional `h3_cycles.bin`, optional `h3_drives.bin`, optional `timetable_buses.bin` and `h3_walks_buses.bin`, optional `timetable_late.bin`, `rents.bin`, optional `crime.bin`, optional `neighbourhood.bin` with its `places.bin`, and `manifest.json`) in one directory:
+`snapshot build` makes all the files in one folder, checks that they fit together, and describes them in `manifest.json`:
 
 ```bash
 uv run commute-etl snapshot build \
@@ -539,24 +550,27 @@ uv run commute-etl snapshot build \
   --out-dir ../build/snapshot
 ```
 
-- Pass `--stop-times`, or one or both of `--tfl-archive` and `--cif-archive` (with `--weekday` and `--saturday`; `--cif-archive` also accepts `--cif-msn` and `--no-cif-bbox`). When `--tfl-archive` is supplied, London Trams (mode `6`) and TfL River Bus (mode `7`) are included automatically alongside Tube and DLR (disable individually with `--no-include-trams` / `--no-include-river-bus`), and conservative line-wide delay priors are appended to `delays.bin` whenever Tram or River Bus routes lack empirical full-window profiles.
-- Pass one or more `--osm` extracts (repeatable) or a pre-built `--walks-bin`; add `--build-cycles` (requires `--osm`) or a pre-built `--cycles-bin` to include `h3_cycles.bin`, and `--build-drives` or `--drives-bin` in the same way to include [`h3_drives.bin`](#driving-times).
-- Add `--build-buses` (requires `--tfl-archive` and `--osm`), or pass pre-built `--buses-timetable-bin` and `--buses-walks-bin` together, to bundle `timetable_buses.bin` (rail plus H3 Res-9 stop-clustered TfL buses with calibrated `"Bus"` delay profiles) and `h3_walks_buses.bin` (baseline rail walks plus walks of up to 15 minutes to bus stops), setting `"hasBuses": true` in `manifest.json` and extending the rent hex filter union to bus-unlocked hexes. When passing pre-built bus binaries, provide the same rail delay inputs that were used to build them so delay profile IDs stay aligned.
-- Add `--build-crime` (optionally with `--police-source`, `--population-source`, `--crime-cache-dir` and `--crime-months`) or a pre-built `--crime-bin` to bundle `crime.bin` (`LCMC` v1) across the union of walk, cycle, drive and bus hex grids, setting `"hasCrime": true` and a `"crime"` provenance entry in `manifest.json`.
-- Add `--build-neighbourhood` with `--neighbourhood-onspd` set to the full ONSPD file, or a pre-built `--neighbourhood-bin`, to bundle `neighbourhood.bin` (`LCMN` v4 by default, or v1 to v3 when pre-built) across the union of walk, cycle, drive and bus hex grids. This sets `"hasNeighbourhood": true` and a `"neighbourhood"` provenance entry in `manifest.json`. A build reuses `--osm` and `--postcodes` automatically, but `postcodes.parquet` lacks a few hospitals' postcodes. Override the other sources with `--neighbourhood-osm`, `--neighbourhood-ofsted-csv`, `--neighbourhood-council-tax-source`, `--neighbourhood-no2-source`, `--neighbourhood-pm25-source`, `--neighbourhood-broadband-coverage-source`, `--neighbourhood-broadband-performance-source` and `--neighbourhood-cache-dir`. With several `--osm` extracts and no `--neighbourhood-osm`, only the first one is used for neighbourhood amenities. A build also writes `places.bin` and stores its SHA-256 as `"placesSha256"`. With `--neighbourhood-bin`, a `places.bin` in the same folder comes too if it matches that file and any `manifest.json` beside it.
-- Add `--build-rent-trends` to store one-year and five-year [borough rent changes](#borough-rent-changes) as `rentTrends` in `manifest.json`.
-- Optional delay inputs (`--tfl-service-status`, `--tfl-operated`, `--ejt`, `--hsp`, `--min-hsp-services`, `--tfl-statuses`, `--tfl-arrivals`) and housing inputs (`--postcodes`, `--ons-rents`, `--ppd`, or `--rents-bin`) populate `delays.bin` and `rents.bin`. Without delay inputs, `delays.bin` holds only the built-in fallback profiles for modes in the timetable (Tram, River Bus and, with `--build-buses`, Bus); without housing inputs, `rents.bin` is valid but empty.
-- `--snapshot-id` (default UTC `YYYY-MM-DD`), `--modes`, `--coverage-note` and repeatable `--source KEY=VALUE` populate `manifest.json`.
+| Part | Options |
+| --- | --- |
+| Trains | `--stop-times`, or `--tfl-archive`, `--cif-archive` or both with `--weekday` and `--saturday`. `--rail-gtfs` adds [the gb-transit feed](#from-the-gb-transit-feed) and `timetable_late.bin`. Trams and river buses come with `--tfl-archive`, unless you pass `--no-include-trams` or `--no-include-river-bus` |
+| Walking | One or more `--osm`, or `--walks-bin` |
+| Cycling and [driving](#driving-times) | `--build-cycles` and `--build-drives`, which need `--osm`, or `--cycles-bin` and `--drives-bin` |
+| Buses | `--build-buses`, which needs `--tfl-archive` and `--osm`, or both `--buses-timetable-bin` and `--buses-walks-bin` |
+| Delays | The [options of `delays build`](#delays-and-cancellations). Without them, trams, river buses and buses use built-in estimates |
+| Rents | `--postcodes`, `--ons-rents` and `--ppd`, or `--rents-bin`. Without them, `rents.bin` is empty |
+| Rent changes | `--build-rent-trends` adds [borough rent changes](#borough-and-district-rent-changes) |
+| Crime | `--build-crime`, or `--crime-bin` |
+| Neighbourhood | `--build-neighbourhood` with `--neighbourhood-onspd`, or `--neighbourhood-bin` |
+| Labels | `--snapshot-id` (default: today's date in UTC), `--modes`, `--coverage-note` and `--source KEY=VALUE` |
 
-`snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache). The `.bin` files are stored compressed with gzip (`places.bin` is a gzip file already), which browsers unpack as they download, so the first map appears sooner. `curl` needs `--compressed`. Publishing a snapshot without cycles, drives, buses, late trains, crime, neighbourhood or place names also deletes any existing `h3_cycles.bin`, `h3_drives.bin`, `timetable_buses.bin`, `h3_walks_buses.bin`, `timetable_late.bin`, `crime.bin`, `neighbourhood.bin` or `places.bin` under the target prefixes.
+- Files with rents, crime and neighbourhood figures cover every area that walking, cycling, driving or buses can reach.
+- If you pass ready-made bus files, also pass the same delay inputs that they were built with, because trips refer to delays by position.
+- With several `--osm` files, only the first is used for parks, shops and gyms unless you pass `--neighbourhood-osm`.
+- With `--neighbourhood-bin`, a `places.bin` in the same folder comes too if it matches.
 
-Publishing also uploads compact copies of the timetable, walking, cycling, driving and delay files, such as `timetable.compact.bin`, which the website downloads instead of the originals. All but `delays.bin` store each time or hexagon number as its difference from an earlier one, so gzip shrinks them from about 8.4 MB to 3.0 MB. `delays.bin` is copied as it is, so that it can be checked with them: trips refer to its profiles by position, and another snapshot can number them differently.
+### Publishing
 
-- `compactFiles` in the published `manifest.json` lists, for each original, its SHA-256 and the steps that restore it: `[start, end, width, back]` means that each `width`-byte value between two positions is a difference from the value `back` bytes before it. [`compact.py`](src/commute_etl/compact.py) writes the copies, and [`compactFiles.ts`](../web/src/worker/compactFiles.ts) restores them.
-- The originals go up first, then `manifest.json`, then the compact copies. While `latest/` is being replaced, or if publishing stops half-way, the manifest therefore always matches the original or the compact copy of each of these files, and the website uses that one. `rents.bin`, `crime.bin` and `neighbourhood.bin` have no copy and aren't checked against the manifest. They list their figures by area, so a newer one can lack an area but can't give it another area's figure.
-- If the browser holds an older manifest than the files, the website loads everything once more without its cache. This doesn't cover the bus and cycling files, so those stay off until the page is reloaded once the browser's copy of the manifest expires, at most 5 minutes later.
-- Keep publishing the originals. Pages opened before this change, older versions of the site and anything that reads the files directly need them, and the website uses them when a compact copy is missing or doesn't match.
-- To go back to an older snapshot, publish its whole folder again, which also replaces the compact copies. If you copy the folder over `latest/` instead, delete any `*.compact.bin` files it doesn't have. The website ignores copies that the manifest doesn't list, but still downloads them.
+`snapshot publish` checks a snapshot and uploads it to Cloudflare R2, using the `R2_*` values in `.env`:
 
 ```bash
 uv run commute-etl snapshot publish \
@@ -566,13 +580,45 @@ uv run commute-etl snapshot publish \
   --dry-run
 ```
 
-Drop `--dry-run` to perform the upload (using the `R2_*` credentials below).
+Drop `--dry-run` to upload.
 
-For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) downloads the TfL archive (or reads `--tfl-archive` from a local path, `r2`, or `r2://<key>`), validates the ZIP before committing to `--tfl-archive-cache`, automatically falls back to an R2-mirrored TfL ZIP via `--tfl-r2-fallback` (`r2`, `r2://<key>`, or `none`; defaults to `R2_TFL_ARCHIVE_KEY` or `inputs/tfl/journey-planner-timetables.zip` when R2 credentials are configured) if `tfl.gov.uk` returns HTTP 403 or another download/archive error, and can mirror a freshly validated non-R2 TfL ZIP to R2 with `--upload-tfl-archive-to-r2` (using `--tfl-r2-key`, defaulting to `R2_TFL_ARCHIVE_KEY` or `inputs/tfl/journey-planner-timetables.zip`). It also pulls recent compacted live TfL daily Parquets from R2 (`--lookback-days`, default `28`, or `0` to skip), accepts optional `--tfl-service-status` and `--tfl-operated` sources (local path, HTTP(S) URL or `r2://<key>`), downloads the Geofabrik extracts of Greater London and the 12 counties around it (about 580 MB), trims them to the map's area and joins them into one file of about 180 MB (`--osm-cache` keeps it for next time), optionally builds `h3_cycles.bin` (`--build-cycles`), `h3_drives.bin` (`--build-drives`), `timetable_buses.bin` + `h3_walks_buses.bin` (`--build-buses`), `crime.bin` (`--build-crime`, or preserves `<prefix>/latest/crime.bin` from R2 unless `--crime-bin` or `--no-reuse-r2-crime` is set) and `neighbourhood.bin` with `places.bin` (`--build-neighbourhood`, reusing the resolved OSM extract and optional `--neighbourhood-onspd` / `--neighbourhood-ofsted-csv` — pass `latest` to [find the newest file](#newest-postcodes-and-school-ratings); omitting ONSPD skips the borough, outcode, council tax, broadband, GP and hospital layers, and omitting Ofsted skips school walk times — or preserving `<prefix>/latest/neighbourhood.bin` and its `places.bin` from R2 unless `--neighbourhood-bin` or `--no-reuse-r2-neighbourhood` is set), builds `rents.bin` from the newest sources ([`--build-rents`](#in-the-weekly-refresh), or preserves `<prefix>/latest/rents.bin` from R2 unless `--rents-bin` or `--no-reuse-r2-rents` is set), always adds `rentTrends` from ONS (reusing the ones in `<prefix>/latest/manifest.json` if ONS is unavailable), and runs `snapshot build` and `snapshot publish`. With `--update-latest`, it first compares the build with the live map and [publishes nothing if too much changed](../docs/hosting.md#8-when-a-new-map-isnt-published), unless you pass `--accept-changes`. [`.github/workflows/snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs it weekly on Sundays at 03:30 UTC (gated behind repository variable `ENABLE_SNAPSHOT_REFRESH=true`) or on manual dispatch, reading optional repository variables `R2_TFL_ARCHIVE_KEY` (defaulting to `inputs/tfl/journey-planner-timetables.zip` when R2 secrets exist, or overridden via workflow dispatch `tfl_r2_fallback`), `TFL_SERVICE_STATUS_SOURCE`, `TFL_OPERATED_SOURCE`, `NEIGHBOURHOOD_ONSPD_SOURCE` and `NEIGHBOURHOOD_OFSTED_CSV` (or matching workflow dispatch inputs; both `NEIGHBOURHOOD_` ones default to `latest`). The R2 timetable mirror is seeded and refreshed via `--upload-tfl-archive-to-r2` (from a machine that can reach `tfl.gov.uk`, or with a local `--tfl-archive`); the mirror upload runs only after a successful non-dry-run publish. Scheduled weekly runs pass `--build-cycles`, `--build-drives`, `--build-buses`, `--rail-gtfs latest`, `--build-crime`, `--build-neighbourhood` and `--build-rents` by default; manual runs can toggle `build_cycles`, `build_drives`, `build_buses`, `build_rail`, `build_crime`, `build_neighbourhood` and `build_rents` (disabling any but `build_rail` and `build_rents` removes stale copies under the target prefixes on non-dry-run publish; without `build_rail` there is no `timetable_late.bin` either, and the published rents stay). If a remote `--build-crime` or `--build-neighbourhood` download or data check fails during a refresh, the script logs a warning and falls back to reusing `<prefix>/latest/crime.bin` or `<prefix>/latest/neighbourhood.bin` from R2 (or omits it if none exists); if only Ofcom's broadband download fails, it keeps the published broadband figures and builds the rest fresh. Passing `--no-reuse-r2-crime` or `--no-reuse-r2-neighbourhood` also disables this R2 outage fallback.
+- Files go to `<prefix>/<snapshotId>/`, which browsers keep, and with `--update-latest` also to `<prefix>/latest/`, which they check again after 5 minutes. The website reads `latest/`.
+- Files are stored compressed, so `curl` needs `--compressed`. `places.bin` is a gzip file already.
+- If the snapshot lacks an optional file, publishing deletes any copy of it already there.
+- **To go back to an older snapshot**, publish its folder again with `--update-latest`. Don't copy files over `latest/` yourself, as that leaves compact copies that don't match.
+
+### Compact Copies
+
+Publishing also uploads compact copies of the timetable, walking, cycling, driving and delay files, such as `timetable.compact.bin`, which the website downloads instead of the originals. All but `delays.bin` store each time or hexagon number as its difference from an earlier one, so gzip shrinks them from about 8.4 MB to 3.0 MB. `delays.bin` is copied as it is, so that it can be checked with them: trips refer to its profiles by position, and another snapshot can number them differently.
+
+- `compactFiles` in the published `manifest.json` lists, for each original, its SHA-256 and the steps that restore it: `[start, end, width, back]` means that each `width`-byte value between two positions is a difference from the value `back` bytes before it. [`compact.py`](src/commute_etl/compact.py) writes the copies, and [`compactFiles.ts`](../web/src/worker/compactFiles.ts) restores them.
+- The originals go up first, then `manifest.json`, then the compact copies. While `latest/` is being replaced, or if publishing stops half-way, the manifest therefore always matches the original or the compact copy of each of these files, and the website uses that one. `rents.bin`, `crime.bin` and `neighbourhood.bin` have no copy and aren't checked against the manifest. They list their figures by area, so a newer one can lack an area but can't give it another area's figure.
+- If the browser holds an older manifest than the files, the core files fail their check. As after any failure to start, the website then loads all the data once more without its cache. Buses and cycling load later, so they stay off until the page is reloaded after the manifest's 5 minutes.
+- Keep publishing the originals. Older versions of the site and anything that reads the files directly need them, and the website uses them when a compact copy is missing or doesn't match.
+
+### The Weekly Refresh
+
+[`snapshot-refresh.yml`](../.github/workflows/snapshot-refresh.yml) runs [`scripts/refresh_snapshot.py`](../scripts/refresh_snapshot.py) on Sundays at 03:30 UTC if the repository variable `ENABLE_SNAPSHOT_REFRESH` is `true`, or whenever you start it by hand. The script downloads every source, runs `snapshot build`, compares the result with the live map and runs `snapshot publish`.
+
+With `--update-latest`, it [publishes nothing if too much changed](../docs/hosting.md#8-when-a-new-map-isnt-published), unless you pass `--accept-changes`.
+
+| Source | If it can't be used |
+| --- | --- |
+| TfL timetables, from `tfl.gov.uk` or `--tfl-archive` | Uses the copy in R2 (`--tfl-r2-fallback`), then stops |
+| National Rail, with `--rail-gtfs latest` | Tries older releases, then the last good copy, then stops |
+| Streets of Greater London and the 12 counties around it (about 580 MB, trimmed to 180 MB, which `--osm-cache` keeps) | Stops |
+| The last 28 days of `tfl/daily/` recordings in R2 (`--lookback-days`, or `0` to skip) | Uses only the published delay figures |
+| Rents, crime and neighbourhood (`--build-rents`, `--build-crime`, `--build-neighbourhood`) | Keeps the published file and logs a warning, or leaves it out if you pass the matching `--no-reuse-r2-…` option |
+| Broadband only | Keeps the published broadband and builds the rest |
+| Rent changes | Keeps the published ones |
+
+- **What it builds:** scheduled runs build everything. A manual run has a box for each part, and is a dry run unless you clear `dry_run`. Turning off cycling, driving, buses, crime or neighbourhood removes that file when it publishes. Turning off trains removes them and the last train home, and turning off rents keeps the published ones.
+- **The copy of TfL's timetables:** `--upload-tfl-archive-to-r2` refreshes it after a successful publish, from a computer that can reach `tfl.gov.uk`. Its key is `--tfl-r2-key`, or the variable `R2_TFL_ARCHIVE_KEY`, or `inputs/tfl/journey-planner-timetables.zip`.
+- **Other sources:** `TFL_SERVICE_STATUS_SOURCE`, `TFL_OPERATED_SOURCE`, `NEIGHBOURHOOD_ONSPD_SOURCE` and `NEIGHBOURHOOD_OFSTED_CSV` are repository variables that take a web address or `r2://<key>`, and the boxes of the same names in a manual run override them. The last two default to `latest`, which [finds the newest file](#newest-postcodes-and-school-ratings).
 
 ## Live TfL Data
 
-On weekdays from 07:00 to 10:00 and from 16:00 to 20:00, a small Cloudflare Worker in [`recorder/`](../recorder/worker.mjs) saves TfL's line statuses and next trains at every Tube, Elizabeth line, Overground and DLR station, once a minute. The recordings are there to check the map's P90 times against real trains. Nothing on the map uses them yet.
+The [train recorder](../recorder/README.md) saves TfL's live trains every minute of the weekday commute. The recordings are there to check the map's bad days against real trains, and nothing on the map uses them yet.
 
 Every night, [`tfl-compact.yml`](../.github/workflows/tfl-compact.yml) merges the day's 2,100 saved answers into two files, checks that each uploaded in full, and then deletes the answers. It catches up on any days it missed. To run it by hand, set the four `R2_` values in `.env`:
 
@@ -589,13 +635,13 @@ uv run commute-etl tfl compact
 
 To follow a train, filter `arrivals` by `line_id` and `vehicle_id` (TfL gives the DLR none), and watch `expected_arrival_utc` settle at each `stop_point_id`. `polled_at_utc` is the minute of the recording. TfL's prediction can be up to about a minute older, and was made `time_to_station_s` before `expected_arrival_utc`.
 
-The job fails, and GitHub emails you, if a weekday has fewer than 315 of its 420 recordings for any kind of train, or if an answer can't be read. Bank holidays count, but not Christmas Day, when no trains run. See [the hosting guide](../docs/hosting.md#9-recording-live-trains) for setting it up, finding out what went wrong and stopping it.
+The job fails, and GitHub emails you, if a weekday has fewer than 315 of its 420 recordings for any kind of train, or if an answer can't be read. Bank holidays count, but not Christmas Day, when no trains run. The hosting guide says [what to do then](../docs/hosting.md#if-the-nightly-job-fails).
 
 ## National Rail Performance
 
 Download how punctual trains were between stations using the Rail Data Marketplace's Historical Service Performance (HSP) API. Set `RDM_HSP_API_KEY` in `.env` first.
 
-Query a single corridor with `hsp probe`:
+Query one pair of stations with `hsp probe`:
 
 ```bash
 uv run commute-etl hsp probe \
@@ -610,7 +656,7 @@ uv run commute-etl hsp probe \
   --out-dir ../data/hsp/service_metrics
 ```
 
-Batch-query the default 48 London commuter corridors across commute windows (`weekday_am`, `weekday_pm` and `saturday_late`) with `hsp backfill`:
+Query 48 pairs of commuter stations in one go, for `weekday_am`, `weekday_pm` and `saturday_late`, with `hsp backfill`:
 
 ```bash
 uv run commute-etl hsp backfill \
@@ -622,6 +668,6 @@ uv run commute-etl hsp backfill \
   --out-dir ../data/hsp/service_metrics
 ```
 
-- `--corridors` overrides the default 48 London commuter corridors with a CSV or JSON file of `(from_loc, to_loc)` CRS pairs; `--windows` selects a subset of `weekday_am`, `weekday_pm` and `saturday_late` (reversing corridors automatically for outbound evening and Saturday night runs).
-- `--chunk-days` sets the date-chunk size (default `7`); `--max-requests` caps live HTTP calls so large backfills can pause and resume cleanly from Parquet checkpoints; `--continue-on-error` records non-auth failures and keeps going (HTTP 401/403 still fail fast).
+- `--corridors` takes a CSV or JSON file of `(from_loc, to_loc)` station codes instead of the default 48 pairs, and `--windows` picks some of the three times of day. Evening and Saturday night runs swap each pair.
+- `--max-requests` caps the calls in one run, so a long download can stop and carry on later. `--continue-on-error` keeps going after any failure but a rejected key.
 - Both commands save date chunks under `--out-dir` and resume where they stopped unless `--force` is passed. `--base-url` or `RDM_HSP_BASE_URL` overrides the API endpoint.
