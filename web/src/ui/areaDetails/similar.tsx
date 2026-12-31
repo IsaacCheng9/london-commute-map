@@ -18,8 +18,8 @@ const LIST = new Intl.ListFormat("en-GB");
 
 const getNote = (usesTotals: boolean): string =>
   [
-    `Similar means about the same or better: a commute at most ${MAX_EXTRA_MINS} minutes longer, and no less green space or more road and rail noise or crime than you would notice. Places over your limits are left out.`,
-    `The list has the biggest savings, then the nearest other place that saves at least \u00a3${MIN_SAVING_GBP} a month. ${usesTotals ? "Savings count rent, council tax and travel." : "Savings are for rent alone, as a full cost isn't known here, so check what travel would cost."} Rents are estimates for a whole borough or postcode district.`,
+    `Similar means a commute at most ${MAX_EXTRA_MINS} minutes longer, with about the same green space, crime, and road and rail noise, or better. Places over your limits are left out.`,
+    `The list has the two biggest savings, then the nearest other place that saves at least \u00a3${MIN_SAVING_GBP} a month. Each borough or postcode district is listed once. ${usesTotals ? "Savings count rent, council tax and travel." : "Savings are for rent alone, as a full cost isn't known here, so check what travel would cost."} Rents are estimates for a whole district.`,
   ].join("\n\n");
 
 /** Say what differs, and then once what doesn't. */

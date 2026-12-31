@@ -78,7 +78,9 @@ export function createAreaPanel(
       focus(".inspector-card__close");
       // The body scrolls instead of the card on a phone.
       container.scrollTop = 0;
-      container.querySelector(".inspector-card__body")!.scrollTop = 0;
+      const body = container.querySelector(".inspector-card__body");
+      // The card is hidden if the map is on its way to new times.
+      if (body) body.scrollTop = 0;
     },
   };
 

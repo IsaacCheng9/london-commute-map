@@ -47,7 +47,7 @@ beforeEach(() => {
 it("prices areas once for open details, without changing the map", async () => {
   const first = await totals.findTotals();
   expect(first!.totals.size).toBeGreaterThan(0);
-  expect(await totals.findTotals()).toBe(first);
+  expect(await totals.findTotals()).toEqual(first);
   expect(areaTravel).toHaveBeenCalledTimes(1);
   expect([state.areaTravel, totals.areaTotals]).toEqual([undefined, null]);
 

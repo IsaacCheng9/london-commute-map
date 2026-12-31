@@ -69,8 +69,6 @@ export function createMapTotals({
   let asked:
     | { key: string; cells: AppState["cells"]; answer: Promise<AreaTravel> }
     | undefined;
-  /** The totals for open details, while the map itself needs none. */
-  let found: { from: readonly unknown[]; totals: AreaTotals } | undefined;
 
   /** Work out the totals and allowed areas again after these changes. */
   function update(patch: Partial<AppState>): void {
@@ -170,12 +168,10 @@ export function createMapTotals({
     }
     try {
       const travel = await askForTravel();
-      const from = [travel, cells, areaFigures, rentBedrooms];
-      if (!from.every((input, i) => input === found?.from[i])) {
-        const totals = getAreaTotals(cells, travel, areaFigures, rentBedrooms);
-        found = { from, totals: { totals, upTo: travel.upTo } };
-      }
-      return found!.totals;
+      return {
+        totals: getAreaTotals(cells, travel, areaFigures, rentBedrooms),
+        upTo: travel.upTo,
+      };
     } catch (error) {
       return error instanceof SupersededRequestError ? undefined : null;
     }

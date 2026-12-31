@@ -674,6 +674,21 @@ describe("AREA_TRAVEL", () => {
     expect(busLookups).toHaveBeenCalledTimes(1);
   });
 
+  it("answers a click between its searches, and stops once replaced", async () => {
+    const rail = makeEngine();
+    const { messages, ask } = await startWorker(rail);
+    messages.length = 0;
+    const lookups = rail.router.hex_routes_with_access;
+    const old = ask(2);
+    // It pauses after finding the map's times, before the slow part.
+    expect(lookups).not.toHaveBeenCalled();
+    const next = ask(3);
+    await Promise.all([old, next]);
+    expect(messages.map((message) => "requestId" in message && message.requestId))
+      .toEqual([3]);
+    expect(lookups).toHaveBeenCalledTimes(1);
+  });
+
   it("answers with an error when the cached engine is too old to list routes", async () => {
     const old = makeEngine();
     Reflect.deleteProperty(old.router, "hex_routes_with_access");

@@ -1,3 +1,4 @@
+import { gridPathCells, latLngToCell } from "h3-js";
 import { describe, expect, it } from "vitest";
 import {
   findSimilarAreas,
@@ -29,9 +30,11 @@ const HERE: Place = {
   noise: 55,
   hexes: 1,
 };
-// Real hexagons, as the nearest place is measured. Each is about 0.3 km on.
-const hexAt = (index: number) =>
-  `89194ad${index.toString(16).padStart(2, "0")}${"37bf"[index % 4]}ffff`;
+/** Hexagons in a line, so that each is further from the first. */
+const LINE = gridPathCells(
+  latLngToCell(51.39, -0.3, 9),
+  latLngToCell(51.39, -0.1, 9),
+);
 
 /** Find what is similar to the first place, on a map of only these. */
 function find(
@@ -46,7 +49,7 @@ function find(
   });
   const cells = all.map(
     ({ station, mins, rent, crime }, index): HexCommuteCell => ({
-      h3Index: hexAt(index),
+      h3Index: LINE[index]!,
       scheduledMins: 1,
       p50Mins: 1,
       p90Mins: mins!,
@@ -190,13 +193,17 @@ describe("findSimilarAreas", () => {
   });
 
   it("lists one place for each district, then the nearest", () => {
+    // A nearer place in a district already listed must not take its room, and
+    // the nearest needn't save the most in its own.
     const places = [
-      { station: "Nearest", total: 1940 },
+      { station: "Second again", total: 1930, rent: 1200 },
+      { station: "Nearest", total: 1940, rent: 1250 },
       { station: "Near", total: 1900 },
       { station: "Second", total: 1750, rent: 1200 },
       { station: "Same district", total: 1751, rent: 1200 },
-      { station: "First", total: 1700 },
-      { station: "Third", total: 1760 },
+      { station: "First", total: 1700, rent: 1100 },
+      { station: "First again", total: 1710, rent: 1100 },
+      { station: "Third", total: 1760, rent: 1250 },
     ];
     expect(namesOf(places)).toEqual(["First", "Second", "Nearest"]);
   });

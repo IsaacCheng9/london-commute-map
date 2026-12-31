@@ -256,7 +256,7 @@ Area details list up to three places that save at least £50 a month, such as `N
 - A place without one of these figures is never listed, and an area without one says that too little is known to compare.
 - At least three hexagons around a station must match and save as much, so that one just inside a cheaper borough doesn't count.
 - Rents are the same across a borough or district, so each rent is listed once. The first two are the biggest savings. The third is the nearest of the rest, because the biggest savings are much the same places from everywhere.
-- It starts after the area's other figures have arrived, because pricing every area for the first time takes the engine about 0.6 seconds, or 1.2 with two workplaces.
+- It starts after the area's other figures have arrived, because pricing every area for the first time takes the engine about 0.6 seconds, or 1.2 with two workplaces. It pauses between searches to answer clicks, though one search can take about 0.5 seconds.
 - The demo leaves this out, as it has no noise figures.
 
 ### Rents and Sold Prices

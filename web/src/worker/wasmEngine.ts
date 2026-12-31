@@ -1988,6 +1988,16 @@ export class WasmEngine {
 
   /** Find the route that explainHex would show for every area at once. */
   public areaRoutes(request: AreaRoutesRequest): AreaRoutes {
+    const search = this.searchAreaRoutes(request);
+    let step = search.next();
+    while (!step.done) step = search.next();
+    return step.value;
+  }
+
+  /** Do the same as `areaRoutes`, pausing between the slow parts. */
+  public *searchAreaRoutes(
+    request: AreaRoutesRequest,
+  ): Generator<void, AreaRoutes> {
     const { mode, trip } = request;
     const targetsA = this.resolveTargets(request.pinA);
     const targetsB = request.pinB && this.resolveTargets(request.pinB);
@@ -2103,47 +2113,61 @@ export class WasmEngine {
       indexes.set(legs, index);
       return index;
     };
-    const [pinA, pinB] = pins.map((results) => {
+    const pinRoutes: Uint32Array[] = [];
+    for (const results of pins) {
+      yield;
       const best = findRoutes(results, maskShift);
       const isFast = best.map(
         ({ legs }) =>
           maskShift > 0 &&
           (legs ?? []).some((leg) => isHighSpeed(leg.route_name)),
       );
-      if (!isFast.includes(true)) return Uint32Array.from(best, addRoute);
       // The engine always searches for every area, so only do it if needed.
-      const findNormal = (isDriven: boolean) => {
+      const normals: ((id: number) => (typeof best)[number] | undefined)[] = [];
+      for (const isDriven of [true, false]) {
         if (!best.some((route, id) => isFast[id] && route.isDriven === isDriven)) {
-          return () => undefined;
+          normals.push(() => undefined);
+          continue;
         }
         // Leave out drives for areas that don't drive, so that every one of
         // them has a route to compare.
         const allowed = isDriven ? accessMode : withoutDriving(accessMode);
-        const { results: normalResults } = this.queryPin(
-          results.map(({ target }) => target),
-          trip,
-          timeForTrip(trip, times),
-          allowed,
-          maxAccessMins,
-          maxChanges,
-          0,
-          // Only P50 and P90 need the simulated delays, which take the longest.
-          mode === "scheduled" ? 0 : undefined,
-        );
+        const normalResults: TargetTimes[] = [];
+        for (const { target } of results) {
+          yield;
+          const { results: found } = this.queryPin(
+            [target],
+            trip,
+            timeForTrip(trip, times),
+            allowed,
+            maxAccessMins,
+            maxChanges,
+            0,
+            // Only P50 and P90 need the simulated delays, which take the
+            // longest.
+            mode === "scheduled" ? 0 : undefined,
+          );
+          normalResults.push(...found);
+        }
+        yield;
         const normal = findRoutes(normalResults, 0, allowed);
         const { hexIds } = this.getCellTable(allowed);
-        return (id: number) => normal[hexIds.get(table.indices[id]!)!];
-      };
-      const [byCar, others] = [findNormal(true), findNormal(false)];
-      return Uint32Array.from(best, (route, id) => {
-        const other = isFast[id] && (route.isDriven ? byCar : others)(id);
-        const avoidsHighSpeed =
-          other &&
-          other.total <= route.total &&
-          other.isDriven === route.isDriven;
-        return addRoute(avoidsHighSpeed ? other : route, id);
-      });
-    });
+        normals.push((id) => normal[hexIds.get(table.indices[id]!)!]);
+      }
+      const [byCar, others] = normals;
+      yield;
+      pinRoutes.push(
+        Uint32Array.from(best, (route, id) => {
+          const other = isFast[id] && (route.isDriven ? byCar : others)!(id);
+          const avoidsHighSpeed =
+            other &&
+            other.total <= route.total &&
+            other.isDriven === route.isDriven;
+          return addRoute(avoidsHighSpeed ? other : route, id);
+        }),
+      );
+    }
+    const [pinA, pinB] = pinRoutes;
     return {
       h3Indexes: table.indices,
       routes,

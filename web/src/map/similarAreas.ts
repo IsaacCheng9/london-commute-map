@@ -145,19 +145,18 @@ export function findSimilarAreas(
     const least = found[MIN_HEXES - 1]?.savingGbp;
     return found.find(({ savingGbp }) => savingGbp === least) ?? [];
   });
-  // The same rent means the same district, so show its best place only.
-  const rents = new Set<number>();
-  const places = best
-    .sort(compare)
-    .filter((area) => !rents.has(area.rent) && rents.add(area.rent));
+  best.sort(compare);
+  // The same rent means the same district, so show it only once.
+  const biggest = best
+    .filter(({ rent: own }, i) => i === best.findIndex(({ rent }) => rent === own))
+    .slice(0, MAX_AREAS - 1);
   // The biggest savings are often far across London, and much the same from
   // everywhere, so keep room for the nearest place too.
   const from = cellToLatLng(h3Index);
   const measure = ({ h3Index: id }: SimilarArea) =>
     greatCircleDistance(from, cellToLatLng(id), "km");
-  const biggest = places.slice(0, MAX_AREAS - 1);
-  const [nearest] = places
-    .slice(MAX_AREAS - 1)
+  const [nearest] = best
+    .filter(({ rent: own }) => !biggest.some(({ rent }) => rent === own))
     .sort((a, b) => measure(a) - measure(b));
   const areas = [...biggest, ...(nearest ? [nearest] : [])].map(
     ({ rent: _, ...area }) => area,

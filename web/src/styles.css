@@ -3036,6 +3036,22 @@ body {
   white-space: normal;
 }
 
+.fold .shortlist-list {
+  container-type: inline-size;
+}
+
+/* Large text leaves no room for a saving beside a name. */
+@container (max-width: 15rem) {
+  .fold .shortlist-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .fold :is(.shortlist-row__saving, .shortlist-row__rent-saving) {
+    grid-area: auto / 2;
+    justify-self: start;
+  }
+}
+
 /* Several things can matter, which take more than one line. */
 .shortlist-row__meta > :is(.shortlist-row__matters, .shortlist-row__match) {
   white-space: normal;

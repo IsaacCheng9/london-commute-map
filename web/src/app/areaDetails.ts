@@ -257,7 +257,7 @@ export function createAreaDetails({
     onOpenArea: (h3Index) => {
       const [lat, lng] = cellToLatLng(h3Index);
       flyTo(lng, lat, 12);
-      void selectHex(h3Index);
+      void selectHex(h3Index, { focusInspectorClose: true });
     },
   });
 
