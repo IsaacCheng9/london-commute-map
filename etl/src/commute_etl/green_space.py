@@ -1,0 +1,215 @@
+"""Work out how much of the land around each area is green space open to all.
+
+Draw the street map onto a fine grid, mark each point as green, water or
+neither, and count the points within a 15-minute walk of each area.
+"""
+
+import math
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+import osmium
+from h3.api import basic_int as h3_int
+
+from commute_etl.roads import NO_PUBLIC_ACCESS
+from commute_etl.walks import is_walkable_way
+
+# 15 minutes at the speed and detour assumed for every other nearby place.
+GREEN_RADIUS_M = 900.0
+_STEP_M = 50.0
+_RADIUS_STEPS = GREEN_RADIUS_M / _STEP_M
+# Leave room for a whole circle around the outermost areas.
+_MARGIN = math.ceil(_RADIUS_STEPS) + 2
+_METRES_PER_DEGREE = 111_195.0
+
+_TAG_KEYS = ("amenity", "designation", "highway", "landuse", "leisure", "natural")
+_NOT_OPEN = NO_PUBLIC_ACCESS | {"customers", "members"}
+_OPEN = frozenset({"yes", "permissive", "designated", "public"})
+_PARKS = frozenset(
+    {
+        ("designation", "common"),
+        ("landuse", "common"),
+        ("landuse", "recreation_ground"),
+        ("landuse", "village_green"),
+        ("leisure", "common"),
+        ("leisure", "nature_reserve"),
+        ("leisure", "park"),
+    }
+)
+# Many of these are private, and the map seldom says so. It also seldom says
+# that one is open: most of Epping Forest is just unnamed woods.
+_WILD = frozenset(
+    {
+        ("landuse", "forest"),
+        ("natural", "grassland"),
+        ("natural", "heath"),
+        ("natural", "scrub"),
+        ("natural", "wood"),
+    }
+)
+# These are often drawn inside a park or are also tagged as a recreation ground.
+_CLOSED = frozenset(
+    {
+        ("amenity", "school"),
+        ("leisure", "golf_course"),
+        ("leisure", "sports_centre"),
+    }
+)
+_PATHS = frozenset({"bridleway", "cycleway", "footway", "path", "steps"})
+_RIGHTS_OF_WAY = ("public_", "restricted_byway", "byway_open_to_all_traffic")
+
+type _Ring = Sequence[tuple[float, float]]
+
+
+class _Layer:
+    """A grid of points `_STEP_M` apart, each marked or not."""
+
+    def __init__(self, rows: int, cols: int) -> None:
+        self.cols = cols
+        self.rows = [bytearray(cols) for _ in range(rows)]
+
+    def fill(self, rings: Iterable[_Ring]) -> None:
+        """Mark the points inside a shape's outlines but not in its holes.
+
+        Args:
+            rings: Closed outlines and holes as (row, column) positions.
+        """
+        crossings: dict[int, list[float]] = {}
+        for ring in rings:
+            for (row_a, col_a), (row_b, col_b) in zip(ring, ring[1:], strict=False):
+                if row_a > row_b:
+                    row_a, col_a, row_b, col_b = row_b, col_b, row_a, col_a
+                first = max(0, math.ceil(row_a))
+                for row in range(first, min(len(self.rows), math.ceil(row_b))):
+                    col = col_a + (row - row_a) * (col_b - col_a) / (row_b - row_a)
+                    crossings.setdefault(row, []).append(col)
+        for row, cols in crossings.items():
+            # Each pair of crossings enters the shape and then leaves it.
+            cols.sort()
+            for enter, leave in zip(cols[::2], cols[1::2], strict=True):
+                start = min(self.cols, max(0, math.ceil(enter)))
+                end = min(self.cols, max(start, math.ceil(leave)))
+                self.rows[row][start:end] = b"\1" * (end - start)
+
+    def trace(self, line: _Ring) -> None:
+        """Mark the points beside a path, up to about 75 metres away."""
+        for (row_a, col_a), (row_b, col_b) in zip(line, line[1:], strict=False):
+            steps = math.ceil(max(abs(row_b - row_a), abs(col_b - col_a))) or 1
+            for step in range(steps + 1):
+                row = round(row_a + (row_b - row_a) * step / steps)
+                col = round(col_a + (col_b - col_a) * step / steps)
+                if 1 <= row < len(self.rows) - 1 and 1 <= col < self.cols - 1:
+                    for near in self.rows[row - 1 : row + 2]:
+                        near[col - 1 : col + 2] = b"\1\1\1"
+
+
+def _is_open_path(tags: Any) -> bool:
+    """Return True if a walkable way is a path the public can probably use."""
+    foot_open = tags.get("foot") in _OPEN
+    if tags.get("highway") == "track":
+        # Many farm and forestry tracks are private with nothing to say so.
+        return foot_open or (tags.get("designation") or "").startswith(_RIGHTS_OF_WAY)
+    return tags.get("highway") in _PATHS and (
+        foot_open or tags.get("access") not in _NOT_OPEN
+    )
+
+
+def green_space_shares(osm_path: Path, cells: Iterable[int]) -> list[int | None]:
+    """Return the percentage of land near each area that is public green space.
+
+    Count parks, commons, nature reserves, recreation grounds and gardens open
+    to all. Count woods, heath, scrub and grassland only beside a public path,
+    because most of those outside London are private. Leave water out of both
+    the green space and the land.
+
+    Args:
+        osm_path: Street map with the tags that `merge_osm_extracts` keeps.
+        cells: H3 cells to measure around.
+
+    Returns:
+        A percentage from 0 to 100 for each cell, or None where the street map
+        has no streets or land nearby.
+    """
+    centres = [h3_int.cell_to_latlng(cell) for cell in cells]
+    if not centres:
+        return []
+    lats, lons = zip(*centres, strict=True)
+    middle_cos = math.cos(math.radians((min(lats) + max(lats)) / 2))
+    lat_step = _STEP_M / _METRES_PER_DEGREE
+    lon_step = lat_step / middle_cos
+    south, west = min(lats) - _MARGIN * lat_step, min(lons) - _MARGIN * lon_step
+    size = (
+        math.ceil((max(lats) - south) / lat_step) + _MARGIN,
+        math.ceil((max(lons) - west) / lon_step) + _MARGIN,
+    )
+    parks, wild, beside_path, closed, water, mapped = (_Layer(*size) for _ in range(6))
+
+    def place(nodes: Iterable[Any]) -> list[tuple[float, float]]:
+        return [((n.lat - south) / lat_step, (n.lon - west) / lon_step) for n in nodes]
+
+    keys = osmium.filter.KeyFilter(*_TAG_KEYS)
+    for item in (
+        osmium.FileProcessor(osm_path)
+        .with_areas(keys)
+        .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY | osmium.osm.AREA))
+        .with_filter(keys)
+    ):
+        tags = item.tags
+        if isinstance(item, osmium.osm.Way) and is_walkable_way(tags):
+            mapped.trace(place((item.nodes[0], item.nodes[-1])))
+            if _is_open_path(tags):
+                beside_path.trace(place(item.nodes))
+        if not isinstance(item, osmium.osm.Area):
+            continue
+        kinds = {(key, tags.get(key)) for key in _TAG_KEYS}
+        access = tags.get("access")
+        if ("natural", "water") in kinds or tags.get("wetland") in ("tidalflat", "mud"):
+            layer = water
+        elif access in _NOT_OPEN or not kinds.isdisjoint(_CLOSED):
+            # Close everything inside, such as the woods in a ticketed garden.
+            layer = closed
+        elif not kinds.isdisjoint(_PARKS) or (
+            # Almost every garden on the map belongs to one home.
+            ("leisure", "garden") in kinds and access in _OPEN
+        ):
+            layer = parks
+        elif not kinds.isdisjoint(_WILD):
+            layer = wild
+        else:
+            continue
+        layer.fill(
+            place(ring)
+            for outer in item.outer_rings()
+            for ring in (outer, *item.inner_rings(outer))
+        )
+
+    # Combine whole rows at once, as numbers whose bytes are the points.
+    green = []
+    for rows in zip(
+        *(layer.rows for layer in (parks, wild, beside_path, closed, water)),
+        strict=True,
+    ):
+        park, wood, path, shut, wet = (int.from_bytes(row) for row in rows)
+        open_land = (park | (wood & path)) & ~(shut | wet)
+        green.append(open_land.to_bytes(len(rows[0])))
+
+    shares: list[int | None] = []
+    for lat, lon in centres:
+        middle_row, middle_col = (lat - south) / lat_step, (lon - west) / lon_step
+        # Lines of longitude are closer together further north.
+        squash = middle_cos / math.cos(math.radians(lat))
+        points = green_points = water_points = streets = 0
+        for row in range(
+            math.ceil(middle_row - _RADIUS_STEPS),
+            math.floor(middle_row + _RADIUS_STEPS) + 1,
+        ):
+            half = math.sqrt(_RADIUS_STEPS**2 - (row - middle_row) ** 2) * squash
+            start, end = math.ceil(middle_col - half), math.floor(middle_col + half) + 1
+            points += end - start
+            green_points += green[row].count(1, start, end)
+            water_points += water.rows[row].count(1, start, end)
+            streets += mapped.rows[row].count(1, start, end)
+        land = points - water_points
+        shares.append(round(100 * green_points / land) if streets and land else None)
+    return shares
