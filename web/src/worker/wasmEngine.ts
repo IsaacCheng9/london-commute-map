@@ -230,7 +230,6 @@ interface JourneyChanges {
 const NO_ROUTE = 65535;
 
 interface Router {
-  free?(): void;
   num_stops(): number;
   num_hexes(): number;
   stop_name(stop: number): string | undefined;
@@ -240,6 +239,8 @@ interface Router {
   stops_near?(workplaceStop: number): ArrayLike<number>;
   load_cycles(cyclesBytes: Uint8Array): void;
   has_cycles(): boolean;
+  /** Missing from an engine that the browser cached before it was added. */
+  load_walks?(walksBytes: Uint8Array): void;
   /** Missing from an engine that the browser cached before it was added. */
   load_drives?(drivesBytes: Uint8Array): void;
   hex_h3_indices_for_access(
@@ -449,17 +450,88 @@ function findNearestStations(table: H3WalkSnapshot): NearestStations {
   return nearest;
 }
 
+/** Share what one file gives between the engines, as both of them need it. */
+function sharePerFile<K extends object, V>(read: (file: K) => V) {
+  const known = new WeakMap<K, V>();
+  return (file: K): V => {
+    const value = known.get(file) ?? read(file);
+    known.set(file, value);
+    return value;
+  };
+}
+
+const shareNearestStations = sharePerFile(findNearestStations);
+const shareAreaIds = sharePerFile(
+  (h3Indices: readonly string[]): ReadonlyMap<string, number> =>
+    new Map(h3Indices.map((h3, id) => [h3, id])),
+);
+
+/** The data without the files that only the router reads. */
+export type KeptSnapshots = Omit<
+  RemoteSnapshotBundle,
+  "timetableBytes" | "delaysBytes" | "rentsBytes" | "cyclesBytes" | "complete"
+>;
+
+/** Leave out the files that the router has its own copy of, to free them. */
+export function dropRouterFiles({
+  timetableBytes,
+  delaysBytes,
+  rentsBytes,
+  cyclesBytes,
+  complete,
+  ...kept
+}: RemoteSnapshotBundle): KeptSnapshots {
+  return kept;
+}
+
+/** Read what the page needs from a timetable, without keeping the file. */
+function readTimetable(bytes: Uint8Array) {
+  /** Check for trips in a time window, with none if the file is unreadable. */
+  const runsIn = (window: number): boolean => {
+    try {
+      return hasTripsInWindow(bytes, window);
+    } catch {
+      return false;
+    }
+  };
+  let routeStops: RouteStops = new Map();
+  try {
+    routeStops = readRouteStops(bytes);
+  } catch {
+    // Only the travel price and crowding need these stops, so keep the route
+    // working.
+  }
+  return {
+    routeStops,
+    hasHighSpeed: runsIn(0xff << HIGH_SPEED_SHIFT),
+    hasSaturdayAfternoon: runsIn(SATURDAY_AFTERNOON_MASK),
+    hasSaturdayLate: runsIn(SATURDAY_LATE_MASK),
+  };
+}
+
+/**
+ * Keep the areas of this many mixes of ways besides walking, so that switching
+ * back is quick. One search needs three when it weighs up driving: the chosen
+ * mix, the same without driving, and driving alone.
+ */
+const MAX_KEPT_CELL_TABLES = 3;
+
 interface AccessCellTable {
   readonly indices: readonly string[];
   readonly hexIds: ReadonlyMap<string, number>;
   readonly hexLatLngs: readonly (readonly [number, number])[];
 }
 
-function buildAccessCellTable(indices: readonly string[]): AccessCellTable {
+/** List the areas of a mix of ways, sharing the places that `known` has. */
+function buildAccessCellTable(
+  indices: readonly string[],
+  known?: AccessCellTable,
+): AccessCellTable {
   const hexIds = new Map<string, number>();
   const hexLatLngs = indices.map((h3, id) => {
     hexIds.set(h3, id);
-    return cellToLatLng(h3);
+    const knownId = known?.hexIds.get(h3);
+    return knownId === undefined ? cellToLatLng(h3) : known!.hexLatLngs[knownId]!;
   });
   return { indices, hexIds, hexLatLngs };
 }
@@ -597,9 +669,9 @@ export class WasmEngine {
     string,
     readonly [number, number]
   >();
-  private readonly rentIds = new Map<string, number>();
-  private readonly crimeIds = new Map<string, number>();
-  private readonly neighbourhoodIds = new Map<string, number>();
+  private readonly rentIds: ReadonlyMap<string, number>;
+  private readonly crimeIds: ReadonlyMap<string, number>;
+  private readonly neighbourhoodIds: ReadonlyMap<string, number>;
   private quickTripCache?: {
     readonly key: string;
     readonly lookups: ReadonlyMap<string, TripLookup | null>;
@@ -618,7 +690,8 @@ export class WasmEngine {
     string,
     { readonly id: string; readonly name: string; readonly mins: number }[]
   >();
-  private readonly cellTables = new Map<AccessMode, AccessCellTable>();
+  /** Tables besides the walking one, with the latest used last. */
+  private readonly cellTables: Map<AccessMode, AccessCellTable>;
   private readonly walkTable: AccessCellTable;
   private cached?: {
     key: string;
@@ -636,20 +709,40 @@ export class WasmEngine {
   private readonly knowsHospitals: boolean;
   private readonly numDraws: number;
   private readonly walkSpeed: WalkSpeed;
-  private readonly timetableBytes: Uint8Array;
-  private routeStops?: RouteStops;
+  private readonly timetable: ReturnType<typeof readTimetable>;
+  private readonly snapshots: KeptSnapshots;
   /** Time quick trips on a weekday if the data has no Saturday afternoon. */
   private readonly weekdayQuickTrips: boolean;
 
   constructor(
+    bindings: WasmRouterBindings,
+    snapshots: RemoteSnapshotBundle,
+    options?: WasmEngineOptions,
+  );
+  /** Take over the router of an engine, which nothing may use afterwards. */
+  constructor(
+    bindings: WasmRouterBindings,
+    snapshots: KeptSnapshots,
+    options: WasmEngineOptions,
+    previous: WasmEngine,
+  );
+  constructor(
     private readonly bindings: WasmRouterBindings,
-    private readonly snapshots: RemoteSnapshotBundle,
+    snapshots: KeptSnapshots & Partial<RemoteSnapshotBundle>,
     private readonly options?: WasmEngineOptions,
+    previous?: WasmEngine,
   ) {
+    // Only the check on the place names needs the raw neighbourhood file.
+    this.snapshots = {
+      ...dropRouterFiles(snapshots as RemoteSnapshotBundle),
+      neighbourhoodBytes: undefined,
+    };
     this.walkSpeed = options?.walkSpeed ?? "normal";
     this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
-    this.timetableBytes = snapshots.timetableBytes;
-    this.hasHighSpeed = this.runsIn(0xff << HIGH_SPEED_SHIFT);
+    this.timetable =
+      previous?.timetable ?? readTimetable(snapshots.timetableBytes!);
+    this.hasHighSpeed = this.timetable.hasHighSpeed;
+    this.weekdayQuickTrips = !this.timetable.hasSaturdayAfternoon;
     this.rents = snapshots.rents;
     this.crime = snapshots.crime;
     this.neighbourhood = snapshots.neighbourhood;
@@ -669,27 +762,27 @@ export class WasmEngine {
     this.hasCrime = Boolean(
       snapshots.crime && snapshots.crime.header.numHexes > 0,
     );
-    if (snapshots.crime) {
-      snapshots.crime.hexH3Indices.forEach((h3, id) =>
-        this.crimeIds.set(h3, id),
+    const { walks, rents, crime } = snapshots;
+    this.rentIds = shareAreaIds(rents.hexH3Indices);
+    this.crimeIds = shareAreaIds(crime?.hexH3Indices ?? []);
+    this.neighbourhoodIds = shareAreaIds(areas?.hexH3Indices ?? []);
+    this.walkTable =
+      previous?.walkTable ?? buildAccessCellTable(walks.hexH3Indices);
+    this.cellTables = previous?.cellTables ?? new Map();
+    this.nearestDrive = previous?.nearestDrive;
+    if (previous) {
+      this.router = previous.router;
+      if (this.walkSpeed !== previous.walkSpeed) {
+        this.router.load_walks!(scaleWalksBytes(snapshots, this.walkSpeed));
+      }
+    } else {
+      this.router = bindings.WasmRouter.from_snapshots(
+        snapshots.timetableBytes!,
+        snapshots.delaysBytes!,
+        scaleWalksBytes(snapshots, this.walkSpeed),
+        snapshots.rentsBytes!,
       );
     }
-    if (snapshots.neighbourhood) {
-      snapshots.neighbourhood.hexH3Indices.forEach((h3, id) =>
-        this.neighbourhoodIds.set(h3, id),
-      );
-    }
-    this.walkTable = buildAccessCellTable(snapshots.walks.hexH3Indices);
-    this.cellTables.set("walk", this.walkTable);
-    this.router = bindings.WasmRouter.from_snapshots(
-      snapshots.timetableBytes,
-      snapshots.delaysBytes,
-      scaleWalksBytes(snapshots, this.walkSpeed),
-      snapshots.rentsBytes,
-    );
-    this.weekdayQuickTrips = !this.runsIn(SATURDAY_AFTERNOON_MASK);
-    const { walks, rents } = snapshots;
-    rents.hexH3Indices.forEach((h3, id) => this.rentIds.set(h3, id));
     if (this.router.num_hexes() !== this.walkTable.hexIds.size)
       throw new Error("Walk table size mismatch.");
 
@@ -772,7 +865,7 @@ export class WasmEngine {
     }
     const cyclesSnapshot =
       this.hasCycles && snapshots.cycles ? snapshots.cycles : undefined;
-    this.nearestCycle = cyclesSnapshot && findNearestStations(cyclesSnapshot);
+    this.nearestCycle = cyclesSnapshot && shareNearestStations(cyclesSnapshot);
     // Place each rail station in the hex that the snapshot gives, if there is a
     // walk to it. Older snapshots give none, but made that hex the closest, so
     // choose one by minimising (walkMins, cycleMins, h3Index), using cycle times
@@ -855,15 +948,11 @@ export class WasmEngine {
   /** Return this engine, or replace it for another walking speed or data. */
   public atWalkSpeed(
     walkSpeed: WalkSpeed,
-    source: RemoteSnapshotBundle = this.snapshots,
+    source: KeptSnapshots = this.snapshots,
   ): WasmEngine {
     if (walkSpeed === this.walkSpeed && source === this.snapshots) return this;
-    // Free the old one first, so that the two never share the memory.
-    this.router.free?.();
-    return new WasmEngine(this.bindings, source, {
-      ...this.options,
-      walkSpeed,
-    });
+    const options = { ...this.options, walkSpeed };
+    return new WasmEngine(this.bindings, source, options, this);
   }
 
   /**
@@ -878,7 +967,7 @@ export class WasmEngine {
       }
     }
     this.router.load_drives!(drives.bytes);
-    this.nearestDrive = findNearestStations(drives.snapshot);
+    this.nearestDrive = shareNearestStations(drives.snapshot);
   }
 
   public stopName(stop: number): string | undefined {
@@ -956,10 +1045,7 @@ export class WasmEngine {
     );
   }
 
-  /**
-   * Name the stops a rail leg passes and when it leaves them, reading the
-   * timetable on first use.
-   */
+  /** Name the stops a rail leg passes and when it leaves them. */
   private describePassedStops(
     leg: JourneyLeg,
     windowMask: number,
@@ -973,21 +1059,13 @@ export class WasmEngine {
     ) {
       return {};
     }
-    if (!this.routeStops) {
-      try {
-        this.routeStops = readRouteStops(this.timetableBytes);
-      } catch {
-        // Only the travel price and crowding need these stops, so keep the
-        // route working.
-        this.routeStops = new Map();
-      }
-    }
+    const { routeStops } = this.timetable;
     const departure = leg.departure_mins;
     const trip =
       departure === undefined
         ? undefined
         : findTripStops(
-            this.routeStops,
+            routeStops,
             route,
             from,
             to,
@@ -997,7 +1075,7 @@ export class WasmEngine {
           );
     const passed: readonly PassedStop[] | undefined =
       trip ??
-      findViaStops(this.routeStops, route, from, to)?.map((stop) => ({ stop }));
+      findViaStops(routeStops, route, from, to)?.map((stop) => ({ stop }));
     if (!passed) return {};
     const named = passed
       .map(({ stop, departureMins }) => ({
@@ -1036,8 +1114,11 @@ export class WasmEngine {
   }
 
   private getCellTable(accessMode: AccessMode): AccessCellTable {
+    if (accessMode === "walk") return this.walkTable;
     const existing = this.cellTables.get(accessMode);
     if (existing) {
+      this.cellTables.delete(accessMode);
+      this.cellTables.set(accessMode, existing);
       return existing;
     }
 
@@ -1045,8 +1126,11 @@ export class WasmEngine {
       accessModeCode(accessMode),
     );
     const indices = Array.from(raw, (value) => formatH3Index(BigInt(value)));
-    const table = buildAccessCellTable(indices);
+    const table = buildAccessCellTable(indices, this.walkTable);
     this.cellTables.set(accessMode, table);
+    if (this.cellTables.size > MAX_KEPT_CELL_TABLES) {
+      this.cellTables.delete(this.cellTables.keys().next().value!);
+    }
     return table;
   }
 
@@ -1357,22 +1441,13 @@ export class WasmEngine {
     };
   }
 
-  /** Check for trips in a time window, with none if the file is unreadable. */
-  private runsIn(window: number): boolean {
-    try {
-      return hasTripsInWindow(this.timetableBytes, window);
-    } catch {
-      return false;
-    }
-  }
-
   /** Time trips home from Soho late on Saturday, if the timetable has any. */
   private searchSaturdayHome(
     accessMode: AccessMode,
     maxAccessMins: number,
   ): TripLookup | undefined {
     try {
-      if (!this.runsIn(SATURDAY_LATE_MASK)) return undefined;
+      if (!this.timetable.hasSaturdayLate) return undefined;
       return this.queryPin(
         this.resolveTargets(hubToPinInput(getOfficeHub("soho"))),
         "saturdayLate",
@@ -2066,7 +2141,7 @@ export class WasmEngine {
   public findTimetableEdge(trip: WeekdayTrip): number {
     return trip === "morning"
       ? TIMETABLE_START_MINS
-      : findWindowEnd(readRouteStops(this.timetableBytes), WEEKDAY_EVENING_MASK);
+      : findWindowEnd(this.timetable.routeStops, WEEKDAY_EVENING_MASK);
   }
 
   /**

@@ -50,6 +50,15 @@ describe("route stops", () => {
     expect(findViaStops(routes, "R", 0, 2)).toEqual([1]);
   });
 
+  it("copies what it needs, so that the file can go", async () => {
+    const bytes = await readGoldenTimetable();
+    const routes = readRouteStops(bytes);
+    bytes.fill(0);
+    expect(findTripStops(routes, "R", 0, 2, 1001, 1020, EVENING)).toEqual([
+      { stop: 1, departureMins: 1010 },
+    ]);
+  });
+
   it("finds when a window ends from the last train to start in it", async () => {
     const routes = readRouteStops(await readGoldenTimetable());
     expect(findWindowEnd(routes, MORNING)).toBe(481);

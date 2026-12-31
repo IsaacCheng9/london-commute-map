@@ -30,6 +30,7 @@ import {
 
 import {
   BUS_WASM_NUM_DRAWS,
+  dropRouterFiles,
   WasmEngine,
   type WasmRouterBindings,
 } from "./wasmEngine";
@@ -294,6 +295,8 @@ export function createRouterWorkerHandler(
   return async (message: WorkerRequest): Promise<void> => {
     if (message.type === "SET_WALK_SPEED") {
       walkSpeed = message.walkSpeed;
+      // These belong to an engine that nothing uses at the new speed.
+      areaRoutes = undefined;
       return;
     }
     if (message.type === "DROP_BACKUPS") {
@@ -332,8 +335,10 @@ export function createRouterWorkerHandler(
           snapshotNotice = initResult.notice;
           snapshotModes = initResult.modes;
           const { baseUrl, bindings } = initResult;
-          let { snapshots } = initResult;
-          const complete = snapshots?.complete;
+          const complete = initResult.snapshots?.complete;
+          // The requests that follow keep these, so leave out the large files.
+          let snapshots =
+            initResult.snapshots && dropRouterFiles(initResult.snapshots);
           drives = undefined;
           // Keep these files off the first load, as not everyone needs them.
           getDrives = loadOnce(async () => {
@@ -343,11 +348,14 @@ export function createRouterWorkerHandler(
             railEngine?.addDrives(loaded, railEngine);
             drives = loaded;
           });
-          getPlaces = loadOnce(async () =>
-            baseUrl && snapshots
-              ? (deps.loadPlaces ?? loadNearestPlaces)(baseUrl, snapshots)
-              : undefined,
-          );
+          getPlaces = loadOnce(async () => {
+            if (!baseUrl || !snapshots) return undefined;
+            const load = deps.loadPlaces ?? loadNearestPlaces;
+            const lookup = await load(baseUrl, snapshots);
+            // Only the check on that download needs the raw file.
+            snapshots = { ...snapshots, neighbourhoodBytes: undefined };
+            return lookup;
+          });
           getLate = loadOnce(async () => {
             const manifest = snapshots?.manifest;
             return baseUrl && bindings && manifest
@@ -393,11 +401,12 @@ export function createRouterWorkerHandler(
             extras = complete.then((loaded) => {
               if (generation !== initGeneration || !railEngine) return;
               extras = undefined;
-              snapshots = loaded;
+              snapshots = dropRouterFiles(loaded);
               try {
                 railEngine = railEngine.atWalkSpeed(walkSpeed, loaded);
               } catch (error) {
-                // The old engine is gone, so the page's new start gets the demo.
+                // The old engine may not work now, so give the page's new start
+                // the demo.
                 engineError = error;
                 railEngine = null;
                 deps.postMessage({ type: "EXTRAS_READY", crimeRates: new Map() });
@@ -413,18 +422,20 @@ export function createRouterWorkerHandler(
             await extras;
             if (generation !== initGeneration) return;
           }
+          // Only the bus engine still needs the files, and only until it loads.
+          const files = complete ? await complete : initResult.snapshots;
           if (
             initResult.hasBuses &&
             railEngine &&
             baseUrl &&
             bindings &&
-            snapshots
+            files
           ) {
             void loadBusesInBackground(
               generation,
               baseUrl,
               bindings,
-              snapshots,
+              files,
               railEngine,
             );
           }
@@ -510,7 +521,7 @@ export function createRouterWorkerHandler(
               }
               // The page has already given up on a request it replaced.
               if (requestId !== latestQuickTrips) return;
-              // A new speed frees the engine, even if it then changes back.
+              // A new speed replaces the engine, even if it then changes back.
               if (engine !== railEngine && engine !== busEngine) return;
             }
           }
@@ -546,6 +557,8 @@ export function createRouterWorkerHandler(
             // Answer other requests in between, and stop once out of date.
             await new Promise((resolve) => setTimeout(resolve));
             if (requestId !== latestByTime) return;
+            // A new speed replaces the engine, even if it then changes back.
+            if (engine !== railEngine && engine !== busEngine) return;
           }
           const times = step.value;
           const edgeMins = engine.findTimetableEdge(request.trip);
@@ -566,7 +579,7 @@ export function createRouterWorkerHandler(
             } while (othersActive > 0);
             engine ??= selectEngine(request);
             if (!(engine instanceof WasmEngine)) throw new Error("No timetable.");
-            // A new speed frees the engine, even if it then changes back.
+            // A new speed replaces the engine, even if it then changes back.
             if (engine !== railEngine && engine !== busEngine) return;
             searches ??= engine.findBackups(h3Index, request);
             const step = searches.next();

@@ -161,6 +161,7 @@ async function startWorker(
           num_stops: () => STOPS.length,
           num_hexes: () => 1,
           stop_name: (stop: number) => STOPS[stop],
+          load_walks: () => {},
           load_cycles: () => {},
           has_cycles: () => true,
           hex_h3_indices_for_access: () => [BigInt(`0x${home}`)],
@@ -529,7 +530,7 @@ describe("journeys without a service", () => {
     await vi.waitFor(() => expect(explainWithout).toHaveBeenCalledTimes(1), {
       interval: 1,
     });
-    // Going back to the first speed makes another engine, not the freed one.
+    // Going back to the first speed makes another engine, not the old one.
     for (const walkSpeed of ["slower", "normal"] as const) {
       await handle({ type: "SET_WALK_SPEED", walkSpeed });
       await handle({

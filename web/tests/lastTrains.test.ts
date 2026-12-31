@@ -194,6 +194,7 @@ describe("finding last trains in the worker", () => {
               num_stops: () => 3,
               num_hexes: () => 5,
               stop_name: (stop: number) => names[stop],
+              load_walks: () => {},
               has_cycles: () => true,
               load_drives: () => undefined,
               ...(near && { workplace_stop: () => 3, stops_near: () => near }),

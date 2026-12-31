@@ -1152,11 +1152,11 @@ describe("routerWorker message handler", () => {
       readWindows: () => 1,
       readTimes: (_: number, position: number) => times[position]!,
     };
-    wasmEngine["routeStops"] = new Map([["R", [pattern]]]);
+    wasmEngine["timetable"].routeStops = new Map([["R", [pattern]]]);
     expect(explainStops()).toEqual([viaStops, [491]]);
     // An evening train at the same times is not the one, so the time is unknown.
     const evening = { ...pattern, readWindows: () => 4 };
-    wasmEngine["routeStops"] = new Map([["R", [evening]]]);
+    wasmEngine["timetable"].routeStops = new Map([["R", [evening]]]);
     expect(explainStops()).toEqual([viaStops, undefined]);
   });
 
@@ -2962,6 +2962,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: () =>
@@ -3024,7 +3025,7 @@ describe("routerWorker message handler", () => {
     expect(query).toHaveBeenCalledTimes(2);
 
     // Stop too when the speed changes and changes back, which replaces the
-    // engine and frees the one in use.
+    // engine in use.
     messages.length = 0;
     const [farLat, farLng] = cellToLatLng(second);
     const stale = time(6, { lat: farLat, lng: farLng, label: "Four" });
@@ -6240,6 +6241,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: () =>
@@ -6259,7 +6261,7 @@ describe("routerWorker message handler", () => {
         legs: [],
       }),
     };
-    const fromSnapshots = vi.fn((..._bytes: Uint8Array[]) => router);
+    const fromSnapshots = vi.fn(() => router);
     const loadBusSnapshots = vi.fn(async () => {
       throw new Error("No buses");
     });
@@ -6312,6 +6314,7 @@ describe("routerWorker message handler", () => {
       crime,
       arrive,
       fromSnapshots,
+      router,
       loadBusSnapshots,
       messages,
       handler,
@@ -6326,6 +6329,7 @@ describe("routerWorker message handler", () => {
       crime,
       arrive,
       fromSnapshots,
+      router,
       loadBusSnapshots,
       messages,
       handler,
@@ -6348,7 +6352,7 @@ describe("routerWorker message handler", () => {
         pinB: null,
       }),
     ];
-    // Keep a speed chosen meanwhile when the engine is built again.
+    // Use a speed chosen meanwhile when the late files arrive.
     await handler({ type: "SET_WALK_SPEED", walkSpeed: "slower" });
     await new Promise((resolve) => setTimeout(resolve));
     expect(messages.slice(1)).toEqual([
@@ -6370,8 +6374,9 @@ describe("routerWorker message handler", () => {
     });
     expect(messages.filter((msg) => msg.type === "ISOCHRONE_RESULT")).toHaveLength(2);
     expect(messages.at(-1)).toEqual({ type: "BUSES_READY", available: false });
-    expect(fromSnapshots).toHaveBeenCalledTimes(2);
-    expect(fromSnapshots.mock.calls[1]![2]).not.toBe(core.walksBytes);
+    // The router stays, and only its walks change.
+    expect(fromSnapshots).toHaveBeenCalledTimes(1);
+    expect(router.load_walks).toHaveBeenCalledTimes(1);
   });
 
   it("skips a waiting map that a newer one replaced", async () => {
@@ -6383,11 +6388,12 @@ describe("routerWorker message handler", () => {
     expect(maps.map(({ payload }) => payload.requestId)).toEqual([3]);
   });
 
-  it("switches to the demo if the engine can't be built with the late files", async () => {
+  it("switches to the demo if the engine fails with the late files", async () => {
     const {
       core,
       arrive,
       fromSnapshots,
+      router,
       loadBusSnapshots,
       messages,
       handler,
@@ -6395,7 +6401,7 @@ describe("routerWorker message handler", () => {
       init,
     } = await startEarly();
     const waiting = compute(2, "cycle");
-    fromSnapshots.mockImplementation(() => {
+    vi.spyOn(router, "num_hexes").mockImplementation(() => {
       throw new Error("Out of memory");
     });
     arrive({ ...core });
