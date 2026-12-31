@@ -24,7 +24,8 @@ _RADIUS_STEPS = GREEN_RADIUS_M / _STEP_M
 _MARGIN = math.ceil(_RADIUS_STEPS) + 2
 _METRES_PER_DEGREE = 111_195.0
 # About 5,300 points beside streets by the shore are in the sea. Allow nearly
-# twice that, as a stray coastline inland adds about 90 for each area it floods.
+# twice that, as a stray coastline inland adds about 40 to 150 for each area
+# it floods.
 _MAX_STREETS_IN_SEA = 10_000
 
 _TAG_KEYS = ("amenity", "designation", "highway", "landuse", "leisure", "natural")
