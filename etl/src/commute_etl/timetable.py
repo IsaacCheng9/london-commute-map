@@ -63,6 +63,10 @@ WINDOWS = (
     (WINDOW_WEEKDAY_PM, "weekday", 16 * 60, 22 * 60 + 30),
     (WINDOW_SATURDAY_AFTERNOON, "saturday", 12 * 60, 14 * 60),
 )
+# Keep the last trains home in a file of their own, as they would slow every
+# evening search. Leave out Saturdays, when engineering work changes too many
+# last trains from one weekend to the next for any one of them to stand for all.
+LATE_WINDOWS = ((WINDOW_WEEKDAY_PM, "weekday", 22 * 60, MAX_STOP_TIME_MINS),)
 
 # These lines share platforms, so changing between them needs no walk.
 _SHARED_PLATFORM_LINES = frozenset(
@@ -329,11 +333,15 @@ def _search_masks(trips: Sequence[Trip]) -> list[int]:
     ]
 
 
-def _select_trips(stop_times: pl.DataFrame) -> pl.DataFrame:
+def _select_trips(
+    stop_times: pl.DataFrame,
+    windows: Iterable[tuple[int, str, int, int]] = WINDOWS,
+) -> pl.DataFrame:
     """Keep trips that run in a time window, adding their window mask.
 
     Args:
         stop_times: Stop times from `commute-etl tfl timetable`.
+        windows: Mask, service day, start and end of each window.
 
     Returns:
         Stop times with a window_mask column.
@@ -352,9 +360,19 @@ def _select_trips(stop_times: pl.DataFrame) -> pl.DataFrame:
         pl.when(pl.col("service_day") == day, first <= end, last >= start)
         .then(window)
         .otherwise(0)
-        for window, day, start, end in WINDOWS
+        for window, day, start, end in windows
     )
     return stop_times.with_columns(window_mask=mask).filter(pl.col("window_mask") > 0)
+
+
+def _list_stations(selected: pl.DataFrame) -> pl.DataFrame:
+    """List the stations that trips call at, numbered by entrance stop ID."""
+    return (
+        selected.select("station_id", "station_name", "lat", "lon")
+        .unique()
+        .sort("station_id")
+        .with_row_index("stop_id")
+    )
 
 
 def _normalize_station_name(station_name: str) -> str:
@@ -592,6 +610,8 @@ def _build_rail_network(
     *,
     delay_profiles: Mapping[tuple[str, int], int] | Mapping[str, int] | None = None,
     extra_entrance_slots: int = 0,
+    windows: Iterable[tuple[int, str, int, int]] = WINDOWS,
+    stations: pl.DataFrame | None = None,
 ) -> _RailNetwork:
     """Build rail entrances, platforms, routes, and transfers.
 
@@ -604,6 +624,9 @@ def _build_rail_network(
         extra_entrance_slots: Number of stop IDs reserved immediately after
             rail entrances (e.g. for H3 bus stop clusters) before rail
             platform stop IDs begin.
+        windows: Time windows to keep trips from.
+        stations: Entrances to use, from `_list_stations`, which must include
+            every station in stop_times. By default, the stations of the trips.
 
     Returns:
         Populated `_RailNetwork` with platform stop IDs offset by
@@ -618,16 +641,12 @@ def _build_rail_network(
             f"extra_entrance_slots must be non-negative, got {extra_entrance_slots}"
         )
     normalized_profiles = _normalize_delay_profiles(delay_profiles)
-    selected = _select_trips(stop_times)
+    selected = _select_trips(stop_times, windows)
     if selected.is_empty():
         raise ValueError("No trips run in any of the timetable's time windows")
 
-    stations = (
-        selected.select("station_id", "station_name", "lat", "lon")
-        .unique()
-        .sort("station_id")
-        .with_row_index("stop_id")
-    )
+    if stations is None:
+        stations = _list_stations(selected)
     entrances = dict(stations.select("station_id", "stop_id").rows())
     entrance_names = stations["station_name"].to_list()
     line_ids = {line: i for i, line in enumerate(selected["line"].unique().sort())}
@@ -765,6 +784,32 @@ def build_timetable(
     return payload, net.stations.select(
         station_id="stop_id", name="station_name", lat="lat", lon="lon"
     )
+
+
+def build_late_timetable(stop_times: pl.DataFrame) -> bytes:
+    """Build the timetable of last trains home on a weeknight.
+
+    Number the station entrances as `build_timetable` does, so that the same
+    walking times fit both. Leave out river buses, as nobody would call one the
+    last train, and stations with no trains at other times.
+
+    Args:
+        stop_times: The stop times given to `build_timetable`.
+
+    Returns:
+        LCMT v1 bytes.
+
+    Raises:
+        ValueError: If no trains run late.
+    """
+    stations = _list_stations(_select_trips(stop_times))
+    trains = stop_times.filter(
+        pl.col("mode") != "river_bus",
+        pl.col("station_id").is_in(stations["station_id"].to_list()),
+    )
+    net = _build_rail_network(trains, windows=LATE_WINDOWS, stations=stations)
+    stop_names = [*net.entrance_names, *net.platform_names]
+    return serialize_timetable(stop_names, net.routes, net.transfers)
 
 
 def _clamp_times(times: pl.Series) -> list[int]:

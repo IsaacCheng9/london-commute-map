@@ -24,6 +24,7 @@ from test_refresh_snapshot import (
 from commute_etl import gtfs_rail, snapshot
 from commute_etl.delays import parse_delays_binary
 from commute_etl.snapshot import build_snapshot
+from commute_etl.timetable import Route, Trip, serialize_timetable
 
 TODAY = date(2026, 12, 27)
 TUESDAY, SATURDAY = date(2027, 1, 5), date(2027, 1, 2)
@@ -449,6 +450,58 @@ def test_refresh_adds_rail_only_when_asked(
     assert manifest["modes"] == ["Tube"]
     assert "rail_timetable" not in manifest["sources"]
     assert manifest["delayProfiles"] == 0
+
+
+def test_late_trains_get_a_file_that_the_manifest_lists(tmp_path: Path) -> None:
+    """Add the file for an ordinary weeknight only, and drop a stale one."""
+    out = tmp_path / "out"
+    options: dict[str, Any] = {
+        "out_dir": out,
+        "tfl_archive_path": _tfl(tmp_path / "tfl.zip"),
+        "rail_gtfs_path": _rail(tmp_path / "rail.zip"),
+        "saturday": SATURDAY,
+        "osm_path": _write_sample_osm(tmp_path / "london.osm"),
+        "snapshot_id": "test",
+    }
+    built = build_snapshot(weekday=TUESDAY, **options)
+    assert built.manifest.has_late_trains
+    # Allow only this file's own delays: none, as nobody knows them this late.
+    late = (out / "timetable_late.bin").read_bytes()
+    assert snapshot.parse_timetable_binary(late, num_delay_profiles=0).num_trips == 3
+
+    plan = snapshot.publish_snapshot(snapshot_dir=out, dry_run=True).uploads
+    names = [upload.filename for upload in plan]
+    assert names.index("timetable_late.bin") < names.index("manifest.json")
+    assert names.index("manifest.json") < names.index("timetable_late.compact.bin")
+
+    # Refuse a file or a manifest without the other.
+    (out / "timetable_late.bin").unlink()
+    with pytest.raises(ValueError, match="hasLateTrains is True"):
+        snapshot.validate_snapshot_dir(out)
+
+    # Refuse other station numbers, which would send people to wrong stations.
+    names_by_number = snapshot.parse_timetable_binary(late).stop_names
+    trips = [Trip(4, [1400, 1410], [1400, 1410])]
+    for stops, mode, message in (
+        (names_by_number[1:], 0, "lists other stations"),
+        (names_by_number, 5, "mode"),
+    ):
+        route = Route("Route", mode, 0, [0, 1], trips)
+        (out / "timetable_late.bin").write_bytes(
+            serialize_timetable(stops, [route], [])
+        )
+        with pytest.raises(ValueError, match=message):
+            snapshot.validate_snapshot_dir(out)
+    (out / "timetable_late.bin").write_bytes(late)
+
+    # The Night Tube makes Friday unlike other weeknights.
+    friday = build_snapshot(weekday=date(2027, 1, 8), **options)
+    assert not friday.manifest.has_late_trains
+    assert "hasLateTrains" not in json.loads((out / "manifest.json").read_text())
+    assert not (out / "timetable_late.bin").exists()
+    (out / "timetable_late.bin").write_bytes(late)
+    with pytest.raises(ValueError, match="hasLateTrains is False"):
+        snapshot.validate_snapshot_dir(out)
 
 
 def test_command_line_options_reach_the_refresh(

@@ -87,6 +87,7 @@ from commute_etl.timetable import (
     MAX_STOP_TIME_MINS,
     NO_DELAY_PROFILE,
     NOT_SERVED,
+    build_late_timetable,
     build_timetable,
 )
 from commute_etl.transxchange import build_tfl_stop_times
@@ -124,6 +125,7 @@ SNAPSHOT_BUSES_FILES: tuple[str, ...] = (
     SNAPSHOT_BUSES_TIMETABLE_FILE,
     SNAPSHOT_BUSES_WALKS_FILE,
 )
+SNAPSHOT_LATE_FILE = "timetable_late.bin"
 SNAPSHOT_CRIME_FILE = "crime.bin"
 SNAPSHOT_NEIGHBOURHOOD_FILE = "neighbourhood.bin"
 SNAPSHOT_PLACES_FILE = "places.bin"
@@ -133,6 +135,7 @@ _OPTIONAL_FILES: tuple[str, ...] = (
     SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_DRIVES_FILE,
     *SNAPSHOT_BUSES_FILES,
+    SNAPSHOT_LATE_FILE,
     SNAPSHOT_CRIME_FILE,
     SNAPSHOT_NEIGHBOURHOOD_FILE,
     SNAPSHOT_PLACES_FILE,
@@ -149,6 +152,7 @@ _COMPACT_NAMES: dict[str, str] = {
         SNAPSHOT_CYCLES_FILE,
         SNAPSHOT_DRIVES_FILE,
         *SNAPSHOT_BUSES_FILES,
+        SNAPSHOT_LATE_FILE,
     )
 }
 
@@ -190,7 +194,7 @@ _MODE_DISPLAY_ORDER: tuple[str, ...] = (
 
 @dataclass(frozen=True, slots=True)
 class TimetableHeader:
-    """Validated counts and modes from an LCMT v1 `timetable.bin`."""
+    """Validated counts, modes and stops from an LCMT v1 `timetable.bin`."""
 
     num_stops: int
     num_routes: int
@@ -200,6 +204,7 @@ class TimetableHeader:
     num_transfers: int
     num_stop_routes: int
     route_modes: tuple[int, ...] = ()
+    stop_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +227,8 @@ class SnapshotManifest:
             JSON when False).
         has_buses: Whether optional `timetable_buses.bin` and
             `h3_walks_buses.bin` are bundled (omitted from JSON when False).
+        has_late_trains: Whether optional `timetable_late.bin` is bundled
+            (omitted from JSON when False).
         has_crime: Whether optional `crime.bin` is bundled (omitted from JSON
             when False).
         has_neighbourhood: Whether optional `neighbourhood.bin` is bundled
@@ -248,6 +255,7 @@ class SnapshotManifest:
     has_cycles: bool = False
     has_drives: bool = False
     has_buses: bool = False
+    has_late_trains: bool = False
     has_crime: bool = False
     has_neighbourhood: bool = False
     places_sha256: str | None = None
@@ -274,6 +282,8 @@ class SnapshotManifest:
             payload["hasDrives"] = True
         if self.has_buses:
             payload["hasBuses"] = True
+        if self.has_late_trains:
+            payload["hasLateTrains"] = True
         if self.has_crime:
             payload["hasCrime"] = True
         if self.has_neighbourhood:
@@ -846,11 +856,12 @@ def parse_timetable_binary(
         field_name="stop_name_offsets",
     )
     stop_names_bytes = _skip_bytes(stop_names_len, "stop_names_utf8")
+    stop_names: list[str] = []
     for idx in range(num_stops):
         start = stop_name_offsets[idx]
         end = stop_name_offsets[idx + 1]
         try:
-            bytes(stop_names_bytes[start:end]).decode("utf-8")
+            stop_names.append(bytes(stop_names_bytes[start:end]).decode("utf-8"))
         except UnicodeDecodeError as exc:
             raise ValueError(
                 f"Invalid UTF-8 in LCMT stop_names_utf8 at entry {idx}"
@@ -887,6 +898,7 @@ def parse_timetable_binary(
         num_transfers=num_transfers,
         num_stop_routes=num_stop_routes,
         route_modes=tuple(sorted(distinct_modes)),
+        stop_names=tuple(stop_names),
     )
 
 
@@ -989,6 +1001,7 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
             "hasCycles",
             "hasDrives",
             "hasBuses",
+            "hasLateTrains",
             "hasCrime",
             "hasNeighbourhood",
         )
@@ -1027,6 +1040,7 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
         has_cycles=flags["hasCycles"],
         has_drives=flags["hasDrives"],
         has_buses=flags["hasBuses"],
+        has_late_trains=flags["hasLateTrains"],
         has_crime=flags["hasCrime"],
         has_neighbourhood=flags["hasNeighbourhood"],
         places_sha256=places_sha256,
@@ -1080,6 +1094,8 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         when present, every `trip_delay_profile_id` exists in `delays.bin`,
         `walks.num_stations <= buses_walks.num_stations`, and
         `buses_walks.num_stations <= buses_timetable.num_stops`
+      - `timetable_late.bin` presence matches `manifest.has_late_trains`
+        (`hasLateTrains`) and, when present, it has every station
       - `crime.bin` presence matches `manifest.has_crime` (`hasCrime`); when
         present, `crime.num_hexes > 0`, `crime.served_hexes > 0`, and
         at least one H3 cell overlaps `h3_walks.bin` when
@@ -1277,6 +1293,28 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         buses_num_stations = buses_walks_table.num_stations
         buses_num_hexes = len(buses_walks_table.hex_h3_indices)
         buses_num_edges = buses_walks_table.num_edges
+
+    late_path = snapshot_dir / SNAPSHOT_LATE_FILE
+    if manifest.has_late_trains != late_path.is_file():
+        raise ValueError(
+            f"Manifest hasLateTrains is {manifest.has_late_trains}, which does "
+            f"not match whether this file exists: {late_path}"
+        )
+    if manifest.has_late_trains:
+        late_payload = late_path.read_bytes()
+        late_header = parse_timetable_binary(
+            late_payload, num_delay_profiles=0, allowed_modes=_VALID_RAIL_ROUTE_MODES
+        )
+        # The walking times find stations by number, so both files must agree.
+        stations = slice(walks_table.num_stations)
+        if late_header.stop_names[stations] != timetable_header.stop_names[stations]:
+            raise ValueError(f"{late_path} lists other stations than timetable.bin")
+        files[SNAPSHOT_LATE_FILE] = SnapshotFileInfo(
+            filename=SNAPSHOT_LATE_FILE,
+            path=late_path,
+            size_bytes=len(late_payload),
+            sha256=hashlib.sha256(late_payload).hexdigest(),
+        )
 
     crime_path = snapshot_dir / SNAPSHOT_CRIME_FILE
     crime_present = crime_path.exists() or crime_path.is_symlink()
@@ -1633,6 +1671,8 @@ def build_snapshot(
       - `hasDrives`: present and true only when `h3_drives.bin` is included.
       - `hasBuses`: present and true only when `timetable_buses.bin` and
         `h3_walks_buses.bin` are included.
+      - `hasLateTrains`: present and true only when `timetable_late.bin` is
+        included, which needs `rail_gtfs_path` and a Monday to Thursday.
       - `hasCrime`: present and true only when `crime.bin` is included.
       - `hasNeighbourhood`: present and true only when `neighbourhood.bin` is
         included.
@@ -2079,6 +2119,7 @@ def build_snapshot(
         staged_drives = stage_dir / SNAPSHOT_DRIVES_FILE
         staged_buses_timetable = stage_dir / SNAPSHOT_BUSES_TIMETABLE_FILE
         staged_buses_walks = stage_dir / SNAPSHOT_BUSES_WALKS_FILE
+        staged_late = stage_dir / SNAPSHOT_LATE_FILE
         staged_rents = stage_dir / "rents.bin"
         staged_crime = stage_dir / SNAPSHOT_CRIME_FILE
         staged_neighbourhood = stage_dir / SNAPSHOT_NEIGHBOURHOOD_FILE
@@ -2202,6 +2243,13 @@ def build_snapshot(
         )
         staged_timetable.write_bytes(timetable_bytes)
         stations_df.write_parquet(staged_stations)
+        # Of the rail inputs, only the GTFS feed includes the next morning's
+        # trains. The Night Tube makes Fridays unlike other weeknights.
+        include_late = (
+            rail_gtfs_path is not None and weekday is not None and weekday.weekday() < 4
+        )
+        if include_late:
+            staged_late.write_bytes(build_late_timetable(stop_times))
         timetable_header = parse_timetable_binary(
             timetable_bytes,
             num_delay_profiles=parsed_delays.num_profiles,
@@ -2491,6 +2539,7 @@ def build_snapshot(
             has_cycles=cycles_table is not None,
             has_drives=drives_table is not None,
             has_buses=buses_timetable_header is not None,
+            has_late_trains=include_late,
             has_crime=crime_table is not None,
             has_neighbourhood=neighbourhood_table is not None,
             places_sha256=(
@@ -2694,10 +2743,10 @@ def publish_snapshot(
     `head_content_length` so readers never observe a manifest pointing at
     missing or truncated binaries. When publishing a snapshot without an
     optional file, deletes any stale `h3_cycles.bin`, `h3_drives.bin`,
-    `timetable_buses.bin`, `h3_walks_buses.bin`, `crime.bin`,
-    `neighbourhood.bin`, and `places.bin` objects under the target prefix(es)
-    after all uploads and size checks complete. Compact copies go last, because
-    the manifest works without them.
+    `timetable_buses.bin`, `h3_walks_buses.bin`, `timetable_late.bin`,
+    `crime.bin`, `neighbourhood.bin`, and `places.bin` objects under the target
+    prefix(es) after all uploads and size checks complete. Compact copies go
+    last, because the manifest works without them.
 
     Args:
         snapshot_dir: Directory containing the snapshot artefacts.

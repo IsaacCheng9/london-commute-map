@@ -53,6 +53,7 @@ from commute_etl.snapshot import (
     SNAPSHOT_CRIME_FILE,
     SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_FILES,
+    SNAPSHOT_LATE_FILE,
     SNAPSHOT_NEIGHBOURHOOD_FILE,
     SNAPSHOT_PLACES_FILE,
     SnapshotManifest,
@@ -2870,7 +2871,12 @@ def test_manifest_and_validate_snapshot_dir_cycles_invariants(
 
 def _stale_keys(folders: Collection[str], *filenames: str) -> list[str]:
     """List the keys of files and their compact copies, in alphabetical order."""
-    copied = (SNAPSHOT_CYCLES_FILE, "h3_drives.bin", *SNAPSHOT_BUSES_FILES)
+    copied = (
+        SNAPSHOT_CYCLES_FILE,
+        "h3_drives.bin",
+        *SNAPSHOT_BUSES_FILES,
+        SNAPSHOT_LATE_FILE,
+    )
     copies = [n.replace(".bin", ".compact.bin") for n in filenames if n in copied]
     names = (*filenames, *copies)
     return sorted(f"snapshots/{folder}/{name}" for folder in folders for name in names)
@@ -2918,6 +2924,7 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
     others = (
         "h3_drives.bin",
         *SNAPSHOT_BUSES_FILES,
+        SNAPSHOT_LATE_FILE,
         SNAPSHOT_CRIME_FILE,
         SNAPSHOT_NEIGHBOURHOOD_FILE,
         SNAPSHOT_PLACES_FILE,
@@ -3008,6 +3015,7 @@ def test_publish_snapshot_walk_only_without_latest_keeps_latest_cycles(
         SNAPSHOT_CYCLES_FILE,
         "h3_drives.bin",
         *SNAPSHOT_BUSES_FILES,
+        SNAPSHOT_LATE_FILE,
         SNAPSHOT_CRIME_FILE,
         SNAPSHOT_NEIGHBOURHOOD_FILE,
         SNAPSHOT_PLACES_FILE,
@@ -3745,6 +3753,7 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
     folders = ("2027-01-19", "latest")
     others = (
         "h3_drives.bin",
+        SNAPSHOT_LATE_FILE,
         SNAPSHOT_CRIME_FILE,
         SNAPSHOT_NEIGHBOURHOOD_FILE,
         SNAPSHOT_PLACES_FILE,
