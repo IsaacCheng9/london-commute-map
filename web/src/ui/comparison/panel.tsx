@@ -24,7 +24,7 @@ import type {
 import type { HomeView } from "../homeComparison";
 import type { Railcard } from "../railcard";
 import type { SchoolTrigger } from "../schoolOptions";
-import type { TravelMenus } from "../travelMenus";
+import type { FillTravelMenus } from "../travelMenus";
 import { classNames } from "./classNames";
 import { Frame } from "./frame";
 import type { HeadingActions } from "./headings";
@@ -42,7 +42,7 @@ export interface ComparisonPanelHandlers {
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus?: () => boolean;
   readonly schoolTrigger?: SchoolTrigger;
-  readonly travelMenus?: TravelMenus;
+  readonly travelMenus?: FillTravelMenus;
   readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined;
   readonly getLastTrain?: (h3Index: string) => LastTrain | undefined;
 }

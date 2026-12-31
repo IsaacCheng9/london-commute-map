@@ -24,9 +24,14 @@ export function installPopovers(): () => void {
     "ResizeObserver",
     class {
       constructor(callback: () => void) {
+        this.callback = callback;
         observers.add(callback);
       }
+      callback: () => void;
       observe() {}
+      disconnect() {
+        observers.delete(this.callback);
+      }
     },
   );
   proto.showPopover = function () {
@@ -48,7 +53,10 @@ export function installPopovers(): () => void {
     },
   });
   const toggle = ({ target }: Event) => {
-    const panel = (target as Element).closest("button")?.popoverTargetElement;
+    const button = (target as Element).closest("button");
+    const id = button?.getAttribute("popovertarget");
+    // jsdom has no popoverTargetElement of its own to follow the id.
+    const panel = id ? document.getElementById(id) : button?.popoverTargetElement;
     if (!(panel instanceof HTMLElement)) return;
     if (open.has(panel)) panel.hidePopover();
     else panel.showPopover();

@@ -89,29 +89,3 @@ export function describeTflCheck(
     note: notes.filter(Boolean).join(" "),
   };
 }
-
-/** Build the link that ends a journey's steps, or nothing without one. */
-export function buildTflLink(shown: ShownJourney): HTMLElement | string {
-  const check = describeTflCheck(shown, new Date());
-  if (!check) return "";
-  const link = document.createElement("a");
-  link.className = "home-link";
-  link.href = check.href;
-  // Ask again for a tab left open, as TfL ignores a day that has passed.
-  link.addEventListener("click", () => {
-    const day = nextTypicalDay(new Date());
-    link.href = link.href.replace(/Date=\d+/, `Date=${day}`);
-  });
-  link.target = "_blank";
-  // Leave out the referrer too, as property links do.
-  link.rel = "noopener noreferrer";
-  // Tell two workplaces apart when only the link is read out.
-  const place = document.createElement("span");
-  place.className = "sr-only";
-  place.textContent = ` ${shown.homebound ? "from" : "to"} ${shown.pin.label}`;
-  link.append("Check this journey on TfL", place);
-  const root = document.createElement("p");
-  root.className = "inspector-disclosure__text tfl-check";
-  root.append(link, check.note && ` ${check.note}`);
-  return root;
-}

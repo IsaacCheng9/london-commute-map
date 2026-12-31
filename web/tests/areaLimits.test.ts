@@ -326,7 +326,7 @@ describe("area limits in the app", () => {
   const marker = () => el(".mobile-toggle-row .mobile-toggle-limits").textContent;
   const choose = (key: string, value: string) => {
     select(key).value = value;
-    select(key).dispatchEvent(new Event("change"));
+    select(key).dispatchEvent(new Event("change", { bubbles: true }));
   };
   const settle = () => new Promise((resolve) => setTimeout(resolve));
   const withLimits = (limits: AreaLimits, key: SchoolKey = "good_any") =>
@@ -501,9 +501,11 @@ describe("area limits in the app", () => {
     const hex = engine.getStationHex("clapham_junction")!;
     await start(`?maxPrimary=10&hex=${hex}`);
     drawn.length = 0;
-    const rating = [...document.querySelectorAll<HTMLElement>(".school-options button")]
-      .find((button) => button.textContent === "Outstanding only")!;
-    el(".inspector-card .school-options-btn").click();
+    const button = el(".inspector-card .school-options-btn");
+    button.click();
+    const options = document.getElementById(button.getAttribute("popovertarget")!)!;
+    const rating = [...options.querySelectorAll("button")]
+      .find((option) => option.textContent === "Outstanding only")!;
     rating.click();
     expect(window.location.search).toContain("school=outstanding_any");
     const areas = withLimits({ maxPrimary: 10 }, "outstanding_any");
@@ -719,7 +721,7 @@ describe("area limits in the app", () => {
     const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
     for (const value of ["4", "1"]) {
       days.value = value;
-      days.dispatchEvent(new Event("change"));
+      days.dispatchEvent(new Event("change", { bubbles: true }));
     }
     await settle();
     expect(drawnTotal()).toBe(totalsFor(1, "1bed").get(hex));
@@ -745,7 +747,7 @@ describe("area limits in the app", () => {
     overlayBtn("commute").click();
     const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
     days.value = "1";
-    days.dispatchEvent(new Event("change"));
+    days.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
     held = null;
     expect(late).toHaveLength(1);
@@ -772,7 +774,7 @@ describe("area limits in the app", () => {
     const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
     const pick = (value: string) => {
       days.value = value;
-      days.dispatchEvent(new Event("change"));
+      days.dispatchEvent(new Event("change", { bubbles: true }));
     };
     pick("4");
     await vi.advanceTimersByTimeAsync(200);
@@ -811,7 +813,7 @@ describe("area limits in the app", () => {
       drawn.length = 0;
       const days = el<HTMLSelectElement>('[aria-label="Days in the office"]');
       days.value = value;
-      days.dispatchEvent(new Event("change"));
+      days.dispatchEvent(new Event("change", { bubbles: true }));
       await vi.advanceTimersByTimeAsync(200);
       held = null;
       late.forEach(receive);
@@ -839,7 +841,7 @@ describe("area limits in the app", () => {
     const menu = (name: string) =>
       el<HTMLSelectElement>(`#comparison-panel select[aria-label="${name}"]`);
     menu("Days in the office").value = "1";
-    menu("Days in the office").dispatchEvent(new Event("change"));
+    menu("Days in the office").dispatchEvent(new Event("change", { bubbles: true }));
 
     // Moving a menu to a new row closes its list of choices.
     const railcardRow = () => menu("Railcard").closest("tr");
@@ -861,7 +863,7 @@ describe("area limits in the app", () => {
     sent.length = 0;
     const railcard = el<HTMLSelectElement>('select[aria-label*="ailcard"]');
     railcard.value = "disabled";
-    railcard.dispatchEvent(new Event("change"));
+    railcard.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
     expect(sentTypes()).toContain("AREA_TRAVEL");
   });
@@ -894,7 +896,7 @@ describe("area limits in the app", () => {
       .find((row) => row.textContent.startsWith("Station parking"))!
       .querySelector("input")!;
     box.value = "0";
-    box.dispatchEvent(new Event("change"));
+    box.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
     expect(sentTypes()).toEqual(["AREA_TRAVEL"]);
     // Five days at 8 pounds is 173.33 a month, and other areas don't change.
@@ -925,7 +927,7 @@ describe("area limits in the app", () => {
       .find((row) => row.textContent.startsWith("Station parking"))!
       .querySelector("input")!;
     box.value = "6";
-    box.dispatchEvent(new Event("change"));
+    box.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
     expect(shown()).toEqual(["\u00a3130", "\u00a3130"]);
 
@@ -951,7 +953,7 @@ describe("area limits in the app", () => {
 
     const changes = el<HTMLSelectElement>("#max-changes-select");
     changes.value = "0";
-    changes.dispatchEvent(new Event("change"));
+    changes.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
     await settle();
     expect(drawnTotals()).toEqual(expected(0));
@@ -959,7 +961,7 @@ describe("area limits in the app", () => {
 
     // Going back must not reuse the totals of direct routes.
     changes.value = "";
-    changes.dispatchEvent(new Event("change"));
+    changes.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
     await settle();
     expect(drawnTotals()).toEqual(anyRoute);

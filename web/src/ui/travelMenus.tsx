@@ -9,11 +9,80 @@ export interface TravelOptions {
   readonly parkingGbp: number;
 }
 
+/** Lay a menu over the words for what it is set to. */
+function LabelMenu({
+  name,
+  words,
+  value,
+  choices,
+  onChange,
+}: {
+  readonly name: string;
+  readonly words: string;
+  readonly value: string;
+  readonly choices: readonly (readonly [value: string, text: string])[];
+  readonly onChange: (value: string) => void;
+}) {
+  return (
+    <span className="label-menu">
+      {/* Read only the menu aloud, because it already says the chosen value. */}
+      <span aria-hidden="true">{words}</span>
+      {/* It is see-through, to keep the device's own picker. Its 16px text
+          stops iOS zooming without making the label bigger. */}
+      <select
+        aria-label={name}
+        value={value}
+        onChange={({ currentTarget }) => onChange(currentTarget.value)}
+      >
+        {choices.map(([choice, text]) => (
+          <option key={choice} value={choice}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
+const DAY_CHOICES = OFFICE_DAY_OPTIONS.map(
+  (days) => [String(days), formatOfficeDays(days)] as const,
+);
+const RAILCARD_CHOICES = Object.entries(RAILCARD_OPTIONS);
+
+/** Say what formatTravelOptions does, with a menu over each choice. */
+export function TravelMenus({
+  options: { officeDays, railcard },
+  onChange,
+}: {
+  readonly options: TravelOptions;
+  readonly onChange: (options: Partial<TravelOptions>) => void;
+}) {
+  return (
+    <>
+      <LabelMenu
+        name="Days in the office"
+        words={formatOfficeDays(officeDays)}
+        value={String(officeDays)}
+        choices={DAY_CHOICES}
+        onChange={(value) => onChange({ officeDays: Number(value) })}
+      />
+      {", "}
+      <LabelMenu
+        name="Railcard"
+        words={formatRailcard(railcard)}
+        value={railcard}
+        choices={RAILCARD_CHOICES}
+        onChange={(value) => onChange({ railcard: value as Railcard })}
+      />
+    </>
+  );
+}
+
 /**
  * Turn the choices in a finished row label into menus that change them. Give a
  * function to put something else where each menu goes.
  */
-export type TravelMenus = (
+export type FillTravelMenus = (
   label: HTMLElement,
   options: TravelOptions,
   place?: (menu: HTMLElement) => Node,
@@ -72,7 +141,7 @@ function createMenu(
  */
 export function createTravelMenus(
   onChange: (options: Partial<TravelOptions>) => void,
-): TravelMenus {
+): FillTravelMenus {
   const showDays = createMenu(
     "Days in the office",
     OFFICE_DAY_OPTIONS.map((days) => [String(days), formatOfficeDays(days)]),

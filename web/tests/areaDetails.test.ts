@@ -71,21 +71,22 @@ const rides = (board: number): RidesRequest => ({
  */
 async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
   vi.resetModules();
-  const { HexInspectorCard } = await import("../src/ui/inspectorCard");
-  const { FlatsHere } = await import("../src/ui/flatsSection");
+  const { createAreaPanel } = await import("../src/ui/areaDetails/panel");
   const noop = () => {};
   const root = document.createElement("aside");
   document.body.append(root);
-  const flats = new FlatsHere(noop, noop);
-  flats.update(view.flatsHere, view.details.h3Index);
   const actions = {
     onClose: noop,
     onToggleCompare: noop,
     onModeChange: noop,
     onSetHome: noop,
     onEditHome: noop,
+    onSchoolChange: noop,
+    onTravelChange: noop,
+    onAddFlat: noop,
+    onEditFlat: noop,
   };
-  new HexInspectorCard(root, actions, flats.root).draw(view);
+  createAreaPanel(root, actions).draw(view);
   // Let the download of how busy trains are finish.
   await vi.advanceTimersByTimeAsync(0);
   root.remove();
@@ -256,6 +257,37 @@ describe("what the area details say they show", () => {
     await arrive();
     expect(details.getView()!.details.h3Index).toBe(hexB);
     expect(details.getView()!.details.loading).toBeUndefined();
+  });
+
+  it("waits for a finger to lift before it shows what has arrived", async () => {
+    const { card, choose, arrive, details } = await open();
+    choose(hexA);
+    await vi.advanceTimersByTimeAsync(60);
+    const handle = card.querySelector(".inspector-card__handle")!;
+    const header = card.querySelector(".inspector-card__header")!;
+    const press = (target: EventTarget, type: string, clientY: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientY, button: 0 });
+      target.dispatchEvent(Object.assign(event, { pointerId: 1, isPrimary: true }));
+    };
+    press(handle, "pointerdown", 300);
+    press(window, "pointermove", 320);
+    expect(card.classList.contains("is-dragging")).toBe(true);
+    await arrive();
+    expect(details.getView()!.details.loading).toBe(true);
+    expect(card.getAttribute("aria-busy")).toBe("true");
+    press(window, "pointerup", 320);
+    expect(details.getView()!.details.loading).toBeUndefined();
+    expect(card.getAttribute("aria-busy")).toBe("false");
+    // Drawing the figures must leave what the finger was on where it was.
+    expect(card.firstElementChild).toBe(handle);
+    expect(handle.nextElementSibling).toBe(header);
+
+    details.hideCard();
+    expect([...card.children]).toEqual([handle]);
+    choose(hexB);
+    await arrive();
+    expect(card.firstElementChild).toBe(handle);
+    expect(card.querySelectorAll(".inspector-card__handle")).toHaveLength(1);
   });
 
   it("keeps old details up while new times are worked out", async () => {

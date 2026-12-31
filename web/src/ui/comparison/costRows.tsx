@@ -30,7 +30,7 @@ import { hold } from "../redraw";
 import {
   formatTravelOptions,
   formatUnusualOptions,
-  type TravelMenus,
+  type FillTravelMenus,
   type TravelOptions,
 } from "../travelMenus";
 import type { Column } from "./columns";
@@ -146,7 +146,7 @@ export const getCostNote = (
 export function listCostRows(
   view: ComparisonPanelViewState,
   columns: readonly Column[],
-  travelMenus: TravelMenus | undefined,
+  travelMenus: FillTravelMenus | undefined,
 ): readonly (Row | false)[] {
   const travelOptions = getTravelOptions(view);
   const routeOptions = getRouteOptions(view);

@@ -17,12 +17,15 @@ export interface FlatsSectionHandlers {
   readonly onLoad: (text: string) => string;
 }
 
-/** Name a flat and its rent on a button that opens it. */
+/** Name a flat and its rent, on a button that opens it. */
+export const nameFlat = ({ name, rentGbp }: Flat): string =>
+  `${name}, ${formatMonthlyGbp(rentGbp)}`;
+
 function flatButton(flat: Flat, onEdit: (flat: Flat) => void): HTMLElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "home-link";
-  button.textContent = `${flat.name}, ${formatMonthlyGbp(flat.rentGbp)}`;
+  button.textContent = nameFlat(flat);
   button.title = "Edit this flat";
   button.addEventListener("click", () => onEdit(flat));
   return button;
@@ -105,40 +108,5 @@ export class FlatsSection {
     if (focused) {
       document.getElementById(focused)?.focus({ preventScroll: true });
     }
-  }
-}
-
-/** Save a flat in the open area, or edit those already saved there. */
-export class FlatsHere {
-  public readonly root = document.createElement("div");
-  private readonly add = document.createElement("button");
-  private h3Index = "";
-  private flats: readonly Flat[] = [];
-
-  constructor(
-    onAdd: (h3Index: string) => void,
-    private readonly onEdit: (flat: Flat) => void,
-  ) {
-    this.root.className = "flats-here";
-    this.add.type = "button";
-    this.add.className = "home-link";
-    this.add.textContent = "Save a flat here";
-    this.add.addEventListener("click", () => onAdd(this.h3Index));
-    this.root.append(this.add);
-  }
-
-  /** Show an area's flats, leaving them alone if nothing changed. */
-  public update(
-    { flats, full }: Pick<FlatStore, "flats" | "full">,
-    h3Index: string,
-  ): void {
-    if (h3Index === this.h3Index && flats === this.flats) return;
-    this.h3Index = h3Index;
-    this.flats = flats;
-    this.add.disabled = full;
-    this.add.title = full ? FLATS_FULL : "";
-    // Leave the first button where it is, so that it keeps the focus.
-    while (this.add.nextSibling) this.add.nextSibling.remove();
-    this.root.append(...flats.map((flat) => flatButton(flat, this.onEdit)));
   }
 }

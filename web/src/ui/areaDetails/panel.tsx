@@ -1,0 +1,123 @@
+/**
+ * Put an area's details on the page: a panel on a computer, and a sheet on a
+ * phone. The app calls this with a new view whenever something changes, and
+ * React works out what to change on the page. What must touch the page
+ * directly is in here, so that the components only turn a view into elements.
+ */
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import type { AreaDetailsView } from "../../app/areaDetails";
+import type { Flat } from "../../state/flats";
+import type { ReliabilityMode, SchoolKey } from "../../worker/types";
+import { closeTip } from "../figureInfo";
+import { attachSheetSwipeDismiss, createSheetHandle } from "../sheetSwipe";
+import type { TravelOptions } from "../travelMenus";
+import { Card } from "./card";
+import { measureSections, type LastHeights } from "./fold";
+
+/** What pressing something in the area details does. */
+export interface AreaActions {
+  readonly onClose: () => void;
+  readonly onToggleCompare: (h3Index: string) => void;
+  readonly onModeChange: (mode: ReliabilityMode) => void;
+  readonly onSchoolChange: (key: SchoolKey) => void;
+  readonly onTravelChange: (options: Partial<TravelOptions>) => void;
+  readonly onSetHome: (h3Index: string, name: string) => void;
+  readonly onEditHome: () => void;
+  readonly onAddFlat: (h3Index: string) => void;
+  readonly onEditFlat: (flat: Flat) => void;
+}
+
+const NO_HEIGHTS: LastHeights = new Map();
+
+export function createAreaPanel(
+  container: HTMLElement,
+  appActions: AreaActions,
+) {
+  const root = createRoot(container);
+  let shown: AreaDetailsView | null = null;
+  container.className = "inspector-card";
+  container.hidden = true;
+
+  const focus = (selector: string): void =>
+    container.querySelector<HTMLElement>(selector)?.focus({
+      preventScroll: true,
+    });
+
+  const actions: AreaActions = {
+    ...appActions,
+    onSetHome(h3Index, name) {
+      appActions.onSetHome(h3Index, name);
+      // The button that was pressed has gone, so move on to what replaced it.
+      focus(".home-line > .home-link");
+    },
+  };
+
+  /**
+   * Draw before returning. The app at once measures the card to keep places on
+   * the map clear of it, and moves the focus to its buttons. React would
+   * otherwise draw a moment later.
+   */
+  function render(lastHeights = NO_HEIGHTS): void {
+    flushSync(() =>
+      root.render(
+        <Card view={shown} actions={actions} lastHeights={lastHeights} />,
+      ),
+    );
+  }
+
+  // React empties the element when it first draws, and then leaves alone what
+  // it didn't make, so add the handle after that.
+  render();
+  const handle = createSheetHandle("inspector-card__handle");
+  container.prepend(handle);
+  const swipe = attachSheetSwipeDismiss({
+    sheetEl: container,
+    handleEl: handle,
+    headerSelector: ".inspector-card__handle, .inspector-card__header",
+    bodySelector: ".inspector-card__body",
+    isActive: () => !container.hidden,
+    onDismiss: appActions.onClose,
+  });
+
+  return {
+    draw(view: AreaDetailsView): void {
+      const { details, commuteByTime } = view;
+      const { activeElement } = document;
+      const focused = container.contains(activeElement) ? activeElement : null;
+      if (shown && shown.details.h3Index !== details.h3Index) closeTip();
+      const isWaiting = details.loading || commuteByTime === undefined;
+      const lastHeights = isWaiting ? measureSections(container) : NO_HEIGHTS;
+      const isOpening = !shown;
+      shown = view;
+      render(lastHeights);
+      container.hidden = false;
+      container.setAttribute("aria-busy", String(details.loading === true));
+      // Start at the top, but stay put when moving from one area to another.
+      if (isOpening) container.scrollTop = 0;
+      if (
+        focused &&
+        (!container.contains(focused) || focused.matches(":disabled"))
+      ) {
+        focus(".inspector-card__close");
+      }
+    },
+    hide(): void {
+      swipe.clearDrag();
+      container.hidden = true;
+      shown = null;
+      render();
+    },
+    /** Open the next area at the lower height, once this one is closed. */
+    resetHeight: swipe.reset,
+    /**
+     * Hold a redraw while a finger drags the card, or return false. Safari can
+     * miss the end of a touch if what it is on goes away.
+     */
+    holdRedraw: swipe.holdRedraw,
+    dispose(): void {
+      swipe.destroy();
+      root.unmount();
+    },
+  };
+}

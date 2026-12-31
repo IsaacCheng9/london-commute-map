@@ -1,13 +1,16 @@
 /** The button that explains a figure, for panels drawn with React. */
 import { useLayoutEffect, useRef } from "react";
+import { classNames } from "./comparison/classNames";
 import { attachNote, closeTip, describeNote } from "./figureInfo";
 
 export function Explain({
   name,
   note,
+  className,
 }: {
   readonly name: string;
   readonly note: string;
+  readonly className?: string;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => attachNote(ref.current!), []);
@@ -23,7 +26,7 @@ export function Explain({
     <button
       ref={ref}
       type="button"
-      className="figure-info"
+      className={classNames("figure-info", className)}
       {...describeNote(name, note)}
     />
   );

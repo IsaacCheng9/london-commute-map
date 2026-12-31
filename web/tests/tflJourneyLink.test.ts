@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { TflCheck } from "../src/ui/areaDetails/journey";
 import {
-  buildTflLink,
   describeTflCheck,
   nextTypicalDay,
   type ShownJourney,
 } from "../src/ui/tflJourneyLink";
 import type { RouteLeg } from "../src/worker/types";
+import { renderElement } from "./renderElement";
 
 const HOME = [-0.20704, 51.80101] as const;
 const WGC = [-0.2041, 51.8011] as const;
@@ -36,6 +38,10 @@ const shown = (changes: Partial<ShownJourney> = {}): ShownJourney => ({
   legs: [leg(WGC, KINGS_CROSS)],
   ...changes,
 });
+
+/** Draw the link that ends a journey's steps. */
+const drawCheck = (changes: Partial<ShownJourney> = {}) =>
+  renderElement(createElement(TflCheck, { journey: shown(changes) })).root;
 
 const urlFor = (changes: Partial<ShownJourney> = {}) =>
   describeTflCheck(shown(changes), NOW)!.href;
@@ -124,14 +130,14 @@ describe("TfL journey link", () => {
   });
 
   it("is left out without a journey, a start or a need for transport", () => {
-    expect(buildTflLink(shown({ legs: [] }))).toBe("");
-    expect(buildTflLink(shown({ directWalkMins: 24 }))).toBe("");
-    expect(buildTflLink(shown({ homeCoords: undefined }))).toBe("");
-    expect(buildTflLink(shown({ accessMode: "drive", legs: [leg()] }))).toBe("");
+    expect(drawCheck({ legs: [] }).childNodes).toHaveLength(0);
+    expect(drawCheck({ directWalkMins: 24 }).childNodes).toHaveLength(0);
+    expect(drawCheck({ homeCoords: undefined }).childNodes).toHaveLength(0);
+    expect(drawCheck({ accessMode: "drive", legs: [leg()] }).childNodes).toHaveLength(0);
   });
 
   it("opens in a new tab and tells TfL nothing about the page", () => {
-    const link = (buildTflLink(shown()) as HTMLElement).querySelector("a")!;
+    const link = drawCheck().querySelector("a")!;
     expect(link.target).toBe("_blank");
     expect(link.rel).toBe("noopener noreferrer");
     expect(link.textContent).toBe("Check this journey on TfL to King's Cross");

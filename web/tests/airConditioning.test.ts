@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { buildAirConditioningLine } from "../src/ui/airConditioning";
+import { createElement } from "react";
+import { describeAirConditioning } from "../src/ui/airConditioning";
+import { AirConditioningLine } from "../src/ui/areaDetails/journey";
 import type { RouteLeg, TransitMode } from "../src/worker/types";
+import { renderElement } from "./renderElement";
 
 function ride(
   mode: TransitMode,
@@ -35,15 +38,24 @@ const bus = ride("bus", "25 to City Thameslink", "Ilford (Bus)", "Stratford (Bus
 const boat = ride("river_bus", "RB1 to Westminster Pier", "Greenwich", "Bankside");
 const walk: RouteLeg = { ...bus, mode: undefined, routeName: "Transfer" };
 
+/** Draw the line, or return null when there is nothing to say. */
+function drawLine(
+  journeys: Parameters<typeof describeAirConditioning>[0],
+): Element | null {
+  const answers = describeAirConditioning(journeys);
+  if (answers.length === 0) return null;
+  return renderElement(createElement(AirConditioningLine, { answers })).root
+    .firstElementChild;
+}
+
 /** Read the line without its label, or return null when there is none. */
 function readLine(legs: RouteLeg[], pinBLegs?: RouteLeg[]): string | null {
-  const line = buildAirConditioningLine({ legs, ...(pinBLegs && { pinBLegs }) });
-  if (!line) return null;
-  return line.textContent!.replace(/^Air conditioning: (.*)\.$/, "$1");
+  const line = drawLine({ legs, ...(pinBLegs && { pinBLegs }) });
+  return line && line.textContent!.replace(/^Air conditioning: (.*)\.$/, "$1");
 }
 const describeLegs = (...legs: RouteLeg[]) => readLine(legs);
 
-describe("buildAirConditioningLine", () => {
+describe("the air conditioning line", () => {
   it.each([
     ["Yes", [walk, elizabeth, walk, mildmay]],
     ["No", [victoria]],
@@ -60,8 +72,8 @@ describe("buildAirConditioningLine", () => {
   });
 
   it("puts only the answers in bold", () => {
-    const line = buildAirConditioningLine({ legs: [mildmay, victoria] });
-    const bold = (line as HTMLElement).querySelectorAll("strong");
+    const line = drawLine({ legs: [mildmay, victoria] });
+    const bold = (line!).querySelectorAll("strong");
     expect([...bold].map((node) => node.textContent)).toEqual(["Yes", "no"]);
   });
 

@@ -221,8 +221,8 @@ function bootstrap(): void {
       isFocused: (chip) => phoneBar.isFocused(chip),
       isShown: () => phoneBar.isShown(),
     },
-    schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
-    travelMenus: createTravelMenus(onTravelChange),
+    onSchoolChange,
+    onTravelChange,
     changeMode,
     setHome: (place) => home.setHome(place),
     editHome: () => {

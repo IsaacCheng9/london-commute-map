@@ -1,14 +1,10 @@
 import type { AreaDetailsView } from "../src/app/areaDetails";
 import { DEFAULT_PARKING_GBP } from "../src/ui/monthlyCost";
 import type { HomeView } from "../src/ui/homeComparison";
-import {
-  HexInspectorCard,
-  type InspectorActions,
-  type InspectorCompareState,
-} from "../src/ui/inspectorCard";
-import type { SchoolTrigger } from "../src/ui/schoolOptions";
+import type { CompareState } from "../src/ui/areaDetails/header";
+import { createAreaPanel, type AreaActions } from "../src/ui/areaDetails/panel";
 import { getKnownTiming } from "../src/ui/trainFrequency";
-import type { TravelMenus, TravelOptions } from "../src/ui/travelMenus";
+import type { TravelOptions } from "../src/ui/travelMenus";
 import {
   DEFAULT_COMMUTE_TIMES,
   DEFAULT_RENT_BEDROOM_BAND,
@@ -28,7 +24,7 @@ const noop = () => {};
 
 /** Fill in what a test leaves out of the area details. */
 export class TestCard {
-  private readonly card: HexInspectorCard;
+  private readonly card: ReturnType<typeof createAreaPanel>;
   private view?: AreaDetailsView;
   /** What stays the same from one area to the next. */
   private settings: Partial<AreaDetailsView> = {};
@@ -37,25 +33,21 @@ export class TestCard {
     root: HTMLElement,
     onClose: () => void,
     onToggleCompare: (h3Index: string) => void = noop,
-    schoolTrigger?: SchoolTrigger,
-    travelMenus?: TravelMenus,
     private readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined,
-    actions: Partial<InspectorActions> = {},
+    actions: Partial<AreaActions> = {},
   ) {
-    this.card = new HexInspectorCard(
-      root,
-      {
-        onClose,
-        onToggleCompare,
-        onModeChange: noop,
-        onSetHome: noop,
-        onEditHome: noop,
-        schoolTrigger,
-        travelMenus,
-        ...actions,
-      },
-      document.createElement("div"),
-    );
+    this.card = createAreaPanel(root, {
+      onClose,
+      onToggleCompare,
+      onModeChange: noop,
+      onSchoolChange: noop,
+      onTravelChange: noop,
+      onSetHome: noop,
+      onEditHome: noop,
+      onAddFlat: noop,
+      onEditFlat: noop,
+      ...actions,
+    });
   }
 
   render(
@@ -67,7 +59,7 @@ export class TestCard {
     engineSource: EngineSource,
     times: Partial<CommuteTimes> = {},
     rentBedrooms: RentBedroomBand = DEFAULT_RENT_BEDROOM_BAND,
-    compare: InspectorCompareState = { pinned: false, count: 0, max: 3 },
+    compare: CompareState = { pinned: false, count: 0, max: 3 },
     maxRentGbp = 4000,
     lineStatuses?: AreaDetailsView["lineStatuses"],
   ): void {
