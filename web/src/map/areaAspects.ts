@@ -144,7 +144,20 @@ export const lacksAspect = (
 ): boolean =>
   figures !== undefined && !(figures && ASPECTS[key].find(figures, school));
 
-const rows = new WeakMap<AreaFigures, ReadonlyMap<string, number>>();
+const positions = new WeakMap<AreaFigures, ReadonlyMap<string, number>>();
+
+/** Find an area's place in every column, or undefined if it has none. */
+export function findArea(
+  figures: AreaFigures,
+  h3Index: string,
+): number | undefined {
+  let kept = positions.get(figures);
+  if (!kept) {
+    kept = new Map(figures.h3Indexes.map((id, i) => [id, i]));
+    positions.set(figures, kept);
+  }
+  return kept.get(h3Index);
+}
 
 /** Look up areas' figures for one aspect, giving -1 where it is not known. */
 export function readAspect(
@@ -153,14 +166,8 @@ export function readAspect(
   school: SchoolKey,
 ): (h3Index: string) => number {
   const column: Column | undefined = ASPECTS[key].find(figures, school);
-  // Number the areas once, as every aspect lists them in the same order.
-  let row = rows.get(figures);
-  if (!row) {
-    row = new Map(figures.h3Indexes.map((h3Index, i) => [h3Index, i]));
-    rows.set(figures, row);
-  }
   return (h3Index) => {
-    const value = column?.values[row.get(h3Index) ?? -1];
+    const value = column?.values[findArea(figures, h3Index) ?? -1];
     return value === undefined || value === column?.unknown ? -1 : value;
   };
 }
@@ -196,21 +203,6 @@ function rank({ values, unknown, moreIsBetter }: Column): Float32Array {
   return Float32Array.from(values, (value) =>
     value === unknown ? NaN : shares[value]!,
   );
-}
-
-const positions = new WeakMap<AreaFigures, ReadonlyMap<string, number>>();
-
-/** Find an area's place in every column, or undefined if it has none. */
-export function findArea(
-  figures: AreaFigures,
-  h3Index: string,
-): number | undefined {
-  let kept = positions.get(figures);
-  if (!kept) {
-    kept = new Map(figures.h3Indexes.map((id, i) => [id, i]));
-    positions.set(figures, kept);
-  }
-  return kept.get(h3Index);
 }
 
 const cache = new WeakMap<AreaFigures, Map<string, RankedAspect | null>>();
