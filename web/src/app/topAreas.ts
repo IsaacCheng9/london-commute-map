@@ -10,14 +10,13 @@ import type { CommuteMapController } from "../map/mapController";
 import type { ControlPanel } from "../ui/controlPanel";
 import { CostChart } from "../ui/costChart";
 import { formatWorkplaceWithWalk } from "../ui/officeWalk";
+import { ShortlistPanel } from "../ui/shortlistPanel";
+import type { ShortlistArea, ShortlistSortBy } from "../ui/topAreas/ranking";
 import {
-  ShortlistPanel,
   areShortlistWeightsEqual,
   sanitizeShortlistWeights,
-  type ShortlistArea,
-  type ShortlistSortBy,
   type ShortlistWeights,
-} from "../ui/shortlistPanel";
+} from "../ui/topAreas/weights";
 import { hasWay } from "../worker/types";
 import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";

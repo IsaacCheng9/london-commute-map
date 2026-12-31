@@ -2,12 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildHexProperties } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
+import { CostChart } from "../src/ui/costChart";
 import {
-  CostChart,
   describeDeals,
   findBestDeals,
   type ChartDot,
-} from "../src/ui/costChart";
+} from "../src/ui/topAreas/deals";
 import type { AreaFigures, HexCommuteCell } from "../src/worker/types";
 
 /** Put a few areas with the same time and cost around one station. */

@@ -10,14 +10,14 @@ import { parseOfficeDays } from "../ui/officeDays";
 import { withOfficeWalk } from "../ui/officeWalk";
 import { parseParkingGbp } from "../ui/parkingRow";
 import { parseRailcard } from "../ui/railcard";
+import type { ShortlistSortBy } from "../ui/topAreas/ranking";
 import {
   SHORTLIST_WEIGHT_PRESETS,
   getShortlistWeightPresetId,
   isDefaultShortlistWeights,
   sanitizeShortlistWeights,
-  type ShortlistSortBy,
   type ShortlistWeights,
-} from "../ui/shortlistPanel";
+} from "../ui/topAreas/weights";
 import { isWithinLondonBounds } from "../ui/search";
 import {
   ACCESS_MODES,

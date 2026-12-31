@@ -3,14 +3,18 @@ import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { notes } from "../src/ui/figureInfo";
 import {
-  DEFAULT_SHORTLIST_WEIGHTS,
-  SHORTLIST_WEIGHT_PRESETS,
   ShortlistPanel,
-  buildTopAreasShortlist,
-  resolveEffectiveShortlistWeights,
-  type ShortlistArea,
   type ShortlistPanelViewState,
 } from "../src/ui/shortlistPanel";
+import {
+  buildTopAreasShortlist,
+  type ShortlistArea,
+} from "../src/ui/topAreas/ranking";
+import {
+  DEFAULT_SHORTLIST_WEIGHTS,
+  SHORTLIST_WEIGHT_PRESETS,
+  resolveEffectiveShortlistWeights,
+} from "../src/ui/topAreas/weights";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,

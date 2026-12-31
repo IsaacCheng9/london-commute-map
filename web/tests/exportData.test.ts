@@ -11,7 +11,7 @@ import {
   formatShortlistMarkdown,
   neutralizeSpreadsheetFormula,
 } from "../src/ui/exportData";
-import type { ShortlistArea } from "../src/ui/shortlistPanel";
+import type { ShortlistArea } from "../src/ui/topAreas/ranking";
 
 function makeArea(overrides: Partial<ShortlistArea> = {}): ShortlistArea {
   return {
