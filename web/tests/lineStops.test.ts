@@ -98,11 +98,11 @@ describe("what a line stopping costs", () => {
 
   it("doubts a missing or slow way near the edge of the timetable", () => {
     const none = without(null, Infinity);
-    expect(describeFirst(none)).toBe("No other way in time");
-    expect(describeFirst(none, { trip: "evening" })).toBe("No other way home");
+    expect(describeFirst(none)).toBe("No other way within your limits");
+    expect(describeFirst(none, { trip: "evening" })).toBe("No other way within your limits");
     // Allow for a journey half an hour longer than the usual 27 minutes.
     expect(describeFirst(none, { at: 360 + 87 })).toBe("Not certain");
-    expect(describeFirst(none, { at: 360 + 88 })).toBe("No other way in time");
+    expect(describeFirst(none, { at: 360 + 88 })).toBe("No other way within your limits");
     expect(describeFirst(none, { trip: "evening", at: 1350 - 87 })).toBe("Not certain");
     expect(describeFirst(without(80, 53), { at: 470 })).toBe("At most 80 min, 53 longer");
     expect(describeFirst(without(80, 53), { at: 471 })).toBe("80 min, 53 longer");
@@ -122,7 +122,7 @@ describe("what a line stopping costs", () => {
       ...{ without: "without the Jubilee line", workplace: "" },
     });
     expect(find([without(38, 11)], [jubilee(null, Infinity)])).toMatchObject({
-      ...{ time: "No other way in time", workplace: "B: " },
+      ...{ time: "No other way within your limits", workplace: "B: " },
     });
     const [certain] = listLosses(workplace(without(null, Infinity)), 360, "morning", 540);
     const [doubtful] = listLosses(workplace(without(null, Infinity)), 360, "morning", 420);
@@ -200,7 +200,7 @@ describe("the section in the area details", () => {
       "H5 Without the Jubilee line: About as long",
     ]);
     const none = show(answer(workplace(without(null, Infinity))));
-    expect(none.line).toBe("No other way in time without the Victoria line");
+    expect(none.line).toBe("No other way within your limits without the Victoria line");
     expect(none.fold!.querySelector("ol")).toBeNull();
     expect(show(answer(workplace())).line).toBe("Another way takes about as long");
   });
@@ -301,7 +301,7 @@ it("compares the worst loss of each area", () => {
   expect(compare()).toEqual([
     "Leaving 18 min sooner22 min without the Victoria line",
     "+11 min38 min without the Victoria line (best)",
-    "No other way in timeB: without the Victoria line",
+    "No other way within your limitsB: without the Victoria line",
   ]);
   expect(compare(false)).toEqual(["No trains", "No trains", "No trains"]);
   panel.dispose();

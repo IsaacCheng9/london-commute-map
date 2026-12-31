@@ -70,9 +70,8 @@ export function listLosses(
     if (mins === null) {
       return {
         ...{ without, backup, change: "", isDoubtful },
-        time: isDoubtful
-          ? "Not certain"
-          : `No other way ${homebound ? "home" : "in time"}`,
+        // Lifting a limit, or adding buses, may still give a way.
+        time: isDoubtful ? "Not certain" : "No other way within your limits",
         rank: isDoubtful ? Number.MAX_VALUE : Infinity,
       };
     }
