@@ -74,7 +74,11 @@ describe("WelcomeGuide", () => {
       ]),
     ).toEqual([
       ["Isaac Cheng on LinkedIn", "https://www.linkedin.com/in/isaaccheng9", 1],
-      ["Isaac Cheng on GitHub", "https://github.com/IsaacCheng9", 1],
+      [
+        "London Commute Map on GitHub",
+        "https://github.com/IsaacCheng9/london-commute-map",
+        1,
+      ],
     ]);
   });
 
