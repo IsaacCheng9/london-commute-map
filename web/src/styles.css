@@ -4468,13 +4468,22 @@ select:focus-visible {
   }
 }
 
-/* Too narrow to fit three names beside their crosses without breaking most of them. */
-@media (max-width: 359px) {
-  tr:has(.comparison-col ~ .comparison-col ~ .comparison-col)
+/* Put each cross under its name, so three long names fit without breaking. */
+@media (max-width: 480px) {
+  tr:has(.comparison-col ~ .comparison-col ~ .comparison-col) {
     .comparison-col__head {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+    }
+
+    .comparison-col__select {
+      font-size: 0.68rem;
+    }
+
+    .comparison-col__remove {
+      margin-left: -7px;
+    }
   }
 }
 
