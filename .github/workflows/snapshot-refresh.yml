@@ -16,6 +16,11 @@ on:
         required: false
         type: boolean
         default: true
+      accept_changes:
+        description: "Publish even if too much changed from the live map (see section 8 of docs/hosting.md)"
+        required: false
+        type: boolean
+        default: false
       build_cycles:
         description: "Build h3_cycles.bin from OSM (if off, non-dry-run publish removes any existing copy under the target prefixes)"
         required: false
@@ -173,6 +178,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_UPDATE_LATEST: ${{ inputs.update_latest }}
+          INPUT_ACCEPT_CHANGES: ${{ inputs.accept_changes }}
           INPUT_BUILD_CYCLES: ${{ inputs.build_cycles }}
           INPUT_BUILD_DRIVES: ${{ inputs.build_drives }}
           INPUT_BUILD_BUSES: ${{ inputs.build_buses }}
@@ -243,6 +249,10 @@ jobs:
 
           if [ "$update_latest" = "true" ]; then
             args+=(--update-latest)
+          fi
+
+          if [ "$INPUT_ACCEPT_CHANGES" = "true" ]; then
+            args+=(--accept-changes)
           fi
 
           if [ "$build_cycles" = "true" ]; then

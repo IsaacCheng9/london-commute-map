@@ -1889,6 +1889,116 @@ def test_main_returns_exit_code_1_on_runtime_or_http_error(
 
 
 # ---------------------------------------------------------------------------
+# Comparison with the live map
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def compared(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Pass every build, and list the live files it was compared with."""
+    calls: list[list[str]] = []
+
+    def check(_new: Path, live: Path) -> tuple[bool, str]:
+        calls.append(sorted(path.name for path in live.iterdir()))
+        return True, "Little changed\n"
+
+    monkeypatch.setattr(rs, "check", check)
+    return calls
+
+
+def _refresh_live_map(
+    tmp_path: Path, live: Mapping[str, bytes], **options: Any
+) -> tuple[Any, list[str]]:
+    """Refresh a small map, and return the result and the keys uploaded."""
+    archive = _write_tfl_archive(
+        tmp_path / "tfl.zip", [("tfl_1-VIC-_-y05-1.xml", _txc_document())]
+    )
+    store, client = _make_store({f"maps/latest/{k}": v for k, v in live.items()})
+    settings: dict[str, Any] = {"update_latest": True, "reuse_r2_rents": False}
+    try:
+        result = rs.refresh_snapshot(
+            out_dir=tmp_path / "out",
+            tfl_archive_path=archive,
+            osm_path=_write_sample_osm(tmp_path / "london.osm"),
+            prefix="maps",
+            today=date(2026, 12, 27),
+            store=store,
+            **settings | options,
+        )
+    except rs.MapChangedError as exc:
+        result = exc
+    return result, [key for key, _ in client.upload_log]
+
+
+_LIVE = {"timetable.bin": b"live", "manifest.json": b"{}", "places.bin": b"p"}
+
+
+def test_publishes_a_build_that_is_close_to_the_live_map(
+    tmp_path: Path, compared: list[list[str]]
+) -> None:
+    """Compare only the data files, and add what changed to the summary."""
+    result, uploaded = _refresh_live_map(tmp_path, _LIVE)
+    assert compared == [["places.bin", "timetable.bin"]]
+    assert "maps/latest/manifest.json" in uploaded
+    assert "Little changed" in result.changes
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_keeps_the_live_map_unless_the_changes_are_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unreadable: bool
+) -> None:
+    """Upload nothing, not even a dated copy, for a build that isn't trusted."""
+
+    def check(*_folders: Path) -> tuple[bool, str]:
+        if unreadable:
+            raise OSError("no answer")
+        return False, "Rents rose\n"
+
+    monkeypatch.setattr(rs, "check", check)
+    reason = "no answer" if unreadable else "Rents rose"
+    stopped, uploaded = _refresh_live_map(tmp_path, _LIVE)
+    assert isinstance(stopped, rs.MapChangedError)
+    assert reason in str(stopped) and "--accept-changes" in str(stopped)
+    assert uploaded == []
+
+    trial, uploaded = _refresh_live_map(tmp_path, _LIVE, dry_run=True)
+    assert reason in trial.changes and uploaded == []
+
+    result, uploaded = _refresh_live_map(tmp_path, _LIVE, accept_changes=True)
+    assert reason in result.changes and "maps/latest/manifest.json" in uploaded
+
+
+def test_publishes_with_nothing_to_compare(
+    tmp_path: Path, compared: list[list[str]]
+) -> None:
+    """Allow a first map, and leave the live one out when not replacing it."""
+    result, uploaded = _refresh_live_map(tmp_path, {})
+    assert "no live map to compare with" in result.changes and uploaded
+    result, uploaded = _refresh_live_map(tmp_path, _LIVE, update_latest=False)
+    assert result.changes == "" and uploaded
+    assert compared == []
+
+
+def test_main_explains_a_stopped_build_in_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fail, so that GitHub emails, and say why on the run's page."""
+    asked: list[bool] = []
+
+    def stop(**options: Any) -> None:
+        asked.append(options["accept_changes"])
+        raise rs.MapChangedError("## Not published\n")
+
+    monkeypatch.setattr(rs, "load_dotenv", lambda: None)
+    monkeypatch.setattr(rs, "refresh_snapshot", stop)
+    summary = tmp_path / "summary.md"
+    assert rs.main(["--summary-file", str(summary)]) == 1
+    assert summary.read_text() == "## Not published\n"
+    rs.main(["--accept-changes"])
+    assert asked == [False, True]
+
+
+# ---------------------------------------------------------------------------
 # End-to-end & mocked orchestration tests
 # ---------------------------------------------------------------------------
 
