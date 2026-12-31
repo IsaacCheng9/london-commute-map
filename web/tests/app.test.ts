@@ -9633,6 +9633,28 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(el(".shortlist-weights").hidden).toBe(false);
   });
 
+  it("keeps what matters in the link and in saved searches until Reset", async () => {
+    window.history.replaceState(null, "", "/?matters=quiet,parks");
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route("demo", [h3Index, secondH3Index]);
+    expect(window.location.search).toBe("?matters=quiet,parks");
+
+    el(".header-action-btn--saved").click();
+    el(".saved-searches-form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    el(".header-action-btn--reset").click();
+    await route("demo", [h3Index, secondH3Index]);
+    expect(window.location.search).toBe("");
+
+    el(".header-action-btn--saved").click();
+    el(".saved-searches-item__apply").click();
+    await route("demo", [h3Index, secondH3Index]);
+    expect(window.location.search).toBe("?matters=quiet,parks");
+  });
+
   it("coerces w=safety to Balanced and hides Low crime when hasCrime is false", async () => {
     window.history.replaceState(null, "", "/?sort=best&w=safety");
     await import("../src/main");

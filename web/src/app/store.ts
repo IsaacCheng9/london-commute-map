@@ -26,6 +26,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "parkingGbp",
   "shortlistSort",
   "shortlistWeights",
+  "whatMatters",
   "overlayMode",
   "showTransitLines",
   "coupleMode",

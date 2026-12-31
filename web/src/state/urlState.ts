@@ -1,5 +1,5 @@
 import { getResolution, isValidCell } from "h3-js";
-import { ASPECT_KEYS } from "../map/areaAspects";
+import { ASPECT_KEYS, type AspectKey } from "../map/areaAspects";
 import {
   AREA_LIMIT_CHOICES,
   AREA_LIMIT_KEYS,
@@ -223,6 +223,12 @@ function parseShortlistSort(raw: string | null): ShortlistSortBy | null {
   return SHORTLIST_SORTS.includes(trimmed as ShortlistSortBy)
     ? (trimmed as ShortlistSortBy)
     : null;
+}
+
+/** Read what matters, ignoring names that this version doesn't know. */
+function parseWhatMatters(raw: string | null): readonly AspectKey[] | null {
+  const names = raw?.split(",").map((name) => name.trim());
+  return names ? ASPECT_KEYS.filter((key) => names.includes(key)) : null;
 }
 
 const STRICT_NON_NEG_INT_RE = /^\d+$/;
@@ -566,7 +572,7 @@ function appendPinParams(
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] = [
   ...AREA_LIMIT_KEYS,
-  ..."mode trip am pm cutoff access walk speed changes buses highspeed rent beds maxCrime school days railcard parking sort w overlay lines couple a al aw b bl bw hex cmp qt".split(
+  ..."mode trip am pm cutoff access walk speed changes buses highspeed rent beds maxCrime school days railcard parking sort w matters overlay lines couple a al aw b bl bw hex cmp qt".split(
     " ",
   ),
 ];
@@ -631,6 +637,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     : undefined;
   const shortlistSort = parseShortlistSort(params.get("sort"));
   const shortlistWeights = parseShortlistWeights(params.get("w"));
+  const whatMatters = parseWhatMatters(params.get("matters"));
   const overlayMode = parseOverlayMode(params.get("overlay"));
   const showTransitLines = parseBooleanFlag(params.get("lines"));
   const coupleMode = parseBooleanFlag(params.get("couple"));
@@ -664,6 +671,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     parkingGbp: parkingGbp ?? base.parkingGbp,
     shortlistSort: shortlistSort ?? base.shortlistSort,
     shortlistWeights: shortlistWeights ?? base.shortlistWeights,
+    whatMatters: whatMatters ?? base.whatMatters,
     overlayMode: overlayMode ?? base.overlayMode,
     showTransitLines: showTransitLines ?? base.showTransitLines,
     coupleMode: coupleMode ?? base.coupleMode,
@@ -811,6 +819,10 @@ export function serializeUrlState(state: AppState): string {
         ? `w=${presetId}`
         : `w=${weights.commute},${weights.rent},${weights.crime}`,
     );
+  }
+
+  if (state.whatMatters.length > 0) {
+    parts.push(`matters=${state.whatMatters.join(",")}`);
   }
 
   if (state.overlayMode !== DEFAULT_STATE.overlayMode) {

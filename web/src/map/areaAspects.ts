@@ -35,10 +35,24 @@ export interface Aspect {
   readonly find: (figures: AreaFigures, school: SchoolKey) => Column | undefined;
   readonly good: Claim;
   readonly bad: Claim;
+  /** How to write a figure beside a result. Walks leave this out. */
+  readonly figure?: {
+    readonly name: string;
+    readonly format: (value: number) => string;
+  };
 }
 
 /** Marks a place whose nearest one is over 5 km away. */
 export const TOO_FAR = 255;
+
+export const getWords = (
+  { words }: Claim,
+  figures: AreaFigures,
+  school: SchoolKey,
+): string => (typeof words === "string" ? words : words(figures, school));
+
+/** Turn 'a park' into 'park', for lists such as 'no park or gym'. */
+export const dropArticle = (words: string): string => words.replace(/^an? /, "");
 
 const walk = (values: Uint8Array | undefined): Column | undefined =>
   values && { values, tooFar: TOO_FAR };
@@ -74,6 +88,10 @@ export const ASPECTS = {
     // leave out aircraft.
     good: { form: "little", words: "road or rail noise", limit: 54 },
     bad: { form: "plain", words: "noisy roads or railways", limit: 60 },
+    figure: {
+      name: "noise",
+      format: (db) => (db === 0 ? "under 40 dB" : `${db} dB`),
+    },
   },
   air: {
     label: "Clean air",
@@ -81,6 +99,10 @@ export const ASPECTS = {
     // The World Health Organization's guideline is 10.
     good: { form: "plain", words: "clean air", limit: 100 },
     bad: { form: "compared", words: "more air pollution", limit: 101 },
+    figure: {
+      name: "air quality",
+      format: (tenths) => `NO\u2082 ${tenths / 10} \u00b5g/m\u00b3`,
+    },
   },
   parks: {
     label: "A park nearby",
@@ -122,7 +144,20 @@ export const lacksAspect = (
 ): boolean =>
   figures !== undefined && !(figures && ASPECTS[key].find(figures, school));
 
-const rows = new WeakMap<AreaFigures, ReadonlyMap<string, number>>();
+const positions = new WeakMap<AreaFigures, ReadonlyMap<string, number>>();
+
+/** Find an area's place in every column, or undefined if it has none. */
+export function findArea(
+  figures: AreaFigures,
+  h3Index: string,
+): number | undefined {
+  let kept = positions.get(figures);
+  if (!kept) {
+    kept = new Map(figures.h3Indexes.map((id, i) => [id, i]));
+    positions.set(figures, kept);
+  }
+  return kept.get(h3Index);
+}
 
 /** Look up areas' figures for one aspect, giving -1 where it is not known. */
 export function readAspect(
@@ -131,14 +166,8 @@ export function readAspect(
   school: SchoolKey,
 ): (h3Index: string) => number {
   const column: Column | undefined = ASPECTS[key].find(figures, school);
-  // Number the areas once, as every aspect lists them in the same order.
-  let row = rows.get(figures);
-  if (!row) {
-    row = new Map(figures.h3Indexes.map((h3Index, i) => [h3Index, i]));
-    rows.set(figures, row);
-  }
   return (h3Index) => {
-    const value = column?.values[row.get(h3Index) ?? -1];
+    const value = column?.values[findArea(figures, h3Index) ?? -1];
     return value === undefined || value === column?.unknown ? -1 : value;
   };
 }

@@ -1686,6 +1686,12 @@ describe("ControlPanel mobile bottom sheet", () => {
       true,
     );
 
+    // What matters ranks areas without filtering the map.
+    expect(hasNonDefaultFilters({ ...state, whatMatters: ["quiet"] })).toBe(
+      false,
+    );
+    expect(hasNonDefaultState({ ...state, whatMatters: ["quiet"] })).toBe(true);
+
     // Office days change the travel cost without filtering the map.
     expect(hasNonDefaultFilters({ ...state, officeDays: 3 })).toBe(false);
     expect(hasNonDefaultState({ ...state, officeDays: 3 })).toBe(true);

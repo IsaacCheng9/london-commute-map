@@ -1,5 +1,14 @@
 /** Say in one short sentence what stands out about an area. */
-import { ASPECTS, ASPECT_KEYS, rankAspect, type Aspect, type Claim } from "./areaAspects";
+import {
+  ASPECTS,
+  ASPECT_KEYS,
+  dropArticle,
+  findArea,
+  getWords,
+  rankAspect,
+  type Aspect,
+  type Claim,
+} from "./areaAspects";
 import type { AreaFigures, CrimeSummary, SchoolKey } from "../worker/types";
 
 // Mention an area's figure if it is in the best or worst fifth of the map.
@@ -53,8 +62,8 @@ export function describeArea(
   school: SchoolKey,
   crime?: Pick<CrimeSummary, "percentileRank" | "highFootfall">,
 ): string {
-  const area = figures.h3Indexes.indexOf(h3Index);
-  if (area < 0) return "";
+  const area = findArea(figures, h3Index);
+  if (area === undefined) return "";
   const good: Said[] = [];
   const bad: Said[] = [];
   const crimeRank = crime?.percentileRank ?? 0;
@@ -79,10 +88,9 @@ export function describeArea(
     const isTrue =
       isGood === moreIsBetter ? value >= claim.limit : value <= claim.limit;
     if (!isTrue) continue;
-    const words =
-      typeof claim.words === "string" ? claim.words : claim.words(figures, school);
+    const words = getWords(claim, figures, school);
     if (value === tooFar) {
-      bad.push({ form: "none", words: words.replace(/^an? /, "") });
+      bad.push({ form: "none", words: dropArticle(words) });
     } else {
       (isGood ? good : bad).push({ form: claim.form, words });
     }
