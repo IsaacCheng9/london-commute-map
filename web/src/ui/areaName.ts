@@ -1,6 +1,6 @@
-/** Buildings that a bus stop is beside, rather than a railway station. */
+/** Buildings other than a railway station, and one stop with no other name. */
 const OTHER_STATION =
-  /\b(?:Bus|Coach|Fire|Police|Power|Pumping|Railway) Station$/;
+  /\b(?:Bus|Coach|Fire|Police|Power|Pumping) Station$|^Railway Station$/;
 
 /** Return whether an area is named after a bus stop. */
 export const isBusStop = (name = ""): boolean => name.endsWith(" (Bus)");
@@ -11,5 +11,5 @@ export function tidyAreaName(name: string): string {
   const stop = name.replace(/ \(Bus\)$/, "");
   return OTHER_STATION.test(stop)
     ? stop
-    : stop.replace(/ (?:(?:DLR|Rail|Underground) )?Station$/, "");
+    : stop.replace(/ (?:(?:DLR|Rail|Railway|Underground) )?Station$/, "");
 }

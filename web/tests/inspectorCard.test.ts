@@ -2940,6 +2940,8 @@ describe("HexInspectorCard sections", () => {
     expect(reloaded.open()).toEqual(["journey", "neighbourhood"]);
     // Keep a choice for a section that this area does not have.
     reloaded.render({ crime: undefined });
+    expect(reloaded.section("crime")).toBeNull();
+    expect(reloaded.section("neighbourhood").textContent).not.toMatch(/crime/i);
     reloaded.render();
     expect(reloaded.open()).toEqual(["journey", "neighbourhood"]);
     await reloaded.toggle("crime");
@@ -2983,6 +2985,31 @@ describe("HexInspectorCard sections", () => {
     expect(section("journey").open).toBe(false);
     expect(document.activeElement).toBe(time);
     expect(time.textContent).toContain("48 min");
+    card.dispose();
+  });
+
+  it("holds the space of the last area's figures while the next one loads", () => {
+    const { card, root, render } = mount();
+    // Give each part a height of its own, as there is no layout here.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.matches(".fold--group > .fold__body")) return 500;
+        if (this.matches(".fold__body")) return 90;
+        return this.matches(".inspector-neighbourhood") ? 300 : 0;
+      },
+    );
+    render({ h3Index: "89195da49b7ffff", loading: true });
+    const held = [...root.querySelectorAll<HTMLElement>("[style*=min-height]")];
+    const heights = held.map((part) => [
+      part.closest<HTMLElement>(".fold")!.dataset.section,
+      part.className,
+      part.style.minHeight,
+    ]);
+    // A group leaves out the sections in it, which hold their own.
+    expect(heights).toContainEqual(["crime", "fold__body", "90px"]);
+    expect(heights.filter(([key]) => key === "neighbourhood")).toEqual([
+      ["neighbourhood", "snap-caption loading-mark", "300px"],
+    ]);
     card.dispose();
   });
 

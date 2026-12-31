@@ -21,6 +21,8 @@ export interface AnswerLimits {
   readonly maxRentGbp: number;
   /** False if the map greys the area out for crime, cost, schools or air. */
   readonly fitsOthers: boolean;
+  /** True while the figures behind those other limits are on their way. */
+  readonly pending: boolean;
 }
 
 /** What an area costs a month, with null for each part that is not known. */
@@ -44,12 +46,12 @@ const LISTS = {
 };
 
 /** Say if the times include a car or a bicycle, as fewer people have one. */
-function describeAccess({ accessMode, needsDrive, legs }: HexExplanation): string {
+function describeAccess({ accessMode, legs }: HexExplanation): string {
   if (accessMode === "drive" || accessMode === "cycle") {
     if (legs.some(({ mode }) => mode)) return `, including the ${accessMode}`;
     return accessMode === "drive" ? ", by car" : ", by bike";
   }
-  return needsDrive ? ", including a drive to another station" : "";
+  return "";
 }
 
 /** Say how long the commute takes on each kind of day that matters here. */
@@ -83,6 +85,11 @@ function drawCommute(view: AreaDetailsView): HTMLElement {
     }
   });
   line.append(`${describeAccess(details)}.`);
+  // Only the chosen kind of day is checked for this, on either commute.
+  if (details.needsDrive && details.accessMode !== "drive") {
+    const what = pinB ? "At least one of your commutes" : "This";
+    line.append(` ${what} needs a drive to another station ${DAYS[mode]}.`);
+  }
   if (p90Mins === null) {
     const days = p50Mins === null ? "Typical and bad days are" : "A bad day is";
     line.append(` ${days} too late to time.`);
@@ -125,10 +132,10 @@ function drawCost(
 /** Say whether the area meets the limits, or by how much it misses them. */
 function drawLimits(view: AreaDetailsView): HTMLElement | null {
   const { details, mode, rentBedrooms, limits } = view;
-  const { maxCutoffMins, maxRentGbp, fitsOthers } = limits;
+  const { maxCutoffMins, maxRentGbp, fitsOthers, pending } = limits;
   const className = "area-answer__limits";
-  // Hold the space, as nothing is within a limit until its details arrive.
-  if (details.loading) return make("p", className, "\u00a0");
+  // Hold the space, as nothing is within a limit until its figures arrive.
+  if (details.loading || pending) return make("p", className, "\u00a0");
   const mins = getModeMinutes(details, mode);
   const rent = getRentForBand(details, rentBedrooms);
   const hasRentLimit = maxRentGbp < MAX_RENT_UNCAPPED_GBP;

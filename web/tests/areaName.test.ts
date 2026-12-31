@@ -8,6 +8,7 @@ describe("the names of areas around bus stops", () => {
     ["Nine Elms Underground Station (Bus)", "Nine Elms"],
     ["West Silvertown DLR Station (Bus)", "West Silvertown"],
     ["Battersea Power Station Underground Station (Bus)", "Battersea Power Station"],
+    ["Watford Junction Railway Station (Bus)", "Watford Junction"],
     ["Matthias Road (Bus)", "Matthias Road"],
     // These are not named after a railway station.
     ["Vauxhall Bus Station (Bus)", "Vauxhall Bus Station"],

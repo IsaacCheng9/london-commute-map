@@ -22,6 +22,7 @@ type Facts = {
 type Totals = {
   allowedAreas: ReadonlySet<string> | null;
   awaitsExtras: () => boolean;
+  areasPending: () => boolean;
 };
 
 const comparedAreas = {
@@ -130,7 +131,11 @@ async function open(extra: Partial<HexExplanation> = {}) {
   const trains: ((figures: number[]) => void)[] = [];
   setRideSource(() => new Promise((resolve) => trains.push(resolve)));
   const facts: Facts = {};
-  const totals: Totals = { allowedAreas: null, awaitsExtras: () => false };
+  const totals: Totals = {
+    allowedAreas: null,
+    awaitsExtras: () => false,
+    areasPending: () => false,
+  };
   // Accept any call to the parts that these tests leave out.
   const noop = new Proxy({}, { get: () => () => undefined });
   const flats = createSavedFlats({
@@ -400,14 +405,18 @@ describe("what the area details say they show", () => {
     expect(crimeRatePer1k).toBeGreaterThan(1);
     // The map is empty until the crime file loads.
     totals.awaitsExtras = () => true;
-    expect(check({ hasCrime: false, maxCrimePer1k: 1 })).toBe(within);
-    expect(check({ hasCrime: true })).toBe(within);
+    expect(check({ hasCrime: false, maxCrimePer1k: 1 })).toBe("\u00a0");
+    expect(check({ hasCrime: true })).toBe("\u00a0");
     totals.awaitsExtras = () => false;
     expect(check()).toBe(grey);
     // Without crime data, the map leaves this limit out.
     expect(check({ hasCrime: false })).toBe(within);
     expect(check({ hasCrime: true, maxCrimePer1k: 9999 })).toBe(within);
 
+    // Every area is allowed until the total costs are worked out.
+    totals.areasPending = () => true;
+    expect(check()).toBe("\u00a0");
+    totals.areasPending = () => false;
     totals.allowedAreas = new Set([hexB]);
     expect(check()).toBe(grey);
     totals.allowedAreas = new Set([hexA]);

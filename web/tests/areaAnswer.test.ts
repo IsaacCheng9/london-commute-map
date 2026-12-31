@@ -38,7 +38,12 @@ const leyton: HexExplanation = {
   degradationDriver: "",
   reliabilityNotice: "",
 };
-const limits = { maxCutoffMins: 60, maxRentGbp: 4000, fitsOthers: true };
+const limits = {
+  maxCutoffMins: 60,
+  maxRentGbp: 4000,
+  fitsOthers: true,
+  pending: false,
+};
 
 /** Read the three lines above the figures. */
 function answer(
@@ -118,9 +123,33 @@ describe("the answer above an area's figures", () => {
       {},
     ],
     [
-      "a drive that only some days need",
-      "30 min to Bank on a typical day, 35 min on a bad day, including a drive to another station.",
+      "a drive that a bad day needs",
+      "30 min to Bank on a typical day, 35 min on a bad day. This needs a drive to another station on a bad day.",
       { needsDrive: true },
+      {},
+    ],
+    [
+      "a drive that a typical day needs, with a bad day too late",
+      "30 min to Bank on a typical day. This needs a drive to another station on a typical day. A bad day is too late to time.",
+      { needsDrive: true, p90Mins: null },
+      { mode: "p50" },
+    ],
+    [
+      "a drive for one of two workplaces",
+      "30 min for the longer of your two commutes on a typical day, 35 min on a bad day. At least one of your commutes needs a drive to another station on a bad day.",
+      { needsDrive: true },
+      { pinB: pin("Soho") },
+    ],
+    [
+      "a drive that the other commute needs too",
+      "30 min for the longer of your two commutes on a typical day, 35 min on a bad day, including the drive.",
+      { accessMode: "drive", needsDrive: true },
+      { pinB: pin("Soho") },
+    ],
+    [
+      "driving all the way",
+      "30 min to Bank on a typical day, 35 min on a bad day, by car.",
+      { accessMode: "drive", legs: [] },
       {},
     ],
     [
@@ -220,6 +249,15 @@ describe("the answer above an area's figures", () => {
     const shown = answer(details, { limits: { ...limits, ...missed } });
     expect(shown.limits).toBe(text);
     expect(shown.isMissed).toBe(true);
+  });
+
+  it("says nothing about the limits while the figures for one arrive", () => {
+    // Even a miss that is known would leave out the one still to come.
+    for (const maxRentGbp of [4000, 1400]) {
+      const shown = answer({}, { limits: { ...limits, maxRentGbp, pending: true } });
+      expect(shown.limits).toBe("\u00a0");
+      expect(shown.root.querySelector(".is-met, .is-missed")).toBeNull();
+    }
   });
 
   it("gives the map's times while the rest loads, but promises nothing", () => {

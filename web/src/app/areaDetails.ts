@@ -135,7 +135,7 @@ export interface AreaDetailsNeeds {
     AreaFacts,
     "getLastTrain" | "getPlaces" | "loadNearestPlaces"
   >;
-  readonly totals: Pick<MapTotals, "allowedAreas" | "awaitsExtras">;
+  readonly totals: Pick<MapTotals, "allowedAreas" | "areasPending" | "awaitsExtras">;
   readonly savedFlats: Pick<
     SavedFlats,
     "addFlatIn" | "getFlatsIn" | "openFlat"
@@ -324,13 +324,12 @@ export function createAreaDetails({
   function getLimits(h3Index: string): AnswerLimits {
     const { maxCutoffMins, maxRentGbp, maxCrimePer1k, hasCrime } = state;
     const cell = state.cells.find((cell) => cell.h3Index === h3Index);
-    // The map is empty, not grey, while it waits for the figures it needs.
     const fitsOthers =
       !cell ||
-      totals.awaitsExtras() ||
       (isWithinCrimeLimit(cell.crimeRatePer1k, maxCrimePer1k, hasCrime) &&
         (totals.allowedAreas?.has(h3Index) ?? true));
-    return { maxCutoffMins, maxRentGbp, fitsOthers };
+    const pending = totals.awaitsExtras() || totals.areasPending();
+    return { maxCutoffMins, maxRentGbp, fitsOthers, pending };
   }
 
   /** Work out what to draw, or return null to leave the card as it is. */

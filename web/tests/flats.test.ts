@@ -572,6 +572,24 @@ describe("flats in the app", () => {
     window.history.replaceState(null, "", "/");
   });
 
+  it("names a new flat after its area, as the details do", async () => {
+    // Areas around a bus stop have a longer name in the data.
+    editReply = (data) =>
+      data.type === "EXPLAIN_RESULT"
+        ? {
+            ...data,
+            explanation: {
+              ...data.explanation,
+              bestStationName: "Goodge Street Station (Bus)",
+            },
+          }
+        : data;
+    await start(`?hex=${hexA}`);
+    saveHere().click();
+    expect(field("name").value).toBe("Goodge Street");
+    dialog().close();
+  });
+
   it("saves a flat from an area's details straight into the comparison", async () => {
     setHome(hexB, 0);
     await start(`?hex=${hexA}`);

@@ -1099,4 +1099,31 @@ describe("area limits in the app", () => {
     expect(marker()).toBe("");
     expect(window.location.search).toBe("?maxTotal=2000");
   });
+
+  it("checks an open area against a total cost limit once it is priced", async () => {
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?hex=${hex}`);
+    const limits = () => el(".area-answer__limits").textContent;
+    expect(limits()).toMatch(/^Within your /);
+    const late: WorkerResponse[] = [];
+    held = late;
+    choose("maxTotal", "1750");
+    await settle();
+    expect(limits()).toBe("\u00a0");
+    held = null;
+    late.forEach(receive);
+    await settle();
+    expect(totalsFor(5, "1bed").get(hex)).toBeGreaterThan(1750);
+    expect(limits()).toBe("Greyed out on the map by your other limits.");
+  });
+
+  it.each([
+    ["the data has no council tax", { ...figures, councilTaxBandDGbp: undefined }, true],
+    ["the data has no figures", null, true],
+    ["the engine cannot price areas", figures, false],
+  ])("still checks an area's other limits when %s", async (_, served, canPrice) => {
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?maxTotal=2000&sort=total&hex=${hex}`, served, canPrice);
+    expect(el(".area-answer__limits").textContent).toMatch(/^Within your /);
+  });
 });
