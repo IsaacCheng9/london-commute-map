@@ -578,15 +578,12 @@ export function getTravelCost(
   const fares = getFareCost(exp, twoWorkplaces, options);
   const isDriven = [exp.accessMode, exp.pinAAccessMode, exp.pinBAccessMode]
     .includes("drive");
-  const parkingGbp = isDriven || exp.needsDrive ? getParkingGbp(options) : 0;
-  const reason = isDriven
-    ? ""
-    : ", as this view's time needs a drive to another station";
+  const parkingGbp = isDriven ? getParkingGbp(options) : 0;
   if (fares.gbp === null || parkingGbp === 0) return fares;
   return {
     ...fares,
     gbp: fares.gbp + parkingGbp,
-    note: `Includes ${formatMonthlyGbp(parkingGbp).replace("/mo", "")} parking${reason}. ${fares.note}`,
+    note: `Includes ${formatMonthlyGbp(parkingGbp).replace("/mo", "")} parking. ${fares.note}`,
   };
 }
 

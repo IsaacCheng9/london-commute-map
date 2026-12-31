@@ -154,10 +154,8 @@ describe("travel for every area", () => {
       new Set([request.trip === "morning" ? 1 : 4]),
     );
     // Give the batch the same question as each area's details.
-    const [, stop, ...args] = router.explain_hex_with_access.mock.calls
-      // A limit of 0 only asks how long an area takes without driving.
-      .filter((call) => call[8] !== 0)
-      .at(-1)!;
+    const [, stop, ...args] =
+      router.explain_hex_with_access.mock.calls.at(-1)!;
     const [direction, time, mask] = args;
     expect(router.hex_routes_with_access.mock.calls).toContainEqual([
       stop,
@@ -168,7 +166,7 @@ describe("travel for every area", () => {
     ]);
   });
 
-  it("counts parking when only this view's time needs a drive", () => {
+  it("counts parking on every kind of day, and only for areas that drive", () => {
     const { engine, hexes, drives } = makeEngine();
     engine.addDrives(drives, engine);
     const parking = (request: AreaRoutesRequest) => {
@@ -178,36 +176,40 @@ describe("travel for every area", () => {
           getAreaTravel(engine.areaRoutes(request), prices).travelGbp,
       );
       return hexes.slice(0, 4).map((hex, i) => {
-        const shown = priceDetails(engine, hex, request);
-        const { gbp, note } = getTravelCost(shown.explanation, false, options);
-        expect(paid![i]).toBe(gbp ?? NaN);
-        return [
-          shown.explanation.accessMode,
-          Math.round(paid![i]! - unpaid![i]!) > 0,
-          note.includes("parking, as this view's time needs a drive"),
-        ];
+        const { explanation } = priceDetails(engine, hex, request);
+        expect(paid![i]).toBe(getTravelCost(explanation, false, options).gbp);
+        return [explanation.accessMode, paid![i]! > unpaid![i]!];
       });
     };
-    const request: AreaRoutesRequest = {
-      ...REQUESTS[0]!,
-      accessMode: "drive",
-      maxAccessMins: 20,
-    };
-    const others = [
-      ["drive", true, false],
-      ["walk", false, false],
-      ["drive", true, false],
-    ];
-    // Only the first area is slower on foot on a bad day.
-    expect(parking(request)).toEqual([["walk", true, true], ...others]);
-    for (const mode of ["scheduled", "p50"] as const) {
-      expect(parking({ ...request, mode })).toEqual([
-        ["walk", false, false],
-        ...others,
+    for (const mode of ["scheduled", "p50", "p90"] as const) {
+      const request = { ...REQUESTS[0]!, mode, maxAccessMins: 20 };
+      expect(parking({ ...request, accessMode: "drive" })).toEqual([
+        ["walk", false],
+        ["drive", true],
+        ["walk", false],
+        ["drive", true],
       ]);
+      expect(parking({ ...request, accessMode: "walk" }).flat()).not.toContain(true);
     }
-    const onFoot = { ...request, accessMode: "walk" } as const;
-    expect(parking(onFoot).flat()).not.toContain(true);
+  });
+
+  it("names the station people walk to, however near a drive is", () => {
+    const { engine, hexes, drives } = makeEngine();
+    const snapshot = {
+      ...drives.snapshot,
+      stationEdgeOffsets: Uint32Array.of(0, 0, 2, 2),
+      edgeHexIds: Uint16Array.of(0, 2),
+      edgeWalkMins: Uint8Array.of(1, 9),
+    };
+    engine.addDrives({ ...drives, snapshot }, engine);
+    const { cells } = engine.computeIsochrone({
+      ...REQUESTS[0]!,
+      ...{ requestId: 1, maxCutoffMins: 90, accessMode: "drive" },
+    });
+    const names = [0, 2].map(
+      (i) => cells.find((cell) => cell.h3Index === hexes[i])!.nearestStationName,
+    );
+    expect(names).toEqual(["Canary Wharf", "King's Cross St. Pancras"]);
   });
 
   it("refuses drive times whose stations are in another order", () => {
@@ -384,10 +386,35 @@ describe("high-speed trains", () => {
     const modes = hexes.slice(0, 2).map((hex) => {
       const request = { ...REQUESTS[0]!, accessMode: "drive" } as const;
       const route = priceDetails(engine, hex, request).explanation.normalRoute!;
-      return [route.pinAAccessMode, Boolean(route.needsDrive)];
+      return route.pinAAccessMode;
     });
-    // The first area only needs the car on a bad day.
-    expect(modes).toEqual([["walk", true], ["drive", false]]);
+    expect(modes).toEqual(["walk", "drive"]);
+  });
+
+  it("aren't swapped for a drive that only slower trains make worth it", async () => {
+    const { engine, hexes, drives, router } = makeEngine(
+      await readGoldenTimetable([17, 16]),
+      [[], [[0, 0]]],
+    );
+    engine.addDrives(drives, engine);
+    const explain = router.explain_hex_with_access.getMockImplementation()!;
+    router.explain_hex_with_access.mockImplementation((...args) => ({
+      ...explain(...args),
+      access_mode: args[4] === 1 ? "drive" : "walk",
+    }));
+    const listRoutes = router.hex_routes_with_access.getMockImplementation()!;
+    router.hex_routes_with_access.mockImplementation((...args) => ({
+      ...listRoutes(...args),
+      uses_extra: hexes.map(() => args[3] === 1),
+    }));
+    const request = { ...REQUESTS[0]!, accessMode: "drive" } as const;
+    const { explanation } = priceDetails(engine, hexes[0]!, request);
+    expect(explanation.accessMode).toBe("walk");
+    expect(isFast(explanation.legs)).toBe(true);
+    expect(explanation).not.toHaveProperty("normalRoute");
+    const { routes, pinA, drives: driven } = engine.areaRoutes(request);
+    expect(isFast(routes[pinA[0]!]!.legs)).toBe(true);
+    expect(driven.size).toBe(0);
   });
 
   it.each([
@@ -845,24 +872,18 @@ function makeEngine(timetableBytes?: Uint8Array, saved?: Savings) {
     hex === hexes.length - 1
       ? NONE
       : 25 + ((hex * 7 + (stop ^ direction) * 5) % 11);
-  // Without driving, slow a bad day in the first area on foot, and every area
-  // that drives.
   const timesOf = (
     hex: number,
     stop: number,
     direction: number,
     mask: number,
-    ...[, , access, limit]: unknown[]
   ) => {
-    const onFoot = access === 3 && limit === 0;
-    const slower = onFoot && isDriven(hex, stop) ? 5 : 0;
-    const slowerDay = slower || (onFoot && hex === 0 ? 5 : 0);
     const mins = minsOf(hex, stop, direction);
     const [scheduled, badDay] = savingOf(hex, stop, mask) ?? [0, 0];
     return {
-      scheduled_mins: mins - scheduled + slower,
-      p50_mins: mins - scheduled + slower,
-      p90_mins: mins - badDay + slowerDay,
+      scheduled_mins: mins - scheduled,
+      p50_mins: mins - scheduled,
+      p90_mins: mins - badDay,
     };
   };
   const isDriven = (hex: number, stop: number) => (hex + stop) % 2 === 0;
@@ -882,11 +903,9 @@ function makeEngine(timetableBytes?: Uint8Array, saved?: Savings) {
         direction: number,
         _time: number,
         mask: number,
-        ...rest: unknown[]
+        ..._rest: unknown[]
       ) => {
-        const times = hexes.map((_, hex) =>
-          timesOf(hex, stop, direction, mask, ...rest),
-        );
+        const times = hexes.map((_, hex) => timesOf(hex, stop, direction, mask));
         return {
           num_hexes: hexes.length,
           scheduled_mins: times.map((time) => time.scheduled_mins),
@@ -914,7 +933,7 @@ function makeEngine(timetableBytes?: Uint8Array, saved?: Savings) {
           ...(rest[2] === 3
             ? { access_mode: isDriven(hex, stop) ? "drive" : "walk" }
             : {}),
-          ...timesOf(hex, stop, direction, mask, ...rest),
+          ...timesOf(hex, stop, direction, mask),
           legs: route === NONE ? [] : legsOf(route),
         };
       },

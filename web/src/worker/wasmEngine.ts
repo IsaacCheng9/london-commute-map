@@ -1480,8 +1480,12 @@ export class WasmEngine {
     const railWalk = this.nearestRailWalk.get(h3Index);
     const validRailWalk =
       railWalk && railWalk.mins <= maxWalkMins ? railWalk : undefined;
+    // Most people near a station walk to it even if they can drive.
+    if (accessMode === "drive" && validRailWalk) {
+      return this.formatNearestStation(validRailWalk);
+    }
     if (validRailWalk || validExtra) {
-      // Prefer rail stations (walk or rail-only cycle or drive) over ubiquitous
+      // Prefer rail stations (walk or rail-only cycle) over ubiquitous
       // bus clusters, breaking equal-duration ties in favour of rail walking to
       // match router-core.
       const chosen =
@@ -1813,17 +1817,7 @@ export class WasmEngine {
         }
         const legMins = legLists.map(sumLegMins);
         const walkLegs: readonly JourneyLeg[] = [];
-        // P50 and P90 may need a drive that the scheduled route doesn't. A
-        // limit of 0 leaves out drives, and reuses the same search.
-        const onFoot =
-          accessMode === "drive" && mode !== "scheduled"
-            ? this.router.query_isochrone_with_access(
-                target.stop,
-                ...args,
-                ...accessArgs("drive", 0, maxChanges),
-              )[`${mode}_mins`]
-            : undefined;
-        return { target, result, hexRoutes, legLists, legMins, walkLegs, mask, extras, onFoot };
+        return { target, result, hexRoutes, legLists, legMins, walkLegs, mask, extras };
       });
       return table.indices.map((_, id) => {
         const { walkOnly, option, total } = pickTarget(
@@ -1856,10 +1850,7 @@ export class WasmEngine {
           mask,
           target,
           isDriven:
-            accessMode === "drive" &&
-            !walkOnly &&
-            (option.extras?.[id] ||
-              (option.onFoot?.[id] ?? 0) > option.result[`${mode}_mins`][id]!),
+            accessMode === "drive" && !walkOnly && Boolean(option.extras?.[id]),
         };
       });
     };
@@ -1907,12 +1898,14 @@ export class WasmEngine {
         mode === "scheduled" ? 0 : undefined,
       );
       const normal = findRoutes(normalResults, 0);
-      return Uint32Array.from(best, (route, id) =>
-        addRoute(
-          isFast[id] && normal[id]!.total <= route.total ? normal[id]! : route,
-          id,
-        ),
-      );
+      return Uint32Array.from(best, (route, id) => {
+        const other = normal[id]!;
+        const avoidsHighSpeed =
+          isFast[id] &&
+          other.total <= route.total &&
+          (route.isDriven || !other.isDriven);
+        return addRoute(avoidsHighSpeed ? other : route, id);
+      });
     });
     return {
       h3Indexes: table.indices,
@@ -2029,18 +2022,6 @@ export class WasmEngine {
       const resolvedAccessMode: ResolvedAccessMode | undefined = walkOnly
         ? "walk"
         : parseResolvedAccessMode(exp.access_mode);
-      // Compare with going on foot, as areaRoutes does.
-      const needsDrive =
-        effectiveAccessMode === "drive" &&
-        mode !== "scheduled" &&
-        resolvedAccessMode === "walk" &&
-        !walkOnly &&
-        this.router.explain_hex_with_access(
-          id,
-          target.stop,
-          ...args,
-          ...accessArgs("drive", 0, maxChanges),
-        )[`${mode}_mins`] > exp[`${mode}_mins`];
       const limit = describeAccessLimit(
         effectiveAccessMode,
         resolvedMaxAccessMins,
@@ -2058,7 +2039,6 @@ export class WasmEngine {
         stationName: walkOnly ? target.label : exp.best_station_name,
         walkMins: walkOnly ? directWalk : exp.walk_mins,
         accessMode: resolvedAccessMode,
-        needsDrive,
         directWalkAlt: getDirectWalkAlternative(directWalk, walkCap),
         legMins: sumLegMins(exp.legs),
         leaveArriveMins:
@@ -2080,7 +2060,11 @@ export class WasmEngine {
                 Uint8Array.from(stops, ({ snapWalkMins }) => snapWalkMins),
                 homebound ? id : undefined,
                 accessModeCode(effectiveAccessMode),
-                resolvedMaxAccessMins,
+                // Someone who walks has no car at the station to go home in.
+                // A limit of 0 leaves out drives.
+                effectiveAccessMode === "drive" && resolvedAccessMode === "walk"
+                  ? 0
+                  : resolvedMaxAccessMins,
               ]),
         driver: walkOnly
           ? formatDirectWalkDriver(nameOffice(target), directWalk, homebound)
@@ -2105,7 +2089,11 @@ export class WasmEngine {
       const best = explainPin(targets, maskShift);
       const isFast =
         maskShift > 0 && best.legs.some((leg) => isHighSpeed(leg.routeName));
-      const normal = isFast ? explainPin(targets, 0) : null;
+      const other = isFast ? explainPin(targets, 0) : null;
+      // Slower trains can make a drive worth it that isn't with faster ones, so
+      // don't compare the two.
+      const addsDrive = best.accessMode !== "drive" && other?.accessMode === "drive";
+      const normal = addsDrive ? null : other;
       const avoidsHighSpeed = normal !== null && best.total >= normal.total;
       const pin = avoidsHighSpeed ? normal : best;
       const shownMins = pin.walkOnly ? pin.directWalk : pin.scheduledTotal;
@@ -2173,7 +2161,6 @@ export class WasmEngine {
               walkMins: normalA.walkMins,
               pinAAccessMode: normalA.accessMode,
               pinBAccessMode: normalB?.accessMode,
-              needsDrive: normalA.needsDrive || normalB?.needsDrive,
               pinAWalkMins: normalA.walkMins,
               pinAOfficeWalkMins: normalA.officeWalkMins,
               pinBLegs: normalB?.legs,
@@ -2197,7 +2184,6 @@ export class WasmEngine {
       bestStationName: primary.stationName,
       walkMins: primary.walkMins,
       ...(primary.accessMode ? { accessMode: primary.accessMode } : {}),
-      ...(left.needsDrive || right?.needsDrive ? { needsDrive: true } : {}),
       ...(left.directWalkAlt !== undefined
         ? { directWalkMins: left.directWalkAlt }
         : {}),

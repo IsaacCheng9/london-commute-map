@@ -290,6 +290,40 @@ describe("rides that area details ask about", () => {
     ]);
   });
 
+  it("ends a journey in the car only if it started with one", () => {
+    const limits = (["walk", "drive"] as const).map((way) => {
+      const { router, bundle } = makeEngine();
+      const explained = router.explain_hex_with_access;
+      const withDrives = {
+        ...router,
+        load_drives: () => undefined,
+        explain_hex_with_access: (...args: Parameters<typeof explained>) => ({
+          ...explained(...args),
+          access_mode: way,
+        }),
+      };
+      const engine = new WasmEngine(
+        {
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => withDrives },
+        } as unknown as ConstructorParameters<typeof WasmEngine>[0],
+        bundle,
+      );
+      vi.spyOn(
+        engine as unknown as { describePassedStops: () => object },
+        "describePassedStops",
+      ).mockReturnValue({ viaStops: [] });
+      engine.addDrives({ bytes: new Uint8Array(), snapshot: bundle.walks }, engine);
+      const { ridesRequest } = engine.explainHex(
+        ...([far, "scheduled", "evening", kingsCross, null] as const),
+        ...([undefined, "drive", 20] as const),
+      );
+      return ridesRequest!.rides[0]!.args.slice(-2);
+    });
+    // A limit of 0 leaves out drives.
+    expect(limits).toEqual([[3, 0], [3, 20]]);
+  });
+
   it("marks whose commute a ride belongs to", () => {
     const { rides } = explain({ pinB: canaryWharf })!;
     expect(rides.map(({ workplace, args }) => [workplace, args[2]])).toEqual([
