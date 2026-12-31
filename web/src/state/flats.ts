@@ -263,7 +263,8 @@ export class FlatStore {
     const flat: Flat = {
       ...(known ?? edited),
       ...Object.fromEntries(changes),
-      savedAt: Date.now(),
+      // Stay newer than the old copy even if the clock has gone back.
+      savedAt: Math.max(Date.now(), (known?.savedAt ?? 0) + 1),
     };
     const flats = known
       ? this.flats.map((old) => (old === known ? flat : old))

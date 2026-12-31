@@ -765,13 +765,16 @@ function bootstrap(): void {
   const flatDialog = new FlatDialog({
     onSave: (flat, opened) => {
       newPlace =
-        !opened.rentGbp || opened.lat !== flat.lat || opened.lng !== flat.lng;
+        !flatStore.flats.some(({ id }) => id === flat.id) ||
+        opened.lat !== flat.lat ||
+        opened.lng !== flat.lng;
       return flatStore.put(flat, opened);
     },
-    onSaved: () => {
+    onSaved: (flat) => {
       // Show a flat in a new place beside the others straight away.
       flatsHere.update(flatStore);
-      if (newPlace) setComparisonOpen(true);
+      const isCompared = flatStore.compared.some(({ id }) => id === flat.id);
+      if (newPlace && isCompared) setComparisonOpen(true);
       else showFlats();
     },
     onRemove: ({ id }) => {

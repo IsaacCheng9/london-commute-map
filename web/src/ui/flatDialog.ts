@@ -153,7 +153,12 @@ export class FlatDialog {
   private save(move: boolean): void {
     const flat = { ...this.flat!, ...this.check() } as Flat;
     const stored = this.handlers.onSave(flat, this.opened);
-    this.opened = flat;
+    // Count what was typed as a change again if this has to be saved twice.
+    this.opened = Object.fromEntries(
+      Object.entries(this.opened).filter(
+        ([key, value]) => flat[key as keyof Flat] === value,
+      ),
+    );
     if (stored) this.dialog.close();
     this.handlers.onSaved(flat);
     if (!stored) {

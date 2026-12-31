@@ -264,6 +264,22 @@ describe("flat storage", () => {
     // A size typed in one unit never joins a unit chosen in the other tab.
     one.put({ ...opened, size: 70 }, opened);
     expect(stored()).toMatchObject([{ ...both, size: 70, sizeUnit: "sqm" }]);
+    // Nor does a latitude join the longitude of another tab's move.
+    one.put({ ...opened, lat: 51.5, lng: -0.2 }, opened);
+    two.put({ ...opened, lat: 51.6 }, opened);
+    expect(stored()).toMatchObject([{ lat: 51.6, lng: opened.lng }]);
+  });
+
+  it("keeps the latest edit when the clock goes back", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const flats = new FlatStore();
+    const flat = flatIn(hexA, { id: "a", notes: "Old" });
+    flats.put(flat);
+    const file = flats.toFile();
+    clock.mockReturnValue(5_000);
+    flats.put({ ...flat, notes: "New" }, flat);
+    flats.addFile(file);
+    expect(stored()).toMatchObject([{ notes: "New" }]);
   });
 
   it("says when storage is full and loses nothing until a reload", () => {
@@ -658,6 +674,27 @@ describe("flats in the app", () => {
     expect(stored()).toMatchObject([{ ...both, notes: "Still here" }]);
   });
 
+  it("saves everything typed on a second try, beside another tab's edit", async () => {
+    const flat = flatIn(hexA, { id: "a", name: "Mine" });
+    store([flat]);
+    await start();
+    el(".comparison-toggle").click();
+    await answerAll();
+    editButton().click();
+    const full = vi.spyOn(Storage.prototype, "setItem");
+    full.mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    fill({ notes: "Typed here" });
+    expect(dialog().open).toBe(true);
+    full.mockRestore();
+    store([{ ...flat, rentGbp: 1700, savedAt: Date.now() + 1000 }]);
+    window.dispatchEvent(new StorageEvent("storage", { key: FLATS_STORAGE_KEY }));
+    el(".flat-dialog__save").click();
+    expect(dialog().open).toBe(false);
+    expect(stored()).toMatchObject([{ rentGbp: 1700, notes: "Typed here" }]);
+  });
+
   it("tells columns with the same name apart", async () => {
     const twins = ["a", "b"].map((id) => flatIn(hexA, { id, name: "Same" }));
     store(twins);
@@ -700,6 +737,25 @@ describe("flats in the app", () => {
     expect(stored()).toHaveLength(1);
     expect(columns()).toEqual(["Mine"]);
     expect(row("p90")[0]).not.toBe(old);
+  });
+
+  it("doesn't open a comparison for a moved flat without a column", async () => {
+    store([
+      flatIn(hexA, { id: "a", name: "Mine", compared: false }),
+      flatIn(hexC, { id: "b", name: "Other" }),
+    ]);
+    await start(`?hex=${hexA}`);
+    const buttons = document.querySelectorAll<HTMLElement>(".flats-here button");
+    [...buttons].find(({ textContent }) => textContent!.includes("Mine"))!.click();
+    el('.flat-dialog [value="move"]').click();
+    const search = el<HTMLInputElement>(".search-input");
+    search.value = "Stratford";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    el(".search-result__main").click();
+    fill({});
+    await answerAll();
+    expect(stored()[0]!.lat).toBeCloseTo(cellToLatLng(hexB)[0], 1);
+    expect(trayOpen()).toBe(false);
   });
 
   it("closes only the form on Escape", async () => {
