@@ -1226,7 +1226,7 @@ export class WasmEngine {
     return Object.keys(summary).length > 0 ? summary : undefined;
   }
 
-  /** Collect the figures behind the area limits. */
+  /** Collect the figures that limit, rank and colour areas. */
   public getAreaFigures(): AreaFigures | undefined {
     const nb = this.neighbourhood;
     if (!nb) return undefined;

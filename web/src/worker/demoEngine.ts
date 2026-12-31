@@ -3012,7 +3012,7 @@ export class LondonDemoEngine {
     return this.hexCells.length;
   }
 
-  /** Collect the made-up figures behind the area limits. */
+  /** Collect made-up figures that limit, rank and colour areas. */
   public getAreaFigures(): AreaFigures {
     const orUnknown = (
       read: (nb?: NeighbourhoodSummary) => number | null | undefined,
