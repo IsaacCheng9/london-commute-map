@@ -10,6 +10,7 @@ on:
       - "recorder/**"
       - "scripts/**"
       - "engine/router-core/tests/golden/**"
+      - "web/src/app/people.json"
       - "web/src/ui/crowding.json"
       # Prices typed in by hand, which must say when to check them again.
       - "web/src/ui/fareZones.ts"

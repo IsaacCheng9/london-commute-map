@@ -29,6 +29,8 @@ import { matchWidth } from "./setup";
 const mapListeners = new Map<string, (event: unknown) => void>();
 let clickedHex = "";
 
+// Leave out who lives where, as some tests count downloads.
+vi.mock("../src/app/people", () => ({ loadPeople: async () => () => ({}) }));
 vi.mock("maplibre-gl", () => ({
   default: {
     addProtocol: vi.fn(),

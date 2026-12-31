@@ -238,6 +238,7 @@ Sources marked OGL are under the [Open Government Licence v3.0](https://www.nati
 - **Driving speeds** – Department for Transport [A road speeds](https://www.gov.uk/government/statistical-data-sets/average-speed-delay-and-reliability-of-travel-times-cgn) and [Journey Time Statistics](https://www.gov.uk/government/statistical-data-sets/journey-time-statistics-data-tables-jts) (OGL)
 - **Postcodes** – [postcodes.io](https://postcodes.io/) and the ONS Postcode Directory (OGL)
 - **Rents and sale prices** – Office for National Statistics and HM Land Registry Price Paid Data (OGL)
+- **Ages, private renting and families** – Office for National Statistics, [Census 2021](https://www.nomisweb.co.uk/sources/census_2021_bulk) (OGL)
 - **Street crime** – police forces in and around London via [data.police.uk](https://data.police.uk/), with ONS Census 2021 populations (OGL)
 - **Noise and flood risk** – Defra strategic noise mapping round 4 © Department for Environment, Food & Rural Affairs copyright and/or database right 2023, and Environment Agency flood maps © Environment Agency copyright and/or database right 2025 (OGL)
 - **GPs and hospitals** – contains information from NHS England, licenced under the current version of the [Open Government Licence](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)

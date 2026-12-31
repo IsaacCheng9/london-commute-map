@@ -20,7 +20,7 @@ const hexB = engine.getStationHex("stratford")!;
 
 /** What arrives on its own, after the details. */
 type Facts = {
-  -readonly [K in "places" | "lastTrain" | "lineStatuses"]?: AreaDetailsView[K];
+  -readonly [K in "places" | "lastTrain" | "lineStatuses" | "people"]?: AreaDetailsView[K];
 };
 
 /** What the map says about the limits, which each test can change. */
@@ -166,6 +166,7 @@ async function open(extra: Partial<HexExplanation> = {}) {
     areaFacts: {
       getPlaces: () => facts.places,
       getLastTrain: () => facts.lastTrain,
+      getPeople: () => facts.people,
       loadNearestPlaces: async () => {},
     },
     phoneBar: noop,
@@ -245,6 +246,16 @@ describe("what the area details say they show", () => {
     fromOtherTab(flatIn(hexA, 1800), flatIn(hexB, 1200));
     expect(rents()).toEqual([1800]);
     expect(card.textContent).toContain("\u00a31,800/mo");
+  });
+
+  it("includes who lives there, once that is known", async () => {
+    const { choose, arrive, details, facts } = await open();
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.people).toBeUndefined();
+    facts.people = { twenties: { value: 31, moreThanPct: 80 } };
+    details.updateDetails("people");
+    expect(details.getView()!.people).toBe(facts.people);
   });
 
   it("keeps the last area until the next one is drawn", async () => {

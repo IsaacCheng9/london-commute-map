@@ -37,6 +37,7 @@ import type { ComparedAreas } from "./comparedAreas";
 import type { createHome } from "./home";
 import type { MapTimes } from "./mapTimes";
 import type { MapTotals } from "./mapTotals";
+import type { PeopleNearby } from "./people";
 import type { PhoneBar, PhoneChip } from "./phoneBar";
 import { withCurrentPlaces } from "./quickTrips";
 import { getRouteRequest } from "./routeRequest";
@@ -75,6 +76,7 @@ export interface AreaDetailsView {
   readonly flatsHere: Pick<FlatStore, "flats" | "full">;
   readonly places?: NearestPlaces;
   readonly lastTrain?: LastTrain;
+  readonly people?: PeopleNearby;
 }
 
 /** What can change in the details while the rest stays as it is. */
@@ -90,6 +92,7 @@ const PARTS = {
   "train-frequency": "trainFrequency",
   places: "places",
   "last-train": "lastTrain",
+  people: "people",
   quickTrips: "details",
 } as const satisfies Record<string, keyof AreaDetailsView>;
 export type DetailsPart = keyof typeof PARTS;
@@ -135,7 +138,7 @@ export interface AreaDetailsNeeds {
   >;
   readonly areaFacts: Pick<
     AreaFacts,
-    "getLastTrain" | "getPlaces" | "loadNearestPlaces"
+    "getLastTrain" | "getPeople" | "getPlaces" | "loadNearestPlaces"
   >;
   readonly totals: Pick<MapTotals, "allowedAreas" | "areasPending" | "awaitsExtras">;
   readonly savedFlats: Pick<
@@ -168,7 +171,7 @@ export function createAreaDetails({
   times,
   recomputeIsochrone,
   comparedAreas,
-  areaFacts: { getPlaces, getLastTrain, loadNearestPlaces },
+  areaFacts: { getPlaces, getLastTrain, getPeople, loadNearestPlaces },
   totals,
   savedFlats,
   phoneBar,
@@ -367,6 +370,7 @@ export function createAreaDetails({
       flatsHere: savedFlats.getFlatsIn(details.h3Index),
       places: getPlaces(details.h3Index),
       lastTrain: getLastTrain(details.h3Index),
+      people: getPeople(details.h3Index),
     };
   }
 
