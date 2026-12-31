@@ -1,0 +1,289 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hasSeenWelcome, WELCOME_SEEN_STORAGE_KEY } from "../src/ui/welcomeGuide";
+import {
+  OFFICE_HUBS,
+  type WorkerRequest,
+  type WorkerResponse,
+} from "../src/worker/types";
+import { matchWidth } from "./setup";
+
+vi.mock("../src/map/mapController", () => ({
+  CommuteMapController: class {
+    constructor() {
+      return new Proxy({}, { get: () => () => undefined });
+    }
+  },
+}));
+
+const el = <T extends HTMLElement>(selector: string) =>
+  document.querySelector<T>(selector)!;
+const screen = () => el<HTMLDialogElement>(".opening-screen");
+const input = () => el<HTMLInputElement>(".search-input");
+const button = (name: string) =>
+  [...screen().querySelectorAll("button")].find(
+    ({ textContent }) => textContent === name,
+  )!;
+const chosen = () => el(".opening-screen__chosen").textContent;
+const feedback = () => el(".search-feedback").textContent;
+const type = (text: string) => {
+  input().focus();
+  input().value = text;
+  input().dispatchEvent(new Event("input"));
+};
+const press = (key: string) => {
+  const event = new KeyboardEvent("keydown", {
+    key,
+    bubbles: true,
+    cancelable: true,
+  });
+  document.activeElement!.dispatchEvent(event);
+  return event;
+};
+const slide = (id: string, value: string) => {
+  const slider = el<HTMLInputElement>(id);
+  slider.value = value;
+  slider.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const answer = (body: unknown) =>
+  vi.fn(async () => ({ ok: true, status: 200, json: async () => body }));
+
+let requests: WorkerRequest[];
+let port: EventTarget;
+/** List the workplaces the engine was asked about, oldest first. */
+const asked = () =>
+  requests.flatMap((request) =>
+    request.type === "COMPUTE_ISOCHRONE" ? [request.payload.pinA.label] : [],
+  );
+/** Say that the engine is ready, so that the first map is asked for. */
+async function finishLoading(): Promise<void> {
+  const init = requests.find(({ type }) => type === "INIT")!;
+  const data: WorkerResponse = {
+    type: "INIT_READY",
+    requestId: (init as { requestId: number }).requestId,
+    engineSource: "demo",
+  };
+  port.dispatchEvent(new MessageEvent("message", { data }));
+  await vi.waitFor(() => expect(asked()).not.toHaveLength(0));
+}
+
+async function startApp(url = "/"): Promise<void> {
+  vi.resetModules();
+  window.history.replaceState(null, "", url);
+  document.body.innerHTML =
+    '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
+  await import("../src/main");
+}
+
+beforeEach(() => {
+  window.localStorage.removeItem(WELCOME_SEEN_STORAGE_KEY);
+  requests = [];
+  vi.stubGlobal(
+    "Worker",
+    class extends EventTarget {
+      constructor() {
+        super();
+        port = this;
+      }
+      postMessage(message: WorkerRequest) {
+        requests.push(message);
+      }
+    },
+  );
+  // Add the modal methods that jsdom leaves out of <dialog>.
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+      this.dispatchEvent(new Event("close"));
+    },
+  });
+});
+
+afterEach(() => {
+  window.dispatchEvent(new Event("pagehide"));
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+  window.history.replaceState(null, "", "/");
+});
+
+describe("opening screen", () => {
+  it("asks one question in plain words, with the panel's own controls", async () => {
+    await startApp();
+    expect(el(`#${screen().getAttribute("aria-labelledby")}`).textContent).toBe(
+      "Where do you work?",
+    );
+    expect(el("#opening-title").hasAttribute("autofocus")).toBe(true);
+    expect(el(`#${screen().getAttribute("aria-describedby")}`)).not.toBeNull();
+    expect(
+      [...screen().querySelectorAll(".hub-chip")].map((b) => b.textContent),
+    ).toEqual(OFFICE_HUBS.map((hub) => hub.shortName));
+    for (const only of [".search-input", "#cutoff-slider", "#rent-slider"]) {
+      expect(document.querySelectorAll(only)).toHaveLength(1);
+      expect(screen().contains(el(only))).toBe(true);
+    }
+    expect(screen().textContent).not.toMatch(/P50|P90|fragility/i);
+  });
+
+  it.each(["/?mode=p90", "/?a=bank_monument"])(
+    "stays away from the link %s",
+    async (url) => {
+      await startApp(url);
+      expect(screen()).toBeNull();
+      expect(hasSeenWelcome()).toBe(false);
+    },
+  );
+
+  it("shows nothing to a returning visitor", async () => {
+    window.localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, "1");
+    await startApp();
+    expect(screen()).toBeNull();
+    expect(el("#control-panel").contains(input())).toBe(true);
+  });
+
+  it("opens when the URL holds only unrelated parameters", async () => {
+    await startApp("/?utm_source=newsletter");
+    expect(screen().open).toBe(true);
+  });
+
+  it("keeps the usual map and puts every control back when skipped", async () => {
+    window.localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, "1");
+    await startApp();
+    const usual = el("#control-panel").innerHTML;
+    window.dispatchEvent(new Event("pagehide"));
+    window.localStorage.removeItem(WELCOME_SEEN_STORAGE_KEY);
+    await startApp();
+    button("Just show me the map").click();
+    expect(screen()).toBeNull();
+    expect(hasSeenWelcome()).toBe(true);
+    expect(el("#control-panel").innerHTML).toBe(usual);
+    expect(window.location.search).toBe("");
+    await finishLoading();
+    expect(asked()).toEqual(["King's Cross"]);
+  });
+
+  it("returns the search box to a phone's top bar", async () => {
+    window.matchMedia = (query) => matchWidth(query, 390);
+    await startApp();
+    expect(screen().contains(input())).toBe(true);
+    button("Just show me the map").click();
+    expect(el(".mobile-search-slot").contains(input())).toBe(true);
+  });
+
+  it("asks for a workplace before showing the map", async () => {
+    await startApp();
+    expect(chosen()).toBe("");
+    button("Show the map").click();
+    expect(screen().open).toBe(true);
+    expect(feedback()).toBe("Choose where you work first.");
+    expect(document.activeElement).toBe(input());
+    button("King's Cross").click();
+    expect(feedback()).toBe("");
+    expect(chosen()).toContain("King's Cross");
+    button("Show the map").click();
+    expect(screen()).toBeNull();
+  });
+
+  it("never asks for King's Cross when another choice comes first", async () => {
+    await startApp();
+    button("Canary Wharf").click();
+    slide("#cutoff-slider", "45");
+    slide("#rent-slider", "1800");
+    button("2-bed").click();
+    await finishLoading();
+    button("Show the map").click();
+    expect(asked()).toEqual(["Canary Wharf"]);
+    expect(window.location.search).toBe(
+      "?cutoff=45&beds=2&rent=1800&a=canary_wharf",
+    );
+  });
+
+  it("does not search again for King's Cross, by button or by name", async () => {
+    await startApp();
+    await finishLoading();
+    button("King's Cross").click();
+    type("king's cross");
+    el(".search-result__main").click();
+    expect(chosen()).toContain("King's Cross");
+    expect(asked()).toEqual(["King's Cross"]);
+    button("Bank").click();
+    button("King's Cross").click();
+    expect(asked()).toEqual(["King's Cross", "Bank", "King's Cross"]);
+  });
+
+  it("takes a searched place, then moves on to the limits", async () => {
+    const fetchMock = answer({
+      result: { postcode: "SE1 9SG", longitude: -0.0865, latitude: 51.5045 },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await startApp();
+    await finishLoading();
+    type("SE1 9SG");
+    await vi.waitFor(() => expect(el(".search-result__main")).not.toBeNull());
+    expect(el(".search-result__meta").textContent).toContain("Set as workplace");
+    el(".search-result__main").click();
+    expect(chosen()).toContain("SE1 9SG");
+    expect(input().value).toBe("");
+    expect(document.activeElement).toBe(el("#cutoff-slider"));
+    expect(asked()).toEqual(["King's Cross", "SE1 9SG"]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a place that is off the map", async () => {
+    vi.stubGlobal(
+      "fetch",
+      answer({
+        result: { postcode: "M1 1AE", longitude: -2.23, latitude: 53.48 },
+      }),
+    );
+    await startApp();
+    await finishLoading();
+    type("M1 1AE");
+    await vi.waitFor(() => expect(el(".search-result__main")).not.toBeNull());
+    el(".search-result__main").click();
+    expect(feedback()).toBe("M1 1AE is too far from London for this map.");
+    expect(chosen()).toBe("");
+    expect(asked()).toEqual(["King's Cross"]);
+  });
+
+  it("looks up typed text before closing, even after a choice", async () => {
+    const fetchMock = answer([]);
+    vi.stubGlobal("fetch", fetchMock);
+    await startApp();
+    button("Bank").click();
+    type("Somewhere new");
+    expect(el(".search-remote-action").textContent).toContain(
+      'Search all places for "Somewhere new"',
+    );
+    button("Show the map").click();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    expect(screen().open).toBe(true);
+  });
+
+  it("closes the results on Escape or Tab, and keeps asking for a workplace", async () => {
+    await startApp();
+    type("vic");
+    expect(press("Escape").defaultPrevented).toBe(true);
+    expect(el(".search-results").hidden).toBe(true);
+    // The browser closes the screen itself if nothing cancels the key.
+    expect(press("Escape").defaultPrevented).toBe(false);
+    type("vic");
+    button("Bank").focus();
+    expect(el(".search-results").hidden).toBe(true);
+    type("vic");
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(el(".search-results").hidden).toBe(true);
+    expect(input().value).toBe("vic");
+    expect(input().placeholder).toBe("Station, postcode or place");
+  });
+
+  it("goes back to checking commutes from the search box afterwards", async () => {
+    await startApp();
+    button("Just show me the map").click();
+    expect(input().placeholder).toBe("Search station, postcode, or place...");
+    type("vic");
+    expect(el(".search-result__meta").textContent).toContain("Check commute");
+  });
+});

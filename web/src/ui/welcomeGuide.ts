@@ -40,11 +40,11 @@ export function hasSeenWelcome(): boolean {
   }
 }
 
-function rememberWelcomeSeen(): void {
+export function rememberWelcomeSeen(): void {
   try {
     window.localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, "1");
   } catch {
-    // Ignore blocked or full storage: the guide only shows again next visit.
+    // Ignore blocked or full storage: the question only shows again.
   }
 }
 
@@ -113,8 +113,7 @@ function guideHtml(): string {
       </div>
     </div>
     <footer class="welcome-guide__footer">
-      <p>Reopen this guide from About.</p>
-      <button type="button" class="welcome-guide__open">Open the map</button>
+      <button type="button" class="welcome-guide__open">Back to the map</button>
     </footer>`;
 }
 
