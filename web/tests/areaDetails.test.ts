@@ -290,6 +290,58 @@ describe("what the area details say they show", () => {
     expect(card.querySelectorAll(".inspector-card__handle")).toHaveLength(1);
   });
 
+  it("closes on a drawing error, and draws the next area in full", async () => {
+    let isBroken = false;
+    vi.doMock("../src/ui/explain", async (load) => {
+      const real = await load<typeof import("../src/ui/explain")>();
+      const Explain: typeof real.Explain = (props) => {
+        if (isBroken) throw new Error("Broken");
+        return real.Explain(props);
+      };
+      return { ...real, Explain };
+    });
+    const report = vi.fn();
+    vi.stubGlobal("reportError", report);
+    try {
+      const { card, choose, arrive, details, store } = await open();
+      const handle = card.querySelector(".inspector-card__handle")!;
+      const expectDrawn = () => {
+        expect(card.hidden).toBe(false);
+        expect(card.querySelector(".inspector-card__title")).not.toBeNull();
+        expect(card.firstElementChild).toBe(handle);
+      };
+      choose(hexA);
+      await arrive();
+      isBroken = true;
+      choose(hexB);
+      await arrive();
+      expect(store.state.selectedHexId).toBeNull();
+      expect(store.state.routingError).toBe("Broken");
+      expect(card.hidden).toBe(true);
+      expect(report).not.toHaveBeenCalled();
+
+      isBroken = false;
+      choose(hexB);
+      await arrive();
+      expectDrawn();
+
+      // Nothing waits for an error between draws, so leave it to the browser.
+      isBroken = true;
+      const cost = card.querySelector<HTMLDetailsElement>('[data-section="cost"]')!;
+      cost.open = !cost.open;
+      cost.dispatchEvent(new Event("toggle"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(report).toHaveBeenCalledWith(new Error("Broken"));
+      isBroken = false;
+      details.updateDetails("limits");
+      details.refreshOpenInspector();
+      expectDrawn();
+    } finally {
+      vi.doUnmock("../src/ui/explain");
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps old details up while new times are worked out", async () => {
     const { card, choose, arrive, fromOtherTab, details, store } = await open();
     fromOtherTab(flatIn(hexA, 1650));

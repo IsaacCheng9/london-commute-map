@@ -34,7 +34,15 @@ export function createAreaPanel(
   container: HTMLElement,
   appActions: AreaActions,
 ) {
-  const root = createRoot(container);
+  const errors: unknown[] = [];
+  let isDrawing = false;
+  const root = createRoot(container, {
+    onUncaughtError(error) {
+      if (isDrawing) errors.push(error);
+      else reportError(error);
+    },
+  });
+  const handle = createSheetHandle("inspector-card__handle");
   let shown: AreaDetailsView | null = null;
   container.className = "inspector-card";
   container.hidden = true;
@@ -56,21 +64,23 @@ export function createAreaPanel(
   /**
    * Draw before returning. The app at once measures the card to keep places on
    * the map clear of it, and moves the focus to its buttons. React would
-   * otherwise draw a moment later.
+   * otherwise draw a moment later, and keep any error from the app.
    */
   function render(lastHeights = NO_HEIGHTS): void {
+    isDrawing = true;
     flushSync(() =>
       root.render(
         <Card view={shown} actions={actions} lastHeights={lastHeights} />,
       ),
     );
+    isDrawing = false;
+    // React empties the element when it first draws and after an error, but
+    // otherwise leaves alone what it didn't make.
+    if (!container.contains(handle)) container.prepend(handle);
+    if (errors.length > 0) throw errors.splice(0)[0];
   }
 
-  // React empties the element when it first draws, and then leaves alone what
-  // it didn't make, so add the handle after that.
   render();
-  const handle = createSheetHandle("inspector-card__handle");
-  container.prepend(handle);
   const swipe = attachSheetSwipeDismiss({
     sheetEl: container,
     handleEl: handle,
