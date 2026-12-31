@@ -1086,6 +1086,24 @@ body {
   font-weight: 400;
 }
 
+.other-station {
+  min-height: 18px;
+  font-size: 0.72rem;
+  line-height: 18px;
+}
+
+.other-station :is(.backup, summary) {
+  padding: 0;
+  border: 0;
+}
+
+/* Shorten a long name to keep to one line, as the steps give it in full. */
+.other-station summary > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Commute at Other Times */
 .time-chart {
   display: grid;
@@ -4390,6 +4408,12 @@ select:focus-visible {
   .fold__summary {
     align-content: center;
     min-height: 44px;
+  }
+
+  /* Fill the line kept for it and no more, so that nothing moves. */
+  .other-station,
+  .other-station summary {
+    min-height: 28px;
   }
 
   /* Give each choice a full row, as 16px text needs more than half of one. */

@@ -44,7 +44,10 @@ const VICTORIA = [0, 2];
 const BUS = [1];
 const THAMESLINK = [3];
 const home = "89194ad1683ffff";
-const STOPS = ["King's Cross St. Pancras", "Canary Wharf"];
+const STOPS = [
+  ...["King's Cross St. Pancras", "Canary Wharf", "Home", "Home DLR", "Home (H&C)"],
+  ...["Euston", "Angel", "Bank", "Monument", "High Street (Bus)", "Home Lane"],
+];
 const [pinA, pinB] = ["kings_cross", "canary_wharf"].map((id) =>
   hubToPinInput(getOfficeHub(id)),
 );
@@ -55,7 +58,14 @@ const request: AreaRoutesRequest = {
 };
 
 /** Minutes, then when to leave (or arrive back at the station) and the way. */
-type Backup = readonly [mins: number, departure?: number, way?: string];
+type Backup = readonly [
+  ...[mins: number, departure?: number, way?: string],
+  /** Extra minutes on a bad day. */
+  lateMins?: number,
+];
+
+/** The same by another station, and where its first train is if not there. */
+type OtherWay = readonly [name: string, backup: Backup, boards?: string];
 
 /**
  * Start a worker with an engine that gives these routes, each taking 30 minutes
@@ -69,33 +79,50 @@ async function startWorker(
   {
     windowMasks = [1, 4],
     usualWay = "walk",
-  }: { windowMasks?: readonly [number, number]; usualWay?: string } = {},
+    others,
+  }: {
+    windowMasks?: readonly [number, number];
+    usualWay?: string;
+    others?: Record<number, readonly OtherWay[]>;
+  } = {},
 ) {
   const timetableBytes = await readGoldenTimetable(windowMasks);
   const none = new Uint16Array();
   const explain = (
-    stop: number,
+    [, stop, direction]: readonly [unknown, number, number],
     rides: readonly string[],
-    [mins, departure_mins = 530 - mins, access_mode = "walk"]: Backup,
+    [mins, departure_mins = 530 - mins, access_mode = "walk", late = 20]: Backup,
+    station = "Home",
+    boards = station,
   ) => ({
     ...{ hex_index: 0n, h3_index: BigInt(`0x${home}`), walk_mins: 5 },
-    ...{ best_station_name: "Home", access_mode, departure_mins },
-    ...{ scheduled_mins: mins, p50_mins: mins + 5, p90_mins: mins + 20 },
-    legs: rides.map((route_name) => ({
+    ...{ best_station_name: station, access_mode, departure_mins },
+    ...{ scheduled_mins: mins, p50_mins: mins + 5, p90_mins: mins + late },
+    legs: rides.map((route_name, i) => ({
       ...{ kind: "Transit", route_name, departure_mins: 505 },
       mode: route_name.startsWith("Bus") ? "Bus" : "Tube",
-      ...{ from_stop_id: 2, from_stop_name: "Home" },
-      ...{ to_stop_id: stop, to_stop_name: STOPS[stop] },
+      ...{ from_stop_id: 2, to_stop_id: stop },
+      // Change at Euston to any second ride.
+      from_stop_name: direction === 1 ? STOPS[stop] : i > 0 ? "Euston" : boards,
+      to_stop_name: direction === 1 ? boards : STOPS[stop],
       ...{ duration_mins: mins, p_cancel_bps: 0, p90_delay_s: 0 },
     })),
   });
-  const explainUsual = (_: number, stop: number) =>
-    explain(stop, usual[stop]!, [30, 500, usualWay]);
-  const explainWithout = vi.fn((...args: unknown[]) => {
-    const stop = args[1] as number;
+  type Trip = readonly [unknown, number, number];
+  const explainUsual = (...args: Trip) =>
+    explain(args, usual[args[1]]!, [30, 500, usualWay]);
+  const explainWithout = vi.fn((...args: [...Trip, ...unknown[]]) => {
     const backup = backups[(args[8] as Uint16Array).join()]!;
     const rides = backup[0] === 65535 ? [] : ["Northern line to Bank"];
-    return explain(stop, rides, backup);
+    return explain([args[0], args[1], args[2]], rides, backup);
+  });
+  // Give the first station outside the list, as the engine gives the best.
+  const explainOther = vi.fn((...args: [...Trip, ...unknown[]]) => {
+    const trip = [args[0], args[1], args[2]] as const;
+    const leftOut = [...(args[10] as Uint16Array)].map((id) => STOPS[id]);
+    const other = others![args[1]]!.find(([name]) => !leftOut.includes(name));
+    if (!other) return explain(trip, [], [65535]);
+    return explain(trip, ["Northern line to Bank"], other[1], other[0], other[2]);
   });
   const messages: WorkerResponse[] = [];
   let finishPlaces = () => {};
@@ -140,6 +167,7 @@ async function startWorker(
           explain_hex_with_access: explainUsual as never,
           route_names: () => ROUTES,
           explain_hex_without_routes: explainWithout as never,
+          ...(others && { explain_hex_by_other_station: explainOther as never }),
         }),
       },
     }),
@@ -154,8 +182,116 @@ async function startWorker(
       ...{ type: "BACKUPS", requestId, h3Index: home },
       request: { ...request, ...changes },
     });
-  return { handle, ask, messages, explainWithout, finishPlaces: () => finishPlaces() };
+  return { handle, ask, messages, explainWithout, explainOther, finishPlaces: () => finishPlaces() };
 }
+
+describe("the best journey by another station", () => {
+  const TUBE = ["Victoria line to Brixton"];
+  async function find(
+    others: readonly OtherWay[] | undefined,
+    changes: Partial<AreaRoutesRequest> = {},
+    usual: readonly string[] = TUBE,
+  ) {
+    const worker = await startWorker(
+      { 0: usual },
+      { [VICTORIA.join()]: [30], [BUS.join()]: [30] },
+      others && { others: { 0: others } },
+    );
+    await worker.ask(2, changes);
+    const [message] = worker.messages;
+    if (message?.type !== "BACKUPS_RESULT") throw new Error("No answer.");
+    const { otherStation } = message.workplaces[0]!;
+    return { ...worker, otherStation };
+  }
+
+  it("asks for the chosen kind of day, away from the main station and buses", async () => {
+    const { otherStation, explainOther } = await find([["Euston", [34, 496, "cycle"]]]);
+    // The usual journey takes 50 minutes on a bad day, and this one 54.
+    expect(otherStation).toMatchObject({
+      ...{ stationName: "Euston", accessMode: "cycle", mins: 34, dayMins: 54 },
+      ...{ lossMins: 4, leaveArriveMins: [496, 530] },
+    });
+    const leftOut = ["Home", "Home DLR", "Home (H&C)", "High Street (Bus)"];
+    expect(explainOther.mock.calls).toEqual([
+      [
+        ...[0, 0, 0, 540, 1, 100, 42n, 2, 20, 1],
+        ...[Uint16Array.from(leftOut, (name) => STOPS.indexOf(name)), 2],
+      ],
+    ]);
+  });
+
+  it("keeps the arguments in order without a limit on changes", async () => {
+    const { explainOther } = await find([], { maxChanges: null, mode: "p50" });
+    expect(explainOther.mock.lastCall!.slice(7)).toEqual([
+      ...[2, 20, undefined, expect.any(Uint16Array), 1],
+    ]);
+  });
+
+  it.each<[string, "morning" | "evening", Backup, number | undefined]>([
+    ["takes 10 minutes longer", "morning", [40, 490], 10],
+    ["takes 11 minutes longer", "morning", [41, 489], undefined],
+    ["leaves 10 minutes sooner", "morning", [32, 490], 10],
+    ["leaves 11 minutes sooner", "morning", [32, 489], undefined],
+    ["costs nothing", "morning", [30, 500], 0],
+    // The usual journey takes 20 minutes more on a bad day, which is on show.
+    ["takes 11 longer on a bad day", "morning", [32, 498, "walk", 29], undefined],
+    ["takes 5 longer on a bad day", "morning", [45, 495, "walk", 10], 5],
+    ["gets home 10 minutes later", "evening", [32, 508], 10],
+    ["gets home 11 minutes later", "evening", [32, 509], undefined],
+  ])("judges one that %s in the %s", async (_, trip, backup, lossMins) => {
+    const { otherStation } = await find([["Euston", backup]], { trip });
+    expect(otherStation?.lossMins).toBe(lossMins);
+  });
+
+  it("looks past one that leaves too soon, or walks on to the same trains", async () => {
+    for (const first of [
+      ["Euston", [31, 480]],
+      ["Euston", [31], "Home (H&C)"],
+    ] as const) {
+      const { otherStation } = await find([first, ["Angel", [35]]]);
+      expect(otherStation).toMatchObject({ stationName: "Angel", lossMins: 5 });
+    }
+  });
+
+  it("goes by the station that a bus takes people to", async () => {
+    const some: readonly OtherWay[] = [["Euston", [31]], ["Home Lane", [32]]];
+    const { otherStation } = await find(some, {}, ["Bus 73", ...TUBE]);
+    expect(otherStation).toMatchObject({ stationName: "Home Lane" });
+  });
+
+  it("takes Bank and Monument as one place, but not Home and Home Lane", async () => {
+    const some: readonly OtherWay[] = [
+      ["Bank", [31], "Home"],
+      ["Monument", [32]],
+      ["Home Lane", [33]],
+    ];
+    const { otherStation } = await find(some);
+    expect(otherStation).toMatchObject({ stationName: "Home Lane" });
+  });
+
+  it("finds nothing for a walk, with nothing in reach or with an older engine", async () => {
+    expect((await find([["Euston", [31]]], {}, [])).otherStation).toBeUndefined();
+    expect((await find([])).otherStation).toBeUndefined();
+    expect((await find(undefined)).otherStation).toBeUndefined();
+  });
+
+  it("answers for each workplace", async () => {
+    const { ask, messages } = await startWorker(
+      { 0: TUBE, 1: TUBE },
+      { [VICTORIA.join()]: [30] },
+      { others: { 0: [["Euston", [31]]], 1: [["Angel", [32]]] } },
+    );
+    await ask(2, { pinB: pinB! });
+    expect(messages).toMatchObject([
+      {
+        workplaces: [
+          { otherStation: { stationName: "Euston", lossMins: 1 } },
+          { otherStation: { stationName: "Angel", lossMins: 2 } },
+        ],
+      },
+    ]);
+  });
+});
 
 describe("journeys without a service", () => {
   it("closes each service in turn, for each workplace's own journey", async () => {

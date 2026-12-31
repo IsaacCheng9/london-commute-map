@@ -1,9 +1,11 @@
-/** Put what changes when a line stops into words. */
+/** Put another way to go into words, such as when a line stops. */
 import { nameService } from "../worker/services";
 import {
   isHomebound,
   type BackupJourney,
   type Backups,
+  type OtherStation,
+  type ScheduledJourney,
   type WeekdayTrip,
 } from "../worker/types";
 import { describeDrive } from "./normalRoute";
@@ -36,6 +38,46 @@ function nameWithout(service: string): string {
   return `without ${article}${name}`;
 }
 
+/**
+ * Return whether the timetable may be missing a quicker way. A longer way round
+ * can need a train from outside it, and the engine also looks at half an hour
+ * of journeys. On real data, that catches nearly all of those that do exist,
+ * and doubts none for 09:00.
+ */
+function doubt(lossMins: number, mins: number, minsToEdge: number): boolean {
+  return lossMins >= WORTH_MINS && Math.abs(minsToEdge) <= 30 + mins;
+}
+
+/** Say what costs more: the time on the way, or when to leave or arrive. */
+function describeChange(
+  extraMins: number,
+  lossMins: number,
+  homebound: boolean,
+): string {
+  if (lossMins <= 0) return "";
+  if (extraMins >= lossMins) return `${extraMins} longer`;
+  // Undo the minutes saved on the way, to say when to leave or arrive.
+  const worseMins = lossMins - Math.min(extraMins, 0);
+  return homebound
+    ? `getting home ${worseMins} min later`
+    : `leaving ${worseMins} min sooner`;
+}
+
+/** Name another station to use, and what its journey takes. */
+export function describeOtherStation(
+  { accessMode, stationName, dayMins, lossMins }: OtherStation,
+  main: ScheduledJourney,
+  homebound: boolean,
+  minsToEdge: number,
+): readonly [name: string, time: string] {
+  const most = doubt(lossMins, dayMins, minsToEdge) ? "at most " : "";
+  const change = describeChange(dayMins - main.dayMins, lossMins, homebound);
+  return [
+    `Or ${accessMode} ${homebound ? "from" : "to"} ${stationName}`,
+    `${most}${dayMins} min, ${change || "about as long"}`,
+  ];
+}
+
 /** The worst loss, with which of two workplaces it is for, such as "B: ". */
 export type WorstLoss = Loss & { readonly workplace: string };
 
@@ -60,13 +102,8 @@ export function listLosses(
     }
     const { mins, lossMins } = backup;
     const mainMins = main.mins!;
-    // A longer way round can need a train from outside the timetable. The
-    // engine also looks at half an hour of journeys. Without any way to time,
-    // allow for one that takes half an hour longer. On real data, that catches
-    // nearly all of those that do exist, and doubts none for 09:00.
-    const longestMins = 30 + (mins ?? mainMins + 30);
-    const isDoubtful =
-      lossMins >= WORTH_MINS && Math.abs(tripMins - edgeMins) <= longestMins;
+    // Without any way to time, allow for one that takes half an hour longer.
+    const isDoubtful = doubt(lossMins, mins ?? mainMins + 30, tripMins - edgeMins);
     if (mins === null) {
       return {
         ...{ without, backup, change: "", isDoubtful },
@@ -77,15 +114,8 @@ export function listLosses(
     }
     const extraMins = mins - mainMins;
     const isLonger = lossMins > 0 && extraMins >= lossMins;
-    // Undo the minutes saved on the way, to say when to leave or arrive.
-    const worseMins = lossMins - Math.min(extraMins, 0);
     const change = [
-      isLonger
-        ? `${extraMins} longer`
-        : lossMins > 0 &&
-          (homebound
-            ? `getting home ${worseMins} min later`
-            : `leaving ${worseMins} min sooner`),
+      describeChange(extraMins, lossMins, homebound),
       backup.accessMode === "drive" &&
         main.accessMode !== "drive" &&
         describeDrive(homebound),

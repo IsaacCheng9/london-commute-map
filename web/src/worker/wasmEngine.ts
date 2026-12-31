@@ -50,6 +50,7 @@ import {
   DEFAULT_MAX_ACCESS_MINS,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
+  RELIABILITY_MODES,
   SATURDAY_HOME_DEPART_MINS,
   SATURDAY_TRIPS_ARRIVE_MINS,
   SCHOOL_KEYS,
@@ -83,6 +84,7 @@ import {
   type LastTrainSearch,
   type MaxChanges,
   type NeighbourhoodSummary,
+  type OtherStation,
   type PinInput,
   type QuickCheckTrips,
   type QuickTripTimes,
@@ -213,6 +215,17 @@ const MAX_ENGINE_CHANGES = 3;
  */
 const MIN_BUS_LOSS_MINS = 5;
 
+/** Leave out another station that costs more than this, counted as below. */
+const MAX_OTHER_STATION_LOSS_MINS = 10;
+
+/** What an area can't use for its journey, to find what it would do instead. */
+interface JourneyChanges {
+  /** Go by the timetable alone, as if none of these routes' trips ran. */
+  readonly closedRoutes?: Uint16Array;
+  /** Go by the best journey on the chosen kind of day without these stops. */
+  readonly leftOut?: Uint16Array;
+}
+
 /** Marks a hex without a reachable station, as in router-core. */
 const NO_ROUTE = 65535;
 
@@ -263,6 +276,12 @@ interface Router {
     maxAccessMins: number,
     maxChanges: number | undefined,
     closedRoutes: Uint16Array,
+  ): Explanation;
+  /** Missing from older cached engines too. */
+  explain_hex_by_other_station?(
+    hex: number,
+    stop: number,
+    ...args: [...QueryArgs, number, number, number | undefined, Uint16Array, number]
   ): Explanation;
 }
 
@@ -543,13 +562,19 @@ function getLossMins(
   main: ScheduledJourney,
   backup: ScheduledJourney,
   homebound: boolean,
+  day: "mins" | "dayMins" = "mins",
 ): number {
   if (backup.mins === null) return Infinity;
-  const extraMins = backup.mins - main.mins!;
-  const [mainLeaves, mainArrives] = main.leaveArriveMins!;
-  const [leaves, arrives] = backup.leaveArriveMins!;
-  const worseMins = homebound ? arrives - mainArrives : mainLeaves - leaves;
+  const extraMins = backup[day]! - main[day]!;
+  const leavesSoonerMins = main.leaveArriveMins![0] - backup.leaveArriveMins![0];
+  const worseMins = homebound ? extraMins - leavesSoonerMins : leavesSoonerMins;
   return Math.max(extraMins, worseMins + Math.min(extraMins, 0));
+}
+
+/** Name a station's place, which can have a stop for each kind of train. */
+function namePlace(stop: string): string {
+  const name = stop.replace(/( \([^()]*\))+$/, "").replace(/ (DLR|Tram|Thameslink)$/, "");
+  return name === "Monument" ? "Bank" : name;
 }
 
 /** Return the pin to time a place by, with the key its search is held under. */
@@ -2087,12 +2112,12 @@ export class WasmEngine {
     const time = timeForTrip(trip, resolveCommuteTimes(request));
     const planTo = (
       targets: readonly Target[],
-      closed?: Uint16Array,
+      changes: JourneyChanges = {},
     ): ScheduledJourney => {
       const { pin } = this.planJourneys(
         h3Index,
-        closed ? { ...request, mode: "scheduled" } : request,
-        closed,
+        changes.closedRoutes ? { ...request, mode: "scheduled" } : request,
+        changes,
       ).choosePin(targets);
       const mins = pin.walkOnly ? pin.directWalk : pin.scheduledTotal;
       const isReachable = Number.isFinite(mins);
@@ -2102,6 +2127,7 @@ export class WasmEngine {
         : ([time - mins, time] as const);
       return {
         mins: isReachable ? mins : null,
+        dayMins: pin.total,
         ...(isReachable ? { leaveArriveMins: pin.leaveArriveMins ?? anyTime } : {}),
         legs: pin.legs,
         stationName: pin.stationName,
@@ -2112,11 +2138,43 @@ export class WasmEngine {
         officeWalkMins: pin.officeWalkMins,
       };
     };
+    const findOtherStation = (
+      targets: readonly Target[],
+      main: ScheduledJourney,
+    ): OtherStation | undefined => {
+      const canFind = this.router.explain_hex_by_other_station !== undefined;
+      if (!canFind || !main.legs.length || !Number.isFinite(main.dayMins)) return;
+      // Go by where the first train is, as a bus can take people to it.
+      const listPlaces = ({ legs, stationName }: ScheduledJourney) => {
+        const trains = legs.filter(({ mode }) => mode && mode !== "bus");
+        const stop = homebound ? trains.at(-1)?.toStop : trains[0]?.fromStop;
+        return [stationName, stop].flatMap((name) => (name ? namePlace(name) : []));
+      };
+      const taken = new Set(listPlaces(main));
+      for (;;) {
+        const leftOut = [...this.stopNames].flatMap(([stop, name]) =>
+          isBusStopName(name) || taken.has(namePlace(name)) ? stop : [],
+        );
+        const other = planTo(targets, { leftOut: Uint16Array.from(leftOut) });
+        const longestMins = main.dayMins + MAX_OTHER_STATION_LOSS_MINS;
+        if (!other.legs.length || other.dayMins > longestMins) return;
+        const lossMins = getLossMins(main, other, homebound, "dayMins");
+        const places = listPlaces(other);
+        const isAnother = !places.some((place) => taken.has(place));
+        if (isAnother && lossMins <= MAX_OTHER_STATION_LOSS_MINS) {
+          return { ...other, lossMins };
+        }
+        // Look past one that walks on to the same trains, or leaves too soon.
+        for (const place of places) taken.add(place);
+      }
+    };
     const routeNames = this.router.route_names!();
     const workplaces: WorkplaceBackups[] = [];
     for (const place of pinB ? [pinA, pinB] : [pinA]) {
       const targets = this.resolveTargets(place);
       const main = planTo(targets);
+      yield;
+      const otherStation = findOtherStation(targets, main);
       const rides = main.legs.filter((leg) => leg.mode);
       const modes = new Map(
         rides.map((leg) => [nameService(leg.routeName), leg.mode]),
@@ -2124,12 +2182,12 @@ export class WasmEngine {
       const backups: BackupJourney[] = [];
       for (const [service, mode] of modes) {
         yield;
-        const closed = Uint16Array.from(
+        const closedRoutes = Uint16Array.from(
           routeNames.flatMap((name, route) =>
             nameService(name) === service ? [route] : [],
           ),
         );
-        const backup = planTo(targets, closed);
+        const backup = planTo(targets, { closedRoutes });
         const lossMins = getLossMins(main, backup, homebound);
         // Someone who didn't need their car before has to know that they do.
         const startsDriving =
@@ -2138,14 +2196,14 @@ export class WasmEngine {
         if (lossMins < minLossMins && !startsDriving) continue;
         backups.push({ service, lossMins, ...backup });
       }
-      workplaces.push({ main, backups });
+      workplaces.push({ main, backups, otherStation });
     }
     return workplaces;
   }
 
   /**
-   * Return functions that find an area's journey to each workplace. With
-   * `closedRoutes`, go by the timetable alone, as if none of their trips ran.
+   * Return functions that find an area's journey to each workplace, with any
+   * changes to what it can use.
    */
   private planJourneys(
     h3Index: string,
@@ -2158,7 +2216,7 @@ export class WasmEngine {
       includeHighSpeed = true,
       ...times
     }: Omit<AreaRoutesRequest, "pinA" | "pinB">,
-    closedRoutes?: Uint16Array,
+    { closedRoutes, leftOut }: JourneyChanges = {},
   ) {
     const effectiveAccessMode = this.resolveEffectiveAccessMode(accessMode);
     const resolvedMaxAccessMins = clampMaxAccessMins(
@@ -2189,7 +2247,12 @@ export class WasmEngine {
       );
       const access = accessArgs(allowed, resolvedMaxAccessMins, maxChanges);
       const [direction, time, mask] = args;
-      const exp = closedRoutes
+      const exp = leftOut
+        ? this.router.explain_hex_by_other_station!(
+            ...[ownId, target.stop, ...args, access[0], access[1], access[2]] as const,
+            ...[leftOut, RELIABILITY_MODES.indexOf(mode)] as const,
+          )
+        : closedRoutes
         ? this.router.explain_hex_without_routes!(
             ownId,
             target.stop,

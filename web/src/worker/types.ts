@@ -897,6 +897,8 @@ export interface ScheduledJourney {
    * train from outside the timetable still might: see `edgeMins` in `Backups`.
    */
   readonly mins: number | null;
+  /** Minutes on the chosen kind of day, or by the timetable for a backup. */
+  readonly dayMins: number;
   /**
    * When to leave, and when it arrives. Missing only when `mins` is null.
    * A walk all the way ends at the chosen time, or going home, starts then.
@@ -927,9 +929,16 @@ export interface BackupJourney extends ScheduledJourney {
   readonly lossMins: number;
 }
 
+/** The best journey by a station in another place, if it costs little more. */
+export interface OtherStation extends ScheduledJourney {
+  /** How much worse it is on the chosen kind of day, as for a backup. */
+  readonly lossMins: number;
+}
+
 /** What losing each service would do to the journey to one workplace. */
 export interface WorkplaceBackups {
   readonly main: ScheduledJourney;
+  readonly otherStation?: OtherStation;
   /** In the order of the journey, without services whose loss costs little. */
   readonly backups: readonly BackupJourney[];
 }

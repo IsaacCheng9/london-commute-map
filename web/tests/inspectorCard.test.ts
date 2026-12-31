@@ -2504,9 +2504,9 @@ describe("HexInspectorCard TfL link", () => {
   it("ends the journey's steps with a link for the chosen time", () => {
     const [morning, ...others] = draw({});
     expect(others).toEqual([]);
-    expect(morning!.closest("section")!.lastElementChild).toBe(
-      morning!.parentElement,
-    );
+    const { previousElementSibling, nextElementSibling } = morning!.parentElement!;
+    expect(previousElementSibling!.tagName).toBe("OL");
+    expect(nextElementSibling!.className).toBe("other-station");
     expect(read(morning!)).toEqual([
       "0830",
       "arriving",
