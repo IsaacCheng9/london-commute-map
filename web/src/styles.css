@@ -1572,8 +1572,10 @@ body {
   color: var(--ink-subtle);
 }
 
-.normal-route {
-  margin: 6px 2px 0;
+.normal-route,
+.last-train {
+  /* Let an 'i' use its own empty edge, to stay on the line on small phones. */
+  margin: 6px -4px 0 2px;
   font-size: 0.72rem;
   line-height: 1.3;
 }

@@ -28,6 +28,7 @@ import {
   type CrimeSummary,
   type EngineSource,
   type HexExplanation,
+  type LastTrain,
   type NearestPlaces,
   type NeighbourhoodSummary,
   type QuickTripPlaceTime,
@@ -59,6 +60,7 @@ import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
 import { nameOffice } from "./officeWalk";
 import { DEFAULT_RAILCARD, formatRailcard } from "./railcard";
+import { showLastTrain } from "./lastTrainLine";
 import { formatPlaceMins, placeFigure, showPlaces } from "./placeFigure";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
@@ -252,6 +254,9 @@ export class HexInspectorCard {
   };
   private redrawCosts?: () => void;
   private h3Index = "";
+  /** The first workplace, if there are two, to say which one a train is from. */
+  private firstOfTwo?: string;
+  private readonly lastTrain = document.createElement("p");
   private homeView: HomeView = { home: null };
   private redrawHome?: () => void;
   private readonly body = document.createElement("div");
@@ -287,8 +292,10 @@ export class HexInspectorCard {
     private readonly onModeChange?: (mode: ReliabilityMode) => void,
     /** Stays in the body for good, so that redrawing keeps its focus. */
     private readonly flatsHere = document.createElement("div"),
+    private readonly getLastTrain?: (h3Index: string) => LastTrain | undefined,
   ) {
     this.body.className = "inspector-card__body";
+    this.lastTrain.className = "last-train";
     this.times.className = "inspector-section";
     const grid = document.createElement("div");
     grid.className = "horizon-grid";
@@ -415,6 +422,12 @@ export class HexInspectorCard {
   /** Name the place behind each walking time, once its name has loaded. */
   public showPlaces(): void {
     showPlaces(this.root, this.getPlaces?.(this.h3Index));
+  }
+
+  /** Show when to leave for the last train home, once it is known. */
+  public showLastTrain(): void {
+    const train = this.getLastTrain?.(this.h3Index);
+    showLastTrain(this.lastTrain, train, this.firstOfTwo);
   }
 
   /** Update the costs in place, keeping the scroll position and focus. */
@@ -937,7 +950,9 @@ export class HexInspectorCard {
       normalLine.textContent = normalRoute;
       flatsHere.before(normalLine);
     }
-    flatsHere.before(homeLine, costSection);
+    this.firstOfTwo = pinB ? pinA.label : undefined;
+    this.showLastTrain();
+    flatsHere.before(this.lastTrain, homeLine, costSection);
     flatsHere.after(...sections);
 
     for (const old of [...this.root.children]) {

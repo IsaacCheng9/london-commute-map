@@ -55,6 +55,8 @@ export const notes = {
   air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
   no2:
     "NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
+  lastTrain:
+    "The latest you can leave work and still get home by train, with the walks and changes you allow, rounded down to 5 minutes. It skips a last journey that takes over 30 minutes longer than usual. It comes from one weeknight's timetable, Monday to Thursday. Engineering work can make the real last train earlier or later, so check before you travel. With Drive, it only counts stations you can walk home from, so check the last train to where your car is. Buses aren't counted, and night buses may run later.",
   saturdayHome:
     "Home from Soho is the door-to-door time of the shortest journey home that leaves between 23:30 and around midnight on a Saturday. It is always the timetabled time, because delays that late aren't known.",
 };

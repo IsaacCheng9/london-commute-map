@@ -86,7 +86,7 @@ The Saturday afternoon window is for quick trips that arrive by 14:00, so it giv
 
 The evening runs until 22:30 so that long journeys home from 19:30 can finish on a bad day. Delays aren't measured after 21:00, so later trains and buses use the same ones as the rest of the evening, which may be worse than they really are.
 
-`snapshot build --rail-gtfs` also writes `timetable_late.bin`, which holds the trains between 22:00 and 04:00 on that weeknight (mask `4`), to find the last train home. The website doesn't use it yet.
+`snapshot build --rail-gtfs` also writes `timetable_late.bin`, which holds the trains between 22:00 and 04:00 on that weeknight (mask `4`), to find [the last train home](../web/README.md#how-results-are-calculated).
 
 - It is a separate file because these trains would add to the first download and slow evening searches. The compact copy is about 110 KB with gzip.
 - It has the same stations in the same order as `timetable.bin`, so the walking times fit both. It leaves out buses, river buses and delays.

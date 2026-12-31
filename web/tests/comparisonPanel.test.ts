@@ -16,6 +16,7 @@ import {
   DEFAULT_COMMUTE_TIMES,
   type HexCommuteCell,
   type HexExplanation,
+  type LastTrain,
   type RouteLeg,
 } from "../src/worker/types";
 import { presetTimes } from "./quickTripTimes";
@@ -1429,6 +1430,43 @@ describe("ComparisonPanel", () => {
     // Keep them after a redraw.
     panel.update({ ...view, officeDays: 2 });
     expect(names()).toEqual(expected);
+    panel.dispose();
+  });
+
+  it("compares last trains home once they are known, without a full redraw", () => {
+    const root = document.createElement("aside");
+    const trains = new Map<string, LastTrain>();
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+      getLastTrain: (id) => trains.get(id),
+    });
+    const view = makeViewState({ coupleMode: true, pinALabel: "Bank" });
+    const cells = () =>
+      [...root.querySelectorAll<HTMLElement>('[data-metric="last-train"] td')].map(
+        (cell) => cell.textContent + (cell.matches(".is-best") ? " (best)" : ""),
+      );
+    panel.update(view);
+    expect(cells()).toEqual([]);
+
+    trains.set(HEX_A, { leaveMins: 23 * 60 + 44 });
+    panel.update({ ...view, only: "last-train" });
+    expect(cells()).toEqual(["23:40", "\u2014"]);
+    expect(root.querySelector('[data-metric="last-train"] th')!.textContent).toBe(
+      "Last weeknight train home from Bank",
+    );
+
+    const access = root.querySelector('[data-metric="access"]');
+    trains.set(HEX_B, { leaveMins: 26 * 60 + 40, nightGapMins: 60 });
+    panel.update({ ...view, only: "last-train" });
+    expect(cells()).toEqual(["23:40", "All night (best)"]);
+    // Times that look the same are a tie, as are trains that run all night.
+    trains.set(HEX_A, { leaveMins: 27 * 60, nightGapMins: 30 });
+    panel.update({ ...view, only: "last-train" });
+    expect(cells()).toEqual(["All night", "All night"]);
+    expect(root.querySelector('[data-metric="access"]')).toBe(access);
     panel.dispose();
   });
 

@@ -12,8 +12,12 @@ use router_core::monte_carlo::{
     project_monte_carlo_to_hexes, project_monte_carlo_to_hexes_with_max_walk,
     project_monte_carlo_to_union_hexes, run_monte_carlo_sequential,
 };
-use router_core::raptor::{DEFAULT_MAX_ROUNDS, QueryError, QueryMode, RaptorQuery, RaptorResult};
-use router_core::snapshot::{DelayTable, MAX_WALK_MINS, RentTable, Timetable, WalkTable};
+use router_core::raptor::{
+    DEFAULT_MAX_ROUNDS, QueryError, QueryMode, RaptorQuery, RaptorResult, list_journeys,
+};
+use router_core::snapshot::{
+    DelayTable, MAX_STOP_TIME_MINS, MAX_WALK_MINS, RentTable, Timetable, WalkTable,
+};
 use wasm_bindgen::prelude::*;
 
 /// Longest walk to a station when driving is allowed, as the chosen limit is
@@ -831,6 +835,49 @@ impl WasmRouter {
             )
             .map_err(|err| JsValue::from_str(&err))?;
         serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
+    }
+}
+
+/// The last trains home on a weeknight, which `timetable_late.bin` keeps out of
+/// the first download.
+#[wasm_bindgen]
+pub struct LateTrains {
+    timetable: Timetable,
+}
+
+#[wasm_bindgen]
+impl LateTrains {
+    /// Decode and validate `timetable_late.bin`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(timetable: &[u8]) -> Result<LateTrains, JsValue> {
+        let timetable = Timetable::from_bytes(timetable)
+            .map_err(|e| JsValue::from_str(&format!("late timetable: {e}")))?;
+        Ok(Self { timetable })
+    }
+
+    /// List when to leave a workplace's station and when each journey reaches
+    /// one of the home stations, as pairs of minutes, from the last to the
+    /// first.
+    pub fn journeys_home(
+        &self,
+        home_stops: &[u16],
+        from_stop: u16,
+        window_mask: u8,
+        max_changes: Option<u8>,
+    ) -> Result<Vec<u16>, JsValue> {
+        let mode = QueryMode::ArriveBy as u8;
+        build_query(
+            home_stops,
+            mode,
+            MAX_STOP_TIME_MINS,
+            window_mask,
+            max_changes,
+        )
+        .and_then(|query| {
+            list_journeys(&self.timetable, &query, from_stop).map_err(|e| e.to_string())
+        })
+        .map(|journeys| journeys.into_iter().flat_map(<[u16; 2]>::from).collect())
+        .map_err(|e| JsValue::from_str(&e))
     }
 }
 

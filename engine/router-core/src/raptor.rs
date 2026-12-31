@@ -225,6 +225,9 @@ const EXTRA_TO_WORK_MINS: u16 = 30;
 const EXTRA_HOME_MINS: u16 = 15;
 /// Longest journey considered in the timetable.
 const MAX_JOURNEY_MINS: u16 = 240;
+/// How far back a list of journeys goes from the latest arrival, which reaches
+/// the start of `timetable_late.bin` at 22:00.
+const MAX_NIGHT_MINS: u16 = 360;
 /// Latest arrival considered on a simulated day, in minutes after the chosen
 /// time, or after the planned arrival at home. A journey that takes longer
 /// counts as unreachable that day. Trips home need the longer limit, as
@@ -639,6 +642,37 @@ impl<'a> Search<'a> {
         }
     }
 
+    /// Collect the trips between two minutes on the search's clock.
+    fn new(timetable: &'a Timetable, query: &RaptorQuery<'_>, first: u16, limit: u16) -> Self {
+        let num_stops = timetable.num_stops();
+        let mut search = Self {
+            timetable,
+            mode: query.mode,
+            first,
+            limit,
+            finish: vec![UNREACHABLE; num_stops],
+            kinds: vec![[false; 2]; num_stops],
+            calls: Vec::new(),
+            runs: Vec::new(),
+            leave: vec![UNREACHABLE; num_stops],
+            arrive: vec![0; num_stops],
+            open: Open::AnyRides(Vec::new()),
+        };
+        for &target in query.target_stops {
+            search.finish[usize::from(target)] = 0;
+            let (stops, walks) = search.walks_to(target);
+            for (&stop, &walk) in stops.iter().zip(walks) {
+                let finish = &mut search.finish[usize::from(stop)];
+                *finish = (*finish).min(walk.into());
+            }
+        }
+        search.collect_calls(
+            query.window_mask,
+            query.max_rounds.clamp(1, DEFAULT_MAX_ROUNDS).into(),
+        );
+        search
+    }
+
     /// Plan with up to `N` rides.
     fn plan_rides<const N: usize>(
         timetable: &'a Timetable,
@@ -659,29 +693,8 @@ impl<'a> Search<'a> {
             true if to_work => MAX_LATE_TO_WORK_MINS,
             true => MAX_CATCH_UP_MINS,
         };
-        let mut search = Self {
-            timetable,
-            mode: query.mode,
-            first: goal.saturating_sub(MAX_JOURNEY_MINS),
-            limit: goal + spare,
-            finish: vec![UNREACHABLE; num_stops],
-            kinds: vec![[false; 2]; num_stops],
-            calls: Vec::new(),
-            runs: Vec::new(),
-            leave: vec![UNREACHABLE; num_stops],
-            arrive: vec![0; num_stops],
-            open: Open::AnyRides(Vec::new()),
-        };
-        for &target in query.target_stops {
-            search.finish[usize::from(target)] = 0;
-            let (stops, walks) = search.walks_to(target);
-            for (&stop, &walk) in stops.iter().zip(walks) {
-                let finish = &mut search.finish[usize::from(stop)];
-                *finish = (*finish).min(walk.into());
-            }
-        }
-        search.collect_calls(query.window_mask, N);
-
+        let first = goal.saturating_sub(MAX_JOURNEY_MINS);
+        let mut search = Self::new(timetable, query, first, goal + spare);
         let mut steps = Vec::new();
         search.sort_calls(None, &mut steps);
         let mut pass = Pass::<[Planned; N]>::new(timetable);
@@ -1532,6 +1545,49 @@ pub fn run_raptor_first_arrival(
 ) -> Result<RaptorResult, QueryError> {
     query.validate(timetable)?;
     Ok(Search::plan(timetable, query, None, false).1)
+}
+
+/// List when to leave `from_stop` and when each journey reaches a target stop,
+/// from the last to the first, leaving out any that a later one catches up.
+/// Journeys leave within six hours of the query's time and arrive by it, so its
+/// mode must be [`QueryMode::ArriveBy`].
+pub fn list_journeys(
+    timetable: &Timetable,
+    query: &RaptorQuery<'_>,
+    from_stop: u16,
+) -> Result<Vec<(u16, u16)>, QueryError> {
+    query.validate(timetable)?;
+    let limit = query.time_mins.min(MAX_STOP_TIME_MINS);
+    let first = limit.saturating_sub(MAX_NIGHT_MINS);
+    let search = Search::new(timetable, query, first, limit);
+    let mut steps = Vec::new();
+    search.sort_calls(None, &mut steps);
+    let ends: Vec<u16> = (0..=limit).collect();
+    // Take the arrival for the number of rides allowed, out of 1 to 4.
+    let shift = 16 * u32::from(query.max_rounds.clamp(1, DEFAULT_MAX_ROUNDS) - 1);
+    // Some walks are offered before later ones, so sort them out afterwards.
+    let mut soonest = vec![NEVER; ends.len()];
+    search.sweep(
+        &steps,
+        &mut Pass::<u64>::new(timetable),
+        &ends,
+        first,
+        |_| 0,
+        &mut Vec::new(),
+        |stop, now, labels| {
+            if stop == from_stop {
+                let soonest = &mut soonest[usize::from(now)];
+                *soonest = (*soonest).min((labels >> shift) as u16);
+            }
+        },
+    );
+    let mut journeys: Vec<(u16, u16)> = Vec::new();
+    for (leave, &arrive) in soonest.iter().enumerate().rev() {
+        if arrive < journeys.last().map_or(NEVER, |last| last.1) {
+            journeys.push((leave as u16, arrive));
+        }
+    }
+    Ok(journeys)
 }
 
 /// Time every planned journey on one day, from each trip's delay in minutes or

@@ -1,4 +1,5 @@
 import { LondonDemoEngine } from "./demoEngine";
+import { loadLastTrains, type LastTrainFinder } from "./lastTrains";
 import { loadNearestPlaces, type PlaceLookup } from "./nearestPlaces";
 import {
   type AccessTable,
@@ -120,6 +121,7 @@ export function createRouterWorkerHandler(
   let drives: AccessTable | undefined;
   let getDrives: () => Promise<void>;
   let getPlaces: () => Promise<PlaceLookup | undefined> = async () => undefined;
+  let getLate: () => Promise<LastTrainFinder | undefined> = async () => undefined;
 
   function selectEngine({
     includeBuses,
@@ -330,6 +332,12 @@ export function createRouterWorkerHandler(
               ? (deps.loadPlaces ?? loadNearestPlaces)(baseUrl, snapshots)
               : undefined,
           );
+          getLate = loadOnce(async () => {
+            const manifest = snapshots?.manifest;
+            return baseUrl && bindings && manifest
+              ? loadLastTrains(baseUrl, manifest, bindings)
+              : undefined;
+          });
           const transitNetwork =
             railEngine !== null
               ? initResult.transitNetwork
@@ -343,6 +351,10 @@ export function createRouterWorkerHandler(
               snapshots?.manifest?.placesSha256 &&
               snapshots.neighbourhood
                 ? { hasPlaces: true }
+                : {}),
+              // Engines from before the last trains home can't read the file.
+              ...(snapshots?.manifest?.hasLateTrains && bindings?.LateTrains
+                ? { hasLateTrains: true }
                 : {}),
               ...(areaFigures ? { areaFigures } : {}),
             };
@@ -499,6 +511,23 @@ export function createRouterWorkerHandler(
             h3Indexes.map((id) => [id, lookup?.(id) ?? {}]),
           );
           deps.postMessage({ type: "NEAREST_PLACES_RESULT", requestId, places });
+          return;
+        }
+
+        case "LAST_TRAINS": {
+          const { requestId, h3Indexes, search } = message;
+          // Leave out buses, whose night routes this timetable doesn't have.
+          const engine = selectEngine({ includeBuses: false });
+          // Find the walks before the download, as the walking speed may change
+          // while it runs.
+          const trips = h3Indexes.map((id) =>
+            engine instanceof WasmEngine ? engine.lateTrip(id, search) : undefined,
+          );
+          const late = await getLate();
+          const lastTrains = Object.fromEntries(
+            trips.map((trip, i) => [h3Indexes[i]!, trip && late?.(trip, search)]),
+          );
+          deps.postMessage({ type: "LAST_TRAINS_RESULT", requestId, lastTrains });
           return;
         }
       }

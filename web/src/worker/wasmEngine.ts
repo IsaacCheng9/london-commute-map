@@ -66,6 +66,7 @@ import {
   type HexExplanation,
   type IsochroneRequest,
   type IsochroneResponse,
+  type LastTrainSearch,
   type MaxChanges,
   type NeighbourhoodSummary,
   type PinInput,
@@ -217,8 +218,20 @@ interface Router {
   ): HexRoutes;
 }
 
+/** The engine's reader for timetable_late.bin. */
+export interface LateTrainsRouter {
+  journeys_home(
+    homeStops: Uint16Array,
+    fromStop: number,
+    mask: number,
+    maxChanges?: number,
+  ): Uint16Array;
+}
+
 export interface WasmRouterBindings {
   default(): Promise<unknown>;
+  /** Missing from engines built before the last trains home. */
+  LateTrains?: new (timetable: Uint8Array) => LateTrainsRouter;
   WasmRouter: {
     from_snapshots(
       timetable: Uint8Array,
@@ -1329,6 +1342,46 @@ export class WasmEngine {
       presets,
       saturdayHomeMins: saturdayHome?.(hexId).scheduledMins,
       ...(placeTimes.length > 0 ? { places: placeTimes } : {}),
+    };
+  }
+
+  /** List the stations near work and home, with none at work if no train helps. */
+  public lateTrip(
+    h3Index: string,
+    { pin, accessMode, maxAccessMins }: LastTrainSearch,
+  ): { targets: readonly Target[]; homeStops: Uint16Array } {
+    // The car may be parked at a station without the later train, so with
+    // driving count only the stations near enough to walk home from.
+    const mode = this.resolveEffectiveAccessMode(
+      accessMode === "drive" ? "walk" : accessMode,
+    );
+    const maxMins = maxStationWalkMins(accessMode, maxAccessMins);
+    const table = this.getCellTable(mode);
+    const hexId = table.hexIds.get(h3Index);
+    const homeStops = new Set<number>();
+    const addNear = (access: H3WalkSnapshot | undefined, speed: WalkSpeed) => {
+      if (!access) return;
+      const id = access.hexH3Indices.indexOf(h3Index);
+      for (let stop = 0; stop < access.header.numStations; stop++) {
+        const end = access.stationEdgeOffsets[stop + 1]!;
+        for (let i = access.stationEdgeOffsets[stop]!; i < end; i++) {
+          if (access.edgeHexIds[i] !== id) continue;
+          const mins = scaleWalkMins(access.edgeWalkMins[i]!, speed);
+          if (mins <= maxMins) homeStops.add(stop);
+        }
+      }
+    };
+    if (mode !== "cycle") addNear(this.snapshots.walks, this.walkSpeed);
+    if (mode !== "walk") addNear(this.snapshots.cycles, "normal");
+    const targets = this.resolveTargets(pin);
+    const needsNoTrain =
+      hexId === undefined ||
+      homeStops.size === 0 ||
+      this.directWalkMinsFor(hexId, pin, table) <= directWalkCapMins(maxMins) ||
+      targets.some(({ stop }) => homeStops.has(stop));
+    return {
+      targets: needsNoTrain ? [] : targets,
+      homeStops: Uint16Array.from(homeStops),
     };
   }
 
