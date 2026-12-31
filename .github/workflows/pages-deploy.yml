@@ -72,14 +72,6 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Install the pinned toolchain from rust-toolchain.toml
-        run: rustup toolchain install --no-self-update
-
-      - name: Install wasm-bindgen CLI matching Cargo.lock
-        uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-bindgen-cli@0.2.131
-
       - name: Install dependencies
         working-directory: web
         run: npm ci
@@ -99,7 +91,27 @@ jobs:
           VITE_TFL_STATUS_URL: ${{ vars.VITE_TFL_STATUS_URL }}
         run: npm run build
 
+      # Most deploys only change the site. Restore after the site is built, as
+      # that empties web/dist.
+      - name: Reuse the engine unless its code has changed
+        id: engine
+        uses: actions/cache@v4
+        with:
+          path: web/dist/wasm
+          key: engine-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'engine/*/Cargo.toml', 'engine/*/src/**', '.github/workflows/pages-deploy.yml') }}
+
+      - name: Install the pinned toolchain from rust-toolchain.toml
+        if: steps.engine.outputs.cache-hit != 'true'
+        run: rustup toolchain install --no-self-update
+
+      - name: Install wasm-bindgen CLI matching Cargo.lock
+        if: steps.engine.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.131
+
       - name: Build and bundle release WASM bindings
+        if: steps.engine.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
