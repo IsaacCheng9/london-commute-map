@@ -89,10 +89,12 @@ import { OpeningScreen } from "./ui/openingScreen";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
 import {
   DEFAULT_MAX_ACCESS_MINS,
-  clampMaxAccessMins,
+  chooseAccess,
+  describeAccessLimit,
   describeAllowedRoute,
   formatReliabilityLabel,
   hubToPinInput,
+  type AccessChoice,
   type AccessMode,
   type AreaRoutesRequest,
   type AreaTravel,
@@ -133,6 +135,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "schoolKey",
   "officeDays",
   "railcard",
+  "parkingGbp",
   "shortlistSort",
   "shortlistWeights",
   "overlayMode",
@@ -250,6 +253,11 @@ function bootstrap(): void {
   let isochroneRevision = 0;
   let isochroneInFlight = false;
   let hasValidIsochrone = false;
+  /** Go back to this if the drive times don't load. */
+  let lastAccess: AccessChoice = {
+    accessMode: "walk",
+    maxAccessMins: DEFAULT_MAX_ACCESS_MINS,
+  };
   let comparisonExplainSeq = 0;
   let selectedExplainSeq = 0;
   let activeSelectedExplainSeq: number | null = null;
@@ -378,10 +386,6 @@ function bootstrap(): void {
       setQuickTripPlaces(parsed.quickTripPlaces);
       return;
     }
-    const coercedAccessMode: AccessMode =
-      !state.hasCycles && parsed.accessMode !== "walk"
-        ? "walk"
-        : parsed.accessMode;
     const { overlayMode, shortlistSort } = lacksTotals(state.areaFigures)
       ? withoutTotals(parsed)
       : parsed;
@@ -414,8 +418,8 @@ function bootstrap(): void {
       morningArriveMins: parsed.morningArriveMins,
       eveningDepartMins: parsed.eveningDepartMins,
       maxCutoffMins: parsed.maxCutoffMins,
-      accessMode: coercedAccessMode,
-      maxAccessMins: parsed.maxAccessMins,
+      ...chooseAccess(parsed, state),
+      drivesFailed: false,
       walkSpeed: parsed.walkSpeed,
       maxChanges: parsed.maxChanges,
       includeBuses: parsed.includeBuses,
@@ -427,6 +431,7 @@ function bootstrap(): void {
       schoolKey: parsed.schoolKey,
       officeDays: parsed.officeDays,
       railcard: parsed.railcard,
+      parkingGbp: parsed.parkingGbp,
       shortlistSort,
       shortlistWeights: coercedShortlistWeights,
       overlayMode: coercedOverlayMode,
@@ -528,17 +533,14 @@ function bootstrap(): void {
       refreshVisualLayers();
     },
     onAccessModeChange: (accessMode: AccessMode) => {
-      const effectiveMode: AccessMode =
-        !state.hasCycles && accessMode !== "walk" ? "walk" : accessMode;
-      if (effectiveMode === state.accessMode) {
+      const access = chooseAccess(state, state, accessMode);
+      if (access.accessMode === state.accessMode) {
         return;
       }
-      setState({
-        accessMode: effectiveMode,
-        maxAccessMins: clampMaxAccessMins(state.maxAccessMins, effectiveMode),
-      });
+      setState({ ...access, drivesFailed: false });
       void recomputeIsochrone();
     },
+    onParkingChange: (parkingGbp) => onTravelChange({ parkingGbp }),
     onMaxAccessMinsChange: (maxAccessMins: number) => {
       if (maxAccessMins === state.maxAccessMins) {
         return;
@@ -667,6 +669,7 @@ function bootstrap(): void {
         maxCutoffMins: defaults.maxCutoffMins,
         accessMode: defaults.accessMode,
         maxAccessMins: defaults.maxAccessMins,
+        drivesFailed: false,
         walkSpeed: defaults.walkSpeed,
         maxChanges: defaults.maxChanges,
         includeBuses: defaults.includeBuses,
@@ -678,6 +681,7 @@ function bootstrap(): void {
         schoolKey: defaults.schoolKey,
         officeDays: defaults.officeDays,
         railcard: defaults.railcard,
+        parkingGbp: defaults.parkingGbp,
         shortlistSort: defaults.shortlistSort,
         shortlistWeights: defaults.shortlistWeights,
         overlayMode: defaults.overlayMode,
@@ -1289,11 +1293,11 @@ function bootstrap(): void {
           );
         } else {
           const accessPhrase =
-            state.accessMode === "cycle"
-              ? `a ${state.maxAccessMins}-minute cycle`
-              : state.accessMode === "both"
-                ? `${state.maxAccessMins} minutes (walk or cycle)`
-                : `a ${state.maxAccessMins}-minute walk`;
+            state.accessMode === "both"
+              ? `${state.maxAccessMins} minutes (walk or cycle)`
+              : state.accessMode === "drive"
+                ? describeAccessLimit("drive", state.maxAccessMins)
+                : `a ${state.maxAccessMins}-minute ${state.accessMode}`;
           const stationQualifier = excludedByAccessLimit
             ? "reachable"
             : "mapped";
@@ -2004,7 +2008,11 @@ function bootstrap(): void {
     // Compare home and each area only when both use the same settings.
     if ("cells" in patch) state = { ...state, homeDetails: undefined };
     // Never show a price for settings or a map that have since changed.
-    if ("cells" in patch || "officeDays" in patch || "railcard" in patch) {
+    if (
+      ["cells", "officeDays", "railcard", "parkingGbp"].some(
+        (key) => key in patch,
+      )
+    ) {
       travelSeq += 1;
       state = { ...state, areaTravel: patch.areaTravel };
     }
@@ -2106,12 +2114,13 @@ function bootstrap(): void {
       costChart.shown ||
       state.shortlistSort === "total";
     if (!needed || !state.areaFigures?.councilTaxBandDGbp) return undefined;
-    const { officeDays, railcard } = state;
+    const { officeDays, railcard, parkingGbp } = state;
     const seq = ++travelSeq;
     try {
       const areaTravel = await workerClient.areaTravel(getRouteRequest(), {
         officeDays,
         railcard,
+        parkingGbp,
       });
       return seq === travelSeq ? areaTravel : undefined;
     } catch (error) {
@@ -2171,6 +2180,7 @@ function bootstrap(): void {
           state.schoolKey,
         ),
       totalsUnavailable: lacksTotals(state.areaFigures),
+      parkingGbp: state.accessMode === "drive" ? state.parkingGbp : undefined,
       areaLimitsLabel: allowedAreas
         ? describeAreaLimits(
             state.areaFigures,
@@ -2235,6 +2245,7 @@ function bootstrap(): void {
       schoolKey: state.schoolKey,
       officeDays: state.officeDays,
       railcard: state.railcard,
+      parkingGbp: state.parkingGbp,
       homeView: state,
       flats: flatStore.compared,
       failedHexIds,
@@ -2518,6 +2529,9 @@ function bootstrap(): void {
       isochroneInFlight = false;
       isochroneRevision = current;
       hasValidIsochrone = true;
+      const { accessMode, maxAccessMins } = state;
+      lastAccess = { accessMode, maxAccessMins };
+      if (accessMode === "drive") setState({ drivesReady: true });
       comparedExplanationRevisions.clear();
       const explanationStale =
         state.explanation !== null && selectedExplanationRevision !== current;
@@ -2583,6 +2597,10 @@ function bootstrap(): void {
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)
         return;
+      if (state.accessMode === "drive" && !state.drivesReady) {
+        setState({ ...lastAccess, drivesFailed: true });
+        return recomputeIsochrone({ preservePendingFocus: true });
+      }
       isochroneInFlight = false;
       hasValidIsochrone = false;
       pendingSelectionFocus = null;
@@ -2907,8 +2925,6 @@ function bootstrap(): void {
     hasPlaces = Boolean(extras.hasPlaces);
     const hasCycles = extras.hasCycles ?? state.hasCycles;
     const hasCrime = extras.hasCrime ?? state.hasCrime;
-    const coercedAccessMode: AccessMode =
-      !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;
     const areaFigures = extras.areaFigures ?? null;
     const { overlayMode, shortlistSort } = lacksTotals(areaFigures)
       ? withoutTotals(state)
@@ -2928,7 +2944,7 @@ function bootstrap(): void {
       hasCycles,
       hasCrime,
       areaFigures,
-      accessMode: coercedAccessMode,
+      ...chooseAccess(state, { hasCycles, hasDrives: state.hasDrives }),
       overlayMode: coercedOverlayMode,
       maxCrimePer1k: coercedMaxCrimePer1k,
       shortlistSort,
@@ -2970,9 +2986,12 @@ function bootstrap(): void {
       });
       routingReady = true;
       const hasBuses = Boolean(ack.hasBuses);
+      const hasDrives = Boolean(ack.hasDrives);
       setState({
         engineSource: ack.engineSource,
         snapshotNotice: ack.notice,
+        hasDrives,
+        ...chooseAccess(state, { hasCycles: state.hasCycles, hasDrives }),
         hasBuses,
         hasHighSpeed: Boolean(ack.hasHighSpeed),
         busesLoading: hasBuses,

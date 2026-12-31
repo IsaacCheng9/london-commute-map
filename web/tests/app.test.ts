@@ -3393,6 +3393,159 @@ describe("station access mode and max access time app wiring", () => {
     expect([slider.max, slider.value]).toEqual(["30", "30"]);
   });
 
+  describe("driving to the station", () => {
+    const ready = async (search: string, hasDrives = true, more = {}) => {
+      window.history.replaceState(null, "", `/${search}`);
+      await import("../src/main");
+      await reply({
+        ...{ type: "INIT_READY", requestId: next("INIT").requestId },
+        ...{ engineSource: "wasm", hasCycles: true, hasDrives, ...more },
+      });
+    };
+    const button = (mode: string) => el(`[data-access-mode="${mode}"]`);
+    const parking = () =>
+      [...document.querySelectorAll<HTMLElement>(".current-home__row")].find(
+        (row) => row.textContent.startsWith("Station parking"),
+      )!;
+    const note = () =>
+      el(".segmented-control--access").parentElement!.nextElementSibling!
+        .textContent;
+    const failed =
+      "Drive times didn't load. To try again, choose Drive under More options.";
+    /**
+     * Return the alert if it is in view. Phones also show it while the filters
+     * are closed, but only as a direct part of the panel's header.
+     */
+    const alert = () => {
+      const line = el(".control-panel__header > .routing-error");
+      return line.closest("details:not([open]), [hidden]")
+        ? ""
+        : line.textContent;
+    };
+    /** Fail the map's request, as when the drive times don't load. */
+    const fail = () => {
+      const { payload } = next("COMPUTE_ISOCHRONE");
+      expect(payload).toMatchObject({ accessMode: "drive", maxAccessMins: 20 });
+      return reply({
+        ...{ type: "ERROR", requestId: payload.requestId },
+        message: "HTTP 503",
+      });
+    };
+
+    it.each([1920, 390])("opens a shared link, and walks if the drive times fail (%i px)", async (width) => {
+      const isPhone = width <= 768;
+      vi.stubGlobal("innerWidth", width);
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: isPhone && query === "(max-width: 768px)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      await ready("?access=drive&parking=7.5");
+      expect(window.location.search).toBe("?access=drive&parking=7.5");
+      expect(note()).toBe("Loading drive times\u2026");
+      await fail();
+      expect(requests[0]).toMatchObject({
+        payload: { accessMode: "walk", maxAccessMins: 30 },
+      });
+      await route("wasm");
+      expect(alert()).toBe(failed);
+      expect(note()).toBe("");
+      expect(parking().hidden).toBe(true);
+      expect(button("walk").getAttribute("aria-pressed")).toBe("true");
+      expect(window.location.search).toBe("");
+
+      // Trying again works, and still has the price from the link.
+      requests.length = 0;
+      button("drive").click();
+      expect(alert()).toBe("");
+      expect(note()).toBe("Loading drive times\u2026");
+      await route("wasm");
+      expect(note()).toContain("a drive to a station outside London");
+      expect(window.location.search).toBe("?access=drive&parking=7.5");
+      expect(parking().hidden).toBe(false);
+      expect(parking().querySelector("input")!.value).toBe("7.50");
+    });
+
+    it.each(["reset", "cycle", "saved search"])("clears the failure on %s", async (next) => {
+      await ready("?access=drive");
+      await fail();
+      await route("wasm");
+      expect(alert()).toBe(failed);
+      if (next === "saved search") {
+        const input = el(".saved-searches-form__input") as HTMLInputElement;
+        input.value = "On foot";
+        el(".saved-searches-form").dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+        expect(alert()).toBe(failed);
+        el(".saved-searches-item__apply").click();
+      } else if (next === "cycle") button("cycle").click();
+      else el(".header-action-btn--reset").click();
+      expect(alert()).toBe("");
+    });
+
+    it("goes back to the choice and limit before", async () => {
+      await ready("?access=cycle&walk=15");
+      await route("wasm");
+      requests.length = 0;
+      button("drive").click();
+      const { payload } = next("COMPUTE_ISOCHRONE");
+      expect(payload).toMatchObject({ accessMode: "drive", maxAccessMins: 15 });
+      const { requestId } = payload;
+      await reply({ type: "ERROR", requestId, message: "Timed out" });
+      expect(window.location.search).toBe("?access=cycle&walk=15");
+      expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
+        ...{ accessMode: "cycle", maxAccessMins: 15 },
+      });
+    });
+
+    it("restores the usual limit, and hides Drive without the data", async () => {
+      await ready("");
+      await route("wasm");
+      for (const [mode, search] of [
+        ["drive", "?access=drive"],
+        ["walk", ""],
+      ] as const) {
+        button(mode).click();
+        expect(window.location.search).toBe(search);
+      }
+    });
+
+    it("draws only the drive from a link, and keeps it when more loads", async () => {
+      await ready("?access=drive", true, { extrasLoading: true });
+      const sent = requests.filter(({ type }) => type === "COMPUTE_ISOCHRONE");
+      expect(sent).toMatchObject([{ payload: { accessMode: "drive" } }]);
+      await reply({
+        type: "EXTRAS_READY",
+        extras: { hasCycles: false, hasCrime: false },
+        crimeRates: new Map(),
+      });
+      expect(window.location.search).toBe("?access=drive");
+      expect(button("drive").getAttribute("aria-pressed")).toBe("true");
+      await route("wasm");
+
+      // The real drives go with the engine if it fails.
+      await reply({ type: "EXTRAS_READY", crimeRates: new Map() });
+      requests.splice(0, requests.length - 1);
+      await reply({
+        ...{ type: "INIT_READY", requestId: next("INIT").requestId },
+        ...{ engineSource: "demo", hasCycles: true, hasDrives: false },
+      });
+      expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
+        ...{ accessMode: "walk", maxAccessMins: 30 },
+      });
+      expect(window.location.search).toBe("");
+    });
+
+    it("walks from a shared link when the data has no driving", async () => {
+      await ready("?access=drive", false, { extrasLoading: true });
+      expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
+        ...{ accessMode: "walk", maxAccessMins: 30 },
+      });
+      expect(button("drive").hidden).toBe(true);
+    });
+  });
+
   it("coerces accessMode to walk and disables cycle buttons when INIT_READY reports hasCycles: false", async () => {
     window.history.replaceState(null, "", "/?access=cycle&walk=20");
 

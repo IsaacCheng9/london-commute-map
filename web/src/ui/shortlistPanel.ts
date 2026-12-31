@@ -149,6 +149,8 @@ export interface ShortlistPanelViewState {
   readonly weights?: ShortlistWeights;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
+  /** Daily parking price, while driving is on. */
+  readonly parkingGbp?: number;
   readonly coupleMode: boolean;
   readonly workplaceLabel?: string;
   readonly secondWorkplaceLabel?: string;
@@ -496,9 +498,7 @@ export function buildTopAreasShortlist(
     const accessMode: ResolvedAccessMode | null =
       walkMins === null
         ? null
-        : cell.accessMode === "cycle"
-          ? "cycle"
-          : "walk";
+        : (cell.accessMode ?? "walk");
 
     eligible.push({
       hexId: cell.h3Index,
@@ -1128,6 +1128,7 @@ export class ShortlistPanel {
       sortLabel,
       officeDays: view.officeDays,
       railcard: view.railcard,
+      parkingGbp: view.parkingGbp,
       maxCutoffMins: view.maxCutoffMins,
       maxChanges: view.maxChanges,
       maxRentGbp: view.maxRentGbp,
@@ -1391,8 +1392,7 @@ export class ShortlistPanel {
 
         const walkEl = document.createElement("span");
         walkEl.className = "shortlist-row__walk";
-        const accessUnit = area.accessMode === "cycle" ? "cycle" : "walk";
-        walkEl.textContent = `${area.walkMins}m ${accessUnit}`;
+        walkEl.textContent = `${area.walkMins}m ${area.accessMode ?? "walk"}`;
 
         metaEl.append(sepEl, walkEl);
       }

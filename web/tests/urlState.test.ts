@@ -615,7 +615,7 @@ describe("urlState", () => {
 
     // Malformed values are ignored.
     for (const invalid of [
-      "?access=drive",
+      "?access=train",
       "?access=WALK",
       "?walk=abc",
       "?walk=12.5",

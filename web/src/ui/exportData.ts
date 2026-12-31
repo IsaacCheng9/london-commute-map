@@ -1,4 +1,5 @@
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
+import { formatParkingGbp } from "./parkingRow";
 import { DEFAULT_RAILCARD, formatRailcard, type Railcard } from "./railcard";
 import { formatMaxChanges, type MaxChanges } from "../worker/types";
 import type { ShortlistArea } from "./shortlistPanel";
@@ -11,6 +12,8 @@ export interface ShortlistExportContext {
   readonly sortLabel?: string;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
+  /** Daily parking price, while driving is on. */
+  readonly parkingGbp?: number;
   readonly maxCutoffMins?: number;
   readonly maxChanges?: MaxChanges;
   readonly maxRentGbp?: number | null;
@@ -211,6 +214,11 @@ export function formatShortlistMarkdown(
   const railcard = context?.railcard ?? DEFAULT_RAILCARD;
   if (includeTotal && railcard !== DEFAULT_RAILCARD) {
     metaParts.push(formatRailcard(railcard));
+  }
+  if (includeTotal && context?.parkingGbp !== undefined) {
+    metaParts.push(
+      `Drive, parking \u00a3${formatParkingGbp(context.parkingGbp)} a day`,
+    );
   }
   if (context?.sortLabel) {
     metaParts.push(context.sortLabel);

@@ -24,11 +24,13 @@ import {
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
   clampMaxAccessMins,
+  describeAccessLimit,
   describeAllowedRoute,
   formatReliabilityLabel,
   getOfficeHub,
   hubToPinInput,
   isHomebound,
+  maxStationWalkMins,
   SCHOOL_KEYS,
   type AccessMode,
   type AreaFigures,
@@ -92,6 +94,7 @@ interface CandidateWalk {
   readonly stationId: string;
   readonly walkMins: number;
   readonly cycleMins: number;
+  readonly driveMins: number;
 }
 
 interface HexGeometryMeta {
@@ -126,6 +129,8 @@ const STREET_DETOUR_FACTOR = 1.25;
 const CYCLE_DETOUR_FACTOR = 1.3;
 const CYCLE_SPEED_KM_PER_HOUR = 15;
 const CYCLE_OVERHEAD_MINS = 2;
+const DRIVE_SPEED_KM_PER_HOUR = 25;
+const PARKING_MINS = 5;
 const DEMO_LAST_SOLD_BASE_DAYS = Date.UTC(2026, 8, 1) / 86_400_000;
 const DEMO_CRIME_MONTHS_COVERED = 12;
 const DEMO_CRIME_LATEST_YEAR_MONTH = 2026 * 12 + 9; // Oct 2026
@@ -2638,6 +2643,26 @@ interface ModeRouteTable {
   readonly pathByStation: ReadonlyMap<string, TransitPathResult>;
 }
 
+/** List the ways to a station within the limit, with walking first for ties. */
+function getAllowedWays(
+  { walkMins, cycleMins, driveMins }: CandidateWalk,
+  mode: AccessMode,
+  maxMins: number,
+): (readonly [ResolvedAccessMode, number])[] {
+  const maxWalkMins = maxStationWalkMins(mode, maxMins);
+  return [
+    ...(mode !== "cycle" && walkMins <= maxWalkMins
+      ? [["walk", walkMins] as const]
+      : []),
+    ...((mode === "cycle" || mode === "both") && cycleMins <= maxMins
+      ? [["cycle", cycleMins] as const]
+      : []),
+    ...(mode === "drive" && driveMins <= maxMins
+      ? [["drive", driveMins] as const]
+      : []),
+  ];
+}
+
 /**
  * Built-in deterministic London commuter-belt H3 routing engine.
  * Used out of the box when remote WASM/R2 snapshots are not configured.
@@ -2745,6 +2770,9 @@ export class LondonDemoEngine {
             Math.ceil(((distKm * CYCLE_DETOUR_FACTOR) / CYCLE_SPEED_KM_PER_HOUR) * 60) +
               CYCLE_OVERHEAD_MINS,
           ),
+          driveMins:
+            Math.ceil(((distKm * CYCLE_DETOUR_FACTOR) / DRIVE_SPEED_KM_PER_HOUR) * 60) +
+            PARKING_MINS,
         };
       });
 
@@ -3217,6 +3245,7 @@ export class LondonDemoEngine {
     // Areas that share a station share its legs, so list each only once.
     const walk: readonly RouteLeg[] = [];
     const routeIds = new Map<readonly RouteLeg[] | null, number>();
+    const drives = new Set<string>();
     const findRoutes = (input: PinInput): Uint32Array => {
       const pin = this.resolvePin(input);
       const tables = this.getTablesForTarget(
@@ -3225,7 +3254,7 @@ export class LondonDemoEngine {
         request.maxChanges,
       );
       return Uint32Array.from(this.hexCells, (hex) => {
-        const { walkMins, legs } = this.evaluateHexForPin(
+        const { walkMins, legs, accessMode: access } = this.evaluateHexForPin(
           hex,
           pin,
           tables,
@@ -3233,6 +3262,7 @@ export class LondonDemoEngine {
           accessMode,
           maxAccessMins,
         );
+        if (access === "drive") drives.add(hex.h3Index);
         const key =
           walkMins === undefined ? null : legs.length === 0 ? walk : legs;
         const id = routeIds.get(key) ?? routeIds.size;
@@ -3248,6 +3278,7 @@ export class LondonDemoEngine {
       routes: [...routeIds.keys()].map((legs) => ({ legs, officeWalkMins: 0 })),
       pinA,
       pinB,
+      drives,
     };
   }
 
@@ -4024,9 +4055,6 @@ export class LondonDemoEngine {
       accessMins: number,
       path: TransitPathResult,
     ) => {
-      if (accessMins > maxAccessMins) {
-        return;
-      }
       const total = accessMins + path.totalMins + pin.snapWalkMins;
       if (total <= MAX_ROUTABLE_MINS && total < bestTotal) {
         bestTotal = total;
@@ -4042,12 +4070,8 @@ export class LondonDemoEngine {
       if (!path) {
         continue;
       }
-      // Check walk before cycle so ties break in favour of walking.
-      if (accessMode === "walk" || accessMode === "both") {
-        consider(walk.stationId, "walk", walk.walkMins, path);
-      }
-      if (accessMode === "cycle" || accessMode === "both") {
-        consider(walk.stationId, "cycle", walk.cycleMins, path);
+      for (const [way, mins] of getAllowedWays(walk, accessMode, maxAccessMins)) {
+        consider(walk.stationId, way, mins, path);
       }
     }
 
@@ -4070,15 +4094,9 @@ export class LondonDemoEngine {
     accessMode: AccessMode,
     maxAccessMins: number,
   ): boolean {
-    return hex.walks.some((walk) => {
-      if (accessMode === "walk") {
-        return walk.walkMins <= maxAccessMins;
-      }
-      if (accessMode === "cycle") {
-        return walk.cycleMins <= maxAccessMins;
-      }
-      return walk.walkMins <= maxAccessMins || walk.cycleMins <= maxAccessMins;
-    });
+    return hex.walks.some(
+      (walk) => getAllowedWays(walk, accessMode, maxAccessMins).length > 0,
+    );
   }
 
   private buildDegradationDriver(
@@ -4097,13 +4115,7 @@ export class LondonDemoEngine {
     const direction = isHomebound(trip) ? "from" : "to";
     if (activeMins === null) {
       if (!this.hasStationWithinAccessLimit(hex, accessMode, maxAccessMins)) {
-        const modeLabel =
-          accessMode === "cycle"
-            ? "cycle"
-            : accessMode === "both"
-              ? "walk or cycle"
-              : "walk";
-        return `No station within your ${maxAccessMins}-minute ${modeLabel} limit for ${formatReliabilityLabel(mode)} ${direction} ${targetName}.`;
+        return `No station within ${describeAccessLimit(accessMode, maxAccessMins)} for ${formatReliabilityLabel(mode)} ${direction} ${targetName}.`;
       }
       const route =
         maxChanges === null ? "" : ` by ${describeAllowedRoute(maxChanges)}`;

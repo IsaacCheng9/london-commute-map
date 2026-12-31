@@ -228,6 +228,26 @@ describe("getHomeGaps", () => {
     }
   });
 
+  it("compares driving with walking when both take the same train", () => {
+    // The fare alone could be lower with a season ticket, so it says 'up to'.
+    const legs = [
+      {
+        mode: "national_rail" as const,
+        routeName: "Thameslink to Brighton",
+        ...{ fromStop: "St Albans City", toStop: "St Pancras", viaStops: [] },
+        ...{ durationMins: 20, cancelRatePct: 1, p90DelayMins: 2 },
+      },
+    ];
+    const near = { ...home, legs, accessMode: "walk" as const };
+    const far = { ...near, accessMode: "drive" as const };
+    const travel = { ...settings.travel, parkingGbp: 7.5 };
+    const gap = (a: typeof near | typeof far, b: typeof near | typeof far) =>
+      getHomeGaps(a, b, 900, { ...settings, travel });
+    expect(gap(far, near).upTo).toBeUndefined();
+    expect(Number(gap(far, near).gbp) - Number(gap(near, near).gbp)).toBe(163);
+    expect(Number(gap(near, far).gbp) - Number(gap(near, near).gbp)).toBe(-163);
+  });
+
   it("uses the longer commute and both people's travel", () => {
     const two = { ...settings, twoWorkplaces: true };
     const [a, b] = [explain(hexA, true), explain(hexB, true)];

@@ -276,7 +276,11 @@ describe("total cost in Top areas and exports", () => {
       "| 2 | Dear Travel | 20 | 1,400 | Up to 2,000 |",
       "| 3 | Cheap Travel | 20 | 1,500 | 1,850 |",
     ]);
+    const drive = { hasCrime: false, parkingGbp: 7.5 };
+    const parking = "### Top areas (Drive, parking \u00a37.50 a day)";
+    expect(formatShortlistMarkdown(listed, drive).split("\n")[0]).toBe(parking);
     const without = build("rent", null);
+    expect(formatShortlistMarkdown(without, drive)).not.toContain("parking");
     expect(formatShortlistCsv(without, context)).not.toContain("Total");
     expect(formatShortlistMarkdown(without, context)).not.toContain("railcard");
   });
@@ -849,6 +853,77 @@ describe("area limits in the app", () => {
     railcard.dispatchEvent(new Event("change"));
     await settle();
     expect(sentTypes()).toContain("AREA_TRAVEL");
+  });
+
+  it.each([
+    ["?access=drive&parking=7.5&overlay=total", true],
+    ["?overlay=total", false],
+  ])("names the parking price in the export of %s", async (query, isNamed) => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    await start(query);
+    el(".shortlist-toggle").click();
+    el('[data-shortlist-export="markdown"]').click();
+    await settle();
+    const [heading, , columns] = writeText.mock.lastCall![0].split("\n");
+    expect(columns).toContain("Total cost");
+    expect(heading!.includes("Drive, parking \u00a37.50 a day")).toBe(isNamed);
+    expect(heading!.includes("parking")).toBe(isNamed);
+  });
+
+  it("prices travel again for a new parking price", async () => {
+    await start("?access=drive&overlay=total");
+    const totals = () =>
+      drawn.at(-1)!.map((hex) => hex.totalGbp);
+    const before = totals();
+    sent.length = 0;
+    const box = [...document.querySelectorAll(".current-home__row")]
+      .find((row) => row.textContent.startsWith("Station parking"))!
+      .querySelector("input")!;
+    box.value = "0";
+    box.dispatchEvent(new Event("change"));
+    await settle();
+    expect(sentTypes()).toEqual(["AREA_TRAVEL"]);
+    // Five days at 8 pounds is 173.33 a month, and other areas don't change.
+    const saved = totals().map((total, i) => before[i]! - total);
+    expect(new Set(saved.map((gbp) => Math.round(gbp / 10)))).toEqual(
+      new Set([0, 17]),
+    );
+    expect(window.location.search).toBe("?access=drive&parking=0&overlay=total");
+  });
+
+  it("uses the entered price in details and the comparison until Reset", async () => {
+    const { pinA, mode, trip } = createInitialAppState();
+    const driven = engine
+      .computeIsochrone({
+        ...{ requestId: 1, mode, trip, maxCutoffMins: 60 },
+        ...{ pinA, pinB: null, accessMode: "drive", maxAccessMins: 20 },
+      })
+      .cells.find((cell) => cell.accessMode === "drive")!.h3Index;
+    await start(`?access=drive&hex=${driven}&cmp=${driven}`);
+    el("#comparison-panel button").click();
+    await settle();
+    const shown = () =>
+      ["#inspector-card", "#comparison-panel"].map(
+        (id) => /Includes (\S+) parking/.exec(el(id).textContent!)?.[1],
+      );
+    expect(shown()).toEqual(["\u00a3173.33", "\u00a3173.33"]);
+    const box = [...document.querySelectorAll(".current-home__row")]
+      .find((row) => row.textContent.startsWith("Station parking"))!
+      .querySelector("input")!;
+    box.value = "6";
+    box.dispatchEvent(new Event("change"));
+    await settle();
+    expect(shown()).toEqual(["\u00a3130", "\u00a3130"]);
+
+    el(".header-action-btn--reset").click();
+    el('[data-access-mode="drive"]').click();
+    await settle();
+    expect(box.value).toBe("8");
+    expect(window.location.search).toBe("?access=drive");
   });
 
   it("prices the routes that the limit on changes allows", async () => {

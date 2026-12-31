@@ -99,16 +99,17 @@ export function getHomeGaps(
   const { twoWorkplaces, travel } = settings;
   const areaTravel = getTravelCost(area, twoWorkplaces, travel);
   const homeTravel = getTravelCost(home, twoWorkplaces, travel);
+  // Parking has a known price, so only the fares can leave out a saving.
+  const [areaFare, homeFare] = [area, home].map((exp) =>
+    getTravelCost(exp, twoWorkplaces, { ...travel, parkingGbp: 0 }),
+  );
   const mins = subtract(getMins(area, "this area"), getMins(home, "home"));
   const gbp = subtract(
     getMonthlyGbp(area, "this area", areaTravel.gbp, settings),
     getMonthlyGbp(home, "home", homeTravel.gbp, settings, housingGbp),
   );
   // The same travel leaves out the same saving, so the gap is still right.
-  if (
-    areaTravel.gbp === homeTravel.gbp &&
-    areaTravel.note === homeTravel.note
-  ) {
+  if (areaFare!.gbp === homeFare!.gbp && areaFare!.note === homeFare!.note) {
     return { mins, gbp };
   }
   // Two costs that may both be lower say nothing about the gap between them.

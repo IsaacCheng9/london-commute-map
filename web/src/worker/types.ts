@@ -33,18 +33,20 @@ export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
   "evening",
 ] as const;
 
-export type AccessMode = "walk" | "cycle" | "both";
+/** Drive means driving or walking, whichever is quicker. */
+export type AccessMode = "walk" | "cycle" | "both" | "drive";
 
 /** How fast the user walks, set against the speed behind the walking data. */
 export const WALK_SPEED_OPTIONS = ["slower", "normal", "faster"] as const;
 export type WalkSpeed = (typeof WALK_SPEED_OPTIONS)[number];
 
-export type ResolvedAccessMode = "walk" | "cycle";
+export type ResolvedAccessMode = "walk" | "cycle" | "drive";
 
 export const ACCESS_MODES: readonly AccessMode[] = [
   "walk",
   "cycle",
   "both",
+  "drive",
 ] as const;
 
 export const DEFAULT_ACCESS_MODE: AccessMode = "walk";
@@ -55,9 +57,66 @@ export const MAX_ACCESS_MINS = 45;
 
 export const DEFAULT_MAX_ACCESS_MINS = 30;
 
-/** Return the longest station access limit on offer. Cycling data stops at 30 minutes. */
+/**
+ * Return the longest station access limit on offer. Cycling data stops at 30
+ * minutes, and driving data at 20 with parking.
+ */
 export function maxAccessMinsFor(mode: AccessMode): number {
-  return mode === "walk" ? MAX_ACCESS_MINS : DEFAULT_MAX_ACCESS_MINS;
+  return { walk: MAX_ACCESS_MINS, cycle: 30, both: 30, drive: 20 }[mode];
+}
+
+/** Return the limit used until someone chooses another. */
+export function defaultMaxAccessMinsFor(mode: AccessMode): number {
+  return Math.min(DEFAULT_MAX_ACCESS_MINS, maxAccessMinsFor(mode));
+}
+
+/** A way to get to the station, with its longest time. */
+export interface AccessChoice {
+  readonly accessMode: AccessMode;
+  readonly maxAccessMins: number;
+}
+
+/**
+ * Choose a way to get to the station, or walk if the data lacks it. Keep the
+ * limit only if someone chose it, as driving has a shorter one to start with.
+ */
+export function chooseAccess(
+  from: AccessChoice,
+  data: { readonly hasCycles: boolean; readonly hasDrives: boolean },
+  wanted = from.accessMode,
+): AccessChoice {
+  const hasData = wanted === "drive" ? data.hasDrives : data.hasCycles;
+  const accessMode = hasData ? wanted : "walk";
+  const isUsual =
+    from.maxAccessMins === defaultMaxAccessMinsFor(from.accessMode);
+  return {
+    accessMode,
+    maxAccessMins: isUsual
+      ? defaultMaxAccessMinsFor(accessMode)
+      : clampMaxAccessMins(from.maxAccessMins, accessMode),
+  };
+}
+
+/**
+ * Return the longest walk to a station. With driving the limit is for the
+ * drive, and walks are capped at 30 minutes. Match router-wasm.
+ */
+export function maxStationWalkMins(
+  mode: AccessMode,
+  maxAccessMins: number,
+): number {
+  return mode === "drive" ? DEFAULT_MAX_ACCESS_MINS : maxAccessMins;
+}
+
+/** Describe the station access limit, to follow "No station within". */
+export function describeAccessLimit(
+  mode: AccessMode,
+  maxAccessMins: number,
+): string {
+  if (mode === "drive") {
+    return `a ${maxAccessMins}-minute drive or ${DEFAULT_MAX_ACCESS_MINS}-minute walk`;
+  }
+  return `your ${maxAccessMins}-minute ${mode === "both" ? "walk or cycle" : mode} limit`;
 }
 
 /** Clamp a requested station access limit to the range supported by the access mode. */
@@ -66,7 +125,7 @@ export function clampMaxAccessMins(
   mode: AccessMode,
 ): number {
   if (value === undefined || !Number.isFinite(value)) {
-    return DEFAULT_MAX_ACCESS_MINS;
+    return defaultMaxAccessMinsFor(mode);
   }
   return Math.min(maxAccessMinsFor(mode), Math.max(0, Math.round(value)));
 }
@@ -587,6 +646,8 @@ export interface AreaRoutes {
   /** Position in routes for each area, in the order of h3Indexes. */
   readonly pinA: Uint32Array;
   readonly pinB: Uint32Array | null;
+  /** Areas where someone drives to the station, if only in this view. */
+  readonly drives: ReadonlySet<string>;
 }
 
 /** Monthly travel for every area, matching what area details show. */
@@ -633,6 +694,10 @@ export type PricedRoute = Pick<
   HexExplanation,
   | "legs"
   | "walkMins"
+  | "accessMode"
+  | "needsDrive"
+  | "pinAAccessMode"
+  | "pinBAccessMode"
   | "pinAWalkMins"
   | "pinAOfficeWalkMins"
   | "pinBLegs"
@@ -645,6 +710,8 @@ export interface HexExplanation {
   readonly bestStationName?: string;
   readonly walkMins?: number;
   readonly accessMode?: ResolvedAccessMode;
+  /** Whether P50 or P90 needs a drive that the route shown doesn't. */
+  readonly needsDrive?: boolean;
   readonly directWalkMins?: number;
   readonly scheduledMins: number | null;
   readonly p50Mins: number | null;
@@ -766,6 +833,7 @@ export type WorkerResponse =
       readonly type: "INIT_READY";
       readonly requestId: number;
       readonly engineSource: EngineSource;
+      readonly hasDrives?: boolean;
       readonly hasBuses?: boolean;
       readonly hasHighSpeed?: boolean;
       /** Set when the extras will follow in EXTRAS_READY. */

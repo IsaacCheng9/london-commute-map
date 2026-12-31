@@ -52,6 +52,7 @@ import {
   type TubeLineSlug,
 } from "./inspectorCard";
 import {
+  DEFAULT_PARKING_GBP,
   formatHomeZone,
   formatMonthlyGbp,
   getMonthlyTotal,
@@ -116,6 +117,7 @@ export interface ComparisonPanelViewState {
   readonly schoolKey?: SchoolKey;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
+  readonly parkingGbp?: number;
   readonly homeView?: HomeView;
   /** Saved flats to show in columns of their own, before the areas. */
   readonly flats?: readonly Flat[];
@@ -256,7 +258,7 @@ function formatAccessDuration(
   if (directWalkOnly) {
     return `${walkMins}m direct walk`;
   }
-  return `${walkMins}m ${accessMode === "cycle" ? "cycle" : "walk"}`;
+  return `${walkMins}m ${accessMode ?? "walk"}`;
 }
 
 function resolveColumnAccess(
@@ -271,9 +273,8 @@ function resolveColumnAccess(
       Number.isFinite(cell.walkMins) &&
       cell.walkMins >= 0
     ) {
-      const unit = cell.accessMode === "cycle" ? "cycle" : "walk";
       return {
-        text: `${cell.walkMins}m ${unit}`,
+        text: `${cell.walkMins}m ${cell.accessMode ?? "walk"}`,
         muted: false,
         comparableMins: coupleMode ? null : cell.walkMins,
         pills: [],
@@ -372,9 +373,8 @@ function resolveColumnAccess(
     };
   }
 
-  const unit = exp.accessMode === "cycle" ? "cycle" : "walk";
   return {
-    text: `${exp.walkMins}m ${unit}`,
+    text: `${exp.walkMins}m ${exp.accessMode ?? "walk"}`,
     muted: false,
     comparableMins: exp.walkMins,
     pills: getComparisonModePills(exp.legs),
@@ -1045,6 +1045,7 @@ export class ComparisonPanel {
     const travelOptions: TravelOptions = {
       officeDays: view.officeDays ?? DEFAULT_OFFICE_DAYS,
       railcard: view.railcard ?? DEFAULT_RAILCARD,
+      parkingGbp: view.parkingGbp ?? DEFAULT_PARKING_GBP,
     };
     const routeOptions = {
       ...travelOptions,

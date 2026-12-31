@@ -803,8 +803,10 @@ impl WasmRouter {
     }
 
     /// Return the scheduled legs behind every hex, once per home station, as
-    /// `{ hex_routes, routes }`. `hex_routes` follows
+    /// `{ hex_routes, routes, uses_extra }`. `hex_routes` follows
     /// `hex_h3_indices_for_access(access_mode)`, with 65535 for no station.
+    /// `uses_extra` says whether each hexagon cycles or drives, and is empty
+    /// when `access_mode` is `walk` or `cycle`.
     /// Omit `max_changes` for no limit, as in `explain_hex_with_access`.
     #[wasm_bindgen]
     pub fn hex_routes_with_access(

@@ -1,6 +1,7 @@
 import type { AreaLimits } from "../map/areaLimits";
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
+import { DEFAULT_PARKING_GBP } from "../ui/monthlyCost";
 import { DEFAULT_OFFICE_DAYS } from "../ui/officeDays";
 import { DEFAULT_RAILCARD, type Railcard } from "../ui/railcard";
 import type { CurrentHome, HomeDetails } from "./currentHome";
@@ -59,6 +60,11 @@ export interface AppState {
   readonly walkSpeed: WalkSpeed;
   readonly maxChanges: MaxChanges;
   readonly hasCycles: boolean;
+  readonly hasDrives: boolean;
+  /** Whether the drive times have loaded, once someone chooses to drive. */
+  readonly drivesReady?: boolean;
+  /** Whether they failed to load, until someone resets or changes access. */
+  readonly drivesFailed?: boolean;
   readonly hasBuses: boolean;
   readonly hasHighSpeed: boolean;
   readonly hasCrime: boolean;
@@ -77,6 +83,7 @@ export interface AppState {
   readonly schoolKey: SchoolKey;
   readonly officeDays: number;
   readonly railcard: Railcard;
+  readonly parkingGbp: number;
   readonly shortlistSort: ShortlistSortBy;
   readonly shortlistWeights: ShortlistWeights;
   readonly overlayMode: MapOverlayMode;
@@ -119,6 +126,7 @@ export function createInitialAppState(): AppState {
     walkSpeed: "normal",
     maxChanges: null,
     hasCycles: true,
+    hasDrives: false,
     hasBuses: false,
     hasHighSpeed: false,
     hasCrime: true,
@@ -133,6 +141,7 @@ export function createInitialAppState(): AppState {
     schoolKey: DEFAULT_SCHOOL_KEY,
     officeDays: DEFAULT_OFFICE_DAYS,
     railcard: DEFAULT_RAILCARD,
+    parkingGbp: DEFAULT_PARKING_GBP,
     shortlistSort: "rent",
     shortlistWeights: DEFAULT_SHORTLIST_WEIGHTS,
     overlayMode: "commute",

@@ -1,8 +1,10 @@
 import { LondonDemoEngine } from "./demoEngine";
 import { loadNearestPlaces, type PlaceLookup } from "./nearestPlaces";
 import {
+  type AccessTable,
   formatSnapshotManifestNotice,
   loadRemoteBusSnapshots,
+  loadRemoteDrives,
   loadRemoteSnapshots,
   type RemoteBusSnapshotBundle,
   type RemoteSnapshotBundle,
@@ -12,7 +14,9 @@ import { getAreaTravel } from "../ui/monthlyCost";
 import {
   isHomebound,
   resolveCommuteTimes,
+  type AccessMode,
   type AreaRoutes,
+  type AreaRoutesRequest,
   type EngineSource,
   type SnapshotExtras,
   type TransitNetworkOverlay,
@@ -47,6 +51,7 @@ export interface RouterWorkerDeps {
   ) => Promise<RemoteBusSnapshotBundle>;
   readonly importWasm?: (url: string) => Promise<WasmRouterBindings>;
   readonly loadPlaces?: typeof loadNearestPlaces;
+  readonly loadDrives?: typeof loadRemoteDrives;
 }
 
 interface WasmInitResult {
@@ -59,6 +64,16 @@ interface WasmInitResult {
   readonly transitNetwork?: TransitNetworkOverlay;
   readonly notice?: string;
   readonly modes?: readonly string[];
+}
+
+/** Share one load between requests, but try again after a failure. */
+function loadOnce<T>(load: () => Promise<T>): () => Promise<T> {
+  let loading: Promise<T> | undefined;
+  return () =>
+    (loading ??= load().catch((error: unknown) => {
+      loading = undefined;
+      throw error;
+    }));
 }
 
 /**
@@ -102,15 +117,26 @@ export function createRouterWorkerHandler(
   let latestQuickTrips = 0;
   let snapshotNotice: string | undefined;
   let snapshotModes: readonly string[] | undefined;
+  let drives: AccessTable | undefined;
+  let getDrives: () => Promise<void>;
   let getPlaces: () => Promise<PlaceLookup | undefined> = async () => undefined;
 
-  function selectEngine(includeBuses?: boolean) {
+  function selectEngine({
+    includeBuses,
+    accessMode,
+  }: Partial<AreaRoutesRequest>) {
+    let engine: WasmEngine | null;
     // Change an engine's walking speed only once it is needed.
     if (includeBuses !== false && busEngine !== null) {
-      return (busEngine = busEngine.atWalkSpeed(walkSpeed));
+      engine = busEngine = busEngine.atWalkSpeed(walkSpeed);
+    } else {
+      engine = railEngine &&= railEngine.atWalkSpeed(walkSpeed);
     }
-    railEngine &&= railEngine.atWalkSpeed(walkSpeed);
-    return railEngine ?? demoEngine;
+    // Take up no time or memory for people who never drive.
+    if (accessMode === "drive" && drives) {
+      engine?.addDrives(drives, railEngine!);
+    }
+    return engine ?? demoEngine;
   }
 
   async function loadWasm(url: string): Promise<WasmRouterBindings> {
@@ -236,10 +262,20 @@ export function createRouterWorkerHandler(
     }
   }
 
+  function getAccessMode(message: WorkerRequest): AccessMode | undefined {
+    const request =
+      message.type === "COMPUTE_ISOCHRONE"
+        ? message.payload
+        : message.type === "AREA_TRAVEL"
+          ? message.request
+          : message;
+    return "accessMode" in request ? request.accessMode : undefined;
+  }
+
   /** Return whether an answer without the late files could be wrong. */
   function needsExtras(message: WorkerRequest): boolean {
     if (message.type === "COMPUTE_ISOCHRONE") {
-      return (message.payload.accessMode ?? "walk") !== "walk";
+      return ["cycle", "both"].includes(getAccessMode(message) ?? "walk");
     }
     return message.type !== "INIT";
   }
@@ -253,8 +289,12 @@ export function createRouterWorkerHandler(
       const isochroneId =
         message.type === "COMPUTE_ISOCHRONE" ? message.payload.requestId : 0;
       latestIsochrone = isochroneId || latestIsochrone;
-      if (extras && needsExtras(message)) {
-        await extras;
+      const awaitsExtras = extras && needsExtras(message);
+      const awaitsDrives =
+        railEngine && !drives && getAccessMode(message) === "drive";
+      if (awaitsExtras || awaitsDrives) {
+        if (awaitsExtras) await extras;
+        if (awaitsDrives && !engineError) await getDrives();
         // The page starts again after this, and asks for everything it needs.
         if (engineError) return;
         // Skip a map the page replaced while this one waited.
@@ -276,18 +316,20 @@ export function createRouterWorkerHandler(
           const { baseUrl, bindings } = initResult;
           let { snapshots } = initResult;
           const complete = snapshots?.complete;
-          let places: Promise<PlaceLookup> | undefined;
-          // Keep the names off the first load. Try again after a failure.
-          getPlaces = async () => {
-            if (!baseUrl || !snapshots) return undefined;
-            places ??= (deps.loadPlaces ?? loadNearestPlaces)(baseUrl, snapshots);
-            try {
-              return await places;
-            } catch (error) {
-              places = undefined;
-              throw error;
-            }
-          };
+          drives = undefined;
+          // Keep these files off the first load, as not everyone needs them.
+          getDrives = loadOnce(async () => {
+            const load = deps.loadDrives ?? loadRemoteDrives;
+            const loaded = await load(baseUrl!, snapshots?.manifest);
+            // Check that it fits, so that trying again gets another copy.
+            railEngine?.addDrives(loaded, railEngine);
+            drives = loaded;
+          });
+          getPlaces = loadOnce(async () =>
+            baseUrl && snapshots
+              ? (deps.loadPlaces ?? loadNearestPlaces)(baseUrl, snapshots)
+              : undefined,
+          );
           const transitNetwork =
             railEngine !== null
               ? initResult.transitNetwork
@@ -309,6 +351,10 @@ export function createRouterWorkerHandler(
             type: "INIT_READY",
             requestId: message.requestId,
             engineSource: activeSource,
+            // Don't swap real drives for made-up ones if the real data fails.
+            hasDrives: railEngine
+              ? snapshots?.manifest?.hasDrives === true
+              : !message.config.snapshotBaseUrl?.trim(),
             hasBuses: initResult.hasBuses,
             ...(railEngine?.hasHighSpeed ? { hasHighSpeed: true } : {}),
             ...(complete ? { extrasLoading: true } : getExtras()),
@@ -358,9 +404,8 @@ export function createRouterWorkerHandler(
         }
 
         case "COMPUTE_ISOCHRONE": {
-          const result = selectEngine(
-            message.payload.includeBuses,
-          ).computeIsochrone(message.payload);
+          const { payload } = message;
+          const result = selectEngine(payload).computeIsochrone(payload);
           deps.postMessage({
             type: "ISOCHRONE_RESULT",
             payload: {
@@ -375,7 +420,7 @@ export function createRouterWorkerHandler(
 
         case "AREA_TRAVEL": {
           const { requestId, request, options } = message;
-          const engine = selectEngine(request.includeBuses);
+          const engine = selectEngine(request);
           const key = JSON.stringify(request);
           // Keep the routes, so new office days or railcards only need prices.
           if (areaRoutes?.engine !== engine || areaRoutes.key !== key) {
@@ -395,7 +440,7 @@ export function createRouterWorkerHandler(
         }
 
         case "EXPLAIN_HEX": {
-          const explanation = selectEngine(message.includeBuses).explainHex(
+          const explanation = selectEngine(message).explainHex(
             message.h3Index,
             message.mode,
             message.trip,
@@ -421,7 +466,7 @@ export function createRouterWorkerHandler(
 
         case "QUICK_TRIPS": {
           const { requestId, accessMode, maxAccessMins, places } = message;
-          const engine = selectEngine(message.includeBuses);
+          const engine = selectEngine(message);
           latestQuickTrips = requestId;
           if (engine instanceof WasmEngine) {
             for (const _ of engine.searchQuickTrips(

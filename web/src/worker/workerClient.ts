@@ -118,6 +118,7 @@ export interface WorkerPortLike {
 
 export interface InitAck extends SnapshotExtras {
   readonly engineSource: EngineSource;
+  readonly hasDrives?: boolean;
   readonly hasBuses?: boolean;
   readonly hasHighSpeed?: boolean;
   readonly extrasLoading?: boolean;
@@ -337,6 +338,7 @@ export class RouterWorkerClient {
             ...(message.hasCycles !== undefined
               ? { hasCycles: message.hasCycles }
               : {}),
+            ...(message.hasDrives ? { hasDrives: true } : {}),
             ...(message.hasBuses !== undefined
               ? { hasBuses: message.hasBuses }
               : {}),
