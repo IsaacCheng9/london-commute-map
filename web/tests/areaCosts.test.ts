@@ -393,7 +393,7 @@ describe("high-speed trains", () => {
 
   it.each([
     ["walk", "drive", 0, false, undefined],
-    ["walk", "drive", 3, true, "walk"],
+    ["walk", "drive", 3, true, "drive"],
     ["drive", "walk", -3, true, undefined],
     ["drive", "walk", 3, true, "walk"],
   ])("start with a %s, though a %s suits other trains, if they save %i min", async (way, otherWay, saved, stays, compared) => {

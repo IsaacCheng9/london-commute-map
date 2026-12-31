@@ -2118,26 +2118,22 @@ export class WasmEngine {
       );
       return { ...pickTarget(timings), shortest };
     };
-    // Compare walks with walks, as areaRoutes does. A limit of 0 leaves out
-    // drives.
-    const explainNormal = (
-      targets: readonly Target[],
-      way: ResolvedAccessMode | undefined,
-    ) =>
-      explainPin(
-        targets,
-        0,
-        effectiveAccessMode === "drive" && way !== "drive"
-          ? 0
-          : resolvedMaxAccessMins,
-      );
+    // Find the route that unticking high-speed trains would give.
+    const explainNormal = (targets: readonly Target[]) =>
+      explainPin(targets, 0);
     // Avoid high-speed trains that save no time, as they cost more. Decide for
     // each workplace, as areaRoutes does.
     const choosePin = (targets: readonly Target[]) => {
       const best = explainPin(targets, maskShift);
       const isFast =
         maskShift > 0 && best.legs.some((leg) => isHighSpeed(leg.routeName));
-      const other = isFast ? explainNormal(targets, best.accessMode) : null;
+      // Compare walks with walks, as areaRoutes does. A limit of 0 leaves out
+      // drives.
+      const walks =
+        effectiveAccessMode === "drive" && best.accessMode !== "drive";
+      const other = isFast
+        ? explainPin(targets, 0, walks ? 0 : resolvedMaxAccessMins)
+        : null;
       const isSlower = other !== null && other.total > best.total;
       // A drive may not be worth it to slower trains. Don't swap it for a walk
       // then, as every kind of day must go the same way.
@@ -2148,7 +2144,7 @@ export class WasmEngine {
       const shownMins = pin.walkOnly ? pin.directWalk : pin.scheduledTotal;
       return {
         pin,
-        normal: isSlower ? other : null,
+        normal: !isSlower ? null : walks ? explainNormal(targets) : other,
         avoidsHighSpeed,
         // Another station near work, or a high-speed train, can be quicker by
         // the timetable but not in this view.
@@ -2161,12 +2157,12 @@ export class WasmEngine {
     const right = chosenB && chosenB.pin;
     const usesHighSpeed = Boolean(chosenA.normal ?? chosenB?.normal);
     const normalA = usesHighSpeed
-      ? (chosenA.normal ?? explainNormal(targetsA, left.accessMode))
+      ? (chosenA.normal ?? explainNormal(targetsA))
       : null;
     const normalB =
       normalA &&
       targetsB &&
-      (chosenB?.normal ?? explainNormal(targetsB, right?.accessMode));
+      (chosenB?.normal ?? explainNormal(targetsB));
     const normalMins = Math.max(normalA?.total ?? Infinity, normalB?.total ?? 0);
     // Name the workplace if this is true of only one of the two.
     const otherRouteLabels = [
