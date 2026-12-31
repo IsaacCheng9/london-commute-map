@@ -12,8 +12,9 @@ import osmium
 # and Southend. Few people travel to London daily from further away.
 MAP_CENTRE = (51.5074, -0.1278)
 MAP_RADIUS_M = 60_000.0
-# Keep streets for a 30-minute cycle ride (7.5 km) past the furthest station.
-_STREETS_RADIUS_M = MAP_RADIUS_M + 10_000.0
+# Keep streets for a 30-minute cycle ride (7.5 km) past the furthest station,
+# and places within a 15-minute walk of the furthest area, 9.7 km past it.
+_STREETS_RADIUS_M = MAP_RADIUS_M + 11_000.0
 _METRES_PER_DEGREE = 111_195.0
 _LON_SCALE = math.cos(math.radians(MAP_CENTRE[0]))
 # Every feature that a build step reads has one of these tags. Dropping the

@@ -1570,11 +1570,23 @@ def test_counts_pubs_restaurants_and_cafes_within_15_minutes(tmp_path: Path) -> 
         (50, {"amenity": "nightclub"}),
         (50, {"amenity": "food_court"}),
     ]
+    points = [(lat + metres * m, lon, tags) for metres, tags in nodes]
+    # Look to the east and west too.
+    m_lon = m / math.cos(math.radians(lat))
+    points += [
+        (lat, lon + metres * m_lon, {"amenity": amenity})
+        for metres, amenity in (
+            (920, "restaurant"),
+            (-920, "cafe"),
+            (940, "restaurant"),
+            (-940, "cafe"),
+        )
+    ]
     xml = "".join(
-        f'<node id="{i}" lat="{lat + metres * m:.7f}" lon="{lon:.7f}">'
+        f'<node id="{i}" lat="{y:.7f}" lon="{x:.7f}">'
         + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items())
         + "</node>"
-        for i, (metres, tags) in enumerate(nodes, 1)
+        for i, (y, x, tags) in enumerate(points, 1)
     )
     # Most large pubs and cafes are drawn as buildings.
     corners = ((0, 0), (0, 0.0002), (0.0002, 0.0002), (0.0002, 0))
@@ -1599,7 +1611,7 @@ def test_counts_pubs_restaurants_and_cafes_within_15_minutes(tmp_path: Path) -> 
         columns = [getattr(table, name) for name in _V7_COLUMNS]
         return dict(zip(table.hex_h3_indices, zip(*columns, strict=True), strict=True))
 
-    assert counts(osm_path) == {home: (3, 1, 1), far: (0, 0, 0)}
+    assert counts(osm_path) == {home: (3, 2, 2), far: (0, 0, 0)}
     unknown = (NO_DATA_U16,) * 3
     assert counts(None) == {home: unknown, far: unknown}
 

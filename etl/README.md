@@ -441,7 +441,8 @@ These are counts and not walking times, because the nearest one is only a few mi
 - **Pubs and bars:** `amenity=pub`, `bar` and `biergarten`
 - **Restaurants:** `amenity=restaurant`
 - **Cafés:** `amenity=cafe`
-- **Left out:** takeaways, nightclubs, food courts, places tagged `access=private` or `access=no`, and closed ones, which are tagged `disused:amenity`
+- **Left out:** takeaways, nightclubs, food courts, places tagged `access=private` or `access=no`, and closed ones, which are usually tagged `disused:amenity`
+- **Mapped twice:** the few places drawn as both a point and a building count twice
 
 OpenStreetMap misses some, and more restaurants and cafés than pubs. In December 2026 it had about three quarters as many restaurants and cafés as the Food Standards Agency's hygiene ratings in Lambeth and two thirds in Guildford, though those also list places such as staff canteens. Both put areas in much the same order, so compare areas by these counts and don't quote them as exact.
 
