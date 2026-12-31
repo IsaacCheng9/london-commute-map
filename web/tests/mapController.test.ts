@@ -270,9 +270,11 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(mockState.attributionCalls).toMatchObject([
       {
         compact: true,
-        customAttribution: expect.stringContaining("Isaac Cheng</a>"),
+        customAttribution: expect.stringContaining("Developed by"),
       },
     ]);
+    // MapLibre takes any <svg> out of this line without a word.
+    expect(JSON.stringify(mockState.attributionCalls)).not.toContain("<svg");
     expect(mockState.scaleCalls).toEqual([{ maxWidth: 72, unit: "metric" }]);
 
     const attrib = container.querySelector<HTMLElement>(
