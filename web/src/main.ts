@@ -2,6 +2,7 @@ import { cellToLatLng } from "h3-js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
+import { createAreaFacts } from "./app/areaFacts";
 import { createComparedAreas } from "./app/comparedAreas";
 import { createFilters } from "./app/filters";
 import { createHome } from "./app/home";
@@ -36,9 +37,6 @@ import {
   type AccessChoice,
   type CommuteByTime,
   type HexExplanation,
-  type LastTrain,
-  type LastTrainSearch,
-  type NearestPlaces,
   type SnapshotExtras,
 } from "./worker/types";
 import {
@@ -90,14 +88,8 @@ function bootstrap(): void {
     readonly hexId: string;
     readonly options: SelectHexOptions;
   } | null = null;
-  const nearestPlaces = new Map<string, NearestPlaces>();
   // Whether the cycling, crime and neighbourhood files are still on their way.
   let extrasLoading = false;
-  let hasPlaces = false;
-  let placesRequest = "";
-  const lastTrains = new Map<string, LastTrain | undefined>();
-  let hasLateTrains = false;
-  let lastTrainsRequest = "";
   /** The open area's Scheduled times, which are missing while they load. */
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
   const workerClient = new RouterWorkerClient();
@@ -174,6 +166,19 @@ function bootstrap(): void {
     refreshComparisonPanel: (only) =>
       comparedAreas.refreshComparisonPanel(only),
   });
+  const areaFacts = createAreaFacts({
+    workerClient,
+    getComparedHexIds: () => comparedAreas.getComparedHexIds(),
+    showPlaces: () => {
+      inspectorCard.showPlaces();
+      comparedAreas.showPlaces();
+    },
+    showLastTrains: () => {
+      inspectorCard.showLastTrain();
+      if (state.comparisonOpen) refreshComparisonPanel("last-train");
+    },
+  });
+  const { getPlaces, getLastTrain, loadNearestPlaces } = areaFacts;
 
   const settings = createSettings({
     setState,
@@ -240,9 +245,6 @@ function bootstrap(): void {
     recomputeIsochrone,
   });
 
-  const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
-  const getLastTrain = (h3Index: string) =>
-    lastTrains.get(getLastTrainKey(h3Index));
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
     () => {
@@ -516,69 +518,6 @@ function bootstrap(): void {
     ) {
       focusShownPanel(focused);
     }
-  }
-
-  /** List every area shown, because a new request replaces the last one. */
-  function getDetailedHexIds(): readonly string[] {
-    return [
-      ...(state.explanation ? [state.explanation.h3Index] : []),
-      ...(state.comparisonOpen ? getComparedHexIds() : []),
-    ];
-  }
-
-  function getLastTrainSearch(): LastTrainSearch {
-    const { accessMode, maxAccessMins, maxChanges, includeHighSpeed } = state;
-    return { pin: state.pinA, accessMode, maxAccessMins, maxChanges, includeHighSpeed };
-  }
-
-  /** Tie an answer to its settings, so that an old one is never shown. */
-  function getLastTrainKey(h3Index: string): string {
-    return JSON.stringify([h3Index, state.walkSpeed, getLastTrainSearch()]);
-  }
-
-  /** Find these areas' last trains home, without redrawing the rest. */
-  async function loadLastTrains(): Promise<void> {
-    const ids = getDetailedHexIds().filter(
-      (id) => !lastTrains.has(getLastTrainKey(id)),
-    );
-    const keys = ids.map(getLastTrainKey);
-    const request = keys.join();
-    if (!hasLateTrains || !request || request === lastTrainsRequest) return;
-    lastTrainsRequest = request;
-    try {
-      workerClient.setWalkSpeed(state.walkSpeed);
-      const found = await workerClient.lastTrains(ids, getLastTrainSearch());
-      lastTrainsRequest = "";
-      // Drop it if the settings changed meanwhile, as the redraw asks again.
-      if (getLastTrainKey(ids[0]!) !== keys[0]) return;
-      ids.forEach((id, index) => lastTrains.set(keys[index]!, found[id]));
-    } catch (error) {
-      // Leave the time out, and ask again the next time a panel is drawn.
-      if (!(error instanceof SupersededRequestError)) lastTrainsRequest = "";
-      return;
-    }
-    inspectorCard.showLastTrain();
-    if (state.comparisonOpen) refreshComparisonPanel("last-train");
-  }
-
-  /** Name the places near these areas, without redrawing what is on screen. */
-  async function loadNearestPlaces(): Promise<void> {
-    void loadLastTrains();
-    const ids = getDetailedHexIds().filter((id) => !nearestPlaces.has(id));
-    const request = ids.join();
-    if (!hasPlaces || !request || request === placesRequest) return;
-    placesRequest = request;
-    try {
-      const places = await workerClient.nearestPlaces(ids);
-      for (const id of ids) nearestPlaces.set(id, places[id] ?? {});
-      placesRequest = "";
-    } catch (error) {
-      // Keep the plain figures, and ask again the next time a panel is drawn.
-      if (!(error instanceof SupersededRequestError)) placesRequest = "";
-      return;
-    }
-    inspectorCard.showPlaces();
-    comparedAreas.showPlaces();
   }
 
   /** Name what the open area's times depend on, whichever time is chosen. */
@@ -1076,8 +1015,7 @@ function bootstrap(): void {
   /** Use the late files, dropping any setting that they can't support. */
   function useExtras(extras: SnapshotExtras): void {
     extrasLoading = false;
-    hasPlaces = Boolean(extras.hasPlaces);
-    hasLateTrains = Boolean(extras.hasLateTrains);
+    areaFacts.useExtras(extras);
     const hasCycles = extras.hasCycles ?? state.hasCycles;
     const hasCrime = extras.hasCrime ?? state.hasCrime;
     const areaFigures = extras.areaFigures ?? null;
