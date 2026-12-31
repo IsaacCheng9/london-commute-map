@@ -5,7 +5,8 @@ neither, and count the points within a 15-minute walk of each area.
 """
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,14 @@ _RIGHTS_OF_WAY = ("public_", "restricted_byway", "byway_open_to_all_traffic")
 type _Ring = Sequence[tuple[float, float]]
 
 
+def _crossings(line: _Ring) -> Iterator[tuple[int, float, bool]]:
+    """Yield each grid row a line crosses, the column, and if it goes north."""
+    for (row_a, col_a), (row_b, col_b) in pairwise(line):
+        for row in range(math.ceil(min(row_a, row_b)), math.ceil(max(row_a, row_b))):
+            col = col_a + (row - row_a) * (col_b - col_a) / (row_b - row_a)
+            yield row, col, row_b > row_a
+
+
 class _Layer:
     """A grid of points `_STEP_M` apart, each marked or not."""
 
@@ -77,20 +86,40 @@ class _Layer:
         """
         crossings: dict[int, list[float]] = {}
         for ring in rings:
-            for (row_a, col_a), (row_b, col_b) in zip(ring, ring[1:], strict=False):
-                if row_a > row_b:
-                    row_a, col_a, row_b, col_b = row_b, col_b, row_a, col_a
-                first = max(0, math.ceil(row_a))
-                for row in range(first, min(len(self.rows), math.ceil(row_b))):
-                    col = col_a + (row - row_a) * (col_b - col_a) / (row_b - row_a)
-                    crossings.setdefault(row, []).append(col)
+            for row, col, _ in _crossings(ring):
+                crossings.setdefault(row, []).append(col)
         for row, cols in crossings.items():
             # Each pair of crossings enters the shape and then leaves it.
             cols.sort()
             for enter, leave in zip(cols[::2], cols[1::2], strict=True):
-                start = min(self.cols, max(0, math.ceil(enter)))
-                end = min(self.cols, max(start, math.ceil(leave)))
-                self.rows[row][start:end] = b"\1" * (end - start)
+                self._mark(row, enter, leave)
+
+    def fill_sea(self, coastlines: Iterable[_Ring]) -> None:
+        """Mark the points on the right of coastlines, where the sea is.
+
+        Going east, the sea starts where a coastline runs north and ends where
+        one runs south. Where the map is cut off, a sea without an end reaches
+        the edge of the grid, but one without a start is left as land, so that
+        a gap never floods the country west of it.
+        """
+        crossings: dict[int, list[tuple[float, bool]]] = {}
+        for line in coastlines:
+            for row, col, is_north in _crossings(line):
+                crossings.setdefault(row, []).append((col, is_north))
+        for row, crossed in crossings.items():
+            edge = (math.inf, False)
+            for (start, is_start), (end, is_next_start) in pairwise(
+                [*sorted(crossed), edge]
+            ):
+                if is_start and not is_next_start:
+                    self._mark(row, start, end)
+
+    def _mark(self, row: int, enter: float, leave: float) -> None:
+        """Mark the points between two columns, ignoring any off the grid."""
+        if 0 <= row < len(self.rows):
+            start = math.ceil(min(self.cols, max(0, enter)))
+            end = math.ceil(min(self.cols, max(start, leave)))
+            self.rows[row][start:end] = b"\1" * (end - start)
 
     def trace(self, line: _Ring) -> None:
         """Mark the points beside a path, up to about 75 metres away."""
@@ -120,8 +149,8 @@ def green_space_shares(osm_path: Path, cells: Iterable[int]) -> list[int | None]
 
     Count parks, commons, nature reserves, recreation grounds and gardens open
     to all. Count woods, heath, scrub and grassland only beside a public path,
-    because most of those outside London are private. Leave water out of both
-    the green space and the land.
+    because most of those outside London are private. Leave water, including
+    the sea, out of both the green space and the land.
 
     Args:
         osm_path: Street map with the tags that `merge_osm_extracts` keeps.
@@ -148,6 +177,7 @@ def green_space_shares(osm_path: Path, cells: Iterable[int]) -> list[int | None]
     def place(nodes: Iterable[Any]) -> list[tuple[float, float]]:
         return [((n.lat - south) / lat_step, (n.lon - west) / lon_step) for n in nodes]
 
+    coastlines = []
     keys = osmium.filter.KeyFilter(*_TAG_KEYS)
     for item in (
         osmium.FileProcessor(osm_path)
@@ -160,6 +190,8 @@ def green_space_shares(osm_path: Path, cells: Iterable[int]) -> list[int | None]
             mapped.trace(place((item.nodes[0], item.nodes[-1])))
             if _is_open_path(tags):
                 beside_path.trace(place(item.nodes))
+        if isinstance(item, osmium.osm.Way) and tags.get("natural") == "coastline":
+            coastlines.append(place(item.nodes))
         if not isinstance(item, osmium.osm.Area):
             continue
         kinds = {(key, tags.get(key)) for key in _TAG_KEYS}
@@ -184,6 +216,7 @@ def green_space_shares(osm_path: Path, cells: Iterable[int]) -> list[int | None]
             for ring in (outer, *item.inner_rings(outer))
         )
 
+    water.fill_sea(coastlines)
     # Combine whole rows at once, as numbers whose bytes are the points.
     green = []
     for rows in zip(

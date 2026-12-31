@@ -21,14 +21,15 @@ EAST: Box = (-1000, 1000, 0, 1000)
 def _map(path: Path, *shapes: tuple[str, Box], street: bool = True) -> Path:
     """Write a street map of boxes with tags such as `leisure=park;name=A`.
 
-    Draw a highway as a line between two corners of its box instead.
+    Draw a highway or coastline as a line from the south-west corner of its box
+    to the north-east one.
     """
     if street:
         shapes = (*shapes, (STREET, (-10, 10, 0, 0)))
     nodes, ways = [], []
     for number, (tags, (south, north, west, east)) in enumerate(shapes, start=1):
         corners = [(south, west), (north, east)]
-        if not tags.startswith("highway"):
+        if not tags.startswith(("highway", "natural=coastline")):
             corners = [(south, west), (south, east), (north, east), (north, west)]
         ids = [number * 10 + index for index in range(len(corners))]
         for node, (up, right) in zip(ids, corners, strict=True):
@@ -84,6 +85,51 @@ def test_water_is_neither_green_nor_land(tmp_path: Path, tags: str) -> None:
     # A park in a quarter of the circle covers half of its dry land.
     dry_park = ("leisure=park", (0, 1000, -1000, 0))
     assert _share(tmp_path, water, dry_park) == pytest.approx(50, abs=3)
+
+
+# Edges end in 25 or 75, to fall between grid points. Swap south and north to
+# draw a coastline southwards, with the sea to its west.
+SEA_STARTS = "natural=coastline", (-1525, 1525, -25, -25)
+SEA_ENDS = "natural=coastline", (1525, -1525, 475, 475)
+
+
+@pytest.mark.parametrize(
+    ("coastlines", "park", "expected"),
+    [
+        # A park on half of the dry land west of the sea.
+        ([SEA_STARTS], (-25, 1025, -1025, -25), 50),
+        ([SEA_STARTS], (-1025, 1025, -25, 1025), 0),
+        # An estuary 500 metres wide leaves land on both sides.
+        ([SEA_STARTS, SEA_ENDS], (-1025, 1025, 475, 1025), 27),
+        # A park on half of an island, drawn anticlockwise, in the sea.
+        (
+            [
+                ("natural=coastline", (-1525, 1525, -1525, -1525)),
+                ("natural=coastline", (375, -325, -325, -325)),
+                ("natural=coastline", (-325, 375, 325, 325)),
+            ],
+            (-325, 25, -325, 325),
+            50,
+        ),
+        # The coastline is cut off halfway north, so the rest stays land.
+        ([("natural=coastline", (-1525, -25, -25, -25))], (-25, 1025, -1025, 1025), 67),
+        # Its start is cut off, so nothing is known to be sea.
+        ([SEA_ENDS], ALL, 100),
+        ([SEA_ENDS], (-1025, 1025, -1025, -25), 49),
+        # One end is cut off, so only the part past the second start is sea.
+        (
+            [SEA_STARTS, ("natural=coastline", (-1525, 1525, 475, 475))],
+            (-1025, 1025, -25, 475),
+            41,
+        ),
+    ],
+)
+def test_sea_is_right_of_the_coastline(
+    tmp_path: Path, coastlines: list[tuple[str, Box]], park: Box, expected: int
+) -> None:
+    """Leave out the sea, but never flood land where a coastline is cut off."""
+    share = _share(tmp_path, *coastlines, ("leisure=park", park))
+    assert share == pytest.approx(expected, abs=3)
 
 
 @pytest.mark.parametrize(

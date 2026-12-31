@@ -464,7 +464,7 @@ The [counts of pubs, restaurants and cafés](#pubs-restaurants-and-cafés) reach
 - **Counted:** parks, commons, nature reserves, recreation grounds and village greens, and gardens tagged as open
 - **Counted within about 75 metres of a public path:** woods, heath, scrub and grassland, because most of those outside London are private and the map seldom says so
 - **Left out:** farmland and meadows, golf courses, schools, sports centres, cemeteries, grass beside roads and flats, and land tagged as private or for customers, such as Kew Gardens
-- **Water and tidal mud** count as neither green space nor land, so the Thames doesn't lower the figure
+- **Water, the sea and tidal mud** count as neither green space nor land, so the Thames doesn't lower the figure. From Canvey eastwards the street map draws the estuary only as a coastline, so everything on the seaward side of that line counts as sea
 
 Around commuter towns, a low figure doesn't mean built-up: of the areas outside London at 5% or less, over half have farmland or meadow on at least 30% of the land nearby. Large woods with few mapped paths also read low, as does Windsor Great Park, which is mapped only as a protected area.
 
