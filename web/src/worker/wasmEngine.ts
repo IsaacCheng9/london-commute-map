@@ -8,6 +8,7 @@ import {
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
 import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
+import { nameService } from "./services";
 import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
@@ -72,6 +73,7 @@ import {
   type AreaRoute,
   type AreaRoutes,
   type AreaRoutesRequest,
+  type BackupJourney,
   type CommuteTimes,
   type CrimeSummary,
   type HexCommuteCell,
@@ -88,9 +90,11 @@ import {
   type ResolvedAccessMode,
   type ResolvedPin,
   type RouteLeg,
+  type ScheduledJourney,
   type SchoolKey,
   type WalkSpeed,
   type WeekdayTrip,
+  type WorkplaceBackups,
 } from "./types";
 import { WALK_SPEEDS_KMH, scaleWalkMins, scaleWalksBytes } from "./walkSpeed";
 
@@ -202,6 +206,13 @@ interface HexRoutes {
 /** Most changes on any journey, from DEFAULT_MAX_ROUNDS in router-core. */
 const MAX_ENGINE_CHANGES = 3;
 
+/**
+ * Leave out a bus if losing it costs less than this, as someone would just take
+ * the next one. The way round any other service is worth showing if it costs
+ * any time, as people have to know where to go.
+ */
+const MIN_BUS_LOSS_MINS = 5;
+
 /** Marks a hex without a reachable station, as in router-core. */
 const NO_ROUTE = 65535;
 
@@ -240,6 +251,19 @@ interface Router {
   ): HexRoutes;
   /** Missing from an older cached engine too. */
   ride_timing?(...args: RideTimingArgs): RideFigures;
+  /** Missing from older cached engines too, as is the one after it. */
+  route_names?(): readonly string[];
+  explain_hex_without_routes?(
+    hex: number,
+    stop: number,
+    direction: number,
+    time: number,
+    mask: number,
+    accessMode: number,
+    maxAccessMins: number,
+    maxChanges: number | undefined,
+    closedRoutes: Uint16Array,
+  ): Explanation;
 }
 
 /** The engine's reader for timetable_late.bin. */
@@ -507,6 +531,25 @@ function splitOfficeWalk(target: Target, legs: readonly JourneyLeg[]) {
 
 function sumLegMins(legs: readonly { readonly duration_mins: number }[]): number {
   return legs.reduce((sum, leg) => sum + leg.duration_mins, 0);
+}
+
+/**
+ * Return what losing a service costs: the extra minutes, or how much sooner to
+ * leave for work (or later to get home) less any minutes saved on the way,
+ * whichever is more. Don't add the two up, as a longer journey that arrives at
+ * the same time also leaves sooner, and that is the same loss.
+ */
+function getLossMins(
+  main: ScheduledJourney,
+  backup: ScheduledJourney,
+  homebound: boolean,
+): number {
+  if (backup.mins === null) return Infinity;
+  const extraMins = backup.mins - main.mins!;
+  const [mainLeaves, mainArrives] = main.leaveArriveMins!;
+  const [leaves, arrives] = backup.leaveArriveMins!;
+  const worseMins = homebound ? arrives - mainArrives : mainLeaves - leaves;
+  return Math.max(extraMins, worseMins + Math.min(extraMins, 0));
 }
 
 /** Return the pin to time a place by, with the key its search is held under. */
@@ -2026,19 +2069,93 @@ export class WasmEngine {
     return times;
   }
 
-  public explainHex(
+  /**
+   * Find the best scheduled journey on a day when each service that an area's
+   * shown journey rides isn't running, one service at a time. Pause before
+   * each, and leave out any whose loss costs next to nothing.
+   */
+  public *findBackups(
     h3Index: string,
-    mode: ReliabilityMode,
-    trip: WeekdayTrip,
-    pinA: PinInput,
-    pinB: PinInput | null,
-    times?: Partial<CommuteTimes>,
-    accessMode?: AccessMode,
-    maxAccessMins?: number,
-    quickTripPlaces: readonly PinInput[] = [],
-    maxChanges: MaxChanges = null,
-    includeHighSpeed = true,
-  ): HexExplanation {
+    request: AreaRoutesRequest,
+  ): Generator<void, WorkplaceBackups[]> {
+    const { pinA, pinB, trip } = request;
+    const homebound = isHomebound(trip);
+    const time = timeForTrip(trip, resolveCommuteTimes(request));
+    const planTo = (
+      targets: readonly Target[],
+      closed?: Uint16Array,
+    ): ScheduledJourney => {
+      const { pin } = this.planJourneys(
+        h3Index,
+        closed ? { ...request, mode: "scheduled" } : request,
+        closed,
+      ).choosePin(targets);
+      const mins = pin.walkOnly ? pin.directWalk : pin.scheduledTotal;
+      const isReachable = Number.isFinite(mins);
+      // A walk all the way has no set times, so go by the chosen time.
+      const anyTime = homebound
+        ? ([time, time + mins] as const)
+        : ([time - mins, time] as const);
+      return {
+        mins: isReachable ? mins : null,
+        ...(isReachable ? { leaveArriveMins: pin.leaveArriveMins ?? anyTime } : {}),
+        legs: pin.legs,
+        stationName: pin.stationName,
+        walkMins: pin.walkMins,
+        directWalkMins: pin.directWalkAlt,
+        accessMode: pin.accessMode,
+        officeStationName: pin.officeStationName,
+        officeWalkMins: pin.officeWalkMins,
+      };
+    };
+    const routeNames = this.router.route_names!();
+    const workplaces: WorkplaceBackups[] = [];
+    for (const place of pinB ? [pinA, pinB] : [pinA]) {
+      const targets = this.resolveTargets(place);
+      const main = planTo(targets);
+      const rides = main.legs.filter((leg) => leg.mode);
+      const modes = new Map(
+        rides.map((leg) => [nameService(leg.routeName), leg.mode]),
+      );
+      const backups: BackupJourney[] = [];
+      for (const [service, mode] of modes) {
+        yield;
+        const closed = Uint16Array.from(
+          routeNames.flatMap((name, route) =>
+            nameService(name) === service ? [route] : [],
+          ),
+        );
+        const backup = planTo(targets, closed);
+        const lossMins = getLossMins(main, backup, homebound);
+        // Someone who didn't need their car before has to know that they do.
+        const startsDriving =
+          backup.accessMode === "drive" && main.accessMode !== "drive";
+        const minLossMins = mode === "bus" ? MIN_BUS_LOSS_MINS : 1;
+        if (lossMins < minLossMins && !startsDriving) continue;
+        backups.push({ service, ...backup });
+      }
+      workplaces.push({ main, backups });
+    }
+    return workplaces;
+  }
+
+  /**
+   * Return functions that find an area's journey to each workplace. With
+   * `closedRoutes`, go by the timetable alone, as if none of their trips ran.
+   */
+  private planJourneys(
+    h3Index: string,
+    {
+      mode,
+      trip,
+      accessMode,
+      maxAccessMins,
+      maxChanges = null,
+      includeHighSpeed = true,
+      ...times
+    }: Omit<AreaRoutesRequest, "pinA" | "pinB">,
+    closedRoutes?: Uint16Array,
+  ) {
     const effectiveAccessMode = this.resolveEffectiveAccessMode(accessMode);
     const resolvedMaxAccessMins = clampMaxAccessMins(
       maxAccessMins,
@@ -2049,11 +2166,6 @@ export class WasmEngine {
     const id = table.hexIds.get(h3Index);
     if (id === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);
     const resolvedTimes = resolveCommuteTimes(times);
-    const targetsA = this.resolveTargets(pinA);
-    const targetsB = pinB && this.resolveTargets(pinB);
-    const primaryA = targetsA[0]!;
-    const primaryB = targetsB ? targetsB[0]! : null;
-    const [homeLat, homeLng] = table.hexLatLngs[id]!;
     const homebound = isHomebound(trip);
     const maskShift = this.maskShift(includeHighSpeed);
     const explainTarget = (
@@ -2071,12 +2183,26 @@ export class WasmEngine {
         mode === "scheduled" && shift < maskShift ? 0 : this.numDraws,
         shift,
       );
-      const exp = this.router.explain_hex_with_access(
-        ownId,
-        target.stop,
-        ...args,
-        ...accessArgs(allowed, resolvedMaxAccessMins, maxChanges),
-      );
+      const access = accessArgs(allowed, resolvedMaxAccessMins, maxChanges);
+      const [direction, time, mask] = args;
+      const exp = closedRoutes
+        ? this.router.explain_hex_without_routes!(
+            ownId,
+            target.stop,
+            direction,
+            time,
+            mask,
+            access[0],
+            access[1],
+            access[2],
+            closedRoutes,
+          )
+        : this.router.explain_hex_with_access(
+            ownId,
+            target.stop,
+            ...args,
+            ...access,
+          );
       if (
         Number(exp.hex_index) !== ownId ||
         BigInt(exp.h3_index) !== BigInt("0x" + h3Index)
@@ -2202,6 +2328,53 @@ export class WasmEngine {
         isTimeByOtherRoute: shownMins > best.shortest,
       };
     };
+    return {
+      id,
+      home: table.hexLatLngs[id]!,
+      effectiveAccessMode,
+      resolvedMaxAccessMins,
+      resolvedTimes,
+      maskShift,
+      explainNormal,
+      choosePin,
+    };
+  }
+
+  public explainHex(
+    h3Index: string,
+    mode: ReliabilityMode,
+    trip: WeekdayTrip,
+    pinA: PinInput,
+    pinB: PinInput | null,
+    times?: Partial<CommuteTimes>,
+    accessMode?: AccessMode,
+    maxAccessMins?: number,
+    quickTripPlaces: readonly PinInput[] = [],
+    maxChanges: MaxChanges = null,
+    includeHighSpeed = true,
+  ): HexExplanation {
+    const {
+      id,
+      home: [homeLat, homeLng],
+      effectiveAccessMode,
+      resolvedMaxAccessMins,
+      resolvedTimes,
+      maskShift,
+      explainNormal,
+      choosePin,
+    } = this.planJourneys(h3Index, {
+      ...times,
+      mode,
+      trip,
+      accessMode,
+      maxAccessMins,
+      maxChanges,
+      includeHighSpeed,
+    });
+    const targetsA = this.resolveTargets(pinA);
+    const targetsB = pinB && this.resolveTargets(pinB);
+    const primaryA = targetsA[0]!;
+    const primaryB = targetsB ? targetsB[0]! : null;
     const chosenA = choosePin(targetsA);
     const chosenB = targetsB && choosePin(targetsB);
     const left = chosenA.pin;

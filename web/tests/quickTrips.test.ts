@@ -863,7 +863,7 @@ describe("quick trips in the app", () => {
     const failNext = () => {
       const request = requests.shift() as Exclude<
         WorkerRequest,
-        { type: "SET_WALK_SPEED" }
+        { type: "SET_WALK_SPEED" | "DROP_BACKUPS" }
       >;
       const { requestId } =
         request.type === "COMPUTE_ISOCHRONE" ? request.payload : request;

@@ -3,6 +3,7 @@ import type { RideFigures, RideTimingArgs } from "./rideTiming";
 import type {
   AccessMode,
   AreaRoutesRequest,
+  Backups,
   CommuteByTime,
   AreaTravel,
   EngineSource,
@@ -165,6 +166,7 @@ export class RouterWorkerClient {
     (figures: RideFigures) => void
   >();
   private readonly byTimeSeq = new LatestWinsSequencer<CommuteByTime>();
+  private readonly backupsSeq = new LatestWinsSequencer<Backups>();
   private readonly busesReadyListeners = new Set<(available: boolean) => void>();
   private extrasReadyListener?: ExtrasReadyListener;
 
@@ -339,6 +341,26 @@ export class RouterWorkerClient {
     return promise;
   }
 
+  /**
+   * Find an area's best journey without each service that it uses. The worker
+   * does this after everything else, so ask once the area's details show.
+   */
+  public findBackups(
+    h3Index: string,
+    request: AreaRoutesRequest,
+  ): Promise<Backups> {
+    const requestId = this.allocateId();
+    const promise = this.backupsSeq.enqueue(requestId);
+    this.worker.postMessage({ type: "BACKUPS", requestId, h3Index, request });
+    return promise;
+  }
+
+  /** Stop looking for backups, as nobody is waiting for them any more. */
+  public dropBackups(): void {
+    this.backupsSeq.clear(new SupersededRequestError(this.backupsSeq.getLatestId()));
+    this.worker.postMessage({ type: "DROP_BACKUPS" });
+  }
+
   /** Set what to do once the files left out of the first map are ready. */
   public onExtrasReady(listener: ExtrasReadyListener): void {
     this.extrasReadyListener = listener;
@@ -371,6 +393,7 @@ export class RouterWorkerClient {
     this.lastTrainsSeq.clear(err);
     for (const id of [...this.ridePending.keys()]) this.finishRide(id);
     this.byTimeSeq.clear(err);
+    this.backupsSeq.clear(err);
   }
 
   private allocateId(): number {
@@ -466,6 +489,11 @@ export class RouterWorkerClient {
         return;
       }
 
+      case "BACKUPS_RESULT": {
+        this.backupsSeq.resolve(message.requestId, message);
+        return;
+      }
+
       case "ERROR": {
         const err = new Error(message.message);
         const initEntry = this.initPending.get(message.requestId);
@@ -485,6 +513,7 @@ export class RouterWorkerClient {
         this.lastTrainsSeq.reject(message.requestId, err);
         this.finishRide(message.requestId);
         this.byTimeSeq.reject(message.requestId, err);
+        this.backupsSeq.reject(message.requestId, err);
       }
     }
   }

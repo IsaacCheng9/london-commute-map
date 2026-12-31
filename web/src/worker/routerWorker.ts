@@ -119,6 +119,9 @@ export function createRouterWorkerHandler(
   let latestQuickTrips = 0;
   let ridesTimed = 0;
   let latestByTime = 0;
+  let latestBackups = 0;
+  /** Requests under way, apart from any for backups. */
+  let othersActive = 0;
   let snapshotNotice: string | undefined;
   let snapshotModes: readonly string[] | undefined;
   let drives: AccessTable | undefined;
@@ -293,11 +296,17 @@ export function createRouterWorkerHandler(
       walkSpeed = message.walkSpeed;
       return;
     }
+    if (message.type === "DROP_BACKUPS") {
+      latestBackups = 0;
+      return;
+    }
+    if (message.type === "BACKUPS") latestBackups = message.requestId;
+    else othersActive += 1;
     try {
       const isochroneId =
         message.type === "COMPUTE_ISOCHRONE" ? message.payload.requestId : 0;
       latestIsochrone = isochroneId || latestIsochrone;
-      if (isochroneId) latestByTime = 0;
+      if (isochroneId) latestByTime = latestBackups = 0;
       const awaitsExtras = extras && needsExtras(message);
       const awaitsDrives =
         railEngine && !drives && usesWay(message, "drive");
@@ -544,6 +553,31 @@ export function createRouterWorkerHandler(
           return;
         }
 
+        case "BACKUPS": {
+          const { requestId, h3Index, request } = message;
+          let engine: ReturnType<typeof selectEngine> | undefined;
+          let searches: ReturnType<WasmEngine["findBackups"]> | undefined;
+          for (;;) {
+            // Let everything else finish first, and give the page long enough
+            // to ask for more.
+            do {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+              if (requestId !== latestBackups) return;
+            } while (othersActive > 0);
+            engine ??= selectEngine(request);
+            if (!(engine instanceof WasmEngine)) throw new Error("No timetable.");
+            // A new speed frees the engine, even if it then changes back.
+            if (engine !== railEngine && engine !== busEngine) return;
+            searches ??= engine.findBackups(h3Index, request);
+            const step = searches.next();
+            if (!step.done) continue;
+            const workplaces = step.value;
+            const edgeMins = engine.findTimetableEdge(request.trip);
+            deps.postMessage({ type: "BACKUPS_RESULT", requestId, workplaces, edgeMins });
+            return;
+          }
+        }
+
         case "NEAREST_PLACES": {
           const { requestId, h3Indexes } = message;
           const lookup = await getPlaces();
@@ -581,6 +615,8 @@ export function createRouterWorkerHandler(
         requestId,
         message: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      if (message.type !== "BACKUPS") othersActive -= 1;
     }
   };
 }
