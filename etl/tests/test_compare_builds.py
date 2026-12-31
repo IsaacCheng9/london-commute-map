@@ -140,20 +140,32 @@ def builds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
     drives = WalksTable(_AREAS, (0, 0, 2), (0, 1), (14, 21))
     write_walks_bin(drives, live / "h3_drives.bin")
     # Only the first area has figures.
-    rates = [(rate, 0) for rate in (305, 1200, 210, 330, 45, 60)]
-    crime = CrimeTable(11, 2026 * 12, _AREAS, *rates, (40, 0), (0, 0))
+    crime = CrimeTable(
+        months_covered=11,
+        latest_year_month=2026 * 12,
+        hex_h3_indices=_AREAS,
+        residential_rate_x10=(305, 0),
+        total_rate_x10=(1200, 0),
+        violence_rate_x10=(210, 0),
+        asb_order_rate_x10=(330, 0),
+        burglary_robbery_rate_x10=(45, 0),
+        vehicle_rate_x10=(60, 0),
+        percentile_rank=(40, 0),
+        hex_flags=(0, 0),
+    )
     (live / "crime.bin").write_bytes(serialize_crime_binary(crime))
-    walks_to = [(mins, 255) for mins in (7, 5, 12)]
     nearby = NeighbourhoodTable(
-        _AREAS,
-        (0, 0),
-        (0, 0),
-        (2100, 0),
-        *walks_to,
-        (0, 255),
-        (90, 0),
-        (215, 0),
-        (95, 0),
+        hex_h3_indices=_AREAS,
+        borough_name_idx=(0, 0),
+        outcode_idx=(0, 0),
+        council_tax_band_d_gbp=(2100, 0),
+        park_walk_mins=(7, 255),
+        supermarket_walk_mins=(5, 255),
+        gym_walk_mins=(12, 255),
+        gigabit_pct=(0, 255),
+        median_download_mbps=(90, 0),
+        no2_ugm3_x10=(215, 0),
+        pm25_ugm3_x10=(95, 0),
     )
     (live / "neighbourhood.bin").write_bytes(serialize_neighbourhood_binary(nearby))
     rents = pl.DataFrame({"hex_h3": _AREAS, "median_rent_gbp": [1500, 0]})
