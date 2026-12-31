@@ -933,7 +933,8 @@ export class CommuteMapController {
 
     this.attributionControl = new maplibregl.AttributionControl({
       compact,
-      // In between, the longer line would run under the buttons beside it.
+      // In between, the longer line would run further under the buttons beside
+      // it.
       customAttribution:
         compact || window.innerWidth >= 1100 ? MADE_BY_HTML : undefined,
     });

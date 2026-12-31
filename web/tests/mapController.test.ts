@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommuteMapController } from "../src/map/mapController";
+import { MADE_BY_HTML } from "../src/ui/madeBy";
 import {
   buildTflStatusSnapshot,
   parseTflStatusResponse,
@@ -348,6 +349,26 @@ describe("CommuteMapController attribution and scale controls", () => {
     )!;
     expect(attrib.hasAttribute("open")).toBe(true);
 
+    controller.dispose();
+  });
+
+  it.each([
+    { width: 769, credit: undefined },
+    { width: 1099, credit: undefined },
+    { width: 1100, credit: MADE_BY_HTML },
+  ])("credits the developer beside the map's sources only where the line fits: $width px", ({
+    width,
+    credit,
+  }) => {
+    vi.stubGlobal("innerWidth", width);
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+
+    expect(mockState.attributionCalls).toEqual([
+      { compact: false, customAttribution: credit },
+    ]);
     controller.dispose();
   });
 
