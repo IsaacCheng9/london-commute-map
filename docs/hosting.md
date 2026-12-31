@@ -179,6 +179,8 @@ The copy only changes when you publish from a machine that can reach TfL, with `
 
 Ofcom also refuses downloads from GitHub. The refresh then keeps the broadband figures from the last published map and rebuilds the rest, such as council tax and schools. Areas without a published figure stay blank, and the run summary says that the figures were kept. If there is no published file, the new map has no neighbourhood figures. If the file is damaged, the refresh fails and the live map stays as it was.
 
+A published map older than version 6 of `neighbourhood.bin` has gigabit but not 100 or 30 Mbps, so those two stay unknown until you publish from a machine that can reach Ofcom.
+
 Ofcom updates its figures twice a year. To use new ones, change the link in [`neighbourhood.py`](../etl/src/commute_etl/neighbourhood.py) and publish from a machine that can reach Ofcom. Later refreshes keep them.
 
 ### If new rents or sold prices can't be built

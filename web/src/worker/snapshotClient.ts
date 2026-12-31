@@ -24,6 +24,7 @@ export const LCMN_VERSION_V2 = 2;
 export const LCMN_VERSION_V3 = 3;
 export const LCMN_VERSION_V4 = 4;
 export const LCMN_VERSION_V5 = 5;
+export const LCMN_VERSION_V6 = 6;
 export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
 export const LCMT_HEADER_BYTES = 36;
 export const LCMD_HEADER_BYTES = 12;
@@ -47,6 +48,7 @@ export const LCMN_BYTES_PER_HEX_V2 = 27;
 export const LCMN_BYTES_PER_HEX_V3 = 35;
 export const LCMN_BYTES_PER_HEX_V4 = 37;
 export const LCMN_BYTES_PER_HEX_V5 = 38;
+export const LCMN_BYTES_PER_HEX_V6 = 40;
 // List the v3 school columns in file order. The v2 `schoolWalkMins` column
 // already covers Good or better schools of any type.
 export const LCMN_V3_SCHOOL_COLUMNS = [
@@ -172,6 +174,8 @@ export interface NeighbourhoodSnapshot {
   /** Share of land with at least a 1 in 100 chance of flooding each year. */
   readonly floodPct?: Uint8Array;
   readonly convenienceWalkMins?: Uint8Array;
+  readonly broadband100Pct?: Uint8Array;
+  readonly broadband30Pct?: Uint8Array;
   readonly stringTable: readonly string[];
 }
 
@@ -699,7 +703,7 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 }
 
 /**
- * Parse and validate an LCMN (neighbourhood.bin) v1 to v5 columnar binary snapshot.
+ * Parse and validate an LCMN (neighbourhood.bin) v1 to v6 columnar binary snapshot.
  */
 export function parseNeighbourhoodBinary(
   buffer: ArrayBuffer | Uint8Array,
@@ -715,6 +719,7 @@ export function parseNeighbourhoodBinary(
       LCMN_VERSION_V3,
       LCMN_VERSION_V4,
       LCMN_VERSION_V5,
+      LCMN_VERSION_V6,
     ],
   );
 
@@ -733,15 +738,17 @@ export function parseNeighbourhoodBinary(
   }
 
   const bytesPerHex =
-    version === LCMN_VERSION_V5
-      ? LCMN_BYTES_PER_HEX_V5
-      : version === LCMN_VERSION_V4
-        ? LCMN_BYTES_PER_HEX_V4
-        : version === LCMN_VERSION_V3
-          ? LCMN_BYTES_PER_HEX_V3
-          : version === LCMN_VERSION_V2
-            ? LCMN_BYTES_PER_HEX_V2
-            : LCMN_BYTES_PER_HEX;
+    version === LCMN_VERSION_V6
+      ? LCMN_BYTES_PER_HEX_V6
+      : version === LCMN_VERSION_V5
+        ? LCMN_BYTES_PER_HEX_V5
+        : version === LCMN_VERSION_V4
+          ? LCMN_BYTES_PER_HEX_V4
+          : version === LCMN_VERSION_V3
+            ? LCMN_BYTES_PER_HEX_V3
+            : version === LCMN_VERSION_V2
+              ? LCMN_BYTES_PER_HEX_V2
+              : LCMN_BYTES_PER_HEX;
   const expectedLength =
     LCMN_HEADER_BYTES + bytesPerHex * numHexes + stringTableBytes;
   if (bytes.byteLength !== expectedLength) {
@@ -844,6 +851,20 @@ export function parseNeighbourhoodBinary(
     offset += numHexes;
   }
 
+  let broadband100Pct: Uint8Array | undefined;
+  let broadband30Pct: Uint8Array | undefined;
+  if (version >= LCMN_VERSION_V6) {
+    const bothPcts = bytes.subarray(offset, offset + 2 * numHexes);
+    if (bothPcts.some((pct) => pct > 100 && pct !== NEIGHBOURHOOD_NO_DATA_U8)) {
+      throw new Error(
+        `LCMN broadband percentages must be 0..=100 or ${NEIGHBOURHOOD_NO_DATA_U8}.`,
+      );
+    }
+    broadband100Pct = bothPcts.slice(0, numHexes);
+    broadband30Pct = bothPcts.slice(numHexes);
+    offset += 2 * numHexes;
+  }
+
   const strCount = view.getUint16(offset, true);
   offset += 2;
   if (strCount < 1) {
@@ -934,6 +955,8 @@ export function parseNeighbourhoodBinary(
     ...(noiseDb ? { noiseDb } : {}),
     ...(floodPct ? { floodPct } : {}),
     ...(convenienceWalkMins ? { convenienceWalkMins } : {}),
+    ...(broadband100Pct ? { broadband100Pct } : {}),
+    ...(broadband30Pct ? { broadband30Pct } : {}),
     stringTable,
   };
 }

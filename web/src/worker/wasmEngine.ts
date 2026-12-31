@@ -1225,6 +1225,12 @@ export class WasmEngine {
       ...(nb.convenienceWalkMins
         ? { convenienceWalkMins: knownU8(nb.convenienceWalkMins[id]!) }
         : {}),
+      ...(nb.broadband100Pct && nb.broadband30Pct
+        ? {
+            broadband100Pct: knownU8(nb.broadband100Pct[id]!),
+            broadband30Pct: knownU8(nb.broadband30Pct[id]!),
+          }
+        : {}),
     };
     return Object.keys(summary).length > 0 ? summary : undefined;
   }

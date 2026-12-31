@@ -543,6 +543,13 @@ export interface NeighbourhoodSummary {
   /** Null when none is within 5 km; omitted when the data can't say so. */
   readonly hospitalWalkMins?: number | null;
   readonly gigabitPct?: number;
+  /**
+   * Homes and businesses that can get 100 Mbps or faster. Null means unknown
+   * for this area; omitted by older data.
+   */
+  readonly broadband100Pct?: number | null;
+  /** The same for 30 Mbps. */
+  readonly broadband30Pct?: number | null;
   readonly medianDownloadMbps?: number;
   readonly no2Ugm3?: number;
   readonly pm25Ugm3?: number;

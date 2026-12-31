@@ -70,6 +70,13 @@ from commute_etl.tfl import ARRIVAL_SCHEMA, STATUS_SCHEMA
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 from commute_etl.walks import WalksTable, read_walks_bin, write_walks_bin
 
+# Ofcom's columns for the shares that can get gigabit, 100 Mbps and 30 Mbps.
+_OFCOM_SHARES = (
+    "Gigabit availability (% premises),"
+    "UFBB (100Mbit/s) availability (% premises),"
+    "SFBB availability (% premises)"
+)
+
 
 class RecordingS3Client:
     """In-memory S3 client double recording uploads, heads, and deletions."""
@@ -3473,7 +3480,7 @@ def test_build_snapshot_wires_ofsted_schools_and_noise_into_neighbourhood(
         "boroughs": {"Camden": change},
     }
     payload = (tmp_path / "snap" / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
-    assert struct.unpack_from("<H", payload, 4) == (5,)
+    assert struct.unpack_from("<H", payload, 4) == (6,)
 
 
 def test_build_snapshot_prebuilt_buses_and_stale_cleanup_and_guards(
@@ -4344,10 +4351,10 @@ def _write_sample_neighbourhood_inputs(
     )
     bb_cov_csv = tmp_path / "ofcom_cov.csv"
     bb_cov_csv.write_text(
-        "postcode,Gigabit availability (% premises)\n"
-        "N1C 4AG,95.0\n"
-        "EC1R 5DF,88.0\n"
-        "E8 3RH,91.0\n",
+        f"postcode,{_OFCOM_SHARES}\n"
+        "N1C 4AG,95.0,95.0,95.0\n"
+        "EC1R 5DF,88.0,88.0,88.0\n"
+        "E8 3RH,91.0,91.0,91.0\n",
         encoding="utf-8",
     )
     return {

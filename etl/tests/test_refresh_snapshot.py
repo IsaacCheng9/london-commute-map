@@ -42,6 +42,7 @@ from commute_etl.housing_prep import DownloadResult
 from commute_etl.neighbourhood import (
     LONDON_LAD_CODE_TO_NAME,
     NeighbourhoodTable,
+    parse_neighbourhood_binary,
     read_neighbourhood_bin,
     serialize_neighbourhood_binary,
 )
@@ -69,6 +70,13 @@ from commute_etl.tfl import ARRIVAL_SCHEMA, STATUS_SCHEMA
 from commute_etl.walks import WalksTable, write_walks_bin
 
 _SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "refresh_snapshot.py"
+
+# Ofcom's columns for the shares that can get gigabit, 100 Mbps and 30 Mbps.
+_OFCOM_SHARES = (
+    "Gigabit availability (% premises),"
+    "UFBB (100Mbit/s) availability (% premises),"
+    "SFBB availability (% premises)"
+)
 
 
 def _load_refresh_module() -> ModuleType:
@@ -4645,7 +4653,7 @@ def _write_sample_nb_csvs(tmp_path: Path) -> dict[str, Path]:
     )
     bb_cov = tmp_path / "bb_cov.csv"
     bb_cov.write_text(
-        "postcode,Gigabit availability (% premises)\nN1C 4AG,95.0\n",
+        f"postcode,{_OFCOM_SHARES}\nN1C 4AG,95.0,95.0,95.0\n",
         encoding="utf-8",
     )
     return {
@@ -5740,6 +5748,8 @@ def test_refresh_snapshot_keeps_published_broadband_when_ofcom_refuses(
         replace(
             read_neighbourhood_bin(old),
             gigabit_pct=(40,),
+            broadband_100_pct=(60,),
+            broadband_30_pct=(98,),
             council_tax_band_d_gbp=(1500,),
         )
     )
@@ -5771,10 +5781,21 @@ def test_refresh_snapshot_keeps_published_broadband_when_ofcom_refuses(
     table = read_neighbourhood_bin(tmp_path / "kept" / SNAPSHOT_NEIGHBOURHOOD_FILE)
     at = table.hex_h3_indices.index(read_neighbourhood_bin(old).hex_h3_indices[0])
     assert table.gigabit_pct[at] == 40
+    assert table.broadband_100_pct[at] == 60
+    assert table.broadband_30_pct[at] == 98
     assert table.council_tax_band_d_gbp[at] == 1976
     note = "kept from the last published map"
     assert result.publish_result.snapshot.manifest.sources["broadband"] == note
     assert f"| Broadband | {note} |" in rs.format_markdown_summary(result)
+
+    # A map from before version 6 has no 100 or 30 Mbps, so they stay unknown.
+    before = serialize_neighbourhood_binary(
+        parse_neighbourhood_binary(published), version=5
+    )
+    assert refresh("before", {key: before}).neighbourhood_source == "built"
+    table = read_neighbourhood_bin(tmp_path / "before" / SNAPSHOT_NEIGHBOURHOOD_FILE)
+    assert table.gigabit_pct[at] == 40
+    assert set(table.broadband_100_pct) == set(table.broadband_30_pct) == {255}
 
     assert refresh("none", {}).neighbourhood_source == "omitted"
 
@@ -5862,7 +5883,7 @@ def test_refresh_snapshot_remote_freshness_checks_and_zero_served_fallback(
     assert (out_ct / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes() == existing_nb_bytes
 
     # 2. Broadband = 0: valid N postcode that is not near the snapshot hexes.
-    far_bb_csv = b"postcode,Gigabit availability (% premises)\nN20 8AA,95.0\n"
+    far_bb_csv = f"postcode,{_OFCOM_SHARES}\nN20 8AA,95,95,95\n".encode()
 
     def bb_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, request=request, content=far_bb_csv)

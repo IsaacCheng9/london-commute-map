@@ -1,4 +1,4 @@
-"""Neighbourhood data for London and nearby towns to H3 Res-9 ETL (LCMN v5)."""
+"""Neighbourhood data for London and nearby towns to H3 Res-9 ETL (LCMN v6)."""
 
 from __future__ import annotations
 
@@ -86,7 +86,8 @@ NEIGHBOURHOOD_BIN_VERSION_V2 = 2
 NEIGHBOURHOOD_BIN_VERSION_V3 = 3
 NEIGHBOURHOOD_BIN_VERSION_V4 = 4
 NEIGHBOURHOOD_BIN_VERSION_V5 = 5
-NEIGHBOURHOOD_BIN_VERSION = NEIGHBOURHOOD_BIN_VERSION_V5
+NEIGHBOURHOOD_BIN_VERSION_V6 = 6
+NEIGHBOURHOOD_BIN_VERSION = NEIGHBOURHOOD_BIN_VERSION_V6
 NEIGHBOURHOOD_BIN_FLAGS = 0
 NEIGHBOURHOOD_HEADER_STRUCT = struct.Struct("<4sHHII")
 NEIGHBOURHOOD_HEADER_SIZE = NEIGHBOURHOOD_HEADER_STRUCT.size
@@ -95,20 +96,21 @@ NEIGHBOURHOOD_BYTES_PER_HEX_V2 = 27
 NEIGHBOURHOOD_BYTES_PER_HEX_V3 = 35
 NEIGHBOURHOOD_BYTES_PER_HEX_V4 = 37
 NEIGHBOURHOOD_BYTES_PER_HEX_V5 = 38
-NEIGHBOURHOOD_BYTES_PER_HEX = NEIGHBOURHOOD_BYTES_PER_HEX_V5
+NEIGHBOURHOOD_BYTES_PER_HEX_V6 = 40
+NEIGHBOURHOOD_BYTES_PER_HEX = NEIGHBOURHOOD_BYTES_PER_HEX_V6
 _BYTES_PER_HEX_BY_VERSION: dict[int, int] = {
     NEIGHBOURHOOD_BIN_VERSION_V1: NEIGHBOURHOOD_BYTES_PER_HEX_V1,
     NEIGHBOURHOOD_BIN_VERSION_V2: NEIGHBOURHOOD_BYTES_PER_HEX_V2,
     NEIGHBOURHOOD_BIN_VERSION_V3: NEIGHBOURHOOD_BYTES_PER_HEX_V3,
     NEIGHBOURHOOD_BIN_VERSION_V4: NEIGHBOURHOOD_BYTES_PER_HEX_V4,
     NEIGHBOURHOOD_BIN_VERSION_V5: NEIGHBOURHOOD_BYTES_PER_HEX_V5,
+    NEIGHBOURHOOD_BIN_VERSION_V6: NEIGHBOURHOOD_BYTES_PER_HEX_V6,
 }
 NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS: frozenset[int] = frozenset(
     _BYTES_PER_HEX_BY_VERSION
 )
 NO_DATA_U8 = 255
 MAX_WALK_MINS_U8 = 254
-MAX_GIGABIT_PCT = 100
 
 # Published each March, and sometimes corrected in May:
 # https://www.gov.uk/government/collections/council-tax-statistics
@@ -244,6 +246,8 @@ NEIGHBOURHOOD_SCHEMA: dict[str, pl.DataType] = {
     "noise_db": pl.UInt8(),
     "flood_pct": pl.UInt8(),
     "convenience_walk_mins": pl.UInt8(),
+    "broadband_100_pct": pl.UInt8(),
+    "broadband_30_pct": pl.UInt8(),
 }
 # Map each v3 column, in file order, to its (minimum rating, school type). The
 # v2 `school_walk_mins` column already covers Good or better of any type.
@@ -263,7 +267,14 @@ _V2_WALK_COLUMNS = ("school_walk_mins", "gp_walk_mins", "hospital_walk_mins")
 _V4_COLUMNS = ("noise_db", "flood_pct")
 # From v5, `supermarket_walk_mins` only counts the big shops of major chains.
 _V5_COLUMNS = ("convenience_walk_mins",)
-_AFTER_V2_COLUMNS = (*_SCHOOL_V3_COLUMNS, *_V4_COLUMNS, *_V5_COLUMNS)
+# Homes and businesses that can get 100 Mbps and 30 Mbps, like `gigabit_pct`.
+_V6_COLUMNS = ("broadband_100_pct", "broadband_30_pct")
+_AFTER_V2_COLUMNS = (
+    *_SCHOOL_V3_COLUMNS,
+    *_V4_COLUMNS,
+    *_V5_COLUMNS,
+    *_V6_COLUMNS,
+)
 
 # Match English councils that set council tax: unitary authorities, districts,
 # metropolitan boroughs and London boroughs.
@@ -318,10 +329,13 @@ _NUM_COLS_BY_VERSION: dict[int, int] = {
     NEIGHBOURHOOD_BIN_VERSION_V1: len(_COL_UNPACK_SPECS_V1),
     NEIGHBOURHOOD_BIN_VERSION_V2: len(_COL_UNPACK_SPECS_V1) + len(_V2_WALK_COLUMNS),
     NEIGHBOURHOOD_BIN_VERSION_V3: (
-        len(_COL_UNPACK_SPECS) - len(_V4_COLUMNS) - len(_V5_COLUMNS)
+        len(_COL_UNPACK_SPECS) - len(_V4_COLUMNS) - len(_V5_COLUMNS) - len(_V6_COLUMNS)
     ),
-    NEIGHBOURHOOD_BIN_VERSION_V4: len(_COL_UNPACK_SPECS) - len(_V5_COLUMNS),
-    NEIGHBOURHOOD_BIN_VERSION_V5: len(_COL_UNPACK_SPECS),
+    NEIGHBOURHOOD_BIN_VERSION_V4: (
+        len(_COL_UNPACK_SPECS) - len(_V5_COLUMNS) - len(_V6_COLUMNS)
+    ),
+    NEIGHBOURHOOD_BIN_VERSION_V5: len(_COL_UNPACK_SPECS) - len(_V6_COLUMNS),
+    NEIGHBOURHOOD_BIN_VERSION_V6: len(_COL_UNPACK_SPECS),
 }
 _OFSTED_GOOD_VALUES: frozenset[str] = frozenset({"1", "2", "outstanding", "good"})
 _OFSTED_QUALITY_GOOD_VALUES: frozenset[str] = frozenset(
@@ -379,7 +393,7 @@ class NeighbourhoodSourceError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class NeighbourhoodTable:
-    """In-memory LCMN v5 H3 Res-9 neighbourhood snapshot table."""
+    """In-memory LCMN v6 H3 Res-9 neighbourhood snapshot table."""
 
     hex_h3_indices: tuple[int, ...]
     borough_name_idx: tuple[int, ...]
@@ -407,6 +421,8 @@ class NeighbourhoodTable:
     noise_db: tuple[int, ...] = _UNSET_U8_COLUMN
     flood_pct: tuple[int, ...] = _UNSET_U8_COLUMN
     convenience_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
+    broadband_100_pct: tuple[int, ...] = _UNSET_U8_COLUMN
+    broadband_30_pct: tuple[int, ...] = _UNSET_U8_COLUMN
 
     def __post_init__(self) -> None:
         """Fill omitted later columns with NO_DATA_U8 (255)."""
@@ -611,7 +627,7 @@ def _validate_neighbourhood_table(table: NeighbourhoodTable) -> list[bytes]:
                     f"LCMN {col_name}[{idx}]={val!r} out of range 0..={max_val}"
                 )
 
-    for name in ("gigabit_pct", "flood_pct"):
+    for name in ("gigabit_pct", "flood_pct", *_V6_COLUMNS):
         for idx, pct in enumerate(getattr(table, name)):
             if pct > 100 and pct != NO_DATA_U8:
                 raise ValueError(f"LCMN {name}[{idx}]={pct!r} must be 0..=100 or 255")
@@ -633,7 +649,7 @@ def serialize_neighbourhood_binary(
     *,
     version: int = NEIGHBOURHOOD_BIN_VERSION,
 ) -> bytes:
-    """Serialise and validate a NeighbourhoodTable into LCMN v1-v5 bytes.
+    """Serialise and validate a NeighbourhoodTable into LCMN v1-v6 bytes.
 
     Args:
         table: In-memory NeighbourhoodTable to serialise.
@@ -696,7 +712,7 @@ def serialize_neighbourhood_binary(
 
 
 def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
-    """Parse and strictly validate an LCMN v1-v5 `neighbourhood.bin`.
+    """Parse and strictly validate an LCMN v1-v6 `neighbourhood.bin`.
 
     Columns that an older version lacks decode as `NO_DATA_U8` (255).
 
@@ -791,7 +807,7 @@ def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
 
 
 def read_neighbourhood_bin(path: Path) -> NeighbourhoodTable:
-    """Read and validate an LCMN v1-v5 `neighbourhood.bin` from disk.
+    """Read and validate an LCMN v1-v6 `neighbourhood.bin` from disk.
 
     Args:
         path: Path to an LCMN binary file.
@@ -2396,14 +2412,19 @@ def _iter_ofcom_csv_streams(
             yield text_stream
 
 
+# Share of homes and businesses that can get gigabit, 100 Mbps and 30 Mbps.
+type _BroadbandShares = tuple[float, float, float]
+_NO_BROADBAND_SHARES = (NO_DATA_U8, NO_DATA_U8, NO_DATA_U8)
+
+
 def load_ofcom_broadband_coverage(
     source: str | Path = DEFAULT_BROADBAND_COVERAGE_URL,
     *,
     areas: Collection[str] = LONDON_POSTCODE_AREAS,
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
-) -> dict[str, float]:
-    """Load postcode gigabit broadband coverage from Ofcom ZIP or CSV.
+) -> dict[str, _BroadbandShares]:
+    """Load postcode broadband coverage from Ofcom ZIP or CSV.
 
     Args:
         source: Local ZIP/CSV path or HTTP(S) URL.
@@ -2412,7 +2433,8 @@ def load_ofcom_broadband_coverage(
         client: Optional httpx.Client for dependency injection.
 
     Returns:
-        Mapping from normalised postcode to gigabit availability %.
+        Mapping from normalised postcode to the percentages of homes and
+        businesses that can get gigabit, 100 Mbps and 30 Mbps.
 
     Raises:
         FileNotFoundError: If a local `source` path does not exist.
@@ -2422,8 +2444,8 @@ def load_ofcom_broadband_coverage(
             cannot be parsed.
     """
 
-    def _parse(path: Path) -> dict[str, float]:
-        gigabit_by_postcode: dict[str, float] = {}
+    def _parse(path: Path) -> dict[str, _BroadbandShares]:
+        shares_by_postcode: dict[str, _BroadbandShares] = {}
         for text_stream in _iter_ofcom_csv_streams(path, areas):
             reader = csv.reader(text_stream)
             header = next(reader, None)
@@ -2433,14 +2455,28 @@ def load_ofcom_broadband_coverage(
                 header, ("postcode", "postcode_space", "pcds")
             )
             gigabit_col = _resolve_column(
-                header, ("gigabit availability (% premises)", "gigabit_pct", "gigabit")
+                header, ("gigabit availability (% premises)",)
             )
-            if postcode_col is None or gigabit_col is None:
-                raise ValueError("missing postcode or Gigabit availability column")
-            col_indices = {col: idx for idx, col in enumerate(header)}
-            postcode_idx = col_indices[postcode_col]
-            gigabit_idx = col_indices[gigabit_col]
-            min_cols = max(postcode_idx, gigabit_idx) + 1
+            # Ofcom's 'UFBB availability' without a speed means 300 Mbps.
+            ufbb_col = _resolve_column(
+                header, ("ufbb (100mbit/s) availability (% premises)",)
+            )
+            sfbb_col = _resolve_column(header, ("sfbb availability (% premises)",))
+            if (
+                postcode_col is None
+                or gigabit_col is None
+                or ufbb_col is None
+                or sfbb_col is None
+            ):
+                raise ValueError(
+                    "missing postcode, Gigabit, UFBB (100Mbit/s) or SFBB "
+                    "availability column"
+                )
+            postcode_idx, *share_idxs = (
+                header.index(col)
+                for col in (postcode_col, gigabit_col, ufbb_col, sfbb_col)
+            )
+            min_cols = max(postcode_idx, *share_idxs) + 1
             for row in reader:
                 if (
                     len(row) < min_cols
@@ -2448,14 +2484,17 @@ def load_ofcom_broadband_coverage(
                     not in areas
                 ):
                     continue
-                if (gigabit := _parse_optional_float(row[gigabit_idx])) is None or not (
-                    0.0 <= gigabit <= 100.0
-                ):
+                gigabit, ufbb, sfbb = (
+                    _parse_optional_float(row[idx]) for idx in share_idxs
+                )
+                if gigabit is None or ufbb is None or sfbb is None:
                     continue
-                gigabit_by_postcode[postcode] = gigabit
-        if not gigabit_by_postcode:
+                shares = (gigabit, ufbb, sfbb)
+                if all(0.0 <= share <= 100.0 for share in shares):
+                    shares_by_postcode[postcode] = shares
+        if not shares_by_postcode:
             raise ValueError("contained no postcode rows in the area")
-        return gigabit_by_postcode
+        return shares_by_postcode
 
     return _load_source(
         source,
@@ -2560,42 +2599,42 @@ def _encode_positive_u16(value: float | None, *, scale: float = 1.0) -> int:
 class _BroadbandIndex:
     """Per-hex broadband samples plus 500 m nearest-postcode fallback grids."""
 
-    hex_gigabit: dict[int, list[float]]
+    hex_shares: dict[int, list[_BroadbandShares]]
     hex_speed: dict[int, list[float]]
-    gigabit_fallback_grid: _SpatialPointGrid[float]
+    shares_fallback_grid: _SpatialPointGrid[_BroadbandShares]
     speed_fallback_grid: _SpatialPointGrid[float]
 
 
 def _build_broadband_index(
     postcodes: Sequence[_PostcodeRow],
     target_hex_set: set[int],
-    gigabit_by_postcode: dict[str, float],
+    shares_by_postcode: dict[str, _BroadbandShares],
     speed_by_postcode: dict[str, float],
 ) -> _BroadbandIndex:
     """Group postcode broadband metrics by H3 cell and spatial fallback."""
-    hex_gigabit: dict[int, list[float]] = defaultdict(list)
+    hex_shares: dict[int, list[_BroadbandShares]] = defaultdict(list)
     hex_speed: dict[int, list[float]] = defaultdict(list)
-    gigabit_fallback_grid: _SpatialPointGrid[float] = _SpatialPointGrid(
+    shares_fallback_grid: _SpatialPointGrid[_BroadbandShares] = _SpatialPointGrid(
         BROADBAND_FALLBACK_DIST_M
     )
     speed_fallback_grid: _SpatialPointGrid[float] = _SpatialPointGrid(
         BROADBAND_FALLBACK_DIST_M
     )
-    if gigabit_by_postcode or speed_by_postcode:
+    if shares_by_postcode or speed_by_postcode:
         for postcode in postcodes:
             cell = h3_int.latlng_to_cell(postcode.lat, postcode.lon, H3_RESOLUTION)
-            if (gigabit := gigabit_by_postcode.get(postcode.postcode_norm)) is not None:
-                gigabit_fallback_grid.add(postcode.lat, postcode.lon, gigabit)
+            if (shares := shares_by_postcode.get(postcode.postcode_norm)) is not None:
+                shares_fallback_grid.add(postcode.lat, postcode.lon, shares)
                 if cell in target_hex_set:
-                    hex_gigabit[cell].append(gigabit)
+                    hex_shares[cell].append(shares)
             if (speed := speed_by_postcode.get(postcode.postcode_norm)) is not None:
                 speed_fallback_grid.add(postcode.lat, postcode.lon, speed)
                 if cell in target_hex_set:
                     hex_speed[cell].append(speed)
     return _BroadbandIndex(
-        hex_gigabit=hex_gigabit,
+        hex_shares=hex_shares,
         hex_speed=hex_speed,
-        gigabit_fallback_grid=gigabit_fallback_grid,
+        shares_fallback_grid=shares_fallback_grid,
         speed_fallback_grid=speed_fallback_grid,
     )
 
@@ -2605,13 +2644,25 @@ def _resolve_hex_broadband(
     lat: float,
     lon: float,
     broadband_index: _BroadbandIndex,
-) -> tuple[int, int]:
-    """Resolve encoded `(gigabit_pct, median_download_mbps)` for one hex."""
-    if cell in broadband_index.hex_gigabit:
-        gigabit_val: float | None = statistics.fmean(broadband_index.hex_gigabit[cell])
+) -> tuple[tuple[int, int, int], int]:
+    """Resolve encoded availability percentages and typical speed for one hex.
+
+    Returns:
+        Gigabit, 100 Mbps and 30 Mbps availability, and the median download
+        speed in Mbps.
+    """
+    if cell in broadband_index.hex_shares:
+        gigabit, ufbb, sfbb = zip(*broadband_index.hex_shares[cell], strict=True)
+        encoded_shares = (
+            round(statistics.fmean(gigabit)),
+            round(statistics.fmean(ufbb)),
+            round(statistics.fmean(sfbb)),
+        )
+    elif nearest := broadband_index.shares_fallback_grid.nearest(lat, lon):
+        gigabit, ufbb, sfbb = nearest[1]
+        encoded_shares = round(gigabit), round(ufbb), round(sfbb)
     else:
-        fallback_gig = broadband_index.gigabit_fallback_grid.nearest(lat, lon)
-        gigabit_val = fallback_gig[1] if fallback_gig is not None else None
+        encoded_shares = _NO_BROADBAND_SHARES
 
     if cell in broadband_index.hex_speed:
         speed_val: float | None = float(
@@ -2621,13 +2672,7 @@ def _resolve_hex_broadband(
         fallback_spd = broadband_index.speed_fallback_grid.nearest(lat, lon)
         speed_val = fallback_spd[1] if fallback_spd is not None else None
 
-    encoded_gigabit = (
-        min(MAX_GIGABIT_PCT, max(0, round(gigabit_val)))
-        if gigabit_val is not None
-        else NO_DATA_U8
-    )
-    encoded_speed = _encode_positive_u16(speed_val)
-    return encoded_gigabit, encoded_speed
+    return encoded_shares, _encode_positive_u16(speed_val)
 
 
 def _distance_to_walk_mins(dist_m: float) -> int:
@@ -2874,18 +2919,28 @@ def build_neighbourhood_table(
         DEFRA_MAX_DIST_M,
     )
 
-    kept_gigabit: dict[int, int] | None = None
+    kept_shares: dict[int, tuple[int, int, int]] | None = None
     kept_speed: dict[int, int] = {}
     if str(broadband_coverage_source).endswith(".bin"):
         earlier = read_neighbourhood_bin(Path(str(broadband_coverage_source)))
-        kept_gigabit = dict(
-            zip(earlier.hex_h3_indices, earlier.gigabit_pct, strict=True)
+        # An earlier version without 100 and 30 Mbps reads them as unknown.
+        kept_shares = dict(
+            zip(
+                earlier.hex_h3_indices,
+                zip(
+                    earlier.gigabit_pct,
+                    earlier.broadband_100_pct,
+                    earlier.broadband_30_pct,
+                    strict=True,
+                ),
+                strict=True,
+            )
         )
         kept_speed = dict(
             zip(earlier.hex_h3_indices, earlier.median_download_mbps, strict=True)
         )
         broadband_coverage_source = None
-    gigabit_by_postcode = (
+    shares_by_postcode = (
         load_ofcom_broadband_coverage(
             broadband_coverage_source, areas=areas, cache_dir=cache_dir, client=client
         )
@@ -2904,7 +2959,7 @@ def build_neighbourhood_table(
     )
 
     broadband_index = _build_broadband_index(
-        postcodes, set(sorted_hexes), gigabit_by_postcode, speed_by_postcode
+        postcodes, set(sorted_hexes), shares_by_postcode, speed_by_postcode
     )
 
     borough_names: list[str] = []
@@ -2913,7 +2968,7 @@ def build_neighbourhood_table(
     park_mins: list[int] = []
     supermarket_mins: list[int] = []
     gym_mins: list[int] = []
-    gigabit_pcts: list[int] = []
+    broadband_shares: list[tuple[int, int, int]] = []
     median_speeds: list[int] = []
     no2_values: list[int] = []
     pm25_values: list[int] = []
@@ -2979,18 +3034,18 @@ def build_neighbourhood_table(
             if nearest_place is not None and stat_key is not None:
                 stats[stat_key] += 1
 
-        encoded_gigabit, encoded_speed = _resolve_hex_broadband(
+        encoded_shares, encoded_speed = _resolve_hex_broadband(
             cell, lat, lon, broadband_index
         )
-        if kept_gigabit is not None:
+        if kept_shares is not None:
             # Leave areas without a published figure unknown.
-            encoded_gigabit = kept_gigabit.get(cell, NO_DATA_U8)
+            encoded_shares = kept_shares.get(cell, _NO_BROADBAND_SHARES)
             if broadband_performance_source is None:
                 encoded_speed = kept_speed.get(cell, 0)
-        gigabit_pcts.append(encoded_gigabit)
+        broadband_shares.append(encoded_shares)
         median_speeds.append(encoded_speed)
         stats["broadband_hexes"] += int(
-            encoded_gigabit != NO_DATA_U8 or encoded_speed > 0
+            encoded_shares[0] != NO_DATA_U8 or encoded_speed > 0
         )
 
         nearest_no2 = no2_grid.nearest(lat, lon)
@@ -3020,7 +3075,7 @@ def build_neighbourhood_table(
             park_walk_mins=tuple(park_mins),
             supermarket_walk_mins=tuple(supermarket_mins),
             gym_walk_mins=tuple(gym_mins),
-            gigabit_pct=tuple(gigabit_pcts),
+            gigabit_pct=tuple(shares[0] for shares in broadband_shares),
             median_download_mbps=tuple(median_speeds),
             no2_ugm3_x10=tuple(no2_values),
             pm25_ugm3_x10=tuple(pm25_values),
@@ -3032,6 +3087,8 @@ def build_neighbourhood_table(
             noise_db=tuple(noise for noise, _ in noise_flood),
             flood_pct=tuple(flood for _, flood in noise_flood),
             convenience_walk_mins=tuple(convenience_mins),
+            broadband_100_pct=tuple(shares[1] for shares in broadband_shares),
+            broadband_30_pct=tuple(shares[2] for shares in broadband_shares),
         ),
         stats,
         nearest_places,
@@ -3061,7 +3118,7 @@ def build_neighbourhood_snapshot(
 ) -> NeighbourhoodBuildResult:
     """Build and atomically write an LCMN `neighbourhood.bin` snapshot.
 
-    Defaults to LCMN v5 (38 bytes/hex, adding convenience stores) unless
+    Defaults to LCMN v6 (40 bytes/hex, adding 100 and 30 Mbps broadband) unless
     `format_version` requests an older version.
 
     Args:
@@ -3170,6 +3227,8 @@ def build_neighbourhood_snapshot(
     )
     # Mask dropped columns so binary, Parquet, and summary stats match.
     dropped: list[str] = []
+    if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V6:
+        dropped.extend(_V6_COLUMNS)
     if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V5:
         dropped.extend(_V5_COLUMNS)
     if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V4:
@@ -3308,7 +3367,7 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
     nb_parser.set_defaults(handler=lambda _args: (nb_parser.print_help(), 0)[1])
     build_parser = nb_parser.add_subparsers(dest="neighbourhood_command").add_parser(
         "build",
-        help="Build neighbourhood.bin (LCMN v1-v5) from public datasets.",
+        help="Build neighbourhood.bin (LCMN v1-v6) from public datasets.",
     )
     build_parser.add_argument(
         "--walks-bin", type=Path, required=True, help="Input h3_walks.bin."
@@ -3381,6 +3440,6 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
         type=int,
         choices=sorted(NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS),
         default=None,
-        help="LCMN binary format version (defaults to 5; pass 1-4 for older files).",
+        help="LCMN binary format version (defaults to 6; pass 1-5 for older files).",
     )
     build_parser.set_defaults(handler=_run_neighbourhood_build)

@@ -14,12 +14,14 @@ import {
   LCMN_BYTES_PER_HEX_V3,
   LCMN_BYTES_PER_HEX_V4,
   LCMN_BYTES_PER_HEX_V5,
+  LCMN_BYTES_PER_HEX_V6,
   LCMN_HEADER_BYTES,
   LCMN_VERSION_V1,
   LCMN_VERSION_V2,
   LCMN_VERSION_V3,
   LCMN_VERSION_V4,
   LCMN_VERSION_V5,
+  LCMN_VERSION_V6,
   LCMR_HEADER_BYTES,
   LCMR_VERSION_V1,
   LCMR_VERSION_V2,
@@ -324,6 +326,7 @@ function buildRawLcmn(params: {
   schoolColumnsV3?: readonly (readonly number[])[];
   columnsV4?: readonly (readonly number[])[];
   convenienceWalkMins?: readonly number[];
+  columnsV6?: readonly (readonly number[])[];
   stringTable: readonly string[];
   version?: number;
   flags?: number;
@@ -352,15 +355,17 @@ function buildRawLcmn(params: {
   }
 
   const bytesPerHex =
-    version === LCMN_VERSION_V5
-      ? LCMN_BYTES_PER_HEX_V5
-      : version === LCMN_VERSION_V4
-        ? LCMN_BYTES_PER_HEX_V4
-        : version === LCMN_VERSION_V3
-          ? LCMN_BYTES_PER_HEX_V3
-          : version === LCMN_VERSION_V2
-            ? LCMN_BYTES_PER_HEX_V2
-            : LCMN_BYTES_PER_HEX;
+    version === LCMN_VERSION_V6
+      ? LCMN_BYTES_PER_HEX_V6
+      : version === LCMN_VERSION_V5
+        ? LCMN_BYTES_PER_HEX_V5
+        : version === LCMN_VERSION_V4
+          ? LCMN_BYTES_PER_HEX_V4
+          : version === LCMN_VERSION_V3
+            ? LCMN_BYTES_PER_HEX_V3
+            : version === LCMN_VERSION_V2
+              ? LCMN_BYTES_PER_HEX_V2
+              : LCMN_BYTES_PER_HEX;
   const totalBytes =
     LCMN_HEADER_BYTES + bytesPerHex * n + strBytes.byteLength;
   const buf = new ArrayBuffer(totalBytes);
@@ -407,7 +412,7 @@ function buildRawLcmn(params: {
     }
     offset += 2 * n;
   }
-  if (version >= LCMN_VERSION_V2 && version <= LCMN_VERSION_V5) {
+  if (version >= LCMN_VERSION_V2 && version <= LCMN_VERSION_V6) {
     for (const col of [
       params.schoolWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
       params.gpWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
@@ -415,6 +420,7 @@ function buildRawLcmn(params: {
       ...(version >= LCMN_VERSION_V3 ? params.schoolColumnsV3! : []),
       ...(version >= LCMN_VERSION_V4 ? params.columnsV4! : []),
       ...(version >= LCMN_VERSION_V5 ? [params.convenienceWalkMins!] : []),
+      ...(version >= LCMN_VERSION_V6 ? params.columnsV6! : []),
     ]) {
       for (let i = 0; i < n; i += 1) {
         view.setUint8(offset + i, col[i]!);
@@ -2436,7 +2442,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       /mismatch/i,
     );
     expect(() =>
-      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 6 })),
+      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 7 })),
     ).toThrow(/version/i);
     expect(() =>
       parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 0 })),
@@ -2709,7 +2715,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     );
   });
 
-  it("reads the LCMN v3 to v5 columns in order and rejects damaged files", () => {
+  it("reads the LCMN v3 to v6 columns in order and rejects damaged files", () => {
     const params = {
       version: LCMN_VERSION_V3,
       h3Values: sortedBigInts.slice(0, 2),
@@ -2772,7 +2778,11 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(
       /LCMN v5 byte length mismatch/,
     );
-    relabelled[4] = 6;
+    relabelled[4] = LCMN_VERSION_V6;
+    expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(
+      /LCMN v6 byte length mismatch/,
+    );
+    relabelled[4] = 7;
     expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(/version/i);
 
     // An older file says nothing about noise or flooding.
@@ -2798,17 +2808,44 @@ describe("snapshotClient manifest parsing and optional loading", () => {
 
     // Nor does it say anything about convenience stores.
     expect(parsedV4.convenienceWalkMins).toBeUndefined();
-    const v5 = buildRawLcmn({
+    const v5Params = {
       ...v4,
       version: LCMN_VERSION_V5,
       convenienceWalkMins: [1, NEIGHBOURHOOD_NO_DATA_U8],
-    });
+    };
+    const v5 = buildRawLcmn(v5Params);
     expect(v5.byteLength).toBe(LCMN_HEADER_BYTES + 2 * 38 + 3);
-    expect(parseNeighbourhoodBinary(v5)).toEqual({
+    const parsedV5 = parseNeighbourhoodBinary(v5);
+    expect(parsedV5).toEqual({
       ...parsedV4,
       header: { ...header, version: 5 },
       convenienceWalkMins: new Uint8Array([1, NEIGHBOURHOOD_NO_DATA_U8]),
     });
+
+    // Nor who can get 100 or 30 Mbps, which isn't the same as nobody.
+    expect(parsedV5).not.toHaveProperty("broadband100Pct");
+    expect(parsedV5).not.toHaveProperty("broadband30Pct");
+    const v6 = {
+      ...v5Params,
+      version: LCMN_VERSION_V6,
+      columnsV6: [
+        [0, 62],
+        [NEIGHBOURHOOD_NO_DATA_U8, 100],
+      ],
+    };
+    const v6Bytes = buildRawLcmn(v6);
+    expect(v6Bytes.byteLength).toBe(LCMN_HEADER_BYTES + 2 * 40 + 3);
+    expect(parseNeighbourhoodBinary(v6Bytes)).toEqual({
+      ...parsedV5,
+      header: { ...header, version: 6 },
+      broadband100Pct: new Uint8Array([0, 62]),
+      broadband30Pct: new Uint8Array([NEIGHBOURHOOD_NO_DATA_U8, 100]),
+    });
+    expect(() =>
+      parseNeighbourhoodBinary(
+        buildRawLcmn({ ...v6, columnsV6: [[0, 62], [101, 100]] }),
+      ),
+    ).toThrow(/broadband percentages/);
   });
 
   it("reads station areas and ignores malformed ones without rejecting the manifest", () => {

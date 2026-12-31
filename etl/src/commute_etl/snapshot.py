@@ -1078,7 +1078,7 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
     (LCMR v1/v2/v3), `manifest.json` (Schema v1), optional `h3_cycles.bin`
     (LCMW v1), optional `timetable_buses.bin` (LCMT v1) +
     `h3_walks_buses.bin` (LCMW v1), optional `crime.bin` (LCMC v1), and
-    optional `neighbourhood.bin` (LCMN v1-v5) with its optional `places.bin`
+    optional `neighbourhood.bin` (LCMN v1-v6) with its optional `places.bin`
     (LCMP v1-v2), and verifies cross-file consistency:
       - `walks.num_stations <= timetable.num_stops`
       - `manifest.stations == walks.num_stations`
@@ -1753,7 +1753,7 @@ def build_snapshot(
             `build_crime`.
         crime_client: Optional httpx.Client for police data outside London.
         neighbourhood_bin_path: Optional pre-built `neighbourhood.bin`
-            (LCMN v1-v5) to copy and validate (mutually exclusive with
+            (LCMN v1-v6) to copy and validate (mutually exclusive with
             `build_neighbourhood`). A matching `places.bin` in the same
             folder is copied too.
         build_neighbourhood: Build optional `neighbourhood.bin` from public
@@ -3332,7 +3332,7 @@ def register_snapshot_commands(subparsers: Any) -> None:
         type=Path,
         default=None,
         help=(
-            "Optional pre-built neighbourhood.bin (LCMN v1-v5) to copy and "
+            "Optional pre-built neighbourhood.bin (LCMN v1-v6) to copy and "
             "validate, with the matching places.bin beside it if there is one."
         ),
     )
@@ -3340,7 +3340,7 @@ def register_snapshot_commands(subparsers: Any) -> None:
         "--build-neighbourhood",
         action="store_true",
         help=(
-            "Build optional neighbourhood.bin (LCMN v5) and places.bin from "
+            "Build optional neighbourhood.bin (LCMN v6) and places.bin from "
             "public London datasets (mutually exclusive with --neighbourhood-bin)."
         ),
     )
