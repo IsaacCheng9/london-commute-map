@@ -10,12 +10,6 @@ import {
   LCMD_HEADER_BYTES,
   LCMD_PROFILE_BYTES,
   LCMN_BYTES_PER_HEX,
-  LCMN_BYTES_PER_HEX_V2,
-  LCMN_BYTES_PER_HEX_V3,
-  LCMN_BYTES_PER_HEX_V4,
-  LCMN_BYTES_PER_HEX_V5,
-  LCMN_BYTES_PER_HEX_V6,
-  LCMN_BYTES_PER_HEX_V7,
   LCMN_HEADER_BYTES,
   LCMN_VERSION_V1,
   LCMN_VERSION_V2,
@@ -359,20 +353,7 @@ function buildRawLcmn(params: {
     }
   }
 
-  const bytesPerHex =
-    version === LCMN_VERSION_V7
-      ? LCMN_BYTES_PER_HEX_V7
-      : version === LCMN_VERSION_V6
-        ? LCMN_BYTES_PER_HEX_V6
-        : version === LCMN_VERSION_V5
-          ? LCMN_BYTES_PER_HEX_V5
-          : version === LCMN_VERSION_V4
-            ? LCMN_BYTES_PER_HEX_V4
-            : version === LCMN_VERSION_V3
-              ? LCMN_BYTES_PER_HEX_V3
-              : version === LCMN_VERSION_V2
-                ? LCMN_BYTES_PER_HEX_V2
-                : LCMN_BYTES_PER_HEX;
+  const bytesPerHex = LCMN_BYTES_PER_HEX.get(version) ?? 24;
   const totalBytes =
     LCMN_HEADER_BYTES + bytesPerHex * n + strBytes.byteLength;
   const buf = new ArrayBuffer(totalBytes);

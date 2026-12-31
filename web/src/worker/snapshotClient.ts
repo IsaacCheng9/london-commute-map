@@ -45,13 +45,16 @@ const DRIVES_TIMEOUT_MS = 20_000;
 /** Allow longer than for crime, as this file is larger and links can need it. */
 export const OPTIONAL_CYCLES_TIMEOUT_MS = 30_000;
 export const LCMN_HEADER_BYTES = 16;
-export const LCMN_BYTES_PER_HEX = 24;
-export const LCMN_BYTES_PER_HEX_V2 = 27;
-export const LCMN_BYTES_PER_HEX_V3 = 35;
-export const LCMN_BYTES_PER_HEX_V4 = 37;
-export const LCMN_BYTES_PER_HEX_V5 = 38;
-export const LCMN_BYTES_PER_HEX_V6 = 40;
-export const LCMN_BYTES_PER_HEX_V7 = 46;
+/** Bytes for each area, by file version. */
+export const LCMN_BYTES_PER_HEX: ReadonlyMap<number, number> = new Map([
+  [LCMN_VERSION_V1, 24],
+  [LCMN_VERSION_V2, 27],
+  [LCMN_VERSION_V3, 35],
+  [LCMN_VERSION_V4, 37],
+  [LCMN_VERSION_V5, 38],
+  [LCMN_VERSION_V6, 40],
+  [LCMN_VERSION_V7, 46],
+]);
 // List the v3 school columns in file order. The v2 `schoolWalkMins` column
 // already covers Good or better schools of any type.
 export const LCMN_V3_SCHOOL_COLUMNS = [
@@ -719,15 +722,7 @@ export function parseNeighbourhoodBinary(
     bytes,
     "LCMN",
     LCMN_HEADER_BYTES,
-    [
-      LCMN_VERSION_V1,
-      LCMN_VERSION_V2,
-      LCMN_VERSION_V3,
-      LCMN_VERSION_V4,
-      LCMN_VERSION_V5,
-      LCMN_VERSION_V6,
-      LCMN_VERSION_V7,
-    ],
+    [...LCMN_BYTES_PER_HEX.keys()],
   );
 
   const numHexes = view.getUint32(8, true);
@@ -744,20 +739,7 @@ export function parseNeighbourhoodBinary(
     );
   }
 
-  const bytesPerHex =
-    version === LCMN_VERSION_V7
-      ? LCMN_BYTES_PER_HEX_V7
-      : version === LCMN_VERSION_V6
-        ? LCMN_BYTES_PER_HEX_V6
-        : version === LCMN_VERSION_V5
-          ? LCMN_BYTES_PER_HEX_V5
-          : version === LCMN_VERSION_V4
-            ? LCMN_BYTES_PER_HEX_V4
-            : version === LCMN_VERSION_V3
-              ? LCMN_BYTES_PER_HEX_V3
-              : version === LCMN_VERSION_V2
-                ? LCMN_BYTES_PER_HEX_V2
-                : LCMN_BYTES_PER_HEX;
+  const bytesPerHex = LCMN_BYTES_PER_HEX.get(version)!;
   const expectedLength =
     LCMN_HEADER_BYTES + bytesPerHex * numHexes + stringTableBytes;
   if (bytes.byteLength !== expectedLength) {
