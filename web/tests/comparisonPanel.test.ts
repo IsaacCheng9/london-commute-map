@@ -1504,7 +1504,7 @@ describe("ComparisonPanel", () => {
         mode: "tram",
       },
       {
-        label: "River",
+        label: "River Bus",
         className: "mode-tag mode-tag--river_bus",
         mode: "river_bus",
       },

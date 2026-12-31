@@ -42,12 +42,9 @@ const DRAWINGS: Readonly<Record<TransitMode, ReactNode>> = {
       <path d="M1 10.8h14M8 11v4" />
     </>
   ),
+  // The front of a double-decker, with its mirrors out.
   bus: (
-    <>
-      <path d="M3 2h10a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 13 12H3a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 3 2z" />
-      <path d="M1.5 5.5h13M1.5 8.8h13" />
-      <path d="M4.7 13.2h.01M11.3 13.2h.01" strokeWidth="2.8" />
-    </>
+    <Solid d="M4 .3h8a1.7 1.7 0 0 1 1.7 1.7v5h1.8v3.4h-1.8V14h-.9v1.8h-2.6V14H5.8v1.8H3.2V14h-.9v-3.6H.5V7h1.8V2A1.7 1.7 0 0 1 4 .3zM4 2v3h8V2zM4 7.2v3.2h8V7.2zM4 12.2a.8.8 0 0 0 1.6 0 .8.8 0 0 0-1.6 0zM10.4 12.2a.8.8 0 0 0 1.6 0 .8.8 0 0 0-1.6 0z" />
   ),
   // A tram under its wire.
   tram: (

@@ -42,7 +42,7 @@ const COMPACT_MODE_LABELS: Readonly<
   dlr: "DLR",
   bus: "Bus",
   tram: "Tram",
-  river_bus: "River",
+  river_bus: "River Bus",
 };
 
 function formatCompactMinutes(value: number | null): string {
