@@ -1920,7 +1920,7 @@ export class WasmEngine {
         const avoidsHighSpeed =
           isFast[id] &&
           other.total <= route.total &&
-          (route.isDriven || !other.isDriven);
+          other.isDriven === route.isDriven;
         return addRoute(avoidsHighSpeed ? other : route, id);
       });
     });
@@ -2108,10 +2108,11 @@ export class WasmEngine {
         maskShift > 0 && best.legs.some((leg) => isHighSpeed(leg.routeName));
       const other = isFast ? explainPin(targets, 0) : null;
       const isSlower = other !== null && other.total > best.total;
-      // Slower trains can make a drive worth it that isn't with faster ones, so
-      // don't swap to them for that.
-      const addsDrive = best.accessMode !== "drive" && other?.accessMode === "drive";
-      const avoidsHighSpeed = other !== null && !isSlower && !addsDrive;
+      // Slower trains can make a drive worth it that isn't with faster ones, or
+      // the other way round. Don't swap then, as a bad day must go the same way.
+      const changesWay =
+        (best.accessMode === "drive") !== (other?.accessMode === "drive");
+      const avoidsHighSpeed = other !== null && !isSlower && !changesWay;
       const pin = avoidsHighSpeed ? other : best;
       const shownMins = pin.walkOnly ? pin.directWalk : pin.scheduledTotal;
       return {
