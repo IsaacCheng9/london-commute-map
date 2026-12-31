@@ -89,7 +89,7 @@ npx wrangler pages project create london-commute-map --production-branch=main
 
 See [web/.env.example](../web/.env.example) for local development equivalents.
 
-During deployment, [.github/workflows/pages-deploy.yml](../.github/workflows/pages-deploy.yml) compiles `router-wasm` for `wasm32-unknown-unknown`, runs `wasm-bindgen --target web`, and bundles `router_wasm.js` and `router_wasm_bg.wasm` into `web/dist/wasm/`. Because `VITE_WASM_URL` defaults to `/wasm/router_wasm.js`, R2 only needs binary snapshots and `.pmtiles` unless you explicitly override `VITE_WASM_URL`.
+During deployment, [.github/workflows/pages-deploy.yml](../.github/workflows/pages-deploy.yml) compiles `router-wasm` for `wasm32-unknown-unknown`, runs `wasm-bindgen --target web`, and bundles `router_wasm.js` and `router_wasm_bg.wasm` into `web/dist/wasm/`. Because `VITE_WASM_URL` defaults to `/wasm/router_wasm.js`, R2 only needs binary snapshots and `.pmtiles` unless you explicitly override `VITE_WASM_URL`. If the engine's code hasn't changed, it reuses the last build instead.
 
 Pushes to `main` touching `web/**`, `engine/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, or `.github/workflows/pages-deploy.yml` stay skipped until `CLOUDFLARE_PAGES_PROJECT` is set, so CI stays green before hosting is activated. Once configured, trigger the first deployment from the **Actions** tab (**Deploy Web to Cloudflare Pages -> Run workflow**, choosing `production` or `preview`) or push a change under `web/` or `engine/`.
 
