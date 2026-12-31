@@ -11,12 +11,11 @@ use crate::raptor::{
     TRIP_CANCELLED, UNREACHABLE, run_raptor,
 };
 use crate::snapshot::{
-    DelayTable, MAX_CANCEL_BPS, MAX_WALK_MINS, NO_DELAY_PROFILE, RentTable, Timetable, TransitMode,
-    WalkTable,
+    DelayTable, MAX_CANCEL_BPS, MAX_WALK_MINS, RentTable, Timetable, TransitMode, WalkTable,
 };
 
-/// Default number of Monte Carlo perturbation draws.
-pub const DEFAULT_NUM_DRAWS: u16 = 50;
+/// Default number of simulated days. The map uses the same for rail alone.
+pub const DEFAULT_NUM_DRAWS: u16 = 100;
 
 /// Correlation coefficient (`rho`) coupling trips that share a `profile_id` in
 /// each Monte Carlo draw via a one-factor Gaussian copula.
@@ -32,11 +31,6 @@ pub const DELAY_PROFILE_CORRELATION: f64 = 0.75;
 
 /// Quantile probability knots corresponding to the 9 stored delay quantiles.
 const QUANTILE_PROBS: [f64; 9] = [0.10, 0.25, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95, 0.99];
-
-/// Normal values just under each of [`QUANTILE_PROBS`], rounded down.
-const QUANTILE_NORMALS: [f64; 9] = [
-    -1.282, -0.675, -0.001, 0.253, 0.524, 0.841, 1.281, 1.644, 2.326,
-];
 
 /// `SplitMix64` mixing function used to derive independent per-draw seeds.
 #[inline]
@@ -130,39 +124,6 @@ pub fn sample_delay_mins(quantiles_s: &[i16], u: f64) -> u16 {
     }
 }
 
-/// Marsaglia polar standard-normal sampler that caches the spare variate
-/// across consecutive draws.
-#[derive(Default)]
-struct PolarNormal {
-    spare: Option<(f64, f64, Option<f64>)>,
-}
-
-impl PolarNormal {
-    /// Draw the next value, or only use up its random numbers unless `is_used`.
-    #[inline]
-    fn next(&mut self, rng: &mut Xoshiro256StarStar, is_used: bool) -> f64 {
-        let (x, s, scale) = self.spare.take().unwrap_or_else(|| {
-            loop {
-                let u = 2.0 * rng.next_f64() - 1.0;
-                let v = 2.0 * rng.next_f64() - 1.0;
-                let s = u * u + v * v;
-                if s > 0.0 && s < 1.0 {
-                    self.spare = Some((v, s, None));
-                    break (u, s, None);
-                }
-            }
-        });
-        if !is_used {
-            return 0.0;
-        }
-        let scale = scale.unwrap_or_else(|| (-2.0 * s.ln() / s).sqrt());
-        if let Some(spare) = &mut self.spare {
-            spare.2 = Some(scale);
-        }
-        x * scale
-    }
-}
-
 /// Approximate the standard normal CDF `Phi(x)` via Abramowitz and Stegun
 /// formula 7.1.26 for `erfc` (max error `7.5e-8`), clamped to `[0.0, 1.0]`.
 #[inline]
@@ -182,94 +143,111 @@ fn normal_cdf(x: f64) -> f64 {
     cdf.clamp(0.0, 1.0)
 }
 
-/// Fill `out_delays` with sampled trip perturbations for one Monte Carlo draw.
+/// Invert [`normal_cdf`] by halving the range, as only a few values need it.
+fn normal_quantile(share: f64) -> f64 {
+    let (mut low, mut high) = (-8.0, 8.0);
+    for _ in 0..50 {
+        let middle = f64::midpoint(low, high);
+        if normal_cdf(middle) < share {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+/// Steps in a table of delays by normal value, from -4 to 4.
+const DELAY_STEPS: usize = 1024;
+
+/// Delays of the trips that matter, spread evenly over the simulated days.
 ///
-/// Correlate delays across trips that share a `profile_id` via a one-factor
-/// Gaussian copula with correlation [`DELAY_PROFILE_CORRELATION`] so frequent
-/// corridors do not collapse their P90 tail under RAPTOR re-optimisation, while
-/// keeping single-trip marginals exact and cancellations independent per trip.
-pub fn sample_trip_perturbation(
-    timetable: &Timetable,
-    delays: &DelayTable,
-    window_mask: u8,
-    rng: &mut Xoshiro256StarStar,
-    out_delays: &mut [u16],
-) {
-    sample_used_trips(timetable, delays, window_mask, |_| true, rng, out_delays);
+/// Give each line and each trip its own shuffled copy of the same evenly
+/// spaced normal values, one a day. Independent draws would leave some lines
+/// with too many bad days and others with too few, and need several times as
+/// many days for the same accuracy.
+struct SpreadDelays {
+    trips: Vec<usize>,
+    /// Minutes late by trip, then by day.
+    delays: Vec<u16>,
+    num_days: usize,
 }
 
-/// Return the normal value under which a trip's delay rounds to nothing. Most
-/// trips run on time, and this saves the slow maths for the others.
-fn on_time_below(quantiles_s: &[i16]) -> f64 {
-    let on_time = quantiles_s.iter().take_while(|&&delay_s| delay_s < 30);
-    match on_time.count() {
-        0 => f64::NEG_INFINITY,
-        count => QUANTILE_NORMALS[count - 1],
+impl SpreadDelays {
+    /// Sample `num_days` days for the trips marked in `used`.
+    ///
+    /// Each trip has its own seed, so its delays are the same in every search.
+    fn new(
+        timetable: &Timetable,
+        delays: &DelayTable,
+        used: &[bool],
+        num_days: u16,
+        seed: u64,
+    ) -> Self {
+        let days = usize::from(num_days);
+        let normals: Vec<f64> = (0..days)
+            .map(|day| normal_quantile((day as f64 + 0.5) / days as f64))
+            .collect();
+        let mut order: Vec<u16> = Vec::with_capacity(days);
+        let mut shuffle = |rng: &mut Xoshiro256StarStar, weight: f64, out: &mut Vec<f64>| {
+            order.clear();
+            order.extend(0..num_days);
+            for i in (1..days).rev() {
+                order.swap(i, rng.next_bounded_u16(i as u16 + 1).into());
+            }
+            out.clear();
+            out.extend(order.iter().map(|&i| weight * normals[usize::from(i)]));
+        };
+        let lines: Vec<(Vec<f64>, Vec<u16>)> = (0..delays.num_profiles())
+            .map(|line| {
+                let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(!seed) ^ line as u64);
+                let mut shared = Vec::new();
+                shuffle(&mut rng, DELAY_PROFILE_CORRELATION.sqrt(), &mut shared);
+                let delay_at = |step: usize| {
+                    let x = (step as f64 + 0.5) * 8.0 / DELAY_STEPS as f64 - 4.0;
+                    sample_delay_mins(delays.quantiles(line), normal_cdf(x))
+                };
+                (shared, (0..DELAY_STEPS).map(delay_at).collect())
+            })
+            .collect();
+
+        let trips: Vec<usize> = (0..used.len()).filter(|&trip| used[trip]).collect();
+        let mut sampled = vec![0; trips.len() * days];
+        let mut own = Vec::new();
+        for (&trip, sampled) in trips.iter().zip(sampled.chunks_mut(days.max(1))) {
+            // Trips without a known profile always run on time.
+            let line = usize::from(timetable.trip_delay_profile_id[trip]);
+            let Some((shared, delay_at)) = lines.get(line) else {
+                continue;
+            };
+            let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(seed) ^ trip as u64);
+            shuffle(&mut rng, (1.0 - DELAY_PROFILE_CORRELATION).sqrt(), &mut own);
+            for ((mins, shared), own) in sampled.iter_mut().zip(shared).zip(&own) {
+                let step = (shared + own + 4.0) * (DELAY_STEPS as f64 / 8.0);
+                *mins = delay_at[(step as usize).min(DELAY_STEPS - 1)];
+            }
+            // Cancel as many days as expected, rounded up or down at random.
+            // Choose them for each trip, so a line never loses every train.
+            let share = f64::from(delays.p_cancel_bps[line]) / f64::from(MAX_CANCEL_BPS);
+            let mut left = (share * days as f64 + rng.next_f64()) as usize;
+            while left > 0 {
+                let mins = &mut sampled[usize::from(rng.next_bounded_u16(num_days))];
+                left -= usize::from(*mins != TRIP_CANCELLED);
+                *mins = TRIP_CANCELLED;
+            }
+        }
+        Self {
+            trips,
+            delays: sampled,
+            num_days: days,
+        }
     }
-}
 
-/// Sample trips like [`sample_trip_perturbation`], but leave out the slow maths
-/// for unused ones. They still take their random numbers, so that each trip's
-/// delay is the same in every search.
-fn sample_used_trips(
-    timetable: &Timetable,
-    delays: &DelayTable,
-    window_mask: u8,
-    is_used: impl Fn(usize) -> bool,
-    rng: &mut Xoshiro256StarStar,
-    out_delays: &mut [u16],
-) {
-    let num_profiles = delays.num_profiles();
-    debug_assert_eq!(out_delays.len(), timetable.num_trips());
-
-    // Draw one shared standard normal factor per profile once per MC draw so
-    // the inner trip loop performs no heap allocations.
-    let rho_sqrt = DELAY_PROFILE_CORRELATION.sqrt();
-    let one_minus_rho_sqrt = (1.0 - DELAY_PROFILE_CORRELATION).sqrt();
-    let mut normal = PolarNormal::default();
-    let mut scaled_profile_shocks = Vec::with_capacity(num_profiles);
-    for _ in 0..num_profiles {
-        scaled_profile_shocks.push(rho_sqrt * normal.next(rng, true));
-    }
-
-    let on_time_below: Vec<f64> = (0..num_profiles)
-        .map(|profile_id| on_time_below(delays.quantiles(profile_id)))
-        .collect();
-
-    for (trip_id, slot) in out_delays.iter_mut().enumerate() {
-        if (timetable.trip_window_mask[trip_id] & window_mask) == 0 {
-            *slot = 0;
-            continue;
+    /// Copy one day's delays into a list of every trip.
+    fn copy_day(&self, day: usize, trip_delays: &mut [u16]) {
+        for (&trip, mins) in self.trips.iter().zip(self.delays.chunks(self.num_days)) {
+            trip_delays[trip] = mins[day];
         }
-        let profile_raw = timetable.trip_delay_profile_id[trip_id];
-        if profile_raw == NO_DELAY_PROFILE {
-            *slot = 0;
-            continue;
-        }
-        let profile_id = usize::from(profile_raw);
-        if profile_id >= num_profiles {
-            *slot = 0;
-            continue;
-        }
-        // Keep cancellations independent per trip so one bad draw does not
-        // cancel an entire line or bus network.
-        let p_cancel = delays.p_cancel_bps[profile_id];
-        if p_cancel > 0 && rng.next_bounded_u16(MAX_CANCEL_BPS) < p_cancel {
-            *slot = TRIP_CANCELLED;
-            continue;
-        }
-        let is_used = is_used(trip_id);
-        let eps = normal.next(rng, is_used);
-        if !is_used {
-            continue;
-        }
-        let x = scaled_profile_shocks[profile_id] + one_minus_rho_sqrt * eps;
-        if x < on_time_below[profile_id] {
-            *slot = 0;
-            continue;
-        }
-        let u = normal_cdf(x);
-        *slot = sample_delay_mins(delays.quantiles(profile_id), u);
     }
 }
 
@@ -462,6 +440,42 @@ fn percentile_sorted(sorted: &[u16], pct: usize) -> u16 {
     sorted[idx]
 }
 
+/// Return the bad-day time, which about 1 day in 10 is worse than, from sorted
+/// days.
+///
+/// Average the days from the 87th to the 93rd percentile, as any one of them
+/// is down to luck. Where missing a train costs half an hour, that can land on
+/// a time that nobody would ever take, so use the nearest real day instead.
+fn bad_day_mins(sorted: &[u16]) -> u16 {
+    const FURTHEST_MINS: f64 = 2.0;
+    let day = percentile_sorted(sorted, 90);
+    if day == UNREACHABLE {
+        return UNREACHABLE;
+    }
+    // Days out of reach count as the longest of the others.
+    let reached = &sorted[..sorted.partition_point(|&mins| mins != UNREACHABLE)];
+    let longest = reached[reached.len() - 1];
+    let (from, to) = (sorted.len() as f64 * 0.87, sorted.len() as f64 * 0.93);
+    let total: f64 = (0..sorted.len())
+        .map(|i| {
+            let share = (to.min(i as f64 + 1.0) - from.max(i as f64)).max(0.0);
+            share * f64::from(sorted[i].min(longest))
+        })
+        .sum();
+    let average = total / (to - from);
+    let away = |mins: u16| (f64::from(mins) - average).abs();
+    let nearest = reached
+        .iter()
+        .copied()
+        .min_by(|&a, &b| away(a).total_cmp(&away(b)))
+        .unwrap_or(day);
+    if away(nearest) > FURTHEST_MINS {
+        nearest
+    } else {
+        average.round() as u16
+    }
+}
+
 fn aggregate_draws(
     num_stops: usize,
     scheduled_mins: Vec<u16>,
@@ -490,7 +504,7 @@ fn aggregate_draws(
         }
         scratch.sort_unstable();
         p50_mins[stop] = percentile_sorted(&scratch, 50);
-        p90_mins[stop] = percentile_sorted(&scratch, 90);
+        p90_mins[stop] = bad_day_mins(&scratch);
     }
 
     MonteCarloStationResult {
@@ -526,48 +540,17 @@ pub fn plan_and_simulate(
 
     let num_stops = timetable.num_stops();
     let (search, plan) = Search::plan(timetable, query, Some(CHOICE_MINS), num_draws > 0);
-    let (mask, used) = (query.window_mask, search.used_trips());
+    let spread = SpreadDelays::new(timetable, delays, &search.used_trips(), num_draws, seed);
     let mut draw_matrix = vec![UNREACHABLE; usize::from(num_draws) * num_stops];
     let mut pass = search.day_pass();
     let mut trip_delays = vec![0u16; timetable.num_trips()];
-    for (draw_idx, row) in draw_matrix.chunks_mut(num_stops).enumerate() {
-        sample_draw(
-            timetable,
-            delays,
-            mask,
-            &used,
-            seed,
-            draw_idx,
-            &mut trip_delays,
-        );
+    for (day, row) in draw_matrix.chunks_mut(num_stops).enumerate() {
+        spread.copy_day(day, &mut trip_delays);
         search.time_day(&mut pass, &trip_delays, row);
     }
     let scheduled_mins = plan.durations.clone();
     let times = aggregate_draws(num_stops, scheduled_mins, &draw_matrix, num_draws, seed);
     Ok((plan, times))
-}
-
-/// Sample the delays for one draw, independently of the other draws.
-fn sample_draw(
-    timetable: &Timetable,
-    delays: &DelayTable,
-    window_mask: u8,
-    used: &[bool],
-    seed: u64,
-    draw_idx: usize,
-    trip_delays: &mut [u16],
-) {
-    let draw_seed = splitmix64(seed.wrapping_add(draw_idx as u64));
-    let mut rng = Xoshiro256StarStar::seed_from_u64(draw_seed);
-    let is_used = |trip: usize| used[trip];
-    sample_used_trips(
-        timetable,
-        delays,
-        window_mask,
-        is_used,
-        &mut rng,
-        trip_delays,
-    );
 }
 
 /// Runs parallel (`rayon`) Monte Carlo RAPTOR with bit-for-bit identical results
@@ -585,15 +568,15 @@ pub fn run_monte_carlo_parallel(
 
     let num_stops = timetable.num_stops();
     let (search, plan) = Search::plan(timetable, query, Some(CHOICE_MINS), true);
-    let (mask, used) = (query.window_mask, search.used_trips());
+    let spread = SpreadDelays::new(timetable, delays, &search.used_trips(), num_draws, seed);
     let mut draw_matrix = vec![UNREACHABLE; usize::from(num_draws) * num_stops];
     draw_matrix
         .par_chunks_mut(num_stops)
         .enumerate()
         .for_each_init(
             || (search.day_pass(), vec![0u16; timetable.num_trips()]),
-            |(pass, trip_delays), (draw_idx, row)| {
-                sample_draw(timetable, delays, mask, &used, seed, draw_idx, trip_delays);
+            |(pass, trip_delays), (day, row)| {
+                spread.copy_day(day, trip_delays);
                 search.time_day(pass, trip_delays, row);
             },
         );
@@ -1260,22 +1243,18 @@ pub fn collect_hex_routes(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        QUANTILE_NORMALS, QUANTILE_PROBS, Xoshiro256StarStar, normal_cdf, on_time_below,
-        sample_delay_mins, sample_used_trips,
-    };
+    use super::{SpreadDelays, bad_day_mins, normal_cdf};
     use crate::fixtures::build_london_validation_fixture;
-    use crate::snapshot::WINDOW_WEEKDAY_AM;
+    use crate::raptor::UNREACHABLE;
 
     #[test]
-    fn leaving_out_unused_trips_keeps_the_delays_of_the_others() {
+    fn a_trip_has_the_same_delays_whichever_other_trips_matter() {
         let fixture = build_london_validation_fixture();
         let (timetable, delays) = (&fixture.timetable, &fixture.delays);
         let sample = |is_used: fn(usize) -> bool| {
-            let mut rng = Xoshiro256StarStar::seed_from_u64(3);
+            let used: Vec<bool> = (0..timetable.num_trips()).map(is_used).collect();
             let mut out = vec![0; timetable.num_trips()];
-            let mask = WINDOW_WEEKDAY_AM;
-            sample_used_trips(timetable, delays, mask, is_used, &mut rng, &mut out);
+            SpreadDelays::new(timetable, delays, &used, 20, 3).copy_day(7, &mut out);
             out
         };
         let (every, some) = (sample(|_| true), sample(|trip| trip % 3 == 0));
@@ -1284,15 +1263,45 @@ mod tests {
     }
 
     #[test]
-    fn trips_count_as_on_time_only_when_the_slow_maths_agrees() {
-        for (normal, prob) in QUANTILE_NORMALS.into_iter().zip(QUANTILE_PROBS) {
-            assert!((prob - 0.001..prob).contains(&normal_cdf(normal)));
+    fn every_trip_gets_its_fair_share_of_bad_days() {
+        // Left to chance, some trips would be over 2 minutes later on average.
+        let fixture = build_london_validation_fixture();
+        let timetable = &fixture.timetable;
+        let mut delays = fixture.delays.clone();
+        delays.p_cancel_bps.fill(0);
+        for line in delays.delay_quantiles_s.chunks_mut(9) {
+            // Go up in step with the normal value, from 0 to 60 minutes.
+            line.copy_from_slice(&[1031, 1395, 1800, 1952, 2115, 2305, 2569, 2787, 3196]);
         }
-        let quantiles_s = [-60, 0, 29, 30, 60, 90, 120, 180, 240];
-        assert_eq!(on_time_below(&quantiles_s), QUANTILE_NORMALS[2]);
-        assert_eq!(sample_delay_mins(&quantiles_s, 0.5), 0);
-        assert_eq!(sample_delay_mins(&quantiles_s, 0.6), 1);
-        assert_eq!(on_time_below(&[30; 9]), f64::NEG_INFINITY);
+        let used = vec![true; timetable.num_trips()];
+        let spread = SpreadDelays::new(timetable, &delays, &used, 100, 42);
+        let totals: Vec<u32> = (spread.delays.chunks(100))
+            .map(|days| days.iter().copied().map(u32::from).sum())
+            .collect();
+        let (least, most) = (totals.iter().min().unwrap(), totals.iter().max().unwrap());
+        assert!(most - least < 120, "{least} to {most} minutes in 100 days");
+    }
+
+    #[test]
+    fn a_bad_day_is_a_time_that_someone_could_take() {
+        // Spread from 0 to 50 minutes, 1 day in 10 takes more than 45.
+        let days: Vec<u16> = (1..=100).map(|day| day / 2).collect();
+        assert_eq!(bad_day_mins(&days), 45);
+        // Most days take 40 minutes, but a missed train makes it 70. Never
+        // show 55, which no train gives.
+        for late_days in 0..=20 {
+            let mut days = vec![40; 100 - late_days];
+            days.extend(vec![70; late_days]);
+            let shown = bad_day_mins(&days);
+            assert!(days.contains(&shown), "{late_days} late days: {shown}");
+            assert!((8..=12).contains(&late_days) || shown == if late_days < 8 { 40 } else { 70 });
+        }
+        // A few days out of reach are not the bad day, and must not stretch it.
+        let mut days: Vec<u16> = (1..=92).map(|day| day / 2).collect();
+        days.extend([UNREACHABLE; 8]);
+        assert_eq!(bad_day_mins(&days), 45);
+        days.extend([UNREACHABLE; 8]);
+        assert_eq!(bad_day_mins(&days), UNREACHABLE);
     }
 
     #[test]

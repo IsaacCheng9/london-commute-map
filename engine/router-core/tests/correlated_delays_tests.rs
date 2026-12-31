@@ -1,249 +1,156 @@
 #![forbid(unsafe_code)]
 
 use router_core::fixtures::{TimetableBuilder, build_london_validation_fixture};
-use router_core::monte_carlo::{
-    DEFAULT_NUM_DRAWS, Xoshiro256StarStar, run_monte_carlo_sequential, sample_trip_perturbation,
-    splitmix64,
-};
-use router_core::raptor::{RaptorQuery, TRIP_CANCELLED, UNREACHABLE};
+use router_core::monte_carlo::{DEFAULT_NUM_DRAWS, run_monte_carlo_sequential};
+use router_core::raptor::{RaptorQuery, UNREACHABLE};
 use router_core::snapshot::{
-    DelayTable, MAX_CANCEL_BPS, NO_DELAY_PROFILE, Timetable, TransitMode, WINDOW_SATURDAY_LATE,
-    WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_PM,
+    DelayTable, MAX_CANCEL_BPS, NO_DELAY_PROFILE, Timetable, TransitMode, WINDOW_WEEKDAY_AM,
 };
 
-/// Compute the nearest-rank percentile (`1..=100`) from an unsorted slice.
-fn nearest_rank_percentile(values: &[u16], pct: usize) -> u16 {
-    let mut sorted = values.to_vec();
-    sorted.sort_unstable();
-    let rank = (sorted.len() * pct).div_ceil(100);
-    sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
-}
+/// Minutes late on a typical London bus, from the 10th percentile to the 99th.
+/// The median is 2 minutes and the 90th percentile 7.
+const BUS_QUANTILES_S: [i16; 9] = [0, 60, 120, 180, 240, 300, 420, 540, 720];
 
-/// Compute the sample Pearson correlation coefficient between two equal-length
-/// series.
-fn pearson_correlation(xs: &[f64], ys: &[f64]) -> f64 {
-    assert_eq!(xs.len(), ys.len());
-    let n = xs.len() as f64;
-    let mean_x = xs.iter().sum::<f64>() / n;
-    let mean_y = ys.iter().sum::<f64>() / n;
-
-    let mut cov = 0.0;
-    let mut var_x = 0.0;
-    let mut var_y = 0.0;
-    for (&x, &y) in xs.iter().zip(ys.iter()) {
-        let dx = x - mean_x;
-        let dy = y - mean_y;
-        cov += dx * dy;
-        var_x += dx * dx;
-        var_y += dy * dy;
+/// Give each line its own delays and share of trips cancelled.
+fn delay_table(lines: &[([i16; 9], u16)]) -> DelayTable {
+    DelayTable {
+        flags: 0,
+        p_cancel_bps: lines.iter().map(|line| line.1).collect(),
+        delay_quantiles_s: lines.iter().flat_map(|line| line.0).collect(),
     }
-    cov / (var_x * var_y).sqrt()
 }
 
-/// Build a minimal timetable with `profiles.len()` single-stop-pair trips on
-/// one route, assigning `profiles[i]` to trip `i`.
-fn build_probe_timetable(profiles: &[u16], windows: &[u8]) -> Timetable {
-    assert_eq!(profiles.len(), windows.len());
+/// Return the P50 and P90 of a 20-minute ride, given each trip's departure and
+/// line. The journey starts at 08:00 = 480.
+fn ride_times(trips: &[(u16, u16)], delays: &DelayTable, seed: u64) -> (u16, u16) {
     let mut builder = TimetableBuilder::new();
-    let a = builder.add_stop("Origin");
-    let b = builder.add_stop("Dest");
-    let route = builder.add_route("Probe Bus", TransitMode::Bus, 1, vec![a, b]);
-    for (idx, (&profile_id, &window_mask)) in profiles.iter().zip(windows.iter()).enumerate() {
-        let dep = 480 + (idx as u16);
-        builder.add_trip(
-            route,
-            window_mask,
-            profile_id,
-            vec![dep, dep + 20],
-            vec![dep, dep + 20],
-        );
+    let from = builder.add_stop("Peckham");
+    let to = builder.add_stop("Bank");
+    for (idx, &(dep, line)) in trips.iter().enumerate() {
+        // Use a route for each trip, so that a later one can overtake.
+        let route = builder.add_route("Bus", TransitMode::Bus, idx as u16, vec![from, to]);
+        let times = vec![dep, dep + 20];
+        builder.add_trip(route, WINDOW_WEEKDAY_AM, line, times.clone(), times);
     }
-    builder.build().expect("valid probe timetable")
+    let timetable = builder.build().expect("valid ride");
+    let target = [from];
+    let query = RaptorQuery::depart_after(&target, 480, WINDOW_WEEKDAY_AM);
+    let times = run_monte_carlo_sequential(&timetable, delays, &query, DEFAULT_NUM_DRAWS, seed)
+        .expect("ride times");
+    assert_eq!(times.scheduled_mins[usize::from(to)], 20);
+    (
+        times.p50_mins[usize::from(to)],
+        times.p90_mins[usize::from(to)],
+    )
 }
 
 #[test]
-fn single_trip_marginal_quantiles_and_cancellation_rate_are_preserved() {
-    // Realistic London bus profile: P10=0m, P25=1m, P50=2m, P60=3m, P70=4m,
-    // P80=5m, P90=7m, P95=9m, P99=12m.
-    let bus_quantiles = [0, 60, 120, 180, 240, 300, 420, 540, 720];
-    // Wide profile (0..80m) to verify unbiased marginals without coarse
-    // 1-minute rounding masking a shift.
-    let wide_quantiles = [0, 600, 1200, 1800, 2400, 3000, 3600, 4200, 4800];
-
-    let mut all_quantiles = Vec::new();
-    all_quantiles.extend_from_slice(&bus_quantiles);
-    all_quantiles.extend_from_slice(&wide_quantiles);
-    all_quantiles.extend_from_slice(&bus_quantiles);
-
-    let delays = DelayTable {
-        flags: 0,
-        p_cancel_bps: vec![0, 0, 1500],
-        delay_quantiles_s: all_quantiles,
+fn delays_match_the_delay_profile() {
+    let wide = [0, 600, 1200, 1800, 2400, 3000, 3600, 4200, 4800];
+    let delays = delay_table(&[(BUS_QUANTILES_S, 0), (wide, 0)]);
+    // On average over many maps, so that no lucky seed can hide a lean.
+    let average = |line| {
+        let maps = (0..50).map(|seed| ride_times(&[(480, line)], &delays, seed));
+        let (p50, p90) = maps.fold((0, 0), |sum, map| (sum.0 + map.0, sum.1 + map.1));
+        (f64::from(p50) / 50.0, f64::from(p90) / 50.0)
     };
-
-    let tt = build_probe_timetable(
-        &[0, 1, 2],
-        &[WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_AM],
-    );
-
-    let num_draws = 4_000usize;
-    let mut bus_samples = Vec::with_capacity(num_draws);
-    let mut wide_samples = Vec::with_capacity(num_draws);
-    let mut cancel_count = 0usize;
-    let mut out = vec![0u16; tt.num_trips()];
-
-    for draw_idx in 0..num_draws {
-        let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(101 + draw_idx as u64));
-        sample_trip_perturbation(&tt, &delays, WINDOW_WEEKDAY_AM, &mut rng, &mut out);
-        bus_samples.push(out[0]);
-        wide_samples.push(out[1]);
-        if out[2] == TRIP_CANCELLED {
-            cancel_count += 1;
-        }
+    for (line, expected) in [(0, (22.0, 27.0)), (1, (40.0, 80.0))] {
+        let (p50, p90) = average(line);
+        assert!((p50 - expected.0).abs() <= 1.0, "line {line}: P50 {p50}");
+        // Longer delays are rarer, so averaging a few days leans a little late.
+        assert!((p90 - expected.1).abs() <= 1.5, "line {line}: P90 {p90}");
     }
-
-    // Bus profile marginals: exact P50 = 2m, P90 = 7m.
-    assert_eq!(nearest_rank_percentile(&bus_samples, 50), 2);
-    assert_eq!(nearest_rank_percentile(&bus_samples, 90), 7);
-
-    // Wide profile marginals: expected P50 = 20m, P90 = 60m within +/- 2m.
-    let wide_p50 = nearest_rank_percentile(&wide_samples, 50);
-    let wide_p90 = nearest_rank_percentile(&wide_samples, 90);
-    assert!(
-        wide_p50.abs_diff(20) <= 2,
-        "wide profile P50 {wide_p50}m drifted from 20m"
-    );
-    assert!(
-        wide_p90.abs_diff(60) <= 2,
-        "wide profile P90 {wide_p90}m drifted from 60m"
-    );
-
-    // Independent cancellation rate: expected 15% over 4,000 draws (+/- 2%).
-    let cancel_rate = cancel_count as f64 / num_draws as f64;
-    assert!(
-        (0.13..=0.17).contains(&cancel_rate),
-        "cancellation rate {cancel_rate:.4} drifted from 0.15"
-    );
 }
 
 #[test]
-fn trips_sharing_a_profile_are_strongly_positively_correlated() {
-    let quantiles = [0, 600, 1200, 1500, 1800, 2100, 2700, 3300, 4200];
-    let delays = DelayTable {
-        flags: 0,
-        p_cancel_bps: vec![0],
-        delay_quantiles_s: quantiles.to_vec(),
-    };
-    let tt = build_probe_timetable(&[0, 0], &[WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_AM]);
-
-    let num_draws = 2_000usize;
-    let mut t0 = Vec::with_capacity(num_draws);
-    let mut t1 = Vec::with_capacity(num_draws);
-    let mut out = vec![0u16; 2];
-
-    for draw_idx in 0..num_draws {
-        let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(202 + draw_idx as u64));
-        sample_trip_perturbation(&tt, &delays, WINDOW_WEEKDAY_AM, &mut rng, &mut out);
-        t0.push(f64::from(out[0]));
-        t1.push(f64::from(out[1]));
+fn trips_on_a_line_are_late_together_but_not_equally() {
+    // If all five were equally late, the first would take 40 minutes on the
+    // middle day. If they had nothing in common, a bad day would take about 35.
+    let wide = [0, 600, 1200, 1800, 2400, 3000, 3600, 4200, 4800];
+    for seed in 0..50 {
+        let (p50, p90) = ride_times(&[(480, 0); 5], &delay_table(&[(wide, 0)]), seed);
+        assert!(p50 <= 36 && p90 >= 45, "P50 {p50}, P90 {p90}");
     }
+}
 
-    let r = pearson_correlation(&t0, &t1);
-    assert!(
-        (0.55..=0.85).contains(&r),
-        "expected strong within-profile correlation in [0.55, 0.85], got {r:.4}"
+#[test]
+fn trips_are_cancelled_as_often_as_the_profile_says() {
+    // Anyone whose bus is cancelled waits for the one half an hour later.
+    let trips = [(480, 0), (510, 1)];
+    for seed in 0..50 {
+        let p90 = |cancel_bps| {
+            let delays = delay_table(&[([0; 9], cancel_bps), ([0; 9], 0)]);
+            ride_times(&trips, &delays, seed).1
+        };
+        assert_eq!((p90(600), p90(1400)), (20, 50), "seed {seed}");
+    }
+}
+
+#[test]
+fn a_line_does_not_lose_all_its_trips_at_once() {
+    // Each bus is cancelled on 15 days in 100, but both on only 2 or so.
+    let delays = delay_table(&[([0; 9], 1500), ([0; 9], 0)]);
+    for seed in 0..50 {
+        let times = ride_times(&[(480, 0), (480, 0), (510, 1)], &delays, seed);
+        assert_eq!(times, (20, 20), "seed {seed}");
+    }
+}
+
+#[test]
+fn trips_without_usable_delays_run_on_time() {
+    let delays = delay_table(&[([600; 9], MAX_CANCEL_BPS), ([300; 9], 0)]);
+    let cases = [
+        (NO_DELAY_PROFILE, (20, 20)),
+        (0, (UNREACHABLE, UNREACHABLE)),
+        (1, (25, 25)),
+    ];
+    for (line, expected) in cases {
+        assert_eq!(ride_times(&[(480, line)], &delays, 7), expected);
+    }
+    assert_eq!(
+        ride_times(&[(480, NO_DELAY_PROFILE)], &delay_table(&[]), 7),
+        (20, 20)
     );
 }
 
 #[test]
-fn trips_on_different_profiles_remain_independent() {
-    let quantiles = [0, 600, 1200, 1500, 1800, 2100, 2700, 3300, 4200];
-    let mut all_quantiles = Vec::with_capacity(18);
-    all_quantiles.extend_from_slice(&quantiles);
-    all_quantiles.extend_from_slice(&quantiles);
-
-    let delays = DelayTable {
-        flags: 0,
-        p_cancel_bps: vec![0, 0],
-        delay_quantiles_s: all_quantiles,
+fn a_map_is_close_to_one_from_many_more_days() {
+    let fx = build_london_validation_fixture();
+    let bank = [fx.journeys[0].destination_stop];
+    let query = RaptorQuery::arrive_by(&bank, 540, WINDOW_WEEKDAY_AM);
+    let run = |days, seed| {
+        run_monte_carlo_sequential(&fx.timetable, &fx.delays, &query, days, seed).expect("map")
     };
-    let tt = build_probe_timetable(&[0, 1], &[WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_AM]);
-
-    let num_draws = 2_000usize;
-    let mut t0 = Vec::with_capacity(num_draws);
-    let mut t1 = Vec::with_capacity(num_draws);
-    let mut out = vec![0u16; 2];
-
-    for draw_idx in 0..num_draws {
-        let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(303 + draw_idx as u64));
-        sample_trip_perturbation(&tt, &delays, WINDOW_WEEKDAY_AM, &mut rng, &mut out);
-        t0.push(f64::from(out[0]));
-        t1.push(f64::from(out[1]));
-    }
-
-    let r = pearson_correlation(&t0, &t1);
-    assert!(
-        r.abs() < 0.15,
-        "expected near-zero cross-profile correlation (|r| < 0.15), got {r:.4}"
-    );
-}
-
-#[test]
-fn cancellations_within_same_profile_remain_independent() {
-    let quantiles = [0, 60, 120, 180, 240, 300, 420, 540, 720];
-    let delays = DelayTable {
-        flags: 0,
-        p_cancel_bps: vec![2000],
-        delay_quantiles_s: quantiles.to_vec(),
-    };
-    let tt = build_probe_timetable(&[0, 0], &[WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_AM]);
-
-    let num_draws = 4_000usize;
-    let mut c0 = Vec::with_capacity(num_draws);
-    let mut c1 = Vec::with_capacity(num_draws);
-    let mut c0_count = 0usize;
-    let mut c1_count = 0usize;
-    let mut both_count = 0usize;
-    let mut out = vec![0u16; 2];
-
-    for draw_idx in 0..num_draws {
-        let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(404 + draw_idx as u64));
-        sample_trip_perturbation(&tt, &delays, WINDOW_WEEKDAY_AM, &mut rng, &mut out);
-        let trip0_cancelled = out[0] == TRIP_CANCELLED;
-        let trip1_cancelled = out[1] == TRIP_CANCELLED;
-        c0.push(if trip0_cancelled { 1.0 } else { 0.0 });
-        c1.push(if trip1_cancelled { 1.0 } else { 0.0 });
-        if trip0_cancelled {
-            c0_count += 1;
-        }
-        if trip1_cancelled {
-            c1_count += 1;
-        }
-        if trip0_cancelled && trip1_cancelled {
-            both_count += 1;
+    let truth = run(4_000, 1_000);
+    let (mut p50_error, mut p90_error, mut lean, mut count) = (0.0, 0.0, 0.0, 0.0);
+    for seed in 0..20 {
+        let map = run(DEFAULT_NUM_DRAWS, seed);
+        for stop in 0..map.p90_mins.len() {
+            let times = [
+                map.scheduled_mins[stop],
+                map.p50_mins[stop],
+                map.p90_mins[stop],
+            ];
+            assert!(times.is_sorted(), "stop {stop}: {times:?}");
+            if map.p90_mins[stop] == UNREACHABLE || truth.p90_mins[stop] == UNREACHABLE {
+                continue;
+            }
+            let p90 = f64::from(map.p90_mins[stop]) - f64::from(truth.p90_mins[stop]);
+            p50_error += (f64::from(map.p50_mins[stop]) - f64::from(truth.p50_mins[stop])).powi(2);
+            p90_error += p90.powi(2);
+            lean += p90;
+            count += 1.0;
         }
     }
-
-    let rate0 = c0_count as f64 / num_draws as f64;
-    let rate1 = c1_count as f64 / num_draws as f64;
-    let joint_rate = both_count as f64 / num_draws as f64;
-    let r = pearson_correlation(&c0, &c1);
-
-    assert!(
-        (0.17..=0.23).contains(&rate0),
-        "trip 0 cancellation rate {rate0:.4} drifted from 0.20"
+    let (p50, p90, lean) = (
+        (p50_error / count).sqrt(),
+        (p90_error / count).sqrt(),
+        lean / count,
     );
+    // Leaving each day to chance misses the middle day by 0.5 minutes.
     assert!(
-        (0.17..=0.23).contains(&rate1),
-        "trip 1 cancellation rate {rate1:.4} drifted from 0.20"
-    );
-    assert!(
-        (0.02..=0.06).contains(&joint_rate),
-        "joint cancellation rate {joint_rate:.4} drifted from independent p*p = 0.04"
-    );
-    assert!(
-        r.abs() < 0.15,
-        "expected independent within-profile cancellations (|r| < 0.15), got {r:.4}"
+        p50 < 0.4 && p90 < 0.8 && lean.abs() < 0.2,
+        "P50 {p50}, P90 {p90}, lean {lean}"
     );
 }
 
@@ -409,6 +316,10 @@ fn sequential_and_parallel_monte_carlo_match_bit_for_bit() {
         run_monte_carlo_sequential(&fx.timetable, &fx.delays, &query, DEFAULT_NUM_DRAWS, 42)
             .expect("sequential run B");
     assert_eq!(seq_a, seq_b);
+    let other_seed =
+        run_monte_carlo_sequential(&fx.timetable, &fx.delays, &query, DEFAULT_NUM_DRAWS, 43)
+            .expect("run with another seed");
+    assert_ne!(seq_a.p90_mins, other_seed.p90_mins);
 
     #[cfg(feature = "parallel")]
     {
@@ -425,82 +336,4 @@ fn sequential_and_parallel_monte_carlo_match_bit_for_bit() {
             "parallel correlated Monte Carlo must match sequential bit-for-bit"
         );
     }
-}
-
-#[test]
-fn edge_cases_zero_profiles_no_profile_full_cancel_and_window_mask() {
-    // Case 1: num_profiles == 0 clears pre-existing non-zero delay slots.
-    let tt_no_prof = build_probe_timetable(
-        &[NO_DELAY_PROFILE, 0],
-        &[WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_AM],
-    );
-    let empty_delays = DelayTable {
-        flags: 0,
-        p_cancel_bps: Vec::new(),
-        delay_quantiles_s: Vec::new(),
-    };
-    let mut out = vec![77u16; tt_no_prof.num_trips()];
-    let mut rng = Xoshiro256StarStar::seed_from_u64(1);
-    sample_trip_perturbation(
-        &tt_no_prof,
-        &empty_delays,
-        WINDOW_WEEKDAY_AM,
-        &mut rng,
-        &mut out,
-    );
-    assert_eq!(out, vec![0, 0]);
-
-    // Case 2: NO_DELAY_PROFILE, out-of-bounds profile_id, MAX_CANCEL_BPS, and
-    // window_mask filtering all behave cleanly together.
-    let delays = DelayTable {
-        flags: 0,
-        p_cancel_bps: vec![MAX_CANCEL_BPS, 0],
-        delay_quantiles_s: vec![
-            // Profile 0: always cancelled.
-            600, 600, 600, 600, 600, 600, 600, 600, 600,
-            // Profile 1: never cancelled, constant +5m delay.
-            300, 300, 300, 300, 300, 300, 300, 300, 300,
-        ],
-    };
-    let tt_mixed = build_probe_timetable(
-        &[
-            NO_DELAY_PROFILE, // trip 0: active window, no delay profile -> 0
-            0,                // trip 1: active window, MAX_CANCEL_BPS -> TRIP_CANCELLED
-            0,                // trip 2: inactive window (PM only), MAX_CANCEL_BPS -> 0
-            1,                // trip 3: active window, constant +5m -> 5
-            1,                // trip 4: inactive window (Sat late), +5m -> 0
-            99,               // trip 5: active window, out-of-bounds profile -> 0
-        ],
-        &[
-            WINDOW_WEEKDAY_AM,
-            WINDOW_WEEKDAY_AM,
-            WINDOW_WEEKDAY_PM,
-            WINDOW_WEEKDAY_AM,
-            WINDOW_SATURDAY_LATE,
-            WINDOW_WEEKDAY_AM,
-        ],
-    );
-
-    let mut mixed_out = vec![123u16; tt_mixed.num_trips()];
-    for draw in 0..20u64 {
-        let mut draw_rng = Xoshiro256StarStar::seed_from_u64(splitmix64(900 + draw));
-        sample_trip_perturbation(
-            &tt_mixed,
-            &delays,
-            WINDOW_WEEKDAY_AM,
-            &mut draw_rng,
-            &mut mixed_out,
-        );
-        assert_eq!(mixed_out, vec![0, TRIP_CANCELLED, 0, 5, 0, 0]);
-    }
-
-    // End-to-end check: a single-trip corridor with MAX_CANCEL_BPS becomes
-    // UNREACHABLE at both P50 and P90 while scheduled remains finite.
-    let tt_cancel = build_probe_timetable(&[0], &[WINDOW_WEEKDAY_AM]);
-    let target = [0u16];
-    let q = RaptorQuery::depart_after(&target, 480, WINDOW_WEEKDAY_AM);
-    let mc = run_monte_carlo_sequential(&tt_cancel, &delays, &q, 25, 7).expect("cancel MC");
-    assert_eq!(mc.scheduled_mins[1], 20);
-    assert_eq!(mc.p50_mins[1], UNREACHABLE);
-    assert_eq!(mc.p90_mins[1], UNREACHABLE);
 }
