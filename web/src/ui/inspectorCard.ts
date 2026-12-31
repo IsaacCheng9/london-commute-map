@@ -69,6 +69,7 @@ import {
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
 import { matchLineLiveStatus, type LineLiveStatus } from "./tflStatus";
+import { addFrequency } from "./trainFrequency";
 import {
   formatTravelOptions,
   type TravelMenus,
@@ -965,6 +966,10 @@ export class HexInspectorCard {
     // Start at the top, but stay put when moving from one area to another.
     if (opening) this.root.scrollTop = this.body.scrollTop = 0;
     this.showPlaces();
+    addFrequency(
+      this.root.querySelector<HTMLElement>('[data-section="journey"]')!,
+      explanation,
+    );
     this.syncJourneyStatus();
     if (focusedControl) {
       const next = this.root.querySelector<HTMLButtonElement>(focusedControl);

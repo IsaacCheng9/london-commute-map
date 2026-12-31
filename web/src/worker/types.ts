@@ -1,6 +1,7 @@
 import type { CouncilTaxBand } from "../state/councilTax";
 import type { TravelOptions } from "../ui/travelMenus";
 import type { RentTrend } from "./rentTrends";
+import type { RideFigures, RidesRequest, RideTimingArgs } from "./rideTiming";
 import type { TransitNetworkOverlay } from "./transitNetwork";
 
 export type { TransitNetworkOverlay } from "./transitNetwork";
@@ -759,6 +760,8 @@ export interface HexExplanation {
   readonly normalRoute?: PricedRoute & { readonly mins: number };
   readonly degradationDriver: string;
   readonly reliabilityNotice: string;
+  /** Rides to ask about once the details are shown, if there are any. */
+  readonly ridesRequest?: RidesRequest;
 }
 
 /** When to leave work for the last train home on one ordinary weeknight. */
@@ -841,6 +844,12 @@ export type WorkerRequest =
       readonly includeBuses: boolean;
     }
   | {
+      readonly type: "RIDE_TIMING";
+      readonly requestId: number;
+      readonly numStops: number;
+      readonly args: RideTimingArgs;
+    }
+  | {
       readonly type: "NEAREST_PLACES";
       readonly requestId: number;
       readonly h3Indexes: readonly string[];
@@ -894,6 +903,11 @@ export type WorkerResponse =
       readonly type: "QUICK_TRIPS_RESULT";
       readonly requestId: number;
       readonly quickTrips: Readonly<Record<string, QuickCheckTrips>>;
+    }
+  | {
+      readonly type: "RIDE_TIMING_RESULT";
+      readonly requestId: number;
+      readonly figures: RideFigures;
     }
   | {
       readonly type: "NEAREST_PLACES_RESULT";

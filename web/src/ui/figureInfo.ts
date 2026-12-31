@@ -23,6 +23,8 @@ export const notes = {
     "How many areas (map hexagons) meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
   commute:
     "Estimated door-to-door time. With two workplaces, it is the longer of the two commutes.",
+  frequency:
+    "How often counts trains or buses to the same stop, half an hour either side. If you change, it is for the one that costs most to miss, or runs least often if none costs over 10 minutes. Later if missed compares the arrival shown with the next best route.",
   fragility:
     "Fragility is how many minutes a bad day (P90) adds to the timetable.",
   rent: "Rent is estimated from Office for National Statistics figures, which can cover a wider area than this one. Actual rents vary from home to home.",
@@ -187,9 +189,11 @@ export function explain(
   if (label.matches("h2, h3, th")) label.setAttribute("aria-label", label.textContent ?? "");
   label.append(button);
   attachTip(button, (tip) => {
-    tip.classList.toggle("figure-tip--long", text.includes("\n"));
+    // Read it again, as some notes grow once their figures are known.
+    const note = button.getAttribute("aria-description")!;
+    tip.classList.toggle("figure-tip--long", note.includes("\n"));
     tip.setAttribute("role", "tooltip");
-    tip.textContent = text;
+    tip.textContent = note;
     document.body.append(tip);
   });
   return button;

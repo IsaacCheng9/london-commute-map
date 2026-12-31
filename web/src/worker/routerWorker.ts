@@ -116,6 +116,7 @@ export function createRouterWorkerHandler(
     | { readonly engine: unknown; readonly key: string; readonly routes: AreaRoutes }
     | undefined;
   let latestQuickTrips = 0;
+  let ridesTimed = 0;
   let snapshotNotice: string | undefined;
   let snapshotModes: readonly string[] | undefined;
   let drives: AccessTable | undefined;
@@ -486,8 +487,12 @@ export function createRouterWorkerHandler(
               maxAccessMins,
               places,
             )) {
-              // Answer any click or new setting between searches.
-              await new Promise((resolve) => setTimeout(resolve));
+              // Answer any click or new setting between searches. After timing
+              // a ride, give the page long enough to ask about the next one.
+              for (let seen = -1, wait = 0; seen !== ridesTimed; wait = 10) {
+                seen = ridesTimed;
+                await new Promise((resolve) => setTimeout(resolve, wait));
+              }
               // The page has already given up on a request it replaced.
               if (requestId !== latestQuickTrips) return;
               // A new speed frees the engine, even if it then changes back.
@@ -501,6 +506,17 @@ export function createRouterWorkerHandler(
             ]),
           );
           deps.postMessage({ type: "QUICK_TRIPS_RESULT", requestId, quickTrips });
+          return;
+        }
+
+        case "RIDE_TIMING": {
+          const { requestId, numStops, args } = message;
+          const engine = [busEngine, railEngine].find(
+            (engine) => engine?.numStops === numStops,
+          );
+          const figures = engine?.timeRide(args) ?? [];
+          ridesTimed += 1;
+          deps.postMessage({ type: "RIDE_TIMING_RESULT", requestId, figures });
           return;
         }
 

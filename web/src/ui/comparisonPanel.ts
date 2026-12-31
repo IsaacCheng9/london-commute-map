@@ -3,6 +3,7 @@ import { describeTrips, explain, hints, notes, costNote, airReading, tripsStatus
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_COMPARED_HEXES } from "../state/appState";
 import { QUICK_TRIP_PRESETS } from "../worker/quickTripPresets";
+import { fillFrequencyCell } from "./trainFrequency";
 import {
   RELIABILITY_MODES,
   SATURDAY_HOME_LABEL,
@@ -1030,6 +1031,22 @@ export class ComparisonPanel {
 
     if (view.engineSource !== "demo") {
       const none = entries.map(() => null);
+      if (entries.some(({ exp }) => exp?.ridesRequest)) {
+        const tr = this.buildCostRow(
+          view,
+          entries,
+          "frequency",
+          "How often",
+          none,
+          "\u2026",
+        );
+        explain(tr.querySelector("th")!, notes.frequency);
+        tr.querySelectorAll("td").forEach((cell, index) => {
+          const exp = entries[index]?.exp;
+          if (exp) fillFrequencyCell(cell, exp);
+        });
+        tbody.append(tr);
+      }
       const tr = this.buildCostRow(
         view,
         entries,

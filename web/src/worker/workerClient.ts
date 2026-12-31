@@ -1,4 +1,5 @@
 import type { TravelOptions } from "../ui/travelMenus";
+import type { RideFigures, RideTimingArgs } from "./rideTiming";
 import type {
   AccessMode,
   AreaRoutesRequest,
@@ -158,6 +159,10 @@ export class RouterWorkerClient {
   private readonly lastTrainsSeq = new LatestWinsSequencer<
     Readonly<Record<string, LastTrain | undefined>>
   >();
+  private readonly ridePending = new Map<
+    number,
+    (figures: RideFigures) => void
+  >();
   private readonly busesReadyListeners = new Set<(available: boolean) => void>();
   private extrasReadyListener?: ExtrasReadyListener;
 
@@ -285,6 +290,21 @@ export class RouterWorkerClient {
     return promise;
   }
 
+  /** Say how often one ride leaves, with no figures if that fails. */
+  public timeRide(
+    numStops: number,
+    args: RideTimingArgs,
+  ): Promise<RideFigures> {
+    const requestId = this.allocateId();
+    this.worker.postMessage({ type: "RIDE_TIMING", requestId, numStops, args });
+    return new Promise((resolve) => this.ridePending.set(requestId, resolve));
+  }
+
+  private finishRide(requestId: number, figures: RideFigures = []): void {
+    this.ridePending.get(requestId)?.(figures);
+    this.ridePending.delete(requestId);
+  }
+
   /** Name the places behind areas' walking times, loading them if needed. */
   public nearestPlaces(
     h3Indexes: readonly string[],
@@ -336,6 +356,7 @@ export class RouterWorkerClient {
     this.quickTripsSeq.clear(err);
     this.placesSeq.clear(err);
     this.lastTrainsSeq.clear(err);
+    for (const id of [...this.ridePending.keys()]) this.finishRide(id);
   }
 
   private allocateId(): number {
@@ -411,6 +432,11 @@ export class RouterWorkerClient {
         return;
       }
 
+      case "RIDE_TIMING_RESULT": {
+        this.finishRide(message.requestId, message.figures);
+        return;
+      }
+
       case "NEAREST_PLACES_RESULT": {
         this.placesSeq.resolve(message.requestId, message.places);
         return;
@@ -438,6 +464,7 @@ export class RouterWorkerClient {
         this.quickTripsSeq.reject(message.requestId, err);
         this.placesSeq.reject(message.requestId, err);
         this.lastTrainsSeq.reject(message.requestId, err);
+        this.finishRide(message.requestId);
       }
     }
   }

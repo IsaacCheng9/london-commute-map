@@ -352,6 +352,7 @@ describe("quick trips in the app", () => {
       } else if (
         request.type === "QUICK_TRIPS" ||
         request.type === "NEAREST_PLACES" ||
+        request.type === "RIDE_TIMING" ||
         request.type === "AREA_TRAVEL"
       ) {
         const handle = createRouterWorkerHandler({
