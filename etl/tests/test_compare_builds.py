@@ -186,6 +186,7 @@ def builds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
         pm25_ugm3_x10=(95, 0),
         convenience_walk_mins=(3, 255),
         pubs_within_15_mins=(255, 0),
+        green_space_pct=(0, 255),
     )
     (live / "neighbourhood.bin").write_bytes(serialize_neighbourhood_binary(nearby))
     rents = pl.DataFrame({"hex_h3": _AREAS, "median_rent_gbp": [1500, 0]})
@@ -234,6 +235,7 @@ def test_reads_what_people_see(
     assert figures["Pubs within 15 mins"] == {first: 255, second: 0}
     # The file has no restaurants for any area, so there is nothing to compare.
     assert figures["Restaurants within 15 mins"] == {}
+    assert figures["Green space pct"] == {first: 0}
     # The small timetable has two weekday trains on one line.
     assert figures["Weekday trains on each line"] == {"R, morning": 1, "R, evening": 1}
     assert figures["Buses on each route"] == {

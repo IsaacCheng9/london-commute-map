@@ -1,4 +1,4 @@
-"""Unit tests for LCMN v1-v7 Greater London neighbourhood ETL and CLI."""
+"""Unit tests for LCMN v1-v8 Greater London neighbourhood ETL and CLI."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ from commute_etl.neighbourhood import (
     NEIGHBOURHOOD_BIN_VERSION_V5,
     NEIGHBOURHOOD_BIN_VERSION_V6,
     NEIGHBOURHOOD_BIN_VERSION_V7,
+    NEIGHBOURHOOD_BIN_VERSION_V8,
     NEIGHBOURHOOD_BYTES_PER_HEX,
     NEIGHBOURHOOD_BYTES_PER_HEX_V1,
     NEIGHBOURHOOD_BYTES_PER_HEX_V2,
@@ -253,9 +254,9 @@ def _make_synthetic_osm(path: Path) -> Path:
 
 
 def test_lcmn_binary_roundtrip_and_empty() -> None:
-    """Round-trip empty and populated LCMN v7 tables with exact byte layout."""
-    assert NEIGHBOURHOOD_BIN_VERSION == NEIGHBOURHOOD_BIN_VERSION_V7 == 7
-    assert NEIGHBOURHOOD_BYTES_PER_HEX == 46
+    """Round-trip empty and populated LCMN v8 tables with exact byte layout."""
+    assert NEIGHBOURHOOD_BIN_VERSION == NEIGHBOURHOOD_BIN_VERSION_V8 == 8
+    assert NEIGHBOURHOOD_BYTES_PER_HEX == 47
     assert NEIGHBOURHOOD_BYTES_PER_HEX_V2 == 27
     assert NEIGHBOURHOOD_BYTES_PER_HEX_V1 == 24
 
@@ -301,17 +302,18 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         pubs_within_15_mins=(0, 323),
         restaurants_within_15_mins=(65535, 896),
         cafes_within_15_mins=(255, 1),
+        green_space_pct=(0, 24),
     )
     payload = serialize_neighbourhood_binary(table)
     magic, version, flags, num_hexes, str_bytes = (
         NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(payload, 0)
     )
-    assert (magic, version, flags, num_hexes) == (b"LCMN", 7, 0, 2)
+    assert (magic, version, flags, num_hexes) == (b"LCMN", 8, 0, 2)
     assert len(payload) == (
         NEIGHBOURHOOD_HEADER_SIZE + 2 * NEIGHBOURHOOD_BYTES_PER_HEX + str_bytes
     )
 
-    # Pin exact LCMN v7 column byte offsets so swapping any two columns fails.
+    # Pin exact LCMN v8 column byte offsets so swapping any two columns fails.
     n = num_hexes
     assert struct.unpack_from(f"<{n}Q", payload, 16) == (h1, h2)
     assert struct.unpack_from(f"<{n}H", payload, 16 + 8 * n) == (3, 4)
@@ -343,11 +345,13 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         *(65535, 896),
         *(255, 1),
     )
+    # Version 8 adds the share of the land nearby that is green space.
+    assert payload[16 + 46 * n : 16 + 47 * n] == bytes((0, 24))
     expected_str_table = struct.pack("<H", len(strings)) + b"".join(
         bytes([len(enc)]) + enc for enc in (s.encode("utf-8") for s in strings)
     )
-    assert struct.unpack_from("<H", payload, 16 + 46 * n) == (len(strings),)
-    assert payload[16 + 46 * n :] == expected_str_table
+    assert struct.unpack_from("<H", payload, 16 + 47 * n) == (len(strings),)
+    assert payload[16 + 47 * n :] == expected_str_table
     assert len(expected_str_table) == str_bytes
 
     decoded = parse_neighbourhood_binary(payload)
@@ -389,6 +393,7 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         convenience_walk_mins=unknown,
         broadband_100_pct=unknown,
         broadband_30_pct=unknown,
+        green_space_pct=unknown,
         **no_counts,
     )
 
@@ -403,6 +408,7 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         convenience_walk_mins=unknown,
         broadband_100_pct=unknown,
         broadband_30_pct=unknown,
+        green_space_pct=unknown,
         **no_counts,
     )
 
@@ -413,7 +419,11 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     assert v5_payload[4:6] == b"\x05\x00"
     assert v5_payload[16:] == payload[16 : 16 + 38 * n] + expected_str_table
     assert parse_neighbourhood_binary(v5_payload) == replace(
-        table, broadband_100_pct=unknown, broadband_30_pct=unknown, **no_counts
+        table,
+        broadband_100_pct=unknown,
+        broadband_30_pct=unknown,
+        green_space_pct=unknown,
+        **no_counts,
     )
 
     # And a v6 file, where 255 would be a count and not a gap.
@@ -422,7 +432,19 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     )
     assert v6_payload[4:6] == b"\x06\x00"
     assert v6_payload[16:] == payload[16 : 16 + 40 * n] + expected_str_table
-    assert parse_neighbourhood_binary(v6_payload) == replace(table, **no_counts)
+    assert parse_neighbourhood_binary(v6_payload) == replace(
+        table, green_space_pct=unknown, **no_counts
+    )
+
+    # And a v7 file, without green space.
+    v7_payload = serialize_neighbourhood_binary(
+        table, version=NEIGHBOURHOOD_BIN_VERSION_V7
+    )
+    assert v7_payload[4:6] == b"\x07\x00"
+    assert v7_payload[16:] == payload[16 : 16 + 46 * n] + expected_str_table
+    assert parse_neighbourhood_binary(v7_payload) == replace(
+        table, green_space_pct=unknown
+    )
 
     # Reject cut-short files, older bytes that claim to be newer, and v3 files
     # from before the Expected standard columns.
@@ -434,6 +456,7 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         b"LCMN\x05" + v4_payload[5:],
         b"LCMN\x06" + v5_payload[5:],
         b"LCMN\x07" + v6_payload[5:],
+        b"LCMN\x08" + v7_payload[5:],
         v3_payload[: 16 + 32 * n] + expected_str_table,
     ):
         with pytest.raises(ValueError, match="Invalid LCMN length"):
@@ -446,6 +469,8 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         serialize_neighbourhood_binary(replace(table, flood_pct=(1, 101)))
     with pytest.raises(ValueError, match="broadband_30_pct"):
         serialize_neighbourhood_binary(replace(table, broadband_30_pct=(1, 101)))
+    with pytest.raises(ValueError, match="green_space_pct"):
+        serialize_neighbourhood_binary(replace(table, green_space_pct=(1, 101)))
 
 
 def test_lcmn_v1_backward_compatible_decode() -> None:
@@ -551,7 +576,7 @@ def test_lcmn_binary_validation_errors() -> None:
         parse_neighbourhood_binary(b"XXXX" + raw[4:])
     with pytest.raises(ValueError, match="Unsupported LCMN version"):
         parse_neighbourhood_binary(
-            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 8, 0, 0, 3) + b"\x01\x00\x00"
+            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 9, 0, 0, 3) + b"\x01\x00\x00"
         )
     with pytest.raises(ValueError, match="Unsupported LCMN version"):
         parse_neighbourhood_binary(
@@ -1115,11 +1140,11 @@ def test_end_to_end_snapshot_and_cli_dispatch(
     assert rc == 0
     assert "3 hexes" in capsys.readouterr().out
 
-    # Default CLI build without --ofsted-csv or --format-version emits v7.
+    # Default CLI build without --ofsted-csv or --format-version emits v8.
     _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
         out_bin.read_bytes(), 0
     )
-    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V7
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V8
 
     parsed = read_neighbourhood_bin(out_bin)
     assert parsed.num_hexes == 3
@@ -1614,6 +1639,44 @@ def test_counts_pubs_restaurants_and_cafes_within_15_minutes(tmp_path: Path) -> 
     assert counts(osm_path) == {home: (3, 2, 2), far: (0, 0, 0)}
     unknown = (NO_DATA_U16,) * 3
     assert counts(None) == {home: unknown, far: unknown}
+
+
+def test_green_space_comes_from_the_street_map(tmp_path: Path) -> None:
+    """Store the share for each area, and tell none from unknown."""
+    green, built_up, far = (_hex(lat, -0.1) for lat in (51.5, 51.6, 51.7))
+    corners = ((51.48, -0.13), (51.48, -0.07), (51.52, -0.07), (51.52, -0.13))
+    streets = ((51.5, -0.1), (51.501, -0.1), (51.6, -0.1), (51.601, -0.1))
+    xml = "".join(
+        f'<node id="{i}" lat="{lat}" lon="{lon}"/>'
+        for i, (lat, lon) in enumerate((*corners, *streets), 1)
+    )
+    for way, refs, key, value in (
+        (1, (1, 2, 3, 4, 1), "leisure", "park"),
+        (2, (5, 6), "highway", "residential"),
+        (3, (7, 8), "highway", "residential"),
+    ):
+        xml += f'<way id="{way}">' + "".join(f'<nd ref="{i}"/>' for i in refs)
+        xml += f'<tag k="{key}" v="{value}"/></way>'
+    osm_path = tmp_path / "green.osm"
+    osm_path.write_text(f'<osm version="0.6">{xml}</osm>', encoding="utf-8")
+
+    def shares(osm: Path | None, version: int | None = None) -> dict[int, int]:
+        table = build_neighbourhood_snapshot(
+            out_path=tmp_path / "neighbourhood.bin",
+            target_hexes=[green, built_up, far],
+            council_tax_source=None,
+            no2_source=None,
+            pm25_source=None,
+            broadband_coverage_source=None,
+            osm_path=osm,
+            format_version=version,
+        ).table
+        return dict(zip(table.hex_h3_indices, table.green_space_pct, strict=True))
+
+    assert shares(osm_path) == {green: 100, built_up: 0, far: NO_DATA_U8}
+    unknown = dict.fromkeys((green, built_up, far), NO_DATA_U8)
+    assert shares(None) == unknown
+    assert shares(osm_path, NEIGHBOURHOOD_BIN_VERSION_V7) == unknown
 
 
 def test_osm_park_multipolygon_holes_multi_outer_and_access(tmp_path: Path) -> None:
@@ -2591,11 +2654,11 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     assert "gp=1" in stdout
     assert "hospital=1" in stdout
 
-    # Passing --ofsted-csv defaults output format to LCMN v7.
+    # Passing --ofsted-csv defaults output format to LCMN v8.
     _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
         out_bin.read_bytes(), 0
     )
-    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V7
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V8
 
     parsed = read_neighbourhood_bin(out_bin)
     df = parsed.to_dataframe()
@@ -2635,11 +2698,11 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     assert "overwrite an input" in capsys.readouterr().err
 
 
-def test_snapshot_format_version_v7_default_and_older_opt_in(
+def test_snapshot_format_version_v8_default_and_older_opt_in(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Default snapshots to LCMN v7 unless an older version is requested."""
+    """Default snapshots to LCMN v8 unless an older version is requested."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
 
     clapham_hex = _hex(51.4618, -0.1384)
@@ -2679,10 +2742,10 @@ def test_snapshot_format_version_v7_default_and_older_opt_in(
     )
     assert parse_neighbourhood_binary(v1_bytes).num_hexes == 1
 
-    # 2. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v7.
-    v7_default_path = tmp_path / "default_v7.bin"
+    # 2. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v8.
+    v8_default_path = tmp_path / "default_v8.bin"
     build_neighbourhood_snapshot(
-        out_path=v7_default_path,
+        out_path=v8_default_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         no2_source=no2_csv,
@@ -2690,26 +2753,26 @@ def test_snapshot_format_version_v7_default_and_older_opt_in(
         broadband_coverage_source=None,
         broadband_performance_source=None,
     )
-    v7_default_bytes = v7_default_path.read_bytes()
+    v8_default_bytes = v8_default_path.read_bytes()
     _, ver_exp, _, num_hexes_exp, str_bytes_exp = (
-        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v7_default_bytes, 0)
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v8_default_bytes, 0)
     )
-    assert ver_exp == NEIGHBOURHOOD_BIN_VERSION_V7
-    assert len(v7_default_bytes) == (
+    assert ver_exp == NEIGHBOURHOOD_BIN_VERSION_V8
+    assert len(v8_default_bytes) == (
         NEIGHBOURHOOD_HEADER_SIZE
         + num_hexes_exp * NEIGHBOURHOOD_BYTES_PER_HEX
         + str_bytes_exp
     )
-    clapham = parse_neighbourhood_binary(v7_default_bytes)
+    clapham = parse_neighbourhood_binary(v8_default_bytes)
     assert clapham.num_hexes == 1
     # The stored summary fills noise and flood without any download.
     assert clapham.noise_db[0] != NO_DATA_U8
     assert clapham.flood_pct[0] != NO_DATA_U8
 
-    # 3. Supplying ofsted_source also emits LCMN v7.
-    v7_ofsted_path = tmp_path / "ofsted_v7.bin"
+    # 3. Supplying ofsted_source also emits LCMN v8.
+    v8_ofsted_path = tmp_path / "ofsted_v8.bin"
     build_neighbourhood_snapshot(
-        out_path=v7_ofsted_path,
+        out_path=v8_ofsted_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         ofsted_source=ofsted_csv,
@@ -2718,10 +2781,10 @@ def test_snapshot_format_version_v7_default_and_older_opt_in(
         broadband_coverage_source=None,
         broadband_performance_source=None,
     )
-    v7_ofsted_bytes = v7_ofsted_path.read_bytes()
-    _, ver_ofsted, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v7_ofsted_bytes, 0)
-    assert ver_ofsted == NEIGHBOURHOOD_BIN_VERSION_V7
-    assert parse_neighbourhood_binary(v7_ofsted_bytes).school_walk_mins[0] <= 2
+    v8_ofsted_bytes = v8_ofsted_path.read_bytes()
+    _, ver_ofsted, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v8_ofsted_bytes, 0)
+    assert ver_ofsted == NEIGHBOURHOOD_BIN_VERSION_V8
+    assert parse_neighbourhood_binary(v8_ofsted_bytes).school_walk_mins[0] <= 2
 
     # 4. Invalid format_version raises ValueError.
     for bad_ver in (0, NEIGHBOURHOOD_BIN_VERSION + 1, True):
