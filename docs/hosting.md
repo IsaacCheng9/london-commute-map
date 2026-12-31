@@ -195,3 +195,25 @@ To add a group, write the same comment beside it in any `.ts` file under `web/sr
 ```bash
 python3 scripts/check_dates.py 2027-03-01
 ```
+
+## 7. Journey times against TfL
+
+[check-times.yml](../.github/workflows/check-times.yml) asks TfL's Journey Planner for 30 fixed journeys on the 2nd of each month, and works out the same ones from the published map data with the live site's routing engine. It fails, and GitHub emails you, if a refresh has quietly made the times wrong:
+
+- **Journeys that moved** – since times were last accepted, one journey has moved by at least 10 minutes, or two by at least 5, when TfL's times didn't
+- **Trains that are missing** – the map lacks more than 15% of the Elizabeth line, Overground and National Rail trains in TfL's answers, for example because every time is 20 minutes out, or no longer knows the names of their stations. If the summary says that the map knows few of the stations and no journeys have moved, TfL or the map probably writes their names differently now. Update the name pattern in `find_missing_trains` in [check_times.py](../scripts/check_times.py), because `--accept` can't clear this
+- **Could not check** – TfL, the map data or the engine couldn't be read, which says nothing about the times. Run it again later from the **Actions** tab, unless the summary says that the engine did not run. In that case, [map_times.mjs](../scripts/map_times.mjs) probably needs to match a change to the engine
+
+Engineering work or an odd answer from TfL doesn't fail it, because the map hasn't moved. It would miss the loss of the Circle line, EMR or Gatwick Express, and possibly the Hammersmith & City line, because other trains on the same tracks take nearly as long.
+
+When journeys have moved, compare the last good and newest runs of **Snapshot Refresh**, and look up a journey from the table on the map. For example, if every journey in the table uses Southeastern, its trains are probably missing from the newest timetable. Just after the timetable changes each May and December, a few moves of 5 to 9 minutes are probably real, and you can accept them once checked.
+
+To put a wrong map right, use `curl --compressed` to download every file of the last good snapshot from `snapshots/<id>/` into one folder, then [publish that folder](../etl/README.md#packaging-and-publishing-snapshots) with `--update-latest`. Set the repository variable `ENABLE_SNAPSHOT_REFRESH` to `false` until the cause is fixed, or the next Sunday refresh will replace it.
+
+Accept new times when you have checked that they are right, or in any pull request that changes them on purpose, such as a new way of counting a journey. This asks TfL again, shows what moved and saves the new minutes in [tfl_journeys.json](../scripts/tfl_journeys.json) to commit. It saves nothing if trains are missing or a journey has no route:
+
+```bash
+python3 scripts/check_times.py <SNAPSHOT_BASE_URL> --accept
+```
+
+For an engine that isn't live yet, [build it](../README.md#2-the-map-with-the-real-routing-engine) and add `--engine target/pkg`. For data that isn't published yet, give its folder instead of the URL. Leave out `--accept` to only check. It needs Node.js, and takes about two minutes without `TFL_APP_KEY`.
