@@ -1,8 +1,9 @@
 //! Core Rust routing engine for London Commute Map.
 //!
-//! Provides zero-`unsafe` canonical binary snapshot codecs, Forward-RAPTOR and
-//! Reverse-RAPTOR routing, seeded Monte Carlo P50/P90 reliability simulation,
-//! single-pass H3 hex projection, dual-pin overlap, and journey explainability.
+//! Provides zero-`unsafe` canonical binary snapshot codecs, a search for the
+//! shortest journeys to work and home, seeded Monte Carlo P50/P90 reliability
+//! simulation, single-pass H3 hex projection, dual-pin overlap, and journey
+//! explainability.
 
 #![forbid(unsafe_code)]
 

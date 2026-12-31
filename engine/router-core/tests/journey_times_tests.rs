@@ -10,7 +10,8 @@ use router_core::raptor::{
     run_raptor, run_raptor_first_arrival, time_day,
 };
 use router_core::snapshot::{
-    DelayTable, NO_DELAY_PROFILE, NOT_SERVED, Timetable, TransitMode, WINDOW_WEEKDAY_AM,
+    DelayTable, MAX_STOP_TIME_MINS, NO_DELAY_PROFILE, NOT_SERVED, Timetable, TransitMode,
+    WINDOW_WEEKDAY_AM,
 };
 
 const NETWORKS: u16 = 60;
@@ -277,7 +278,13 @@ fn journeys_match_a_slow_exact_search() {
 }
 
 /// Plan trips between two stops, with trains leaving and arriving at `times`.
-fn plan_line(times: &[[u16; 2]], mode: QueryMode) -> (u16, u16) {
+/// Return when one leaves, its minutes, and those on a day with `delays`.
+fn time_line(
+    times: &[[u16; 2]],
+    delays: &[u16],
+    mode: QueryMode,
+    time_mins: u16,
+) -> (u16, u16, u16) {
     let mut builder = TimetableBuilder::new();
     let (home, office) = (builder.add_stop("Home"), builder.add_stop("Office"));
     let ends = match mode {
@@ -295,13 +302,23 @@ fn plan_line(times: &[[u16; 2]], mode: QueryMode) -> (u16, u16) {
     let query = RaptorQuery {
         target_stops: &[office],
         mode,
-        time_mins: 540,
+        time_mins,
         max_rounds: DEFAULT_MAX_ROUNDS,
         window_mask: WINDOW_WEEKDAY_AM,
     };
     let planned = run_raptor(&tt, &query).unwrap();
     let home = usize::from(home);
-    (planned.departures[home], planned.durations[home])
+    let delays: Vec<u16> = (0..times.len())
+        .map(|i| delays.get(i).copied().unwrap_or(0))
+        .collect();
+    let day = time_day(&tt, &query, &delays).unwrap()[home];
+    (planned.departures[home], planned.durations[home], day)
+}
+
+/// Plan trips by 09:00 to work, or from 09:00 home.
+fn plan_line(times: &[[u16; 2]], mode: QueryMode) -> (u16, u16) {
+    let (leave, mins, _) = time_line(times, &[], mode, 540);
+    (leave, mins)
 }
 
 #[test]
@@ -359,6 +376,64 @@ fn plan_both_ways(lines: &[(u16, u16, [u16; 2])]) -> [(u16, u16, usize); 2] {
         let rides = planned.reconstruct_legs(stops[0], &tt, &delays).len();
         (planned.departures[0], planned.durations[0], rides)
     })
+}
+
+#[test]
+fn journeys_stop_counting_just_past_each_limit() {
+    let (to_work, home) = (QueryMode::ArriveBy, QueryMode::DepartAfter);
+    let gone = TRIP_CANCELLED;
+    for (limit, mode, trains, delays, inside, outside) in [
+        // One train runs late, and the last minute here is the delay.
+        (
+            "late to work",
+            to_work,
+            [[510, 540], [0, 1]],
+            [45, gone],
+            75,
+            46,
+        ),
+        ("late home", home, [[540, 570], [0, 1]], [90, gone], 120, 91),
+    ] {
+        assert_eq!(time_line(&trains, &delays, mode, 540).2, inside, "{limit}");
+        let delays = [outside, gone];
+        assert_eq!(
+            time_line(&trains, &delays, mode, 540).2,
+            UNREACHABLE,
+            "{limit}"
+        );
+    }
+    // The planned train is cancelled, and one due earlier runs late enough to
+    // catch when it was due up to 30 minutes before people get there.
+    for (mode, planned, earlier) in [(to_work, [510, 530], 480), (home, [540, 560], 510)] {
+        let day = |due: u16| {
+            let trains = [planned, [due, due + 25]];
+            time_line(&trains, &[gone, 35], mode, 540).2
+        };
+        assert_eq!(day(earlier), 30, "catching up, {mode:?}");
+        assert_eq!(day(earlier - 1), UNREACHABLE, "catching up, {mode:?}");
+    }
+    // The timetable is searched for four hours.
+    assert_eq!(plan_line(&[[300, 540]], to_work), (300, 240));
+    assert_eq!(plan_line(&[[299, 540]], to_work).1, UNREACHABLE);
+    assert_eq!(plan_line(&[[540, 780]], home), (540, 240));
+    assert_eq!(plan_line(&[[540, 781]], home).1, UNREACHABLE);
+}
+
+#[test]
+fn journeys_can_start_at_the_first_and_last_minutes() {
+    let trains = [[0, 5]];
+    assert_eq!(
+        time_line(&trains, &[], QueryMode::DepartAfter, 0),
+        (0, 5, 5)
+    );
+    assert_eq!(time_line(&trains, &[], QueryMode::ArriveBy, 5), (0, 5, 5));
+    let last = [[MAX_STOP_TIME_MINS - 5, MAX_STOP_TIME_MINS]];
+    for time_mins in [MAX_STOP_TIME_MINS, u16::MAX] {
+        let (_, mins, day) = time_line(&last, &[], QueryMode::ArriveBy, time_mins);
+        assert_eq!((mins, day), (5, 5));
+    }
+    let (_, mins, _) = time_line(&last, &[], QueryMode::DepartAfter, u16::MAX);
+    assert_eq!(mins, UNREACHABLE);
 }
 
 #[test]

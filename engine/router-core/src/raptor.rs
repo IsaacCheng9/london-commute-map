@@ -24,7 +24,9 @@
 use std::fmt;
 use std::ops::{BitAnd, BitOr, Not};
 
-use crate::snapshot::{DelayTable, NOT_SERVED, SnapshotError, Timetable, TransitMode};
+use crate::snapshot::{
+    DelayTable, MAX_STOP_TIME_MINS, NOT_SERVED, SnapshotError, Timetable, TransitMode,
+};
 
 /// Sentinel duration or timestamp indicating a stop or hex is unreachable.
 pub const UNREACHABLE: u16 = u16::MAX;
@@ -57,11 +59,11 @@ const fn uses_surface_boarding_buffer(mode: TransitMode) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum QueryMode {
-    /// From every stop, find the latest journey that reaches a target stop on
-    /// or before `time_mins`.
+    /// From every stop, find the best journey that reaches a target stop by
+    /// `time_mins`.
     ArriveBy,
-    /// To every stop, find the first journey that leaves a target stop on or
-    /// after `time_mins`.
+    /// To every stop, find the best journey that leaves a target stop from
+    /// `time_mins` on.
     DepartAfter,
 }
 
@@ -233,7 +235,7 @@ const MAX_LATE_HOME_MINS: u16 = 90;
 /// later ones saves time and moves almost no station's figures.
 const MAX_CATCH_UP_MINS: u16 = 30;
 /// Subtract a time from this to run the clock backwards.
-const MIRROR: u16 = 1 << 13;
+const MIRROR: u16 = MINUTE;
 
 /// Add this to arrivals before the minutes that the search looks at. Every
 /// minute on the clock is smaller.
@@ -267,8 +269,9 @@ struct Run {
     kind: u32,
 }
 
-/// How soon a trip or a stop reaches the workplace, by the number of rides
-/// left. The last entry allows the most.
+/// The best arrival at the workplace from a trip or a stop, by the number of
+/// rides left. The last entry allows the most. On simulated days the soonest is
+/// best, while planning first prefers those that people choose from.
 trait Labels: Copy + PartialEq {
     const NEVER: Self;
     /// Alight at `stop` and finish at minute `at`, which ranks as `end`, unless
@@ -639,7 +642,7 @@ impl<'a> Search<'a> {
         let num_stops = timetable.num_stops();
         let to_work = query.mode == QueryMode::ArriveBy;
         let goal = if to_work {
-            query.time_mins
+            query.time_mins.min(MAX_STOP_TIME_MINS)
         } else {
             MIRROR.saturating_sub(query.time_mins)
         };
@@ -1501,8 +1504,9 @@ pub fn run_raptor(
 }
 
 /// Plan the first journey to arrive at every stop after leaving a target stop
-/// at the chosen time, however long it takes. With [`QueryMode::ArriveBy`],
-/// plan the last one to leave that still arrives by the chosen time.
+/// from the chosen time on, within four hours of it. With
+/// [`QueryMode::ArriveBy`], plan the last one to leave in the four hours before
+/// the chosen time that still arrives by then.
 pub fn run_raptor_first_arrival(
     timetable: &Timetable,
     query: &RaptorQuery<'_>,
