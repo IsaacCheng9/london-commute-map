@@ -532,6 +532,11 @@ export interface NeighbourhoodSummary {
   readonly councilTaxBandDGbp?: number;
   readonly parkWalkMins?: number;
   readonly supermarketWalkMins?: number;
+  /**
+   * Null when none is within 5 km. Omitted by older data, whose supermarket is
+   * the nearest food shop of any size, not only a major chain's.
+   */
+  readonly convenienceWalkMins?: number | null;
   readonly gymWalkMins?: number;
   readonly schoolWalks?: SchoolWalks;
   readonly gpWalkMins?: number;
@@ -569,7 +574,14 @@ export interface AreaFigures {
 }
 
 /** A walking time that leads to one place, by the figure that shows it. */
-export type PlaceKey = "park" | "shop" | "gym" | "gp" | "hospital" | SchoolKey;
+export type PlaceKey =
+  | "park"
+  | "shop"
+  | "convenience"
+  | "gym"
+  | "gp"
+  | "hospital"
+  | SchoolKey;
 
 export interface NearbyPlace {
   /** Text from OpenStreetMap or Ofsted, or empty when there is none. */

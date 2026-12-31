@@ -17,7 +17,13 @@ const COLUMNS: readonly PlaceKey[] = [
   "gp",
   "hospital",
   ...LCMN_V3_SCHOOL_COLUMNS,
+  "convenience",
 ];
+/** Later versions only add columns, so each version has the first few. */
+const COLUMNS_BY_VERSION: Readonly<Record<number, readonly PlaceKey[]>> = {
+  1: COLUMNS.slice(0, -1),
+  2: COLUMNS,
+};
 const PHASES = [
   "",
   "Primary",
@@ -33,8 +39,9 @@ const RATINGS = [undefined, "expected", "good", "outstanding"] as const;
 export type PlaceLookup = (h3Index: string) => NearestPlaces;
 
 /**
- * Read an unpacked places.bin (LCMP v1), whose areas follow the order of the
- * neighbourhood.bin with this SHA-256. Throw if the two don't belong together.
+ * Read an unpacked places.bin (LCMP v1 or v2), whose areas follow the order of
+ * the neighbourhood.bin with this SHA-256. Throw if the two don't belong
+ * together.
  */
 export function parsePlaces(
   bytes: Uint8Array,
@@ -44,9 +51,10 @@ export function parsePlaces(
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const numHexes = view.getUint32(8, true);
   const numPlaces = view.getUint32(12, true);
+  const columns = COLUMNS_BY_VERSION[view.getUint16(4, true)];
   if (
     new TextDecoder().decode(bytes.subarray(0, 4)) !== "LCMP" ||
-    view.getUint16(4, true) !== 1 ||
+    !columns ||
     view.getUint16(6, true) !== 0 ||
     numHexes !== h3Indexes.length ||
     digest.length !== 32 ||
@@ -55,7 +63,7 @@ export function parsePlaces(
     throw new Error("places.bin does not match neighbourhood.bin.");
   }
 
-  const lats = HEADER_BYTES + 2 * numHexes * COLUMNS.length;
+  const lats = HEADER_BYTES + 2 * numHexes * columns.length;
   const places: NearbyPlace[] = [];
   let offset = lats + 9 * numPlaces;
   for (let i = 0; i < numPlaces; i += 1) {
@@ -80,7 +88,7 @@ export function parsePlaces(
     const row = h3Indexes.indexOf(h3Index);
     if (row < 0) return {};
     return Object.fromEntries(
-      COLUMNS.flatMap((key, column) => {
+      columns.flatMap((key, column) => {
         const at = HEADER_BYTES + 2 * (column * numHexes + row);
         const place = places[view.getUint16(at, true) - 1];
         return place ? [[key, place]] : [];

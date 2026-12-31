@@ -8248,6 +8248,11 @@ describe("routerWorker message handler", () => {
     });
     expect(explain(homeHex, {})).not.toHaveProperty("noiseDb");
     expect(explain(homeHex, {})).not.toHaveProperty("floodPct");
+    // Likewise for convenience stores, which older files don't have.
+    const v5 = { convenienceWalkMins: minutes(3) };
+    expect(explain(homeHex, v5)).toMatchObject({ convenienceWalkMins: 3 });
+    expect(explain(otherHex, v5)).toMatchObject({ convenienceWalkMins: null });
+    expect(explain(homeHex, {})).not.toHaveProperty("convenienceWalkMins");
   });
 
   it("gives demo areas consistent school choices, some without a match", () => {
