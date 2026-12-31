@@ -96,7 +96,10 @@ export function createMapView({
     const folded = isCompactViewport() && !isExpanded && front !== "filters";
     const filters = panelEl.getBoundingClientRect();
     const tray = comparisonEl.querySelector(".comparison-tray")!;
-    const area = chosen ?? (selectedHexId && cellToLatLng(selectedHexId));
+    // The strip beside the expanded details is for their area, even if a
+    // workplace was just chosen.
+    const area =
+      (!isExpanded && chosen) || (selectedHexId && cellToLatLng(selectedHexId));
     const areas = area ? [area] : [];
     // Zooming out for a workplace would undo the zoom to a chosen place, and
     // the strip of map beside the expanded details is too narrow for both.

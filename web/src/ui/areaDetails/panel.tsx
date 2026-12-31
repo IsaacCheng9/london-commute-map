@@ -99,9 +99,13 @@ export function createAreaPanel(
     // Dragging adds classes here too, so leave the others alone.
     container.classList.toggle(EXPANDED_CLASS, isOn);
     render();
-    // Shrinking can close the section around the focus, and a narrow window
-    // hides the button.
-    if (container.contains(activeElement) && !isShown(activeElement!)) {
+    if (!container.contains(activeElement)) {
+      // The focus is elsewhere, so leave it there.
+    } else if (isShown(activeElement!)) {
+      activeElement!.scrollIntoView?.({ block: "nearest" });
+    } else {
+      // Shrinking can close the section around the focus, and a narrow window
+      // hides the button.
       const button = container.querySelector(".expand-button")!;
       container.scrollTop = 0;
       focus(isShown(button) ? ".expand-button" : ".inspector-card__close");

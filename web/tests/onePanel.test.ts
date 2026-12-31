@@ -936,10 +936,13 @@ it.each([
   const inside = () => el('[data-section="cost"] select');
   // This stays on screen, so the focus stays on it.
   expandButton().click();
-  el(".inspector-card__compare").focus();
+  const compare = el(".inspector-card__compare");
+  compare.focus();
+  compare.scrollIntoView = vi.fn();
   shrink();
   expect(isExpanded()).toBe(false);
-  expect(document.activeElement).toBe(el(".inspector-card__compare"));
+  expect(document.activeElement).toBe(compare);
+  expect(compare.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
 
   changeRoom(true);
   expandButton().click();
@@ -1073,12 +1076,19 @@ it("keeps the area in the strip of map beside the expanded details", async () =>
   });
   await clickArea(stratford);
   expect(map.fitBounds).toHaveBeenCalledTimes(2);
+  const area = lastFit().bounds;
+
+  // Choosing a workplace keeps the area there, not the workplace.
+  chooseWorkplace("Victoria");
+  await settle();
+  expect(map.fitBounds).toHaveBeenCalledTimes(3);
+  expect(lastFit().bounds).toEqual(area);
 
   // Show the workplace again too, once there is room for it.
   card.mockReturnValue({ left: window.innerWidth - 430 } as DOMRect);
   map.project.mockImplementation(() => ({ x: 500, y: 500 }));
   expandButton().click();
-  expect(map.fitBounds).toHaveBeenCalledTimes(3);
+  expect(map.fitBounds).toHaveBeenCalledTimes(4);
   const { bounds, padding } = lastFit();
   expect(bounds[0]).not.toEqual(bounds[1]);
   expect(padding.right).toBeCloseTo(430 + 142 / 3);
