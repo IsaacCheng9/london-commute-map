@@ -16,10 +16,15 @@
       // gone. Reload once to get the new page, then leave it to the reader.
       addEventListener(
         "error",
-        ({ target }) => {
-          if (!target.matches?.("head > script, head > link")) return;
+        async ({ target }) => {
+          if (!target.matches?.('[src^="./assets/"], [href^="./assets/"]')) {
+            return;
+          }
+          // Leaving the page or pressing Stop also ends here, so check.
+          const { status } = await fetch(target.src || target.href);
+          if (status !== 404) return;
           const [visit] = performance.getEntriesByType("navigation");
-          if (visit?.type !== "reload") return location.reload();
+          if (visit && visit.type !== "reload") return location.reload();
           document.body.textContent =
             "The map couldn't load. Please reload the page in a minute.";
         },
