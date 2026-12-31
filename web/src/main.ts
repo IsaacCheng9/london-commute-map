@@ -1,4 +1,4 @@
-import { cellToLatLng, latLngToCell } from "h3-js";
+import { cellToLatLng } from "h3-js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
@@ -6,6 +6,7 @@ import { createHome } from "./app/home";
 import { createMapPick } from "./app/mapPick";
 import { createMapView } from "./app/mapView";
 import { createPhoneBar, type PhoneChip } from "./app/phoneBar";
+import { createPlaceSearch } from "./app/placeSearch";
 import { createStatusPills } from "./app/statusPills";
 import { createSavedFlats } from "./app/savedFlats";
 import { createSheets } from "./app/sheets";
@@ -35,7 +36,6 @@ import {
 } from "./map/hexLayer";
 import {
   MAX_COMPARED_HEXES,
-  MAX_QUICK_TRIP_PLACES,
   cleanQuickTripName,
   createInitialAppState,
   type AppState,
@@ -45,7 +45,7 @@ import {
   getHomeHex,
   readCurrentHome,
 } from "./state/currentHome";
-import { FLATS_STORAGE_KEY, type Flat } from "./state/flats";
+import { FLATS_STORAGE_KEY } from "./state/flats";
 import {
   hasUrlState,
   parseUrlState,
@@ -80,20 +80,11 @@ import {
   type ShortlistSortBy,
   type ShortlistWeights,
 } from "./ui/shortlistPanel";
-import {
-  LocationSearch,
-  buildLocalPlaces,
-  isWithinLondonBounds,
-  type AddedPlace,
-  type SearchPlace,
-} from "./ui/search";
-import { OpeningScreen } from "./ui/openingScreen";
+import { buildLocalPlaces } from "./ui/search";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
 import {
   DEFAULT_MAX_ACCESS_MINS,
   chooseAccess,
-  describeAccessLimit,
-  describeAllowedRoute,
   hubToPinInput,
   type AccessChoice,
   type AccessMode,
@@ -198,9 +189,6 @@ function bootstrap(): void {
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
   const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
-  let searchedPlace: SearchPlace | null = null;
-  let movingFlat: Flat | undefined;
-  let openingScreen: OpeningScreen | undefined;
   setRideSource((...ride) => workerClient.timeRide(...ride));
 
   function dismissInspectorForMobileSheet(): void {
@@ -447,7 +435,7 @@ function bootstrap(): void {
       changeOverlay(overlayMode);
     },
     onSelectHubA: (hub: OfficeHub) => {
-      if (openingScreen?.accept(hubToPinInput(hub), state.pinA) === false) return;
+      if (!placeSearch.acceptWorkplace(hubToPinInput(hub))) return;
       setState({
         // Choosing the same preset again keeps its walk.
         pinA: state.pinA.hubId === hub.id ? state.pinA : hubToPinInput(hub),
@@ -624,8 +612,8 @@ function bootstrap(): void {
   const savedFlats = createSavedFlats({
     setState,
     controlPanel,
-    searchForPlace,
-    getSearchedPlace: () => searchedPlace,
+    searchForPlace: (...place) => placeSearch.searchForPlace(...place),
+    getSearchedPlace: () => placeSearch.getSearchedPlace(),
     getShownDetails,
     countCompared,
     setComparisonOpen,
@@ -839,149 +827,32 @@ function bootstrap(): void {
     setComparisonOpen,
     changeMode,
     changeOverlay,
-    syncSearchPlacement,
+    syncSearchPlacement: () => placeSearch.syncSearchPlacement(),
     keepPlacesInView,
     refreshControlPanel,
   });
   const { refreshMobileChrome } = phoneBar;
 
-  const locationSearch = new LocationSearch(controlPanel.searchContainer, {
-    onInspectPlace: (place: SearchPlace) => {
-      searchedPlace = place;
-      setState({
-        interactionMode: "inspect",
-        mobileSheetExpanded: false,
-        ...(isOnePanelViewport() && state.comparisonOpen
-          ? { comparisonOpen: false }
-          : {}),
-      });
-      mapController.setInteractionMode("inspect");
-      flyTo(place.lng, place.lat, 12);
-      if (
-        isMobileViewport() &&
-        document.activeElement instanceof HTMLElement &&
-        controlPanel.searchContainer.contains(document.activeElement)
-      ) {
-        document.activeElement.blur();
-      }
-      if (state.loading) {
-        locationSearch.setFeedback(
-          "Still updating commute times. Try again in a moment.",
-        );
-        refreshControlPanel();
-        return;
-      }
-      const h3Index = latLngToCell(place.lat, place.lng, 9);
-      const cell = state.cells.find(
-        (candidate) => candidate.h3Index === h3Index,
-      );
-      const excludedByAccessLimit =
-        cell !== undefined &&
-        cell.scheduledMins === null &&
-        cell.p50Mins === null &&
-        cell.p90Mins === null &&
-        state.maxAccessMins < DEFAULT_MAX_ACCESS_MINS;
-      if (!cell || excludedByAccessLimit) {
-        if (!cell && state.engineSource === "demo") {
-          locationSearch.setFeedback(
-            `${place.label} is outside the demo's mapped areas.`,
-          );
-        } else {
-          const accessPhrase =
-            state.accessMode === "both"
-              ? `${state.maxAccessMins} minutes (walk or cycle)`
-              : state.accessMode === "drive"
-                ? describeAccessLimit("drive", state.maxAccessMins)
-                : `a ${state.maxAccessMins}-minute ${state.accessMode}`;
-          const stationQualifier = excludedByAccessLimit
-            ? "reachable"
-            : "mapped";
-          locationSearch.setFeedback(
-            excludedByAccessLimit && state.maxChanges !== null
-              ? `No station within ${accessPhrase} of ${place.label} has ${describeAllowedRoute(state.maxChanges)}${state.coupleMode ? " to both workplaces" : ""}.`
-              : `No ${stationQualifier} station within ${accessPhrase} of ${place.label}.`,
-          );
-        }
-        refreshControlPanel();
-        return;
-      }
-      locationSearch.setFeedback(null);
-      shortlistPanel.collapse();
-      // Set this again, as collapsing refreshes the old area's details.
-      mapView.setDestination(place.lat, place.lng);
-      void selectHex(h3Index);
-    },
-    onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => {
-      if (openingScreen?.accept(place, state.pinA) === false) return;
-      const pin: PinInput = {
-        lng: place.lng,
-        lat: place.lat,
-        label: place.label,
-        ...(place.hubId ? { hubId: place.hubId } : {}),
-      };
-      if (slot === "A") {
-        setState({
-          pinA: pin,
-          interactionMode: "inspect",
-          mobileSheetExpanded: false,
-        });
-      } else {
-        setState({
-          pinB: pin,
-          coupleMode: true,
-          interactionMode: "inspect",
-          mobileSheetExpanded: false,
-        });
-      }
-      mapController.setInteractionMode("inspect");
-      flyTo(place.lng, place.lat, openingScreen ? undefined : 12);
-      void recomputeIsochrone();
-    },
-    onAddPlace: ({ lng, lat, label }: SearchPlace) => {
-      if (state.quickTripPlaces.length >= MAX_QUICK_TRIP_PLACES) {
-        return;
-      }
-      if (!isWithinLondonBounds(lat, lng)) {
-        locationSearch.setFeedback(`${label} is too far from London to add.`);
-        return;
-      }
-      showFilters();
-      setQuickTripPlaces([
-        ...state.quickTripPlaces,
-        { lng, lat, label: cleanQuickTripName(label) },
-      ]);
-      controlPanel.quickTrips.focusLastName();
-    },
-    onSetHome: ({ lng, lat, label }: SearchPlace) => {
-      if (!isWithinLondonBounds(lat, lng)) {
-        locationSearch.setFeedback(`${label} is too far from London to compare.`);
-        return;
-      }
-      showFilters();
-      setHome({ lng, lat, label: cleanQuickTripName(label), housingGbp: null });
-      controlPanel.currentHome.focusCost();
-    },
-    onAddFlat: (place: SearchPlace) => {
-      const { lat, lng, label } = place;
-      if (!isWithinLondonBounds(lat, lng)) {
-        locationSearch.setFeedback(`${label} is too far from London to compare.`);
-        return;
-      }
-      if (movingFlat) openFlat(movingFlat, { lat, lng });
-      else openNewFlat(place);
-    },
+  const placeSearch = createPlaceSearch({
+    searchSlot: phoneBar.searchSlot,
+    setState,
+    mapController,
+    flyTo,
+    setDestination: mapView.setDestination,
+    controlPanel,
+    shortlistPanel,
+    selectHex,
+    setHome: (view) => setHome(view),
+    openFlat,
+    openNewFlat,
+    setQuickTripPlaces,
+    setComparisonOpen,
+    toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
+    showFilters: () => sheets.showFilters(),
+    recomputeIsochrone,
+    refreshControlPanel,
   });
-
-  /** Move to the search box to choose a quick trip, a home or a flat. */
-  function searchForPlace(kind: AddedPlace, flat?: Flat): void {
-    // The comparison covers the search box on phones and in full screen.
-    if (flat && state.comparisonOpen) setComparisonOpen(false);
-    if (state.mobileSheetExpanded) {
-      toggleMobileFiltersSheet();
-    }
-    movingFlat = flat;
-    locationSearch.startAddingPlace(kind);
-  }
+  const { locationSearch, searchForPlace, syncSearchPlacement } = placeSearch;
 
   function countCompared(): number {
     return state.comparedHexIds.length + savedFlats.compared.length;
@@ -1128,17 +999,6 @@ function bootstrap(): void {
     });
     refreshShownQuickTrips();
     refreshComparisonPanel("quickTrips");
-  }
-
-  function syncSearchPlacement(): void {
-    if (openingScreen) return;
-    if (isMobileViewport()) {
-      if (controlPanel.searchContainer.parentElement !== phoneBar.searchSlot) {
-        phoneBar.searchSlot.appendChild(controlPanel.searchContainer);
-      }
-    } else {
-      controlPanel.attachSearchContainer();
-    }
   }
 
   const sheets = createSheets({
@@ -2359,10 +2219,7 @@ function bootstrap(): void {
   });
   // Open shared links straight on the map they describe.
   if (!hasUrlState(window.location.search) && !hasSeenWelcome()) {
-    openingScreen = new OpeningScreen(controlPanel, locationSearch, () => {
-      openingScreen = undefined;
-      syncSearchPlacement();
-    });
+    placeSearch.showOpeningScreen();
   }
 
   void start();
