@@ -32,7 +32,8 @@ pub const DELAY_PROFILE_CORRELATION: f64 = 0.75;
 /// Quantile probability knots corresponding to the 9 stored delay quantiles.
 const QUANTILE_PROBS: [f64; 9] = [0.10, 0.25, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95, 0.99];
 
-/// `SplitMix64` mixing function used to derive independent per-draw seeds.
+/// `SplitMix64` mixing function used to derive independent seeds for each line
+/// and trip.
 #[inline]
 pub const fn splitmix64(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -1254,10 +1255,17 @@ mod tests {
         let mut delays = fixture.delays.clone();
         delays.p_cancel_bps.fill(150);
         let used = vec![true; timetable.num_trips()];
-        let spread = SpreadDelays::new(timetable, &delays, &used, 50, 42);
-        let cancelled = spread.delays.iter().filter(|&&mins| mins == TRIP_CANCELLED);
-        let average = cancelled.count() as f64 / timetable.num_trips() as f64;
+        let cancelled = |seed| {
+            let spread = SpreadDelays::new(timetable, &delays, &used, 50, seed);
+            let days = spread.delays.iter().map(|&mins| mins == TRIP_CANCELLED);
+            days.collect::<Vec<_>>()
+        };
+        let days = cancelled(42);
+        let total = days.iter().filter(|&&lost| lost).count();
+        let average = total as f64 / timetable.num_trips() as f64;
         assert!((average - 0.75).abs() < 0.1, "{average} days a trip");
+        // Trips follow the seed too, not only the lines they run on.
+        assert_ne!(days, cancelled(43));
     }
 
     #[test]
