@@ -1382,6 +1382,38 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
+  it("adds each area's walk to a park and noise, where they are known", () => {
+    const cells = sampleCells().map((cell) => ({ ...cell, crimeRatePer1k: 50 }));
+    const show = (areaFigures: ShortlistPanelViewState["areaFigures"]) => {
+      panel.update(makeViewState({ cells, areaFigures, sortBy: "commute" }));
+      return [...host.querySelectorAll(".shortlist-row__meta")].map(
+        (el) => el.textContent,
+      );
+    };
+    const panel = createPanel(host);
+    panel.expand();
+    const [barking, finsbury, ilford] = cells.map((cell) => cell.h3Index);
+
+    // Fastest first, with every figure that was there before.
+    const before = ["22m \u00b7 4m walk", "35m \u00b7 5m walk", "44m \u00b7 6m walk"];
+    const plain = before.map((text) => `${text} \u00b7 50/1k`);
+    expect(show(undefined)).toEqual(plain);
+    expect(show(null)).toEqual(plain);
+    expect(
+      show({
+        h3Indexes: [barking!, finsbury!, ilford!],
+        parkWalkMins: Uint8Array.of(255, 6, 0),
+        noiseDb: Uint8Array.of(0, 54, 255),
+        schoolWalkMins: {},
+      }),
+    ).toEqual([
+      `${plain[0]} \u00b7 park 6m \u00b7 54 dB`,
+      `${plain[1]} \u00b7 park <1m`,
+      `${plain[2]} \u00b7 no park \u00b7 under 40 dB`,
+    ]);
+    panel.dispose();
+  });
+
   it("renders Near <station> without walk suffix for approximate cells and omits walk suffix when walkMins > activeMins", () => {
     const panel = createPanel(host);
     panel.update(

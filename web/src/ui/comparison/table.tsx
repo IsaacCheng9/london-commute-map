@@ -10,7 +10,7 @@ import {
   getNeighbourhoodNote,
   listNeighbourhoodRows,
 } from "./neighbourhoodRows";
-import type { ComparisonPanelHandlers, ComparisonPanelViewState } from "./panel";
+import type { ComparisonPanelViewState, TableHandlers } from "./panel";
 import { listQuickTripRows } from "./quickTripRows";
 import { RowGroup, TableRow } from "./rows";
 
@@ -22,11 +22,14 @@ export function Table({
   columns,
   handlers,
   headingActions,
+  opensAll = false,
 }: {
   readonly view: ComparisonPanelViewState;
   readonly columns: readonly Column[];
-  readonly handlers: ComparisonPanelHandlers;
+  readonly handlers: TableHandlers;
   readonly headingActions: HeadingActions;
+  /** Whether every group starts open, whatever the reader last chose. */
+  readonly opensAll?: boolean;
 }) {
   const { getLastTrain, getPeople, getPlaces } = handlers;
   const { onSchoolChange, onTravelChange } = handlers;
@@ -54,12 +57,14 @@ export function Table({
         title="Journey"
         rows={listJourneyRows(view, columns, getLastTrain)}
         columns={columns}
+        opensAll={opensAll}
       />
       <RowGroup
         title="Monthly cost"
         note={getCostNote(view, columns)}
         rows={listCostRows(view, columns, onTravelChange)}
         columns={columns}
+        opensAll={opensAll}
       />
       <RowGroup
         title="Neighbourhood"
@@ -72,11 +77,13 @@ export function Table({
           getPeople,
         )}
         columns={columns}
+        opensAll={opensAll}
       />
       <RowGroup
         title="Quick trips"
         rows={listQuickTripRows(view, columns)}
         columns={columns}
+        opensAll={opensAll}
       />
     </table>
   );

@@ -5,7 +5,8 @@ import { MAX_COMPARED_HEXES } from "../state/appState";
 import { getHomeHex } from "../state/currentHome";
 import {
   createComparisonPanel,
-  type ComparisonPanelHandlers,
+  type ComparisonPanelViewState,
+  type TableHandlers,
 } from "../ui/comparison/panel";
 import type { ControlPanel } from "../ui/controlPanel";
 import type { ShortlistPanel } from "../ui/topAreas/panel";
@@ -44,21 +45,17 @@ export interface ComparedAreasNeeds {
   readonly flyTo: MapView["flyTo"];
   readonly keepPlacesInView: () => void;
   readonly controlPanel: Pick<ControlPanel, "closeSavedPopover">;
-  readonly shortlistPanel: Pick<ShortlistPanel, "collapse">;
+  readonly shortlistPanel: Pick<
+    ShortlistPanel,
+    "collapse" | "getTableIds" | "refreshTable"
+  >;
   readonly focusChip: PhoneBar["focusChip"];
   readonly savedFlats: Pick<
     SavedFlats,
     "compare" | "compared" | "openFlat" | "showFlats"
   >;
   /** The choices and facts that its table shares with the area details. */
-  readonly shared: Pick<
-    ComparisonPanelHandlers,
-    | "onSchoolChange"
-    | "onTravelChange"
-    | "getPlaces"
-    | "getLastTrain"
-    | "getPeople"
-  >;
+  readonly shared: TableHandlers;
   readonly times: Pick<
     MapTimes,
     "hasValidIsochrone" | "isCurrent" | "revision" | "shownRevision"
@@ -199,8 +196,9 @@ export function createComparedAreas({
   }
 
   /**
-   * List the areas that the comparison needs. Flats stay in it for months, so
-   * leave theirs until it opens, to keep every other visit quick.
+   * List the areas that need details, starting with any that Top areas sets
+   * side by side. Flats stay in the comparison for months, so leave theirs
+   * until it opens, to keep every other visit quick.
    */
   function getComparedHexIds(areas = state.comparedHexIds): readonly string[] {
     const flats = state.comparisonOpen
@@ -209,7 +207,9 @@ export function createComparedAreas({
     const onMap = flats.filter((id) =>
       state.cells.some((cell) => cell.h3Index === id),
     );
-    return [...new Set([...areas, ...onMap])];
+    return [
+      ...new Set([...shortlistPanel.getTableIds(), ...areas, ...onMap]),
+    ];
   }
 
   function pruneUnmatchedComparedHexes(): void {
@@ -270,8 +270,12 @@ export function createComparedAreas({
       nextExplanations[h3Index] = state.explanation;
       comparedExplanationRevisions.set(h3Index, times.revision);
     }
+    // Let the reader go on choosing from the areas side by side in Top areas.
     const shouldAutoOpen =
-      prevCount === 1 && nextIds.length === 2 && !isMobileViewport();
+      prevCount === 1 &&
+      nextIds.length === 2 &&
+      !isMobileViewport() &&
+      shortlistPanel.getTableIds().length === 0;
     if (shouldAutoOpen) {
       shortlistPanel.collapse();
       closePopovers();
@@ -385,10 +389,11 @@ export function createComparedAreas({
     }
   }
 
-  function refreshComparisonPanel(): void {
+  /** Set areas side by side, with what is known about each so far. */
+  function getTableView(
+    comparedHexIds: readonly string[],
+  ): ComparisonPanelViewState {
     const mapPickActive = state.interactionMode !== "inspect";
-    const visible = countCompared() > 0 && !mapPickActive;
-    bannerHost.classList.toggle("app-shell--has-comparison", visible);
     const activeComparedExplanations: Record<string, HexExplanation> = {};
     const failedHexIds: string[] = [];
     for (const id of getComparedHexIds()) {
@@ -399,8 +404,8 @@ export function createComparedAreas({
         activeComparedExplanations[id] = withCurrentPlaces(existing);
       else failedHexIds.push(id);
     }
-    comparisonPanel.update({
-      comparedHexIds: state.comparedHexIds,
+    return {
+      comparedHexIds,
       comparedExplanations: activeComparedExplanations,
       cells: state.cells,
       open: state.comparisonOpen && !mapPickActive,
@@ -427,9 +432,16 @@ export function createComparedAreas({
       railcard: state.railcard,
       parkingGbp: state.parkingGbp,
       homeView: state,
-      flats: savedFlats.compared,
       failedHexIds,
-    });
+    };
+  }
+
+  function refreshComparisonPanel(): void {
+    const view = getTableView(state.comparedHexIds);
+    const visible = countCompared() > 0 && !view.mapPickActive;
+    bannerHost.classList.toggle("app-shell--has-comparison", visible);
+    comparisonPanel.update({ ...view, flats: savedFlats.compared });
+    shortlistPanel.refreshTable();
     void loadNearestPlaces();
   }
 
@@ -462,6 +474,10 @@ export function createComparedAreas({
   return {
     countCompared,
     getComparedHexIds,
+    /** List the areas whose details are on screen, side by side. */
+    getTabledHexIds: (): readonly string[] =>
+      state.comparisonOpen ? getComparedHexIds() : shortlistPanel.getTableIds(),
+    getTableView,
     setComparisonOpen,
     toggleComparedHex,
     pruneUnmatchedComparedHexes,
@@ -479,7 +495,10 @@ export function createComparedAreas({
       comparedExplanationRevisions.get(h3Index) === times.revision
         ? state.comparedExplanations[h3Index]
         : undefined,
-    showPlaces: (): void => comparisonPanel.showPlaces(),
+    showPlaces(): void {
+      comparisonPanel.showPlaces();
+      shortlistPanel.refreshTable();
+    },
     dispose: (): void => comparisonPanel.dispose(),
   };
 }

@@ -1,7 +1,10 @@
 /** Say what each area's row shows. To show more, add a fact to its list. */
+import { ASPECTS, TOO_FAR, readAspect } from "../../map/areaAspects";
+import { DEFAULT_SCHOOL_KEY } from "../../worker/types";
 import { tidyAreaName } from "../areaName";
 import { formatHousing } from "../housing";
-import type { ShortlistArea, ShortlistSortBy } from "./ranking";
+import type { ShortlistPanelViewState } from "./panel";
+import type { ShortlistArea } from "./ranking";
 
 /** One thing to know about an area, in a few words. */
 export interface Fact {
@@ -15,15 +18,37 @@ export interface Fact {
 
 export interface AreaRow {
   readonly name: string;
-  /** Facts on one line under the name, in order. */
+  /** Facts under the name, in order. */
   readonly facts: readonly (Fact | false)[];
   /** Facts on the right, one above the other. */
   readonly costs: readonly (Fact | false)[];
 }
 
+/** Give the walk to a park and the noise, once their file has loaded. */
+function describeSurroundings(
+  hexId: string,
+  figures: ShortlistPanelViewState["areaFigures"],
+): readonly (Fact | false)[] {
+  if (!figures) return [];
+  const read = (key: "parks" | "quiet") =>
+    readAspect(figures, key, DEFAULT_SCHOOL_KEY)(hexId);
+  const park = read("parks");
+  const noiseDb = read("quiet");
+  return [
+    park >= 0 && {
+      id: "park",
+      text: park === TOO_FAR ? "no park" : `park ${park || "<1"}m`,
+    },
+    noiseDb >= 0 && { id: "noise", text: ASPECTS.quiet.figure.format(noiseDb) },
+  ];
+}
+
 export function describeArea(
   area: ShortlistArea,
-  sortBy: ShortlistSortBy,
+  {
+    sortBy,
+    areaFigures,
+  }: Pick<ShortlistPanelViewState, "sortBy" | "areaFigures">,
 ): AreaRow {
   const { activeMins, crimeRatePer1k, rentGbp, totalGbp, walkMins } = area;
   const name = tidyAreaName(area.stationName);
@@ -43,6 +68,7 @@ export function describeArea(
         id: "crime",
         text: `${Math.max(1, Math.round(crimeRatePer1k))}/1k`,
       },
+      ...describeSurroundings(area.hexId, areaFigures),
     ],
     costs: [
       {

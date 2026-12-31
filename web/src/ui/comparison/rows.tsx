@@ -1,5 +1,5 @@
 /** Draw rows of figures. The files ending in Rows say what is in them. */
-import { useReducer, type ReactNode } from "react";
+import { useReducer, useState, type ReactNode } from "react";
 import { Explain } from "../explain";
 import type { Figure } from "../figure";
 import { readOpenFolds, saveFold } from "../fold";
@@ -120,17 +120,21 @@ export function RowGroup({
   note,
   rows,
   columns,
+  opensAll,
 }: {
   readonly title: string;
   readonly note?: string;
   /** Leave out a row by putting false in its place. */
   readonly rows: readonly (Row | false)[];
   readonly columns: readonly Column[];
+  /** Start open, and forget it if the reader closes it. */
+  readonly opensAll: boolean;
 }) {
+  const [isClosedForNow, setClosedForNow] = useState(false);
   const [, drawAgain] = useReducer((count: number) => count + 1, 0);
   const fold = `compare-group-${title}`;
   // Read this on every draw, as another tab can change it.
-  const isOpen = readOpenFolds().has(fold);
+  const isOpen = opensAll ? !isClosedForNow : readOpenFolds().has(fold);
   const shown = rows.filter((row) => row !== false);
   const extra = shown.filter((row) => !row.isKey);
   return (
@@ -147,6 +151,10 @@ export function RowGroup({
               // Leave a plain heading if every row shows anyway.
               disabled={extra.length === 0}
               onClick={() => {
+                if (opensAll) {
+                  setClosedForNow(isOpen);
+                  return;
+                }
                 saveFold(fold, !isOpen);
                 drawAgain();
               }}

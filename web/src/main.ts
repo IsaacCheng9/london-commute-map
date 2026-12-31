@@ -107,13 +107,14 @@ function bootstrap(): void {
     setState,
     workerClient,
     times,
+    getComparedHexIds: () => comparedAreas.getComparedHexIds(),
     refreshShownQuickTrips: () => areaDetails.updateDetails("quickTrips"),
     refreshFilterControls: () => refreshFilterControls(),
     refreshComparisonPanel: () => comparedAreas.refreshComparisonPanel(),
   });
   const areaFacts = createAreaFacts({
     workerClient,
-    getComparedHexIds: () => comparedAreas.getComparedHexIds(),
+    getTabledHexIds: () => comparedAreas.getTabledHexIds(),
     showPlaces: () => {
       areaDetails.updateDetails("places");
       comparedAreas.showPlaces();
@@ -121,10 +122,12 @@ function bootstrap(): void {
     showLastTrains: () => {
       areaDetails.updateDetails("last-train");
       if (state.comparisonOpen) refreshComparisonPanel();
+      else shortlistPanel.refreshTable();
     },
     showPeople: () => {
       areaDetails.updateDetails("people");
       if (state.comparisonOpen) refreshComparisonPanel();
+      else shortlistPanel.refreshTable();
     },
   });
   const { getPlaces, getLastTrain, getPeople, loadNearestPlaces } = areaFacts;
@@ -153,6 +156,14 @@ function bootstrap(): void {
   });
   const { applySavedSearch, changeMode, changeOverlay } = settings;
   const { onSchoolChange, onTravelChange } = settings;
+  /** What the comparison's table shares, in its own tray and in Top areas. */
+  const table = {
+    onSchoolChange,
+    onTravelChange,
+    getPlaces,
+    getLastTrain,
+    getPeople,
+  };
 
   const savedFlats = createSavedFlats({
     setState,
@@ -265,6 +276,14 @@ function bootstrap(): void {
       areaDetails.shrink();
       return sheets.closeSheets();
     },
+    comparedAreas: {
+      getTableView: (hexIds) => comparedAreas.getTableView(hexIds),
+      refreshComparedExplanations: () =>
+        comparedAreas.refreshComparedExplanations(),
+      toggleComparedHex: (h3Index) => comparedAreas.toggleComparedHex(h3Index),
+    },
+    table,
+    refreshHome: () => home.refreshHome(),
     refreshMobileChrome: () => phoneBar.refreshMobileChrome(),
     refreshControlPanel,
     refreshVisualLayers,
@@ -285,13 +304,7 @@ function bootstrap(): void {
     shortlistPanel,
     focusChip: (chip) => phoneBar.focusChip(chip),
     savedFlats,
-    shared: {
-      onSchoolChange,
-      onTravelChange,
-      getPlaces,
-      getLastTrain,
-      getPeople,
-    },
+    shared: table,
     times,
     selectHex,
     isDetailsOpen: areaDetails.isOpen,
@@ -394,6 +407,7 @@ function bootstrap(): void {
     workerClient,
     controlPanel,
     times,
+    isTableShown: () => shortlistPanel.getTableIds().length > 0,
     showHomeInDetails: () => areaDetails.updateDetails("home"),
     refreshComparisonPanel,
   });

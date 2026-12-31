@@ -9,7 +9,10 @@ import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import type { ControlPanel } from "../ui/controlPanel";
 import { formatWorkplaceWithWalk } from "../ui/officeWalk";
-import { createShortlistPanel } from "../ui/topAreas/panel";
+import {
+  createShortlistPanel,
+  type ShortlistPanelHandlers,
+} from "../ui/topAreas/panel";
 import type { ShortlistArea, ShortlistSortBy } from "../ui/topAreas/ranking";
 import {
   areShortlistWeightsEqual,
@@ -17,6 +20,7 @@ import {
   type ShortlistWeights,
 } from "../ui/topAreas/weights";
 import { hasWay } from "../worker/types";
+import type { ComparedAreas } from "./comparedAreas";
 import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
@@ -49,6 +53,12 @@ export interface TopAreasNeeds {
   readonly dismissInspectorForMobileSheet: () => void;
   readonly closePopovers: () => void;
   readonly closeSheets: () => boolean;
+  readonly comparedAreas: Pick<
+    ComparedAreas,
+    "getTableView" | "refreshComparedExplanations" | "toggleComparedHex"
+  >;
+  readonly table: ShortlistPanelHandlers["table"];
+  readonly refreshHome: () => Promise<void>;
   readonly refreshMobileChrome: () => void;
   readonly refreshControlPanel: () => void;
   readonly refreshVisualLayers: () => void;
@@ -69,6 +79,9 @@ export function createTopAreas({
   dismissInspectorForMobileSheet,
   closePopovers,
   closeSheets,
+  comparedAreas,
+  table,
+  refreshHome,
   refreshMobileChrome,
   refreshControlPanel,
   refreshVisualLayers,
@@ -130,11 +143,19 @@ export function createTopAreas({
       focusChip("shortlist");
       return true;
     },
+    getTable: comparedAreas.getTableView,
+    onTableChange: () => {
+      void comparedAreas.refreshComparedExplanations();
+      void refreshHome();
+    },
+    onToggleCompare: comparedAreas.toggleComparedHex,
+    table,
   });
 
   function refreshShortlistPanel(): void {
     // Its rows, ranking and exports all show crime.
-    const pending = areExtrasLoading() || totals.areasPending();
+    const extrasLoading = areExtrasLoading();
+    const pending = extrasLoading || totals.areasPending();
     shortlistPanel.update({
       cells: pending ? [] : state.cells,
       mode: state.mode,
@@ -148,6 +169,7 @@ export function createTopAreas({
       allowedAreas: totals.allowedAreas,
       areaTotals: totals.areaTotals,
       upTo: state.areaTravel?.upTo,
+      areaFigures: state.areaFigures,
       findAreasIgnoringTotal: () =>
         findAllowedAreas(
           state.areaFigures,
@@ -173,7 +195,9 @@ export function createTopAreas({
         ? formatWorkplaceWithWalk(state.pinB)
         : undefined,
       loading: state.loading || pending,
+      onlyTotalsPending: pending && !extrasLoading && !state.loading,
       selectedHexId: state.selectedHexId,
+      pinnedHexIds: state.comparedHexIds,
       inspectorOpen: isDetailsOpen(),
       mapPickActive: state.interactionMode !== "inspect",
     });

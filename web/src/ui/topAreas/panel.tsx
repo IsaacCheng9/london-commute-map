@@ -8,12 +8,19 @@
 import { createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { isShown } from "../../app/viewport";
 import type {
+  AreaFigures,
   HexCommuteCell,
   MaxChanges,
   RentBedroomBand,
 } from "../../worker/types";
 import { classNames } from "../classNames";
+import type {
+  ComparisonPanelViewState,
+  TableHandlers,
+} from "../comparison/panel";
+import { EXPANDED_CLASS, onTooNarrowToExpand } from "../expandButton";
 import type { Railcard } from "../railcard";
 import {
   getChartFigures,
@@ -29,6 +36,9 @@ import {
 } from "./ranking";
 import type { ShortlistWeights } from "./weights";
 
+/** The most areas that fit side by side in the narrowest expanded drawer. */
+const MAX_TABLE_AREAS = 5;
+
 export interface ShortlistPanelHandlers {
   readonly onSelectArea: (area: ShortlistArea) => void;
   /** Open an area picked on the chart, which can be any on the map. */
@@ -41,6 +51,13 @@ export interface ShortlistPanelHandlers {
   readonly onShowChart: () => void;
   /** Restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus: () => boolean;
+  /** Return what is known so far about areas to set side by side. */
+  readonly getTable: (hexIds: readonly string[]) => ComparisonPanelViewState;
+  /** Ask for the rest, as the table now has other areas. */
+  readonly onTableChange: () => void;
+  /** Add an area to the reader's own comparison, or take it off. */
+  readonly onToggleCompare: (h3Index: string) => void;
+  readonly table: TableHandlers;
 }
 
 /** The limits and ranking to list areas by, and what else the drawer says. */
@@ -53,6 +70,8 @@ export interface ShortlistPanelViewState
   readonly hasCrime: boolean;
   readonly sortBy: ShortlistSortBy;
   readonly weights: ShortlistWeights;
+  /** Missing while their file loads, and null if it could not. */
+  readonly areaFigures?: AreaFigures | null;
   readonly maxChanges: MaxChanges;
   /** Find the areas that meet every area limit except the one on totals. */
   readonly findAreasIgnoringTotal?: () => ReadonlySet<string> | null;
@@ -69,7 +88,11 @@ export interface ShortlistPanelViewState
   /** Left out with one workplace. */
   readonly secondWorkplaceLabel?: string;
   readonly loading: boolean;
+  /** Whether only the total costs that choose the areas are on their way. */
+  readonly onlyTotalsPending?: boolean;
   readonly selectedHexId: string | null;
+  /** The areas in the reader's own comparison. */
+  readonly pinnedHexIds: readonly string[];
   readonly inspectorOpen: boolean;
   readonly mapPickActive?: boolean;
 }
@@ -84,13 +107,17 @@ export function createShortlistPanel(
   const toggleRef = createRef<HTMLButtonElement>();
   let view: ShortlistPanelViewState | undefined;
   let areas: readonly ShortlistArea[] = [];
+  let tableAreas: readonly ShortlistArea[] = [];
   let chartView: ChartView | undefined;
   let figures: ChartFigures | undefined;
   let isExpanded = false;
+  let isLarge = false;
+  let shownTable = "";
   let isChart = false;
   let isTuning = false;
   let listTop = 0;
   let isDisposed = false;
+  const listening = new AbortController();
   container.className = "shortlist-panel";
 
   const actions: FrameActions = {
@@ -108,6 +135,7 @@ export function createShortlistPanel(
       isTuning = !isTuning;
       draw();
     },
+    onToggleLarge: () => setLarge(!isLarge),
     onPickArea(area) {
       collapse(true);
       handlers.onSelectArea(area);
@@ -130,13 +158,18 @@ export function createShortlistPanel(
       "shortlist-panel",
       isExpanded && "shortlist-panel--expanded",
       view.inspectorOpen && "shortlist-panel--inspector-open",
+      isLarge && EXPANDED_CLASS,
     );
+    const tableIds = getTableIds();
     const frame = (
       <Frame
         view={view}
         areas={areas}
+        tableAreas={tableAreas}
         figures={figures}
+        table={tableIds.length > 0 ? handlers.getTable(tableIds) : undefined}
         isExpanded={isExpanded}
+        isLarge={isLarge}
         isChart={isChart}
         isTuning={isTuning}
         toggleRef={toggleRef}
@@ -151,7 +184,33 @@ export function createShortlistPanel(
     // Chrome goes to the top if the focused row goes, or follows a row to its
     // new rank.
     if (list?.clientHeight) list.scrollTop = listTop;
+    if (shownTable === tableIds.join()) return;
+    shownTable = tableIds.join();
+    if (shownTable) handlers.onTableChange();
   }
+
+  /** List the areas in the table, or none while it isn't on screen. */
+  const getTableIds = (): readonly string[] =>
+    isLarge && !isChart ? tableAreas.map(({ hexId }) => hexId) : [];
+
+  /** Cover most of the map, or go back to the list beside it. */
+  function setLarge(isOn: boolean): void {
+    const { activeElement } = document;
+    const hadFocus = hasFocus();
+    isLarge = isOn;
+    draw();
+    // The table goes as the drawer shrinks, and a narrow window hides the
+    // button.
+    if (!hadFocus || isShown(activeElement!)) return;
+    const button = container.querySelector<HTMLElement>(".expand-button")!;
+    const close = container.querySelector<HTMLElement>(
+      ".shortlist-drawer__close",
+    )!;
+    (isShown(button) ? button : close).focus({ preventScroll: true });
+  }
+  onTooNarrowToExpand(() => {
+    if (isLarge) setLarge(false);
+  }, listening.signal);
 
   const hasFocus = () => container.contains(document.activeElement);
 
@@ -180,6 +239,7 @@ export function createShortlistPanel(
   function collapse(shouldRestoreFocus = false): void {
     if (!isExpanded) return;
     isExpanded = false;
+    isLarge = false;
     draw();
     handlers.onExpandChange(false);
     if (shouldRestoreFocus && !container.hidden) {
@@ -198,7 +258,8 @@ export function createShortlistPanel(
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    collapse(hasFocus());
+    if (isLarge) setLarge(false);
+    else collapse(hasFocus());
   }
   window.addEventListener("keydown", closeOnEscape);
 
@@ -206,6 +267,9 @@ export function createShortlistPanel(
     update(next: ShortlistPanelViewState): void {
       view = next;
       areas = buildTopAreasShortlist(next.cells, next);
+      // Totals take a moment after a change in the table's own menus, so keep
+      // it, and with it the reader's place, until the new ranking is known.
+      if (!next.onlyTotalsPending) tableAreas = areas.slice(0, MAX_TABLE_AREAS);
       const isPicking = Boolean(next.mapPickActive);
       if (isPicking) collapse();
       container.hidden = isPicking;
@@ -217,6 +281,11 @@ export function createShortlistPanel(
       if (!isChartShown()) return;
       refreshFigures();
       draw();
+    },
+    getTableIds,
+    /** Fill in the table as more is known about its areas. */
+    refreshTable(): void {
+      if (shownTable) draw();
     },
     /** Whether the chart is on screen, so that it needs totals. */
     isChartShown,
@@ -235,6 +304,7 @@ export function createShortlistPanel(
     },
     dispose(): void {
       window.removeEventListener("keydown", closeOnEscape);
+      listening.abort();
       isDisposed = true;
       root.unmount();
     },

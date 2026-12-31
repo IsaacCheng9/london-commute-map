@@ -48,6 +48,16 @@ export interface ComparisonPanelHandlers {
   readonly getPeople?: (h3Index: string) => PeopleNearby | undefined;
 }
 
+/** What the table's own menus and rows need, wherever it shows. */
+export type TableHandlers = Pick<
+  ComparisonPanelHandlers,
+  | "getLastTrain"
+  | "getPeople"
+  | "getPlaces"
+  | "onSchoolChange"
+  | "onTravelChange"
+>;
+
 export interface ComparisonPanelViewState {
   readonly comparedHexIds: readonly string[];
   readonly comparedExplanations: Readonly<Record<string, HexExplanation>>;

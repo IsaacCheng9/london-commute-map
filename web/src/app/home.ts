@@ -19,6 +19,8 @@ export interface HomeNeeds {
   readonly workerClient: Pick<RouterWorkerClient, "explainHome">;
   readonly controlPanel: Pick<ControlPanel, "currentHome">;
   readonly times: Pick<MapTimes, "isCurrent" | "revision">;
+  /** Whether Top areas sets areas side by side, against home. */
+  readonly isTableShown: () => boolean;
   /** Compare the open area with home. */
   readonly showHomeInDetails: () => void;
   readonly refreshComparisonPanel: () => void;
@@ -29,6 +31,7 @@ export function createHome({
   workerClient,
   controlPanel,
   times,
+  isTableShown,
   showHomeInDetails,
   refreshComparisonPanel,
 }: HomeNeeds) {
@@ -73,7 +76,8 @@ export function createHome({
     const request = `${times.revision} ${h3Index}`;
     let homeDetails: HomeDetails = "off-map";
     if (cells.some((cell) => cell.h3Index === h3Index)) {
-      const shown = state.explanation !== null || state.comparisonOpen;
+      const shown =
+        state.explanation !== null || state.comparisonOpen || isTableShown();
       if (!shown || request === homeRequest) return;
       homeRequest = request;
       try {

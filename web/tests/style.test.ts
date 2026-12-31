@@ -208,3 +208,16 @@ it("scrolls all of the Top areas drawer on a sideways phone", async () => {
   expect(rules).toMatch(/\.shortlist-drawer \{[^}]*overflow-y: auto;/);
   expect(rules).toMatch(/\.shortlist-list \{\s*flex-shrink: 0;/);
 });
+
+it("lifts Top areas above the map key only while closed", async () => {
+  // The drawer would run off the top of a sideways phone.
+  expect((await readStylesCss()).replace(/\s+/g, " ")).toContain(
+    "@media (max-width: 942px) { .shortlist-panel:not( .shortlist-panel--inspector-open, .shortlist-panel--expanded ) { bottom: calc(64px + var(--map-key, 0px)); }",
+  );
+});
+
+it("fades the expanded Top areas while their order is out of date", async () => {
+  expect((await readStylesCss()).replace(/\s+/g, " ")).toMatch(
+    /\.shortlist-drawer > \.comparison-table-wrap\[aria-busy="true"\] \{ opacity: 0\.5;/,
+  );
+});

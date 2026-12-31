@@ -17,7 +17,7 @@ export interface AreaFactsNeeds {
     RouterWorkerClient,
     "lastTrains" | "nearestPlaces" | "setWalkSpeed"
   >;
-  readonly getComparedHexIds: () => readonly string[];
+  readonly getTabledHexIds: () => readonly string[];
   /** Add the facts to the areas on screen, once they arrive. */
   readonly showPlaces: () => void;
   readonly showLastTrains: () => void;
@@ -28,7 +28,7 @@ export type AreaFacts = ReturnType<typeof createAreaFacts>;
 
 export function createAreaFacts({
   workerClient,
-  getComparedHexIds,
+  getTabledHexIds,
   showPlaces,
   showLastTrains,
   showPeople,
@@ -56,7 +56,7 @@ export function createAreaFacts({
   function getDetailedHexIds(): readonly string[] {
     return [
       ...(state.explanation ? [state.explanation.h3Index] : []),
-      ...(state.comparisonOpen ? getComparedHexIds() : []),
+      ...getTabledHexIds(),
     ];
   }
 

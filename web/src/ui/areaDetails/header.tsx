@@ -54,11 +54,14 @@ function Heading({ view }: { readonly view: AreaDetailsView }) {
   );
 }
 
-function CompareButton({
+export function CompareButton({
   compare: { pinned, count, max },
+  area,
   onToggle,
 }: {
   readonly compare: CompareState;
+  /** Name the area aloud, where several have this button. */
+  readonly area?: string;
   readonly onToggle: () => void;
 }) {
   const isFull = !pinned && count >= max;
@@ -74,6 +77,7 @@ function CompareButton({
     <button
       type="button"
       className={classNames("inspector-card__compare", pinned && "is-pinned")}
+      aria-label={area && `${text} ${area}`}
       aria-pressed={pinned}
       disabled={isFull}
       title={title}
