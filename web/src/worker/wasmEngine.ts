@@ -179,7 +179,7 @@ interface Explanation {
   scheduled_mins: number;
   p50_mins: number;
   p90_mins: number;
-  /** When to leave home, or on the way back, the workplace station. */
+  /** When to leave home, or on the way back, the workplace or its station. */
   departure_mins?: number;
   legs: JourneyLeg[];
   dominant_risk?: { summary: string };
@@ -202,6 +202,10 @@ interface Router {
   num_stops(): number;
   num_hexes(): number;
   stop_name(stop: number): string | undefined;
+  /** Missing from an engine that the browser cached before it was added. */
+  workplace_stop?(h3Index: bigint): number | undefined;
+  /** Returns the stops behind such a number, each followed by its walk. */
+  stops_near?(workplaceStop: number): ArrayLike<number>;
   load_cycles(cyclesBytes: Uint8Array): void;
   has_cycles(): boolean;
   /** Missing from an engine that the browser cached before it was added. */
@@ -257,6 +261,9 @@ export interface WasmRouterBindings {
 interface Target extends ResolvedPin {
   stop: number;
 }
+
+/** A stop near work, with the walk between them. */
+type OfficeStop = Pick<Target, "stop" | "snapWalkMins">;
 
 function timeForTrip(trip: WeekdayTrip, times: CommuteTimes): number {
   return trip === "evening" ? times.eveningDepartMins : times.morningArriveMins;
@@ -484,6 +491,18 @@ function pickTarget<T extends TargetTiming & { readonly legMins: number }>(
     const i = candidateRank.findIndex((mins, i) => mins !== bestRank[i]);
     return i >= 0 && candidateRank[i]! < bestRank[i]! ? candidate : best;
   });
+}
+
+/** Take out the walk to a searched workplace, which has no name there. */
+function splitOfficeWalk(target: Target, legs: readonly JourneyLeg[]) {
+  const walk = legs.find((leg) => !leg.from_stop_name || !leg.to_stop_name);
+  return {
+    legs: legs.filter((leg) => leg !== walk),
+    officeStationName: walk
+      ? walk.from_stop_name || walk.to_stop_name
+      : target.snappedStationName,
+    officeWalkMins: walk?.duration_mins ?? target.snapWalkMins,
+  };
 }
 
 function sumLegMins(legs: readonly { readonly duration_mins: number }[]): number {
@@ -1024,7 +1043,30 @@ export class WasmEngine {
         `No mapped station within a ${DEFAULT_MAX_ACCESS_MINS}-minute walk of ${pin.label}. Choose a supported hub or drop a pin closer to a station.`,
       );
     }
-    return targets;
+    // Let the engine choose between every stop nearby and count the walk.
+    const stop = this.router.workplace_stop?.(BigInt("0x" + cell));
+    return stop === undefined
+      ? targets
+      : [
+          {
+            ...targets[0]!,
+            stop,
+            snappedStationName: "the quickest station or stop nearby",
+            snapWalkMins: 0,
+          },
+        ];
+  }
+
+  /** List the stops that people can use, with the walk to work from each. */
+  private listStops(targets: readonly Target[]): readonly OfficeStop[] {
+    return targets.flatMap((target) => {
+      if (target.stop < this.numStops) return [target];
+      const near = this.router.stops_near!(target.stop);
+      return Array.from({ length: near.length / 2 }, (_, i) => ({
+        stop: near[2 * i]!,
+        snapWalkMins: near[2 * i + 1]!,
+      }));
+    });
   }
 
   /** Return each loaded gateway to a place, with its allowance as the walk. */
@@ -1361,7 +1403,7 @@ export class WasmEngine {
   public lateTrip(
     h3Index: string,
     { pin, accessMode, maxAccessMins }: LastTrainSearch,
-  ): { targets: readonly Target[]; homeStops: Uint16Array } {
+  ): { targets: readonly OfficeStop[]; homeStops: Uint16Array } {
     // The car may be parked at a station without the later train, so with
     // driving count only the stations near enough to walk home from.
     const mode = this.resolveEffectiveAccessMode(
@@ -1385,14 +1427,19 @@ export class WasmEngine {
     };
     if (mode !== "cycle") addNear(this.snapshots.walks, this.walkSpeed);
     if (mode !== "walk") addNear(this.snapshots.cycles, "normal");
-    const targets = this.resolveTargets(pin);
+    const targets = this.listStops(this.resolveTargets(pin));
+    const nearest = Math.min(...targets.map((target) => target.snapWalkMins));
     const needsNoTrain =
       hexId === undefined ||
       homeStops.size === 0 ||
       this.directWalkMinsFor(hexId, pin, table) <= directWalkCapMins(maxMins) ||
-      targets.some(({ stop }) => homeStops.has(stop));
+      targets.some(
+        ({ stop, snapWalkMins }) => snapWalkMins === nearest && homeStops.has(stop),
+      );
     return {
-      targets: needsNoTrain ? [] : targets,
+      targets: needsNoTrain
+        ? []
+        : targets.filter(({ stop }) => !homeStops.has(stop)),
       homeStops: Uint16Array.from(homeStops),
     };
   }
@@ -1807,7 +1854,7 @@ export class WasmEngine {
           legs,
           total,
           mask,
-          officeWalkMins: target.snapWalkMins,
+          target,
           isDriven:
             accessMode === "drive" &&
             !walkOnly &&
@@ -1826,12 +1873,13 @@ export class WasmEngine {
       route: ReturnType<typeof findRoutes>[number],
       id: number,
     ): number => {
-      const { legs, mask, officeWalkMins } = route;
+      const { legs, mask, target } = route;
       if (!legs) return 0;
       if (route.isDriven) drives.add(table.indices[id]!);
       const known = indexes.get(legs);
       if (known !== undefined) return known;
-      const described = legs.map((leg) =>
+      const { officeWalkMins, legs: rides } = splitOfficeWalk(target, legs);
+      const described = rides.map((leg) =>
         routeLeg(leg, undefined, undefined, this.describePassedStops(leg, mask)),
       );
       const index = routes.push({ legs: described, officeWalkMins }) - 1;
@@ -2002,8 +2050,11 @@ export class WasmEngine {
           ? `No reachable station within ${limit}.`
           : `No station within ${limit} has ${describeAllowedRoute(maxChanges)}.`
         : "No dominant risk reported.";
+      const { legs, ...office } = splitOfficeWalk(target, exp.legs);
+      const stops = this.listStops(targets);
       return {
         ...timing,
+        ...office,
         stationName: walkOnly ? target.label : exp.best_station_name,
         walkMins: walkOnly ? directWalk : exp.walk_mins,
         accessMode: resolvedAccessMode,
@@ -2014,19 +2065,19 @@ export class WasmEngine {
           leaveMins === undefined
             ? undefined
             : ([leaveMins, leaveMins + scheduledTotal] as const),
-        legs: walkOnly ? [] : this.mapLegs(exp.legs, args[2]),
+        legs: walkOnly ? [] : this.mapLegs(legs, args[2]),
         rides:
           leaveMins === undefined
             ? []
-            : this.listRides(exp.legs, (leg, i) => [
+            : this.listRides(legs, (leg, i) => [
                 leg.from_stop_id!,
                 leg.to_stop_id!,
                 leg.departure_mins!,
                 leaveMins + scheduledTotal,
                 args[2],
                 (maxChanges ?? MAX_ENGINE_CHANGES) - i,
-                Uint16Array.from(targets, ({ stop }) => stop),
-                Uint8Array.from(targets, ({ snapWalkMins }) => snapWalkMins),
+                Uint16Array.from(stops, ({ stop }) => stop),
+                Uint8Array.from(stops, ({ snapWalkMins }) => snapWalkMins),
                 homebound ? id : undefined,
                 accessModeCode(effectiveAccessMode),
                 resolvedMaxAccessMins,
@@ -2124,10 +2175,10 @@ export class WasmEngine {
               pinBAccessMode: normalB?.accessMode,
               needsDrive: normalA.needsDrive || normalB?.needsDrive,
               pinAWalkMins: normalA.walkMins,
-              pinAOfficeWalkMins: normalA.target.snapWalkMins,
+              pinAOfficeWalkMins: normalA.officeWalkMins,
               pinBLegs: normalB?.legs,
               pinBWalkMins: normalB?.walkMins,
-              pinBOfficeWalkMins: normalB?.target.snapWalkMins,
+              pinBOfficeWalkMins: normalB?.officeWalkMins,
             },
           }
         : {}),
@@ -2153,8 +2204,8 @@ export class WasmEngine {
       pinAStationName: left.stationName,
       pinAWalkMins: left.walkMins,
       ...(left.accessMode ? { pinAAccessMode: left.accessMode } : {}),
-      pinAOfficeStationName: left.target.snappedStationName,
-      pinAOfficeWalkMins: left.target.snapWalkMins,
+      pinAOfficeStationName: left.officeStationName,
+      pinAOfficeWalkMins: left.officeWalkMins,
       // Leave these out where they would contradict the Scheduled time.
       ...(left.leaveArriveMins && !chosenA.isTimeByOtherRoute
         ? { leaveArriveMins: left.leaveArriveMins }
@@ -2165,8 +2216,8 @@ export class WasmEngine {
       ...(right?.accessMode ? { pinBAccessMode: right.accessMode } : {}),
       ...(right
         ? {
-            pinBOfficeStationName: right.target.snappedStationName,
-            pinBOfficeWalkMins: right.target.snapWalkMins,
+            pinBOfficeStationName: right.officeStationName,
+            pinBOfficeWalkMins: right.officeWalkMins,
           }
         : {}),
       ...(right?.directWalkAlt !== undefined
