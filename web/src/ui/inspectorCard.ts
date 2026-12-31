@@ -70,6 +70,7 @@ import {
   createSheetHandle,
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
+import { buildTflLink } from "./tflJourneyLink";
 import { matchLineLiveStatus, type LineLiveStatus } from "./tflStatus";
 import { addFrequency } from "./trainFrequency";
 import {
@@ -845,6 +846,20 @@ export class HexInspectorCard {
       explanation.directWalkMins,
     );
     if (pinAAlternative) legsSection.append(pinAAlternative);
+    const tripMins =
+      resolvedTimes[homebound ? "eveningDepartMins" : "morningArriveMins"];
+    legsSection.append(
+      buildTflLink({
+        pin: pinA,
+        homebound,
+        mins: tripMins,
+        homeCoords: explanation.homeCoords,
+        stationName: pinAStation,
+        accessMode: pinAAccessMode,
+        directWalkMins: explanation.directWalkMins,
+        legs: explanation.legs,
+      }),
+    );
 
     const journeys = [legsSection];
     let journeyLine = describeRoute(explanation.legs, pinAWalkMins);
@@ -881,6 +896,18 @@ export class HexInspectorCard {
         explanation.pinBDirectWalkMins,
       );
       if (pinBAlternative) legsBSection.append(pinBAlternative);
+      legsBSection.append(
+        buildTflLink({
+          pin: pinB,
+          homebound,
+          mins: tripMins,
+          homeCoords: explanation.homeCoords,
+          stationName: explanation.pinBStationName,
+          accessMode: pinBAccessMode,
+          directWalkMins: explanation.pinBDirectWalkMins,
+          legs: explanation.pinBLegs,
+        }),
+      );
       journeys.push(legsBSection);
       journeyLine = `A: ${journeyLine} \u00b7 B: ${describeRoute(explanation.pinBLegs, explanation.pinBWalkMins)}`;
     }
@@ -896,8 +923,7 @@ export class HexInspectorCard {
       const hasNone = byTime?.times.every((mins) => mins === null);
       if (byTime === null || hasNone) return new Text();
       if (loading || !byTime) return this.loadingFold("by-time", title);
-      const chosen = resolvedTimes[homebound ? "eveningDepartMins" : "morningArriveMins"];
-      const parts = buildCommuteByTime(byTime, trip, chosen, pinB !== null);
+      const parts = buildCommuteByTime(byTime, trip, tripMins, pinB !== null);
       return this.fold("by-time", title, parts);
     };
     let byTimeSection = drawByTime();

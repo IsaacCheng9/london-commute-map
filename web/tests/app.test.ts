@@ -583,7 +583,7 @@ describe("application routing and map interactions", () => {
     );
     const card = el("#inspector-card").textContent!;
     const [demoCopy, snapshotCopy] = card.split("With real snapshots, ");
-    expect(el(".inspector-disclosure__text").textContent).toContain(
+    expect(el(".inspector-driver .inspector-disclosure__text").textContent).toContain(
       "Reliability, housing and crime figures are illustrative",
     );
     expect(demoCopy).not.toMatch(
