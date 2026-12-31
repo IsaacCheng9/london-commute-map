@@ -196,24 +196,19 @@ it("counts pubs, restaurants and caf\u00e9s, and says that some are missing", ()
 it.each<[string, NeighbourhoodSummary, string | undefined]>([
   ["older data", { gigabitPct: 62 }, "Gigabit 62%"],
   [
-    "30 Mbps for nearly everyone",
-    { gigabitPct: 62, broadband100Pct: 80, broadband30Pct: 95 },
-    "Gigabit 62% \u00b7 100 Mbps 80%",
-  ],
-  [
-    "30 Mbps for fewer",
+    "every speed",
     { gigabitPct: 0, broadband100Pct: 0, broadband30Pct: 94 },
-    "Gigabit and 100 Mbps 0% \u00b7 30 Mbps 94%",
+    "Gigabit 0% \u00b7 100 Mbps 0% \u00b7 30 Mbps 94%",
   ],
   [
     "one share for every speed",
     { gigabitPct: 92, broadband100Pct: 92, broadband30Pct: 92 },
-    "Gigabit and 100 Mbps 92%",
+    "Gigabit 92% \u00b7 100 Mbps 92% \u00b7 30 Mbps 92%",
   ],
   [
     "a median speed",
     { gigabitPct: 62, broadband100Pct: 80, broadband30Pct: 99, medianDownloadMbps: 1145 },
-    "Gigabit 62% \u00b7 100 Mbps 80% \u00b7 1,145 Mbps median",
+    "Gigabit 62% \u00b7 100 Mbps 80% \u00b7 30 Mbps 99% \u00b7 1,145 Mbps median",
   ],
   ["unknown shares", { broadband100Pct: null, broadband30Pct: null }, undefined],
 ])("shows broadband with %s", (_, area, text) => {
@@ -255,8 +250,8 @@ it("compares the new figures, with nothing for an unknown area", () => {
     "\u2014",
   ]);
   expect(row("broadband")).toEqual([
-    "Gigabit / 100 Mbps",
-    "62% / 80%30 Mbps 90% \u00b7 145 Mbps median",
+    "Gigabit / 100 Mbps / 30 Mbps",
+    "62% / 80% / 90%145 Mbps median",
     "\u2014",
   ]);
   expect(row("air")).toEqual([
