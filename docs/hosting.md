@@ -60,7 +60,7 @@ export R2_SECRET_ACCESS_KEY="<SECRET_ACCESS_KEY>"
 Useful overrides:
 
 - Pin a specific daily build or local planet file with `--source https://build.protomaps.com/YYYYMMDD.pmtiles` (or a local path).
-- Version the object key for immutable long-term caching, then point `VITE_PMTILES_URL` at it and deploy again. Use a new key whenever the file changes, because browsers keep parts of the old one for a week and can't mix the two:
+- The command above suits a first upload. When the file changes, upload it under a new key, then point `VITE_PMTILES_URL` at it and deploy again. Browsers can then keep it for good, and the old file stays in case you need to switch back:
 
 ```bash
 ./scripts/build-pmtiles.sh \

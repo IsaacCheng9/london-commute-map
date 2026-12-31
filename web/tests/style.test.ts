@@ -47,6 +47,8 @@ it("filters PMTiles layers by the Protomaps v4 schema", () => {
 });
 
 it("draws nothing that the street map's build script leaves out", () => {
+  // The style reads properties with `get` or in filters like `["==", "kind", "rail"]`.
+  const PROPERTY = /\["(?:get|has|!has|in|!in|[=!<>]=?)","([^"$]+)"/g;
   const list = (option: string) =>
     [...buildScript.matchAll(RegExp(`--${option}=(\\w+)`, "g"))].map(([, name]) => name);
   const kept: Record<string, FilterSpecification> = JSON.parse(keptFeatures);
@@ -55,7 +57,7 @@ it("draws nothing that the street map's build script leaves out", () => {
     if (!("source-layer" in layer)) continue;
     const name = layer["source-layer"]!;
     expect(list("layer")).toContain(name);
-    for (const [, key] of JSON.stringify(layer).matchAll(/\["get","(\w+)"\]/g)) {
+    for (const [, key] of JSON.stringify(layer).matchAll(PROPERTY)) {
       expect(list("include")).toContain(key);
     }
     if (!kept[name]) continue;

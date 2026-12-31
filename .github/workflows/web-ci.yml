@@ -8,6 +8,8 @@ on:
       - "web/**"
       # The website's tests read these files too.
       - "engine/router-core/tests/golden/**"
+      - "scripts/basemap-filter.json"
+      - "scripts/build-pmtiles.sh"
       - ".github/workflows/web-ci.yml"
   workflow_dispatch:
 

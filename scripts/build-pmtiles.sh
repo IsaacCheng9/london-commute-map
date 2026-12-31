@@ -303,7 +303,7 @@ SLIM_OUT="${OUT_PATH%.pmtiles}.slim.$$.pmtiles"
 HEADER="${SLIM_OUT}.header.json"
 METADATA="${SLIM_OUT}.metadata.json"
 cleanup() {
-  rm -f "${TMP_OUT}" "${SLIM_OUT}" "${SLIM_OUT}-journal" "${HEADER}" "${METADATA}"
+  rm -f "${TMP_OUT}" "${SLIM_OUT}" "${SLIM_OUT}.tmp" "${SLIM_OUT}-journal" "${HEADER}" "${METADATA}"
 }
 trap cleanup EXIT
 
