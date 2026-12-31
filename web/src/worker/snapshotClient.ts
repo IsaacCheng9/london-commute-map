@@ -27,6 +27,7 @@ export const LCMN_VERSION_V4 = 4;
 export const LCMN_VERSION_V5 = 5;
 export const LCMN_VERSION_V6 = 6;
 export const LCMN_VERSION_V7 = 7;
+export const LCMN_VERSION_V8 = 8;
 export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
 export const LCMT_HEADER_BYTES = 36;
 export const LCMD_HEADER_BYTES = 12;
@@ -54,6 +55,7 @@ export const LCMN_BYTES_PER_HEX: ReadonlyMap<number, number> = new Map([
   [LCMN_VERSION_V5, 38],
   [LCMN_VERSION_V6, 40],
   [LCMN_VERSION_V7, 46],
+  [LCMN_VERSION_V8, 47],
 ]);
 // List the v3 school columns in file order. The v2 `schoolWalkMins` column
 // already covers Good or better schools of any type.
@@ -185,6 +187,7 @@ export interface NeighbourhoodSnapshot {
   readonly broadband30Pct?: Uint8Array;
   /** Places within a 15-minute walk, or 65535 when unknown. */
   readonly goingOut?: Readonly<Record<keyof GoingOut, Uint16Array>>;
+  readonly greenSpacePct?: Uint8Array;
   readonly stringTable: readonly string[];
 }
 
@@ -712,7 +715,7 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 }
 
 /**
- * Parse and validate an LCMN (neighbourhood.bin) v1 to v7 columnar binary snapshot.
+ * Parse and validate an LCMN (neighbourhood.bin) v1 to v8 columnar binary snapshot.
  */
 export function parseNeighbourhoodBinary(
   buffer: ArrayBuffer | Uint8Array,
@@ -866,6 +869,19 @@ export function parseNeighbourhoodBinary(
     offset += 6 * numHexes;
   }
 
+  let greenSpacePct: Uint8Array | undefined;
+  if (version >= LCMN_VERSION_V8) {
+    greenSpacePct = bytes.slice(offset, offset + numHexes);
+    offset += numHexes;
+    if (
+      greenSpacePct.some((pct) => pct > 100 && pct !== NEIGHBOURHOOD_NO_DATA_U8)
+    ) {
+      throw new Error(
+        `LCMN green_space_pct must be 0..=100 or ${NEIGHBOURHOOD_NO_DATA_U8}.`,
+      );
+    }
+  }
+
   const strCount = view.getUint16(offset, true);
   offset += 2;
   if (strCount < 1) {
@@ -959,6 +975,7 @@ export function parseNeighbourhoodBinary(
     ...(broadband100Pct ? { broadband100Pct } : {}),
     ...(broadband30Pct ? { broadband30Pct } : {}),
     ...(goingOut ? { goingOut } : {}),
+    ...(greenSpacePct ? { greenSpacePct } : {}),
     stringTable,
   };
 }

@@ -244,6 +244,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 - **Shop** is the nearest [major supermarket](../etl/README.md#supermarkets-and-convenience-stores), or the nearest shop that OpenStreetMap calls a supermarket if the data is older than version 5 of `neighbourhood.bin`. The page reads the nearest convenience store from newer data too, but doesn't show it yet.
 - **Broadband** is the share of homes and businesses that can get gigabit. The page also reads the shares for 100 and 30 Mbps from version 6 of `neighbourhood.bin`, but doesn't show them yet.
 - **Pubs, restaurants and cafés** within a 15-minute walk are read from version 7 of `neighbourhood.bin`, but aren't shown yet.
+- **Green space**, the share of the land within a 15-minute walk, is read from version 8 of `neighbourhood.bin`, but isn't shown yet.
 - **Schools:** the button beside the figure sets the minimum Ofsted rating and the type. `Any` leaves out special schools and pupil referral units, and [some schools with older grades](../etl/README.md#school-ratings-and-types) are missing from `Outstanding only`. The rating also applies to the school limits, but the type doesn't.
 - `none within 5 km` means that a school or hospital isn't near. A missing figure stays blank or says `Unavailable`, and is never treated as zero.
 

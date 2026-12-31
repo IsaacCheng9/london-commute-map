@@ -8271,6 +8271,11 @@ describe("routerWorker message handler", () => {
     });
     expect(explain(otherHex, v7)!.goingOut).toBeNull();
     expect(explain(homeHex, {})).not.toHaveProperty("goingOut");
+    // And for green space, where 0 is a figure.
+    const v8 = { greenSpacePct: minutes(0) };
+    expect(explain(homeHex, v8)!.greenSpacePct).toBe(0);
+    expect(explain(otherHex, v8)!.greenSpacePct).toBeNull();
+    expect(explain(homeHex, {})).not.toHaveProperty("greenSpacePct");
   });
 
   it("gives demo areas consistent school choices, some without a match", () => {

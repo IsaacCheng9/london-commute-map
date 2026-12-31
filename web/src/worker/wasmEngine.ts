@@ -1288,6 +1288,9 @@ export class WasmEngine {
                   },
           }
         : {}),
+      ...(nb.greenSpacePct
+        ? { greenSpacePct: knownU8(nb.greenSpacePct[id]!) }
+        : {}),
     };
     return Object.keys(summary).length > 0 ? summary : undefined;
   }
