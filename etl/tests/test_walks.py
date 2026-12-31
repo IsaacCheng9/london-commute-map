@@ -3,7 +3,7 @@
 import math
 import os
 import struct
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
 import h3
@@ -30,6 +30,53 @@ def _offset_lat_m(lat: float, north_m: float) -> float:
 def _offset_lon_m(lat: float, lon: float, east_m: float) -> float:
     """Offset a longitude eastwards by approximately east_m metres."""
     return lon + math.degrees(east_m / (6_371_008.8 * math.cos(math.radians(lat))))
+
+
+def _graph(
+    coords: Mapping[int, tuple[float, float]],
+    adj: Mapping[int, Sequence[tuple[int, float]]],
+    street_nodes: Collection[int] = (),
+) -> walks.WalkGraph:
+    """Build a graph from the place of each node and the links from it."""
+    return walks.pack_walk_graph(
+        pl.DataFrame(
+            [
+                (node, lat, lon, node in street_nodes)
+                for node, (lat, lon) in coords.items()
+            ],
+            schema={
+                "id": pl.Int64,
+                "lat": pl.Float64,
+                "lon": pl.Float64,
+                "street": pl.Boolean,
+            },
+            orient="row",
+        ),
+        pl.DataFrame(
+            [(start, *link) for start, links in adj.items() for link in links],
+            schema={"start": pl.Int64, "end": pl.Int64, "secs": pl.Float64},
+            orient="row",
+        ),
+        ways_parsed=1,
+    )
+
+
+def _links(graph: walks.WalkGraph) -> dict[int, list[tuple[int, float]]]:
+    """List the links from each node, by OSM node ID."""
+    ids = graph.points["id"].to_list()
+    return {
+        node: [
+            (ids[graph.neighbours[link]], graph.secs[link])
+            for link in range(graph.offsets[i], graph.offsets[i + 1])
+        ]
+        for i, node in enumerate(ids)
+    }
+
+
+def _main_nodes(graph: walks.WalkGraph) -> set[int]:
+    """Find the OSM node IDs in the largest connected part of a graph."""
+    flags = walks._largest_scc(graph)
+    return {node for node, main in zip(graph.points["id"], flags, strict=True) if main}
 
 
 class TestTagFiltering:
@@ -173,11 +220,11 @@ class TestOsmExtraction:
         graph = walks.extract_walk_graph(osm_path)
 
         assert graph.ways_parsed == 3
-        assert set(graph.coords) == {1, 2, 3, 6}
-        assert 4 not in graph.coords
-        assert 5 not in graph.coords
+        assert set(graph.points["id"]) == {1, 2, 3, 6}
+        assert 4 not in graph.points["id"]
+        assert 5 not in graph.points["id"]
 
-        adj_1 = dict(graph.adj[1])
+        adj_1 = dict(_links(graph)[1])
         assert set(adj_1) == {2, 3}
         # 160 m at 4.8 km/h (80 m/min = 4/3 m/s) is 120 seconds.
         assert adj_1[2] == pytest.approx(120.0, rel=1e-3)
@@ -185,8 +232,8 @@ class TestOsmExtraction:
         assert adj_1[3] == pytest.approx(150.0, rel=1e-3)
         assert adj_1[3] / adj_1[2] == pytest.approx(1.25, rel=1e-3)
         # Undirected symmetry.
-        assert dict(graph.adj[2])[1] == pytest.approx(adj_1[2])
-        assert dict(graph.adj[3])[1] == pytest.approx(adj_1[3])
+        assert dict(_links(graph)[2])[1] == pytest.approx(adj_1[2])
+        assert dict(_links(graph)[3])[1] == pytest.approx(adj_1[3])
 
     @pytest.mark.parametrize("access_mode", ["walk", "cycle"])
     def test_extract_walk_graph_marks_streets_that_homes_front(
@@ -216,8 +263,8 @@ class TestOsmExtraction:
 
         graph = walks.extract_walk_graph(osm_path, access_mode=access_mode)
 
-        assert graph.street_nodes == {1, 11, 2, 12}
-        assert set(graph.coords) == {1, 11, 2, 12, 3, 13, 4, 14}
+        assert set(graph.points.filter("street")["id"]) == {1, 11, 2, 12}
+        assert set(graph.points["id"]) == {1, 11, 2, 12, 3, 13, 4, 14}
 
     def test_extract_walk_graph_breaks_chain_on_missing_node(
         self,
@@ -240,8 +287,8 @@ class TestOsmExtraction:
 
         graph = walks.extract_walk_graph(osm_path)
         assert graph.ways_parsed == 0
-        assert graph.coords == {}
-        assert graph.adj == {}
+        assert graph.points.is_empty()
+        assert _links(graph) == {}
 
     def test_extract_walk_graph_triangle_loop_insertion_branches(
         self,
@@ -287,13 +334,13 @@ class TestOsmExtraction:
         w13 = walks.haversine_m(*n1, *n3) / walk_speed_mps
 
         assert graph.ways_parsed == 3
-        assert set(graph.coords) == {1, 2, 3}
-        assert len(graph.adj[1]) == 2
-        assert len(graph.adj[2]) == 2
-        assert len(graph.adj[3]) == 2
-        assert dict(graph.adj[1]) == pytest.approx({2: w12, 3: w13})
-        assert dict(graph.adj[2]) == pytest.approx({1: w12, 3: w23})
-        assert dict(graph.adj[3]) == pytest.approx({2: w23, 1: w13})
+        assert set(graph.points["id"]) == {1, 2, 3}
+        assert len(_links(graph)[1]) == 2
+        assert len(_links(graph)[2]) == 2
+        assert len(_links(graph)[3]) == 2
+        assert dict(_links(graph)[1]) == pytest.approx({2: w12, 3: w13})
+        assert dict(_links(graph)[2]) == pytest.approx({1: w12, 3: w23})
+        assert dict(_links(graph)[3]) == pytest.approx({2: w23, 1: w13})
 
     def test_extract_walk_graph_improves_edge_when_u_has_higher_degree(
         self,
@@ -342,16 +389,16 @@ class TestOsmExtraction:
         graph = walks.extract_walk_graph(osm_path)
 
         assert graph.ways_parsed == 4
-        assert len(graph.adj[1]) == 3
-        assert len(graph.adj[2]) == 1
-        assert len({nbr for nbr, _ in graph.adj[1]}) == 3
-        assert len({nbr for nbr, _ in graph.adj[2]}) == 1
+        assert len(_links(graph)[1]) == 3
+        assert len(_links(graph)[2]) == 1
+        assert len({nbr for nbr, _ in _links(graph)[1]}) == 3
+        assert len({nbr for nbr, _ in _links(graph)[2]}) == 1
         # Footway takes 120 s (replacing the 150 s steps edge on both ends).
-        assert dict(graph.adj[1]) == pytest.approx(
+        assert dict(_links(graph)[1]) == pytest.approx(
             {2: 120.0, 3: 120.0, 4: 120.0},
             rel=1e-3,
         )
-        assert graph.adj[2] == [(1, pytest.approx(120.0, rel=1e-3))]
+        assert _links(graph)[2] == [(1, pytest.approx(120.0, rel=1e-3))]
 
     def test_extract_walk_graph_missing_file_raises(self, tmp_path: Path) -> None:
         """Raise FileNotFoundError when the OSM path does not exist."""
@@ -390,7 +437,7 @@ class TestDijkstraAndH3Projection:
         # Station 1 is far away (~5 km east) with no road node within 300 m.
         st1_lat, st1_lon = st0_lat, _offset_lon_m(st0_lat, st0_lon, 5000.0)
 
-        graph = walks.WalkGraph(
+        graph = _graph(
             coords={
                 1: (n1_lat, n1_lon),
                 2: (n2_lat, n2_lon),
@@ -403,7 +450,6 @@ class TestDijkstraAndH3Projection:
                 3: [(1, 720.0), (2, 180.0)],
                 4: [(1, 1500.0)],
             },
-            ways_parsed=4,
         )
         stations = [
             walks.Station(station_id=0, lat=st0_lat, lon=st0_lon, name="Origin"),
@@ -480,11 +526,10 @@ class TestDijkstraAndH3Projection:
             adj = {0: adj[0][:1], 1: adj[1]}
             adj |= {i: [(j, 1.0) for j in others if j != i] for i in others}
         last = len(street_secs) + 1
-        graph = walks.WalkGraph(
+        graph = _graph(
             coords=coords,
             adj=adj,
-            ways_parsed=1,
-            street_nodes=frozenset(range(last - front_homes, last)),
+            street_nodes=range(last - front_homes, last),
         )
         table = walks.compute_walks_table(graph, [walks.Station(0, *station)]).table
         cell = h3.str_to_int(h3.latlng_to_cell(lat, lon, 9))
@@ -538,7 +583,7 @@ class TestDijkstraAndH3Projection:
         assert h3.latlng_to_cell(*other, 9) != own
 
         def own_mins(other_secs: float, mode: walks.AccessMode = "walk") -> int:
-            graph = walks.WalkGraph(
+            graph = _graph(
                 coords={1: station, 2: (lat, lon), 3: other, 4: (lat, lon)},
                 adj={
                     1: [(2, 240.0), (3, other_secs), (4, 240.0)],
@@ -546,7 +591,6 @@ class TestDijkstraAndH3Projection:
                     3: [(1, other_secs)],
                     4: [(1, 240.0)],
                 },
-                ways_parsed=1,
             )
             stations = [walks.Station(0, *station)]
             table = walks.compute_walks_table(graph, stations, access_mode=mode).table
@@ -559,7 +603,7 @@ class TestDijkstraAndH3Projection:
 
     def test_empty_stations_produces_valid_empty_table(self) -> None:
         """Handle an empty station list cleanly without error."""
-        graph = walks.WalkGraph(coords={}, adj={}, ways_parsed=0)
+        graph = _graph({}, {})
         result = walks.compute_walks_table(graph, [])
 
         assert result.table.num_stations == 0
@@ -637,7 +681,7 @@ class TestDijkstraAndH3Projection:
         edge_secs = [1680.0, 1800.0, 1824.0, 2700.0, 2760.0]
         lats = [_offset_lat_m(base_lat, 800.0 * i) for i in range(1, 6)]
 
-        graph = walks.WalkGraph(
+        graph = _graph(
             coords={
                 1: (base_lat, base_lon),
                 **{i: (lat, base_lon) for i, lat in enumerate(lats, start=2)},
@@ -646,7 +690,6 @@ class TestDijkstraAndH3Projection:
                 1: list(enumerate(edge_secs, start=2)),
                 **{i: [(1, secs)] for i, secs in enumerate(edge_secs, start=2)},
             },
-            ways_parsed=5,
         )
         stations = [walks.Station(station_id=0, lat=base_lat, lon=base_lon)]
 
@@ -664,8 +707,9 @@ class TestDijkstraAndH3Projection:
         self,
     ) -> None:
         """Return no reached nodes when snap_secs exceeds max_walk_secs."""
-        adj = {1: [(2, 30.0)], 2: [(1, 30.0)]}
-        assert walks._dijkstra_bounded(adj, 1, 61.0, 60.0) == {}
+        point = (51.5, -0.1)
+        graph = _graph({1: point, 2: point}, {1: [(2, 30.0)], 2: [(1, 30.0)]})
+        assert walks._dijkstra_bounded(graph, 0, 61.0, 60.0) == {}
 
     def test_build_walks_emits_only_origin_hex_when_snap_exceeds_cutoff(
         self,
@@ -1378,24 +1422,24 @@ class TestMultiOsmExtracts:
         g_reversed = walks.extract_walk_graph([extract_b, extract_a])
         g_combined = walks.extract_walk_graph(combined)
 
-        assert g_merged.coords == g_combined.coords
-        assert g_reversed.coords == g_combined.coords
+        assert g_merged.points.equals(g_combined.points)
+        assert g_reversed.points.equals(g_combined.points)
         assert g_combined.ways_parsed == 4
         assert g_merged.ways_parsed == 4
         assert g_reversed.ways_parsed == 4
-        assert set(dict(g_merged.adj[3])) == {2, 4, 7}
+        assert set(dict(_links(g_merged)[3])) == {2, 4, 7}
 
         # Verify zero duplicate neighbor entries and exact edge-weight parity.
         for graph in (g_merged, g_reversed, g_combined):
-            for node_id, edges in graph.adj.items():
+            for node_id, edges in _links(graph).items():
                 neighbors = [nbr for nbr, _ in edges]
                 assert len(neighbors) == len(set(neighbors)), (
                     f"duplicate edges on node {node_id}"
                 )
-        for node_id, expected_edges in g_combined.adj.items():
+        for node_id, expected_edges in _links(g_combined).items():
             expected_map = dict(expected_edges)
-            assert dict(g_merged.adj[node_id]) == pytest.approx(expected_map)
-            assert dict(g_reversed.adj[node_id]) == pytest.approx(expected_map)
+            assert dict(_links(g_merged)[node_id]) == pytest.approx(expected_map)
+            assert dict(_links(g_reversed)[node_id]) == pytest.approx(expected_map)
 
         # Verify bit-for-bit identical LCMW binary output across all variants.
         stations_path = tmp_path / "stations.csv"
@@ -1445,11 +1489,11 @@ class TestMultiOsmExtracts:
         for pair in ([steps_osm, ramp_osm], [ramp_osm, steps_osm]):
             graph = walks.extract_walk_graph(pair)
             assert graph.ways_parsed == 2
-            assert len(graph.adj[1]) == 1
-            assert len(graph.adj[2]) == 1
+            assert len(_links(graph)[1]) == 1
+            assert len(_links(graph)[2]) == 1
             # Footway takes 120 s (vs 150 s with steps penalty).
-            assert graph.adj[1][0] == (2, pytest.approx(120.0, rel=1e-3))
-            assert graph.adj[2][0] == (1, pytest.approx(120.0, rel=1e-3))
+            assert _links(graph)[1][0] == (2, pytest.approx(120.0, rel=1e-3))
+            assert _links(graph)[2][0] == (1, pytest.approx(120.0, rel=1e-3))
 
     def test_duplicate_file_paths_are_deduplicated_before_parsing(
         self,
@@ -1500,7 +1544,7 @@ class TestMultiOsmExtracts:
         )
         assert parsed_files == [str(osm_a)]
         assert graph.ways_parsed == 1
-        assert len(graph.adj[1]) == 1
+        assert len(_links(graph)[1]) == 1
 
     def test_cli_repeated_osm_flag_builds_merged_snapshot(
         self,
@@ -1920,25 +1964,28 @@ class TestCycleMode:
 
         # Reverse Dijkstra edges:
         # Pair 1 (oneway=yes, 1->2): edge 2 -> 1 only.
-        assert [nbr for nbr, _ in graph.adj.get(2, ())] == [1]
-        assert graph.adj.get(1, []) == []
+        assert [nbr for nbr, _ in _links(graph).get(2, ())] == [1]
+        assert _links(graph).get(1, []) == []
 
         # Pair 2 (oneway=-1, 4->3): edge 3 -> 4 only.
-        assert [nbr for nbr, _ in graph.adj.get(3, ())] == [4]
-        assert graph.adj.get(4, []) == []
+        assert [nbr for nbr, _ in _links(graph).get(3, ())] == [4]
+        assert _links(graph).get(4, []) == []
 
         # Pairs 3, 4, 5: contraflow/exemption -> bidirectional edges.
         for u, v in [(5, 6), (7, 8), (9, 10)]:
-            assert [nbr for nbr, _ in graph.adj[u]] == [v]
-            assert [nbr for nbr, _ in graph.adj[v]] == [u]
+            assert [nbr for nbr, _ in _links(graph)[u]] == [v]
+            assert [nbr for nbr, _ in _links(graph)[v]] == [u]
 
         # End-to-end check on Pairs 1-3: link the six test nodes through a
         # distant hub (15 km south, > 60 min at 15 km/h) so all six sit in the
         # largest SCC and snap cleanly without creating a <30 min detour.
         hub_coord = (_offset_lat_m(base_lat, -15000.0), base_lon)
         hub_id = 999
-        scc_coords = {**graph.coords, hub_id: hub_coord}
-        scc_adj = {nid: list(edges) for nid, edges in graph.adj.items()}
+        scc_coords = {
+            node: (lat, lon)
+            for node, lat, lon in graph.points.select("id", "lat", "lon").iter_rows()
+        } | {hub_id: hub_coord}
+        scc_adj = _links(graph)
         scc_adj[hub_id] = []
         for nid in (1, 2, 3, 4, 5, 6):
             dist_s = walks.haversine_m(*scc_coords[nid], *hub_coord) / (
@@ -1946,10 +1993,9 @@ class TestCycleMode:
             )
             scc_adj.setdefault(nid, []).append((hub_id, dist_s))
             scc_adj[hub_id].append((nid, dist_s))
-        scc_graph = walks.WalkGraph(
+        scc_graph = _graph(
             coords=scc_coords,
             adj=scc_adj,
-            ways_parsed=graph.ways_parsed,
         )
 
         h3_1 = h3.str_to_int(h3.latlng_to_cell(*p1_a, 9))
@@ -2128,10 +2174,10 @@ class TestCycleMode:
         )
         bare_graph = walks.extract_walk_graph(bare_osm, access_mode="cycle")
         assert bare_graph.ways_parsed == 1
-        assert [nbr for nbr, _ in bare_graph.adj.get(2, ())] == (
+        assert [nbr for nbr, _ in _links(bare_graph).get(2, ())] == (
             [1] if allow_forward else []
         )
-        assert [nbr for nbr, _ in bare_graph.adj.get(1, ())] == (
+        assert [nbr for nbr, _ in _links(bare_graph).get(1, ())] == (
             [2] if allow_backward else []
         )
 
@@ -2214,7 +2260,7 @@ class TestCycleMode:
         h3_4 = h3.str_to_int(h3.latlng_to_cell(*main_4, 9))
 
         cycle_graph = walks.extract_walk_graph(osm_path, access_mode="cycle")
-        assert walks._largest_scc_nodes(cycle_graph) == {1, 2, 3, 4}
+        assert _main_nodes(cycle_graph) == {1, 2, 3, 4}
         cycle_res = walks.compute_walks_table(
             cycle_graph, stations, access_mode="cycle"
         )
@@ -2247,7 +2293,7 @@ class TestCycleMode:
             for a, b in ((10, 11), (11, 10), (20, 21), (21, 20), (0, 1), (2, 1))
         }
         adj[1] = [(0, 60.0), (2, 60.0)]
-        graph = walks.WalkGraph(coords=coords, adj=adj, ways_parsed=3)
+        graph = _graph(coords, adj)
         stations = [walks.Station(0, lat, lon, "A"), walks.Station(1, far, lon, "B")]
         street = h3.str_to_int(h3.latlng_to_cell(*coords[2], 9))
         past_platform = h3.str_to_int(h3.latlng_to_cell(*coords[21], 9))
@@ -2255,6 +2301,31 @@ class TestCycleMode:
         table = walks.compute_walks_table(graph, stations).table
         assert street in dict(table.station_edges(0))
         assert past_platform in dict(table.station_edges(1))
+
+    @pytest.mark.parametrize("bearing", range(0, 360, 45))
+    def test_nearest_point_looks_the_full_distance_in_every_direction(
+        self, bearing: int
+    ) -> None:
+        """Find a street just inside the limit, but not one just outside it."""
+        lat, lon = 51.5308, -0.1238
+        north, east = math.cos(math.radians(bearing)), math.sin(math.radians(bearing))
+
+        def nearest(*metres: float) -> tuple[int, float] | None:
+            points = pl.DataFrame(
+                {
+                    "lat": [_offset_lat_m(lat, north * m) for m in metres],
+                    "lon": [_offset_lon_m(lat, lon, east * m) for m in metres],
+                    "point": range(len(metres)),
+                    "main": True,
+                }
+            )
+            return walks._nearest_point(points.sort("lat"), lat, lon, 300.0)
+
+        assert nearest(299.0) == (0, pytest.approx(299.0, abs=0.1))
+        assert nearest(301.0) is None
+        assert nearest(299.0, 200.0, 250.0) == (1, pytest.approx(200.0, abs=0.1))
+        # Take the lowest number when two are equally close.
+        assert nearest(200.0, 200.0) == (0, pytest.approx(200.0, abs=0.1))
 
     def test_cycle_snaps_to_largest_scc_skipping_oneway_dead_end(
         self,
@@ -2290,8 +2361,8 @@ class TestCycleMode:
 
         graph = walks.extract_walk_graph(osm_path, access_mode="cycle")
         # Confirm node 10 is a reverse-Dijkstra dead end excluded from the SCC.
-        assert graph.adj.get(10, []) == []
-        assert walks._largest_scc_nodes(graph) == {1, 2, 3}
+        assert _links(graph).get(10, []) == []
+        assert _main_nodes(graph) == {1, 2, 3}
 
         stations = [walks.Station(0, base_lat, base_lon, "Station")]
         res = walks.compute_walks_table(graph, stations, access_mode="cycle")
@@ -2317,17 +2388,14 @@ class TestCycleMode:
         adj[10_000] = [(10_001, 1.0)]
         adj[10_001] = [(10_000, 1.0)]
 
-        graph = walks.WalkGraph(coords=coords, adj=adj, ways_parsed=2)
-        assert walks._largest_scc_nodes(graph) == set(range(n))
-        assert (
-            walks._largest_scc_nodes(walks.WalkGraph(coords={}, adj={}, ways_parsed=0))
-            == set()
-        )
+        graph = _graph(coords, adj)
+        assert _main_nodes(graph) == set(range(n))
+        assert _main_nodes(_graph({}, {})) == set()
 
     def test_largest_scc_nodes_breaks_size_ties_by_lowest_node_id(self) -> None:
         """Select the equal-sized SCC with the lowest minimum node ID."""
         # Insert the higher-ID component first so Tarjan visits it first.
-        high_first = walks.WalkGraph(
+        high_first = _graph(
             coords={
                 10: (51.5, -0.1),
                 11: (51.5, -0.1),
@@ -2340,21 +2408,26 @@ class TestCycleMode:
                 2: [(3, 1.0)],
                 3: [(2, 1.0)],
             },
-            ways_parsed=2,
         )
-        assert walks._largest_scc_nodes(high_first) == {2, 3}
+        assert _main_nodes(high_first) == {2, 3}
 
-        low_first = walks.WalkGraph(
+        low_first = _graph(
             coords={
                 2: (51.5, -0.1),
                 3: (51.5, -0.1),
                 10: (51.5, -0.1),
                 11: (51.5, -0.1),
             },
-            adj=high_first.adj,
-            ways_parsed=2,
+            adj=_links(high_first),
         )
-        assert walks._largest_scc_nodes(low_first) == {2, 3}
+        assert _main_nodes(low_first) == {2, 3}
+
+        # A one-way link finishes the higher pair first.
+        linked = _graph(
+            dict.fromkeys((2, 3, 10, 11), (51.5, -0.1)),
+            _links(high_first) | {2: [(10, 1.0), (3, 1.0)]},
+        )
+        assert _main_nodes(linked) == {2, 3}
 
     def test_cycle_snap_timing_uses_cycle_speed(self) -> None:
         """Time station-to-graph snapping at cycle speed rather than walk speed."""
@@ -2373,10 +2446,9 @@ class TestCycleMode:
         assert len({station_h3, h3_n1, h3_n2}) == 3
 
         # 500 m ride between n1 and n2 at 15 km/h = 120 s (2 min).
-        graph = walks.WalkGraph(
+        graph = _graph(
             coords={1: n1, 2: n2},
             adj={1: [(2, 120.0)], 2: [(1, 120.0)]},
-            ways_parsed=1,
         )
         stations = [walks.Station(0, base_lat, base_lon, "Station")]
 
@@ -2516,10 +2588,9 @@ class TestCycleMode:
         assert station_h3 != near_h3
 
         # 30 s edge would be reachable within max_walk_mins=1 without overhead.
-        graph = walks.WalkGraph(
+        graph = _graph(
             coords={1: (base_lat, base_lon), 2: n_near},
             adj={1: [(2, 30.0)], 2: [(1, 30.0)]},
-            ways_parsed=1,
         )
         stations = [walks.Station(0, base_lat, base_lon, "Station")]
 
