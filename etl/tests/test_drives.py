@@ -79,8 +79,9 @@ def _write_town(
 ) -> Path:
     """Write a street going north from Hatfield, with two car parks.
 
-    The second car park is 10 m further away. `as_way` draws the first as an
-    outline, and `road` adds a road with no mapped limit along the street.
+    The second car park is 10 m further away, and a third, at King's Cross,
+    must not count. `as_way` draws the first as an outline, and `road` adds a
+    road with no mapped limit along the street.
     """
     lat, lon = HATFIELD
     nodes = "".join(
@@ -96,6 +97,7 @@ def _write_town(
         f"{'' if as_way else tags}</node>"
         f'<node id="99" lat="{lat + (metres + 10) / 111_195}" lon="{lon}">'
         f"{tags}</node>"
+        f'<node id="97" lat="{KINGS_CROSS[0]}" lon="{KINGS_CROSS[1]}">{tags}</node>'
         f'<way id="1">{refs}<tag k="highway" v="residential"/>'
         f'<tag k="maxspeed" v="30 mph"/></way>{outline if as_way else ""}'
         f'<way id="3">{refs}<tag k="highway" v="{road}"/></way></osm>',
