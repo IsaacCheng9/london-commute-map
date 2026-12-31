@@ -15,6 +15,7 @@ import {
   mergePlaces,
   type SearchPlace,
 } from "../src/ui/search/places";
+import { Searcher, type SearchHandlers } from "../src/ui/search/searcher";
 import type { HexCommuteCell } from "../src/worker/types";
 
 function jsonResponse(body: unknown, ok = true, status = 200): Response {
@@ -1079,6 +1080,82 @@ describe("search helpers", () => {
   });
 });
 
+describe("Searcher", () => {
+  afterEach(() => {
+    resetNominatimRateLimitForTests();
+    vi.useRealTimers();
+  });
+
+  /** Know three stations with 'O2' in their names, and nothing online. */
+  function searchO2(handlers: Partial<SearchHandlers> = {}) {
+    const fetchImpl = vi.fn(async (_url: string | URL | Request) =>
+      jsonResponse([], false, 404),
+    );
+    const searcher = new Searcher(
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn(), ...handlers },
+      { debounceMs: 50, fetchImpl },
+      vi.fn(),
+    );
+    const localPlaces = ["O2 East", "O2 North", "O2 West"].map(
+      (label, index) => ({
+        id: label,
+        label,
+        lng: index / 10,
+        lat: 51.5,
+        source: "station" as const,
+      }),
+    );
+    searcher.updateContext({ coupleMode: false, localPlaces });
+    searcher.type("O2");
+    return { searcher, fetchImpl };
+  }
+
+  it("goes round the ends of the list, starting from the end nearest the key", () => {
+    const { searcher } = searchO2();
+    expect(searcher.view.list.activeIndex).toBe(-1);
+    searcher.moveHighlight(-1);
+    expect(searcher.view.list.activeIndex).toBe(2);
+    searcher.moveHighlight(1);
+    expect(searcher.view.list.activeIndex).toBe(0);
+    searcher.dispose();
+  });
+
+  it("opens a closed list again on an arrow key", () => {
+    const { searcher } = searchO2();
+    searcher.dismiss();
+    expect(searcher.view.isOpen).toBe(false);
+    searcher.moveHighlight(1);
+    expect(searcher.view.isOpen).toBe(true);
+    searcher.dispose();
+  });
+
+  it("clears an old message on typing", () => {
+    const { searcher } = searchO2();
+    searcher.setFeedback("That place is too far away.");
+    searcher.type("O2 E");
+    expect(searcher.view.feedback).toBeNull();
+    searcher.dispose();
+  });
+
+  it("still searches OpenStreetMap on Enter when a postcode area that wasn't found is typed again", async () => {
+    vi.useFakeTimers();
+    const onInspectPlace = vi.fn();
+    const { searcher, fetchImpl } = searchO2({ onInspectPlace });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    searcher.type("O");
+    searcher.type("O2");
+    expect(searcher.view.list.places).toHaveLength(3);
+    expect(searcher.view.list.activeIndex).toBe(-1);
+    searcher.submit();
+    expect(onInspectPlace).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(String(fetchImpl.mock.lastCall![0])).toBe(nominatimUrl("O2"));
+    searcher.dispose();
+  });
+});
+
 describe("LocationSearch UI", () => {
   afterEach(() => {
     resetNominatimRateLimitForTests();
@@ -1450,6 +1527,40 @@ describe("LocationSearch UI", () => {
     expect(resultsList.hidden).toBe(true);
     expect(feedback.hidden).toBe(true);
 
+    search.dispose();
+  });
+
+  it("keeps the cursor still on the keys it uses, and tells screen readers what is open and highlighted", () => {
+    const onInspectPlace = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = createLocationSearch(host, {
+      onInspectPlace,
+      onSetWorkplace: vi.fn(),
+    });
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const isKeyUsed = (key: string): boolean =>
+      !input.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+
+    expect(isKeyUsed("ArrowDown")).toBe(false);
+    expect(isKeyUsed("Enter")).toBe(false);
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+
+    input.value = "Soho";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    expect(isKeyUsed("ArrowDown")).toBe(true);
+    expect(isKeyUsed("ArrowUp")).toBe(true);
+    expect(input.getAttribute("aria-activedescendant")).toBe(
+      host.querySelector(".search-result.is-active")!.id,
+    );
+
+    expect(isKeyUsed("Enter")).toBe(true);
+    expect(onInspectPlace).toHaveBeenCalledOnce();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(input.hasAttribute("aria-activedescendant")).toBe(false);
     search.dispose();
   });
 
