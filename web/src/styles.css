@@ -841,7 +841,7 @@ body {
   display: none;
 }
 
-.current-home__details:not([hidden]) {
+.current-home__details {
   display: grid;
   gap: 4px;
 }

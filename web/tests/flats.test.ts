@@ -1080,6 +1080,29 @@ describe("flats in the app", () => {
     expect(text(".flats-here")).toBe("Save a flat here");
   });
 
+  it("compares the flats that are ticked, keeping the reader's place", async () => {
+    const ids = Array.from({ length: MAX_COMPARED_FLATS + 1 }, (_, i) => `${i}`);
+    store(ids.map((id) => flatIn(hexA, { id, compared: false })));
+    await start();
+    const ticks = () => [
+      ...document.querySelectorAll<HTMLInputElement>(
+        '.flats-section [type="checkbox"]',
+      ),
+    ];
+    ids.forEach((_, index) => {
+      ticks()[index]!.focus();
+      ticks()[index]!.click();
+      expect(document.activeElement).toBe(ticks()[index]);
+    });
+    // One more than fits takes another off, and the ticks say which.
+    const compared = stored().map((flat) => flat.compared);
+    expect(compared.filter(Boolean)).toHaveLength(MAX_COMPARED_FLATS);
+    expect(ticks().map(({ checked }) => checked)).toEqual(compared);
+    ticks().at(-1)!.click();
+    expect(stored().at(-1)!.compared).toBe(false);
+    expect(ticks().at(-1)!.checked).toBe(false);
+  });
+
   it("saves flats to a file and loads them again", async () => {
     store([flatIn(hexA, { name: "Mine", notes: "Kept" })]);
     const files: Blob[] = [];
@@ -1111,7 +1134,7 @@ describe("flats in the app", () => {
     expect(line()).toBe("No home set");
     const input = el<HTMLInputElement>('.flats-section [type="file"]');
     Object.defineProperty(input, "files", { value: [file] });
-    input.dispatchEvent(new Event("change"));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
     await vi.waitFor(() =>
       expect(text('.flats-section [role="status"]')).toBe(
         "Loaded 1 flat, 1 of them new.",
@@ -1119,5 +1142,8 @@ describe("flats in the app", () => {
     );
     expect(stored()).toMatchObject([{ name: "Mine", notes: "Kept" }]);
     expect(line()).toBe("No home set, 1 flat");
+    // Say how flats are kept again once they next change.
+    el('.flats-section [type="checkbox"]').click();
+    expect(text('.flats-section [role="status"]')).toContain("Tick up to");
   });
 });
