@@ -1097,13 +1097,6 @@ body {
   border: 0;
 }
 
-/* Shorten a long name to keep to one line, as the steps give it in full. */
-.other-station summary > :first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Commute at Other Times */
 .time-chart {
   display: grid;
