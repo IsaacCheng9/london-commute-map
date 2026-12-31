@@ -186,17 +186,17 @@ describe("ComparisonPanel helpers", () => {
       {
         label: "Metropolitan",
         className: "mode-tag mode-tag--tube mode-tag--tube-metropolitan",
-        isNationalRail: false,
+        mode: "tube",
       },
       {
         label: "H&C",
         className: "mode-tag mode-tag--tube mode-tag--tube-hammersmith-city",
-        isNationalRail: false,
+        mode: "tube",
       },
       {
         label: "Bus",
         className: "mode-tag mode-tag--bus",
-        isNationalRail: false,
+        mode: "bus",
       },
     ]);
   });
@@ -219,11 +219,11 @@ describe("ComparisonPanel helpers", () => {
         ride("Southeastern High Speed to St Pancras"),
       ],
     );
-    expect(pills.map(({ label, isNationalRail }) => [label, isNationalRail])).toEqual([
-      ["Great Northern", true],
-      ["Northern", false],
-      ["South Western", true],
-      ["Southeastern", true],
+    expect(pills.map(({ label, mode }) => [label, mode])).toEqual([
+      ["Great Northern", "national_rail"],
+      ["Northern", "tube"],
+      ["South Western", "national_rail"],
+      ["Southeastern", "national_rail"],
     ]);
     expect(pills[0]!.className).toBe(
       "mode-tag mode-tag--national_rail mode-tag--national_rail-great-northern",
@@ -325,9 +325,9 @@ describe("ComparisonPanel", () => {
     ];
     expect(accessCells[0]?.textContent).toContain("7m walk");
     expect(accessCells[0]?.classList.contains("is-best")).toBe(false);
-    const train = accessCells[0]?.querySelector(".mode-tag--national_rail");
-    expect(train?.querySelector("svg")?.getAttribute("aria-label")).toBe("National Rail");
-    expect(accessCells[1]?.querySelector(".mode-tag svg")).toBeNull();
+    const icons = accessCells.map((cell) => cell.querySelector(".mode-tag svg"));
+    expect(icons[0]?.querySelector("title")?.textContent).toBe("National Rail");
+    expect(icons[1]?.querySelector("title")?.textContent).toBe("Tube");
     expect(accessCells[1]?.textContent).toContain("5m cycle");
     expect(accessCells[1]?.classList.contains("is-best")).toBe(true);
     expect(
@@ -1501,12 +1501,12 @@ describe("ComparisonPanel", () => {
       {
         label: "Tram",
         className: "mode-tag mode-tag--tram",
-        isNationalRail: false,
+        mode: "tram",
       },
       {
         label: "River",
         className: "mode-tag mode-tag--river_bus",
-        isNationalRail: false,
+        mode: "river_bus",
       },
     ]);
 

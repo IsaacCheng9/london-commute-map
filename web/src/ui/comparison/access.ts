@@ -16,7 +16,7 @@ import type { ComparisonPanelViewState } from "./panel";
 export interface ComparisonModePill {
   readonly label: string;
   readonly className: string;
-  readonly isNationalRail: boolean;
+  readonly mode: TransitMode;
 }
 
 const TUBE_SHORT_LABELS: Readonly<Record<TubeLineSlug, string>> = {
@@ -60,17 +60,17 @@ export function getComparisonModePills(
   for (const { mode, routeName } of combined) {
     if (!mode) continue;
     const slug = mode === "tube" ? getTubeLineSlug(routeName) : null;
-    const isNationalRail = mode === "national_rail";
-    const label = isNationalRail
-      ? nameService(routeName).replace(/ Railway$/, "")
-      : slug
-        ? TUBE_SHORT_LABELS[slug]
-        : COMPACT_MODE_LABELS[mode];
+    const label =
+      mode === "national_rail"
+        ? nameService(routeName).replace(/ Railway$/, "")
+        : slug
+          ? TUBE_SHORT_LABELS[slug]
+          : COMPACT_MODE_LABELS[mode];
     if (pills.some((pill) => pill.label === label)) continue;
     pills.push({
       label,
       className: getModeTagClass(mode, routeName),
-      isNationalRail,
+      mode,
     });
   }
 

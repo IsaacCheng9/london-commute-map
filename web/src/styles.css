@@ -2358,7 +2358,7 @@ body {
   letter-spacing: 0.03em;
 }
 
-.train-icon {
+.mode-icon {
   width: 1em;
   height: 1em;
   margin-right: 0.35em;
@@ -3448,7 +3448,7 @@ body {
     text-transform: none;
   }
 
-  .comparison-modes .train-icon {
+  .comparison-modes .mode-icon {
     width: 0.9em;
     margin-right: 0.1em;
   }

@@ -13,11 +13,11 @@ import { crowdingNote, describeBusiest } from "../crowding";
 import { describeOtherStation } from "../backupText";
 import { lineNote, notes } from "../figureInfo";
 import { getJourneys, type Journey } from "../journeys";
+import { ModeIcon } from "../modeIcon";
 import { getModeTagClass } from "../modeTag";
 import { nameOffice } from "../officeWalk";
 import { describeTflCheck, type ShownJourney } from "../tflJourneyLink";
 import { formatTiming } from "../trainFrequency";
-import { TrainIcon } from "../trainIcon";
 import { useCrowding } from "../useCrowding";
 import { getTripMins } from "./figures";
 import { loadingSection, type Section } from "./fold";
@@ -61,7 +61,7 @@ function Ride({
         <div className="leg-item__left">
           {mode && (
             <span className={getModeTagClass(mode, routeName)}>
-              {mode === "national_rail" && <TrainIcon />}
+              <ModeIcon mode={mode} label={MODE_LABELS[mode]} />
               {MODE_LABELS[mode]}
             </span>
           )}
