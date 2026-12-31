@@ -1223,7 +1223,7 @@ describe("application routing and map interactions", () => {
     expect(el(".map-pick-banner").hidden).toBe(false);
     expect(document.body.style.cursor).toBe("crosshair");
     searchInput.value = "Hatfield";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     const mainBtn = el(".search-result__main");
     expect(mainBtn.textContent).toContain("Hatfield");
     mainBtn.click();
@@ -1271,7 +1271,7 @@ describe("application routing and map interactions", () => {
 
     // 2. Selecting a postcode outside the loaded hex grid shows an inline note.
     searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
 
     el(".search-result__main").click();
@@ -1298,7 +1298,7 @@ describe("application routing and map interactions", () => {
     expect(routeStops()?.features.length).toBeGreaterThan(0);
 
     searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
 
     const setWorkplaceBtn = el(".search-result__action");
@@ -1373,7 +1373,7 @@ describe("application routing and map interactions", () => {
       'input[aria-label="Search location"]',
     ) as HTMLInputElement;
     searchInput.value = "Soho";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
 
     const officeBBtn = el(".search-result__action--b");
     expect(officeBBtn.textContent).toBe("Office B");
@@ -1390,7 +1390,7 @@ describe("application routing and map interactions", () => {
 
     // While the isochrone request is still in flight, inspecting a place shows loading feedback.
     searchInput.value = "Bank";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     el(".search-result__main").click();
 
     expect(el(".search-feedback").hidden).toBe(false);
@@ -1788,7 +1788,7 @@ describe("application routing and map interactions", () => {
       ".search-result__action",
     ]) {
       searchInput.value = "Hatfield";
-      searchInput.dispatchEvent(new Event("input"));
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
       expect(resultsList.hidden).toBe(false);
 
       const resultBtn = el(selector) as HTMLButtonElement;
@@ -1972,7 +1972,7 @@ describe("application routing and map interactions", () => {
       'input[aria-label="Search location"]',
     ) as HTMLInputElement;
     searchInput.value = "Hatfield";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     expect(el(".search-results").hidden).toBe(false);
 
     // Click Reset and verify every setting, overlay, inspector, search, and URL resets.
@@ -2976,7 +2976,7 @@ describe("application routing and map interactions", () => {
 
     const searchInput = el(".search-input") as HTMLInputElement;
     searchInput.value = "Hatfield";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     const mainBtn = el(".search-result__main");
     expect(mainBtn.textContent).toContain("Hatfield");
     mainBtn.click();
@@ -3369,7 +3369,7 @@ describe("station access mode and max access time app wiring", () => {
     // Search feedback in WASM walk mode quotes the walk limit for an unmapped cell.
     const searchInput = el(".search-input") as HTMLInputElement;
     searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
     expect(el(".search-feedback").textContent).toBe(
@@ -3443,7 +3443,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // Search feedback reflects cycle mode and 15 min cutoff.
     searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
     expect(el(".search-feedback").textContent).toBe(
@@ -3471,7 +3471,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(reExplain.accessMode).toBe("walk,cycle");
 
     searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
     expect(el(".search-feedback").textContent).toBe(
@@ -4065,7 +4065,7 @@ describe("station access mode and max access time app wiring", () => {
     const searchInput = el(".search-input") as HTMLInputElement;
     const search = async () => {
       searchInput.value = "SE15 4QN";
-      searchInput.dispatchEvent(new Event("input"));
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
       await vi.advanceTimersByTimeAsync(220);
       el(".search-result__main").click();
     };
@@ -4222,7 +4222,7 @@ describe("station access mode and max access time app wiring", () => {
     // A cell reachable only when nothing is late (scheduledMins: 30) opens.
     const searchInput = el(".search-input") as HTMLInputElement;
     searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
 
@@ -4234,7 +4234,7 @@ describe("station access mode and max access time app wiring", () => {
     // Cell with every time null under maxAccessMins: 15 shows "No reachable station within ...".
     await vi.advanceTimersByTimeAsync(1000);
     searchInput.value = "SE14 5AA";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
 
@@ -4334,7 +4334,7 @@ describe("station access mode and max access time app wiring", () => {
     // Unmapped hex in demo mode avoids quoting the slider's cycle limit.
     const searchInput = el(".search-input") as HTMLInputElement;
     searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
     expect(el(".search-feedback").textContent).toBe(
@@ -4344,7 +4344,7 @@ describe("station access mode and max access time app wiring", () => {
     // Present hex excluded by maxAccessMins < 30 still reports the access limit.
     await vi.advanceTimersByTimeAsync(1000);
     searchInput.value = "SE14 5AA";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
     expect(el(".search-feedback").textContent).toBe(
@@ -8013,7 +8013,7 @@ describe("station access mode and max access time app wiring", () => {
       ".search-input",
     )!;
     searchInput.value = "Hatfield";
-    searchInput.dispatchEvent(new Event("input"));
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     mobileSearchSlot
       .querySelector<HTMLButtonElement>(".search-result__main")!
       .click();

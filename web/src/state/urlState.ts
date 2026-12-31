@@ -18,7 +18,7 @@ import {
   sanitizeShortlistWeights,
   type ShortlistWeights,
 } from "../ui/topAreas/weights";
-import { isWithinLondonBounds } from "../ui/search";
+import { isWithinLondonBounds } from "../ui/search/places";
 import {
   ACCESS_MODES,
   EVENING_DEPART_OPTIONS,

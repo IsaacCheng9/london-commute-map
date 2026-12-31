@@ -15,7 +15,7 @@ import {
   saveSavedSearch,
   type SavedSearch,
 } from "../ui/savedSearches";
-import type { AddedPlace } from "../ui/search";
+import type { AddedPlace } from "../ui/search/places";
 import {
   chooseAccess,
   hubToPinInput,

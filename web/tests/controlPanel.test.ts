@@ -9,7 +9,7 @@ import {
   type ControlPanelHandlers,
 } from "../src/ui/controlPanel";
 import { notes } from "../src/ui/figureInfo";
-import { LocationSearch } from "../src/ui/search";
+import { createLocationSearch } from "../src/ui/search/locationSearch";
 import { readStylesCss } from "./readStylesCss";
 import { matchWidth } from "./setup";
 import { getOfficeHub, hubToPinInput } from "../src/worker/types";
@@ -806,7 +806,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     const { container, handlers, panel, state } = createPanel({
       mobileSheetExpanded: true,
     });
-    const search = new LocationSearch(panel.searchContainer, {
+    const search = createLocationSearch(panel.searchContainer, {
       onInspectPlace: vi.fn(),
       onSetWorkplace: vi.fn(),
     });

@@ -1,5 +1,6 @@
 import type { ControlPanel } from "./controlPanel";
-import { isWithinLondonBounds, type LocationSearch } from "./search";
+import type { LocationSearch } from "./search/locationSearch";
+import { isWithinLondonBounds } from "./search/places";
 import { rememberWelcomeSeen } from "./welcomeGuide";
 import type { PinInput } from "../worker/types";
 
@@ -46,15 +47,11 @@ export class OpeningScreen {
 
     this.find(".home-link").addEventListener("click", () => this.dialog.close());
     this.find(".welcome-guide__open").addEventListener("click", () => {
-      const input = this.find<HTMLInputElement>(".search-input");
-      if (!input.value.trim() && this.caption.isConnected) {
-        this.dialog.close();
-        return;
-      }
-      input.focus();
-      if (!input.value.trim()) search.setFeedback("Choose where you work first.");
       // Look up what was typed but not chosen, rather than ignore it.
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      if (!search.hasText() && this.caption.isConnected) this.dialog.close();
+      else if (!search.submit()) {
+        search.setFeedback("Choose where you work first.");
+      }
     });
     this.dialog.addEventListener("close", () => {
       rememberWelcomeSeen();

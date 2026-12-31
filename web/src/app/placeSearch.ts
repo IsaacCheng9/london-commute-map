@@ -5,12 +5,12 @@ import { MAX_QUICK_TRIP_PLACES, cleanQuickTripName } from "../state/appState";
 import type { Flat } from "../state/flats";
 import type { ControlPanel } from "../ui/controlPanel";
 import { OpeningScreen } from "../ui/openingScreen";
+import { createLocationSearch } from "../ui/search/locationSearch";
 import {
-  LocationSearch,
   isWithinLondonBounds,
   type AddedPlace,
   type SearchPlace,
-} from "../ui/search";
+} from "../ui/search/places";
 import type { ShortlistPanel } from "../ui/topAreas/panel";
 import {
   DEFAULT_MAX_ACCESS_MINS,
@@ -73,7 +73,7 @@ export function createPlaceSearch({
   let movingFlat: Flat | undefined;
   let openingScreen: OpeningScreen | undefined;
 
-  const locationSearch = new LocationSearch(controlPanel.searchContainer, {
+  const locationSearch = createLocationSearch(controlPanel.searchContainer, {
     onInspectPlace: (place: SearchPlace) => {
       searchedPlace = place;
       setState({

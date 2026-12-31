@@ -1,6 +1,7 @@
 /** Work out the times on the map, and keep track of which are out of date. */
 import type { CommuteMapController } from "../map/mapController";
-import { buildLocalPlaces, type LocationSearch } from "../ui/search";
+import type { LocationSearch } from "../ui/search/locationSearch";
+import { buildLocalPlaces } from "../ui/search/places";
 import { chooseAccess, hasWay } from "../worker/types";
 import {
   SupersededRequestError,

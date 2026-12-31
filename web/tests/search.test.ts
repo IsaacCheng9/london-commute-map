@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
 import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLocationSearch } from "../src/ui/search/locationSearch";
 import {
-  LocationSearch,
-  buildLocalPlaces,
   fetchNominatimPlaces,
-  isWithinLondonBounds,
   fetchOutcodePlace,
   fetchPostcodePlace,
+  resetNominatimRateLimitForTests,
+} from "../src/ui/search/lookups";
+import {
+  buildLocalPlaces,
+  isWithinLondonBounds,
   matchLocalPlaces,
   mergePlaces,
-  resetNominatimRateLimitForTests,
   type SearchPlace,
-} from "../src/ui/search";
+} from "../src/ui/search/places";
+import { Searcher, type SearchHandlers } from "../src/ui/search/searcher";
 import type { HexCommuteCell } from "../src/worker/types";
 
 function jsonResponse(body: unknown, ok = true, status = 200): Response {
@@ -1077,6 +1080,82 @@ describe("search helpers", () => {
   });
 });
 
+describe("Searcher", () => {
+  afterEach(() => {
+    resetNominatimRateLimitForTests();
+    vi.useRealTimers();
+  });
+
+  /** Know three stations with 'O2' in their names, and nothing online. */
+  function searchO2(handlers: Partial<SearchHandlers> = {}) {
+    const fetchImpl = vi.fn(async (_url: string | URL | Request) =>
+      jsonResponse([], false, 404),
+    );
+    const searcher = new Searcher(
+      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn(), ...handlers },
+      { debounceMs: 50, fetchImpl },
+      vi.fn(),
+    );
+    const localPlaces = ["O2 East", "O2 North", "O2 West"].map(
+      (label, index) => ({
+        id: label,
+        label,
+        lng: index / 10,
+        lat: 51.5,
+        source: "station" as const,
+      }),
+    );
+    searcher.updateContext({ coupleMode: false, localPlaces });
+    searcher.type("O2");
+    return { searcher, fetchImpl };
+  }
+
+  it("goes round the ends of the list, starting from the end nearest the key", () => {
+    const { searcher } = searchO2();
+    expect(searcher.view.list.activeIndex).toBe(-1);
+    searcher.moveHighlight(-1);
+    expect(searcher.view.list.activeIndex).toBe(2);
+    searcher.moveHighlight(1);
+    expect(searcher.view.list.activeIndex).toBe(0);
+    searcher.dispose();
+  });
+
+  it("opens a closed list again on an arrow key", () => {
+    const { searcher } = searchO2();
+    searcher.dismiss();
+    expect(searcher.view.isOpen).toBe(false);
+    searcher.moveHighlight(1);
+    expect(searcher.view.isOpen).toBe(true);
+    searcher.dispose();
+  });
+
+  it("clears an old message on typing", () => {
+    const { searcher } = searchO2();
+    searcher.setFeedback("That place is too far away.");
+    searcher.type("O2 E");
+    expect(searcher.view.feedback).toBeNull();
+    searcher.dispose();
+  });
+
+  it("still searches OpenStreetMap on Enter when a postcode area that wasn't found is typed again", async () => {
+    vi.useFakeTimers();
+    const onInspectPlace = vi.fn();
+    const { searcher, fetchImpl } = searchO2({ onInspectPlace });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    searcher.type("O");
+    searcher.type("O2");
+    expect(searcher.view.list.places).toHaveLength(3);
+    expect(searcher.view.list.activeIndex).toBe(-1);
+    searcher.submit();
+    expect(onInspectPlace).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(String(fetchImpl.mock.lastCall![0])).toBe(nominatimUrl("O2"));
+    searcher.dispose();
+  });
+});
+
 describe("LocationSearch UI", () => {
   afterEach(() => {
     resetNominatimRateLimitForTests();
@@ -1114,7 +1193,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace, onSetWorkplace },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
@@ -1124,13 +1203,13 @@ describe("LocationSearch UI", () => {
       'input[aria-label="Search location"]',
     )!;
     expect(input.type).toBe("text");
-    expect(input.enterKeyHint).toBe("search");
+    expect(input.getAttribute("enterkeyhint")).toBe("search");
     expect(input.placeholder).toBe("Search station, postcode, or place...");
 
     // Instant local match appears with an explicit OpenStreetMap action row;
     // Nominatim is never called as-you-type, even after waiting.
     input.value = "Ba";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(fetchMock).not.toHaveBeenCalled();
     expect(placeItems(host)).toHaveLength(1);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -1144,14 +1223,14 @@ describe("LocationSearch UI", () => {
 
     // Debounced postcodes.io lookup starts after 220 ms and aborts on newer input.
     input.value = "SE15 4QN";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(host.querySelector(".search-remote-action")).toBeNull();
     vi.advanceTimersByTime(220);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signals[0]?.aborted).toBe(false);
 
     input.value = "Peckham";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(signals[0]?.aborted).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".search-remote-action")?.textContent).toContain(
@@ -1192,10 +1271,14 @@ describe("LocationSearch UI", () => {
     expect(items).toHaveLength(2);
     expect(items[0]?.classList.contains("is-active")).toBe(true);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
     expect(placeItems(host)[1]?.classList.contains("is-active")).toBe(true);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(onInspectPlace).toHaveBeenCalledWith(
       expect.objectContaining({ label: "Peckham Rye" }),
     );
@@ -1206,7 +1289,7 @@ describe("LocationSearch UI", () => {
     // Couple mode swaps "Set workplace" for "Office A" and "Office B".
     search.updateContext({ coupleMode: true });
     input.value = "Soho";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     const actions = [
       ...host.querySelectorAll<HTMLButtonElement>(".search-result__action"),
     ].map((btn) => btn.textContent);
@@ -1228,7 +1311,7 @@ describe("LocationSearch UI", () => {
     const fetchMock = vi.fn(async () => jsonResponse([]));
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
@@ -1236,14 +1319,16 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "zzznomatch";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(1000);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(host.querySelector(".search-remote-action")?.textContent).toContain(
       'Search OpenStreetMap for "zzznomatch"',
     );
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await vi.waitFor(() => {
       expect(host.querySelector(".search-status")?.textContent).toBe(
         "No matching places found.",
@@ -1252,7 +1337,9 @@ describe("LocationSearch UI", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".search-remote-action")).toBeNull();
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     expect(host.querySelector<HTMLElement>(".search-results")!.hidden).toBe(
       true,
     );
@@ -1275,7 +1362,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
@@ -1286,9 +1373,11 @@ describe("LocationSearch UI", () => {
 
     // Escape during postcode debounce cancels the scheduled fetch.
     input.value = "SE15 4QN";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(resultsList.hidden).toBe(false);
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     expect(resultsList.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(220);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -1296,12 +1385,16 @@ describe("LocationSearch UI", () => {
 
     // Escape while an explicit Nominatim fetch is in-flight aborts it and ignores late resolution.
     input.value = "Brixton";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signals[0]?.aborted).toBe(false);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     expect(signals[0]?.aborted).toBe(true);
     expect(resultsList.hidden).toBe(true);
 
@@ -1339,7 +1432,7 @@ describe("LocationSearch UI", () => {
     const host = document.createElement("div");
     const outside = document.createElement("div");
     document.body.append(host, outside);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
@@ -1350,7 +1443,7 @@ describe("LocationSearch UI", () => {
 
     // Outside pointerdown during postcode debounce cancels the scheduled fetch.
     input.value = "E14";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(resultsList.hidden).toBe(false);
     outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(resultsList.hidden).toBe(true);
@@ -1360,8 +1453,10 @@ describe("LocationSearch UI", () => {
 
     // Outside pointerdown while an explicit Nominatim fetch is in-flight aborts it.
     input.value = "Clapham";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signals[0]?.aborted).toBe(false);
 
@@ -1392,7 +1487,7 @@ describe("LocationSearch UI", () => {
     const fetchMock = vi.fn(async () => jsonResponse([]));
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
@@ -1406,7 +1501,7 @@ describe("LocationSearch UI", () => {
     expect(clearBtn.hidden).toBe(true);
 
     input.value = "SE15 4QN";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     search.setFeedback("No mapped station nearby.");
     expect(clearBtn.hidden).toBe(false);
     expect(resultsList.hidden).toBe(false);
@@ -1424,7 +1519,7 @@ describe("LocationSearch UI", () => {
 
     // Direct clear() also resets state cleanly.
     input.value = "Bank";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     search.setFeedback("Temporary notice");
     search.clear();
     expect(input.value).toBe("");
@@ -1432,6 +1527,40 @@ describe("LocationSearch UI", () => {
     expect(resultsList.hidden).toBe(true);
     expect(feedback.hidden).toBe(true);
 
+    search.dispose();
+  });
+
+  it("keeps the cursor still on the keys it uses, and tells screen readers what is open and highlighted", () => {
+    const onInspectPlace = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = createLocationSearch(host, {
+      onInspectPlace,
+      onSetWorkplace: vi.fn(),
+    });
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const isKeyUsed = (key: string): boolean =>
+      !input.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+
+    expect(isKeyUsed("ArrowDown")).toBe(false);
+    expect(isKeyUsed("Enter")).toBe(false);
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+
+    input.value = "Soho";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    expect(isKeyUsed("ArrowDown")).toBe(true);
+    expect(isKeyUsed("ArrowUp")).toBe(true);
+    expect(input.getAttribute("aria-activedescendant")).toBe(
+      host.querySelector(".search-result.is-active")!.id,
+    );
+
+    expect(isKeyUsed("Enter")).toBe(true);
+    expect(onInspectPlace).toHaveBeenCalledOnce();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(input.hasAttribute("aria-activedescendant")).toBe(false);
     search.dispose();
   });
 
@@ -1465,7 +1594,7 @@ describe("LocationSearch UI", () => {
     const onInspectPlace = vi.fn();
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace, onSetWorkplace: vi.fn() },
       { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
@@ -1473,21 +1602,29 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Peckham";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await vi.waitFor(() => {
       expect(placeItems(host)).toHaveLength(3);
     });
 
     expect(placeItems(host)[0]?.classList.contains("is-active")).toBe(true);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+    );
     expect(placeItems(host)[2]?.classList.contains("is-active")).toBe(true);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+    );
     expect(placeItems(host)[1]?.classList.contains("is-active")).toBe(true);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(onInspectPlace).toHaveBeenCalledWith(
       expect.objectContaining({ label: "Peckham Rye" }),
     );
@@ -1526,7 +1663,7 @@ describe("LocationSearch UI", () => {
     const onInspectPlace = vi.fn();
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace, onSetWorkplace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
@@ -1540,7 +1677,7 @@ describe("LocationSearch UI", () => {
 
     // Typing "Peckham" shows local station "Peckham Rye" plus the OSM action row.
     input.value = "Peckham";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(placeItems(host)).toHaveLength(1);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
       "Peckham Rye",
@@ -1550,7 +1687,9 @@ describe("LocationSearch UI", () => {
     );
 
     // Pressing Enter immediately triggers Nominatim instead of selecting Peckham Rye.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(onInspectPlace).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
@@ -1564,8 +1703,12 @@ describe("LocationSearch UI", () => {
     expect(host.querySelector(".search-remote-action")).toBeNull();
 
     // After results load, Enter selects the highlighted suggestion cleanly.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(onInspectPlace).toHaveBeenCalledWith(
       expect.objectContaining({ label: "Peckham", source: "area" }),
     );
@@ -1574,9 +1717,13 @@ describe("LocationSearch UI", () => {
     // Enter selects that local suggestion without calling Nominatim.
     onInspectPlace.mockClear();
     input.value = "Peck";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onInspectPlace).toHaveBeenCalledWith(
       expect.objectContaining({ label: "Peckham Rye", source: "station" }),
@@ -1603,7 +1750,7 @@ describe("LocationSearch UI", () => {
     const onInspectPlace = vi.fn();
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace, onSetWorkplace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
@@ -1611,11 +1758,13 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "SE15 4QN";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(fetchMock).not.toHaveBeenCalled();
 
     // Pressing Enter before the debounce expires triggers postcodes.io immediately.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onInspectPlace).not.toHaveBeenCalled();
 
@@ -1649,7 +1798,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
@@ -1659,12 +1808,16 @@ describe("LocationSearch UI", () => {
     const resultsList = host.querySelector<HTMLElement>(".search-results")!;
 
     input.value = "Peckham";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     expect(resultsList.hidden).toBe(true);
     expect(fetchMock).not.toHaveBeenCalled();
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(resultsList.hidden).toBe(false);
     expect(host.querySelector(".search-status")?.textContent).toContain(
       "Searching",
@@ -1687,7 +1840,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(host, {
+    const search = createLocationSearch(host, {
       onInspectPlace: vi.fn(),
       onSetWorkplace: vi.fn(),
     });
@@ -1701,7 +1854,7 @@ describe("LocationSearch UI", () => {
         ".search-result__action",
       ]) {
         input.value = "Bank";
-        input.dispatchEvent(new Event("input"));
+        input.dispatchEvent(new Event("input", { bubbles: true }));
         expect(resultsList.hidden).toBe(false);
 
         const btn = host.querySelector<HTMLButtonElement>(selector)!;
@@ -1765,7 +1918,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
@@ -1773,20 +1926,24 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Google King's Cross";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
 
     // Typing never queries Nominatim on its own.
     await vi.advanceTimersByTimeAsync(2000);
     expect(fetchMock).not.toHaveBeenCalled();
 
     // First explicit submit runs immediately and hits 503.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await flushMicrotasks();
     expect(host.querySelector(".search-remote-action")).not.toBeNull();
 
     // Immediate retry must wait the remaining 1000 ms spacing before firing.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await vi.advanceTimersByTimeAsync(999);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
@@ -1799,7 +1956,7 @@ describe("LocationSearch UI", () => {
 
     // Re-typing the normalized query hits the cache instantaneously (0 ms, no fetch).
     input.value = "google kings cross";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
       "Google",
     );
@@ -1807,8 +1964,10 @@ describe("LocationSearch UI", () => {
 
     // Submitting a different query within 1000 ms waits for the remaining interval.
     input.value = "Shoreditch";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await vi.advanceTimersByTimeAsync(999);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1);
@@ -1824,7 +1983,7 @@ describe("LocationSearch UI", () => {
     );
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as unknown as typeof fetch },
@@ -1832,7 +1991,7 @@ describe("LocationSearch UI", () => {
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     const type = async (value: string) => {
       input.value = value;
-      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       await vi.advanceTimersByTimeAsync(50);
     };
 
@@ -1844,7 +2003,9 @@ describe("LocationSearch UI", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Enter during the wait asks for OpenStreetMap once the outcode 404s.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await vi.advanceTimersByTimeAsync(1000);
     const urls = fetchMock.mock.calls.map(([url]) => url);
     expect(urls).toHaveLength(3);
@@ -1853,6 +2014,43 @@ describe("LocationSearch UI", () => {
 
     search.dispose();
   });
+
+  it.each(["SE1 9SG", "E14", "Peckham"])(
+    "ignores a late answer for %s once something else is typed",
+    async (query) => {
+      vi.useFakeTimers();
+      let answer!: (response: Response) => void;
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const search = createLocationSearch(
+        host,
+        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        {
+          debounceMs: 50,
+          fetchImpl: () => new Promise((resolve) => (answer = resolve)),
+        },
+      );
+      const input = host.querySelector<HTMLInputElement>(".search-input")!;
+      const type = (value: string) => {
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      type(query);
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+      expect(answer).toBeDefined();
+
+      type("Bank");
+      const list = host.querySelector(".search-results")!.textContent;
+      expect(list).toContain("Bank");
+      answer(jsonResponse({ status: 404, error: "Not found" }, false, 404));
+      await vi.advanceTimersByTimeAsync(40);
+      expect(host.querySelector(".search-results")!.textContent).toBe(list);
+      expect(host.querySelector(".search-feedback")!.textContent).toBe("");
+      search.dispose();
+    },
+  );
 
   it("does not poison cache or fall through to Nominatim on transient outcode HTTP 503 errors", async () => {
     vi.useFakeTimers();
@@ -1877,7 +2075,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
@@ -1885,7 +2083,7 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "E14";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
 
     // Only postcodes.io was called (no Nominatim fallthrough on 503).
@@ -1896,7 +2094,7 @@ describe("LocationSearch UI", () => {
 
     // Retrying hits postcodes.io again and resolves cleanly to E14.
     input.value = "E14";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -1930,7 +2128,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
@@ -1940,8 +2138,10 @@ describe("LocationSearch UI", () => {
 
     // Trailing comma classifies as "place"; explicit submit caches place:se15 4qn -> [].
     input.value = "SE15 4QN,";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await vi.waitFor(() => {
       expect(host.querySelector(".search-status")?.textContent).toBe(
         "No matching places found.",
@@ -1951,7 +2151,7 @@ describe("LocationSearch UI", () => {
 
     // Removing the comma classifies as "postcode" (postcode:se15 4qn) and fetches postcodes.io.
     input.value = "SE15 4QN";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -1989,7 +2189,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
@@ -1999,7 +2199,7 @@ describe("LocationSearch UI", () => {
 
     // Unknown postcode returns empty without calling Nominatim.
     input.value = "ZZ99 9ZZ";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(placeItems(host)).toHaveLength(0);
@@ -2010,7 +2210,7 @@ describe("LocationSearch UI", () => {
 
     // Re-querying the 404 postcode hits cache and does not re-fetch.
     input.value = "zz99  9zz";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".search-status")?.textContent).toBe(
@@ -2021,7 +2221,7 @@ describe("LocationSearch UI", () => {
 
     // Subsequent valid postcode resolves cleanly (not poisoned by the 404).
     input.value = "SE15 4QN";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(placeItems(host)).toHaveLength(1);
@@ -2031,7 +2231,7 @@ describe("LocationSearch UI", () => {
 
     // Re-querying the cached postcode with different casing/spacing skips fetch.
     input.value = "se15   4qn";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
       "SE15 4QN",
     );
@@ -2058,7 +2258,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       {
@@ -2071,8 +2271,10 @@ describe("LocationSearch UI", () => {
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     for (let i = 0; i < 64; i += 1) {
       input.value = `Place ${i}`;
-      input.dispatchEvent(new Event("input"));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       await flushMicrotasks();
       expect(host.querySelector(".search-result__label")?.textContent).toBe(
         `Place ${i}`,
@@ -2082,15 +2284,17 @@ describe("LocationSearch UI", () => {
 
     // Refresh entry 0 before inserting entry 64 so entry 1 becomes least recently used.
     input.value = "Place 0";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
       "Place 0",
     );
     expect(fetchMock).toHaveBeenCalledTimes(64);
 
     input.value = "Place 64";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
       "Place 64",
@@ -2099,14 +2303,14 @@ describe("LocationSearch UI", () => {
 
     // Entry 0 and entry 64 both remain cached (zero extra fetches).
     input.value = "Place 0";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
       "Place 0",
     );
     expect(fetchMock).toHaveBeenCalledTimes(65);
 
     input.value = "Place 64";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
       "Place 64",
     );
@@ -2114,9 +2318,11 @@ describe("LocationSearch UI", () => {
 
     // Entry 1 was evicted and requires a fresh Nominatim fetch on Enter.
     input.value = "Place 1";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(host.querySelector(".search-remote-action")).not.toBeNull();
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
       "Place 1",
@@ -2206,7 +2412,7 @@ describe("LocationSearch UI", () => {
     const onInspectPlace = vi.fn();
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace, onSetWorkplace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
@@ -2215,29 +2421,39 @@ describe("LocationSearch UI", () => {
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
 
     input.value = londonEyeQuery;
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(onInspectPlace).toHaveBeenLastCalledWith(
       expect.objectContaining({ label: "London Eye", lat: 51.5033 }),
     );
 
     input.value = britishMuseumQuery;
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(onInspectPlace).toHaveBeenLastCalledWith(
       expect.objectContaining({ label: "British Museum", lat: 51.5194 }),
     );
 
     // Accented query must not collide with ASCII prefix "Zo".
     input.value = accentedQuery;
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -2245,8 +2461,10 @@ describe("LocationSearch UI", () => {
     );
 
     input.value = "Zo";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -2255,8 +2473,10 @@ describe("LocationSearch UI", () => {
 
     // Devanagari words differing only in combining vowel marks must stay distinct.
     input.value = devanagariKoko;
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(5);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -2264,8 +2484,10 @@ describe("LocationSearch UI", () => {
     );
 
     input.value = devanagariKaka;
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(6);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -2299,7 +2521,7 @@ describe("LocationSearch UI", () => {
 
       const host = document.createElement("div");
       document.body.appendChild(host);
-      const search = new LocationSearch(
+      const search = createLocationSearch(
         host,
         { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
         { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
@@ -2307,7 +2529,7 @@ describe("LocationSearch UI", () => {
 
       const input = host.querySelector<HTMLInputElement>(".search-input")!;
       input.value = "O2";
-      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       await vi.advanceTimersByTimeAsync(100);
       await flushMicrotasks();
 
@@ -2318,7 +2540,9 @@ describe("LocationSearch UI", () => {
           ?.textContent,
       ).toBe("Enter");
 
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -2350,7 +2574,7 @@ describe("LocationSearch UI", () => {
 
       const host = document.createElement("div");
       document.body.appendChild(host);
-      const search = new LocationSearch(
+      const search = createLocationSearch(
         host,
         { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
         { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
@@ -2358,8 +2582,10 @@ describe("LocationSearch UI", () => {
 
       const input = host.querySelector<HTMLInputElement>(".search-input")!;
       input.value = "O2";
-      input.dispatchEvent(new Event("input"));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       await flushMicrotasks();
 
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -2392,7 +2618,7 @@ describe("LocationSearch UI", () => {
 
       const host = document.createElement("div");
       document.body.appendChild(host);
-      const search = new LocationSearch(
+      const search = createLocationSearch(
         host,
         { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
         { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
@@ -2400,20 +2626,22 @@ describe("LocationSearch UI", () => {
 
       const input = host.querySelector<HTMLInputElement>(".search-input")!;
       input.value = "O2";
-      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       await vi.advanceTimersByTimeAsync(100);
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       input.value = "Bank";
-      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
 
       input.value = "O2";
-      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       await vi.advanceTimersByTimeAsync(100);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(String(fetchMock.mock.calls[1]?.[0])).toBe(nominatimUrl("O2"));
@@ -2451,7 +2679,7 @@ describe("LocationSearch UI", () => {
 
       const host = document.createElement("div");
       document.body.appendChild(host);
-      const search = new LocationSearch(
+      const search = createLocationSearch(
         host,
         { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
         { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
@@ -2459,12 +2687,14 @@ describe("LocationSearch UI", () => {
 
       const input = host.querySelector<HTMLInputElement>(".search-input")!;
       input.value = "O2";
-      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       await vi.advanceTimersByTimeAsync(100);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       // Press Enter while postcodes.io request is still pending.
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       // Resolving HTTP 404 must honour the queued explicit Enter and call Nominatim.
@@ -2504,12 +2734,12 @@ describe("LocationSearch UI", () => {
     const hostB = document.createElement("div");
     document.body.append(hostA, hostB);
 
-    const searchA = new LocationSearch(
+    const searchA = createLocationSearch(
       hostA,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { nominatimUrl: customEndpoint, fetchImpl: fetchMock as typeof fetch },
     );
-    const searchB = new LocationSearch(
+    const searchB = createLocationSearch(
       hostB,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { nominatimUrl: customEndpoint, fetchImpl: fetchMock as typeof fetch },
@@ -2519,8 +2749,10 @@ describe("LocationSearch UI", () => {
     const inputB = hostB.querySelector<HTMLInputElement>(".search-input")!;
 
     inputA.value = "Peckham";
-    inputA.dispatchEvent(new Event("input"));
-    inputA.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    inputA.dispatchEvent(new Event("input", { bubbles: true }));
+    inputA.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
       `${customEndpoint}?q=Peckham`,
@@ -2528,8 +2760,10 @@ describe("LocationSearch UI", () => {
 
     await vi.advanceTimersByTimeAsync(10);
     inputB.value = "Shoreditch";
-    inputB.dispatchEvent(new Event("input"));
-    inputB.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    inputB.dispatchEvent(new Event("input", { bubbles: true }));
+    inputB.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
 
     // Instance B must wait the remaining 990 ms of the shared 1000 ms window.
     await vi.advanceTimersByTimeAsync(989);
@@ -2570,7 +2804,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
@@ -2582,21 +2816,23 @@ describe("LocationSearch UI", () => {
 
     // Uncached place query: Enter triggers Nominatim -> hint is shown.
     input.value = "Bankside";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(host.querySelector(".search-remote-action")).not.toBeNull();
     expect(enterHint()?.textContent).toBe("Enter");
 
     // Arrow navigation with a local match: Enter selects the highlighted row -> no Enter hint.
     input.value = "Bank";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(enterHint()?.textContent).toBe("Enter");
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
     expect(host.querySelector(".search-remote-action")).not.toBeNull();
     expect(enterHint()).toBeNull();
 
     // Errored outcode: Enter retries postcodes.io first -> no Enter hint.
     input.value = "E14";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
     await flushMicrotasks();
     expect(host.querySelector(".search-remote-action")).not.toBeNull();
@@ -2605,7 +2841,9 @@ describe("LocationSearch UI", () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     // Resolved outcode: Enter selects E14 -> action row stays clickable without Enter hint.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(placeItems(host)).toHaveLength(1);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -2621,7 +2859,7 @@ describe("LocationSearch UI", () => {
     const fetchMock = vi.fn(async () => jsonResponse([]));
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
@@ -2629,7 +2867,7 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Angel";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(placeItems(host)).toHaveLength(0);
     expect(fetchMock).not.toHaveBeenCalled();
 
@@ -2669,7 +2907,7 @@ describe("LocationSearch UI", () => {
     );
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
@@ -2677,10 +2915,12 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Angel";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
 
     // Submit the Nominatim search so the remote fetch is in-flight with the old localPlaces.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Stations finish loading while the remote fetch is still pending.
@@ -2713,8 +2953,12 @@ describe("LocationSearch UI", () => {
     search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
 
     // Highlight the non-first local row ("Angel Road") before the remote fetch resolves.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
     const beforeItems = placeItems(host);
     expect(beforeItems).toHaveLength(2);
     expect(beforeItems[1]?.getAttribute("aria-selected")).toBe("true");
@@ -2773,7 +3017,7 @@ describe("LocationSearch UI", () => {
     const onInspectPlace = vi.fn();
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace, onSetWorkplace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
@@ -2781,13 +3025,17 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Peckham";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Highlight the second remote result ("Peckham Park") via ArrowDown.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
     const initialItems = placeItems(host);
     expect(initialItems).toHaveLength(2);
     expect(initialItems[1]?.getAttribute("aria-selected")).toBe("true");
@@ -2822,7 +3070,9 @@ describe("LocationSearch UI", () => {
     expect(input.getAttribute("aria-activedescendant")).toBe("search-option-2");
 
     // Pressing Enter selects the highlighted remote result with no extra fetch.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(onInspectPlace).toHaveBeenCalledWith(
       expect.objectContaining({
         id: "area:102",
@@ -2858,7 +3108,7 @@ describe("LocationSearch UI", () => {
     const onInspectPlace = vi.fn();
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace, onSetWorkplace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
@@ -2866,13 +3116,17 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Peckham";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Highlight the second remote result ("Peckham Rye") via ArrowDown.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
     const initialItems = placeItems(host);
     expect(initialItems).toHaveLength(2);
     expect(initialItems[1]?.getAttribute("aria-selected")).toBe("true");
@@ -2920,7 +3174,9 @@ describe("LocationSearch UI", () => {
     expect(input.getAttribute("aria-activedescendant")).toBe("search-option-1");
 
     // Pressing Enter inspects the local "Peckham Rye" station row.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(onInspectPlace).toHaveBeenCalledWith(
       expect.objectContaining({
         id: "station:stn-peckham-rye",
@@ -2935,14 +3191,14 @@ describe("LocationSearch UI", () => {
   it("preserves keyboard focus on matching result buttons across updateContext and falls back to input when the result disappears", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(host, {
+    const search = createLocationSearch(host, {
       onInspectPlace: vi.fn(),
       onSetWorkplace: vi.fn(),
     });
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Bank";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
 
     const initialWorkplaceBtn = host.querySelector<HTMLButtonElement>(
       ".search-result__action",
@@ -2977,7 +3233,7 @@ describe("LocationSearch UI", () => {
     expect(document.activeElement).not.toBe(document.body);
 
     // Focus Bank's main inspect button, refresh localPlaces with a new array,
-    // and assert focus moves to the rebuilt main button (not the workplace button).
+    // and assert focus stays on that main button (not the workplace button).
     const bankMainBtn = bankRow.querySelector<HTMLButtonElement>(
       ".search-result__main",
     )!;
@@ -2999,7 +3255,7 @@ describe("LocationSearch UI", () => {
       refreshedBankRow.querySelector<HTMLButtonElement>(
         ".search-result__action",
       )!;
-    expect(refreshedBankMainBtn).not.toBe(bankMainBtn);
+    expect(refreshedBankMainBtn).toBe(bankMainBtn);
     expect(document.activeElement).toBe(refreshedBankMainBtn);
     expect(document.activeElement).not.toBe(refreshedBankWorkplaceBtn);
 
@@ -3035,7 +3291,7 @@ describe("LocationSearch UI", () => {
     ]);
     search.updateContext({ coupleMode: false, localPlaces: angelPlaces });
     input.value = "Angel";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
 
     const angelRows = placeItems(host);
     expect(angelRows).toHaveLength(1);
@@ -3052,13 +3308,58 @@ describe("LocationSearch UI", () => {
     search.dispose();
   });
 
+  it("leaves what is being typed, and the cursor in it, alone when the map's stations load", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const search = createLocationSearch(host, {
+      onInspectPlace: vi.fn(),
+      onSetWorkplace: vi.fn(),
+    });
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.focus();
+    input.value = "Bak";
+    input.setSelectionRange(2, 2);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(input.selectionStart).toBe(2);
+
+    search.updateContext({ coupleMode: true, localPlaces: buildLocalPlaces([]) });
+    search.setFeedback("Still updating commute times.");
+    expect(host.querySelector(".search-input")).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("Bak");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
+    search.dispose();
+  });
+
+  it("has closed its list, but kept the pressed button, by the time a choice is used", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const used: unknown[] = [];
+    const search = createLocationSearch(host, {
+      onInspectPlace: () =>
+        used.push([
+          host.querySelector<HTMLElement>(".search-results")!.hidden,
+          host.querySelector<HTMLInputElement>(".search-input")!.value,
+          document.activeElement?.closest(".search-box") !== null,
+        ]),
+      onSetWorkplace: vi.fn(),
+    });
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    input.value = "Ban";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const bank = host.querySelector<HTMLButtonElement>(".search-result__main")!;
+    bank.focus();
+    bank.click();
+    expect(used).toEqual([[true, "Bank", true]]);
+    expect(document.activeElement).toBe(bank);
+    search.dispose();
+  });
+
   it("refreshes closed dropdown results on updateContext so refocusing shows newly loaded stations", () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () => jsonResponse([]));
     const host = document.createElement("div");
     const outside = document.createElement("div");
     document.body.append(host, outside);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
@@ -3067,7 +3368,7 @@ describe("LocationSearch UI", () => {
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     const resultsList = host.querySelector<HTMLElement>(".search-results")!;
     input.value = "Angel";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(resultsList.hidden).toBe(false);
     expect(placeItems(host)).toHaveLength(0);
 
@@ -3119,7 +3420,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
@@ -3127,16 +3428,18 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "\u4f26\u6566\u773c";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
 
     // IME composition commit must not submit a remote search.
     input.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", isComposing: true }),
+      new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
     );
     expect(fetchMock).not.toHaveBeenCalled();
 
     // Subsequent non-composing Enter submits Nominatim normally.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -3173,7 +3476,7 @@ describe("LocationSearch UI", () => {
     const onInspectPlace = vi.fn();
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace, onSetWorkplace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
@@ -3183,7 +3486,7 @@ describe("LocationSearch UI", () => {
 
     // 1. O2 -> postcodes.io 503 (not cached).
     input.value = "O2";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -3202,10 +3505,10 @@ describe("LocationSearch UI", () => {
 
     // 3. Switch away and retype O2 -> postcodes.io returns 404.
     input.value = "Bank";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
 
     input.value = "O2";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
     await flushMicrotasks();
 
@@ -3217,7 +3520,9 @@ describe("LocationSearch UI", () => {
     );
     expect(placeItems(host)[0]?.classList.contains("is-active")).toBe(true);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(onInspectPlace).toHaveBeenCalledWith(
       expect.objectContaining({ label: "The O2", source: "area" }),
     );
@@ -3254,7 +3559,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
@@ -3262,7 +3567,7 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "E14";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
     await flushMicrotasks();
 
@@ -3314,7 +3619,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
@@ -3322,8 +3627,10 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Peckham";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -3342,7 +3649,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace, onSetWorkplace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: rejectFetch as typeof fetch },
@@ -3353,10 +3660,12 @@ describe("LocationSearch UI", () => {
 
     // Type Bank -> first Enter attempts Nominatim once, shows feedback, and highlights Bank.
     input.value = "Bank";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(feedback.hidden).toBe(true);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
 
     expect(rejectFetch).toHaveBeenCalledTimes(1);
@@ -3371,7 +3680,9 @@ describe("LocationSearch UI", () => {
     ).toBeNull();
 
     // Second Enter inspects Bank without sending another failing fetch.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(rejectFetch).toHaveBeenCalledTimes(1);
     expect(onInspectPlace).toHaveBeenCalledWith(
       expect.objectContaining({ label: "Bank", hubId: "bank_monument" }),
@@ -3400,7 +3711,7 @@ describe("LocationSearch UI", () => {
 
     const host2 = document.createElement("div");
     document.body.appendChild(host2);
-    const search2 = new LocationSearch(
+    const search2 = createLocationSearch(
       host2,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: rateLimitFetch as typeof fetch },
@@ -3410,8 +3721,10 @@ describe("LocationSearch UI", () => {
     const feedback2 = host2.querySelector<HTMLElement>(".search-feedback")!;
 
     input2.value = "Rye Lane";
-    input2.dispatchEvent(new Event("input"));
-    input2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input2.dispatchEvent(new Event("input", { bubbles: true }));
+    input2.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
 
     expect(rateLimitFetch).toHaveBeenCalledTimes(1);
@@ -3420,7 +3733,9 @@ describe("LocationSearch UI", () => {
     expect(host2.querySelector(".search-remote-action")).not.toBeNull();
 
     // Successful retry clears feedback.
-    input2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input2.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(rateLimitFetch).toHaveBeenCalledTimes(2);
     expect(feedback2.hidden).toBe(true);
@@ -3460,7 +3775,7 @@ describe("LocationSearch UI", () => {
 
       const host = document.createElement("div");
       document.body.appendChild(host);
-      const search = new LocationSearch(
+      const search = createLocationSearch(
         host,
         { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
         { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
@@ -3468,8 +3783,10 @@ describe("LocationSearch UI", () => {
 
       const input = host.querySelector<HTMLInputElement>(".search-input")!;
       input.value = "E14";
-      input.dispatchEvent(new Event("input"));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       await flushMicrotasks();
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -3478,7 +3795,9 @@ describe("LocationSearch UI", () => {
       await vi.advanceTimersByTimeAsync(1000);
 
       // Subsequent retry via Enter still calls postcodes.io and resolves E14.
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -3510,7 +3829,7 @@ describe("LocationSearch UI", () => {
 
       const host = document.createElement("div");
       document.body.appendChild(host);
-      const search = new LocationSearch(
+      const search = createLocationSearch(
         host,
         { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
         { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
@@ -3518,8 +3837,10 @@ describe("LocationSearch UI", () => {
 
       const input = host.querySelector<HTMLInputElement>(".search-input")!;
       input.value = "E14";
-      input.dispatchEvent(new Event("input"));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       await flushMicrotasks();
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -3527,7 +3848,9 @@ describe("LocationSearch UI", () => {
 
       await vi.advanceTimersByTimeAsync(1000);
 
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -3566,7 +3889,7 @@ describe("LocationSearch UI", () => {
 
       const host = document.createElement("div");
       document.body.appendChild(host);
-      const search = new LocationSearch(
+      const search = createLocationSearch(
         host,
         { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
         { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
@@ -3574,12 +3897,14 @@ describe("LocationSearch UI", () => {
 
       const input = host.querySelector<HTMLInputElement>(".search-input")!;
       input.value = "E14";
-      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       await vi.advanceTimersByTimeAsync(100);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       // Queue explicit Enter while postcodes.io lookup is still in flight.
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       if (mode === "503") {
         resolveFirst(
           jsonResponse({ status: 503, error: "Unavailable" }, false, 503),
@@ -3595,7 +3920,9 @@ describe("LocationSearch UI", () => {
       await vi.advanceTimersByTimeAsync(1000);
 
       // Retrying still hits postcodes.io and resolves E14.
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -3623,7 +3950,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
@@ -3634,34 +3961,44 @@ describe("LocationSearch UI", () => {
 
     // First submit fires immediately and starts the 1000 ms spacing window.
     input.value = "Peckham";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Queue Shoreditch on rateLimitTimer, then type Camden -> Shoreditch is never fetched.
     input.value = "Shoreditch";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     input.value = "Camden";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(1200);
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Submit Camden to start a fresh spacing window, then queue Shoreditch and press Escape.
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     input.value = "Shoreditch";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     expect(resultsList.hidden).toBe(true);
 
     await vi.advanceTimersByTimeAsync(1200);
@@ -3693,7 +4030,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
@@ -3701,12 +4038,14 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "O2";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -3716,7 +4055,7 @@ describe("LocationSearch UI", () => {
     // Clear and retype O2 -> renders immediately from cache with zero new fetches.
     search.clear();
     input.value = "O2";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(placeItems(host)).toHaveLength(1);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
       "The O2",
@@ -3734,7 +4073,7 @@ describe("LocationSearch UI", () => {
     const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
@@ -3742,7 +4081,7 @@ describe("LocationSearch UI", () => {
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Angel";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(placeItems(host)).toHaveLength(0);
 
     // Focus .search-remote-action with 0 local results and refresh with still 0 local matches.
@@ -3756,13 +4095,13 @@ describe("LocationSearch UI", () => {
       coupleMode: false,
       localPlaces: buildLocalPlaces([]),
     });
-    const rebuiltEmptyActionBtn = host.querySelector<HTMLButtonElement>(
+    const emptyActionBtn = host.querySelector<HTMLButtonElement>(
       ".search-remote-action",
     )!;
-    expect(rebuiltEmptyActionBtn).not.toBe(initialActionBtn);
-    expect(document.activeElement).toBe(rebuiltEmptyActionBtn);
+    expect(emptyActionBtn).toBe(initialActionBtn);
+    expect(document.activeElement).toBe(emptyActionBtn);
 
-    // Add local station Angel via updateContext -> focus stays on the rebuilt .search-remote-action.
+    // Add local station Angel via updateContext -> focus stays on .search-remote-action.
     const angelHex = latLngToCell(51.5322, -0.1058, 9);
     const angelPlaces = buildLocalPlaces([
       {
@@ -3779,14 +4118,14 @@ describe("LocationSearch UI", () => {
     ]);
     search.updateContext({ coupleMode: false, localPlaces: angelPlaces });
     expect(placeItems(host)).toHaveLength(1);
-    const rebuiltWithLocalActionBtn = host.querySelector<HTMLButtonElement>(
+    const withLocalActionBtn = host.querySelector<HTMLButtonElement>(
       ".search-remote-action",
     )!;
-    expect(rebuiltWithLocalActionBtn).not.toBe(rebuiltEmptyActionBtn);
-    expect(document.activeElement).toBe(rebuiltWithLocalActionBtn);
+    expect(withLocalActionBtn).toBe(emptyActionBtn);
+    expect(document.activeElement).toBe(withLocalActionBtn);
 
     // Clicking .search-remote-action enters searching state -> focus returns to input.
-    rebuiltWithLocalActionBtn.click();
+    withLocalActionBtn.click();
     expect(host.querySelector(".search-remote-action")).toBeNull();
     expect(host.querySelector(".search-status")?.textContent).toContain(
       "Searching",
@@ -3799,7 +4138,7 @@ describe("LocationSearch UI", () => {
       localPlaces: buildLocalPlaces([]),
     });
     input.value = "Shoreditch";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     const emptyClickActionBtn = host.querySelector<HTMLButtonElement>(
       ".search-remote-action",
     )!;
@@ -3837,7 +4176,7 @@ describe("LocationSearch UI", () => {
 
       const host = document.createElement("div");
       document.body.appendChild(host);
-      const search = new LocationSearch(
+      const search = createLocationSearch(
         host,
         { onInspectPlace, onSetWorkplace: vi.fn() },
         { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
@@ -3845,7 +4184,7 @@ describe("LocationSearch UI", () => {
 
       const input = host.querySelector<HTMLInputElement>(".search-input")!;
       input.value = "O2";
-      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       await vi.advanceTimersByTimeAsync(50);
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -3855,7 +4194,9 @@ describe("LocationSearch UI", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(placeItems(host)[0]?.classList.contains("is-active")).toBe(true);
 
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(onInspectPlace).toHaveBeenCalledWith(
         expect.objectContaining({ label: "The O2", source: "area" }),
@@ -3923,7 +4264,7 @@ describe("LocationSearch UI", () => {
 
       const host = document.createElement("div");
       document.body.appendChild(host);
-      const search = new LocationSearch(
+      const search = createLocationSearch(
         host,
         { onInspectPlace, onSetWorkplace: vi.fn() },
         { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
@@ -3935,12 +4276,16 @@ describe("LocationSearch UI", () => {
         host.querySelector(".search-result--remote .search-result__actions");
 
       input.value = "Angel";
-      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       expect(enterHint()?.textContent).toBe("Enter");
 
       // Highlight Angel Road (row 1); Enter hint hides.
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
       expect(placeItems(host)[1]?.getAttribute("aria-selected")).toBe("true");
       expect(enterHint()).toBeNull();
 
@@ -3951,7 +4296,9 @@ describe("LocationSearch UI", () => {
       expect(enterHint()?.textContent).toBe("Enter");
 
       // Pressing Enter now cleanly submits Nominatim instead of inspecting Angel.
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
       await flushMicrotasks();
       expect(onInspectPlace).not.toHaveBeenCalled();
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -4003,7 +4350,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
@@ -4012,8 +4359,10 @@ describe("LocationSearch UI", () => {
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
 
     input.value = "51.5, -0.1";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -4021,8 +4370,10 @@ describe("LocationSearch UI", () => {
     );
 
     input.value = "51.5, 0.1";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -4031,8 +4382,10 @@ describe("LocationSearch UI", () => {
 
     // NFC "Cafe" with precomposed acute accent and NFD combining acute accent share one cache key.
     input.value = "Caf\u00e9";
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -4040,7 +4393,7 @@ describe("LocationSearch UI", () => {
     );
 
     input.value = "Cafe\u0301";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
       "Caf\u00e9 Soho",
@@ -4069,17 +4422,17 @@ describe("LocationSearch UI", () => {
     const hostC = document.createElement("div");
     document.body.append(hostA, hostB, hostC);
 
-    const searchA = new LocationSearch(
+    const searchA = createLocationSearch(
       hostA,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
     );
-    const searchB = new LocationSearch(
+    const searchB = createLocationSearch(
       hostB,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
     );
-    const searchC = new LocationSearch(
+    const searchC = createLocationSearch(
       hostC,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
@@ -4091,20 +4444,26 @@ describe("LocationSearch UI", () => {
 
     // Instance A fires immediately at t = 0.
     inputA.value = "Peckham";
-    inputA.dispatchEvent(new Event("input"));
-    inputA.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    inputA.dispatchEvent(new Event("input", { bubbles: true }));
+    inputA.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Instance B queues at t = 100 and Instance C queues at t = 200; both target t = 1000.
     await vi.advanceTimersByTimeAsync(100);
     inputB.value = "Shoreditch";
-    inputB.dispatchEvent(new Event("input"));
-    inputB.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    inputB.dispatchEvent(new Event("input", { bubbles: true }));
+    inputB.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
 
     await vi.advanceTimersByTimeAsync(100);
     inputC.value = "Camden";
-    inputC.dispatchEvent(new Event("input"));
-    inputC.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    inputC.dispatchEvent(new Event("input", { bubbles: true }));
+    inputC.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // At t = 1000, only one queued instance fires; the third re-checks and waits another 1000 ms.
@@ -4126,7 +4485,7 @@ describe("LocationSearch UI", () => {
     const fetchMock = vi.fn(async () => jsonResponse([]));
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
@@ -4136,11 +4495,13 @@ describe("LocationSearch UI", () => {
     const resultsList = host.querySelector<HTMLElement>(".search-results")!;
 
     input.value = "Brixton";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(placeItems(host)).toHaveLength(0);
     expect(resultsList.hidden).toBe(false);
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     expect(resultsList.hidden).toBe(true);
 
     input.focus();
@@ -4175,7 +4536,7 @@ describe("LocationSearch UI", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const search = new LocationSearch(
+    const search = createLocationSearch(
       host,
       { onInspectPlace, onSetWorkplace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
@@ -4185,7 +4546,7 @@ describe("LocationSearch UI", () => {
 
     // Type O2 and let the initial outcode lookup fail with 503.
     input.value = "O2";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -4202,10 +4563,10 @@ describe("LocationSearch UI", () => {
 
     // Edit to "O", then retype "O2" and wait for the uncached outcode 503.
     input.value = "O";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
 
     input.value = "O2";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -4218,7 +4579,9 @@ describe("LocationSearch UI", () => {
     expect(placeItems(host)[0]?.classList.contains("is-active")).toBe(true);
     expect(placeItems(host)[0]?.getAttribute("aria-selected")).toBe("true");
 
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(onInspectPlace).toHaveBeenCalledTimes(1);

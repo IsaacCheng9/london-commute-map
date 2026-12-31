@@ -33,7 +33,7 @@ const feedback = () => el(".search-feedback").textContent;
 const type = (text: string) => {
   input().focus();
   input().value = text;
-  input().dispatchEvent(new Event("input"));
+  input().dispatchEvent(new Event("input", { bubbles: true }));
 };
 const press = (key: string) => {
   const event = new KeyboardEvent("keydown", {
@@ -189,8 +189,13 @@ describe("opening screen", () => {
     button("King's Cross").click();
     expect(feedback()).toBe("");
     expect(chosen()).toContain("King's Cross");
+    // Going to the search box would bring up a phone's keyboard.
+    const onFocus = vi.fn();
+    input().blur();
+    input().addEventListener("focus", onFocus);
     button("Show the map").click();
     expect(screen()).toBeNull();
+    expect(onFocus).not.toHaveBeenCalled();
   });
 
   it("never asks for King's Cross when another choice comes first", async () => {
