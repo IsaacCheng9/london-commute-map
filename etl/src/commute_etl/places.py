@@ -1,4 +1,4 @@
-"""Name the exact place behind each neighbourhood walking time (LCMP v1).
+"""Name the exact place behind each neighbourhood walking time (LCMP v2).
 
 `places.bin` holds one gzipped table of places, plus an index into it for each
 area and figure. It lists areas in the order of the `neighbourhood.bin` built
@@ -18,7 +18,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
 PLACES_BIN_MAGIC = b"LCMP"
-PLACES_BIN_VERSION = 1
+PLACES_BIN_VERSION = 2
 # Magic, version, flags, areas, places, and neighbourhood.bin's SHA-256.
 PLACES_HEADER_STRUCT = struct.Struct("<4sHHII32s")
 MAX_PLACES_BYTES = 16 * 1024 * 1024
@@ -39,7 +39,10 @@ PLACE_COLUMNS: tuple[str, ...] = (
     "school_expected_walk_mins",
     "school_expected_primary_walk_mins",
     "school_expected_secondary_walk_mins",
+    "convenience_walk_mins",
 )
+# Later versions only append columns, so each version reads the first few.
+_NUM_COLUMNS_BY_VERSION = {1: 14, 2: 15}
 # Store a school's phase as its position here, where 0 means unknown.
 SCHOOL_PHASES: tuple[str, ...] = (
     "",
@@ -158,7 +161,8 @@ def parse_places(
         neighbourhood_bytes: Bytes of the `neighbourhood.bin` it names.
 
     Returns:
-        Place for each area, or None, for each of `PLACE_COLUMNS`.
+        Place for each area, or None, for each of `PLACE_COLUMNS` that the
+        file's version has.
 
     Raises:
         ValueError: If the file is malformed, or was built with a different
@@ -173,13 +177,14 @@ def parse_places(
         magic, version, flags, num_hexes, num_places, digest = (
             PLACES_HEADER_STRUCT.unpack_from(raw)
         )
-        if (magic, version, flags) != (PLACES_BIN_MAGIC, PLACES_BIN_VERSION, 0):
+        num_columns = _NUM_COLUMNS_BY_VERSION.get(version)
+        if (magic, flags) != (PLACES_BIN_MAGIC, 0) or num_columns is None:
             raise ValueError(f"Unsupported LCMP header: {magic!r} v{version}")
         if digest != hashlib.sha256(neighbourhood_bytes).digest():
             raise ValueError("places.bin belongs to a different neighbourhood.bin")
         offset = PLACES_HEADER_STRUCT.size
         rows = []
-        for _ in PLACE_COLUMNS:
+        for _ in range(num_columns):
             rows.append(struct.unpack_from(f"<{num_hexes}H", raw, offset))
             offset += 2 * num_hexes
         lats = struct.unpack_from(f"<{num_places}i", raw, offset)
@@ -196,7 +201,7 @@ def parse_places(
             raise ValueError("LCMP length does not match its header")
         return {
             column: tuple(places[position] for position in row)
-            for column, row in zip(PLACE_COLUMNS, rows, strict=True)
+            for column, row in zip(PLACE_COLUMNS, rows, strict=False)
         }
     except (struct.error, zlib.error, IndexError, UnicodeDecodeError) as exc:
         raise ValueError(f"Malformed LCMP data: {exc}") from exc

@@ -2,6 +2,7 @@
 
 import math
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from struct import pack
 
@@ -13,6 +14,7 @@ import pytest
 from commute_etl.crime import CrimeTable, serialize_crime_binary
 from commute_etl.neighbourhood import (
     NeighbourhoodTable,
+    parse_neighbourhood_binary,
     serialize_neighbourhood_binary,
 )
 from commute_etl.rents import write_rents_bin
@@ -182,6 +184,7 @@ def builds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
         median_download_mbps=(90, 0),
         no2_ugm3_x10=(215, 0),
         pm25_ugm3_x10=(95, 0),
+        convenience_walk_mins=(3, 255),
     )
     (live / "neighbourhood.bin").write_bytes(serialize_neighbourhood_binary(nearby))
     rents = pl.DataFrame({"hex_h3": _AREAS, "median_rent_gbp": [1500, 0]})
@@ -221,6 +224,8 @@ def test_reads_what_people_see(
     assert figures["Residential rate"] == {first: 30.5}
     assert figures["Percentile rank"] == {first: 40}
     assert figures["Park walk mins"] == {first: 7}
+    assert figures["Supermarket walk mins"] == {first: 5}
+    assert figures["Convenience walk mins"] == {first: 3}
     assert figures["No2 ugm3"] == {first: 21.5}
     # Nobody there can get gigabit broadband, which isn't the same as a blank.
     assert figures["Gigabit pct"] == {first: 0}
@@ -254,6 +259,28 @@ def test_stops_a_build_with_blank_crime_figures(builds: tuple[Path, Path]) -> No
     passed, text = compare_builds.check(new, live)
     assert not passed and "**Too much: Residential rate** | 30.5 | 0 |" in text
     assert "8 of" not in text and "7 of" in text
+
+
+def test_supermarkets_may_change_only_when_their_meaning_does(
+    builds: tuple[Path, Path],
+) -> None:
+    """Let the first major supermarkets in, then check them like the rest."""
+    new, live = builds
+    path = live / "neighbourhood.bin"
+    table = parse_neighbourhood_binary(path.read_bytes())
+    further = replace(table, supermarket_walk_mins=(25, 255))
+    (new / "neighbourhood.bin").write_bytes(serialize_neighbourhood_binary(further))
+    passed, text = compare_builds.check(new, live)
+    assert not passed and "Too much: Supermarket walk mins" in text
+
+    # Until version 5, the figure was for a shop of any size.
+    path.write_bytes(serialize_neighbourhood_binary(table, version=4))
+    assert compare_builds.check(new, live)[0]
+    # Still notice when another figure goes wrong in the same build.
+    no_gyms = replace(further, gym_walk_mins=(255, 255))
+    (new / "neighbourhood.bin").write_bytes(serialize_neighbourhood_binary(no_gyms))
+    passed, text = compare_builds.check(new, live)
+    assert not passed and "Too much: Gym walk mins" in text
 
 
 def test_counts_a_station_that_is_no_areas_nearest(builds: tuple[Path, Path]) -> None:

@@ -37,10 +37,14 @@ _OSM = """<?xml version="1.0" encoding="UTF-8"?>
   <node id="7" lat="51.4730" lon="-0.1400"/>
   <node id="8" lat="51.4730" lon="-0.1450"/>
   <node id="20" lat="51.4618" lon="-0.1380">
-    <tag k="shop" v="supermarket"/><tag k="brand" v="Demo Foods"/>
+    <tag k="shop" v="supermarket"/><tag k="brand" v="Aldi"/>
   </node>
   <node id="21" lat="51.4720" lon="-0.1380">
-    <tag k="shop" v="supermarket"/><tag k="name" v="&lt;b&gt;Far&lt;/b&gt; Shop"/>
+    <tag k="shop" v="supermarket"/><tag k="brand" v="Tesco"/>
+    <tag k="name" v="&lt;b&gt;Far&lt;/b&gt; Shop"/>
+  </node>
+  <node id="23" lat="51.4616" lon="-0.1400">
+    <tag k="shop" v="supermarket"/><tag k="name" v="Corner Foods"/>
   </node>
   <node id="22" lat="51.4620" lon="-0.1370">
     <tag k="leisure" v="fitness_centre"/>
@@ -180,7 +184,9 @@ def test_names_come_from_the_right_source(tmp_path: Path) -> None:
     assert park is not None and (park.name, mins) == ("Test Common", 0)
     # Never call a park by its council's name.
     assert _name(areas[_IN_UNNAMED_PARK]["park_walk_mins"]) == ""
-    assert _name(areas[_IN_PARK]["supermarket_walk_mins"]) == "Demo Foods"
+    # The corner shop is nearer, though OSM calls it a supermarket too.
+    assert _name(areas[_IN_PARK]["supermarket_walk_mins"]) == "Aldi"
+    assert _name(areas[_IN_PARK]["convenience_walk_mins"]) == "Corner Foods"
     assert _name(areas[_IN_UNNAMED_PARK]["supermarket_walk_mins"]) == (
         "<b>Far</b> Shop"
     )
@@ -264,6 +270,21 @@ def test_older_formats_leave_out_places_without_minutes(tmp_path: Path) -> None:
     _, _, areas = _build(tmp_path, format_version=2)
     assert _name(areas[_IN_PARK]["school_walk_mins"]) == "Good Sixth Form"
     assert areas[_IN_PARK]["school_outstanding_walk_mins"] == (None, NO_DATA_U8)
+
+
+def test_reads_names_from_before_convenience_stores(tmp_path: Path) -> None:
+    """Read a published v1 file, which has one column fewer."""
+    out, places_out, _ = _build(tmp_path)
+    neighbourhood = out.read_bytes()
+    raw = gzip.decompress(places_out.read_bytes())
+    columns = parse_places(places_out.read_bytes(), neighbourhood)
+    end = 48 + 2 * 4 * 14
+    v1 = raw[:4] + b"\x01" + raw[5:end] + raw[end + 2 * 4 :]
+    del columns["convenience_walk_mins"]
+    assert parse_places(gzip.compress(v1), neighbourhood) == columns
+    # A version that nobody has written yet could mean anything.
+    with pytest.raises(ValueError, match="v3"):
+        parse_places(gzip.compress(raw[:4] + b"\x03" + raw[5:]), neighbourhood)
 
 
 def test_clean_name_treats_text_as_untrusted() -> None:

@@ -3473,7 +3473,7 @@ def test_build_snapshot_wires_ofsted_schools_and_noise_into_neighbourhood(
         "boroughs": {"Camden": change},
     }
     payload = (tmp_path / "snap" / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
-    assert struct.unpack_from("<H", payload, 4) == (4,)
+    assert struct.unpack_from("<H", payload, 4) == (5,)
 
 
 def test_build_snapshot_prebuilt_buses_and_stale_cleanup_and_guards(
@@ -4918,7 +4918,7 @@ def test_build_snapshot_reuses_postcodes_and_osm_and_overrides_nb_osm(
         '  <node id="3" lat="51.5282" lon="-0.1337"/>\n'
         '  <node id="4" lat="51.5295" lon="-0.1337"/>\n'
         '  <node id="101" lat="51.5309" lon="-0.1237">'
-        '<tag k="shop" v="supermarket"/></node>\n'
+        '<tag k="shop" v="supermarket"/><tag k="brand" v="Aldi"/></node>\n'
         '  <node id="102" lat="51.5310" lon="-0.1236">'
         '<tag k="leisure" v="fitness_centre"/></node>\n'
         '  <way id="10"><nd ref="1"/><nd ref="2"/>'
@@ -4973,7 +4973,7 @@ def test_build_snapshot_reuses_postcodes_and_osm_and_overrides_nb_osm(
         '  <node id="1" lat="51.5308" lon="-0.1238"/>\n'
         '  <node id="2" lat="51.5322" lon="-0.1238"/>\n'
         '  <node id="101" lat="51.5309" lon="-0.1237">'
-        '<tag k="shop" v="supermarket"/></node>\n'
+        '<tag k="shop" v="supermarket"/><tag k="brand" v="Aldi"/></node>\n'
         '  <way id="10"><nd ref="1"/><nd ref="2"/>'
         '<tag k="highway" v="footway"/></way>\n'
         "</osm>\n",
