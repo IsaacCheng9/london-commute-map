@@ -1,49 +1,19 @@
-"""TfL Unified API collector and nightly R2 Parquet compaction."""
+"""Turn the live TfL answers that recorder/ saves in R2 into daily files."""
 
-import contextlib
-import logging
+import json
 import os
+import re
 import tempfile
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from collections.abc import Iterator, Mapping, Sequence
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import httpx
 import polars as pl
 
-from commute_etl.http import request_with_retry
 from commute_etl.r2 import R2Store
 
-logger = logging.getLogger(__name__)
-
-TFL_BASE_URL = "https://api.tfl.gov.uk"
 TFL_MODES: tuple[str, ...] = ("tube", "elizabeth-line", "overground", "dlr")
-TFL_DATASETS: tuple[str, ...] = ("statuses", "arrivals")
-
-HUB_STOP_POINTS: dict[str, tuple[str, ...]] = {
-    "bank_monument": ("940GZZLUBNK", "940GZZLUMMT", "940GZZDLBNK"),
-    # The rail ID covers both the Elizabeth line and the Overground.
-    "liverpool_street": ("940GZZLULVT", "910GLIVST"),
-    "soho_mayfair": (
-        "940GZZLUOXC",
-        "940GZZLUBND",
-        "910GBONDST",
-        "940GZZLUTCR",
-        "910GTOTCTRD",
-        "940GZZLUGPK",
-        "940GZZLUPCC",
-    ),
-    "farringdon": ("940GZZLUFCN", "910GFRNDXR"),
-    "canary_wharf": ("940GZZLUCYF", "910GCANWHRF", "940GZZDLCAN"),
-    "london_bridge": ("940GZZLULNB",),
-    "victoria": ("940GZZLUVIC",),
-    "old_street": ("940GZZLUODS",),
-    "kings_cross": ("940GZZLUKSX",),
-    "paddington": ("940GZZLUPAC", "910GPADTON"),
-    "stratford": ("940GZZLUSTD", "910GSTFD", "940GZZDLSTD"),
-}
 
 STATUS_SCHEMA: dict[str, pl.DataType] = {
     "polled_at_utc": pl.Datetime("us", "UTC"),
@@ -57,7 +27,6 @@ STATUS_SCHEMA: dict[str, pl.DataType] = {
 
 ARRIVAL_SCHEMA: dict[str, pl.DataType] = {
     "polled_at_utc": pl.Datetime("us", "UTC"),
-    "hub_key": pl.Utf8(),
     "stop_point_id": pl.Utf8(),
     "line_id": pl.Utf8(),
     "mode_name": pl.Utf8(),
@@ -70,54 +39,10 @@ ARRIVAL_SCHEMA: dict[str, pl.DataType] = {
     "time_to_station_s": pl.Int64(),
 }
 
-STATUS_DEDUP_SORT_COLS: tuple[str, ...] = (
-    "polled_at_utc",
-    "line_id",
-    "severity_code",
-    "severity_desc",
-    "reason",
-)
-
-ARRIVAL_DEDUP_SORT_COLS: tuple[str, ...] = (
-    "polled_at_utc",
-    "stop_point_id",
-    "line_id",
-    "vehicle_id",
-    "expected_arrival_utc",
-    "platform_name",
-)
-
-_DATASET_CONFIG: dict[str, tuple[dict[str, pl.DataType], tuple[str, ...]]] = {
-    "statuses": (STATUS_SCHEMA, STATUS_DEDUP_SORT_COLS),
-    "arrivals": (ARRIVAL_SCHEMA, ARRIVAL_DEDUP_SORT_COLS),
-}
-
-_DEFAULT_HTTP_TIMEOUT_S = 30.0
-
-
-@dataclass(frozen=True, slots=True)
-class PollResult:
-    """Summary of a single TfL poll run."""
-
-    polled_at_utc: datetime
-    statuses_path: Path
-    arrivals_path: Path
-    status_rows: int
-    arrival_rows: int
-    uploaded_keys: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class DatasetCompactionResult:
-    """Summary of compacting one TfL dataset for a single UTC date."""
-
-    dataset: str
-    date: date
-    raw_files: int
-    existing_daily_merged: bool
-    rows_written: int
-    daily_key: str | None
-    pruned_keys: int
+# The recorder runs each minute of a weekday from 07:00 to 10:00 and from
+# 16:00 to 20:00. Allow for a few gaps, but not for a broken recorder.
+_EXPECTED_RECORDINGS = 7 * 60
+_MIN_RECORDINGS = _EXPECTED_RECORDINGS * 3 // 4
 
 
 def _normalize_utc(timestamp: datetime) -> datetime:
@@ -184,68 +109,6 @@ def _parse_iso_utc(value: Any) -> datetime | None:
     except ValueError:
         return None
     return _normalize_utc(parsed)
-
-
-def _clean_app_key(app_key: str | None) -> str | None:
-    """Strip whitespace from a TfL app key and treat blanks as None.
-
-    Args:
-        app_key: Optional raw TfL app key.
-
-    Returns:
-        Non-empty trimmed key, or None.
-    """
-    if app_key is None:
-        return None
-    stripped = app_key.strip()
-    return stripped or None
-
-
-def _build_params(app_key: str | None) -> dict[str, str] | None:
-    """Construct query parameters for a TfL API request.
-
-    Args:
-        app_key: Optional TfL app key.
-
-    Returns:
-        Dict containing app_key when set, otherwise None.
-    """
-    cleaned = _clean_app_key(app_key)
-    if cleaned is None:
-        return None
-    return {"app_key": cleaned}
-
-
-def _resolve_hubs(
-    hubs: Sequence[str] | None,
-) -> list[tuple[str, tuple[str, ...]]]:
-    """Validate and resolve requested hub keys into StopPoint tuples.
-
-    Args:
-        hubs: Optional sequence of hub names; None selects all hubs.
-
-    Returns:
-        Deduplicated list of (hub_key, stop_point_ids) pairs in order.
-
-    Raises:
-        ValueError: If any requested hub name is unknown.
-    """
-    if hubs is None:
-        return list(HUB_STOP_POINTS.items())
-
-    unknown = [hub for hub in hubs if hub not in HUB_STOP_POINTS]
-    if unknown:
-        valid = ", ".join(HUB_STOP_POINTS)
-        bad = ", ".join(unknown)
-        raise ValueError(f"Unknown hub(s): {bad}. Valid hubs: {valid}")
-
-    seen: set[str] = set()
-    resolved: list[tuple[str, tuple[str, ...]]] = []
-    for hub in hubs:
-        if hub not in seen:
-            seen.add(hub)
-            resolved.append((hub, HUB_STOP_POINTS[hub]))
-    return resolved
 
 
 def _write_parquet_atomic(df: pl.DataFrame, path: Path) -> None:
@@ -334,19 +197,14 @@ def parse_line_statuses(
     return pl.DataFrame(rows, schema=STATUS_SCHEMA)
 
 
-def parse_stop_arrivals(
+def parse_arrivals(
     payload: Sequence[Mapping[str, Any]],
-    *,
-    hub_key: str,
-    stop_point_id: str,
     polled_at_utc: datetime,
 ) -> pl.DataFrame:
-    """Flatten a TfL StopPoint arrivals JSON payload into a typed DataFrame.
+    """Flatten a TfL arrivals JSON payload into a typed DataFrame.
 
     Args:
-        payload: Deserialised JSON array from /StopPoint/{id}/Arrivals.
-        hub_key: Logical hub key owning the queried StopPoint.
-        stop_point_id: Queried TfL StopPoint ID.
+        payload: Deserialised JSON array from /Mode/{mode}/Arrivals.
         polled_at_utc: Poll timestamp recorded on every output row.
 
     Returns:
@@ -358,11 +216,14 @@ def parse_stop_arrivals(
     for item in payload:
         if not isinstance(item, Mapping):
             continue
+        expected = _parse_iso_utc(item.get("expectedArrival"))
+        # The seconds left count from when TfL made the prediction, which can
+        # be a minute before it was saved.
+        predicted = _parse_iso_utc(item.get("timestamp"))
         rows.append(
             {
                 "polled_at_utc": polled_at,
-                "hub_key": hub_key,
-                "stop_point_id": stop_point_id,
+                "stop_point_id": str(item.get("naptanId") or ""),
                 "line_id": str(item.get("lineId") or ""),
                 "mode_name": str(item.get("modeName") or ""),
                 "direction": _optional_str(item.get("direction")),
@@ -370,360 +231,112 @@ def parse_stop_arrivals(
                 "destination_name": _optional_str(item.get("destinationName")),
                 "platform_name": _optional_str(item.get("platformName")),
                 "vehicle_id": _optional_str(item.get("vehicleId")),
-                "expected_arrival_utc": _parse_iso_utc(item.get("expectedArrival")),
-                "time_to_station_s": _to_int(item.get("timeToStation")),
+                "expected_arrival_utc": expected,
+                "time_to_station_s": round((expected - predicted).total_seconds())
+                if expected and predicted
+                else None,
             }
         )
 
     return pl.DataFrame(rows, schema=ARRIVAL_SCHEMA)
 
 
-def _tfl_get_json(
-    client: httpx.Client,
-    url: str,
-    *,
-    app_key: str | None = None,
-) -> list[Any]:
-    """Fetch a JSON list from a TfL endpoint, redacting app_key on HTTP errors.
-
-    Args:
-        client: Active httpx.Client used for the HTTP request.
-        url: Fully qualified TfL endpoint URL.
-        app_key: Optional TfL Unified API application key.
-
-    Returns:
-        Deserialised JSON list payload.
+def _read_answer(path: Path, dataset: str, day: date) -> pl.DataFrame:
+    """Read a saved answer, whose name starts with its UTC time (0730-tube.json).
 
     Raises:
-        httpx.HTTPStatusError: On HTTP failure, with any app_key query
-            parameter redacted from the error message.
-        ValueError: If the API response is not a JSON list.
+        ValueError: If the file does not hold a list, or its name no time.
     """
-    try:
-        response = request_with_retry(
-            client,
-            "GET",
-            url,
-            params=_build_params(app_key),
-        )
-    except httpx.HTTPStatusError as exc:
-        raw_url = exc.request.url
-        if "app_key" not in raw_url.params:
-            raise
-        redacted_url = raw_url.copy_set_param("app_key", "REDACTED")
-        message = str(exc).replace(str(raw_url), str(redacted_url))
-        raise httpx.HTTPStatusError(
-            message,
-            request=exc.request,
-            response=exc.response,
-        ) from None
-
-    payload = response.json()
+    # The GitHub workflow that recorded trains before recorder/ saved Parquet.
+    if path.suffix == ".parquet":
+        schema = STATUS_SCHEMA if dataset == "statuses" else ARRIVAL_SCHEMA
+        return _align_schema(pl.read_parquet(path), schema)
+    asked_at = datetime.strptime(f"{day} {path.name[:4]} +0000", "%Y-%m-%d %H%M %z")
+    payload = json.loads(path.read_bytes())
     if not isinstance(payload, list):
-        raise ValueError(
-            f"Expected list response from {url}, got {type(payload).__name__}"
-        )
-    return payload
+        raise ValueError(f"Expected a list in {path.name}")
+    parse = parse_line_statuses if dataset == "statuses" else parse_arrivals
+    return parse(payload, asked_at)
 
 
-def fetch_line_statuses(
-    client: httpx.Client,
-    *,
-    polled_at_utc: datetime,
-    modes: Sequence[str] = TFL_MODES,
-    app_key: str | None = None,
-    base_url: str = TFL_BASE_URL,
-) -> pl.DataFrame:
-    """Fetch current line statuses from the TfL Unified API.
+def compact_day(day: date, store: R2Store) -> list[str]:
+    """Merge a UTC day's saved answers into daily files, then delete them.
 
     Args:
-        client: Active httpx.Client used for the HTTP request.
-        polled_at_utc: Poll timestamp attached to returned rows.
-        modes: TfL modes to query.
-        app_key: Optional TfL Unified API application key.
-        base_url: TfL API base URL.
+        day: Date to compact, which may already have daily files.
+        store: R2 bucket holding the recordings.
 
     Returns:
-        Typed Polars DataFrame conforming to STATUS_SCHEMA.
+        Problems for the owner to look at: answers that could not be read,
+        which stay in the bucket, and too few recordings on a weekday.
 
     Raises:
-        httpx.HTTPStatusError: On HTTP failure, with app_key redacted.
-        ValueError: If the API response is not a JSON list.
+        RuntimeError: If an uploaded file is not the size of the local one.
     """
-    url = f"{base_url.rstrip('/')}/Line/Mode/{','.join(modes)}/Status"
-    payload = _tfl_get_json(client, url, app_key=app_key)
-    return parse_line_statuses(payload, polled_at_utc)
+    problems: list[str] = []
+    for dataset, schema in (("statuses", STATUS_SCHEMA), ("arrivals", ARRIVAL_SCHEMA)):
+        # Keep these apart from tfl/daily/, which feeds the map's delays. The
+        # recordings are there to check those delays, so must not change them.
+        daily_key = f"tfl/recordings/{dataset}/dt={day}/data.parquet"
+        frames = [pl.DataFrame(schema=schema)]
+        read_keys: list[str] = []
+        with tempfile.TemporaryDirectory(prefix="tfl-compact-") as tmp_dir:
+            daily_path = Path(tmp_dir) / "daily.parquet"
+            # List these first. If another run is deleting them, this one then
+            # stops instead of replacing its full daily file with what is left.
+            raw_keys = store.list_keys(f"tfl/raw/{dataset}/dt={day}/")
+            if store.list_keys(daily_key):
+                store.download_file(daily_key, daily_path)
+                frames.append(pl.read_parquet(daily_path))
+            for key in raw_keys:
+                path = Path(tmp_dir) / key.rpartition("/")[2]
+                store.download_file(key, path)
+                try:
+                    frames.append(_read_answer(path, dataset, day))
+                    read_keys.append(key)
+                except ValueError, pl.exceptions.PolarsError:
+                    problems.append(f"could not read {key}, so kept it")
+                # A day of answers is about 2 GB, so keep one at a time.
+                path.unlink()
+
+            rows = pl.concat(frames).unique()
+            # Similar neighbours make a smaller file.
+            rows = rows.sort("^(stop_point|line|vehicle)_id$", "polled_at_utc")
+            if read_keys:
+                _write_parquet_atomic(rows, daily_path)
+                store.upload_file(daily_path, daily_key)
+                if store.head_content_length(daily_key) != daily_path.stat().st_size:
+                    raise RuntimeError(f"{daily_key} did not upload in full")
+                store.delete_keys(read_keys)
+
+        # Strikes and holiday closures are reported too, since an empty answer
+        # can also be a fault. Only Christmas Day never has any trains.
+        if day.weekday() < 5 and (day.month, day.day) != (12, 25):
+            for mode in TFL_MODES:
+                count = rows.filter(mode_name=mode)["polled_at_utc"].n_unique()
+                if count < _MIN_RECORDINGS:
+                    found = f"{count} of {_EXPECTED_RECORDINGS} recordings"
+                    problems.append(f"only {found} held any {mode} {dataset}")
+    return problems
 
 
-def fetch_stop_arrivals(
-    client: httpx.Client,
-    *,
-    hub_key: str,
-    stop_point_id: str,
-    polled_at_utc: datetime,
-    app_key: str | None = None,
-    base_url: str = TFL_BASE_URL,
-) -> pl.DataFrame:
-    """Fetch live arrival predictions for one TfL StopPoint.
+def compact_finished_days(
+    store: R2Store, today: date
+) -> Iterator[tuple[date, list[str]]]:
+    """Compact every day before today that still has saved answers.
 
-    Args:
-        client: Active httpx.Client used for the HTTP request.
-        hub_key: Logical hub key owning stop_point_id.
-        stop_point_id: TfL StopPoint NaPTAN identifier.
-        polled_at_utc: Poll timestamp attached to returned rows.
-        app_key: Optional TfL Unified API application key.
-        base_url: TfL API base URL.
+    Also check each day since the last daily file, or yesterday if there is
+    none, because a recorder that has stopped leaves nothing to compact.
 
-    Returns:
-        Typed Polars DataFrame conforming to ARRIVAL_SCHEMA.
-
-    Raises:
-        httpx.HTTPStatusError: On HTTP failure, with app_key redacted.
-        ValueError: If the API response is not a JSON list.
+    Yields:
+        Each day and its problems, oldest first.
     """
-    url = f"{base_url.rstrip('/')}/StopPoint/{stop_point_id}/Arrivals"
-    payload = _tfl_get_json(client, url, app_key=app_key)
-    return parse_stop_arrivals(
-        payload,
-        hub_key=hub_key,
-        stop_point_id=stop_point_id,
-        polled_at_utc=polled_at_utc,
-    )
 
+    def list_days(prefix: str) -> set[date]:
+        found = (re.search(r"/dt=([\d-]{10})/", key) for key in store.list_keys(prefix))
+        return {date.fromisoformat(match[1]) for match in found if match}
 
-def fetch_hub_arrivals(
-    client: httpx.Client,
-    *,
-    polled_at_utc: datetime,
-    hubs: Sequence[str] | None = None,
-    app_key: str | None = None,
-    base_url: str = TFL_BASE_URL,
-) -> pl.DataFrame:
-    """Fetch live arrival predictions across all configured hub StopPoints.
-
-    Args:
-        client: Active httpx.Client used for HTTP requests.
-        polled_at_utc: Poll timestamp attached to returned rows.
-        hubs: Optional subset of hub keys to query; None queries all hubs.
-        app_key: Optional TfL Unified API application key.
-        base_url: TfL API base URL.
-
-    Returns:
-        Concatenated Polars DataFrame conforming to ARRIVAL_SCHEMA.
-    """
-    resolved_hubs = _resolve_hubs(hubs)
-    frames: list[pl.DataFrame] = []
-    for hub_key, stop_point_ids in resolved_hubs:
-        for stop_point_id in stop_point_ids:
-            frames.append(
-                fetch_stop_arrivals(
-                    client,
-                    hub_key=hub_key,
-                    stop_point_id=stop_point_id,
-                    polled_at_utc=polled_at_utc,
-                    app_key=app_key,
-                    base_url=base_url,
-                )
-            )
-    if not frames:
-        return pl.DataFrame(schema=ARRIVAL_SCHEMA)
-    return pl.concat(frames, how="vertical")
-
-
-def poll_tfl(
-    *,
-    out_dir: Path,
-    upload_r2: bool = False,
-    hubs: Sequence[str] | None = None,
-    app_key: str | None = None,
-    polled_at_utc: datetime | None = None,
-    client: httpx.Client | None = None,
-    store: R2Store | None = None,
-    base_url: str = TFL_BASE_URL,
-) -> PollResult:
-    """Poll TfL statuses and hub arrivals, write ZSTD Parquet, and upload.
-
-    Args:
-        out_dir: Local output root directory.
-        upload_r2: Whether to upload written Parquet files to Cloudflare R2.
-        hubs: Optional subset of hub keys to poll; None polls all hubs.
-        app_key: Optional TfL Unified API key; anonymous requests are allowed.
-        polled_at_utc: Optional poll timestamp; defaults to current UTC time.
-        client: Optional pre-built httpx.Client for dependency injection.
-        store: Optional pre-built R2Store; loaded from env when upload_r2 is
-            True and store is None.
-        base_url: TfL API base URL.
-
-    Returns:
-        PollResult describing written files, row counts, and uploaded R2 keys.
-    """
-    # Validate hub names and R2 config before issuing network calls.
-    resolved_hubs = _resolve_hubs(hubs)
-    hub_names = [hub_key for hub_key, _ in resolved_hubs]
-    active_store = store
-    if upload_r2 and active_store is None:
-        active_store = R2Store.from_env()
-
-    cleaned_key = _clean_app_key(app_key)
-    if cleaned_key is None:
-        logger.info("TFL_APP_KEY not set; polling TfL API anonymously.")
-
-    polled_at = _normalize_utc(
-        polled_at_utc if polled_at_utc is not None else datetime.now(UTC)
-    )
-
-    client_cm = (
-        contextlib.nullcontext(client)
-        if client is not None
-        else httpx.Client(timeout=_DEFAULT_HTTP_TIMEOUT_S)
-    )
-    with client_cm as active_client:
-        statuses_df = fetch_line_statuses(
-            active_client,
-            polled_at_utc=polled_at,
-            app_key=cleaned_key,
-            base_url=base_url,
-        )
-        arrivals_df = fetch_hub_arrivals(
-            active_client,
-            polled_at_utc=polled_at,
-            hubs=hub_names,
-            app_key=cleaned_key,
-            base_url=base_url,
-        )
-
-    dt_str = polled_at.strftime("%Y-%m-%d")
-    time_str = polled_at.strftime("%H%M%S")
-
-    statuses_path = (
-        out_dir / "raw" / "statuses" / f"dt={dt_str}" / f"{time_str}.parquet"
-    )
-    arrivals_path = (
-        out_dir / "raw" / "arrivals" / f"dt={dt_str}" / f"{time_str}.parquet"
-    )
-
-    _write_parquet_atomic(statuses_df, statuses_path)
-    _write_parquet_atomic(arrivals_df, arrivals_path)
-
-    uploaded_keys: list[str] = []
-    if upload_r2 and active_store is not None:
-        statuses_key = f"tfl/raw/statuses/dt={dt_str}/{time_str}.parquet"
-        arrivals_key = f"tfl/raw/arrivals/dt={dt_str}/{time_str}.parquet"
-        active_store.upload_file(statuses_path, statuses_key)
-        active_store.upload_file(arrivals_path, arrivals_key)
-        uploaded_keys.extend((statuses_key, arrivals_key))
-
-    return PollResult(
-        polled_at_utc=polled_at,
-        statuses_path=statuses_path,
-        arrivals_path=arrivals_path,
-        status_rows=statuses_df.height,
-        arrival_rows=arrivals_df.height,
-        uploaded_keys=tuple(uploaded_keys),
-    )
-
-
-def compact_day(
-    target_date: date,
-    store: R2Store,
-    *,
-    prune_raw: bool = False,
-) -> dict[str, DatasetCompactionResult]:
-    """Compact raw TfL Parquet snapshots in R2 into daily Parquet files.
-
-    Merges any pre-existing daily file for target_date so repeated runs are
-    idempotent and never discard previously compacted rows. Verifies that the
-    uploaded daily file exists with a positive content length before deleting
-    raw keys when prune_raw is True.
-
-    Args:
-        target_date: UTC calendar date to compact.
-        store: Configured R2Store instance.
-        prune_raw: Whether to delete raw Parquet keys after verifying the
-            uploaded daily file.
-
-    Returns:
-        Mapping from dataset name ("statuses", "arrivals") to its
-        DatasetCompactionResult.
-
-    Raises:
-        RuntimeError: If an uploaded daily object reports a non-positive size.
-    """
-    dt_str = target_date.isoformat()
-    results: dict[str, DatasetCompactionResult] = {}
-
-    for dataset in TFL_DATASETS:
-        schema, key_cols = _DATASET_CONFIG[dataset]
-        raw_prefix = f"tfl/raw/{dataset}/dt={dt_str}/"
-        raw_keys = sorted(
-            key for key in store.list_keys(raw_prefix) if key.endswith(".parquet")
-        )
-
-        if not raw_keys:
-            results[dataset] = DatasetCompactionResult(
-                dataset=dataset,
-                date=target_date,
-                raw_files=0,
-                existing_daily_merged=False,
-                rows_written=0,
-                daily_key=None,
-                pruned_keys=0,
-            )
-            continue
-
-        daily_key = f"tfl/daily/{dataset}/dt={dt_str}/data.parquet"
-        existing_daily = daily_key in store.list_keys(daily_key)
-
-        with tempfile.TemporaryDirectory(
-            prefix=f"tfl-compact-{dataset}-"
-        ) as tmp_dir_name:
-            tmp_dir = Path(tmp_dir_name)
-            frames: list[pl.DataFrame] = []
-
-            if existing_daily:
-                existing_path = tmp_dir / "existing_daily.parquet"
-                store.download_file(daily_key, existing_path)
-                frames.append(_align_schema(pl.read_parquet(existing_path), schema))
-
-            for index, raw_key in enumerate(raw_keys):
-                raw_path = tmp_dir / f"raw_{index:06d}.parquet"
-                store.download_file(raw_key, raw_path)
-                frames.append(_align_schema(pl.read_parquet(raw_path), schema))
-
-            combined = (
-                pl.concat(frames, how="vertical")
-                .unique(
-                    subset=list(key_cols),
-                    keep="last",
-                    maintain_order=True,
-                )
-                .sort(list(key_cols), nulls_last=True)
-            )
-
-            daily_local_path = tmp_dir / "daily.parquet"
-            _write_parquet_atomic(combined, daily_local_path)
-            store.upload_file(daily_local_path, daily_key)
-
-            content_length = store.head_content_length(daily_key)
-            if content_length <= 0:
-                raise RuntimeError(
-                    f"Compacted R2 object {daily_key} has invalid size: "
-                    f"{content_length}"
-                )
-
-            pruned_keys = 0
-            if prune_raw:
-                store.delete_keys(raw_keys)
-                pruned_keys = len(raw_keys)
-
-        results[dataset] = DatasetCompactionResult(
-            dataset=dataset,
-            date=target_date,
-            raw_files=len(raw_keys),
-            existing_daily_merged=existing_daily,
-            rows_written=combined.height,
-            daily_key=daily_key,
-            pruned_keys=pruned_keys,
-        )
-
-    return results
+    last = max(list_days("tfl/recordings/arrivals/"), default=today - timedelta(days=2))
+    since = {last + timedelta(days=n) for n in range(1, (today - last).days)}
+    for day in sorted(since | {day for day in list_days("tfl/raw/") if day < today}):
+        yield day, compact_day(day, store)

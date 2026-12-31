@@ -1,0 +1,41 @@
+name: Deploy Train Recorder to Cloudflare Workers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "recorder/**"
+      - ".github/workflows/recorder-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recorder-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy train recorder
+    runs-on: ubuntu-latest
+    # A manual run can start from any branch, but only main may go live.
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Fill in the bucket's name
+        env:
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: sed -i "s/set-by-deploy-workflow/${R2_BUCKET:?}/" recorder/wrangler.jsonc
+
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v4
+        env:
+          TFL_APP_KEY: ${{ secrets.TFL_APP_KEY }}
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: recorder
+          secrets: TFL_APP_KEY
