@@ -116,6 +116,11 @@ class TestTagFiltering:
             {"highway": "trunk", "sidewalk:both": "yes"},
             {"highway": "trunk", "maxspeed": "20 mph"},
             {"highway": "trunk", "maxspeed": "30 mph"},
+            {"highway": "trunk", "maxspeed": "40 mph"},
+            {"highway": "trunk_link", "maxspeed": "30 mph"},
+            {"highway": "trunk", "sidewalk:both": "separate"},
+            {"highway": "trunk", "sidewalk:right": "separate", "maxspeed": "70 mph"},
+            {"highway": "trunk", "motorroad": "yes", "foot": "yes"},
         ],
     )
     def test_walkable_ways_included(self, tags: dict[str, str]) -> None:
@@ -139,13 +144,12 @@ class TestTagFiltering:
             {"highway": "trunk", "sidewalk": "no"},
             {"highway": "trunk", "foot": "no", "sidewalk": "both"},
             {"highway": "trunk", "access": "private", "sidewalk": "yes"},
-            # The pavement is mapped as its own path.
-            {"highway": "trunk", "sidewalk:both": "separate"},
-            {"highway": "trunk", "sidewalk": "separate", "maxspeed": "30 mph"},
+            {"highway": "trunk", "motorroad": "yes", "sidewalk": "separate"},
+            {"highway": "trunk", "motorroad": "yes", "maxspeed": "40 mph"},
             {"highway": "trunk", "sidewalk:both": "no", "maxspeed": "30 mph"},
             {"highway": "trunk", "foot": "use_sidepath", "maxspeed": "30 mph"},
-            {"highway": "trunk", "maxspeed": "40 mph"},
-            {"highway": "trunk_link", "maxspeed": "30 mph"},
+            {"highway": "trunk", "maxspeed": "50 mph"},
+            {"highway": "trunk_link", "maxspeed": "60 mph"},
             {"highway": "motorway", "maxspeed": "30 mph"},
         ],
     )
@@ -241,13 +245,15 @@ class TestOsmExtraction:
         tmp_path: Path,
         access_mode: walks.AccessMode,
     ) -> None:
-        """Mark usable streets, but not tracks, service roads or private ones."""
+        """Mark usable streets, but not tracks, private streets or bypasses."""
         ways = [
             ("residential", ""),
             ("primary", ""),
             ("service", ""),
             ("track", ""),
             ("residential", '<tag k="access" v="private"/>'),
+            ("trunk", '<tag k="maxspeed" v="30 mph"/>'),
+            ("trunk", '<tag k="maxspeed" v="40 mph"/>'),
         ]
         body = "".join(
             f"""
@@ -255,16 +261,22 @@ class TestOsmExtraction:
             <node id="{i + 10}" lat="51.54" lon="-0.12{i}"/>
             <way id="{i}">
               <nd ref="{i}"/><nd ref="{i + 10}"/>
-              <tag k="highway" v="{highway}"/>{access}
+              <tag k="highway" v="{highway}"/>{tag}
             </way>"""
-            for i, (highway, access) in enumerate(ways, 1)
+            for i, (highway, tag) in enumerate(ways, 1)
         )
         osm_path = _write_osm_xml(tmp_path / "streets.osm", body)
 
         graph = walks.extract_walk_graph(osm_path, access_mode=access_mode)
 
-        assert set(graph.points.filter("street")["id"]) == {1, 11, 2, 12}
-        assert set(graph.points["id"]) == {1, 11, 2, 12, 3, 13, 4, 14}
+        bypass = {7, 17} if access_mode == "cycle" else set()
+        assert (
+            set(graph.points.filter("street")["id"]) == {1, 11, 2, 12, 6, 16} | bypass
+        )
+        assert set(graph.points["id"]) == {
+            *(1, 11, 2, 12, 3, 13, 4, 14),
+            *(6, 16, 7, 17),
+        }
 
     def test_extract_walk_graph_breaks_chain_on_missing_node(
         self,
