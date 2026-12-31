@@ -1625,7 +1625,7 @@ it("ranks Top areas by the chosen kind of school", async () => {
   await open("?matters=schools&school=good_primary");
   el(".shortlist-toggle").click();
   expect(listNames()[0]).toBe("Hatfield");
-  expect(texts(".shortlist-row__matters")[0]).toBe("good primary school 3 min");
+  expect(texts(".shortlist-row__matters")[0]).toBe("good primary school 3 min walk");
 });
 
 it("follows the ranking and settings in the expanded Top areas, but not once it shrinks", async () => {

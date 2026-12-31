@@ -69,10 +69,10 @@ describe("rankWhatMatters", () => {
   it("says how an area does on each thing", () => {
     const { explain } = rank("quiet", "air", "parks", "schools");
     expect(explain("middle")).toBe(
-      "52 dB, NO\u2082 12 \u00b5g/m\u00b3, park 8 min, good school 8 min",
+      "52 dB, NO\u2082 12 \u00b5g/m\u00b3, park 8 min walk, good school 8 min walk",
     );
     expect(explain("best")).toBe(
-      "under 40 dB, NO\u2082 8 \u00b5g/m\u00b3, park <1 min, good school 2 min",
+      "under 40 dB, NO\u2082 8 \u00b5g/m\u00b3, park <1 min walk, good school 2 min walk",
     );
     expect(explain("none")).toBe(
       "noise unknown, air quality unknown, no park within 5 km, no good school within 5 km",

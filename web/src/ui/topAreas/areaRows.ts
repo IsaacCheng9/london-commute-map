@@ -48,7 +48,7 @@ function describeSurroundings(
   return [
     park >= 0 && {
       id: "park",
-      text: park === TOO_FAR ? "no park" : `park ${park || "<1"}m`,
+      text: park === TOO_FAR ? "no park" : `park ${park || "<1"}m walk`,
     },
     noiseDb >= 0 && { id: "noise", text: ASPECTS.quiet.figure.format(noiseDb) },
   ];

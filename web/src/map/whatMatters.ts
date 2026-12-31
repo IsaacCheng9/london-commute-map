@@ -25,7 +25,7 @@ export interface WhatMattersRanking {
   readonly label: string;
   /** Blend an area's Best match score, where lower is better, with these. */
   readonly blend: (score: number, h3Index: string) => number;
-  /** Give an area's figure for each, such as '54 dB, park 6 min'. */
+  /** Give an area's figure for each, such as '54 dB, park 6 min walk'. */
   readonly explain: (h3Index: string) => string;
 }
 
@@ -73,7 +73,7 @@ export function rankWhatMatters(
           if (value === undefined) return `${place} unknown`;
           return value === column.tooFar
             ? `no ${place} within 5 km`
-            : `${place} ${value || "<1"} min`;
+            : `${place} ${value || "<1"} min walk`;
         })
         .join(", ");
     },
