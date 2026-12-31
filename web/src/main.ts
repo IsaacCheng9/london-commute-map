@@ -122,9 +122,12 @@ function bootstrap(): void {
       areaDetails.updateDetails("last-train");
       if (state.comparisonOpen) refreshComparisonPanel();
     },
-    showPeople: () => areaDetails.updateDetails("people"),
+    showPeople: () => {
+      areaDetails.updateDetails("people");
+      if (state.comparisonOpen) refreshComparisonPanel();
+    },
   });
-  const { getPlaces, getLastTrain, loadNearestPlaces } = areaFacts;
+  const { getPlaces, getLastTrain, getPeople, loadNearestPlaces } = areaFacts;
 
   const settings = createSettings({
     setState,
@@ -287,6 +290,7 @@ function bootstrap(): void {
       onTravelChange,
       getPlaces,
       getLastTrain,
+      getPeople,
     },
     times,
     selectHex,

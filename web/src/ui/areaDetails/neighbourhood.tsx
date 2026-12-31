@@ -30,6 +30,7 @@ import { SchoolOptions, describeSchool } from "../schoolOptions";
 import { getCrimeSection } from "./crime";
 import { loadingSection, type Section } from "./fold";
 import type { AreaActions } from "./panel";
+import { getPeopleSection } from "./people";
 
 const SEPARATOR = " \u00b7 ";
 
@@ -244,14 +245,16 @@ export function getNeighbourhoodSection(
   const key = "neighbourhood";
   const title = "Neighbourhood";
   const crime = getCrimeSection(view);
-  const sections = [crime];
+  const people = getPeopleSection(view);
+  const sections = [crime, people];
   if (details.loading) return loadingSection(key, title, { sections });
   const crimeLine =
     crime && `Crime ${crime.line![0]!.toLowerCase()}${crime.line!.slice(1)}`;
   const area = details.neighbourhood;
   const rows = area ? listRows(area, schoolKey) : [];
   if (rows.length === 0) {
-    return crimeLine ? { key, title, line: crimeLine, sections } : null;
+    const line = crimeLine || people?.line;
+    return line === undefined ? null : { key, title, line, sections };
   }
   // Explain school ratings beside them, and the other rows together.
   const others = rows.filter((row) => row.key !== "schools-health");

@@ -54,7 +54,7 @@ The first map waits only for the engine, `manifest.json` and the [four core file
 - Until the first three arrive, panels say that they are loading, and a map that needs them says `Updating…`.
 - A snapshot whose manifest has no usable `stationAreas` loads the first three before the first map, because cycling times help to place its stations.
 - When the manifest lists `compactFiles`, the worker downloads the smaller [compact copies](../etl/README.md#compact-copies), restores them and checks their SHA-256. If one is missing or wrong, it downloads the original, and if that is wrong too, the file counts as failed.
-- Who lives near each area comes with the site instead ([`people.json`](../etl/README.md#who-lives-nearby), about 300 KB), so any snapshot works with it. It loads when an area is opened or compared. If that fails, the figures are left out and the next drawing tries again. Nothing shows them yet.
+- Who lives near each area comes with the site instead ([`people.json`](../etl/README.md#who-lives-nearby), about 300 KB), so any snapshot works with it. It loads when an area is opened or compared. If that fails, the figures are left out and the next drawing tries again.
 - The panel's footer shows the date of the data. A missing or unreadable manifest doesn't stop the core files from loading.
 
 ### When Something Can't Load
@@ -246,6 +246,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 - **Broadband** is the share of homes and businesses that can get gigabit and, from version 6 of `neighbourhood.bin`, 100 Mbps. The share for 30 Mbps shows only if it is under 95% and differs from the share for 100 Mbps.
 - **Pubs, restaurants and cafés** within a 15-minute walk are counted from version 7 of `neighbourhood.bin`. Counts of 10 or more are rounded to the nearest 5, and those of 100 or more to the nearest 50, because [OpenStreetMap misses some](../etl/README.md#pubs-restaurants-and-cafés).
 - **Green space** is the share of the land within 900 metres, about a 15-minute walk, that is public parks, woods or commons, from version 8 of `neighbourhood.bin`. [Farmland and private gardens aren't counted](../etl/README.md#green-space), so a low figure in the country doesn't mean built-up. More is better, so its map colours run from the highest figure to the lowest.
+- **Who lives nearby** gives the share of people in four age groups, and of homes with children or rented privately, from the [March 2021 Census](../etl/README.md#who-lives-nearby). These figures are never ranked, coloured, marked as best or used in `Best match`, because no mix of people is better than another. Areas with too few people leave them out.
 - **Schools:** the button beside the figure sets the minimum Ofsted rating and the type. `Any` leaves out special schools and pupil referral units, and [some schools with older grades](../etl/README.md#school-ratings-and-types) are missing from `Outstanding only`. The rating also applies to the school limits, but the type doesn't.
 - `none within 5 km` means that a school or hospital isn't near. A missing figure stays blank or says `Unavailable`, and is never treated as zero.
 

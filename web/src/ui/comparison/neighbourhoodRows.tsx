@@ -8,6 +8,7 @@ import {
   type PlaceKey,
   type SchoolKey,
 } from "../../worker/types";
+import type { PeopleNearby } from "../../app/people";
 import type { Figure } from "../figure";
 import { airReading, notes } from "../figureInfo";
 import { formatCrimeRank } from "../crime";
@@ -25,6 +26,7 @@ import {
   noiseNote,
   noiseReading,
 } from "../noiseFlood";
+import { PEOPLE_ROWS, joinShares } from "../peopleNearby";
 import { PlaceFigure, formatPlaceMins } from "../placeFigure";
 import { SchoolOptions, describeSchool } from "../schoolOptions";
 import type { Column } from "./columns";
@@ -33,6 +35,8 @@ import type { Row } from "./rows";
 
 /** Look up the names of the places near an area, once they have loaded. */
 type GetPlaces = (h3Index: string) => NearestPlaces | undefined;
+/** Look up who lives near an area, once that has loaded. */
+type GetPeople = (h3Index: string) => PeopleNearby | undefined;
 
 function CrimeRank({
   crime: { percentileRank, highFootfall },
@@ -156,8 +160,25 @@ const hasFigure = (
 ): boolean =>
   columns.some(({ exp }) => exp?.neighbourhood?.[key] !== undefined);
 
+/** Give no figure a rank, so that none is ever marked as best. */
+const listPeopleRows = (
+  columns: readonly Column[],
+  getPeople: GetPeople | undefined,
+): readonly Row[] =>
+  PEOPLE_ROWS.map(([metric, label, keys]) => ({
+    metric,
+    label,
+    figures: columns.map(({ hexId }) => {
+      const value = joinShares(getPeople?.(hexId), keys);
+      return value ? { value } : null;
+    }),
+  })).filter(({ figures }) => figures.some(Boolean));
+
 /** Explain most of the group's figures in one note. */
-export function getNeighbourhoodNote(columns: readonly Column[]): string {
+export function getNeighbourhoodNote(
+  columns: readonly Column[],
+  getPeople?: GetPeople,
+): string {
   const areas = columns.flatMap(({ exp }) => exp?.neighbourhood ?? []);
   // Explain a figure if any of the areas has it.
   const all: NeighbourhoodSummary = Object.assign({}, ...areas);
@@ -168,6 +189,7 @@ export function getNeighbourhoodNote(columns: readonly Column[]): string {
     getBroadbandNote(all),
     notes.no2,
     ...(hasFigure(columns, "noiseDb") ? [noiseNote, floodNote] : []),
+    ...(listPeopleRows(columns, getPeople).length > 0 ? [notes.people] : []),
   ].join("\n\n");
 }
 
@@ -176,6 +198,7 @@ export function listNeighbourhoodRows(
   columns: readonly Column[],
   onSchoolChange: ((key: SchoolKey) => void) | undefined,
   getPlaces: GetPlaces | undefined,
+  getPeople?: GetPeople,
 ): readonly (Row | false)[] {
   const { schoolKey = DEFAULT_SCHOOL_KEY } = view;
   const schoolWalks = columns
@@ -305,5 +328,6 @@ export function listNeighbourhoodRows(
         describeNoiseAndFlood(exp?.neighbourhood),
       ),
     },
+    ...listPeopleRows(columns, getPeople),
   ];
 }

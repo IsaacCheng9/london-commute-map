@@ -28,7 +28,8 @@ export function Table({
   readonly handlers: ComparisonPanelHandlers;
   readonly headingActions: HeadingActions;
 }) {
-  const { getLastTrain, getPlaces, onSchoolChange, onTravelChange } = handlers;
+  const { getLastTrain, getPeople, getPlaces } = handlers;
+  const { onSchoolChange, onTravelChange } = handlers;
   return (
     <table
       className={classNames(
@@ -62,8 +63,14 @@ export function Table({
       />
       <RowGroup
         title="Neighbourhood"
-        note={getNeighbourhoodNote(columns)}
-        rows={listNeighbourhoodRows(view, columns, onSchoolChange, getPlaces)}
+        note={getNeighbourhoodNote(columns, getPeople)}
+        rows={listNeighbourhoodRows(
+          view,
+          columns,
+          onSchoolChange,
+          getPlaces,
+          getPeople,
+        )}
         columns={columns}
       />
       <RowGroup
