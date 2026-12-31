@@ -122,6 +122,7 @@ function bootstrap(): void {
       areaDetails.updateDetails("last-train");
       if (state.comparisonOpen) refreshComparisonPanel();
     },
+    showPeople: () => areaDetails.updateDetails("people"),
   });
   const { getPlaces, getLastTrain, loadNearestPlaces } = areaFacts;
 

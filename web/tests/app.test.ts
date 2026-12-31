@@ -76,6 +76,8 @@ vi.mock("../src/map/hexShapes", async (load) => {
   };
 });
 
+// Leave out who lives where, as some tests count downloads.
+vi.mock("../src/app/people", () => ({ loadPeople: async () => () => ({}) }));
 vi.mock("maplibre-gl", () => ({
   default: {
     addProtocol: vi.fn(),

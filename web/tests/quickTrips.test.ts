@@ -27,6 +27,8 @@ const mapListeners = new Map<string, (event: unknown) => void>();
 const sourceUpdates: string[] = [];
 let clickedHex = "";
 
+// Leave out who lives where, as some tests count downloads.
+vi.mock("../src/app/people", () => ({ loadPeople: async () => () => ({}) }));
 vi.mock("maplibre-gl", () => ({
   default: {
     addProtocol: vi.fn(),
