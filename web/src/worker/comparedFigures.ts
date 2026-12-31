@@ -1,5 +1,5 @@
 /** Compare an area's figures with the rest of the map. */
-import { ASPECTS, type Aspect } from "../map/areaAspects";
+import { ASPECTS, countFigures, type Aspect } from "../map/areaAspects";
 import {
   NEIGHBOURHOOD_NO_DATA_U8,
   type NeighbourhoodSnapshot,
@@ -18,7 +18,7 @@ interface Rule {
   readonly good: number;
   /** The first figure that is bad in itself, wherever else is worse. */
   readonly bad: number;
-  readonly moreIsBetter?: boolean;
+  readonly moreIsBetter?: true;
   readonly unknown?: number;
 }
 
@@ -57,37 +57,29 @@ const RULES: Readonly<Record<Exclude<ComparedKey, SchoolKey>, Rule>> = {
   flood: { good: 9, bad: 30, unknown: NEIGHBOURHOOD_NO_DATA_U8 },
 };
 
-const tallies = new WeakMap<Column, readonly number[]>();
-
-/** Count the areas with each figure, once, as figures are small numbers. */
-function tally(column: Column): readonly number[] {
-  let counts = tallies.get(column) as number[] | undefined;
-  if (!counts) {
-    counts = [];
-    for (const value of column) counts[value] = (counts[value] ?? 0) + 1;
-    tallies.set(column, counts);
-  }
-  return counts;
-}
+/** Keep the counts, as they never change for the same column. */
+const tallies = new WeakMap<Column, ReturnType<typeof countFigures>>();
 
 /** Compare one area's figure with every other, or return null if unknown. */
 export function compareFigure(
   column: Column,
   area: number,
-  { good, bad, moreIsBetter = false, unknown }: Rule,
+  { good, bad, moreIsBetter, unknown }: Rule,
 ): ComparedFigure | null {
   const value = column[area];
   if (value === undefined || value === unknown) return null;
+  let tally = tallies.get(column);
+  if (!tally) {
+    tally = countFigures({ values: column, unknown });
+    tallies.set(column, tally);
+  }
+  const { counts, known } = tally;
+  const same = counts[value]!;
   let below = 0;
-  let above = 0;
-  let same = 0;
-  tally(column).forEach((count, other) => {
-    if (other === unknown) return;
-    if (other === value) same = count;
-    else if (other < value) below += count;
-    else above += count;
+  counts.forEach((count, other) => {
+    if (other < value) below += count;
   });
-  const known = below + same + above;
+  const above = known - same - below;
   const [better, worse] = moreIsBetter ? [above, below] : [below, above];
   // Many areas can share the best or worst figure, so count all of them as
   // the best or worst fifth.

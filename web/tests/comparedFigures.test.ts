@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { compareFigure } from "../src/worker/comparedFigures";
+import {
+  compareFigure,
+  compareFigures,
+} from "../src/worker/comparedFigures";
+import type { NeighbourhoodSnapshot } from "../src/worker/snapshotClient";
+import type { ComparedKey } from "../src/worker/types";
 
 const WALK = { good: 10, bad: 25 };
-const SHARE = { good: 90, bad: 50, moreIsBetter: true, unknown: 255 };
+const SHARE = { good: 90, bad: 50, moreIsBetter: true, unknown: 255 } as const;
 
 /** Give every area's level, in the order of its figures. */
 const levels = (
@@ -39,6 +44,43 @@ describe("comparing a figure with the rest of the map", () => {
     // 255 marks a walk of over 5 km, which is the longest.
     const walks = [1, 2, 3, 15, 20, 255, 255, 255, 255, 255];
     expect(levels(walks, WALK).slice(5)).toEqual([5, 5, 5, 5, 5]);
+  });
+
+  // Each figure is the best on the map, then the worst, so the level says only
+  // whether it is good, neither or bad in itself.
+  it.each<[ComparedKey, string, number, number, number]>([
+    ["park", "parkWalkMins", 10, 25, 1],
+    ["shop", "supermarketWalkMins", 10, 25, 1],
+    ["convenience", "convenienceWalkMins", 10, 25, 1],
+    ["gym", "gymWalkMins", 10, 25, 1],
+    ["gp", "gpWalkMins", 10, 25, 1],
+    ["good_any", "school", 10, 25, 1],
+    ["hospital", "hospitalWalkMins", 20, 45, 1],
+    ["green", "greenSpacePct", 20, 5, -1],
+    ["gigabit", "gigabitPct", 90, 50, -1],
+    ["mbps100", "broadband100Pct", 90, 50, -1],
+    ["mbps30", "broadband30Pct", 95, 80, -1],
+    ["no2", "no2Ugm3X10", 100, 101, 1],
+    ["pm25", "pm25Ugm3X10", 50, 51, 1],
+    ["noise", "noiseDb", 54, 60, 1],
+    ["flood", "floodPct", 9, 30, 1],
+  ])("knows what is good and bad for %s", (key, name, good, bad, step) => {
+    const level = (value: number, others: number) => {
+      const column = Uint8Array.of(value, others, others, others, others, others);
+      const areas = { [name]: column } as unknown as NeighbourhoodSnapshot;
+      const schools = name === "school" ? [["good_any", column] as const] : [];
+      const compared = compareFigures(areas, 0, schools);
+      expect(Object.keys(compared)).toEqual([key]);
+      return compared[key]!.level;
+    };
+    const best = step > 0 ? 1 : 100;
+    const worst = step > 0 ? 200 : 1;
+    // The last good figure and the next one, where nowhere is better.
+    expect(level(good, worst)).toBe(1);
+    expect(level(good + step, worst)).toBe(good + step === bad ? 3 : 2);
+    // The first bad figure and the one before it, where nowhere is worse.
+    expect(level(bad, best)).toBe(5);
+    expect(level(bad - step, best)).toBe(bad - step === good ? 3 : 4);
   });
 
   it("leaves out areas without a figure", () => {

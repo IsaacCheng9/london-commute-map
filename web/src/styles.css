@@ -2116,9 +2116,21 @@ body {
   text-align: right;
 }
 
-/* Keep a dot beside its figure. */
-.compared-figure {
-  white-space: nowrap;
+/* Move a figure to the next line with its dot, and only then let it wrap. */
+.compared-figure:has(> .compared-dot) {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  padding-left: 11px;
+  /* Line up the label with the first line, not the last. */
+  vertical-align: top;
+}
+
+.compared-figure > .compared-dot {
+  position: absolute;
+  top: 0.3em;
+  top: calc(0.5lh - 3.5px);
+  left: 0;
 }
 
 /* Use the map's own colours, which also differ in brightness. */
@@ -2126,8 +2138,8 @@ body {
   --level: #e6b34a;
   display: inline-block;
   width: 7px;
-  height: 7px;
-  margin-right: 4px;
+  /* Printing resets heights. */
+  min-height: 7px;
   border-radius: 50%;
   background: var(--level);
   vertical-align: 1px;
@@ -2141,6 +2153,12 @@ body {
 
 .compared-dot[data-level="2"] {
   --level: #74b47e;
+}
+
+/* Give the worse ones another shape, for people who can't tell the colours. */
+.compared-dot:is([data-level="4"], [data-level="5"]) {
+  border-radius: 1px;
+  transform: rotate(45deg);
 }
 
 .compared-dot[data-level="4"] {
@@ -2264,6 +2282,7 @@ body {
 .inspector-crime__pct {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--bg-muted);

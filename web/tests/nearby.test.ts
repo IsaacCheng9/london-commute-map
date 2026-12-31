@@ -373,7 +373,7 @@ it("puts a dot beside each figure that it can compare", () => {
   expect(card(area, { drives: true }).row("amenities")).toBe(
     "Park 3m \u00b7 Gym 19m drive",
   );
-  // Demo data can't be compared, so don't explain dots that aren't there.
+  // Demo data can't compare these, so don't explain dots that aren't there.
   const { compared: _, ...plain } = area;
   expect(list(card(plain))).toEqual([]);
   expect(card(plain).note).not.toContain(notes.compared);
