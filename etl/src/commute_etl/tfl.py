@@ -1,5 +1,6 @@
 """Turn the live TfL answers that recorder/ saves in R2 into daily files."""
 
+import contextlib
 import json
 import os
 import re
@@ -322,12 +323,6 @@ def compact_day(day: date, store: R2Store) -> list[str]:
     return problems
 
 
-def _day_of(key: str) -> date | None:
-    """Read the day from a key such as `tfl/raw/arrivals/dt=2027-01-04/...`."""
-    match = re.search(r"/dt=([\d-]{10})/", key)
-    return date.fromisoformat(match[1]) if match else None
-
-
 def compact_finished_days(
     store: R2Store, today: date
 ) -> Iterator[tuple[date, list[str]]]:
@@ -341,7 +336,8 @@ def compact_finished_days(
     """
 
     def list_days(prefix: str) -> set[date]:
-        return {day for key in store.list_keys(prefix) if (day := _day_of(key))}
+        found = (re.search(r"/dt=([\d-]{10})/", key) for key in store.list_keys(prefix))
+        return {date.fromisoformat(match[1]) for match in found if match}
 
     last = max(list_days("tfl/recordings/arrivals/"), default=today - timedelta(days=2))
     since = {last + timedelta(days=n) for n in range(1, (today - last).days)}
@@ -350,15 +346,23 @@ def compact_finished_days(
 
 
 def delete_old_recordings(store: R2Store, today: date) -> list[str]:
-    """Delete daily files from more than about six months ago.
+    """Delete daily files from over six months before the newest one.
 
-    Leave `tfl/daily/` alone, as the map's delays are built from it.
+    Match only the files that `compact_day` writes, as this can't be undone.
+    Count back from the newest, so that the last recordings stay if the
+    recorder stops.
 
     Returns:
         The keys deleted.
     """
-    oldest = today - _KEEP_RECORDINGS
-    keys = store.list_keys("tfl/recordings/")
-    old = [key for key in keys if (day := _day_of(key)) and day < oldest]
+    pattern = r"tfl/recordings/(?:arrivals|statuses)/dt=(\d{4}-\d\d-\d\d)/data\.parquet"
+    days: dict[str, date] = {}
+    for key in store.list_keys("tfl/recordings/"):
+        if match := re.fullmatch(pattern, key):
+            # Leave a date that doesn't exist for someone to look at.
+            with contextlib.suppress(ValueError):
+                days[key] = date.fromisoformat(match[1])
+    oldest = min(today, max(days.values(), default=today)) - _KEEP_RECORDINGS
+    old = [key for key, day in days.items() if day < oldest]
     store.delete_keys(old)
     return old

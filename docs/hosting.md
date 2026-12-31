@@ -304,7 +304,7 @@ The Worker has no public address, and fits Cloudflare's free plan:
 | Space until the nightly job | About 3 GB | 10 GB, shared with the map data |
 | Space afterwards | 20 to 50 MB, or up to 1 GB a month | The same 10 GB |
 
-The space is an estimate from rush hour on 31 December 2026, a quiet day, plus 60%. The nightly job deletes daily files after about six months, so they never take more than about 6 GB. To keep a day for longer, copy it out of `tfl/recordings/`.
+The space is an estimate from rush hour on 31 December 2026, a quiet day, plus 60%. The nightly job deletes daily files from over six months before the newest one, so they take 3 to 6.5 GB. At the very top of these estimates, the bucket would slightly pass 10 GB, which costs a penny or two a month. If it gets close, lower `_KEEP_RECORDINGS` in [`tfl.py`](../etl/src/commute_etl/tfl.py). To keep a day for longer, copy it out of `tfl/recordings/`.
 
 ### Set it up
 

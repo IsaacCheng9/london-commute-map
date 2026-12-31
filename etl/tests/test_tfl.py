@@ -552,19 +552,25 @@ def test_compact_finished_days_reports_a_recorder_that_stopped() -> None:
     assert list(compact_finished_days(store, date(2027, 1, 8))) == []
 
 
+def _recordings(*days: str) -> list[str]:
+    """Name a daily file of arrivals for each day."""
+    return [f"tfl/recordings/arrivals/dt={day}/data.parquet" for day in days]
+
+
 def test_delete_old_recordings_keeps_six_months_and_everything_else() -> None:
-    """Delete only daily recordings from before the last 183 days."""
+    """Delete only daily files from over 183 days before the newest."""
     store, s3 = _make_store()
     kept = [
-        "tfl/recordings/arrivals/dt=2027-01-04/data.parquet",
-        "tfl/recordings/statuses/dt=2027-07-06/data.parquet",
-        "tfl/recordings/notes.txt",
-        "tfl/daily/arrivals/dt=2026-12-29/data.parquet",
-        "tfl/raw/arrivals/dt=2026-12-31/0830-tube.json",
-        "snapshots/2026-12-31/manifest.json",
+        *_recordings("2027-01-04", "2027-07-06"),
+        *_recordings("2026-13-01", "2026-02-30"),
+        "tfl/recordings/arrivals/dt=2026-01-05/notes.txt",
+        "tfl/recordings/keep/dt=2026-01-05/data.parquet",
+        "tfl/daily/arrivals/dt=2026-01-05/data.parquet",
+        "tfl/raw/arrivals/dt=2026-01-05/0830-tube.json",
+        "snapshots/2026-01-05/manifest.json",
     ]
     old = [
-        "tfl/recordings/arrivals/dt=2026-12-31/data.parquet",
+        *_recordings("2026-12-31"),
         "tfl/recordings/statuses/dt=2027-01-03/data.parquet",
     ]
     for key in kept + old:
@@ -572,3 +578,22 @@ def test_delete_old_recordings_keeps_six_months_and_everything_else() -> None:
 
     assert delete_old_recordings(store, date(2027, 7, 6)) == old
     assert {key for _, key in s3.objects} == set(kept)
+
+
+@pytest.mark.parametrize(
+    ("newest", "today", "deleted"),
+    [
+        ("2027-01-05", date(2028, 1, 5), []),
+        ("2029-01-05", date(2027, 1, 5), []),
+        ("2027-07-07", date(2027, 7, 7), ["2027-01-04"]),
+    ],
+    ids=["recorder stopped", "newest from the future", "normal"],
+)
+def test_delete_old_recordings_counts_back_from_the_newest(
+    newest: str, today: date, deleted: list[str]
+) -> None:
+    """Keep the last recordings, however long ago the recorder stopped."""
+    store, s3 = _make_store()
+    for key in _recordings("2027-01-04", newest):
+        s3.objects[(BUCKET, key)] = b""
+    assert delete_old_recordings(store, today) == _recordings(*deleted)
