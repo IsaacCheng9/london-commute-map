@@ -423,7 +423,7 @@ describe("what the area details say they show", () => {
     };
     const { setState } = store;
     const { updateDetails } = details;
-    setState({ quickTripPlaces: [gym], engineSource: "wasm" });
+    setState({ mode: "p90", quickTripPlaces: [gym], engineSource: "wasm" });
     choose(hexB);
     await vi.advanceTimersByTimeAsync(60);
     await same("loading");
@@ -465,7 +465,7 @@ describe("what the area details say they show", () => {
     updateDetails("mode");
     await same("mode");
     // The new times are still on their way.
-    setState({ mode: "p90", quickTripPlaces: [{ ...gym, label: "Swim" }] });
+    setState({ quickTripPlaces: [{ ...gym, label: "Swim" }] });
     updateDetails("quickTrips");
     await same("a quick trip renamed while times load");
   });
