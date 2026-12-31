@@ -292,6 +292,7 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
         };
         let query = RaptorQuery {
             target_stops: &[target_stop],
+            target_walks: &[],
             mode: j.mode,
             time_mins: j.time_mins,
             max_rounds: 4,
@@ -385,6 +386,7 @@ fn cmd_explain(args: &[String]) -> Result<(), String> {
     };
     let query = RaptorQuery {
         target_stops: &[target_stop],
+        target_walks: &[],
         mode: journey.mode,
         time_mins: journey.time_mins,
         max_rounds: 4,

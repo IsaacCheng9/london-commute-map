@@ -25,6 +25,7 @@ fn lost(
     mins_lost(window, departure, arrival, |time_mins| {
         let query = RaptorQuery {
             target_stops: &[board],
+            target_walks: &[],
             mode: QueryMode::DepartAfter,
             time_mins,
             max_rounds,
