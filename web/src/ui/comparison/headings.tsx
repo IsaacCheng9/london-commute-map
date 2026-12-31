@@ -28,15 +28,19 @@ function passFocusOn(button: HTMLElement): HTMLElement | undefined {
   return next;
 }
 
-/** Scroll a button out from under the row names, which stay put on the left. */
+/**
+ * Scroll back to a button that the row names on the left now cover, or that is
+ * above the table's edge as the headings got shorter.
+ */
 function uncover(button: HTMLElement): void {
   const corner = button.closest("tr")?.cells[0];
   if (!corner) return;
-  const hidden =
-    corner.getBoundingClientRect().right - button.getBoundingClientRect().left;
-  if (hidden > 0) {
-    button.closest(".comparison-table-wrap")!.scrollLeft -= hidden;
-  }
+  const scroller = button.closest(".comparison-table-wrap")!;
+  const { left, top } = button.getBoundingClientRect();
+  const covered = corner.getBoundingClientRect().right - left;
+  if (covered > 0) scroller.scrollLeft -= covered;
+  // The headings come first, so the top shows the column's name too.
+  if (top < scroller.getBoundingClientRect().top) scroller.scrollTop = 0;
 }
 
 function Heading({

@@ -899,6 +899,52 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
+  it("shows the next button when removing a column shortens the headings", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    let view = makeViewState();
+    const panel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: () => {
+        view = { ...view, comparedHexIds: [HEX_B] };
+        panel.update(view);
+      },
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    panel.update(view);
+    const wrap = root.querySelector(".comparison-table-wrap")!;
+    const [first, last] = root.querySelectorAll<HTMLElement>(
+      ".comparison-col__remove",
+    );
+    wrap.getBoundingClientRect = () => new DOMRect(16, 100, 358, 300);
+    // A long name in the first column makes the headings taller.
+    const setTop = (button: HTMLElement) => {
+      button.getBoundingClientRect = () => {
+        const top = view.comparedHexIds.length > 1 ? 160 : 106;
+        return new DOMRect(200, top - wrap.scrollTop, 32, 32);
+      };
+    };
+    setTop(first!);
+    setTop(last!);
+    wrap.scrollTop = 46;
+    first!.focus();
+    first!.click();
+    expect(document.activeElement).toBe(last);
+    expect(wrap.scrollTop).toBe(0);
+
+    // Leave the table alone while the button shows.
+    view = makeViewState();
+    panel.update(view);
+    wrap.scrollTop = 5;
+    const added = root.querySelector<HTMLElement>(".comparison-col__remove")!;
+    setTop(added);
+    added.focus();
+    added.click();
+    expect(wrap.scrollTop).toBe(5);
+    panel.dispose();
+  });
+
   it("keeps a flat apart from an area, even if a file gave it the same ID", () => {
     const root = document.createElement("aside");
     const flat = (id: string, name: string) => ({
