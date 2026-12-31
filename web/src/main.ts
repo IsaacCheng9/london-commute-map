@@ -158,6 +158,7 @@ function bootstrap(): void {
     setComparisonOpen: (open) => comparedAreas.setComparisonOpen(open),
     refreshComparedExplanations: () =>
       comparedAreas.refreshComparedExplanations(),
+    showFlatsInDetails: () => areaDetails.updateDetails("flats"),
     focusShownPanel: () => sheets.focusShownPanel(),
     refreshControlPanel,
   });

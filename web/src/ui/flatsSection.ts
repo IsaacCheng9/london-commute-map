@@ -125,7 +125,10 @@ export class FlatsHere {
   }
 
   /** Show an area's flats, leaving them alone if nothing changed. */
-  public update({ flats, full }: FlatStore, h3Index = this.h3Index): void {
+  public update(
+    { flats, full }: Pick<FlatStore, "flats" | "full">,
+    h3Index: string,
+  ): void {
     if (h3Index === this.h3Index && flats === this.flats) return;
     this.h3Index = h3Index;
     this.flats = flats;

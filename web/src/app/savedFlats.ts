@@ -3,7 +3,7 @@ import { cellToLatLng } from "h3-js";
 import { getHomeHex } from "../state/currentHome";
 import { FlatStore, createFlat, type Flat } from "../state/flats";
 import { FlatDialog } from "../ui/flatDialog";
-import { FlatsHere, type FlatsSection } from "../ui/flatsSection";
+import type { FlatsSection } from "../ui/flatsSection";
 import type { SearchPlace } from "../ui/search";
 import type { HexExplanation } from "../worker/types";
 import { state, type SetState } from "./store";
@@ -18,6 +18,7 @@ export interface SavedFlatsNeeds {
   readonly countCompared: () => number;
   readonly setComparisonOpen: (open: boolean) => void;
   readonly refreshComparedExplanations: () => Promise<void>;
+  readonly showFlatsInDetails: () => void;
   readonly focusShownPanel: () => void;
   readonly refreshControlPanel: () => void;
 }
@@ -32,11 +33,14 @@ export function createSavedFlats({
   countCompared,
   setComparisonOpen,
   refreshComparedExplanations,
+  showFlatsInDetails,
   focusShownPanel,
   refreshControlPanel,
 }: SavedFlatsNeeds) {
   const flatStore = new FlatStore();
   let newPlace = false;
+  /** Kept until the flats change, so that a redraw leaves their buttons. */
+  let here = { h3Index: "", all: flatStore.flats, flats: flatStore.flats };
   const flatDialog = new FlatDialog({
     onSave: (flat, opened) => {
       newPlace =
@@ -47,7 +51,7 @@ export function createSavedFlats({
     },
     onSaved: (flat) => {
       // Show a flat in a new place beside the others straight away.
-      flatsHere.update(flatStore);
+      showFlatsInDetails();
       const isCompared = flatStore.compared.some(({ id }) => id === flat.id);
       if (newPlace && isCompared) setComparisonOpen(true);
       else showFlats();
@@ -66,17 +70,25 @@ export function createSavedFlats({
       }
     },
   });
-  const flatsHere = new FlatsHere(
-    (h3Index) => {
-      const [lat, lng] = cellToLatLng(h3Index);
-      const searchedPlace = getSearchedPlace();
-      const isSearched =
-        searchedPlace !== null && getHomeHex(searchedPlace) === h3Index;
-      const label = getShownDetails()?.bestStationName ?? "Flat";
-      openNewFlat(isSearched ? searchedPlace : { lat, lng, label });
-    },
-    (flat) => flatDialog.open(flat),
-  );
+
+  /** Fill in the form for a flat in this area, or at the place searched for. */
+  function addFlatIn(h3Index: string): void {
+    const [lat, lng] = cellToLatLng(h3Index);
+    const searchedPlace = getSearchedPlace();
+    const isSearched =
+      searchedPlace !== null && getHomeHex(searchedPlace) === h3Index;
+    const label = getShownDetails()?.bestStationName ?? "Flat";
+    openNewFlat(isSearched ? searchedPlace : { lat, lng, label });
+  }
+
+  function getFlatsIn(h3Index: string): Pick<FlatStore, "flats" | "full"> {
+    const { flats: all, full } = flatStore;
+    if (here.h3Index !== h3Index || here.all !== all) {
+      const flats = all.filter((flat) => getHomeHex(flat) === h3Index);
+      here = { h3Index, all, flats };
+    }
+    return { flats: here.flats, full };
+  }
 
   function openNewFlat(place: Pick<SearchPlace, "lat" | "lng" | "label">): void {
     const bedrooms = parseInt(state.rentBedrooms) || null;
@@ -88,14 +100,14 @@ export function createSavedFlats({
     if (state.comparisonOpen && countCompared() === 0) {
       setState({ comparisonOpen: false });
     }
-    flatsHere.update(flatStore);
+    showFlatsInDetails();
     refreshControlPanel();
     void refreshComparedExplanations();
   }
 
   return {
-    /** The open area's flats, which the area details keep in view. */
-    root: flatsHere.root,
+    addFlatIn,
+    getFlatsIn,
     get compared(): readonly Flat[] {
       return flatStore.compared;
     },
@@ -121,8 +133,6 @@ export function createSavedFlats({
       flatStore.refresh();
       showFlats();
     },
-    showFlatsIn: (h3Index: string): void =>
-      flatsHere.update(flatStore, h3Index),
     refreshList: (list?: FlatsSection): void => list?.update(flatStore),
   };
 }

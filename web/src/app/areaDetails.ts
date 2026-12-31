@@ -2,6 +2,8 @@
 import { cellToLatLng } from "h3-js";
 import type { CommuteMapController } from "../map/mapController";
 import { MAX_COMPARED_HEXES, cleanQuickTripName } from "../state/appState";
+import type { FlatStore } from "../state/flats";
+import { FlatsHere } from "../ui/flatsSection";
 import type { HomeView } from "../ui/homeComparison";
 import {
   HexInspectorCard,
@@ -44,6 +46,8 @@ const EARLY_DETAILS_MS = 50;
 export interface AreaDetailsView {
   readonly details: HexExplanation;
   readonly mode: ReliabilityMode;
+  /** Marked as chosen at once, while the rest waits for new details. */
+  readonly chosenMode: ReliabilityMode;
   readonly trip: WeekdayTrip;
   readonly pinA: ResolvedPin;
   readonly pinB: ResolvedPin | null;
@@ -58,21 +62,27 @@ export interface AreaDetailsView {
   readonly home: HomeView;
   /** Undefined while it loads, and null if there is nothing to chart. */
   readonly commuteByTime: CommuteByTime | null | undefined;
+  /** The flats saved in this area, and whether there is room for more. */
+  readonly flatsHere: Pick<FlatStore, "flats" | "full">;
   /** These arrive later, so the card also looks them up for itself. */
   readonly places?: NearestPlaces;
   readonly lastTrain?: LastTrain;
 }
 
 /** What can change in the details without drawing them all again. */
-export type DetailsPart =
-  | "mode"
-  | "school"
-  | "travel"
-  | "home"
-  | "lines"
-  | "places"
-  | "last-train"
-  | "quickTrips";
+const PARTS = {
+  mode: "chosenMode",
+  school: "schoolKey",
+  travel: "travel",
+  home: "home",
+  lines: "lineStatuses",
+  flats: "flatsHere",
+  "by-time": "commuteByTime",
+  places: "places",
+  "last-train": "lastTrain",
+  quickTrips: "details",
+} as const satisfies Record<string, keyof AreaDetailsView>;
+export type DetailsPart = keyof typeof PARTS;
 
 export interface SelectHexOptions {
   readonly focusInspectorOnNarrow?: boolean;
@@ -117,7 +127,10 @@ export interface AreaDetailsNeeds {
     AreaFacts,
     "getLastTrain" | "getPlaces" | "loadNearestPlaces"
   >;
-  readonly savedFlats: Pick<SavedFlats, "root" | "showFlatsIn">;
+  readonly savedFlats: Pick<
+    SavedFlats,
+    "addFlatIn" | "getFlatsIn" | "openFlat"
+  >;
   readonly phoneBar: Pick<PhoneBar, "focusChip" | "isFocused" | "isShown">;
   readonly schoolTrigger: SchoolTrigger;
   readonly travelMenus: TravelMenus;
@@ -170,6 +183,9 @@ export function createAreaDetails({
   } | null = null;
   /** The open area's Scheduled times, which are missing while they load. */
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
+  /** What the card shows now, even if it is old, or null while it is hidden. */
+  let view: AreaDetailsView | null = null;
+  const flatsHere = new FlatsHere(savedFlats.addFlatIn, savedFlats.openFlat);
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
     () => {
@@ -194,14 +210,19 @@ export function createAreaDetails({
       onEdit: editHome,
     },
     changeMode,
-    savedFlats.root,
+    flatsHere.root,
     getLastTrain,
   );
+
+  function hideCard(): void {
+    inspectorCard.hide();
+    view = null;
+  }
 
   function hideSelected(): void {
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
-    inspectorCard.hide();
+    hideCard();
   }
 
   function clearSelected(): void {
@@ -262,7 +283,7 @@ export function createAreaDetails({
     if (found === undefined) return;
     byTime = { key, times: found };
     if (!inspectorCard.holdRedraw(refreshOpenInspector)) {
-      inspectorCard.setCommuteByTime(getCommuteByTime());
+      updateDetails("by-time");
     }
   }
 
@@ -289,15 +310,15 @@ export function createAreaDetails({
       : null;
   }
 
-  /** Say everything that the open area's details show, or null if none are. */
-  function getView(): AreaDetailsView | null {
-    const details = getShownDetails();
+  /** Work out what to draw, or return null to leave the card as it is. */
+  function getNextView(details = getShownDetails()): AreaDetailsView | null {
     if (!details || !state.resolvedPinA) {
       return null;
     }
     return {
       details,
       mode: state.mode,
+      chosenMode: state.mode,
       trip: state.trip,
       pinA: state.resolvedPinA,
       pinB: state.resolvedPinB,
@@ -318,18 +339,20 @@ export function createAreaDetails({
       travel: state,
       home: state,
       commuteByTime: getCommuteByTime(),
+      flatsHere: savedFlats.getFlatsIn(details.h3Index),
       places: getPlaces(details.h3Index),
       lastTrain: getLastTrain(details.h3Index),
     };
   }
 
-  /** Draw the whole card. Only this knows how the card takes its figures. */
-  function draw(view: AreaDetailsView): void {
+  /** Draw the whole card. Only this file knows how it takes its figures. */
+  function draw(next: AreaDetailsView): void {
+    view = next;
     inspectorCard.setSchoolKey(view.schoolKey);
     inspectorCard.setTravelOptions(view.travel);
     inspectorCard.setHome(view.home);
     inspectorCard.setCommuteByTime(view.commuteByTime);
-    savedFlats.showFlatsIn(view.details.h3Index);
+    flatsHere.update(view.flatsHere, view.details.h3Index);
     inspectorCard.render(
       view.details,
       view.mode,
@@ -346,11 +369,11 @@ export function createAreaDetails({
   }
 
   function refreshOpenInspector(): void {
-    const view = getView();
-    if (!view) return;
+    const next = getNextView();
+    if (!next) return;
     // Look up the details again afterwards, as another area can open first.
     if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
-    draw(view);
+    draw(next);
     void loadNearestPlaces();
     void loadCommuteByTime();
   }
@@ -361,20 +384,31 @@ export function createAreaDetails({
     const shown = state.explanation && withCurrentPlaces(state.explanation);
     if (shown && !inspectorCard.updateQuickTrips(shown, state.mode)) {
       refreshOpenInspector();
+    } else if (shown && view) {
+      view = { ...view, details: shown };
     }
   }
 
   /** Redraw one thing in the area details, keeping the rest in place. */
   function updateDetails(only: DetailsPart): void {
+    if (only === "quickTrips") return refreshShownQuickTrips();
+    // Opening the card draws everything, so skip it while it is hidden.
+    const next = view && getNextView(view.details);
+    if (!next) return;
+    // Change only this, as the card shows the rest as it was drawn.
+    view = { ...view!, [PARTS[only]]: next[PARTS[only]] };
     if (only === "mode") inspectorCard.setMode(state.mode);
     else if (only === "school") inspectorCard.setSchoolKey(state.schoolKey);
     else if (only === "travel") inspectorCard.setTravelOptions(state);
     else if (only === "home") inspectorCard.setHome(state);
     else if (only === "lines")
       inspectorCard.updateLiveStatuses(getLineStatuses());
+    else if (only === "flats")
+      flatsHere.update(view.flatsHere, view.details.h3Index);
+    else if (only === "by-time")
+      inspectorCard.setCommuteByTime(view.commuteByTime);
     else if (only === "places") inspectorCard.showPlaces();
-    else if (only === "last-train") inspectorCard.showLastTrain();
-    else refreshShownQuickTrips();
+    else inspectorCard.showLastTrain();
   }
 
   function isFocusEligible(
@@ -442,7 +476,7 @@ export function createAreaDetails({
       });
       mapController.setSelectedHex(h3Index);
       mapController.setRouteOverlay(null);
-      inspectorCard.hide();
+      hideCard();
       if (times.isRecomputing()) {
         refreshControlPanel();
       } else {
@@ -592,7 +626,7 @@ export function createAreaDetails({
     // Keep the selected area open, so that someone can go on typing in it, but
     // not another area that was about to make way for it.
     if (silent && !inspectorCard.shows(state.selectedHexId)) {
-      inspectorCard.hide();
+      hideCard();
     }
     activeSelectedExplainSeq = null;
   }
@@ -602,7 +636,7 @@ export function createAreaDetails({
     mapController.setRouteOverlay(null);
     // Opening the area again replaces its details in place.
     if (!state.cells.some((cell) => cell.h3Index === state.selectedHexId)) {
-      inspectorCard.hide();
+      hideCard();
     }
   }
 
@@ -629,7 +663,8 @@ export function createAreaDetails({
   }
 
   return {
-    getView,
+    /** Return everything that the card shows, or null while it is hidden. */
+    getView: (): AreaDetailsView | null => view,
     getShownDetails,
     hasCurrentDetails,
     /** Whether an area's details are still on their way. */
@@ -647,7 +682,7 @@ export function createAreaDetails({
     forgetPendingFocus(): void {
       pendingSelectionFocus = null;
     },
-    hideCard: (): void => inspectorCard.hide(),
+    hideCard,
     /** Open the next area at the lower height, once this one is closed. */
     resetHeight: (): void => inspectorCard.resetHeight(),
   };
