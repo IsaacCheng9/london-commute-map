@@ -2095,9 +2095,10 @@ body {
 
 .neighbourhood-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 0 8px;
   font-size: 0.7rem;
   line-height: 1.32;
 }
@@ -2110,6 +2111,8 @@ body {
 }
 
 .neighbourhood-row__value {
+  /* Go below the label only if large text leaves no room for a word. */
+  flex: 1 0 0;
   margin: 0;
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
@@ -2121,7 +2124,7 @@ body {
   position: relative;
   display: inline-block;
   max-width: 100%;
-  padding-left: 11px;
+  padding-left: 17px;
   /* Line up the label with the first line, not the last. */
   vertical-align: top;
 }
@@ -2130,7 +2133,7 @@ body {
   position: absolute;
   top: 0.3em;
   top: calc(0.5lh - 3.5px);
-  left: 0;
+  left: 6px;
 }
 
 /* Use the map's own colours, which also differ in brightness. */
@@ -3679,6 +3682,23 @@ span:has(+ .school-options-btn) {
 
   .school-options-btn::after {
     inset: 0;
+  }
+}
+
+/* A mouse needs less room than a finger, so space these like other rows. */
+@media (hover: hover) and (pointer: fine) {
+  .neighbourhood-row__value:has(.place-figure) {
+    margin-block: 0;
+    line-height: 1.6;
+
+    .place-figure {
+      min-height: 0;
+    }
+
+    /* Match the height of a line, which grows with large text. */
+    .school-options-btn {
+      height: 1.12rem;
+    }
   }
 }
 

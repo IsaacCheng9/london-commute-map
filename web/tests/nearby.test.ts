@@ -362,6 +362,11 @@ it("puts a dot beside each figure that it can compare", () => {
     "5 High (65 dB)",
     "1 Low (<1% of land)",
   ]);
+  // A dot sets its figure apart, so only one without a dot needs a separator.
+  expect(onFoot.row("amenities")).toBe("Park 3m Gym 60m");
+  expect(onFoot.row("broadband")).toBe(
+    "Gigabit 40% 100 Mbps 95% \u00b7 30 Mbps 99%",
+  );
   const says = [...onFoot.root.querySelectorAll(".compared-dot")].map((dot) =>
     dot.getAttribute("aria-label"),
   );
