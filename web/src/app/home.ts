@@ -6,7 +6,6 @@ import {
   type HomeDetails,
 } from "../state/currentHome";
 import type { ControlPanel } from "../ui/controlPanel";
-import type { HomeView } from "../ui/homeComparison";
 import {
   SupersededRequestError,
   type RouterWorkerClient,
@@ -21,7 +20,7 @@ export interface HomeNeeds {
   readonly controlPanel: Pick<ControlPanel, "currentHome">;
   readonly times: Pick<MapTimes, "isCurrent" | "revision">;
   /** Compare the open area with home. */
-  readonly showHomeInDetails: (home: HomeView) => void;
+  readonly showHomeInDetails: () => void;
   readonly refreshComparisonPanel: (only: "home") => void;
 }
 
@@ -52,7 +51,7 @@ export function createHome({
 
   function showHome(): void {
     controlPanel.currentHome.update(state);
-    showHomeInDetails(state);
+    showHomeInDetails();
     refreshComparisonPanel("home");
   }
 
