@@ -172,6 +172,32 @@ describe("HexInspectorCard access mode copy", () => {
     );
   });
 
+  it("ends each walk at the office once a preset has a walk to it", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const office = { ...PIN_A, officeWalkMins: 6, snapWalkMins: 6 };
+    const texts = (selector: string) =>
+      [...container.querySelectorAll(selector)].map((node) => node.textContent);
+    const onFoot = { walkMins: 18, directWalkMins: 18, legs: [] };
+    for (const [trip, walk, alternative] of [
+      ["morning", "Walk directly to your office", "to your office"],
+      ["evening", "Walk directly home from your office", "from your office"],
+    ] as const) {
+      card.render(makeExplanation(onFoot), "p90", trip, office, null, "wasm");
+      expect(texts(".leg-item")).toEqual([expect.stringContaining(walk)]);
+      card.render(
+        makeExplanation({ directWalkMins: 33 }),
+        ...(["p90", trip, office, null, "wasm"] as const),
+      );
+      expect(texts(".walk-alternative")).toEqual([
+        `Walk-only alternative: about 33 min directly ${alternative} (no rail delay risk).`,
+      ]);
+      if (trip === "morning") {
+        expect(texts(".leg-item").at(-1)).toContain("Walk to your office");
+      }
+    }
+  });
+
   it("renders Pin A and Pin B access modes independently in couple overlap mode", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
@@ -437,6 +463,24 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     );
     const stylesCss = readFileSync(stylesPath, "utf8");
     expect(stylesCss).toMatch(/\.mode-tag--bus\s*\{[^}]*color\s*:\s*#c62828/i);
+  });
+
+  it("shows the walk added to a preset as a walk to the office", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const pin = { ...PIN_A, officeWalkMins: 6, snapWalkMins: 6 };
+    const show = (exp: HexExplanation, trip: "morning" | "evening") => {
+      card.render(exp, "p90", trip, pin, null, "wasm");
+      return [...container.querySelectorAll(".leg-item--walk")].map(
+        ({ textContent }) => textContent,
+      );
+    };
+    expect(show(makeExplanation(), "morning").at(-1)).toBe(
+      "Walk to your office6 min",
+    );
+    expect(show(makeExplanation(), "evening")[0]).toBe(
+      "Walk to King's Cross St. Pancras6 min",
+    );
   });
 
   it("uses the winning target office station and walk time when a non-hub pin's bus stop wins", () => {

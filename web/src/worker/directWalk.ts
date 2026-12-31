@@ -46,12 +46,13 @@ export function estimateDirectWalkMins(
   fromLng: number,
   toLat: number,
   toLng: number,
+  speedKmh = WALK_SPEED_KMH,
 ): number {
   const distanceKm = haversineKm(fromLat, fromLng, toLat, toLng);
   if (distanceKm <= 0) {
     return 0;
   }
-  const rawMins = ((distanceKm * WALK_DETOUR_FACTOR) / WALK_SPEED_KMH) * 60;
+  const rawMins = ((distanceKm * WALK_DETOUR_FACTOR) / speedKmh) * 60;
   return Math.max(1, Math.ceil(rawMins));
 }
 

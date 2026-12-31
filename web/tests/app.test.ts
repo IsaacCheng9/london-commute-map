@@ -1061,10 +1061,10 @@ describe("application routing and map interactions", () => {
     ).toContain("Workplaces");
     expect(el(".panel-subsection__title").textContent).toBe("Second Workplace");
     expect(el(".snap-caption").textContent).toMatch(/^Workplace A: /);
-    expect(el(".snap-caption + .snap-caption").textContent).toMatch(
+    expect(el(".office-walk + .snap-caption").textContent).toMatch(
       /^Workplace B: /,
     );
-    expect(el(".snap-caption + .snap-caption").hidden).toBe(false);
+    expect(el(".office-walk + .snap-caption").hidden).toBe(false);
 
     el(".pin-drop-btn--b").click();
     expect(el(".pin-drop-btn--b").textContent).toBe("Cancel map pick");
@@ -1281,7 +1281,7 @@ describe("application routing and map interactions", () => {
         cells: result.cells.filter((cell) => cell.h3Index === h3Index),
       },
     });
-    expect(el(".snap-caption + .snap-caption").textContent).toContain(
+    expect(el(".office-walk + .snap-caption").textContent).toContain(
       "Workplace B: Soho (via Tottenham Court Road",
     );
 
@@ -1982,6 +1982,113 @@ describe("application routing and map interactions", () => {
 
     expect(window.location.search).toBe("");
     expect(startupResetBtn.disabled).toBe(true);
+  });
+
+  it("sets the walking speed before each search that needs it", async () => {
+    const menu = el("#walk-speed-select") as HTMLSelectElement;
+    const changed = () => el(".fold__value").textContent;
+    expect(menu.disabled).toBe(true);
+    el(".hub-chip:first-child").click();
+    await route("wasm");
+    expect(menu.disabled).toBe(false);
+    expect([...menu.options].map(({ text }) => text)).toEqual([
+      "Slower (4.2 km/h)",
+      "Normal (4.8 km/h)",
+      "Faster (5.5 km/h)",
+    ]);
+
+    menu.value = "slower";
+    menu.dispatchEvent(new Event("change"));
+    expect(requests).toMatchObject([
+      { type: "SET_WALK_SPEED", walkSpeed: "slower" },
+      { type: "COMPUTE_ISOCHRONE" },
+    ]);
+    requests.shift();
+    await route("wasm");
+    expect(window.location.search).toContain("speed=slower");
+    expect(changed()).toBe("1 changed");
+
+    // Say it once, as the worker keeps it.
+    el(".hub-chip:nth-child(2)").click();
+    await route("wasm");
+    el(".header-action-btn--reset").click();
+    expect(requests[0]).toEqual({
+      type: "SET_WALK_SPEED",
+      walkSpeed: "normal",
+    });
+    requests.shift();
+    await route("wasm");
+    expect(menu.value).toBe("normal");
+    expect(window.location.search).toBe("");
+    expect(changed()).toBe("");
+  });
+
+  it("adds the walk to an office to each preset, and to no other workplace", async () => {
+    const walks = () => [
+      ...document.querySelectorAll<HTMLSelectElement>(".office-walk select"),
+    ];
+    const choose = (index: number, mins: string) => {
+      walks()[index]!.value = mins;
+      walks()[index]!.dispatchEvent(new Event("change"));
+    };
+    const hidden = () => walks().map((menu) => menu.parentElement!.hidden);
+    expect(hidden()).toEqual([false, true]);
+    // Start each choice with its number, so typing one finds it.
+    expect([...walks()[0]!.options].slice(0, 3).map(({ text }) => text)).toEqual([
+      "Not added",
+      "1 min",
+      "2 min",
+    ]);
+    expect(walks()[0]!.parentElement!.textContent).toMatch(/^Office walk/);
+    expect(walks()[0]!.title).toContain("Times stop at the station");
+
+    choose(0, "6");
+    expect(requests[0]).toMatchObject({
+      payload: { pinA: { hubId: "kings_cross", officeWalkMins: 6 } },
+    });
+    await route();
+    expect(window.location.search).toBe("?aw=6");
+    expect(walks()[0]!.title).toBe("");
+    expect(el(".snap-caption").textContent).not.toContain("min walk");
+    const reset = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(reset.disabled).toBe(false);
+
+    // Choosing the same preset again keeps the walk.
+    el(".hub-chip.is-active").click();
+    await route();
+    expect(window.location.search).toBe("?aw=6");
+
+    el(".couple-toggle input").click();
+    await route();
+    choose(1, "12");
+    await route();
+    expect(window.location.search).toBe("?aw=6&couple=1&bw=12");
+    expect(walks().map((menu) => menu.getAttribute("aria-label"))).toEqual([
+      "Office walk from King's Cross",
+      "Office walk from Canary Wharf",
+    ]);
+
+    // Another preset starts without one, and leaves the other workplace alone.
+    el(".hub-chip:first-child").click();
+    await route();
+    expect(window.location.search).toBe("?a=bank_monument&couple=1&bw=12");
+    expect(walks().map(({ value }) => value)).toEqual(["0", "12"]);
+
+    // A place on the map has its own walk, so it needs no menu.
+    choose(0, "6");
+    await route();
+    el(".pin-drop-btn").click();
+    clickMap();
+    expect(next("COMPUTE_ISOCHRONE").payload.pinA).not.toHaveProperty(
+      "officeWalkMins",
+    );
+    expect(hidden()).toEqual([true, false]);
+    expect(window.location.search).not.toContain("aw=");
+
+    el(".header-action-btn--reset").click();
+    await route();
+    expect(window.location.search).toBe("");
+    expect(walks().map(({ value }) => value)).toEqual(["0", "0"]);
   });
 
   it("re-disables Reset when couple mode is toggled off after picking a non-default Workplace B", async () => {
@@ -8941,6 +9048,8 @@ describe("Best match weights, export, and saved searches integration", () => {
       .mockImplementation(() => {});
 
     try {
+      // Say how far each office is from its preset.
+      window.history.replaceState(null, "", "/?aw=6&couple=1&bw=12");
       await import("../src/main");
       const initReq = next("INIT");
       await reply({
@@ -8967,7 +9076,9 @@ describe("Best match weights, export, and saved searches integration", () => {
       await Promise.resolve();
       expect(writeText).toHaveBeenCalledTimes(1);
       const copiedMd = (writeText.mock.calls[0] as unknown as [string])[0];
-      expect(copiedMd).toContain("### Top areas (King's Cross");
+      expect(copiedMd).toContain(
+        "### Top areas (King's Cross (6 min walk) + Canary Wharf (12 min walk)",
+      );
       expect(copiedMd).toContain(
         "| Rank | Area | Commute (min) | Rent (GBP/mo) | Crime (/1k/yr) |",
       );

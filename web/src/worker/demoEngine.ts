@@ -7,6 +7,7 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
+import { nameOffice } from "../ui/officeWalk";
 import { isAtGatwick, type Gateway } from "./gatwick";
 import {
   HEATHROW_PIN,
@@ -3057,7 +3058,8 @@ export class LondonDemoEngine {
             hubId: hub.id,
             snappedStationId: station.id,
             snappedStationName: station.name,
-            snapWalkMins: 2,
+            officeWalkMins: pin.officeWalkMins,
+            snapWalkMins: 2 + (pin.officeWalkMins ?? 0),
           };
         }
       }
@@ -3304,7 +3306,7 @@ export class LondonDemoEngine {
       const driver = this.buildDegradationDriver(
         hex,
         evalA.legs,
-        resolvedA.label,
+        nameOffice(resolvedA),
         aMode,
         evalA.scheduledMins,
         evalA.p90Mins,
@@ -3366,12 +3368,12 @@ export class LondonDemoEngine {
     const bindingIsA = aMode === null || (bMode !== null && aMode >= bMode);
     const bindingEval = bindingIsA ? evalA : evalB;
     const bindingActive = bindingIsA ? aMode : bMode;
-    const bindingTarget = bindingIsA ? resolvedA.label : resolvedB.label;
+    const bindingPin = bindingIsA ? resolvedA : resolvedB;
 
     const baseDriver = this.buildDegradationDriver(
       hex,
       bindingEval.legs,
-      bindingTarget,
+      nameOffice(bindingPin),
       bindingActive,
       bindingEval.scheduledMins,
       bindingEval.p90Mins,
@@ -3382,7 +3384,7 @@ export class LondonDemoEngine {
       maxChanges,
     );
 
-    const coupleDriver = `The longer commute is for ${bindingTarget}: ${baseDriver}`;
+    const coupleDriver = `The longer commute is for ${bindingPin.label}: ${baseDriver}`;
 
     return {
       h3Index: hex.h3Index,
@@ -3948,7 +3950,9 @@ export class LondonDemoEngine {
           ? p90.total
           : Math.max(rawP50, p90.total);
 
-    const directWalk = estimateDirectWalkMins(hex.lat, hex.lng, pin.lat, pin.lng);
+    const directWalk =
+      estimateDirectWalkMins(hex.lat, hex.lng, pin.lat, pin.lng) +
+      (pin.officeWalkMins ?? 0);
     const walkCap = directWalkCapMins(maxAccessMins);
     const scheduledMins = capWithDirectWalk(rawScheduled, directWalk, walkCap);
     const p50Mins = capWithDirectWalk(rawP50, directWalk, walkCap);

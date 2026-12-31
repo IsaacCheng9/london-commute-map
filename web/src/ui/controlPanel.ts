@@ -35,10 +35,12 @@ import {
   type SavedSearch,
 } from "./savedSearches";
 import type { CurrentHome } from "../state/currentHome";
+import { buildOfficeWalkRow } from "./officeWalk";
 import { CurrentHomeSection } from "./currentHomeSection";
 import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
 import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
+import { buildWalkSpeedRow } from "./walkSpeedRow";
 import {
   ACCESS_MODES,
   DEFAULT_COMMUTE_TIMES,
@@ -61,6 +63,7 @@ import {
   type ReliabilityMode,
   type RentBedroomBand,
   type ResolvedPin,
+  type WalkSpeed,
   type WeekdayTrip,
 } from "../worker/types";
 
@@ -175,7 +178,11 @@ function findTouchById(
 }
 
 function isSamePinInput(a: PinInput, b: PinInput): boolean {
-  return a.hubId !== undefined && a.hubId === b.hubId;
+  return (
+    a.hubId !== undefined &&
+    a.hubId === b.hubId &&
+    a.officeWalkMins === b.officeWalkMins
+  );
 }
 
 /** Count the settings under More options that differ from their defaults. */
@@ -186,6 +193,7 @@ function countMoreOptions(state: AppState): number {
     state.quickTripPlaces.length > 0,
     state.accessMode !== DEFAULT_APP_STATE.accessMode,
     state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins,
+    state.walkSpeed !== DEFAULT_APP_STATE.walkSpeed,
     state.maxChanges !== DEFAULT_APP_STATE.maxChanges,
     state.hasBuses && state.includeBuses !== DEFAULT_APP_STATE.includeBuses,
     state.hasHighSpeed &&
@@ -239,8 +247,9 @@ function formatWorkplaceCaption(
   if (!resolved) {
     return `${head}${pin.label}`;
   }
-  const walk =
-    resolved.snapWalkMins > 0 ? `, ${resolved.snapWalkMins} min walk` : "";
+  // The menu beside a preset already shows a walk added to it.
+  const walkMins = pin.officeWalkMins ? 0 : resolved.snapWalkMins;
+  const walk = walkMins > 0 ? `, ${walkMins} min walk` : "";
   return `${head}${resolved.label} (via ${resolved.snappedStationName}${walk})`;
 }
 
@@ -252,6 +261,7 @@ export interface ControlPanelHandlers {
   readonly onCutoffChange: (mins: number) => void;
   readonly onAccessModeChange: (mode: AccessMode) => void;
   readonly onMaxAccessMinsChange: (mins: number) => void;
+  readonly onWalkSpeedChange?: (walkSpeed: WalkSpeed) => void;
   readonly onMaxChangesChange?: (maxChanges: MaxChanges) => void;
   readonly onToggleIncludeBuses: (enabled: boolean) => void;
   readonly onToggleIncludeHighSpeed?: (enabled: boolean) => void;
@@ -261,6 +271,7 @@ export interface ControlPanelHandlers {
   readonly onOverlayModeChange: (overlay: MapOverlayMode) => void;
   readonly onSelectHubA: (hub: OfficeHub) => void;
   readonly onSelectHubB: (hub: OfficeHub) => void;
+  readonly onOfficeWalkChange?: (pin: "pinA" | "pinB", mins: string) => void;
   readonly onToggleCoupleMode: (enabled: boolean) => void;
   readonly onToggleDropPin: (mode: MapInteractionMode) => void;
   readonly onToggleMobileSheet: () => void;
@@ -342,16 +353,25 @@ export class ControlPanel {
   private readonly hubAButtons = new Map<string, HTMLButtonElement>();
   private readonly dropPinABtn: HTMLButtonElement;
   private readonly pinASnapEl: HTMLElement;
+  private readonly officeWalkA = buildOfficeWalkRow((mins) =>
+    this.handlers.onOfficeWalkChange?.("pinA", mins),
+  );
 
   private readonly coupleToggle: HTMLInputElement;
   private readonly pinBSection: HTMLDivElement;
   private readonly hubBButtons = new Map<string, HTMLButtonElement>();
   private readonly dropPinBBtn: HTMLButtonElement;
   private readonly pinBSnapEl: HTMLElement;
+  private readonly officeWalkB = buildOfficeWalkRow((mins) =>
+    this.handlers.onOfficeWalkChange?.("pinB", mins),
+  );
 
   private readonly cutoffSlider: HTMLInputElement;
   private readonly cutoffValueEl: HTMLElement;
 
+  private readonly walkSpeedRow = buildWalkSpeedRow((walkSpeed) =>
+    this.handlers.onWalkSpeedChange?.(walkSpeed),
+  );
   private readonly maxChangesSelect: HTMLSelectElement;
   private readonly accessModeButtons = new Map<AccessMode, HTMLButtonElement>();
   private readonly maxAccessLabelEl: HTMLLabelElement;
@@ -808,7 +828,9 @@ export class ControlPanel {
       hubHeaderRow,
       hubAGrid,
       this.pinASnapEl,
+      this.officeWalkA.root,
       this.pinBSnapEl,
+      this.officeWalkB.root,
     );
 
     this.quickTrips = new QuickTripsSection(
@@ -1121,6 +1143,7 @@ export class ControlPanel {
           this.flats?.root ?? "",
           accessRow,
           maxAccessField,
+          this.walkSpeedRow.root,
           changesRow,
           togglesRow,
           this.areaLimits.root,
@@ -1521,6 +1544,7 @@ export class ControlPanel {
       state.coupleMode ? "Workplace A" : null,
     );
 
+    this.officeWalkA.update(state.pinA);
     this.coupleToggle.checked = state.coupleMode;
     this.pinBSection.hidden = !state.coupleMode;
 
@@ -1536,6 +1560,7 @@ export class ControlPanel {
     this.pinBSnapEl.textContent = state.coupleMode
       ? formatWorkplaceCaption(state.pinB, state.resolvedPinB, "Workplace B")
       : "";
+    this.officeWalkB.update(state.pinB, state.coupleMode);
 
     this.cutoffSlider.value = String(state.maxCutoffMins);
     this.cutoffValueEl.textContent = `${state.maxCutoffMins} mins`;
@@ -1558,6 +1583,7 @@ export class ControlPanel {
     this.maxAccessSlider.value = String(state.maxAccessMins);
     this.maxAccessValueEl.textContent = `${state.maxAccessMins} mins`;
 
+    this.walkSpeedRow.update(state);
     this.maxChangesSelect.value = String(state.maxChanges ?? "");
 
     this.busToggleRow.hidden = !state.hasBuses;

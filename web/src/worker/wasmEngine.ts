@@ -11,6 +11,7 @@ import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
 import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
+import { nameOffice } from "../ui/officeWalk";
 import {
   findTripStops,
   findViaStops,
@@ -71,8 +72,10 @@ import {
   type ResolvedPin,
   type RouteLeg,
   type SchoolKey,
+  type WalkSpeed,
   type WeekdayTrip,
 } from "./types";
+import { WALK_SPEEDS_KMH, scaleWalkMins, scaleWalksBytes } from "./walkSpeed";
 
 // Match the wasm-bindgen exports and serde field names in router-wasm.
 type QueryArgs = [
@@ -127,6 +130,7 @@ export const BUS_WASM_NUM_DRAWS = 25;
 export interface WasmEngineOptions {
   readonly numDraws?: number;
   readonly expectedCycleStopNames?: readonly (string | undefined)[];
+  readonly walkSpeed?: WalkSpeed;
 }
 
 const modes = {
@@ -176,6 +180,7 @@ interface HexRoutes {
 const NO_ROUTE = 65535;
 
 interface Router {
+  free?(): void;
   num_stops(): number;
   num_hexes(): number;
   stop_name(stop: number): string | undefined;
@@ -483,16 +488,18 @@ export class WasmEngine {
   ])[];
   private readonly knowsHospitals: boolean;
   private readonly numDraws: number;
+  private readonly walkSpeed: WalkSpeed;
   private readonly timetableBytes: Uint8Array;
   private routeStops?: RouteStops;
   /** Time quick trips on a weekday if the data has no Saturday afternoon. */
   private readonly weekdayQuickTrips: boolean;
 
   constructor(
-    bindings: WasmRouterBindings,
-    snapshots: RemoteSnapshotBundle,
-    options?: WasmEngineOptions,
+    private readonly bindings: WasmRouterBindings,
+    private readonly snapshots: RemoteSnapshotBundle,
+    private readonly options?: WasmEngineOptions,
   ) {
+    this.walkSpeed = options?.walkSpeed ?? "normal";
     this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
     this.timetableBytes = snapshots.timetableBytes;
     this.hasHighSpeed = this.runsIn(0xff << HIGH_SPEED_SHIFT);
@@ -530,7 +537,7 @@ export class WasmEngine {
     this.router = bindings.WasmRouter.from_snapshots(
       snapshots.timetableBytes,
       snapshots.delaysBytes,
-      snapshots.walksBytes,
+      scaleWalksBytes(snapshots, this.walkSpeed),
       snapshots.rentsBytes,
     );
     this.weekdayQuickTrips = !this.runsIn(SATURDAY_AFTERNOON_MASK);
@@ -607,6 +614,13 @@ export class WasmEngine {
         this.stopCoords.set(stop, coords);
         const name = this.router.stop_name(stop);
         if (name) this.stopCoordsByName.set(name, coords);
+      }
+    }
+    // Change the speed only after choosing stations. Rounding makes some walks
+    // equal, so choosing afterwards could move a workplace to a farther one.
+    for (const nearest of [this.nearestWalk, this.nearestRailWalk]) {
+      for (const walk of nearest.values()) {
+        walk.mins = scaleWalkMins(walk.mins, this.walkSpeed);
       }
     }
     const cyclesSnapshot =
@@ -687,7 +701,8 @@ export class WasmEngine {
       const coords: readonly [number, number] = [lng, lat];
       this.stopCoords.set(stop, coords);
       if (rawName) this.stopCoordsByName.set(rawName, coords);
-      const entry = { id: String(stop), name: stopName, mins: minWalk };
+      const mins = scaleWalkMins(minWalk, this.walkSpeed);
+      const entry = { id: String(stop), name: stopName, mins };
       const list = this.canonicalRailStationsByHex.get(bestH3);
       if (list) {
         list.push(entry);
@@ -705,6 +720,17 @@ export class WasmEngine {
         this.stopCoordsByName.set(name, coords);
       }
     }
+  }
+
+  /** Return this engine, or replace it with one for another walking speed. */
+  public atWalkSpeed(walkSpeed: WalkSpeed): WasmEngine {
+    if (walkSpeed === this.walkSpeed) return this;
+    // Free the old one first, so that the two never share the memory.
+    this.router.free?.();
+    return new WasmEngine(this.bindings, this.snapshots, {
+      ...this.options,
+      walkSpeed,
+    });
   }
 
   public stopName(stop: number): string | undefined {
@@ -885,7 +911,7 @@ export class WasmEngine {
           stop,
           snappedStationId: String(stop),
           snappedStationName: name,
-          snapWalkMins: 0,
+          snapWalkMins: pin.officeWalkMins ?? 0,
         },
       ];
     }
@@ -949,7 +975,7 @@ export class WasmEngine {
         stop,
         snappedStationId: String(stop),
         snappedStationName: name,
-        snapWalkMins: gateway.allowanceMins,
+        snapWalkMins: scaleWalkMins(gateway.allowanceMins, this.walkSpeed),
       };
     });
     if (targets.length === 0) {
@@ -1317,7 +1343,17 @@ export class WasmEngine {
     table: AccessCellTable,
   ): number {
     const [lat, lng] = table.hexLatLngs[hexId]!;
-    return estimateDirectWalkMins(lat, lng, pin.lat, pin.lng);
+    // The office could be on any side of its preset, so go there first.
+    return (
+      estimateDirectWalkMins(
+        lat,
+        lng,
+        pin.lat,
+        pin.lng,
+        WALK_SPEEDS_KMH[this.walkSpeed],
+      ) +
+      (pin.officeWalkMins ?? 0)
+    );
   }
 
   private queryPin(
@@ -1749,7 +1785,7 @@ export class WasmEngine {
         legMins: sumLegMins(exp.legs),
         legs: walkOnly ? [] : this.mapLegs(exp.legs, args[2]),
         driver: walkOnly
-          ? formatDirectWalkDriver(target.label, directWalk, homebound)
+          ? formatDirectWalkDriver(nameOffice(target), directWalk, homebound)
           : exp.dominant_risk?.summary.replace(
               /^(.*)% cancel, P90 \+(\d+)m delay$/,
               "Biggest delay risk: $1% cancelled, $2 min late on a bad day (P90)",

@@ -54,6 +54,7 @@ import { CoverageBadge } from "./ui/coverageBadge";
 import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import { getAreaTotals } from "./ui/monthlyCost";
+import { formatWorkplaceWithWalk, withOfficeWalk } from "./ui/officeWalk";
 import { createSchoolOptions } from "./ui/schoolOptions";
 import {
   createUnsyncedSearches,
@@ -118,6 +119,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "maxCutoffMins",
   "accessMode",
   "maxAccessMins",
+  "walkSpeed",
   "maxChanges",
   "includeBuses",
   "includeHighSpeed",
@@ -408,6 +410,7 @@ function bootstrap(): void {
       maxCutoffMins: parsed.maxCutoffMins,
       accessMode: coercedAccessMode,
       maxAccessMins: parsed.maxAccessMins,
+      walkSpeed: parsed.walkSpeed,
       maxChanges: parsed.maxChanges,
       includeBuses: parsed.includeBuses,
       includeHighSpeed: parsed.includeHighSpeed,
@@ -537,6 +540,10 @@ function bootstrap(): void {
       setState({ maxAccessMins });
       void recomputeIsochrone();
     },
+    onWalkSpeedChange: (walkSpeed) => {
+      setState({ walkSpeed });
+      void recomputeIsochrone();
+    },
     onMaxChangesChange: (maxChanges: MaxChanges) => {
       setState({ maxChanges });
       void recomputeIsochrone();
@@ -594,7 +601,8 @@ function bootstrap(): void {
     },
     onSelectHubA: (hub: OfficeHub) => {
       setState({
-        pinA: hubToPinInput(hub),
+        // Choosing the same preset again keeps its walk.
+        pinA: state.pinA.hubId === hub.id ? state.pinA : hubToPinInput(hub),
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
@@ -603,11 +611,15 @@ function bootstrap(): void {
     },
     onSelectHubB: (hub: OfficeHub) => {
       setState({
-        pinB: hubToPinInput(hub),
+        pinB: state.pinB.hubId === hub.id ? state.pinB : hubToPinInput(hub),
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
       flyTo(hub.lng, hub.lat);
+      void recomputeIsochrone();
+    },
+    onOfficeWalkChange: (pin, mins) => {
+      setState({ [pin]: withOfficeWalk(state[pin], mins) });
       void recomputeIsochrone();
     },
     onToggleCoupleMode: (coupleMode: boolean) => {
@@ -651,6 +663,7 @@ function bootstrap(): void {
         maxCutoffMins: defaults.maxCutoffMins,
         accessMode: defaults.accessMode,
         maxAccessMins: defaults.maxAccessMins,
+        walkSpeed: defaults.walkSpeed,
         maxChanges: defaults.maxChanges,
         includeBuses: defaults.includeBuses,
         includeHighSpeed: defaults.includeHighSpeed,
@@ -2131,8 +2144,10 @@ function bootstrap(): void {
       officeDays: state.officeDays,
       railcard: state.railcard,
       coupleMode: state.coupleMode,
-      workplaceLabel: state.pinA.label,
-      secondWorkplaceLabel: state.coupleMode ? state.pinB.label : undefined,
+      workplaceLabel: formatWorkplaceWithWalk(state.pinA),
+      secondWorkplaceLabel: state.coupleMode
+        ? formatWorkplaceWithWalk(state.pinB)
+        : undefined,
       loading: state.loading || pending,
       selectedHexId: state.selectedHexId,
       inspectorOpen: !inspectorEl.hidden,
@@ -2449,6 +2464,7 @@ function bootstrap(): void {
     mapController.setPins(state.pinA, state.coupleMode ? state.pinB : null);
 
     try {
+      workerClient.setWalkSpeed(state.walkSpeed);
       const result = await workerClient.computeIsochrone({
         ...getRouteRequest(),
         maxCutoffMins: state.maxCutoffMins,

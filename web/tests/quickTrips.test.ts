@@ -354,7 +354,7 @@ describe("quick trips in the app", () => {
         });
         await handle(request);
         await Promise.resolve();
-      } else {
+      } else if (request.type !== "SET_WALK_SPEED") {
         const { requestId } = request;
         const { quickTrips, ...details } = engine.explainHex(
           request.h3Index,
@@ -575,6 +575,7 @@ describe("quick trips in the app", () => {
       maxCutoffMins: 75,
       accessMode: "cycle",
       maxAccessMins: 15,
+      walkSpeed: "slower",
       maxChanges: 1,
       includeBuses: false,
       includeHighSpeed: false,
@@ -603,7 +604,11 @@ describe("quick trips in the app", () => {
     });
     // Cover every parameter, so that a new one has to be counted here too.
     const used = new Set(new URLSearchParams(full).keys());
-    expect(URL_STATE_PARAMS.filter((name) => !used.has(name))).toEqual([]);
+    // Only presets have aw and bw, and their links are far shorter.
+    expect(URL_STATE_PARAMS.filter((name) => !used.has(name))).toEqual([
+      "aw",
+      "bw",
+    ]);
 
     await start(full);
     el(".header-action-btn--saved").click();
@@ -847,7 +852,10 @@ describe("quick trips in the app", () => {
       });
     };
     const failNext = () => {
-      const request = requests.shift() as WorkerRequest;
+      const request = requests.shift() as Exclude<
+        WorkerRequest,
+        { type: "SET_WALK_SPEED" }
+      >;
       const { requestId } =
         request.type === "COMPUTE_ISOCHRONE" ? request.payload : request;
       return reply({ type: "ERROR", requestId, message: "Routing failed" });

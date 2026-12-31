@@ -499,6 +499,65 @@ describe("routerWorker message handler", () => {
     expect(messages[4]).toMatchObject({ type: "EXPLAIN_RESULT" });
   });
 
+  it("times a preset with an office walk as it times an address that far away", async () => {
+    const { handler, messages, router } = await setupWasm();
+    const [lat, lng] = cellToLatLng(first);
+    const wharf = hubToPinInput(getOfficeHub("canary_wharf"));
+    const cellsFor = async (pinA: PinInput, trip: "morning" | "evening") => {
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: {
+          pinA,
+          pinB: null,
+          mode: "p90",
+          trip,
+          requestId: 2,
+          maxCutoffMins: 60,
+        },
+      });
+      const reply = messages.at(-1) as Extract<
+        WorkerResponse,
+        { type: "ISOCHRONE_RESULT" }
+      >;
+      return reply.payload.cells;
+    };
+    for (const trip of ["morning", "evening"] as const) {
+      const address = await cellsFor({ label: "Address", lat, lng }, trip);
+      const preset = await cellsFor({ ...wharf, officeWalkMins: 4 }, trip);
+      expect(preset[1]).toEqual(address[1]);
+      expect((await cellsFor(wharf, trip))[1]).not.toEqual(address[1]);
+    }
+    const calls = router.query_isochrone_with_access.mock.calls;
+    expect(calls[1]).toEqual(calls[0]);
+    expect(calls[4]).toEqual(calls[3]);
+  });
+
+  it("walks home from a preset by way of the office", async () => {
+    const { handler, messages } = await setupWasm();
+    const [lat, lng] = cellToLatLng(first);
+    const walks: (number | null)[] = [];
+    for (const officeWalkMins of [undefined, 4, 30]) {
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: {
+          // Put the preset in the first area, which has no other route.
+          pinA: { ...kingsCrossPin, lat, lng, officeWalkMins },
+          pinB: null,
+          mode: "p90",
+          trip: "morning",
+          requestId: 2,
+          maxCutoffMins: 60,
+        },
+      });
+      const reply = messages.at(-1) as Extract<
+        WorkerResponse,
+        { type: "ISOCHRONE_RESULT" }
+      >;
+      walks.push(reply.payload.cells[0]!.p90Mins);
+    }
+    expect(walks).toEqual([0, 4, 30]);
+  });
+
   it("accounts for unequal office walks before combining and rejects unsupported pins", async () => {
     const { handler, messages, router } = await setupWasm();
     const [lat, lng] = cellToLatLng(first);
@@ -1401,6 +1460,19 @@ describe("routerWorker message handler", () => {
         legs: [],
         degradationDriver:
           "Walking distance directly from King's Cross (about 30 min). No rail reliability penalty applies.",
+      },
+    });
+
+    // A walk on from the station ends at the office, not at the preset.
+    await handler({
+      ...{ type: "EXPLAIN_HEX", requestId: 6, h3Index: farringdonHex },
+      ...{ mode: "p90", trip: "morning", maxAccessMins: 45 },
+      ...{ pinA: { ...kingsCrossPin, officeWalkMins: 6 }, pinB: null },
+    });
+    expect(messages.pop()).toMatchObject({
+      explanation: {
+        degradationDriver:
+          "Walking distance directly to your office (about 36 min). No rail reliability penalty applies.",
       },
     });
 
@@ -2785,6 +2857,21 @@ describe("routerWorker message handler", () => {
     const [lat, lng] = cellToLatLng(first);
     await time(5, { lat, lng, label: "Three" });
     expect(query).toHaveBeenCalledTimes(2);
+
+    // Stop too when the speed changes and changes back, which replaces the
+    // engine and frees the one in use.
+    messages.length = 0;
+    const [farLat, farLng] = cellToLatLng(second);
+    const stale = time(6, { lat: farLat, lng: farLng, label: "Four" });
+    for (const walkSpeed of ["slower", "normal"] as const) {
+      await handler({ type: "SET_WALK_SPEED", walkSpeed });
+      await handler(map);
+    }
+    await stale;
+    expect(messages.map(({ type }) => type)).toEqual([
+      "ISOCHRONE_RESULT",
+      "ISOCHRONE_RESULT",
+    ]);
   });
 
   it("passes a limit on changes to every commute query, but not to quick trips", async () => {
@@ -4357,6 +4444,17 @@ describe("routerWorker message handler", () => {
     if (railExplain?.type === "EXPLAIN_RESULT") {
       expect(railExplain.explanation.bestStationName).toBe("Canary Wharf");
       expect(railExplain.explanation.legs[0]?.mode).toBe("tube");
+    }
+
+    // Quick trips finish on whichever engine they started with.
+    const [lat, lng] = cellToLatLng(second);
+    for (const includeBuses of [true, false]) {
+      await handler({
+        ...{ type: "QUICK_TRIPS", requestId: 7, h3Indexes: [second] },
+        ...{ accessMode: "walk", maxAccessMins: 30, includeBuses },
+        places: [{ lat, lng, label: "Gym" }],
+      });
+      expect(messages.pop()?.type).toBe("QUICK_TRIPS_RESULT");
     }
   });
 

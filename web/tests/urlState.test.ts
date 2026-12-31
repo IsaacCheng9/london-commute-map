@@ -901,6 +901,37 @@ describe("urlState", () => {
     }
   });
 
+  it("shares a walking speed other than normal, and ignores unknown ones", () => {
+    const base = createInitialAppState();
+    const parsed = parseUrlState("?speed=slower", base);
+    expect(parsed.walkSpeed).toBe("slower");
+    expect(serializeUrlState(parsed)).toBe("?speed=slower");
+    for (const speed of ["", "normal", "Slower", "4.2", "fast"]) {
+      expect(parseUrlState(`?speed=${speed}`, base)).toEqual(base);
+    }
+  });
+
+  it("shares the walk to an office only with the preset it was added to", () => {
+    const base = createInitialAppState();
+    const query = "?aw=6&a=bank_monument&couple=1&bw=12";
+    const parsed = parseUrlState(query, base);
+    expect(parsed.pinA).toMatchObject({
+      hubId: "bank_monument",
+      officeWalkMins: 6,
+    });
+    expect(parsed.pinB).toEqual({ ...base.pinB, officeWalkMins: 12 });
+    expect(serializeUrlState(parsed)).toBe(query);
+
+    for (const walk of ["", "0", "31", "-6", "6.5", "06", "6x", "1e1"]) {
+      expect(parseUrlState(`?aw=${walk}`, base)).toEqual(base);
+    }
+    // Neither an address nor a workplace that can't be read takes the walk.
+    expect(parseUrlState("?a=51.47,-0.454&aw=6", base).pinA).not.toHaveProperty(
+      "officeWalkMins",
+    );
+    expect(parseUrlState("?a=nowhere&aw=6", base)).toEqual(base);
+  });
+
   it("recognises every parameter it reads and ignores unrelated ones", () => {
     const read = vi.spyOn(URLSearchParams.prototype, "get");
     const repeated = vi.spyOn(URLSearchParams.prototype, "getAll");

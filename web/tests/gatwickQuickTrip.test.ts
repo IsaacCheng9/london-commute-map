@@ -16,6 +16,7 @@ import {
   type HexExplanation,
   type PinInput,
   type ReliabilityMode,
+  type WalkSpeed,
 } from "../src/worker/types";
 import { WasmEngine } from "../src/worker/wasmEngine";
 import { readGoldenTimetable } from "./goldenTimetable";
@@ -43,6 +44,7 @@ const NINE_AM = 540;
 function makeWasmEngine(
   stops: Record<string, [home: number, away: number]>,
   timetableBytes?: Uint8Array,
+  walkSpeed?: WalkSpeed,
 ) {
   const hexes = [
     latLngToCell(51.4641, -0.1703, 9),
@@ -84,6 +86,7 @@ function makeWasmEngine(
   const none = new Uint16Array(3);
   const bundle = {
     timetableBytes,
+    walksBytes: new Uint8Array(),
     walks: {
       header: {
         numHexes: 3,
@@ -116,6 +119,7 @@ function makeWasmEngine(
       WasmRouter: { from_snapshots: () => router },
     },
     bundle,
+    { walkSpeed },
   );
   const explain = (
     hex: number,
@@ -275,6 +279,31 @@ describe("Shoreditch with real data", () => {
     trips(1);
     expect(query).toHaveBeenCalledTimes(calls);
   });
+
+  it.each([
+    ["slower", 8, 10, 14],
+    ["faster", 6, 8, 10],
+  ] as const)(
+    "times the last walk for a %s walker",
+    (speed, highStreet, oldStreet, liverpoolStreet) => {
+      const { shoreditch, gatwickCalls } = makeWasmEngine(
+        {
+          "King's Cross St. Pancras": [20, 20],
+          "Shoreditch High Street": [50, 50],
+          "Old Street": [20, 20],
+          "Liverpool Street": [50, 50],
+        },
+        undefined,
+        speed,
+      );
+      expect(shoreditch(0).p90Mins).toBe(20 + oldStreet);
+      expect(gatwickCalls()).toEqual([
+        ["Shoreditch High Street", NINE_AM - highStreet],
+        ["Old Street", NINE_AM - oldStreet],
+        ["Liverpool Street", NINE_AM - liverpoolStreet],
+      ]);
+    },
+  );
 
   it("leaves time for the last walk before 14:00 on a Saturday", async () => {
     const { shoreditch, gatwickCalls } = makeWasmEngine(

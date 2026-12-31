@@ -1304,6 +1304,10 @@ body {
   text-overflow: ellipsis;
 }
 
+.office-walk[hidden] {
+  display: none;
+}
+
 .time-row__time-select {
   font-weight: 700;
   font-variant-numeric: tabular-nums;

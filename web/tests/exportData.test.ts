@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { formatWorkplaceWithWalk } from "../src/ui/officeWalk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildExportFilename,
@@ -58,6 +59,14 @@ describe("exportData", () => {
 
     expect(escapeMarkdownCell("A | B\nLine 2")).toBe("A \\| B Line 2");
     expect(escapeMarkdownCell("a\\|b")).toBe("a\\\\\\|b");
+  });
+
+  it("names the walk added to a preset, but not one from an address", () => {
+    const pin = { label: "Bank", hubId: "bank_monument", lat: 51.5, lng: 0 };
+    expect(formatWorkplaceWithWalk({ ...pin, officeWalkMins: 6 })).toBe(
+      "Bank (6 min walk)",
+    );
+    expect(formatWorkplaceWithWalk(pin)).toBe("Bank");
   });
 
   it("formats shortlist CSV and Markdown with and without crime data and handles approximate stations", () => {

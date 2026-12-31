@@ -29,6 +29,7 @@ import {
   type RentBedroomBand,
   type ResolvedPin,
   type SchoolKey,
+  type WalkSpeed,
   type WeekdayTrip,
 } from "../worker/types";
 
@@ -55,6 +56,7 @@ export interface AppState {
   readonly maxCutoffMins: number;
   readonly accessMode: AccessMode;
   readonly maxAccessMins: number;
+  readonly walkSpeed: WalkSpeed;
   readonly maxChanges: MaxChanges;
   readonly hasCycles: boolean;
   readonly hasBuses: boolean;
@@ -114,6 +116,7 @@ export function createInitialAppState(): AppState {
     maxCutoffMins: 60,
     accessMode: DEFAULT_ACCESS_MODE,
     maxAccessMins: DEFAULT_MAX_ACCESS_MINS,
+    walkSpeed: "normal",
     maxChanges: null,
     hasCycles: true,
     hasBuses: false,

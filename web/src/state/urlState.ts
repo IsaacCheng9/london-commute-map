@@ -6,6 +6,7 @@ import {
 } from "../map/areaLimits";
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
 import { parseOfficeDays } from "../ui/officeDays";
+import { withOfficeWalk } from "../ui/officeWalk";
 import { parseRailcard } from "../ui/railcard";
 import {
   SHORTLIST_WEIGHT_PRESETS,
@@ -25,6 +26,7 @@ import {
   OFFICE_HUBS,
   RELIABILITY_MODES,
   SCHOOL_KEYS,
+  WALK_SPEED_OPTIONS,
   WEEKDAY_TRIPS,
   formatClockMins,
   getOfficeHub,
@@ -378,6 +380,17 @@ function parseCustomLabel(raw: string | null): string {
   return truncateLabel(trimmed);
 }
 
+/** Read a workplace, keeping its walk off another one if it can't be read. */
+function parseWorkplace(
+  params: URLSearchParams,
+  key: "a" | "b",
+  base: PinInput,
+): PinInput {
+  const pin = parsePin(params.get(key), params.get(`${key}l`));
+  const walk = params.get(`${key}w`);
+  return withOfficeWalk(pin ?? base, pin || !params.has(key) ? walk : null);
+}
+
 function parsePin(
   raw: string | null,
   labelRaw: string | null,
@@ -508,6 +521,9 @@ function appendPinParams(
   pin: PinInput,
   defaultPin: PinInput,
 ): void {
+  if (pin.hubId && pin.officeWalkMins) {
+    parts.push(`${key}w=${pin.officeWalkMins}`);
+  }
   if (isSamePin(pin, defaultPin)) {
     return;
   }
@@ -530,7 +546,7 @@ function appendPinParams(
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] = [
   ...AREA_LIMIT_KEYS,
-  ..."mode trip am pm cutoff access walk changes buses highspeed rent beds maxCrime school days railcard sort w overlay lines couple a al b bl hex cmp qt".split(
+  ..."mode trip am pm cutoff access walk speed changes buses highspeed rent beds maxCrime school days railcard sort w overlay lines couple a al aw b bl bw hex cmp qt".split(
     " ",
   ),
 ];
@@ -572,6 +588,8 @@ export function parseUrlState(search: string, base: AppState): AppState {
     MIN_ACCESS_MINS,
     maxAccessMinsFor(accessMode ?? base.accessMode),
   );
+  const speed = params.get("speed");
+  const walkSpeed = WALK_SPEED_OPTIONS.find((option) => option === speed);
   const changes = params.get("changes");
   const maxChanges = MAX_CHANGES_OPTIONS.find((n) => String(n) === changes);
   const includeBuses = parseBooleanFlag(params.get("buses"));
@@ -592,8 +610,6 @@ export function parseUrlState(search: string, base: AppState): AppState {
   const overlayMode = parseOverlayMode(params.get("overlay"));
   const showTransitLines = parseBooleanFlag(params.get("lines"));
   const coupleMode = parseBooleanFlag(params.get("couple"));
-  const pinA = parsePin(params.get("a"), params.get("al"));
-  const pinB = parsePin(params.get("b"), params.get("bl"));
   const selectedHexId = parseHexId(params.get("hex"));
   const comparedHexIds = parseComparedHexIds(params.get("cmp"));
   const quickTripPlaces = parseQuickTripPlaces(params.getAll("qt"));
@@ -607,6 +623,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     maxCutoffMins: maxCutoffMins ?? base.maxCutoffMins,
     accessMode: accessMode ?? base.accessMode,
     maxAccessMins: maxAccessMins ?? base.maxAccessMins,
+    walkSpeed: walkSpeed ?? base.walkSpeed,
     maxChanges: maxChanges ?? base.maxChanges,
     includeBuses: includeBuses ?? base.includeBuses,
     includeHighSpeed: includeHighSpeed ?? base.includeHighSpeed,
@@ -622,8 +639,8 @@ export function parseUrlState(search: string, base: AppState): AppState {
     overlayMode: overlayMode ?? base.overlayMode,
     showTransitLines: showTransitLines ?? base.showTransitLines,
     coupleMode: coupleMode ?? base.coupleMode,
-    pinA: pinA ?? base.pinA,
-    pinB: pinB ?? base.pinB,
+    pinA: parseWorkplace(params, "a", base.pinA),
+    pinB: parseWorkplace(params, "b", base.pinB),
     selectedHexId: selectedHexId ?? base.selectedHexId,
     comparedHexIds: comparedHexIds ?? base.comparedHexIds,
     quickTripPlaces:
@@ -680,6 +697,10 @@ export function serializeUrlState(state: AppState): string {
   );
   if (maxAccess !== DEFAULT_STATE.maxAccessMins) {
     parts.push(`walk=${maxAccess}`);
+  }
+
+  if (state.walkSpeed !== DEFAULT_STATE.walkSpeed) {
+    parts.push(`speed=${state.walkSpeed}`);
   }
 
   if (state.maxChanges !== null) {

@@ -14,6 +14,7 @@ import {
   type AreaRoutes,
   type EngineSource,
   type TransitNetworkOverlay,
+  type WalkSpeed,
   type WorkerInitConfig,
   type WorkerRequest,
   type WorkerResponse,
@@ -78,6 +79,7 @@ export function createRouterWorkerHandler(
   let railEngine: WasmEngine | null = null;
   let busEngine: WasmEngine | null = null;
   let initGeneration = 0;
+  let walkSpeed: WalkSpeed = "normal";
   let activeSource: EngineSource = "demo";
   let areaRoutes:
     | { readonly engine: unknown; readonly key: string; readonly routes: AreaRoutes }
@@ -88,9 +90,11 @@ export function createRouterWorkerHandler(
   let getPlaces: () => Promise<PlaceLookup | undefined> = async () => undefined;
 
   function selectEngine(includeBuses?: boolean) {
+    // Change an engine's walking speed only once it is needed.
     if (includeBuses !== false && busEngine !== null) {
-      return busEngine;
+      return (busEngine = busEngine.atWalkSpeed(walkSpeed));
     }
+    railEngine &&= railEngine.atWalkSpeed(walkSpeed);
     return railEngine ?? demoEngine;
   }
 
@@ -210,6 +214,10 @@ export function createRouterWorkerHandler(
   }
 
   return async (message: WorkerRequest): Promise<void> => {
+    if (message.type === "SET_WALK_SPEED") {
+      walkSpeed = message.walkSpeed;
+      return;
+    }
     try {
       switch (message.type) {
         case "INIT": {
@@ -352,6 +360,8 @@ export function createRouterWorkerHandler(
               await new Promise((resolve) => setTimeout(resolve));
               // The page has already given up on a request it replaced.
               if (requestId !== latestQuickTrips) return;
+              // A new speed frees the engine, even if it then changes back.
+              if (engine !== railEngine && engine !== busEngine) return;
             }
           }
           const quickTrips = Object.fromEntries(
