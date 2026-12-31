@@ -75,7 +75,7 @@ import {
   type WalkSpeed,
   type WeekdayTrip,
 } from "./types";
-import { WALK_SPEEDS_KMH, scaleWalkMins, withWalkSpeed } from "./walkSpeed";
+import { WALK_SPEEDS_KMH, scaleWalkMins, scaleWalksBytes } from "./walkSpeed";
 
 // Match the wasm-bindgen exports and serde field names in router-wasm.
 type QueryArgs = [
@@ -496,11 +496,10 @@ export class WasmEngine {
 
   constructor(
     private readonly bindings: WasmRouterBindings,
-    private readonly source: RemoteSnapshotBundle,
+    private readonly snapshots: RemoteSnapshotBundle,
     private readonly options?: WasmEngineOptions,
   ) {
     this.walkSpeed = options?.walkSpeed ?? "normal";
-    const snapshots = withWalkSpeed(source, this.walkSpeed);
     this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
     this.timetableBytes = snapshots.timetableBytes;
     this.hasHighSpeed = this.runsIn(0xff << HIGH_SPEED_SHIFT);
@@ -538,7 +537,7 @@ export class WasmEngine {
     this.router = bindings.WasmRouter.from_snapshots(
       snapshots.timetableBytes,
       snapshots.delaysBytes,
-      snapshots.walksBytes,
+      scaleWalksBytes(snapshots, this.walkSpeed),
       snapshots.rentsBytes,
     );
     this.weekdayQuickTrips = !this.runsIn(SATURDAY_AFTERNOON_MASK);
@@ -615,6 +614,13 @@ export class WasmEngine {
         this.stopCoords.set(stop, coords);
         const name = this.router.stop_name(stop);
         if (name) this.stopCoordsByName.set(name, coords);
+      }
+    }
+    // Change the speed only after choosing stations. Rounding makes some walks
+    // equal, so choosing afterwards could move a workplace to a farther one.
+    for (const nearest of [this.nearestWalk, this.nearestRailWalk]) {
+      for (const walk of nearest.values()) {
+        walk.mins = scaleWalkMins(walk.mins, this.walkSpeed);
       }
     }
     const cyclesSnapshot =
@@ -695,7 +701,8 @@ export class WasmEngine {
       const coords: readonly [number, number] = [lng, lat];
       this.stopCoords.set(stop, coords);
       if (rawName) this.stopCoordsByName.set(rawName, coords);
-      const entry = { id: String(stop), name: stopName, mins: minWalk };
+      const mins = scaleWalkMins(minWalk, this.walkSpeed);
+      const entry = { id: String(stop), name: stopName, mins };
       const list = this.canonicalRailStationsByHex.get(bestH3);
       if (list) {
         list.push(entry);
@@ -720,7 +727,7 @@ export class WasmEngine {
     if (walkSpeed === this.walkSpeed) return this;
     // Free the old one first, so that the two never share the memory.
     this.router.free?.();
-    return new WasmEngine(this.bindings, this.source, {
+    return new WasmEngine(this.bindings, this.snapshots, {
       ...this.options,
       walkSpeed,
     });
@@ -942,8 +949,7 @@ export class WasmEngine {
 
     if (targets.length === 0) {
       // Business parks and countryside have no homes, so the map skips them.
-      // A slower speed can drop every walk from an area that it does cover.
-      if (!this.walkTable.hexIds.has(cell)) {
+      if (!walkEdge) {
         throw new Error(
           `The map doesn't cover ${pin.label}. Choose a supported hub or drop a pin on a mapped area.`,
         );
@@ -1524,10 +1530,8 @@ export class WasmEngine {
     const cells = table.indices.flatMap((h3Index, id) => {
       // Leave out cells whose only station is a walk beyond both 30 minutes
       // and the chosen limit, so longer walk data never alters the default map.
-      // Another speed may have dropped a walk for being too long.
       if (
-        (this.nearestWalk.get(h3Index)?.mins ??
-          (this.walkSpeed === "normal" ? 0 : Infinity)) > walkCap &&
+        (this.nearestWalk.get(h3Index)?.mins ?? 0) > walkCap &&
         (accessMode === "walk" || !this.nearestCycle.has(h3Index))
       ) {
         return [];

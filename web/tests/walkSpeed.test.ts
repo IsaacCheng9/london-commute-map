@@ -7,27 +7,29 @@ import {
   type RemoteSnapshotBundle,
 } from "../src/worker/snapshotClient";
 import type { PinInput, WalkSpeed, WorkerResponse } from "../src/worker/types";
-import { withWalkSpeed } from "../src/worker/walkSpeed";
+import { scaleWalksBytes } from "../src/worker/walkSpeed";
+import { WasmEngine } from "../src/worker/wasmEngine";
 
 const hexes = ["89194ad1683ffff", "89195da6807ffff", "89195da6837ffff"];
 
 /**
- * Lay out a walk file for three areas and two stations. The last area has one
- * walk, the longest that the data holds.
+ * Lay out a walk file for three areas and two stations. By default, the last
+ * area has one walk, the longest that the data holds.
  */
-function makeBundle(): RemoteSnapshotBundle {
-  const offsets = [0, 2, 7];
-  const areas = [0, 1, 0, 1, 0, 1, 2];
-  const mins = [0, 45, 1, 8, 39, 40, 45];
-  const bytes = new Uint8Array(LCMW_HEADER_BYTES + 24 + 12 + 21);
+function makeBundle(
+  offsets = [0, 2, 7],
+  areas = [0, 1, 0, 1, 0, 1, 2],
+  mins = [0, 45, 1, 8, 39, 40, 45],
+): RemoteSnapshotBundle {
+  const bytes = new Uint8Array(LCMW_HEADER_BYTES + 24 + 12 + 3 * mins.length);
   const view = new DataView(bytes.buffer);
   bytes.set(new TextEncoder().encode("LCMW"));
   view.setUint16(4, 1, true);
-  [3, 2, 7].forEach((n, i) => view.setUint32(8 + 4 * i, n, true));
+  [3, 2, mins.length].forEach((n, i) => view.setUint32(8 + 4 * i, n, true));
   hexes.forEach((h3, i) => view.setBigUint64(20 + 8 * i, BigInt(`0x${h3}`), true));
   offsets.forEach((n, i) => view.setUint32(44 + 4 * i, n, true));
   areas.forEach((n, i) => view.setUint16(56 + 2 * i, n, true));
-  bytes.set(mins, 70);
+  bytes.set(mins, 56 + 2 * mins.length);
   return {
     timetableBytes: new Uint8Array(36),
     delaysBytes: new Uint8Array(12),
@@ -38,45 +40,79 @@ function makeBundle(): RemoteSnapshotBundle {
   } as unknown as RemoteSnapshotBundle;
 }
 
+/** Make a router that finds no route, so that only walks reach anywhere. */
+const makeRouter = (names = ["Victoria", "King's Cross St. Pancras"]) => ({
+  num_stops: () => 2,
+  num_hexes: () => 3,
+  stop_name: (id: number) => names[id],
+  load_cycles: () => {},
+  has_cycles: () => false,
+  hex_h3_indices_for_access: () => hexes.map((h3) => BigInt(`0x${h3}`)),
+  query_isochrone_with_access: () => ({
+    num_hexes: 3,
+    scheduled_mins: [65535, 65535, 65535],
+    p50_mins: [65535, 65535, 65535],
+    p90_mins: [65535, 65535, 65535],
+  }),
+  explain_hex_with_access: () => {
+    throw new Error("Unused.");
+  },
+});
+
 describe("walking speed", () => {
   it.each([
     // 45 and 40 minutes become 51 and 46, which the engine would refuse.
-    ["slower", [0, 1, 9, 45], [0, 1, 4]],
-    ["faster", [0, 39, 1, 7, 34, 35, 39], [0, 2, 7]],
-  ] as const)("rewrites the walk file for a %s walker", (speed, mins, offsets) => {
-    const { walks, walksBytes } = withWalkSpeed(makeBundle(), speed);
+    ["slower", [0, 1, 9, 45], [0, 0, 1, 0], [0, 1, 4]],
+    ["faster", [0, 39, 1, 7, 34, 35, 39], [0, 1, 0, 1, 0, 1, 2], [0, 2, 7]],
+  ] as const)("rewrites the walk file for a %s walker", (speed, mins, areas, offsets) => {
+    const walks = parseH3WalksBinary(scaleWalksBytes(makeBundle(), speed));
     expect([...walks.edgeWalkMins]).toEqual(mins);
+    expect([...walks.edgeHexIds]).toEqual(areas);
     expect([...walks.stationEdgeOffsets]).toEqual(offsets);
-    // The engine reads the bytes, and the page reads the parsed walks.
-    expect(parseH3WalksBinary(walksBytes)).toEqual(walks);
   });
 
   it("leaves the data alone at the normal speed", () => {
     const bundle = makeBundle();
-    expect(withWalkSpeed(bundle, "normal")).toBe(bundle);
+    expect(scaleWalksBytes(bundle, "normal")).toBe(bundle.walksBytes);
   });
+
+  // Buses and trains keep separate lists of nearest stops.
+  it.each(["", " (Bus)"])(
+    "keeps the nearest stop when rounding makes two walks equal%s",
+    (suffix) => {
+      // The farther stop comes first, and only the last area is near both.
+      const names = [`Far${suffix}`, `Near${suffix}`];
+      const bundle = makeBundle([0, 2, 4], [0, 2, 1, 2], [8, 12, 1, 11]);
+      const [lat, lng] = cellToLatLng(hexes[2]!);
+      const office = { label: "Office", lat, lng };
+      const stopAt = (walkSpeed: WalkSpeed) => {
+        const { pinA, cells } = new WasmEngine(
+          {
+            default: async () => undefined,
+            WasmRouter: { from_snapshots: () => makeRouter(names) },
+          },
+          bundle,
+          { walkSpeed },
+        ).computeIsochrone({
+          ...{ requestId: 1, mode: "p90", trip: "morning" },
+          ...{ pinA: office, pinB: null, maxCutoffMins: 60 },
+        });
+        // Scale the walk to a station in its own area too.
+        expect(cells[0]!.coLocatedStations?.[0]?.mins).toBe(
+          suffix ? undefined : { slower: 9, normal: 8, faster: 7 }[walkSpeed],
+        );
+        return [pinA.snappedStationName, pinA.snapWalkMins, cells[2]!.nearestStationMins];
+      };
+      expect(stopAt("slower")).toEqual([names[1], 13, 13]);
+      expect(stopAt("normal")).toEqual([names[1], 11, 11]);
+      expect(stopAt("faster")).toEqual([names[1], 10, 10]);
+    },
+  );
 
   it("replaces the engine once, when a search needs another speed", async () => {
     const bundle = makeBundle();
     const free = vi.fn();
-    const load = vi.fn((..._files: Uint8Array[]) => ({
-      free,
-      num_stops: () => 2,
-      num_hexes: () => 3,
-      stop_name: (id: number) => ["Victoria", "King's Cross St. Pancras"][id],
-      load_cycles: () => {},
-      has_cycles: () => false,
-      hex_h3_indices_for_access: () => hexes.map((h3) => BigInt(`0x${h3}`)),
-      query_isochrone_with_access: () => ({
-        num_hexes: 3,
-        scheduled_mins: [65535, 65535, 65535],
-        p50_mins: [65535, 65535, 65535],
-        p90_mins: [65535, 65535, 65535],
-      }),
-      explain_hex_with_access: () => {
-        throw new Error("Unused.");
-      },
-    }));
+    const load = vi.fn((..._files: Uint8Array[]) => ({ ...makeRouter(), free }));
     const messages: WorkerResponse[] = [];
     const handle = createRouterWorkerHandler({
       postMessage: (message) => messages.push(message),
@@ -131,7 +167,7 @@ describe("walking speed", () => {
     expect(load).toHaveBeenCalledTimes(2);
     expect(free).toHaveBeenCalledTimes(1);
     expect(load.mock.lastCall![2]).toEqual(
-      withWalkSpeed(bundle, "slower").walksBytes,
+      scaleWalksBytes(bundle, "slower"),
     );
     // The map does cover that area, so say that its station is too far.
     const [lat, lng] = cellToLatLng(hexes[2]!);

@@ -19,16 +19,14 @@ export function scaleWalkMins(mins: number, speed: WalkSpeed): number {
 }
 
 /**
- * Rewrite the station walks for another speed. Leave out any that become
- * longer than the engine accepts, which is also the longest walk anyone can
- * choose.
+ * Rewrite the walk file for another speed. Leave out any walks that become
+ * longer than the engine accepts, which is also the longest anyone can choose.
  */
-export function withWalkSpeed(
-  snapshots: RemoteSnapshotBundle,
+export function scaleWalksBytes(
+  { walks, walksBytes }: RemoteSnapshotBundle,
   speed: WalkSpeed,
-): RemoteSnapshotBundle {
-  if (speed === "normal") return snapshots;
-  const { walks, walksBytes } = snapshots;
+): Uint8Array {
+  if (speed === "normal") return walksBytes;
   const hexIds: number[] = [];
   const mins: number[] = [];
   const stationEdgeOffsets = walks.stationEdgeOffsets.map((end, station) => {
@@ -57,15 +55,5 @@ export function withWalkSpeed(
     bytes.set(new Uint8Array(buffer), at);
     at += byteLength;
   }
-  return {
-    ...snapshots,
-    walksBytes: bytes,
-    walks: {
-      ...walks,
-      header: { ...walks.header, numEdges: mins.length },
-      stationEdgeOffsets,
-      edgeHexIds,
-      edgeWalkMins,
-    },
-  };
+  return bytes;
 }
