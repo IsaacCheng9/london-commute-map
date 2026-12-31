@@ -4,7 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { showLastTrain } from "../src/ui/lastTrainLine";
 import { chooseLastTrain } from "../src/worker/lastTrains";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
-import type { AccessTable, RemoteSnapshotBundle } from "../src/worker/snapshotClient";
+import type {
+  AccessTable,
+  RemoteBusSnapshotBundle,
+  RemoteSnapshotBundle,
+} from "../src/worker/snapshotClient";
 import type {
   IsochroneRequest,
   LastTrainSearch,
@@ -73,6 +77,7 @@ describe("the last train line", () => {
       "one weeknight's timetable",
       "Engineering work can make the real last train earlier or later",
       "check before you travel",
+      "check the last train to where your car is",
       "Buses aren't counted, and night buses may run later",
     ]) {
       expect(note).toContain(text);
@@ -120,6 +125,7 @@ describe("finding last trains in the worker", () => {
     canRead = true,
     isDamaged = false,
     masks = [4, 4] as [number, number],
+    hasBuses = false,
   } = {}) {
     const journeys_home = vi.fn((_home: Uint16Array, _from: number, _mask: number) =>
       Uint16Array.from(night(["23:30", 40], ["00:34", 40])),
@@ -153,8 +159,21 @@ describe("finding last trains in the worker", () => {
           walksBytes: new Uint8Array(64),
           cycles,
           rents: { header: { numHexes: 0 }, hexH3Indices: [] },
-          manifest: { modes: [], coverageNote: "", stations: 3, hexes: 5, builtAtUtc: "2026-12-30T00:00:00Z", ...(hasLateTrains && { hasLateTrains }) },
+          manifest: { modes: [], coverageNote: "", stations: 3, hexes: 5, builtAtUtc: "2026-12-30T00:00:00Z", hasBuses, ...(hasLateTrains && { hasLateTrains }) },
         }) as unknown as RemoteSnapshotBundle,
+      // Buses add a stop near home, which the late trains don't know.
+      loadBusSnapshots: async () =>
+        ({
+          timetableBytes: new Uint8Array(36),
+          walks: {
+            ...walks,
+            header: { numStations: 4, numHexes: 5 },
+            stationEdgeOffsets: Uint32Array.of(0, 2, 6, 7, 8),
+            edgeHexIds: Uint16Array.of(...walks.edgeHexIds, 1),
+            edgeWalkMins: Uint8Array.of(...walks.edgeWalkMins, 1),
+          },
+          walksBytes: new Uint8Array(64),
+        }) as unknown as RemoteBusSnapshotBundle,
       // Drives reach the same places as bikes.
       loadDrives: async () =>
         ({ bytes: new Uint8Array(4), snapshot: cycles }) as unknown as AccessTable,
@@ -182,8 +201,11 @@ describe("finding last trains in the worker", () => {
           }),
         }) as unknown as WasmRouterBindings,
     });
-    const config = { snapshotBaseUrl: "https://r2.example.test/v1/" };
-    await handle({ type: "INIT", requestId: 1, config });
+    const start = () => {
+      const config = { snapshotBaseUrl: "https://r2.example.test/v1/" };
+      return handle({ type: "INIT", requestId: 1, config });
+    };
+    await start();
     const ask = async (h3Indexes: string[], change: Partial<LastTrainSearch> = {}) => {
       await handle({
         type: "LAST_TRAINS",
@@ -198,7 +220,8 @@ describe("finding last trains in the worker", () => {
       const payload = { requestId: 3, accessMode: "drive" } as IsochroneRequest;
       return handle({ type: "COMPUTE_ISOCHRONE", payload });
     };
-    return { ask, setSpeed, drawDrives, fetchFile, sendFile, journeys_home, ready: messages[0] };
+    const ready = messages[0];
+    return { ask, start, setSpeed, drawDrives, fetchFile, sendFile, journeys_home, messages, ready };
   }
 
   it("downloads the late trains once, when first asked", async () => {
@@ -216,6 +239,24 @@ describe("finding last trains in the worker", () => {
     await ask([home], { maxChanges: null });
     expect(journeys_home).toHaveBeenLastCalledWith(Uint16Array.of(1), 0, 4, undefined);
     expect(fetchFile).toHaveBeenCalledTimes(downloads);
+  });
+
+  it("downloads them again if the page starts again", async () => {
+    const { ask, start, fetchFile } = await setUp();
+    await ask([home]);
+    const downloads = fetchFile.mock.calls.length;
+    await start();
+    await ask([home]);
+    expect(fetchFile).toHaveBeenCalledTimes(2 * downloads);
+  });
+
+  it("leaves out bus stops, which the late trains don't know", async () => {
+    const { ask, journeys_home, messages } = await setUp({ hasBuses: true });
+    await vi.waitFor(() =>
+      expect(messages).toContainEqual({ type: "BUSES_READY", available: true }),
+    );
+    await ask([home]);
+    expect(journeys_home).toHaveBeenLastCalledWith(Uint16Array.of(1), 0, 4, 2);
   });
 
   it("gives no time near work, or too far from any station", async () => {
