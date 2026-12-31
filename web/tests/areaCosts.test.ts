@@ -565,14 +565,8 @@ describe("high-speed trains", () => {
           `${prefix} Scheduled time is by high-speed train`,
         ),
       ).toBe(avoidsTrain);
-      expect(explanation.reliabilityNotice).toContain(
-        "may use other stations or high-speed trains.",
-      );
 
       const without = priceDetails(engine, hex, avoid);
-      expect(without.explanation.reliabilityNotice).toContain(
-        "may use other stations.",
-      );
       expect(without.explanation).not.toHaveProperty("normalRoute");
       expect(avoided.travelGbp[i]).toBe(without.travelGbp ?? NaN);
       if (!a && !b) {

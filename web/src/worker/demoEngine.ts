@@ -22,7 +22,6 @@ import {
 import {
   DEFAULT_ACCESS_MODE,
   OFFICE_HUBS,
-  RELIABILITY_DATA_NOTICE,
   clampMaxAccessMins,
   describeAccessLimit,
   describeAllowedRoute,
@@ -128,7 +127,7 @@ const DEMO_DAYS = {
   p90: "on a bad day",
 };
 const DEMO_NOTICE =
-  `Reliability, housing and crime figures are illustrative. The demo uses fixed assumptions for each line and synthetic prices and crime rates. With real snapshots, ${RELIABILITY_DATA_NOTICE}`;
+  "Delay, housing and crime figures are made up for this demo.";
 const MAX_ROUTABLE_MINS = 150;
 const TRANSFER_PENALTY_MINS = 4;
 const SAT_LATE_TRANSFER_PENALTY_MINS = 6;

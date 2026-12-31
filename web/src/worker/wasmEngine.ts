@@ -2298,17 +2298,15 @@ export class WasmEngine {
         ? { ridesRequest: { numStops: this.numStops, rides } }
         : {}),
       reliabilityNotice:
-        `${RELIABILITY_DATA_NOTICE} ${
-          otherRouteLabels.length > 0
-            ? `${otherRoutePrefix} Scheduled time is by ${
-                [chosenA, chosenB].some(
-                  (pin) => pin?.avoidsHighSpeed && pin.isTimeByOtherRoute,
-                )
-                  ? "high-speed train, but the station and legs avoid it, as it saves"
-                  : "another route, but the station and legs don't follow it, as it saves"
-              } no time in this view.`
-            : "Station and legs follow the scheduled route."
-        } Typical day (P50) and bad day (P90) times come from ${this.numDraws} simulated journeys. Each sets off at the scheduled time. When something goes wrong, it may use other stations${maskShift > 0 ? " or high-speed trains" : ""}.`,
+        otherRouteLabels.length > 0
+          ? `${RELIABILITY_DATA_NOTICE} ${otherRoutePrefix} Scheduled time is by ${
+              [chosenA, chosenB].some(
+                (pin) => pin?.avoidsHighSpeed && pin.isTimeByOtherRoute,
+              )
+                ? "high-speed train, but the station and legs avoid it, as it saves"
+                : "another route, but the station and legs don't follow it, as it saves"
+            } no time in this view.`
+          : RELIABILITY_DATA_NOTICE,
     };
   }
 }
