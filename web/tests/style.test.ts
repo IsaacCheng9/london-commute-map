@@ -1,8 +1,12 @@
 import {
   createExpression,
+  featureFilter,
+  type FilterSpecification,
   type StylePropertySpecification,
 } from "@maplibre/maplibre-gl-style-spec";
 import { expect, it, vi } from "vitest";
+import keptFeatures from "../../scripts/basemap-filter.json?raw";
+import buildScript from "../../scripts/build-pmtiles.sh?raw";
 import { PLACE_NAMES_LAYER_ID, resolveBasemapStyle } from "../src/map/style";
 import { readStylesCss } from "./readStylesCss";
 
@@ -40,6 +44,36 @@ it("filters PMTiles layers by the Protomaps v4 schema", () => {
     "roads-major": ["in", "kind", "highway", "major_road"],
     railways: ["==", "kind", "rail"],
   });
+});
+
+it("draws nothing that the street map's build script leaves out", () => {
+  const list = (option: string) =>
+    [...buildScript.matchAll(RegExp(`--${option}=(\\w+)`, "g"))].map(([, name]) => name);
+  const kept: Record<string, FilterSpecification> = JSON.parse(keptFeatures);
+  const { layers } = resolveBasemapStyle("https://tiles.example.test/v4.pmtiles");
+  for (const layer of layers) {
+    if (!("source-layer" in layer)) continue;
+    const name = layer["source-layer"]!;
+    expect(list("layer")).toContain(name);
+    for (const [, key] of JSON.stringify(layer).matchAll(/\["get","(\w+)"\]/g)) {
+      expect(list("include")).toContain(key);
+    }
+    if (!kept[name]) continue;
+    // Try each kind that the layer names, wherever the layer is drawn. Areas
+    // are filled in, and everything else here is a line.
+    const [draws, keeps] = [featureFilter(layer.filter), featureFilter(kept[name])];
+    const type = layer.type === "fill" ? 3 : 2;
+    const drawn: string[] = [];
+    for (const kind of JSON.stringify(layer.filter).match(/\w+/g)!) {
+      for (let zoom = layer.minzoom ?? 0; zoom <= 15; zoom++) {
+        const feature = { type, properties: { kind, $zoom: zoom } } as never;
+        if (!draws.filter({ zoom }, feature)) continue;
+        drawn.push(kind);
+        expect(keeps.filter({ zoom }, feature), `${kind} at ${zoom}`).toBe(true);
+      }
+    }
+    expect(drawn).not.toEqual([]);
+  }
 });
 
 it("makes cities and towns stand out from smaller places", () => {
