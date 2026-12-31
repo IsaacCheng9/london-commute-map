@@ -11,10 +11,10 @@ import type {
 import { Explain } from "../explain";
 import { airReading, notes } from "../figureInfo";
 import {
+  describeSpeeds,
   formatMedianSpeed,
   getAmenitiesNote,
   getBroadbandNote,
-  listBroadband,
   listShops,
   roundCount,
   type NearbyWalk,
@@ -133,7 +133,7 @@ function getBroadband(area: NeighbourhoodSummary): AreaRow {
     label: "Broadband",
     note: getBroadbandNote(area),
     value: join(
-      ...listBroadband(area).map((share) => share.join(" ")),
+      ...describeSpeeds(area),
       formatMedianSpeed(area),
     ),
   };

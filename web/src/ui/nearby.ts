@@ -46,7 +46,10 @@ export function listBroadband({
   broadband100Pct,
   broadband30Pct,
 }: NeighbourhoodSummary): readonly (readonly [speed: string, pct: string])[] {
-  const lacks30 = (broadband30Pct ?? 100) < NEARLY_EVERYONE_PCT;
+  // The same share as 100 Mbps would add nothing.
+  const lacks30 =
+    (broadband30Pct ?? 100) < NEARLY_EVERYONE_PCT &&
+    broadband30Pct !== broadband100Pct;
   const shares = [
     ["Gigabit", gigabitPct],
     ["100 Mbps", broadband100Pct],
@@ -55,6 +58,16 @@ export function listBroadband({
   return shares.flatMap(([speed, pct]) =>
     pct === null || pct === undefined ? [] : [[speed, `${pct}%`] as const],
   );
+}
+
+/** Write each share, naming both speeds once where they have the same one. */
+export function describeSpeeds(area: NeighbourhoodSummary): readonly string[] {
+  const speeds = new Map<string, string>();
+  for (const [speed, pct] of listBroadband(area)) {
+    const faster = speeds.get(pct);
+    speeds.set(pct, faster ? `${faster} and ${speed}` : speed);
+  }
+  return [...speeds].map(([pct, names]) => `${names} ${pct}`);
 }
 
 /** Write the typical download speed, or null if it isn't known. */

@@ -175,7 +175,12 @@ it.each<[string, NeighbourhoodSummary, string | undefined]>([
   [
     "30 Mbps for fewer",
     { gigabitPct: 0, broadband100Pct: 0, broadband30Pct: 94 },
-    "Gigabit 0% \u00b7 100 Mbps 0% \u00b7 30 Mbps 94%",
+    "Gigabit and 100 Mbps 0% \u00b7 30 Mbps 94%",
+  ],
+  [
+    "one share for every speed",
+    { gigabitPct: 92, broadband100Pct: 92, broadband30Pct: 92 },
+    "Gigabit and 100 Mbps 92%",
   ],
   [
     "a median speed",
