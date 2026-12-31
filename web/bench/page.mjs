@@ -122,10 +122,12 @@ function watch() {
     );
     return end - start;
   };
+  /** Press the button with this name, or with one of these names. */
   b.press = async (label) => {
+    const names = [label].flat();
     const buttons = [...document.querySelectorAll(".control-panel button")];
-    const button = buttons.find((b) => b.textContent.trim() === label);
-    if (!button) throw new Error(`No button called ${label}`);
+    const button = buttons.find((b) => names.includes(b.textContent.trim()));
+    if (!button) throw new Error(`No button called ${names.join(" or ")}`);
     const answers = seen.ISOCHRONE_RESULT;
     const start = performance.now();
     button.click();
@@ -204,7 +206,10 @@ export async function visit(browser, server, { warmUp = false } = {}) {
     await time("Later areas", "click", later);
     const offices = ["Bank", "Victoria", "Canary Wharf"];
     await time("New workplace", "press", offices);
-    await time("Switch P50 and P90", "press", ["P50", "P90", "P50"]);
+    // Older versions, which may be the ones compared, call these P50 and P90.
+    const typical = ["Typical day", "P50"];
+    const bad = ["Bad day", "P90"];
+    await time("Switch the kind of day", "press", [typical, bad, typical]);
     await time("Commute slider", "slide", [60, 45, 50, 55]);
     return figures;
   } finally {

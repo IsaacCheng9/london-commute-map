@@ -332,7 +332,7 @@ npm ci
 node bench/compare.mjs main HEAD
 ```
 
-It takes 1 to 4 minutes. The script builds both commits under `target/bench`, then uses each in turn in Chrome with the live map data: the first map, opening areas, quick trips, new workplaces, `P50` and `P90`, and a slider. It also counts requests to the engine and map redraws, and weighs the downloads. The browser cannot reach any website, so TfL and National Rail are never called. Times leave out painting, which depends on the graphics card.
+It takes 1 to 4 minutes. The script builds both commits under `target/bench`, then uses each in turn in Chrome with the live map data: the first map, opening areas, quick trips, new workplaces, `Typical day` and `Bad day`, and a slider. It also counts requests to the engine and map redraws, and weighs the downloads. The browser cannot reach any website, so TfL and National Rail are never called. Times leave out painting, which depends on the graphics card.
 
 The [Benchmarks workflow](../.github/workflows/benchmarks.yml) compares `main` every day with the commit in [`bench/starting-commit.txt`](bench/starting-commit.txt), so that small slowdowns fail once they add up. Move it to a newer commit to accept a slowdown or a feature's extra request, or to keep a speed-up. That accepts every other change since the last move too, so check the other rows first. Days without a change that affects speed are skipped, unless the last run failed. GitHub emails whoever last changed the schedule when a run fails.
 
