@@ -6455,6 +6455,11 @@ select:focus-visible {
     visibility: visible;
   }
 
+  /* Paper can't say that new figures are on their way. */
+  .inspector-card--old {
+    display: none;
+  }
+
   .app-shell--mobile-sheet-active .map-key {
     display: none;
   }

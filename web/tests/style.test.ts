@@ -109,6 +109,11 @@ it("leaves the TfL link and its note out of print", async () => {
   expect(print).toMatch(/\.tfl-check,[^{}]*\{\s*display: none !important;/);
 });
 
+it("leaves details from before the latest change out of print", async () => {
+  const [, print] = (await readStylesCss()).split("@media print");
+  expect(print).toMatch(/\.inspector-card--old \{\s*display: none;/);
+});
+
 it("prints every closed section in full", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   expect(print).toMatch(/\.fold::details-content \{\s*content-visibility: visible;/);
