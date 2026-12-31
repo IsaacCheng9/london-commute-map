@@ -98,7 +98,6 @@ describe("hexLayer", () => {
     expect(evaluate(getHexOutlineColorExpression(), hidden)).toBe("transparent");
   });
 
-
   const engine = new LondonDemoEngine();
   const kingsCross = OFFICE_HUBS.find((h) => h.id === "kings_cross")!;
   const isochrone = engine.computeIsochrone({
@@ -492,7 +491,7 @@ describe("hexLayer", () => {
     expect(cappedSummary.reachableHexes).toBe(0);
   });
 
-  it("switches GeoJSON active rent and budget filtering across bedroom bands without falling back to all", () => {
+  it("switches active rent and budget filtering across bedroom bands without falling back to all", () => {
     const baseCell = isochrone.cells[0]!;
     const cell = {
       ...baseCell,
@@ -549,7 +548,7 @@ describe("hexLayer", () => {
     ).toBe(0);
   });
 
-  it("forwards cell accessMode into GeoJSON feature properties", () => {
+  it("forwards cell accessMode into hexagon properties", () => {
     const baseCell = isochrone.cells[0]!;
     const { accessMode: _omitted, ...withoutAccessMode } = baseCell;
     const hexes = buildHexProperties(
@@ -759,7 +758,7 @@ describe("hexLayer", () => {
     expect(dist(noDataVivid, noDataBeyond)).toBeGreaterThan(35);
   });
 
-  it("applies maxCrimePer1k across GeoJSON, map styling, and reachability summary, and no-ops when hasCrime is false", () => {
+  it("applies maxCrimePer1k across hexagon properties, map styling, and reachability summary, and no-ops when hasCrime is false", () => {
     expect(MAX_CRIME_FILTER_OPTIONS).toEqual([50, 80, 110]);
     expect(isWithinCrimeLimit(45, 50, true)).toBe(true);
     expect(isWithinCrimeLimit(50, 50, true)).toBe(true);
@@ -841,7 +840,7 @@ describe("hexLayer", () => {
     expect(filteredSummary.scheduledReachableHexes).toBe(1);
     expect(filteredSummary.affordableHexes).toBe(1);
 
-    // When hasCrime is false, maxCrimePer1k is ignored across GeoJSON and summary.
+    // When hasCrime is false, maxCrimePer1k is ignored in hexagon properties and the summary.
     const noCrimeHexes = buildHexProperties(cells, {
       mode: "p90",
       maxCutoffMins: 60,

@@ -39,6 +39,7 @@ describe("HexShapes", () => {
   const setFeatureState = vi.fn();
   let values: Map<number, Record<string, unknown>>;
   let shapes: HexShapes;
+  let lost: boolean;
 
   /** Read what the map would colour each loaded shape with. */
   const drawn = () =>
@@ -59,7 +60,12 @@ describe("HexShapes", () => {
     setFeatureState.mockImplementation(({ id }, state) => {
       values.set(id, { ...values.get(id), ...state });
     });
-    const map = { getSource: () => ({ setData }), setFeatureState };
+    lost = false;
+    const getSource = () => {
+      if (lost) throw new Error("no style");
+      return { setData };
+    };
+    const map = { getSource, setFeatureState };
     shapes = new HexShapes(map as unknown as MapLibreMap, "hexes");
   });
 
@@ -127,5 +133,19 @@ describe("HexShapes", () => {
     values.clear();
     shapes.restore();
     expect(drawn()).toEqual({ [A]: colours(area(A)), [B]: undefined });
+  });
+
+  it("loads shapes that were due while the drawing context was lost", () => {
+    shapes.update([area(B)]);
+    lost = true;
+    const latest = [area(A), area(B, { activeMins: 7 })];
+    expect(() => shapes.update(latest)).toThrow("no style");
+    lost = false;
+    shapes.restore();
+    expect(Object.keys(drawn())).toEqual([A, B]);
+    expect(drawn()).toEqual({
+      [A]: colours(latest[0]!),
+      [B]: colours(latest[1]!),
+    });
   });
 });

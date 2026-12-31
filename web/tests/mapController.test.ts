@@ -19,6 +19,7 @@ const mockState = vi.hoisted(() => {
   const addedLayers: Array<Record<string, unknown>> = [];
   const sourceData = new Map<string, unknown[]>();
   const featureStates: unknown[] = [];
+  const filters = new Map<string, unknown>();
   const layoutProps: Array<readonly [string, string, unknown]> = [];
   let renderedFeaturesByLayer = new Map<string, Array<Record<string, unknown>>>();
   let mountAttributionMode: "immediate" | "deferred" = "immediate";
@@ -55,6 +56,7 @@ const mockState = vi.hoisted(() => {
     sourceData,
     layoutProps,
     featureStates,
+    filters,
     getRenderedFeatures: (layers?: readonly string[]) => {
       if (!layers) return [];
       const out: Array<Record<string, unknown>> = [];
@@ -156,7 +158,9 @@ vi.mock("maplibre-gl", () => ({
       setFeatureState(_target: unknown, state: unknown) {
         mockState.featureStates.push(state);
       }
-      setFilter() {}
+      setFilter(layerId: string, filter: unknown) {
+        mockState.filters.set(layerId, filter);
+      }
       setPaintProperty() {}
       setLayoutProperty(layerId: string, name: string, value: unknown) {
         mockState.layoutProps.push([layerId, name, value]);
@@ -593,6 +597,47 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(tooltip.hidden).toBe(true);
     click([shape]);
     expect(onHexClick).toHaveBeenCalledOnce();
+    controller.dispose();
+  });
+
+  it("outlines the selected area only while it is shown", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+    const outlined = () =>
+      (mockState.filters.get("commute-hexes-selected") as unknown[]).at(-1);
+    showHex(controller, {});
+    controller.setSelectedHex(HEX_ID);
+    expect(outlined()).toBe(HEX_ID);
+    controller.setHexData([]);
+    expect(outlined()).toBe("");
+    showHex(controller, {});
+    expect(outlined()).toBe(HEX_ID);
+    controller.dispose();
+  });
+
+  it("labels a transport line above an area that is not shown", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    controller.setTransitLinesVisible(true);
+    fireOnce("style.load");
+    const tooltip = container.querySelector<HTMLElement>(".map-tooltip")!;
+    const shape = showHex(controller, {});
+    mockState.setRenderedFeatures("commute-hexes-fill", [shape]);
+    const hover = () =>
+      mockState.layerListeners.get("mousemove:transit-network-lines")!({
+        point: { x: 100, y: 120 },
+        features: [{ properties: { lineName: "Victoria", mode: "tube" } }],
+      });
+    hover();
+    expect(tooltip.hidden).toBe(true);
+    controller.setHexData([]);
+    hover();
+    expect(tooltip.textContent).toContain("Victoria");
     controller.dispose();
   });
 

@@ -30,14 +30,19 @@ export class HexShapes {
     for (const { h3Index } of hexes) {
       if (!this.ids.has(h3Index)) this.ids.set(h3Index, this.ids.size);
     }
-    if (this.ids.size > loaded) this.loadShapes(loaded > 0);
     const before = this.shown;
     this.shown = new Map(hexes.map((hex) => [hex.h3Index, hex]));
+    if (this.ids.size > loaded) this.loadShapes(loaded > 0);
     this.sendChanges(before);
   }
 
-  /** Send every value again, as MapLibre loses them with its drawing context. */
+  /**
+   * Send every shape and value again after the drawing context was lost.
+   *
+   * MapLibre forgets the values, and can miss shapes that were due meanwhile.
+   */
   restore(): void {
+    this.loadShapes(true);
     this.sendChanges(new Map());
   }
 
