@@ -7,10 +7,12 @@ export function Explain({
   name,
   note,
   className,
+  hidden,
 }: {
   readonly name: string;
   readonly note: string;
   readonly className?: string;
+  readonly hidden?: boolean;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => attachNote(ref.current!), []);
@@ -27,6 +29,7 @@ export function Explain({
       ref={ref}
       type="button"
       className={classNames("figure-info", className)}
+      hidden={hidden}
       {...describeNote(name, note)}
     />
   );

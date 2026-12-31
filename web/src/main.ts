@@ -24,7 +24,7 @@ import { isCompactViewport, isShown } from "./app/viewport";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
 import { hasUrlState } from "./state/urlState";
-import { MapKey } from "./ui/mapKey";
+import { createMapKey } from "./ui/mapKey";
 import { setRideSource } from "./ui/trainFrequency";
 import { addWelcomeGuide } from "./ui/welcomeGuide";
 import { hasSeenWelcome } from "./ui/welcomeSeen";
@@ -249,7 +249,7 @@ function bootstrap(): void {
     setHome: (place) => home.setHome(place),
     editHome: () => {
       sheets.showFilters();
-      controlPanel.currentHome.focusCost();
+      controlPanel.focusHomeCost();
     },
     onExpandChange: (isExpanded) => {
       if (isExpanded) {
@@ -385,7 +385,7 @@ function bootstrap(): void {
 
   // Follow the phone's search box and chips, which are above it on screen.
   bannerHost.append(mapKeyEl);
-  const mapKey = new MapKey(mapKeyEl, changeOverlay, changeMode);
+  const mapKey = createMapKey(mapKeyEl, changeOverlay, changeMode);
   new ResizeObserver(() => {
     // Keep what else sits at the bottom of the map above it.
     bannerHost.style.setProperty("--map-key", `${mapKeyEl.offsetHeight}px`);

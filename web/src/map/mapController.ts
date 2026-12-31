@@ -33,6 +33,7 @@ import {
   type MapOverlayMode,
 } from "./hexLayer";
 import { HexShapes } from "./hexShapes";
+import { HEX_TILE_LAYER, HEX_TILES_URL } from "./hexTiles";
 import {
   PLACE_NAMES_LAYER_ID,
   registerPmtilesProtocol,
@@ -1011,11 +1012,8 @@ export class CommuteMapController {
 
   private setupHexLayers(): void {
     this.map.addSource(HEX_SOURCE_ID, {
-      type: "geojson",
-      data: {
-        type: "FeatureCollection",
-        features: [],
-      },
+      type: "vector",
+      tiles: [HEX_TILES_URL],
     });
 
     // Keep place names above the colours and lines, which would wash them out.
@@ -1026,6 +1024,7 @@ export class CommuteMapController {
       id: HEX_FILL_LAYER_ID,
       type: "fill",
       source: HEX_SOURCE_ID,
+      "source-layer": HEX_TILE_LAYER,
       paint: {
         "fill-color": getHexFillColorExpression(this.overlayMode),
         "fill-opacity": getHexFillOpacityExpression(this.overlayMode),
@@ -1143,6 +1142,7 @@ export class CommuteMapController {
       id: HEX_SELECTED_LAYER_ID,
       type: "line",
       source: HEX_SOURCE_ID,
+      "source-layer": HEX_TILE_LAYER,
       filter: ["==", ["get", "h3Index"], ""],
       paint: {
         "line-color": "#111827",

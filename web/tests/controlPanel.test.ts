@@ -2,17 +2,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
+import { createControlPanel, type ControlPanel } from "../src/ui/controlPanel";
 import {
-  ControlPanel,
   hasNonDefaultFilters,
   hasNonDefaultState,
-  type ControlPanelHandlers,
-} from "../src/ui/controlPanel";
+} from "../src/ui/filters/changed";
+import type { ControlPanelHandlers } from "../src/ui/filters/view";
 import { notes } from "../src/ui/figureInfo";
 import { createLocationSearch } from "../src/ui/search/locationSearch";
 import { readStylesCss } from "./readStylesCss";
 import { matchWidth } from "./setup";
 import { getOfficeHub, hubToPinInput } from "../src/worker/types";
+import { moveSlider } from "./moveSlider";
 
 const EMPTY_SUMMARY: ReachabilitySummary = {
   totalHexes: 1000,
@@ -159,7 +160,7 @@ function mountPanel(overrides: Partial<AppState> = {}) {
   const container = document.createElement("aside");
   document.body.appendChild(container);
   const handlers = makeHandlers();
-  const panel = new ControlPanel(container, handlers);
+  const panel = createControlPanel(container, handlers);
   const state: AppState = { ...createInitialAppState(), ...overrides };
   panel.update(state, EMPTY_SUMMARY);
   const toggleBtn = container.querySelector<HTMLButtonElement>(
@@ -295,7 +296,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     const { panel, container } = createPanel({
       quickTripPlaces: [{ lat: 51.5, lng: -0.1, label: "Gym" }],
     });
-    panel.quickTrips.focusLastName();
+    panel.focusLastTrip();
     expect(container.querySelector<HTMLDetailsElement>(".fold")!.open).toBe(true);
   });
 
@@ -542,7 +543,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     const { container, handlers, panel, toggleBtn, bodyEl } = createPanel({
       mobileSheetExpanded: false,
     });
-    const bodyRemoveSpy = vi.spyOn(bodyEl, "removeEventListener");
 
     toggleBtn.dispatchEvent(pointerEvent("pointerdown", { clientY: 780 }));
     window.dispatchEvent(pointerEvent("pointermove", { clientY: 740 }));
@@ -558,14 +558,15 @@ describe("ControlPanel mobile bottom sheet", () => {
       "pointercancel",
       expect.any(Function),
     );
-    expect(bodyRemoveSpy).toHaveBeenCalledWith(
-      "touchmove",
-      expect.any(Function),
-    );
 
     // Events fired after dispose() are ignored without throwing.
     window.dispatchEvent(pointerEvent("pointerup", { clientY: 700 }));
     toggleBtn.click();
+    for (const part of [toggleBtn, bodyEl]) {
+      part.dispatchEvent(pointerEvent("pointerdown", { clientY: 780 }));
+      window.dispatchEvent(pointerEvent("pointermove", { clientY: 740 }));
+      window.dispatchEvent(pointerEvent("pointerup", { clientY: 700 }));
+    }
     expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
   });
 
@@ -1060,11 +1061,11 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(container.querySelector(".access-ways p")!.getAttribute("role")).toBe("status");
     drive.click();
     expect(handlers.onAccessModeChange).toHaveBeenLastCalledWith("walk,drive");
+    panel.update({ ...state, accessMode: "walk,drive" }, EMPTY_SUMMARY);
     cycle.click();
     expect(handlers.onAccessModeChange).toHaveBeenLastCalledWith("walk,cycle,drive");
 
-    slider.value = "15";
-    slider.dispatchEvent(new Event("input"));
+    moveSlider(slider, 15);
     expect(handlers.onMaxAccessMinsChange).toHaveBeenCalledWith(15);
 
     const show = (more: Partial<AppState>) => {
@@ -1116,7 +1117,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       ["", null],
     ] as const) {
       changes.value = value;
-      changes.dispatchEvent(new Event("change"));
+      changes.dispatchEvent(new Event("change", { bubbles: true }));
       expect(handlers.onMaxChangesChange).toHaveBeenLastCalledWith(expected);
     }
     panel.update({ ...state, maxChanges: 1 }, EMPTY_SUMMARY);
@@ -1418,7 +1419,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     const field = container.querySelector(".quick-trips input")!;
     // It is the last group, so it may be below the part of the panel in view.
     const scroll = (field.scrollIntoView = vi.fn());
-    panel.quickTrips.focusLastName();
+    panel.focusLastTrip();
     expect(scroll).toHaveBeenCalledOnce();
     for (const fold of [field.closest(".fold")!, field.closest(".fold--group")!]) {
       expect((fold as HTMLDetailsElement).open).toBe(true);
@@ -1462,7 +1463,7 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     // Switching trip via compact select invokes onTripChange.
     tripSelect.value = "evening";
-    tripSelect.dispatchEvent(new Event("change"));
+    tripSelect.dispatchEvent(new Event("change", { bubbles: true }));
     expect(handlers.onTripChange).toHaveBeenCalledWith("evening");
 
     panel.update({ ...state, trip: "evening" }, EMPTY_SUMMARY);
@@ -1510,8 +1511,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(busHint.hidden).toBe(true);
 
     // Unchecking invokes handler and enables Reset when state updates.
-    busInput.checked = false;
-    busInput.dispatchEvent(new Event("change"));
+    busInput.click();
     expect(handlers.onToggleIncludeBuses).toHaveBeenCalledWith(false);
 
     const busesOffState: AppState = {
@@ -1631,8 +1631,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     );
     expect(linesInput.checked).toBe(false);
 
-    linesInput.checked = true;
-    linesInput.dispatchEvent(new Event("change"));
+    linesInput.click();
     expect(handlers.onToggleTransitLines).toHaveBeenCalledWith(true);
 
     const linesOnState: AppState = { ...state, showTransitLines: true };
@@ -1725,7 +1724,7 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     const container = document.createElement("aside");
     document.body.appendChild(container);
-    const panel = new ControlPanel(container, {
+    const panel = createControlPanel(container, {
       ...makeHandlers(),
       onSaveSearch,
       onApplySavedSearch,
@@ -1764,7 +1763,7 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     // Submitting the form invokes onSaveSearch and clears the input.
     input.value = "City Budget";
-    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     expect(onSaveSearch).toHaveBeenCalledWith("City Budget");
     expect(input.value).toBe("");
 
@@ -1830,6 +1829,202 @@ describe("ControlPanel mobile bottom sheet", () => {
   });
 });
 
+describe("ControlPanel header", () => {
+  const mounted: ControlPanel[] = [];
+
+  afterEach(() => {
+    while (mounted.length > 0) mounted.pop()!.dispose();
+    document.body.innerHTML = "";
+  });
+
+  function openSaved(...names: string[]) {
+    const ctx = mountPanel({ mobileSheetExpanded: true });
+    mounted.push(ctx.panel);
+    const { container, handlers, panel } = ctx;
+    let searches = names.map((name) => ({ id: name, name, query: "", savedAt: 1 }));
+    panel.setSavedSearches(searches);
+    Object.assign(handlers, {
+      onDeleteSavedSearch: (id: string) => {
+        searches = searches.filter((search) => search.id !== id);
+        panel.setSavedSearches(searches);
+      },
+    });
+    const press = (selector: string) => {
+      const button = container.querySelector<HTMLButtonElement>(selector)!;
+      button.focus();
+      button.click();
+    };
+    press(".header-action-btn--saved");
+    const menu = container.querySelector<HTMLElement>("#saved-searches-popover")!;
+    return { ...ctx, menu, press };
+  }
+
+  it("ignores a late answer to an earlier press of Share link", async () => {
+    const { container, handlers, panel } = mountPanel();
+    mounted.push(panel);
+    let failFirst!: (copied: boolean) => void;
+    vi.mocked(handlers.onShareLink).mockReturnValueOnce(
+      new Promise((resolve) => (failFirst = resolve)),
+    );
+    const button = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--share",
+    )!;
+    button.click();
+    button.click();
+    await vi.waitFor(() => expect(button.textContent).toBe("Link copied"));
+    failFirst(false);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(button.textContent).toBe("Link copied");
+  });
+
+  it("only closes the phone's filters when they are open", () => {
+    const { container, handlers, panel, state } = mountPanel();
+    mounted.push(panel);
+    const button = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--close",
+    )!;
+    button.click();
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+    panel.update({ ...state, mobileSheetExpanded: true }, EMPTY_SUMMARY);
+    button.click();
+    expect(handlers.onToggleMobileSheet).toHaveBeenCalledOnce();
+  });
+
+  it("closes the saved searches with the phone's filters", () => {
+    const { menu, panel, state } = openSaved();
+    panel.update({ ...state }, EMPTY_SUMMARY);
+    expect(menu.hidden).toBe(false);
+    panel.update({ ...state, mobileSheetExpanded: false }, EMPTY_SUMMARY);
+    expect(menu.hidden).toBe(true);
+  });
+
+  it("keeps the Escape that closes the saved searches from the panels behind", () => {
+    const { menu } = openSaved();
+    const onKeyDown = vi.fn();
+    window.addEventListener("keydown", onKeyDown);
+    const pressEscape = () =>
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    pressEscape();
+    expect(menu.hidden).toBe(true);
+    expect(onKeyDown).not.toHaveBeenCalled();
+    pressEscape();
+    expect(onKeyDown).toHaveBeenCalledOnce();
+    window.removeEventListener("keydown", onKeyDown);
+  });
+
+  it("moves the focus on from a deleted search, and stays open", () => {
+    const { menu, press } = openSaved("Bank", "Soho");
+    press(".saved-searches-item__delete");
+    expect(document.activeElement!.textContent).toBe("Soho");
+    press(".saved-searches-item__delete");
+    expect(document.activeElement).toBe(menu.querySelector("input"));
+    expect(menu.hidden).toBe(false);
+  });
+});
+
+describe("ControlPanel settings", () => {
+  const mounted: ControlPanel[] = [];
+
+  afterEach(() => {
+    while (mounted.length > 0) mounted.pop()!.dispose();
+    document.body.innerHTML = "";
+  });
+
+  function mount(overrides: Partial<AppState>) {
+    const ctx = mountPanel(overrides);
+    mounted.push(ctx.panel);
+    const el = <T extends HTMLElement>(selector: string) =>
+      ctx.container.querySelector<T>(selector)!;
+    /** Type in a box and leave it, as for a press on something else. */
+    const type = (box: HTMLInputElement, text: string) => {
+      box.value = text;
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    return { ...ctx, el, type };
+  }
+
+  it("offers every commute, rent and office walk that a link can hold", () => {
+    const { el } = mount({});
+    const range = (selector: string) => {
+      const { min, max, step } = el<HTMLInputElement>(selector);
+      return [min, max, step];
+    };
+    expect(range("#cutoff-slider")).toEqual(["15", "120", "5"]);
+    expect(range("#rent-slider")).toEqual(["1000", "4000", "100"]);
+    const walks = [...el<HTMLSelectElement>(".office-walk select").options];
+    expect(walks.map((walk) => Number(walk.value))).toEqual(
+      Array.from({ length: 31 }, (_, mins) => mins),
+    );
+  });
+
+  it("says when no rent is left out, and names the highest one otherwise", () => {
+    const { el, panel, state } = mount({ maxRentGbp: 1800 });
+    const field = () => el("#rent-slider").closest(".slider-field")!.textContent;
+    expect(field()).toContain("\u2264\u00a31,800/mo");
+    const { maxRentGbp } = createInitialAppState();
+    panel.update({ ...state, maxRentGbp }, EMPTY_SUMMARY);
+    expect(field()).toContain("All rents");
+  });
+
+  it("takes a parking price only if it is one", () => {
+    const { el, handlers, type } = mount({ accessMode: "drive" });
+    const onParkingChange = vi.fn();
+    Object.assign(handlers, { onParkingChange });
+    const box = el<HTMLInputElement>("input[inputmode='decimal'][maxlength='10']");
+    const before = box.value;
+    type(box, "free");
+    expect(onParkingChange).not.toHaveBeenCalled();
+    expect(box.value).toBe(before);
+    type(box, "4.50");
+    expect(onParkingChange).toHaveBeenCalledExactlyOnceWith(4.5);
+  });
+
+  it("adds an area limit to the others, and offers them while data loads", () => {
+    const { el, handlers } = mount({
+      areaFigures: undefined,
+      areaLimits: { maxNo2: 18 },
+    });
+    const onAreaLimitsChange = vi.fn();
+    Object.assign(handlers, { onAreaLimitsChange });
+    const park = el<HTMLSelectElement>("#area-limit-maxPark");
+    expect(park.disabled).toBe(false);
+    park.value = "10";
+    park.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(onAreaLimitsChange).toHaveBeenCalledWith({ maxNo2: 18, maxPark: 10 });
+    const no2 = el<HTMLSelectElement>("#area-limit-maxNo2");
+    no2.value = "";
+    no2.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(onAreaLimitsChange).toHaveBeenLastCalledWith({});
+  });
+
+  it("keeps the button that a press reaches as it takes a quick trip's new name", () => {
+    const place = (label: string) => ({ lat: 51.5, lng: -0.1, label });
+    const { el, handlers, panel, state, type } = mount({
+      quickTripPlaces: [place("Bank"), place("Soho")],
+    });
+    Object.assign(handlers, {
+      onQuickTripsChange: (quickTripPlaces: AppState["quickTripPlaces"]) =>
+        panel.update({ ...state, quickTripPlaces }, EMPTY_SUMMARY),
+    });
+    const remove = el(".quick-trips__row button");
+    type(el(".quick-trips__row input"), "Work");
+    expect(remove.isConnected).toBe(true);
+    expect(remove.getAttribute("aria-label")).toBe("Remove Work");
+    remove.focus();
+    remove.click();
+    expect(el<HTMLInputElement>(".quick-trips__row input").value).toBe("Soho");
+    expect(document.activeElement).toBe(el(".quick-trips .pin-drop-btn"));
+  });
+
+  it("ignores changes that arrive once the page is closing", () => {
+    const { panel, state } = mountPanel();
+    panel.dispose();
+    expect(() => panel.update({ ...state }, EMPTY_SUMMARY)).not.toThrow();
+  });
+});
+
 describe("ControlPanel explanations", () => {
   afterEach(() => {
     document.body.innerHTML = "";
@@ -1849,6 +2044,14 @@ describe("ControlPanel explanations", () => {
     const { container, panel } = mountPanel();
     expect(noteFor(container, label)).toBe(note);
     expect(container.querySelectorAll(".figure-info")).toHaveLength(4);
+    panel.dispose();
+  });
+
+  it("names a heading by its words, without its button's", () => {
+    const { container, panel } = mountPanel();
+    const heading = container.querySelector("h2:has(.figure-info)")!;
+    expect(heading.getAttribute("aria-label")).toBe(heading.textContent);
+    expect(heading.textContent).toBe("When you travel");
     panel.dispose();
   });
 

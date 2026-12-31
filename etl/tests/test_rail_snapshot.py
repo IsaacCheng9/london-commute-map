@@ -453,7 +453,7 @@ def test_refresh_adds_rail_only_when_asked(
 
 
 def test_late_trains_get_a_file_that_the_manifest_lists(tmp_path: Path) -> None:
-    """Add the file for an ordinary weeknight only, and drop a stale one."""
+    """Add a weeknight and a Saturday, unless the weekday is a Friday."""
     out = tmp_path / "out"
     options: dict[str, Any] = {
         "out_dir": out,
@@ -467,7 +467,7 @@ def test_late_trains_get_a_file_that_the_manifest_lists(tmp_path: Path) -> None:
     assert built.manifest.has_late_trains
     # Allow only this file's own delays: none, as nobody knows them this late.
     late = (out / "timetable_late.bin").read_bytes()
-    assert snapshot.parse_timetable_binary(late, num_delay_profiles=0).num_trips == 3
+    assert snapshot.parse_timetable_binary(late, num_delay_profiles=0).num_trips == 6
 
     plan = snapshot.publish_snapshot(snapshot_dir=out, dry_run=True).uploads
     names = [upload.filename for upload in plan]

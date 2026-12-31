@@ -1,0 +1,141 @@
+/** Hide areas by total cost, nearby schools and parks, and air quality. */
+import {
+  AREA_LIMIT_CHOICES,
+  AREA_LIMIT_KEYS,
+  describeAreaLimits,
+  findLimitColumn,
+  limitSchoolRating,
+  type AreaLimitKey,
+} from "../../map/areaLimits";
+import { Explain } from "../explain";
+import { notes } from "../figureInfo";
+import { describeRating } from "../schoolOptions";
+import type { OptionGroup } from "./options";
+import type { FilterProps } from "./view";
+
+const walkField = (label: string) => ({
+  label,
+  note: undefined,
+  nameChoice: (mins: number) => `Within ${mins} min walk`,
+});
+
+/** What each limit is called, explained with and offers. */
+const FIELDS = {
+  maxTotal: {
+    label: "Max total cost",
+    note: notes.areaTotal,
+    nameChoice: (gbp: number) => `Up to \u00a3${gbp.toLocaleString("en-GB")}/mo`,
+  },
+  maxPrimary: walkField("Primary school"),
+  maxSecondary: walkField("Secondary school"),
+  maxPark: walkField("Sizeable park"),
+  maxNo2: {
+    label: "Air quality (NO\u2082)",
+    note: notes.no2,
+    nameChoice: (ugm3: number) => `Up to ${ugm3} \u00b5g/m\u00b3`,
+  },
+} satisfies Record<AreaLimitKey, unknown>;
+
+/** Choose one limit. Only links set one that the map's data can't use. */
+function LimitField({
+  limitKey,
+  limit,
+  isDisabled,
+  onChange,
+}: {
+  readonly limitKey: AreaLimitKey;
+  readonly limit: number | undefined;
+  readonly isDisabled: boolean;
+  readonly onChange: (limit: number | undefined) => void;
+}) {
+  const { label, note, nameChoice } = FIELDS[limitKey];
+  const id = `area-limit-${limitKey}`;
+  return (
+    <div className="slider-field" data-area-limit={limitKey}>
+      <div className="slider-row">
+        <label htmlFor={id}>{label}</label>
+        {note && <Explain name={label} note={note} />}
+      </div>
+      <select
+        id={id}
+        className="time-row__select"
+        disabled={isDisabled}
+        value={(!isDisabled && limit) || ""}
+        onChange={({ currentTarget: { value } }) =>
+          onChange(value ? Number(value) : undefined)
+        }
+      >
+        <option value="">
+          {/* Say when a link's limit has no effect, as the menu clears it. */}
+          {!isDisabled
+            ? "Any"
+            : limit === undefined
+              ? "Not available"
+              : "Limit not available"}
+        </option>
+        {AREA_LIMIT_CHOICES[limitKey].map((choice) => (
+          <option key={choice} value={choice}>
+            {nameChoice(choice)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function AreaLimitControls({ state, handlers }: FilterProps) {
+  const { areaFigures: figures, areaLimits: limits, schoolKey } = state;
+  // Undefined means the data is still loading, so leave the choices usable.
+  const lacks = (key: AreaLimitKey) =>
+    figures === null ||
+    (figures !== undefined && !findLimitColumn(figures, key, schoolKey));
+  if (AREA_LIMIT_KEYS.every(lacks)) {
+    return (
+      <div className="area-limits">
+        <p className="snap-caption">Not available in this map's data</p>
+      </div>
+    );
+  }
+  const rating = figures
+    ? limitSchoolRating(figures, schoolKey)
+    : schoolKey.split("_")[0]!;
+  return (
+    <div className="area-limits">
+      <div className="area-limits__fields">
+        {AREA_LIMIT_KEYS.map((key) => (
+          <LimitField
+            key={key}
+            limitKey={key}
+            limit={limits[key]}
+            isDisabled={lacks(key)}
+            onChange={(limit) => {
+              const { [key]: _, ...others } = limits;
+              handlers.onAreaLimitsChange?.(
+                limit === undefined ? others : { ...others, [key]: limit },
+              );
+            }}
+          />
+        ))}
+      </div>
+      <p className="snap-caption">
+        {lacks("maxPrimary") && lacks("maxSecondary")
+          ? ""
+          : `Minimum school rating: ${describeRating(rating)}. Change it beside the school figure in any area's details. `}
+        Areas without a figure are hidden.
+      </p>
+    </div>
+  );
+}
+
+export const areaLimits: OptionGroup = {
+  title: "Cost, schools, parks and air",
+  settings: [
+    {
+      // Count each limit, as they are separate choices.
+      countChanged: (state) => Object.keys(state.areaLimits).length,
+      describe: ({ state }) =>
+        describeAreaLimits(state.areaFigures, state.areaLimits, state.schoolKey),
+    },
+  ],
+  Controls: AreaLimitControls,
+};

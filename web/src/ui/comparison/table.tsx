@@ -80,7 +80,7 @@ export function Table({
       />
       <RowGroup
         title="Quick trips"
-        rows={listQuickTripRows(view, columns)}
+        rows={listQuickTripRows(view, columns, handlers)}
         columns={columns}
         opensAll={opensAll}
       />

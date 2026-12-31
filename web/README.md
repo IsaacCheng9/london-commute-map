@@ -13,13 +13,15 @@ To run it, follow [Run It Locally](../README.md#run-it-locally) in the main READ
 | [`src/main.ts`](src/main.ts) | Creates the parts below and connects them |
 | `src/app/` | What the app does: one file for each job, such as opening an area (`areaDetails.ts`), working out the map's times (`mapTimes.ts`) or deciding which panels are open (`sheets.ts`). They share the state in `store.ts` |
 | `src/ui/` | What people see: panels, sections and wording, plus the fares and other typed-in figures |
-| `src/map/` | Drawing the map, its colours, the routes and the area limits. `areaAspects.ts` compares areas on things such as noise and green space, `aspectScales.ts` gives each one its colours, `areaDescription.ts` turns what stands out into a sentence, and `whatMatters.ts` ranks areas by the ones someone picks |
+| `src/map/` | Drawing the map, its colours, the routes and the area limits. `hexTiles.ts` cuts the areas into map tiles in a worker, each when the map asks for it, as MapLibre would keep a copy of every area at every zoom. `areaAspects.ts` compares areas on things such as noise and green space, `aspectScales.ts` gives each one its colours, `areaDescription.ts` turns what stands out into a sentence, and `whatMatters.ts` ranks areas by the ones someone picks |
 | `src/state/` | The settings, links, and what the browser stores |
 | `src/worker/` | Loading the data and running the engine, away from the page |
 | `tests/` | Vitest tests |
 | `bench/` | [Speed checks](#speed-checks) |
 
-Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. Files that end in `.tsx` are drawn with [React](https://react.dev): the area details, the comparison, Top areas, the search box, the dialogs, and the home and flats in the filters. Their components turn the latest settings and results into the page, and keep no copy of them. React changes only what differs, and so keeps focus and open boxes. In windows at least 1,280 pixels wide, `ui/expandButton.tsx` lets a panel grow over most of the map: the area details then open every section in two or three columns, and `Top areas` sets its best five side by side in the comparison's own table, until they shrink again. The rest of the filters are due to move to React too.
+Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. Files that end in `.tsx` are drawn with [React](https://react.dev): the area details, the comparison, Top areas, the map's key, the search box, the dialogs and the filters. Their components turn the latest settings and results into the page, and keep no copy of them. React changes only what differs, and so keeps focus and open boxes. In windows at least 1,280 pixels wide, `ui/expandButton.tsx` lets a panel grow over most of the map: the area details then open every section in two or three columns, and `Top areas` sets its best five side by side in the comparison's own table, until they shrink again. The phone's top bar, the live TfL status and the notices on the map still draw themselves.
+
+The filters, in `src/ui/filters/`, have a file for each section, and `controlPanel.tsx` puts them together. To add a setting under More options, add two things to its group's file, such as `trains.tsx`: an entry that says when it counts as changed and how to describe it, and its control. That covers the drawing. A new setting also needs its starting value in `state/appState.ts`, its place in links in `state/urlState.ts` and `URL_SYNCED_KEYS` in `app/store.ts`, its handler's type in `ui/filters/view.ts`, and what happens when it changes in `app/filters.ts` and `app/settings.ts`. `fields.tsx` has the sliders, menus, tick boxes and text boxes to build it from.
 
 The search, in `src/ui/search/`, keeps its rules away from its drawing: `places.ts` matches and joins places, `lookups.ts` asks other sites for them, and `searcher.ts` decides what the box shows and what each key does.
 
@@ -55,8 +57,11 @@ The first map waits only for the engine, `manifest.json` and the [four core file
 
 - Until the first three arrive, panels say that they are loading, and a map that needs them says `Updating…`.
 - A snapshot whose manifest has no usable `stationAreas` loads the first three before the first map, because cycling times help to place its stations.
+- On a slow connection, the street map waits for the core files and the engine, so that it doesn't slow them down. A connection counts as slow if the small file that lists the map's tiles takes 500 ms or more. The tiles then load as soon as the core files arrive or fail, or after 10 seconds, whichever comes first. OpenStreetMap's tiles don't wait.
+- The cycling, crime and neighbourhood files have 30 seconds to arrive, and the page goes without any that take longer.
 - When the manifest lists `compactFiles`, the worker downloads the smaller [compact copies](../etl/README.md#compact-copies), restores them and checks their SHA-256. If one is missing or wrong, it downloads the original, and if that is wrong too, the file counts as failed.
 - Who lives near each area comes with the site instead ([`people.json`](../etl/README.md#who-lives-nearby), about 300 KB), so any snapshot works with it. It loads when an area is opened or compared. If that fails, the figures are left out and the next drawing tries again.
+- The engine makes its own copy of each file, so the worker keeps only what the page still reads. A new walking speed replaces the engine's walks, not the whole engine.
 - The panel's footer shows the date of the data. A missing or unreadable manifest doesn't stop the core files from loading.
 
 ### When Something Can't Load
@@ -158,6 +163,7 @@ Area details and the comparison say when to leave work for the last train on a w
 - A last train that takes over 30 minutes longer than the usual late one is skipped for the one before.
 - Where trains keep running after 02:15, it says how far apart they are instead. With two workplaces, it covers the first.
 - Nothing shows within walking distance of work or near the same station.
+- Under `Quick Trips`, a line gives the last Saturday train from Soho wherever you work. Like the other quick trips, it ignores the limit on changes and always includes high-speed trains. It comes from one ordinary Saturday, so engineering work, which is common at weekends, can move the real one. Fridays differ too much to share it, and data without a Saturday leaves it out.
 
 ### Other Arrival Times
 

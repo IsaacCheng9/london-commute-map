@@ -8,7 +8,7 @@ import {
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
 import { parseOfficeDays } from "../ui/officeDays";
 import { withOfficeWalk } from "../ui/officeWalk";
-import { parseParkingGbp } from "../ui/parkingRow";
+import { parseParkingGbp } from "../ui/parkingPrice";
 import { parseRailcard } from "../ui/railcard";
 import { SORT_CHOICES, type ShortlistSortBy } from "../ui/topAreas/ranking";
 import {

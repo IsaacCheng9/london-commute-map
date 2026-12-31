@@ -156,9 +156,13 @@ export function getCommuteSection(
         <Times view={view} onModeChange={onModeChange} />
         <StoppedLine view={view} />
         {normalRoute && <p className="normal-route">{normalRoute}</p>}
-        {lastTrain && (
+        {lastTrain?.weeknight && (
           <p className="last-train">
-            {formatLastTrain(lastTrain, pinB ? pinA.label : undefined)}
+            {formatLastTrain(
+              lastTrain.weeknight,
+              "weeknight",
+              pinB ? `home from ${pinA.label}` : "home",
+            )}
             <Explain name="last train home" note={notes.lastTrain} />
           </p>
         )}

@@ -5,14 +5,14 @@ export function roundLastTrain({ leaveMins }: LastTrain): number {
   return Math.floor(leaveMins / 5) * 5;
 }
 
-/** Say when to leave for the last train home, from the first of two workplaces. */
+/** Say when to leave for the last train, such as 'home' or 'from Soho'. */
 export function formatLastTrain(
   train: LastTrain,
-  workplace: string | undefined,
+  night: "Saturday" | "weeknight",
+  where: string,
 ): string {
-  const from = workplace ? ` from ${workplace}` : "";
   const gap = Math.ceil((train.nightGapMins ?? 0) / 5) * 5;
   return gap
-    ? `Weeknight trains home${from} run all night, up to ${gap} min apart`
-    : `Last weeknight train home${from}: leave by about ${formatClockMins(roundLastTrain(train))}`;
+    ? `${night[0]!.toUpperCase()}${night.slice(1)} trains ${where} run all night, up to ${gap} min apart`
+    : `Last ${night} train ${where}: leave by about ${formatClockMins(roundLastTrain(train))}`;
 }

@@ -1,7 +1,7 @@
 /** Choose how to rank areas, what counts the most and how much crime is OK. */
-import type { ComponentProps } from "react";
 import { NO_TOTALS_TITLE } from "../../map/areaLimits";
 import { MAX_CRIME_FILTER_OPTIONS } from "../../map/hexLayer";
+import { Choice } from "../choice";
 import { classNames } from "../classNames";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
@@ -17,22 +17,6 @@ import {
   resolveEffectiveShortlistWeights,
   type ShortlistWeights,
 } from "./weights";
-
-/** One of a few choices, which stays pressed while it is the chosen one. */
-function Choice({
-  className,
-  isChosen,
-  ...button
-}: ComponentProps<"button"> & { readonly isChosen: boolean }) {
-  return (
-    <button
-      type="button"
-      className={classNames(className, isChosen && "is-active")}
-      aria-pressed={isChosen}
-      {...button}
-    />
-  );
-}
 
 export function SortChoices({
   view,

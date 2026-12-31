@@ -1,15 +1,15 @@
 import { HIGH_SPEED_SHIFT } from "./highSpeed";
-import { hasTripsInWindow } from "./routeStops";
+import { SATURDAY_LATE_MASK, hasTripsInWindow } from "./routeStops";
 import {
   fetchBinaryAssetWithTimeout,
   fetchCompactAsset,
   type SnapshotManifest,
 } from "./snapshotClient";
-import type { LastTrain, LastTrainSearch } from "./types";
+import type { LastTrain, LastTrainSearch, LastTrains } from "./types";
 import type { LateTrainsRouter, WasmEngine, WasmRouterBindings } from "./wasmEngine";
 
 const TIMEOUT_MS = 20_000;
-/** The WINDOW_WEEKDAY_PM mask, which timetable_late.bin uses for the night. */
+/** The WINDOW_WEEKDAY_PM mask, which timetable_late.bin uses for the weeknight. */
 const WEEKNIGHT_MASK = 4;
 /** Skip a last train that takes this much longer than the usual late one. */
 const MAX_EXTRA_MINS = 30;
@@ -55,11 +55,13 @@ export function chooseLastTrain(
   return { leaveMins: last, ...(isAllNight && { nightGapMins }) };
 }
 
-/** Find an area's last train, or nothing if none is known or needed. */
+type LateTrip = ReturnType<WasmEngine["lateTrip"]>;
+
+/** Find an area's last trains, leaving out any not known or needed. */
 export type LastTrainFinder = (
-  trip: ReturnType<WasmEngine["lateTrip"]>,
+  trips: Readonly<Record<keyof LastTrains, LateTrip>>,
   search: LastTrainSearch,
-) => LastTrain | undefined;
+) => LastTrains;
 
 /** Download the late trains. Find none if this engine can't read the file. */
 export async function loadLastTrains(
@@ -78,12 +80,18 @@ export async function loadLastTrains(
   try {
     router = new LateTrains!(timetable);
   } catch {
-    return () => undefined;
+    return () => ({});
   }
   const highSpeed = hasTripsInWindow(timetable, 0xff << HIGH_SPEED_SHIFT);
-  return ({ targets, homeStops }, search) => {
+  // Older data has only the weeknight.
+  const hasSaturday = hasTripsInWindow(timetable, SATURDAY_LATE_MASK);
+  const find = (
+    { targets, homeStops }: LateTrip,
+    night: number,
+    search: LastTrainSearch,
+  ) => {
     const shift = highSpeed && search.includeHighSpeed ? HIGH_SPEED_SHIFT : 0;
-    const mask = WEEKNIGHT_MASK << shift;
+    const mask = night << shift;
     const changes = search.maxChanges ?? undefined;
     return chooseLastTrain(
       targets.map(({ stop, snapWalkMins }) => [
@@ -92,4 +100,15 @@ export async function loadLastTrains(
       ]),
     );
   };
+  return ({ weeknight, saturday }, search) => ({
+    weeknight: find(weeknight, WEEKNIGHT_MASK, search),
+    // Match the 23:30 trip shown above it, which also ignores these settings.
+    saturday: hasSaturday
+      ? find(saturday, SATURDAY_LATE_MASK, {
+          ...search,
+          maxChanges: null,
+          includeHighSpeed: true,
+        })
+      : undefined,
+  });
 }
