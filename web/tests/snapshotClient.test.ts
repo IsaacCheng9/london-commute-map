@@ -18,6 +18,7 @@ import {
   LCMN_VERSION_V5,
   LCMN_VERSION_V6,
   LCMN_VERSION_V7,
+  LCMN_VERSION_V8,
   LCMR_HEADER_BYTES,
   LCMR_VERSION_V1,
   LCMR_VERSION_V2,
@@ -326,6 +327,7 @@ function buildRawLcmn(params: {
   columnsV6?: readonly (readonly number[])[];
   /** Two bytes each, unlike the columns before them. */
   columnsV7?: readonly (readonly number[])[];
+  greenSpacePct?: readonly number[];
   stringTable: readonly string[];
   version?: number;
   flags?: number;
@@ -400,7 +402,7 @@ function buildRawLcmn(params: {
     }
     offset += 2 * n;
   }
-  if (version >= LCMN_VERSION_V2 && version <= LCMN_VERSION_V7) {
+  if (version >= LCMN_VERSION_V2 && version <= LCMN_VERSION_V8) {
     for (const col of [
       params.schoolWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
       params.gpWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
@@ -416,11 +418,15 @@ function buildRawLcmn(params: {
       offset += n;
     }
   }
-  if (version === LCMN_VERSION_V7) {
+  if (version >= LCMN_VERSION_V7 && version <= LCMN_VERSION_V8) {
     for (const value of params.columnsV7!.flat()) {
       view.setUint16(offset, value, true);
       offset += 2;
     }
+  }
+  if (version === LCMN_VERSION_V8) {
+    bytes.set(params.greenSpacePct!, offset);
+    offset += n;
   }
   bytes.set(strBytes, offset);
   return buf;
@@ -2436,7 +2442,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       /mismatch/i,
     );
     expect(() =>
-      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 8 })),
+      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 9 })),
     ).toThrow(/version/i);
     expect(() =>
       parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 0 })),
@@ -2709,7 +2715,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     );
   });
 
-  it("reads the LCMN v3 to v7 columns in order and rejects damaged files", () => {
+  it("reads the LCMN v3 to v8 columns in order and rejects damaged files", () => {
     const params = {
       version: LCMN_VERSION_V3,
       h3Values: sortedBigInts.slice(0, 2),
@@ -2780,7 +2786,11 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(
       /LCMN v7 byte length mismatch/,
     );
-    relabelled[4] = 8;
+    relabelled[4] = LCMN_VERSION_V8;
+    expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(
+      /LCMN v8 byte length mismatch/,
+    );
+    relabelled[4] = 9;
     expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(/version/i);
 
     // An older file says nothing about noise or flooding.
@@ -2849,7 +2859,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     // Nor how many pubs, restaurants and cafes are nearby. A count of 255 is
     // not a gap, as these columns have two bytes.
     expect(parsedV6).not.toHaveProperty("goingOut");
-    const v7Bytes = buildRawLcmn({
+    const v7 = {
       ...v6,
       version: LCMN_VERSION_V7,
       columnsV7: [
@@ -2857,9 +2867,11 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         [255, 896],
         [NEIGHBOURHOOD_NO_DATA_U16, 1],
       ],
-    });
+    };
+    const v7Bytes = buildRawLcmn(v7);
     expect(v7Bytes.byteLength).toBe(LCMN_HEADER_BYTES + 2 * 46 + 3);
-    expect(parseNeighbourhoodBinary(v7Bytes)).toEqual({
+    const parsedV7 = parseNeighbourhoodBinary(v7Bytes);
+    expect(parsedV7).toEqual({
       ...parsedV6,
       header: { ...header, version: 7 },
       goingOut: {
@@ -2868,6 +2880,24 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         cafes: new Uint16Array([NEIGHBOURHOOD_NO_DATA_U16, 1]),
       },
     });
+
+    // Nor how much of the land nearby is green space, where 0 is not a gap.
+    expect(parsedV7).not.toHaveProperty("greenSpacePct");
+    const v8 = {
+      ...v7,
+      version: LCMN_VERSION_V8,
+      greenSpacePct: [0, NEIGHBOURHOOD_NO_DATA_U8],
+    };
+    const v8Bytes = buildRawLcmn(v8);
+    expect(v8Bytes.byteLength).toBe(LCMN_HEADER_BYTES + 2 * 47 + 3);
+    expect(parseNeighbourhoodBinary(v8Bytes)).toEqual({
+      ...parsedV7,
+      header: { ...header, version: 8 },
+      greenSpacePct: new Uint8Array([0, NEIGHBOURHOOD_NO_DATA_U8]),
+    });
+    expect(() =>
+      parseNeighbourhoodBinary(buildRawLcmn({ ...v8, greenSpacePct: [0, 101] })),
+    ).toThrow(/green_space_pct/);
   });
 
   it("reads station areas and ignores malformed ones without rejecting the manifest", () => {

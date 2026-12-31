@@ -560,6 +560,11 @@ export interface NeighbourhoodSummary {
   readonly broadband30Pct?: number | null;
   /** Null means unknown for this area; omitted by older data. */
   readonly goingOut?: GoingOut | null;
+  /**
+   * Share of the land within a 15-minute walk that is green space anyone can
+   * use. Null means unknown for this area; omitted by older data.
+   */
+  readonly greenSpacePct?: number | null;
   readonly medianDownloadMbps?: number;
   readonly no2Ugm3?: number;
   readonly pm25Ugm3?: number;

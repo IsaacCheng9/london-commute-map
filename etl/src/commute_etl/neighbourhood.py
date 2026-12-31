@@ -1,4 +1,4 @@
-"""Neighbourhood data for London and nearby towns to H3 Res-9 ETL (LCMN v7)."""
+"""Neighbourhood data for London and nearby towns to H3 Res-9 ETL (LCMN v8)."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ from h3.api import basic_int as h3_int
 from pyproj import Transformer
 
 from commute_etl.crime import GREATER_LONDON_LOCAL_AUTHORITIES
+from commute_etl.green_space import green_space_shares
 from commute_etl.housing_prep import (
     DEFAULT_LONDON_BBOX,
     BBox,
@@ -90,7 +91,8 @@ NEIGHBOURHOOD_BIN_VERSION_V4 = 4
 NEIGHBOURHOOD_BIN_VERSION_V5 = 5
 NEIGHBOURHOOD_BIN_VERSION_V6 = 6
 NEIGHBOURHOOD_BIN_VERSION_V7 = 7
-NEIGHBOURHOOD_BIN_VERSION = NEIGHBOURHOOD_BIN_VERSION_V7
+NEIGHBOURHOOD_BIN_VERSION_V8 = 8
+NEIGHBOURHOOD_BIN_VERSION = NEIGHBOURHOOD_BIN_VERSION_V8
 NEIGHBOURHOOD_BIN_FLAGS = 0
 NEIGHBOURHOOD_HEADER_STRUCT = struct.Struct("<4sHHII")
 NEIGHBOURHOOD_HEADER_SIZE = NEIGHBOURHOOD_HEADER_STRUCT.size
@@ -101,7 +103,8 @@ NEIGHBOURHOOD_BYTES_PER_HEX_V4 = 37
 NEIGHBOURHOOD_BYTES_PER_HEX_V5 = 38
 NEIGHBOURHOOD_BYTES_PER_HEX_V6 = 40
 NEIGHBOURHOOD_BYTES_PER_HEX_V7 = 46
-NEIGHBOURHOOD_BYTES_PER_HEX = NEIGHBOURHOOD_BYTES_PER_HEX_V7
+NEIGHBOURHOOD_BYTES_PER_HEX_V8 = 47
+NEIGHBOURHOOD_BYTES_PER_HEX = NEIGHBOURHOOD_BYTES_PER_HEX_V8
 _BYTES_PER_HEX_BY_VERSION: dict[int, int] = {
     NEIGHBOURHOOD_BIN_VERSION_V1: NEIGHBOURHOOD_BYTES_PER_HEX_V1,
     NEIGHBOURHOOD_BIN_VERSION_V2: NEIGHBOURHOOD_BYTES_PER_HEX_V2,
@@ -110,6 +113,7 @@ _BYTES_PER_HEX_BY_VERSION: dict[int, int] = {
     NEIGHBOURHOOD_BIN_VERSION_V5: NEIGHBOURHOOD_BYTES_PER_HEX_V5,
     NEIGHBOURHOOD_BIN_VERSION_V6: NEIGHBOURHOOD_BYTES_PER_HEX_V6,
     NEIGHBOURHOOD_BIN_VERSION_V7: NEIGHBOURHOOD_BYTES_PER_HEX_V7,
+    NEIGHBOURHOOD_BIN_VERSION_V8: NEIGHBOURHOOD_BYTES_PER_HEX_V8,
 }
 NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS: frozenset[int] = frozenset(
     _BYTES_PER_HEX_BY_VERSION
@@ -259,6 +263,7 @@ NEIGHBOURHOOD_SCHEMA: dict[str, pl.DataType] = {
     "pubs_within_15_mins": pl.UInt16(),
     "restaurants_within_15_mins": pl.UInt16(),
     "cafes_within_15_mins": pl.UInt16(),
+    "green_space_pct": pl.UInt8(),
 }
 # Map each v3 column, in file order, to its (minimum rating, school type). The
 # v2 `school_walk_mins` column already covers Good or better of any type.
@@ -286,12 +291,15 @@ _V7_COLUMNS = (
     "restaurants_within_15_mins",
     "cafes_within_15_mins",
 )
+# Share of the land within a 15-minute walk that is public green space.
+_V8_COLUMNS = ("green_space_pct",)
 _AFTER_V2_COLUMNS = (
     *_SCHOOL_V3_COLUMNS,
     *_V4_COLUMNS,
     *_V5_COLUMNS,
     *_V6_COLUMNS,
     *_V7_COLUMNS,
+    *_V8_COLUMNS,
 )
 # What an area without a figure has in each column that later versions added.
 _NO_DATA_BY_COLUMN: dict[str, int] = {
@@ -360,6 +368,7 @@ _NUM_COLS_BY_VERSION: dict[int, int] = dict(
                 _V5_COLUMNS,
                 _V6_COLUMNS,
                 _V7_COLUMNS,
+                _V8_COLUMNS,
             )
         ),
         start=NEIGHBOURHOOD_BIN_VERSION_V1,
@@ -421,7 +430,7 @@ class NeighbourhoodSourceError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class NeighbourhoodTable:
-    """In-memory LCMN v7 H3 Res-9 neighbourhood snapshot table."""
+    """In-memory LCMN v8 H3 Res-9 neighbourhood snapshot table."""
 
     hex_h3_indices: tuple[int, ...]
     borough_name_idx: tuple[int, ...]
@@ -454,6 +463,7 @@ class NeighbourhoodTable:
     pubs_within_15_mins: tuple[int, ...] = _UNSET_COLUMN
     restaurants_within_15_mins: tuple[int, ...] = _UNSET_COLUMN
     cafes_within_15_mins: tuple[int, ...] = _UNSET_COLUMN
+    green_space_pct: tuple[int, ...] = _UNSET_COLUMN
 
     def __post_init__(self) -> None:
         """Fill omitted later columns with their no-data value."""
@@ -689,7 +699,7 @@ def _validate_neighbourhood_table(table: NeighbourhoodTable) -> list[bytes]:
                     f"LCMN {col_name}[{idx}]={val!r} out of range 0..={max_val}"
                 )
 
-    for name in ("gigabit_pct", "flood_pct", *_V6_COLUMNS):
+    for name in ("gigabit_pct", "flood_pct", *_V6_COLUMNS, *_V8_COLUMNS):
         for idx, pct in enumerate(getattr(table, name)):
             if pct > 100 and pct != NO_DATA_U8:
                 raise ValueError(f"LCMN {name}[{idx}]={pct!r} must be 0..=100 or 255")
@@ -711,7 +721,7 @@ def serialize_neighbourhood_binary(
     *,
     version: int = NEIGHBOURHOOD_BIN_VERSION,
 ) -> bytes:
-    """Serialise and validate a NeighbourhoodTable into LCMN v1-v7 bytes.
+    """Serialise and validate a NeighbourhoodTable into LCMN v1-v8 bytes.
 
     Args:
         table: In-memory NeighbourhoodTable to serialise.
@@ -774,7 +784,7 @@ def serialize_neighbourhood_binary(
 
 
 def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
-    """Parse and strictly validate an LCMN v1-v7 `neighbourhood.bin`.
+    """Parse and strictly validate an LCMN v1-v8 `neighbourhood.bin`.
 
     Columns that an older version lacks decode as no data.
 
@@ -870,7 +880,7 @@ def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
 
 
 def read_neighbourhood_bin(path: Path) -> NeighbourhoodTable:
-    """Read and validate an LCMN v1-v7 `neighbourhood.bin` from disk.
+    """Read and validate an LCMN v1-v8 `neighbourhood.bin` from disk.
 
     Args:
         path: Path to an LCMN binary file.
@@ -3068,6 +3078,11 @@ def build_neighbourhood_table(
     going_out_grid = _build_point_grid(
         amenities.going_out if amenities else (), GOING_OUT_MAX_DIST_M
     )
+    green_shares = (
+        green_space_shares(osm_path, sorted_hexes)
+        if osm_path is not None
+        else [None] * len(sorted_hexes)
+    )
     # Without postcodes, leave GPs and hospitals unknown, not guessed from OSM.
     gps, hospitals = (
         _locate_nhs_places(
@@ -3289,6 +3304,9 @@ def build_neighbourhood_table(
             broadband_100_pct=tuple(shares[1] for shares in broadband_shares),
             broadband_30_pct=tuple(shares[2] for shares in broadband_shares),
             **{name: tuple(counts) for name, counts in going_out_counts.items()},
+            green_space_pct=tuple(
+                NO_DATA_U8 if share is None else share for share in green_shares
+            ),
         ),
         stats,
         places,
@@ -3318,7 +3336,7 @@ def build_neighbourhood_snapshot(
 ) -> NeighbourhoodBuildResult:
     """Build and atomically write an LCMN `neighbourhood.bin` snapshot.
 
-    Defaults to LCMN v7 (46 bytes/hex, adding places to eat or drink) unless
+    Defaults to LCMN v8 (47 bytes/hex, adding green space nearby) unless
     `format_version` requests an older version.
 
     Args:
@@ -3339,7 +3357,7 @@ def build_neighbourhood_snapshot(
         parquet_out_path: Optional ZSTD Parquet inspection output path.
         places_out_path: Optional path for `places.bin`, which names the place
             behind each walking time in this exact `neighbourhood.bin`.
-        format_version: Explicit LCMN format version (1-5). Defaults to 5.
+        format_version: Explicit LCMN format version (1-8). Defaults to 8.
         client: Optional httpx.Client for dependency injection.
 
     Returns:
@@ -3427,6 +3445,8 @@ def build_neighbourhood_snapshot(
     )
     # Mask dropped columns so binary, Parquet, and summary stats match.
     dropped: list[str] = []
+    if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V8:
+        dropped.extend(_V8_COLUMNS)
     if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V7:
         dropped.extend(_V7_COLUMNS)
     if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V6:
@@ -3571,7 +3591,7 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
     nb_parser.set_defaults(handler=lambda _args: (nb_parser.print_help(), 0)[1])
     build_parser = nb_parser.add_subparsers(dest="neighbourhood_command").add_parser(
         "build",
-        help="Build neighbourhood.bin (LCMN v1-v7) from public datasets.",
+        help="Build neighbourhood.bin (LCMN v1-v8) from public datasets.",
     )
     build_parser.add_argument(
         "--walks-bin", type=Path, required=True, help="Input h3_walks.bin."
@@ -3644,6 +3664,6 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
         type=int,
         choices=sorted(NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS),
         default=None,
-        help="LCMN binary format version (defaults to 7; pass 1-6 for older files).",
+        help="LCMN binary format version (defaults to 8; pass 1-7 for older files).",
     )
     build_parser.set_defaults(handler=_run_neighbourhood_build)

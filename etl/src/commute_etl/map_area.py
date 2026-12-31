@@ -19,7 +19,15 @@ _METRES_PER_DEGREE = 111_195.0
 _LON_SCALE = math.cos(math.radians(MAP_CENTRE[0]))
 # Every feature that a build step reads has one of these tags. Dropping the
 # rest, mostly buildings, leaves about a third of the data.
-_OSM_KEYS = ("amenity", "healthcare", "highway", "landuse", "leisure", "shop")
+_OSM_KEYS = (
+    "amenity",
+    "healthcare",
+    "highway",
+    "landuse",
+    "leisure",
+    "natural",
+    "shop",
+)
 
 # Trace Greater London in few enough points to read, as (lat, lon). Every
 # station falls on the same side of this line as of the full boundary.

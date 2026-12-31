@@ -14,7 +14,7 @@ The live map's data is rebuilt every Sunday by [the weekly refresh](#the-weekly-
 | [`rents prep`](#rents-and-sale-prices) | Downloads and tidies rents, postcodes and sale prices | No |
 | [`rents build`](#rents-and-sale-prices) | Builds `rents.bin`, the typical rents and sale prices | No |
 | [`crime build`](#street-crime) | Builds `crime.bin`, the street crime rates | No |
-| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` and `places.bin`: council tax, parks, shops, schools, doctors, broadband, air, noise and flood risk | No |
+| [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` and `places.bin`: council tax, parks, shops, schools, doctors, broadband, green space, air, noise and flood risk | No |
 | [`python -m commute_etl.crowding`](#train-crowding) | Rewrites the map's file of how full TfL trains are, once a year | No |
 | [`snapshot build`](#packaging-and-publishing-snapshots) | Builds and checks a whole snapshot | No |
 | [`snapshot publish`](#packaging-and-publishing-snapshots) | Checks a snapshot and uploads it to Cloudflare R2 | Cloudflare R2 |
@@ -386,16 +386,16 @@ uv run commute-etl neighbourhood build \
 | `--council-tax-source` | Band D council tax (needs postcodes) | Table 10 from the Ministry of Housing, Communities and Local Government |
 | `--broadband-coverage-source`, `--broadband-performance-source` | Share of homes and businesses that can get gigabit, 100 Mbps and 30 Mbps broadband, and typical speed (needs postcodes) | Ofcom Connected Nations for coverage, and none for speed |
 | None | [GP surgeries and hospitals](#gps-and-hospitals) (needs postcodes) | NHS |
-| `--osm-path` | Parks, [supermarkets, convenience stores](#supermarkets-and-convenience-stores), gyms, and [pubs, restaurants and cafés](#pubs-restaurants-and-cafés) | None |
+| `--osm-path` | Parks, [supermarkets, convenience stores](#supermarkets-and-convenience-stores), gyms, [pubs, restaurants and cafés](#pubs-restaurants-and-cafés), and [green space](#green-space) | None |
 | `--ofsted-csv` | [Schools by rating and type](#school-ratings-and-types), from a file or web address | None |
 | `--no2-source`, `--pm25-source` | Air quality | Defra |
 | None | [Noise and flood risk](#noise-and-flood-risk) | A summary in this repository |
 
 - Use the full ONSPD file. `postcodes.parquet` leaves out withdrawn postcodes, and the NHS still lists a few hospitals under one.
 - Without `--onspd-path`, schools need coordinates in the Ofsted file.
-- `--format-version` (default `7`) can write an older file. A website hides the whole Neighbourhood section when it meets a file newer than it knows, so deploy the website first. A newer website reads every older file.
+- `--format-version` (default `8`) can write an older file. A website hides the whole Neighbourhood section when it meets a file newer than it knows, so deploy the website first. A newer website reads every older file.
 
-`LCMN` v7 has a 16-byte header (`<4sHHII`), then 46 bytes for each H3 cell in ascending order, then a UTF-8 string table:
+`LCMN` v8 has a 16-byte header (`<4sHHII`), then 47 bytes for each H3 cell in ascending order, then a UTF-8 string table:
 
 1. **24 bytes from version 1:** borough and outcode (positions in the string table), council tax in pounds, minutes to the nearest large park, supermarket and gym, gigabit coverage in percent, typical download speed in Mbps, and nitrogen dioxide and PM2.5 in tenths of a µg/m³
 2. **3 `u8` from version 2:** minutes to the nearest Good or better school, GP and hospital
@@ -404,6 +404,7 @@ uv run commute-etl neighbourhood build \
 5. **1 `u8` from version 5:** minutes to the nearest convenience store. Before this, the supermarket figure was for the nearest shop tagged `shop=supermarket`, whatever its size
 6. **2 `u8` from version 6:** percentages of homes and businesses that can get broadband of 100 Mbps or faster, and of 30 Mbps or faster
 7. **3 `u16` from version 7:** counts of pubs and bars, restaurants, and cafés within a 15-minute walk. `65535` means no data, and `0` means there are none
+8. **1 `u8` from version 8:** percentage of the land within a 15-minute walk that is public green space
 
 In the one-byte columns, `255` means no data. For schools and hospitals it means none within 5 km, unless the whole column is `255`, which means the source couldn't answer. For GPs it can also mean that only an unconfirmed branch surgery is nearby. The website says that no hospital is near only if `sources.neighbourhood` in `manifest.json` lists `NHS`, because older files missed some.
 
@@ -454,13 +455,28 @@ These are counts and not walking times, because the nearest one is only a few mi
 
 OpenStreetMap misses some, and more restaurants and cafés than pubs. In December 2026 it had about three quarters as many restaurants and cafés as the Food Standards Agency's hygiene ratings in Lambeth and two thirds in Guildford, though those also list places such as staff canteens. Both put areas in much the same order, so compare areas by these counts and don't quote them as exact.
 
+### Green Space
+
+`green_space_pct` is the share of the land within a 15-minute walk (900 metres in a straight line) that is green space anyone can use. [`green_space.py`](src/commute_etl/green_space.py) marks points 50 metres apart on the street map and counts them, which is within 1 percentage point of points 5 metres apart in the ten areas tested. It adds about 45 seconds and needs 1.1 GB of memory.
+
+The [counts of pubs, restaurants and cafés](#pubs-restaurants-and-cafés) reach 930 metres instead. The two differ only by rounding: walking times are whole minutes, so 15 minutes takes in anything up to 15½.
+
+- **Counted:** parks, commons, nature reserves, recreation grounds and village greens, and gardens tagged as open
+- **Counted within about 75 to 100 metres of a public path:** woods, heath, scrub and grassland, because most of those outside London are private and the map seldom says so. The path marks a square of points, which reaches furthest at its corners, and the 5-metre comparison above used the same square
+- **Left out:** farmland and meadows, golf courses, schools, sports centres, cemeteries, grass beside roads and flats, and land tagged as private or for customers, such as Kew Gardens
+- **Water, the sea and tidal mud** count as neither green space nor land, so the Thames doesn't lower the figure. From Canvey eastwards the street map draws the estuary only as a coastline, so everything on the seaward side of that line counts as sea
+
+Around commuter towns, a low figure doesn't mean built-up: of the areas outside London at 5% or less, over half have farmland or meadow on at least 30% of the land nearby. Large woods with few mapped paths also read low, as does Windsor Great Park, which is mapped only as a protected area.
+
+`255` means the street map has no streets or no land nearby. An area near the edge of the street map reads low instead, because the land past it counts as not green.
+
 ### Areas Outside London
 
 Each source is read for the areas on the map plus 5 km around them, so a wider map needs no other setting:
 
 - **Council:** the name comes from the council tax table, matched by the ONS code of the nearest postcode. It can be a borough, city or district, such as `Guildford`
 - **Council tax:** the Band D figure covers the whole bill: the council, any county, police and fire service, and the average parish charge. A home's own parish can charge more or less than the average
-- **Parks, shops and gyms:** these only cover the street map given to `--osm-path`, which also confirms branch GP surgeries. Areas beyond it measure to the nearest place inside it, so give it a street map that covers the whole map
+- **Parks, shops, gyms and green space:** these only cover the street map given to `--osm-path`, which also confirms branch GP surgeries. Areas beyond it measure to the nearest place inside it, so give it a street map that covers the whole map
 
 ### Noise and Flood Risk
 
@@ -600,7 +616,7 @@ uv run commute-etl snapshot build \
 
 - Files with rents, crime and neighbourhood figures cover every area that walking, cycling, driving or buses can reach.
 - If you pass ready-made bus files, also pass the same delay inputs that they were built with, because trips refer to delays by position.
-- With several `--osm` files, only the first is used for parks, shops and gyms unless you pass `--neighbourhood-osm`.
+- With several `--osm` files, only the first is used for parks, shops, gyms and green space unless you pass `--neighbourhood-osm`.
 - With `--neighbourhood-bin`, a `places.bin` in the same folder comes too if it matches.
 
 ### Publishing
@@ -641,12 +657,14 @@ With `--update-latest`, it [publishes nothing if too much changed](../docs/hosti
 | --- | --- |
 | TfL timetables, from `tfl.gov.uk` or `--tfl-archive` | Uses the copy in R2 (`--tfl-r2-fallback`), then stops |
 | National Rail, with `--rail-gtfs latest` | Tries older releases, then the last good copy, then stops |
-| Streets of Greater London and the 12 counties around it (about 580 MB, trimmed to 180 MB, which `--osm-cache` keeps) | Stops |
+| Streets of Greater London and the 12 counties around it (about 580 MB, trimmed to 210 MB, which `--osm-cache` keeps) | Stops |
 | The last 28 days of `tfl/daily/` recordings in R2 (`--lookback-days`, or `0` to skip) | Uses only the published delay figures |
 | Rents, crime and neighbourhood (`--build-rents`, `--build-crime`, `--build-neighbourhood`) | Keeps the published file and logs a warning, or leaves it out if you pass the matching `--no-reuse-r2-…` option |
 | Broadband only | Keeps the published broadband and builds the rest |
 | Rent changes | Keeps the published ones |
 
+- **Old street maps:** delete an `--osm-cache` file trimmed before version 8 of `neighbourhood.bin`. It has no woods or water, so green space would be wrong without any warning.
+- **A wrong coastline:** one drawn inland would turn whole towns into sea. An error that floods fewer than about 50 areas isn't caught. If too many streets end up in the sea, the refresh keeps the published `neighbourhood.bin`, updates everything else and still passes, so GitHub sends no email. The run's log has a warning, and its summary says `source: preserved`. The same street map is used until the next month, so once OpenStreetMap is fixed, delete the `osm-commuter-belt-natural-…` cache under **Actions** > **Caches** and run the refresh again.
 - **What it builds:** scheduled runs build everything. A manual run has a box for each part, and is a dry run unless you clear `dry_run`. Turning off cycling, driving, buses, crime or neighbourhood removes that file when it publishes. Turning off trains removes them and the last train home, and turning off rents or neighbourhood keeps the published rents.
 - **The copy of TfL's timetables:** `--upload-tfl-archive-to-r2` refreshes it after a successful publish, from a computer that can reach `tfl.gov.uk`. Its key is `--tfl-r2-key`, or the variable `R2_TFL_ARCHIVE_KEY`, or `inputs/tfl/journey-planner-timetables.zip`.
 - **Other sources:** `TFL_SERVICE_STATUS_SOURCE`, `TFL_OPERATED_SOURCE`, `NEIGHBOURHOOD_ONSPD_SOURCE` and `NEIGHBOURHOOD_OFSTED_CSV` are repository variables that take a web address or `r2://<key>`, and the matching boxes in a manual run override them. The last two default to `latest`, which [finds the newest file](#newest-postcodes-and-school-ratings).

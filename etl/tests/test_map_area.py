@@ -72,6 +72,7 @@ def test_extracts_join_without_repeats_or_far_places(tmp_path: Path) -> None:
         border,
         _way(6, 60, 51.76, -0.22, "leisure=park"),
         _way(7, 70, 52.60, -0.22, "highway=residential"),
+        _way(2, 20, 51.75, -0.22, "natural=wood"),
         _area(1, outline, 8, "multipolygon"),
         _area(2, _way(4, 40, 51.78, -0.22, "note=outline"), 4, "boundary"),
         _area(3, _way(3, 30, 51.79, -0.22, "note=outline"), 3, "route"),
@@ -87,9 +88,10 @@ def test_extracts_join_without_repeats_or_far_places(tmp_path: Path) -> None:
             ways.append((item.id, dict(item.tags)))
         else:
             relations.append(item.id)
-    assert nodes == [10, 11, 40, 41, 50, 51, 60, 61, 80, 81]
+    assert nodes == [10, 11, 20, 21, 40, 41, 50, 51, 60, 61, 80, 81]
     assert ways == [
         (1, {"highway": "footway"}),
+        (2, {"natural": "wood"}),
         (4, {}),
         (5, {"highway": "residential"}),
         (6, {"leisure": "park"}),
