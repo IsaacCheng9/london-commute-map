@@ -182,6 +182,9 @@ export function airReading(kind: "no2" | "pm25", value?: number): string | null 
 
 let dismiss: (() => void) | undefined;
 
+/** Close the box that is open, such as when its button is for a new area. */
+export const closeTip = (): void => dismiss?.();
+
 /** Keep the description available to screen readers even before focus. */
 export function explain(
   label: HTMLElement,

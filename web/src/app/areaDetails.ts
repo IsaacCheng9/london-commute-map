@@ -68,12 +68,11 @@ export interface AreaDetailsView {
   readonly trainFrequency: RideTiming | null | undefined;
   /** The flats saved in this area, and whether there is room for more. */
   readonly flatsHere: Pick<FlatStore, "flats" | "full">;
-  /** These arrive later, so the card also looks them up for itself. */
   readonly places?: NearestPlaces;
   readonly lastTrain?: LastTrain;
 }
 
-/** What can change in the details without drawing them all again. */
+/** What can change in the details while the rest stays as it is. */
 const PARTS = {
   mode: "chosenMode",
   school: "schoolKey",
@@ -193,17 +192,11 @@ export function createAreaDetails({
   const flatsHere = new FlatsHere(savedFlats.addFlatIn, savedFlats.openFlat);
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
-    () => {
-      closeInspector();
-    },
-    (h3Index: string) => {
-      comparedAreas.toggleComparedHex(h3Index);
-    },
-    schoolTrigger,
-    travelMenus,
-    getPlaces,
     {
-      onSet: (h3Index, name) => {
+      onClose: () => closeInspector(),
+      onToggleCompare: (h3Index) => comparedAreas.toggleComparedHex(h3Index),
+      onModeChange: changeMode,
+      onSetHome: (h3Index, name) => {
         const [lat, lng] = cellToLatLng(h3Index);
         setHome({
           lat,
@@ -212,11 +205,11 @@ export function createAreaDetails({
           housingGbp: null,
         });
       },
-      onEdit: editHome,
+      onEditHome: editHome,
+      schoolTrigger,
+      travelMenus,
     },
-    changeMode,
     flatsHere.root,
-    getLastTrain,
   );
 
   function hideCard(): void {
@@ -287,12 +280,10 @@ export function createAreaDetails({
       .catch((error) => (error instanceof SupersededRequestError ? undefined : null));
     if (found === undefined) return;
     byTime = { key, times: found };
-    if (!inspectorCard.holdRedraw(refreshOpenInspector)) {
-      updateDetails("by-time");
-    }
+    updateDetails("by-time");
   }
 
-  /** Time the open area's trains, sharing the card's questions and answers. */
+  /** Time the open area's trains, sharing the comparison's answers. */
   async function loadTrainFrequency(): Promise<void> {
     const request = view?.details.ridesRequest;
     if (!request || view!.trainFrequency !== undefined) return;
@@ -359,74 +350,31 @@ export function createAreaDetails({
     };
   }
 
-  /** Draw the whole card. Only this file knows how it takes its figures. */
+  /** Draw the card, unless a finger is moving it. */
   function draw(next: AreaDetailsView): void {
+    // Safari can miss the end of a touch if what it is on goes away. Look up
+    // the details again afterwards, as another area can open first.
+    if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
     view = next;
-    inspectorCard.setSchoolKey(view.schoolKey);
-    inspectorCard.setTravelOptions(view.travel);
-    inspectorCard.setHome(view.home);
-    inspectorCard.setCommuteByTime(view.commuteByTime);
     flatsHere.update(view.flatsHere, view.details.h3Index);
-    inspectorCard.render(
-      view.details,
-      view.mode,
-      view.trip,
-      view.pinA,
-      view.pinB,
-      view.engineSource,
-      view.times,
-      view.rentBedrooms,
-      view.compare,
-      view.maxRentGbp,
-      view.lineStatuses,
-    );
+    inspectorCard.draw(view);
   }
 
   function refreshOpenInspector(): void {
     const next = getNextView();
     if (!next) return;
-    // Look up the details again afterwards, as another area can open first.
-    if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
     draw(next);
     void loadNearestPlaces();
     void loadCommuteByTime();
     void loadTrainFrequency();
   }
 
-  function refreshShownQuickTrips(): void {
-    // Safari can miss the end of a touch if its row is replaced meanwhile.
-    if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
-    const shown = state.explanation && withCurrentPlaces(state.explanation);
-    // Match the times on screen, as those for a new choice may still load.
-    const mode = view?.mode ?? state.mode;
-    if (shown && !inspectorCard.updateQuickTrips(shown, mode)) {
-      refreshOpenInspector();
-    } else if (shown && view) {
-      view = { ...view, details: shown };
-    }
-  }
-
-  /** Redraw one thing in the area details, keeping the rest in place. */
+  /** Change one thing in the area details, as the rest may still load. */
   function updateDetails(only: DetailsPart): void {
-    if (only === "quickTrips") return refreshShownQuickTrips();
-    // Opening the card draws everything, so skip it while it is hidden.
-    const next = view && getNextView(view.details);
-    if (!next) return;
-    // Change only this, as the card shows the rest as it was drawn.
-    view = { ...view!, [PARTS[only]]: next[PARTS[only]] };
-    if (only === "mode") inspectorCard.setMode(state.mode);
-    else if (only === "school") inspectorCard.setSchoolKey(state.schoolKey);
-    else if (only === "travel") inspectorCard.setTravelOptions(state);
-    else if (only === "home") inspectorCard.setHome(state);
-    else if (only === "lines")
-      inspectorCard.updateLiveStatuses(getLineStatuses());
-    else if (only === "flats")
-      flatsHere.update(view.flatsHere, view.details.h3Index);
-    else if (only === "by-time")
-      inspectorCard.setCommuteByTime(view.commuteByTime);
-    else if (only === "places") inspectorCard.showPlaces();
-    else if (only === "last-train") inspectorCard.showLastTrain();
-    // The card writes the train frequency itself, from the same answer.
+    const isTrips = only === "quickTrips";
+    if (!view || (isTrips && !state.explanation)) return;
+    const next = getNextView(isTrips ? undefined : view.details);
+    if (next) draw({ ...view, [PARTS[only]]: next[PARTS[only]] });
   }
 
   function isFocusEligible(
@@ -655,7 +603,7 @@ export function createAreaDetails({
     if (byTime?.times === undefined) byTime = undefined;
     // Keep the selected area open, so that someone can go on typing in it, but
     // not another area that was about to make way for it.
-    if (silent && !inspectorCard.shows(state.selectedHexId)) {
+    if (silent && view?.details.h3Index !== state.selectedHexId) {
       hideCard();
     }
     activeSelectedExplainSeq = null;

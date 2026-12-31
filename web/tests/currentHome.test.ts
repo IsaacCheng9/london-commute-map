@@ -511,13 +511,12 @@ describe("current home in the app", () => {
   it("sets home from an area's details, then compares other areas", async () => {
     await start();
     await openArea(hexB);
-    expect(el(".home-line").hidden).toBe(true);
+    expect(el(".home-line")).toBeNull();
     const button = el(".home-link--set");
-    expect(button.hidden).toBe(false);
     button.focus();
     button.click();
     expect(line()).toBe("Your current home is in this area");
-    expect(button.hidden).toBe(true);
+    expect(button.isConnected).toBe(false);
     expect(document.activeElement).toBe(el(".home-line .home-link"));
     expect(getHomeHex(readCurrentHome()!)).toBe(hexB);
     expect(types(await answerAll())).toEqual(["EXPLAIN_HEX"]);
@@ -633,8 +632,8 @@ describe("current home in the app", () => {
     expect(requests).toHaveLength(1);
     el(".current-home .saved-searches-item__delete").click();
     await answerAll();
-    expect(el(".home-line").hidden).toBe(true);
-    expect(el(".home-link--set").hidden).toBe(false);
+    expect(el(".home-line")).toBeNull();
+    expect(el(".home-link--set")).not.toBeNull();
     expect(localStorage.getItem(CURRENT_HOME_STORAGE_KEY)).toBeNull();
   });
 
@@ -966,9 +965,9 @@ describe("current home in the app", () => {
 
     for (const key of [CURRENT_HOME_STORAGE_KEY, null]) {
       changeElsewhere(homeAt(hexB, 700), CURRENT_HOME_STORAGE_KEY);
-      expect(el(".home-line").hidden).toBe(false);
+      expect(el(".home-line")).not.toBeNull();
       changeElsewhere(null, key);
-      expect(el(".home-line").hidden).toBe(true);
+      expect(el(".home-line")).toBeNull();
       // Editing the cost here must not bring the removed home back.
       typeCost("650");
       expect(localStorage.getItem(CURRENT_HOME_STORAGE_KEY)).toBeNull();

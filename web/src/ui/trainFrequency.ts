@@ -7,7 +7,6 @@ import {
 } from "../worker/rideTiming";
 import type { HexExplanation } from "../worker/types";
 import type { RouterWorkerClient } from "../worker/workerClient";
-import { notes } from "./figureInfo";
 
 type TimeRide = RouterWorkerClient["timeRide"];
 
@@ -87,24 +86,9 @@ function describe(timing: RideTiming): [often: string, ...rest: string[]] {
 const joinParts = (parts: readonly (string | undefined)[]) =>
   parts.filter(Boolean).join(" \u00b7 ");
 
-/** Add the figures under a journey's summary, keeping a line for them. */
-export function addFrequency(
-  fold: HTMLElement,
-  { ridesRequest }: HexExplanation,
-): void {
-  if (!ridesRequest) return;
-  const line = document.createElement("span");
-  line.className = "fold__frequency";
-  line.textContent = "\u2026";
-  fold.querySelector(".fold__summary")!.append(line);
-  void getTiming(ridesRequest, () => fold.isConnected).then((timing) => {
-    if (!timing) return line.remove();
-    line.textContent = joinParts(describe(timing));
-    const info = fold.querySelector(".fold__info")!;
-    const note = info.getAttribute("aria-description");
-    info.setAttribute("aria-description", `${notes.frequency}\n\n${note}`);
-  });
-}
+/** Put every figure on one line. */
+export const formatTiming = (timing: RideTiming): string =>
+  joinParts(describe(timing));
 
 /** Fill a comparison cell with how often, and the rest in smaller text. */
 export function fillFrequencyCell(

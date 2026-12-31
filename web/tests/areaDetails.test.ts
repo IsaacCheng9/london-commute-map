@@ -66,48 +66,20 @@ async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
   vi.resetModules();
   const { HexInspectorCard } = await import("../src/ui/inspectorCard");
   const { FlatsHere } = await import("../src/ui/flatsSection");
-  const { setRideSource } = await import("../src/ui/trainFrequency");
-  const { trainFrequency: timing, details } = view;
-  setRideSource(async () => {
-    if (timing === undefined) return new Promise(() => {});
-    if (timing === null) return [];
-    return [timing.minsLost ?? 65535, timing.perHour, ...timing.gapsMins];
-  });
   const noop = () => {};
   const root = document.createElement("aside");
   document.body.append(root);
   const flats = new FlatsHere(noop, noop);
-  const card = new HexInspectorCard(
-    root,
-    noop,
-    noop,
-    undefined,
-    undefined,
-    () => view.places,
-    { onSet: noop, onEdit: noop },
-    noop,
-    flats.root,
-    () => view.lastTrain,
-  );
-  card.setSchoolKey(view.schoolKey);
-  card.setTravelOptions(view.travel);
-  card.setHome(view.home);
-  card.setCommuteByTime(view.commuteByTime);
-  flats.update(view.flatsHere, details.h3Index);
-  card.render(
-    { ...details, ridesRequest: details.ridesRequest && rides(0) },
-    view.mode,
-    view.trip,
-    view.pinA,
-    view.pinB,
-    view.engineSource,
-    view.times,
-    view.rentBedrooms,
-    view.compare,
-    view.maxRentGbp,
-    view.lineStatuses,
-  );
-  card.setMode(view.chosenMode);
+  flats.update(view.flatsHere, view.details.h3Index);
+  const actions = {
+    onClose: noop,
+    onToggleCompare: noop,
+    onModeChange: noop,
+    onSetHome: noop,
+    onEditHome: noop,
+  };
+  new HexInspectorCard(root, actions, flats.root).draw(view);
+  // Let the download of how busy trains are finish.
   await vi.advanceTimersByTimeAsync(0);
   root.remove();
   return root;

@@ -9800,7 +9800,8 @@ describe("Best match weights, export, and saved searches integration", () => {
     const { requestId } = next("INIT");
     await reply({ type: "INIT_READY", requestId, engineSource: "wasm", hasLateTrains: true });
     await redrawLastTrains();
-    return el("#inspector-card .last-train");
+    // Look it up each time, as the details close while a new map loads.
+    return () => el("#inspector-card .last-train");
   }
 
   /** Answer everything but last trains, which stay in `lastTrainRequests`. */
@@ -9828,24 +9829,24 @@ describe("Best match weights, export, and saved searches integration", () => {
 
   it("asks for last trains home once, and never shows one from old settings", async () => {
     const line = await openWithLateTrains();
-    expect(line.hidden).toBe(true);
+    expect(line().hidden).toBe(true);
     expect(lastTrainRequests.at(-1)).toMatchObject({
       h3Indexes: [h3Index],
       search: { maxAccessMins: 30 },
     });
     await sendLastTrain(1476);
-    expect(line.textContent).toBe("Last weeknight train home: leave by about 00:35");
+    expect(line().textContent).toBe("Last weeknight train home: leave by about 00:35");
 
     // A redraw keeps the time without asking again.
     const count = lastTrainRequests.length;
     await chooseBedrooms("2-bed");
-    expect(line.hidden).toBe(false);
+    expect(line().hidden).toBe(false);
     expect(lastTrainRequests).toHaveLength(count);
 
     // A new limit on changes hides it until the new answer arrives.
     choose("#max-changes-select", "0");
     await redrawLastTrains();
-    expect(line.hidden).toBe(true);
+    expect(line().hidden).toBe(true);
     expect(lastTrainRequests.at(-1)!.search.maxChanges).toBe(0);
   });
 
@@ -9854,19 +9855,19 @@ describe("Best match weights, export, and saved searches integration", () => {
     const first = lastTrainRequests.at(-1)!;
     choose("#walk-speed-select", "faster");
     await sendLastTrain(1481, first);
-    expect(line.hidden).toBe(true);
+    expect(line()?.hidden ?? true).toBe(true);
 
     // Going back to the slower speed must ask again, not use that answer.
     choose("#walk-speed-select", "slower");
     await redrawLastTrains();
-    expect(line.hidden).toBe(true);
+    expect(line().hidden).toBe(true);
     expect(lastTrainRequests.at(-1)).not.toBe(first);
     await sendLastTrain(1471);
-    expect(line.textContent).toContain("00:30");
+    expect(line().textContent).toContain("00:30");
 
     choose("#walk-speed-select", "faster");
     await redrawLastTrains();
-    expect(line.hidden).toBe(true);
+    expect(line().hidden).toBe(true);
   });
 
   it("sends the walking speed before a linked comparison asks for last trains", async () => {
@@ -9889,7 +9890,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     await chooseBedrooms("2-bed");
     await redrawLastTrains();
     await sendLastTrain(1476);
-    expect(line.hidden).toBe(false);
+    expect(line().hidden).toBe(false);
   });
 
   it("names the first workplace, and adds last trains to an open comparison", async () => {
@@ -9899,7 +9900,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     const row = () => document.querySelector('[data-metric="last-train"]');
     expect(row()).toBeNull();
     await sendLastTrain(1476);
-    expect(line.textContent).toBe("Last weeknight train home from Bank: leave by about 00:35");
+    expect(line().textContent).toBe("Last weeknight train home from Bank: leave by about 00:35");
     expect(row()!.textContent).toContain("00:35");
   });
 

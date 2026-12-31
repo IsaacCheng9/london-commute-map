@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  HexInspectorCard,
   TUBE_LINE_SLUGS,
   getTubeLineSlug,
   type TubeLineSlug,
@@ -22,6 +21,7 @@ import type {
   RouteLeg,
   TransitMode,
 } from "../src/worker/types";
+import { TestCard as HexInspectorCard } from "./areaCard";
 import { presetTimes, tripLine } from "./quickTripTimes";
 
 const PIN_A: ResolvedPin = {
@@ -1471,7 +1471,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(document.activeElement).toBe(updatedBtn);
     expect(document.activeElement).not.toBe(document.body);
 
-    // New figures keep focus on a section's heading too.
+    // New figures leave a section's heading and its focus alone too.
     const heading = () =>
       container.querySelector<HTMLElement>(
         '[data-section="cost"] > .fold__summary',
@@ -1479,8 +1479,8 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     const before = heading();
     before.focus();
     card.render(exp, "p90", "morning", PIN_A, null, "wasm");
-    expect(heading()).not.toBe(before);
-    expect(document.activeElement).toBe(heading());
+    expect(heading()).toBe(before);
+    expect(document.activeElement).toBe(before);
 
     // So does the bar that resizes the panel on phones.
     const bar = container.querySelector<HTMLElement>(".inspector-card__handle")!;
@@ -2549,9 +2549,9 @@ describe("HexInspectorCard TfL link", () => {
 });
 
 describe("HexInspectorCard crowding", () => {
-  function mount(engine: "wasm" | "demo") {
+  function mount(engine: "wasm" | "demo", Card = HexInspectorCard) {
     const container = document.createElement("aside");
-    const card = new HexInspectorCard(container, () => {});
+    const card = new Card(container, () => {});
     const leg: RouteLeg = {
       routeName: "Victoria line to Brixton",
       mode: "tube",
@@ -2570,8 +2570,28 @@ describe("HexInspectorCard crowding", () => {
       ?.getAttribute("aria-description");
     const air = container.querySelector(".inspector-air-conditioning");
     const line = container.querySelector(".inspector-crowding");
-    return { card, note, line, air };
+    return { container, card, note, line, air };
   }
+
+  it("keeps both lines when drawn again before the figures arrive", async () => {
+    // Forget the figures if another test has downloaded them.
+    vi.resetModules();
+    const { TestCard } = await import("./areaCard");
+    const { container, card } = mount("wasm", TestCard);
+    const lines = () =>
+      [
+        ...container.querySelectorAll(
+          ".inspector-crowding, .inspector-air-conditioning",
+        ),
+      ].map((line) => line.textContent);
+    const waiting = ["How busy: \u2026", "Air conditioning: No."];
+    expect(lines()).toEqual(waiting);
+    card.change({});
+    expect(lines()).toEqual(waiting);
+    await vi.waitFor(() => expect(lines()[0]).toMatch(/^How busy: [A-Z]/));
+    expect(lines()).toEqual([expect.any(String), "Air conditioning: No."]);
+    card.dispose();
+  });
 
   it("says how busy the trains of a journey are", async () => {
     const { card, note, line } = mount("wasm");
@@ -2595,6 +2615,131 @@ describe("HexInspectorCard crowding", () => {
     expect(line).toBeNull();
     expect(air).toBeNull();
     expect(note).toBe(lineNote(["tube"]));
+    card.dispose();
+  });
+});
+
+describe("HexInspectorCard from one area to the next", () => {
+  afterEach(() => document.body.replaceChildren());
+
+  /** Open the first of two areas that differ in all that a control uses. */
+  function mount() {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const onToggleCompare = vi.fn();
+    const onSetHome = vi.fn();
+    const school = document.createElement("button");
+    const places: Record<string, NearestPlaces> = {
+      a: { park: { name: "Hyde Park", lat: 51.5, lng: -0.16 } },
+      b: { park: { name: "Wardown Park", lat: 51.9, lng: -0.42 } },
+    };
+    const card = new HexInspectorCard(
+      root,
+      () => {},
+      onToggleCompare,
+      () => school,
+      undefined,
+      (h3Index) => places[h3Index],
+      { onSetHome },
+    );
+    const open = (
+      h3Index: string,
+      bestStationName: string,
+      outcode: string,
+      homeCoords: readonly [number, number],
+    ) => {
+      const neighbourhood = {
+        outcode,
+        parkWalkMins: 4,
+        schoolWalks: { good_any: 6 },
+      };
+      card.render(
+        makeExplanation({ h3Index, bestStationName, homeCoords, neighbourhood }),
+        "p90", "morning", PIN_A, null, "wasm",
+      );
+    };
+    open("a", "Hatfield", "AL10", [-0.207, 51.801]);
+    return {
+      card,
+      school,
+      onSetHome,
+      onToggleCompare,
+      openNext: () => open("b", "Luton", "LU1", [-0.414, 51.882]),
+      find: <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
+        root.querySelector<T>(selector)!,
+    };
+  }
+
+  it("keeps its controls, which then act on the new area", () => {
+    const { card, find, openNext, onSetHome, onToggleCompare } = mount();
+    const controls = () => ({
+      compare: find(".inspector-card__compare"),
+      home: find(".home-link--set"),
+      tfl: find<HTMLAnchorElement>(".tfl-check a"),
+      park: find('[data-place="park"] button'),
+      listing: find<HTMLAnchorElement>("a.listing-pill"),
+    });
+    const first = controls();
+    openNext();
+    const { compare, home, tfl, park, listing } = controls();
+    for (const [name, control] of Object.entries(controls())) {
+      expect(control, name).toBe(first[name as keyof typeof first]);
+    }
+
+    compare.click();
+    expect(onToggleCompare.mock.calls).toEqual([["b"]]);
+    home.click();
+    expect(onSetHome.mock.calls).toEqual([["b", "Luton"]]);
+    tfl.dispatchEvent(new MouseEvent("click", { cancelable: true }));
+    expect(new URL(tfl.href).searchParams.get("InputFrom")).toBe("51.8820,-0.4140");
+    park.click();
+    const tip = document.querySelector(".figure-tip")!;
+    expect(tip.querySelector("strong")!.textContent).toBe("Wardown Park");
+    expect(tip.querySelector("a")!.href).toMatch(/query=51\.9,-0\.42$/);
+    expect(listing.href).toContain("LU1");
+    card.dispose();
+  });
+
+  it("closes an open note, even one that says the same in both areas", () => {
+    const { card, find, openNext } = mount();
+    const tips = () => document.querySelectorAll(".figure-tip").length;
+    const button = find(".inspector-section .figure-info");
+    const text = button.getAttribute("aria-description");
+    button.click();
+    card.change({});
+    expect(tips()).toBe(1);
+    openNext();
+    expect(button.isConnected).toBe(true);
+    expect(button.getAttribute("aria-description")).toBe(text);
+    expect(tips()).toBe(0);
+    card.dispose();
+  });
+
+  it("moves the focus to Close when its control goes or is switched off", () => {
+    const { card, find } = mount();
+    const close = find(".inspector-card__close");
+    const compare = find(".inspector-card__compare");
+    compare.focus();
+    card.change({ compare: { pinned: false, count: 3, max: 3 } });
+    expect(compare.disabled).toBe(true);
+    expect(document.activeElement).toBe(close);
+    find(".home-link--set").focus();
+    card.setHome({
+      home: { lat: 51.5, lng: -0.1, label: "Home", housingGbp: null },
+    });
+    expect(find(".home-link--set")).toBeNull();
+    expect(document.activeElement).toBe(close);
+    card.dispose();
+  });
+
+  it("leaves the focus on the school options button", () => {
+    const { card, school, openNext } = mount();
+    school.focus();
+    const blurred = vi.fn();
+    school.addEventListener("blur", blurred);
+    openNext();
+    expect(document.activeElement).toBe(school);
+    expect(blurred).not.toHaveBeenCalled();
     card.dispose();
   });
 });

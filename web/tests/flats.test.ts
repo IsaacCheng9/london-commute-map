@@ -936,11 +936,13 @@ describe("flats in the app", () => {
     field("rent").focus();
     field("rent").value = "165";
     const title = el(".inspector-card__title");
+    const name = title.textContent;
+    title.textContent = "Not drawn again";
     const data = { type: "BUSES_READY", available: true };
     port.dispatchEvent(new MessageEvent("message", { data }));
     await answerAll();
     window.dispatchEvent(new StorageEvent("storage", { key: null }));
-    expect(title.isConnected).toBe(false);
+    expect(el(".inspector-card__title").textContent).toBe(name);
     expect(field("rent").value).toBe("165");
     expect(document.activeElement).toBe(field("rent"));
   });

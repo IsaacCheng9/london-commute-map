@@ -208,8 +208,10 @@ export function buildCrowdingLine(explanation: HexExplanation): HTMLElement | ""
   const line = document.createElement("p");
   line.className = "inspector-disclosure__text inspector-crowding";
   line.textContent = "How busy: \u2026";
+  line.dataset.pending = "";
   withSummary(explanation, (summary) => {
     const { band, hop, gaps } = summary!;
+    delete line.dataset.pending;
     const value = document.createElement("strong");
     value.textContent = band;
     const place = hop

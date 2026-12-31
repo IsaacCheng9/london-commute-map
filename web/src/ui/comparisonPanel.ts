@@ -52,9 +52,9 @@ import { formatHousing, formatRentTrend } from "./housing";
 import {
   formatCrimeRank,
   getTubeLineSlug,
-  isDirectWalkOnly,
   type TubeLineSlug,
 } from "./inspectorCard";
+import { isDirectWalkOnly } from "./journeys";
 import {
   DEFAULT_PARKING_GBP,
   formatHomeZone,
