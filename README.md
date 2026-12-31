@@ -51,7 +51,7 @@ This map answers both at once: every area on one page, on an ordinary day and on
 - See what stands out in a sentence, and check crime, green space, pubs, restaurants, cafés, broadband, air quality, noise and flood risk
 - Find the three nearest parks, supermarkets, gyms, schools, GPs and hospitals by name, on foot or, if you drive, by car where that's quicker
 - See who lives nearby, by age, families and private renting
-- Time Saturday trips to Soho, Shoreditch, Heathrow, Gatwick and up to three places of your own, plus the late trip home from Soho
+- Time Saturday trips to Soho, Shoreditch, Heathrow, Gatwick and up to three places of your own, plus the late trip and last train home from Soho
 - Expand the details over most of the map on a computer. They stay open while you change the settings
 
 ### Compare and Decide
@@ -68,7 +68,14 @@ Your home and saved flats stay in your browser, and are never part of a shared l
 <details>
 <summary>First visit: say where you work</summary>
 
-![Opening screen over the map that asks 'Where do you work?', with a search box, seven office areas, and optional limits for commute, bedrooms and rent](https://github.com/user-attachments/assets/24128554-0ce1-4ddf-b887-d226c9df6dfd)
+![Opening screen over the map that asks 'Where do you work?', with a search box, seven office areas, tick boxes for walking, cycling or driving to the station, and optional limits for commute, bedrooms and rent](https://github.com/user-attachments/assets/24128554-0ce1-4ddf-b887-d226c9df6dfd)
+
+</details>
+
+<details>
+<summary>Everything about one area, expanded</summary>
+
+![Details of Blackheath over most of the map: each step of the journey, the quickest ways without Southeastern or the Northern line, times for other arrivals, monthly cost, neighbourhood, crime, who lives nearby and Saturday trips](DETAILS-PICTURE)
 
 </details>
 
@@ -89,14 +96,14 @@ Your home and saved flats stay in your browser, and are never part of a shared l
 <details>
 <summary>Three areas side by side</summary>
 
-![Full-screen table comparing Blackheath, Wimbledon and Ealing Broadway by commute, train frequency, crowding, monthly cost, crime, amenities and noise](https://github.com/user-attachments/assets/78adf853-ec08-488e-b1d1-7acf4a70e206)
+![Full-screen table comparing Blackheath, Wimbledon and Ealing Broadway by commute, train frequency, backups if a line stops, crowding, monthly cost, crime, amenities and noise](https://github.com/user-attachments/assets/78adf853-ec08-488e-b1d1-7acf4a70e206)
 
 </details>
 
 <details>
 <summary>Three saved flats side by side (made up)</summary>
 
-![Full-screen table comparing invented flats in Walthamstow, Balham and Ealing by commute, their own rent, total cost, rent per square metre, council tax band and notes](https://github.com/user-attachments/assets/2117af62-6277-40f1-81ab-e6fff31eed3a)
+![Full-screen table comparing invented flats in Walthamstow, Balham and Ealing by commute, their own rent, total cost, rent per square metre, council tax band, notes and Saturday trips](https://github.com/user-attachments/assets/2117af62-6277-40f1-81ab-e6fff31eed3a)
 
 </details>
 
@@ -149,7 +156,7 @@ flowchart LR
 
 ### Routing to a Whole City in the Browser
 
-Every change of workplace or time needs a route from about 38,000 areas, and asking a server each time would be slow and cost money. Instead, a Rust engine compiled to WebAssembly runs in a background thread of the browser. It goes through the timetable once, from the last train to the first (a connection scan), noting how soon each stop can reach work. That one pass answers every area at once: about 6 ms on an Apple M5 Max laptop, with some 20,000 train, tram and boat trips in the timetable. The engine has no `unsafe` code and is a 109 KB download. A check on each change to the engine fails if it passes 150 KiB (154 KB).
+Every change of workplace or time needs a route from about 38,000 areas, and asking a server each time would be slow and cost money. Instead, a Rust engine compiled to WebAssembly runs in a background thread of the browser. It goes through the timetable once, from the last train to the first (a connection scan), noting how soon each stop can reach work. That one pass answers every area at once: about 5 ms on an Apple M5 Max laptop, with some 20,000 train, tram and boat trips in the timetable. The engine has no `unsafe` code and is a 110 KB download. A check on each change to the engine fails if it passes 150 KiB (154 KB).
 
 ### Simulating Bad Days
 
@@ -163,11 +170,11 @@ Buses add about 85,000 trips to those 20,000, and take the timetable from 440,00
 - About 20,000 bus stops are merged into 8,300, one for each hexagon of a grid about 350 m across
 - From each place, you can walk to only one stop of each route and direction, because more walks would slow every search
 
-A map with buses takes about 25 ms by the timetable, or half a second with 50 simulated days.
+A map with buses takes about 20 ms by the timetable, or a third of a second with 50 simulated days.
 
-### Shrinking 24 MB of Timetables and Walks to 3.1 MB
+### Shrinking 24 MB of Timetables and Walks to 3.2 MB
 
-The timetables, delays and journeys to the station are binary files, laid out column by column so that the engine can read them directly. Compressing them with gzip gives 8.6 MB. Storing each time as the difference from the one before it first, which is usually a small number that repeats, gives 3.1 MB. The browser undoes this in place and checks each file's SHA-256, and downloads the original if anything is wrong. This also stops a new timetable from being paired with old delays while an update is being published.
+The timetables, delays and journeys to the station are binary files, laid out column by column so that the engine can read them directly. Compressing them with gzip gives 8.7 MB. Storing each time as the difference from an earlier one first, which is usually a small number that repeats, gives 3.2 MB. The browser undoes this in place and checks each file's SHA-256, and downloads the original if anything is wrong. This also stops a new timetable from being paired with old delays while an update is being published.
 
 ### Reading 150 MB of a 1.7 GB Archive
 

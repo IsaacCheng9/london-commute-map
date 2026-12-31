@@ -44,7 +44,7 @@ Extract London and its commuter towns (the box `-1.05,50.92,0.80,52.10`) from th
 ./scripts/build-pmtiles.sh
 ```
 
-The script then drops what the map never draws, such as buildings and shops, which cuts the file from 367 MB to 127 MB. If you draw something new in [`web/src/map/style.ts`](../web/src/map/style.ts), add it to [`scripts/basemap-filter.json`](../scripts/basemap-filter.json) and upload the map again first.
+The script then drops what the map never draws, such as buildings and shops, which cuts the file from 367 MB to 127 MB. If you draw something new in [`web/src/map/style.ts`](../web/src/map/style.ts), add it to [`scripts/basemap-filter.json`](../scripts/basemap-filter.json), or to the layers and properties listed in [`scripts/build-pmtiles.sh`](../scripts/build-pmtiles.sh), and upload the map again first.
 
 To extract and upload directly to R2 with `Content-Type: application/vnd.pmtiles` and `Cache-Control: public, max-age=604800, stale-while-revalidate=86400`:
 
