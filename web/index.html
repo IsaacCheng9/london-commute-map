@@ -11,6 +11,21 @@
       name="description"
       content="Interactive door-to-door P50 and P90 commute reliability isochrone map of London and its commuter towns, with H3 rent overlays and couple overlap."
     />
+    <script>
+      // After an update, a saved copy of this page asks for files that have
+      // gone. Reload once to get the new page, then leave it to the reader.
+      addEventListener(
+        "error",
+        ({ target }) => {
+          if (!target.matches?.("head > script, head > link")) return;
+          const [visit] = performance.getEntriesByType("navigation");
+          if (visit?.type !== "reload") return location.reload();
+          document.body.textContent =
+            "The map couldn't load. Please reload the page in a minute.";
+        },
+        true,
+      );
+    </script>
   </head>
   <body>
     <main class="app-shell">
