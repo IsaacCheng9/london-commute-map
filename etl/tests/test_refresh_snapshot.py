@@ -2654,7 +2654,7 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
     lookback_days: int,
     expected_live_source: str,
 ) -> None:
-    """Build and publish h3_cycles.bin across primary and fallback paths."""
+    """Build and publish cycling and driving across primary and fallback paths."""
     archive_path = _write_tfl_archive(
         tmp_path / "timetables.zip",
         [
@@ -2700,6 +2700,7 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
         tfl_archive_path=archive_path,
         osm_path=osm_path,
         build_cycles=True,
+        build_drives=True,
         lookback_days=lookback_days,
         prefix="snapshots",
         update_latest=True,
@@ -2716,7 +2717,14 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
     assert snap.cycles_num_edges > 0
     assert (out_dir / SNAPSHOT_CYCLES_FILE).is_file()
 
-    expected_order = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_CYCLES_FILE, "manifest.json")
+    assert snap.manifest.has_drives is True
+
+    expected_order = (
+        *SNAPSHOT_BINARY_FILES,
+        SNAPSHOT_CYCLES_FILE,
+        "h3_drives.bin",
+        "manifest.json",
+    )
     assert [key for key, _ in s3_client.upload_log if ".compact." not in key] == [
         *(f"snapshots/2026-12-27/{f}" for f in expected_order),
         *(f"snapshots/latest/{f}" for f in expected_order),
@@ -2724,15 +2732,18 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
 
     summary = rs.format_markdown_summary(result)
     assert "| Cycle H3 hexes |" in summary
+    assert "| Drive H3 hexes | 0 (0 drive edges) |" in summary
     assert f"`{SNAPSHOT_CYCLES_FILE}`" in summary
 
 
-def test_cli_build_cycles_flag_and_walks_bin_conflict(
+@pytest.mark.parametrize("mode", ["cycles", "drives"])
+def test_cli_build_flag_and_walks_bin_conflict(
     tmp_path: Path,
+    mode: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Forward --build-cycles from CLI and fail fast when paired with --walks-bin."""
+    """Forward the option from the CLI and fail fast when paired with --walks-bin."""
     captured: dict[str, Any] = {}
 
     def fake_refresh(**kwargs: Any) -> Any:
@@ -2741,11 +2752,11 @@ def test_cli_build_cycles_flag_and_walks_bin_conflict(
 
     monkeypatch.setattr(rs, "load_dotenv", lambda: None)
     monkeypatch.setattr(rs, "refresh_snapshot", fake_refresh)
-    code = rs.main(["--build-cycles", "--dry-run"])
+    code = rs.main([f"--build-{mode}", "--dry-run"])
     assert code == 2
-    assert captured["build_cycles"] is True
+    assert captured[f"build_{mode}"] is True
 
-    # Real refresh_snapshot rejects build_cycles + walks_bin before any downloads.
+    # Real refresh_snapshot rejects it with walks_bin before any downloads.
     monkeypatch.undo()
     walks_file = tmp_path / "walks.bin"
     walks_file.write_bytes(_sample_walks_bin_bytes(tmp_path))
@@ -2755,13 +2766,13 @@ def test_cli_build_cycles_flag_and_walks_bin_conflict(
 
     with (
         httpx.Client(transport=httpx.MockTransport(fail_on_http)) as client,
-        pytest.raises(ValueError, match="--build-cycles cannot be combined"),
+        pytest.raises(ValueError, match=f"--build-{mode} cannot be combined"),
     ):
         rs.refresh_snapshot(
             out_dir=tmp_path / "out_conflict",
             tfl_archive_url="https://example.test/timetables.zip",
             walks_bin=str(walks_file),
-            build_cycles=True,
+            **{f"build_{mode}": True},
             dry_run=True,
             client=client,
         )
@@ -7115,6 +7126,7 @@ def test_snapshot_refresh_workflow_adds_trains_only_when_asked(
         | {
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
             "EVENT_NAME": event,
+            "INPUT_BUILD_DRIVES": "true",
             "INPUT_BUILD_BUSES": "true",
             "INPUT_BUILD_RAIL": build_rail,
         },
@@ -7123,6 +7135,7 @@ def test_snapshot_refresh_workflow_adds_trains_only_when_asked(
         check=True,
     )
     assert "--build-buses" in proc.stdout
+    assert "--build-drives" in proc.stdout
     # Leave trains unchecked on scheduled runs, because docs/hosting.md tells
     # people to change that setting to turn them off.
     if event == "workflow_dispatch":

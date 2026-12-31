@@ -21,6 +21,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_drives:
+        description: "Build h3_drives.bin from OSM (if off, non-dry-run publish removes any existing copy under the target prefixes)"
+        required: false
+        type: boolean
+        default: true
       build_buses:
         description: "Build timetable_buses.bin and h3_walks_buses.bin from TfL bus timetables (if off, non-dry-run publish removes any existing copies under the target prefixes)"
         required: false
@@ -169,6 +174,7 @@ jobs:
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_UPDATE_LATEST: ${{ inputs.update_latest }}
           INPUT_BUILD_CYCLES: ${{ inputs.build_cycles }}
+          INPUT_BUILD_DRIVES: ${{ inputs.build_drives }}
           INPUT_BUILD_BUSES: ${{ inputs.build_buses }}
           INPUT_BUILD_RAIL: ${{ inputs.build_rail }}
           INPUT_BUILD_CRIME: ${{ inputs.build_crime }}
@@ -213,6 +219,7 @@ jobs:
             dry_run="$INPUT_DRY_RUN"
             update_latest="$INPUT_UPDATE_LATEST"
             build_cycles="$INPUT_BUILD_CYCLES"
+            build_drives="$INPUT_BUILD_DRIVES"
             build_buses="$INPUT_BUILD_BUSES"
             build_rail="$INPUT_BUILD_RAIL"
             build_crime="$INPUT_BUILD_CRIME"
@@ -222,6 +229,7 @@ jobs:
             dry_run="false"
             update_latest="true"
             build_cycles="true"
+            build_drives="true"
             build_buses="true"
             build_rail="true"
             build_crime="true"
@@ -239,6 +247,10 @@ jobs:
 
           if [ "$build_cycles" = "true" ]; then
             args+=(--build-cycles)
+          fi
+
+          if [ "$build_drives" = "true" ]; then
+            args+=(--build-drives)
           fi
 
           if [ "$build_buses" = "true" ]; then

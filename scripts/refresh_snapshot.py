@@ -89,9 +89,7 @@ from commute_etl.rent_trends import (
 )
 from commute_etl.snapshot import (
     DEFAULT_SNAPSHOT_PREFIX,
-    SNAPSHOT_BUSES_TIMETABLE_FILE,
     SNAPSHOT_CRIME_FILE,
-    SNAPSHOT_CYCLES_FILE,
     SNAPSHOT_MANIFEST_FILE,
     SNAPSHOT_NEIGHBOURHOOD_FILE,
     SNAPSHOT_PLACES_FILE,
@@ -2230,6 +2228,7 @@ def refresh_snapshot(
     osm_urls: Sequence[str] = DEFAULT_OSM_URLS,
     walks_bin: str | None = None,
     build_cycles: bool = False,
+    build_drives: bool = False,
     build_buses: bool = False,
     build_crime: bool = False,
     crime_bin: str | None = None,
@@ -2295,6 +2294,8 @@ def refresh_snapshot(
             testing (R2 specifiers are rejected).
         build_cycles: Build optional `h3_cycles.bin` cycling access shed from
             the resolved OSM file (incompatible with `walks_bin`).
+        build_drives: Build optional `h3_drives.bin` drives to stations outside
+            London from the resolved OSM file (incompatible with `walks_bin`).
         build_buses: Build optional `timetable_buses.bin` and
             `h3_walks_buses.bin` from the resolved TfL timetable archive.
         build_crime: Build optional `crime.bin` from `data.police.uk` and ONS
@@ -2385,6 +2386,10 @@ def refresh_snapshot(
     if build_cycles and walks_bin is not None:
         raise ValueError(
             "--build-cycles cannot be combined with --walks-bin (requires OSM input)"
+        )
+    if build_drives and walks_bin is not None:
+        raise ValueError(
+            "--build-drives cannot be combined with --walks-bin (requires OSM input)"
         )
     _parse_tfl_r2_fallback_spec(tfl_r2_fallback)
     resolved_tfl_r2_key = _normalize_tfl_r2_key(tfl_r2_key)
@@ -3196,6 +3201,7 @@ def refresh_snapshot(
                     osm_path=resolved_osm,
                     walks_bin_path=resolved_walks_bin,
                     build_cycles=build_cycles,
+                    build_drives=build_drives,
                     build_buses=build_buses,
                     build_crime=active_build_crime,
                     crime_bin_path=active_crime_bin,
@@ -3508,6 +3514,14 @@ def format_markdown_summary(result: RefreshResult) -> str:
         ),
         *(
             (
+                f"| Drive H3 hexes | {snapshot.drives_num_hexes:,} "
+                f"({snapshot.drives_num_edges:,} drive edges) |",
+            )
+            if manifest.has_drives
+            else ()
+        ),
+        *(
+            (
                 f"| Bus H3 clusters | "
                 f"{snapshot.buses_num_stations - snapshot.walks_num_stations:,} "
                 f"({snapshot.buses_num_hexes:,} H3 hexes, "
@@ -3537,13 +3551,7 @@ def format_markdown_summary(result: RefreshResult) -> str:
         "| File | Bytes | KiB | SHA-256 |",
         "| --- | ---: | ---: | --- |",
     ]
-    for filename in _ordered_snapshot_files(
-        SNAPSHOT_CYCLES_FILE in snapshot.files,
-        include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in snapshot.files,
-        include_crime=SNAPSHOT_CRIME_FILE in snapshot.files,
-        include_neighbourhood=SNAPSHOT_NEIGHBOURHOOD_FILE in snapshot.files,
-        include_places=SNAPSHOT_PLACES_FILE in snapshot.files,
-    ):
+    for filename in _ordered_snapshot_files(snapshot.files):
         info = snapshot.files[filename]
         lines.append(
             f"| `{filename}` | {info.size_bytes:,} | "
@@ -3739,6 +3747,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--build-cycles",
         action="store_true",
         help="Also build optional h3_cycles.bin cycling access shed from OSM.",
+    )
+    parser.add_argument(
+        "--build-drives",
+        action="store_true",
+        help="Also build optional h3_drives.bin for stations outside London from OSM.",
     )
     parser.add_argument(
         "--build-buses",
@@ -4005,6 +4018,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             osm_urls=args.osm_url or DEFAULT_OSM_URLS,
             walks_bin=args.walks_bin,
             build_cycles=args.build_cycles,
+            build_drives=args.build_drives,
             build_buses=args.build_buses,
             build_crime=args.build_crime,
             crime_bin=args.crime_bin,

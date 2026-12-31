@@ -12,7 +12,7 @@ import sys
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -55,6 +55,7 @@ from commute_etl.delays import (
     parse_delays_binary,
     serialize_delays,
 )
+from commute_etl.drives import write_drives
 from commute_etl.gtfs_rail import build_gtfs_stop_times, read_change_mins
 from commute_etl.hsp_delays import _resolve_hsp_parquet_files
 from commute_etl.neighbourhood import (
@@ -92,6 +93,7 @@ from commute_etl.transxchange import build_tfl_stop_times
 from commute_etl.walks import (
     H3_RESOLUTION,
     MAX_CYCLE_MINS_LIMIT,
+    MAX_DRIVE_MINS_LIMIT,
     WalksTable,
     _normalize_osm_paths,
     build_walks,
@@ -115,6 +117,7 @@ SNAPSHOT_BINARY_FILES: tuple[str, ...] = (
     "rents.bin",
 )
 SNAPSHOT_CYCLES_FILE = "h3_cycles.bin"
+SNAPSHOT_DRIVES_FILE = "h3_drives.bin"
 SNAPSHOT_BUSES_TIMETABLE_FILE = "timetable_buses.bin"
 SNAPSHOT_BUSES_WALKS_FILE = "h3_walks_buses.bin"
 SNAPSHOT_BUSES_FILES: tuple[str, ...] = (
@@ -126,6 +129,14 @@ SNAPSHOT_NEIGHBOURHOOD_FILE = "neighbourhood.bin"
 SNAPSHOT_PLACES_FILE = "places.bin"
 SNAPSHOT_MANIFEST_FILE = "manifest.json"
 SNAPSHOT_FILES: tuple[str, ...] = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_MANIFEST_FILE)
+_OPTIONAL_FILES: tuple[str, ...] = (
+    SNAPSHOT_CYCLES_FILE,
+    SNAPSHOT_DRIVES_FILE,
+    *SNAPSHOT_BUSES_FILES,
+    SNAPSHOT_CRIME_FILE,
+    SNAPSHOT_NEIGHBOURHOOD_FILE,
+    SNAPSHOT_PLACES_FILE,
+)
 # Publish a compact copy of each of these too, for the website to download.
 # delays.bin is small, but trips refer to its profiles by position, so it must
 # come from the same snapshot as the timetables.
@@ -136,6 +147,7 @@ _COMPACT_NAMES: dict[str, str] = {
         "delays.bin",
         "h3_walks.bin",
         SNAPSHOT_CYCLES_FILE,
+        SNAPSHOT_DRIVES_FILE,
         *SNAPSHOT_BUSES_FILES,
     )
 }
@@ -206,6 +218,8 @@ class SnapshotManifest:
         sources: Optional provenance map (omitted from JSON when empty).
         has_cycles: Whether optional `h3_cycles.bin` is bundled (omitted from
             JSON when False).
+        has_drives: Whether optional `h3_drives.bin` is bundled (omitted from
+            JSON when False).
         has_buses: Whether optional `timetable_buses.bin` and
             `h3_walks_buses.bin` are bundled (omitted from JSON when False).
         has_crime: Whether optional `crime.bin` is bundled (omitted from JSON
@@ -232,6 +246,7 @@ class SnapshotManifest:
     delay_profiles: int
     sources: dict[str, str] = field(default_factory=dict)
     has_cycles: bool = False
+    has_drives: bool = False
     has_buses: bool = False
     has_crime: bool = False
     has_neighbourhood: bool = False
@@ -255,6 +270,8 @@ class SnapshotManifest:
             payload["sources"] = dict(self.sources)
         if self.has_cycles:
             payload["hasCycles"] = True
+        if self.has_drives:
+            payload["hasDrives"] = True
         if self.has_buses:
             payload["hasBuses"] = True
         if self.has_crime:
@@ -295,6 +312,8 @@ class ValidatedSnapshot:
     files: dict[str, SnapshotFileInfo]
     cycles_num_hexes: int = 0
     cycles_num_edges: int = 0
+    drives_num_hexes: int = 0
+    drives_num_edges: int = 0
     buses_timetable: TimetableHeader | None = None
     buses_num_stations: int = 0
     buses_num_hexes: int = 0
@@ -344,28 +363,10 @@ class SnapshotPublishResult:
     dry_run: bool
 
 
-def _ordered_snapshot_files(
-    include_cycles: bool = False,
-    *,
-    include_buses: bool = False,
-    include_crime: bool = False,
-    include_neighbourhood: bool = False,
-    include_places: bool = False,
-) -> tuple[str, ...]:
-    """Return snapshot filenames ordered with binaries before manifest.json."""
-    files = list(SNAPSHOT_BINARY_FILES)
-    if include_cycles:
-        files.append(SNAPSHOT_CYCLES_FILE)
-    if include_buses:
-        files.extend(SNAPSHOT_BUSES_FILES)
-    if include_crime:
-        files.append(SNAPSHOT_CRIME_FILE)
-    if include_neighbourhood:
-        files.append(SNAPSHOT_NEIGHBOURHOOD_FILE)
-    if include_places:
-        files.append(SNAPSHOT_PLACES_FILE)
-    files.append(SNAPSHOT_MANIFEST_FILE)
-    return tuple(files)
+def _ordered_snapshot_files(present: Collection[str]) -> tuple[str, ...]:
+    """Return the filenames in `present` with binaries before manifest.json."""
+    ordered = (*SNAPSHOT_BINARY_FILES, *_OPTIONAL_FILES, SNAPSHOT_MANIFEST_FILE)
+    return tuple(name for name in ordered if name in present)
 
 
 def _count_neighbourhood_layers(table: NeighbourhoodTable) -> dict[str, int]:
@@ -982,35 +983,19 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
                 )
             sources[trimmed_key] = value.strip()
 
-    has_cycles = False
-    if "hasCycles" in raw:
-        raw_has_cycles = raw["hasCycles"]
-        if not isinstance(raw_has_cycles, bool):
-            raise ValueError("Invalid snapshot manifest: 'hasCycles' must be a boolean")
-        has_cycles = raw_has_cycles
-
-    has_buses = False
-    if "hasBuses" in raw:
-        raw_has_buses = raw["hasBuses"]
-        if not isinstance(raw_has_buses, bool):
-            raise ValueError("Invalid snapshot manifest: 'hasBuses' must be a boolean")
-        has_buses = raw_has_buses
-
-    has_crime = False
-    if "hasCrime" in raw:
-        raw_has_crime = raw["hasCrime"]
-        if not isinstance(raw_has_crime, bool):
-            raise ValueError("Invalid snapshot manifest: 'hasCrime' must be a boolean")
-        has_crime = raw_has_crime
-
-    has_neighbourhood = False
-    if "hasNeighbourhood" in raw:
-        raw_has_neighbourhood = raw["hasNeighbourhood"]
-        if not isinstance(raw_has_neighbourhood, bool):
-            raise ValueError(
-                "Invalid snapshot manifest: 'hasNeighbourhood' must be a boolean"
-            )
-        has_neighbourhood = raw_has_neighbourhood
+    flags = {
+        key: raw.get(key, False)
+        for key in (
+            "hasCycles",
+            "hasDrives",
+            "hasBuses",
+            "hasCrime",
+            "hasNeighbourhood",
+        )
+    }
+    for key, flag in flags.items():
+        if not isinstance(flag, bool):
+            raise ValueError(f"Invalid snapshot manifest: {key!r} must be a boolean")
 
     places_sha256 = raw.get("placesSha256")
     if "placesSha256" in raw and not (
@@ -1039,10 +1024,11 @@ def parse_snapshot_manifest(raw: Any) -> SnapshotManifest:
         hexes=hexes,
         delay_profiles=delay_profiles,
         sources=sources,
-        has_cycles=has_cycles,
-        has_buses=has_buses,
-        has_crime=has_crime,
-        has_neighbourhood=has_neighbourhood,
+        has_cycles=flags["hasCycles"],
+        has_drives=flags["hasDrives"],
+        has_buses=flags["hasBuses"],
+        has_crime=flags["hasCrime"],
+        has_neighbourhood=flags["hasNeighbourhood"],
         places_sha256=places_sha256,
         rent_trends=(
             parse_rent_trends(raw["rentTrends"]) if "rentTrends" in raw else None
@@ -1087,7 +1073,8 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
       - Every `trip_delay_profile_id` in `timetable.bin` exists in `delays.bin`
       - `h3_cycles.bin` presence matches `manifest.has_cycles` and, when
         present, `cycles.num_stations <= timetable.num_stops` and
-        `cycles.num_stations == walks.num_stations`
+        `cycles.num_stations == walks.num_stations`. The same goes for
+        `h3_drives.bin` and `manifest.has_drives`
       - `timetable_buses.bin` and `h3_walks_buses.bin` are both present when
         `manifest.has_buses` (`hasBuses`) is true and both absent otherwise;
         when present, every `trip_delay_profile_id` exists in `delays.bin`,
@@ -1180,46 +1167,52 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             f"delays.bin num_profiles ({delays_table.num_profiles})"
         )
 
-    cycles_path = snapshot_dir / SNAPSHOT_CYCLES_FILE
-    cycles_present = cycles_path.exists() or cycles_path.is_symlink()
-    if manifest.has_cycles and not cycles_present:
-        raise ValueError(
-            f"Missing required snapshot file when manifest hasCycles is true: "
-            f"{cycles_path}"
-        )
-    if not manifest.has_cycles and cycles_present:
-        raise ValueError(
-            f"Unexpected snapshot file {SNAPSHOT_CYCLES_FILE} present while "
-            f"manifest hasCycles is false: {cycles_path}"
-        )
-
-    cycles_num_hexes = 0
-    cycles_num_edges = 0
-    if cycles_present:
-        if not cycles_path.is_file():
-            raise ValueError(f"Snapshot artefact is not a regular file: {cycles_path}")
-        cycles_payload = cycles_path.read_bytes()
-        cycles_table = deserialize_walks_bin(cycles_payload)
-        if max(cycles_table.edge_walk_mins, default=0) > MAX_CYCLE_MINS_LIMIT:
-            raise ValueError(f"Cycle times exceed {MAX_CYCLE_MINS_LIMIT} minutes")
-        if cycles_table.num_stations > timetable_header.num_stops:
+    access_counts: list[int] = []
+    for label, filename, expected, max_mins in (
+        ("Cycle", SNAPSHOT_CYCLES_FILE, manifest.has_cycles, MAX_CYCLE_MINS_LIMIT),
+        ("Drive", SNAPSHOT_DRIVES_FILE, manifest.has_drives, MAX_DRIVE_MINS_LIMIT),
+    ):
+        path = snapshot_dir / filename
+        present = path.exists() or path.is_symlink()
+        if expected and not present:
             raise ValueError(
-                f"Cycle table station count ({cycles_table.num_stations}) exceeds "
+                f"Missing required snapshot file when manifest has{label}s is true: "
+                f"{path}"
+            )
+        if present and not expected:
+            raise ValueError(
+                f"Unexpected snapshot file {filename} present while "
+                f"manifest has{label}s is false: {path}"
+            )
+        if not present:
+            access_counts += [0, 0]
+            continue
+        if not path.is_file():
+            raise ValueError(f"Snapshot artefact is not a regular file: {path}")
+        payload = path.read_bytes()
+        table = deserialize_walks_bin(payload)
+        if max(table.edge_walk_mins, default=0) > max_mins:
+            raise ValueError(f"{label} times exceed {max_mins} minutes")
+        if table.num_stations > timetable_header.num_stops:
+            raise ValueError(
+                f"{label} table station count ({table.num_stations}) exceeds "
                 f"timetable stop count ({timetable_header.num_stops})"
             )
-        if cycles_table.num_stations != walks_table.num_stations:
+        if table.num_stations != walks_table.num_stations:
             raise ValueError(
-                f"Cycle table station count ({cycles_table.num_stations}) does not "
+                f"{label} table station count ({table.num_stations}) does not "
                 f"match h3_walks.bin num_stations ({walks_table.num_stations})"
             )
-        files[SNAPSHOT_CYCLES_FILE] = SnapshotFileInfo(
-            filename=SNAPSHOT_CYCLES_FILE,
-            path=cycles_path,
-            size_bytes=len(cycles_payload),
-            sha256=hashlib.sha256(cycles_payload).hexdigest(),
+        files[filename] = SnapshotFileInfo(
+            filename=filename,
+            path=path,
+            size_bytes=len(payload),
+            sha256=hashlib.sha256(payload).hexdigest(),
         )
-        cycles_num_hexes = len(cycles_table.hex_h3_indices)
-        cycles_num_edges = cycles_table.num_edges
+        access_counts += [table.num_hexes, table.num_edges]
+    cycles_num_hexes, cycles_num_edges, drives_num_hexes, drives_num_edges = (
+        access_counts
+    )
 
     buses_tt_path = snapshot_dir / SNAPSHOT_BUSES_TIMETABLE_FILE
     buses_walks_path = snapshot_dir / SNAPSHOT_BUSES_WALKS_FILE
@@ -1431,6 +1424,8 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
         files=files,
         cycles_num_hexes=cycles_num_hexes,
         cycles_num_edges=cycles_num_edges,
+        drives_num_hexes=drives_num_hexes,
+        drives_num_edges=drives_num_edges,
         buses_timetable=buses_timetable_header,
         buses_num_stations=buses_num_stations,
         buses_num_hexes=buses_num_hexes,
@@ -1582,6 +1577,8 @@ def build_snapshot(
     walks_bin_path: Path | None = None,
     cycles_bin_path: Path | None = None,
     build_cycles: bool = False,
+    drives_bin_path: Path | None = None,
+    build_drives: bool = False,
     build_buses: bool = False,
     buses_timetable_bin_path: Path | None = None,
     buses_walks_bin_path: Path | None = None,
@@ -1635,6 +1632,7 @@ def build_snapshot(
         (`len(walks.hex_h3_indices)`).
       - `delayProfiles`: number of delay profiles parsed from `delays.bin`.
       - `hasCycles`: present and true only when `h3_cycles.bin` is included.
+      - `hasDrives`: present and true only when `h3_drives.bin` is included.
       - `hasBuses`: present and true only when `timetable_buses.bin` and
         `h3_walks_buses.bin` are included.
       - `hasCrime`: present and true only when `crime.bin` is included.
@@ -1681,6 +1679,10 @@ def build_snapshot(
         build_cycles: Build `h3_cycles.bin` via `build_walks(...,
             access_mode="cycle")` from `osm_path` (requires `osm_path`;
             mutually exclusive with `cycles_bin_path`).
+        drives_bin_path: Optional pre-built `h3_drives.bin` (LCMW v1) to copy
+            and validate (mutually exclusive with `build_drives`).
+        build_drives: Build `h3_drives.bin` from `osm_path` (requires
+            `osm_path`; mutually exclusive with `drives_bin_path`).
         build_buses: Build optional `timetable_buses.bin` and
             `h3_walks_buses.bin` from `tfl_archive_path` (requires
             `tfl_archive_path`; mutually exclusive with
@@ -1698,7 +1700,7 @@ def build_snapshot(
         crime_bin_path: Optional pre-built `crime.bin` (LCMC v1) to copy and
             validate (mutually exclusive with `build_crime`).
         build_crime: Build optional `crime.bin` from `data.police.uk` and ONS
-            TS001 over the union of walk, cycle, and bus H3 hexes.
+            TS001 over the union of walk, cycle, drive, and bus H3 hexes.
         police_source: Optional Police UK URL, `.zip`, `.csv`, or directory
             used when `build_crime` is True (defaults to `DEFAULT_POLICE_URL`).
         population_source: Optional ONS TS001 URL or `.zip`/`.csv`/`.parquet`
@@ -1717,7 +1719,7 @@ def build_snapshot(
             `build_neighbourhood`). A matching `places.bin` in the same
             folder is copied too.
         build_neighbourhood: Build optional `neighbourhood.bin` from public
-            London datasets over the union of walk, cycle, and bus H3 hexes.
+            London datasets over the union of walk, cycle, drive, and bus H3 hexes.
         neighbourhood_onspd_path: Optional ONSPD CSV/ZIP/Parquet path used
             when `build_neighbourhood` is True (falls back to
             `postcodes_path` when omitted).
@@ -1816,6 +1818,10 @@ def build_snapshot(
         raise ValueError("--build-cycles cannot be combined with --cycles-bin")
     if build_cycles and osm_path is None:
         raise ValueError("--build-cycles requires --osm")
+    if build_drives and drives_bin_path is not None:
+        raise ValueError("--build-drives cannot be combined with --drives-bin")
+    if build_drives and osm_path is None:
+        raise ValueError("--build-drives requires --osm")
 
     # Validate optional bus inputs.
     if (buses_timetable_bin_path is None) != (buses_walks_bin_path is None):
@@ -1943,15 +1949,7 @@ def build_snapshot(
         raise ValueError(f"--out-dir exists and is not a directory: {out_dir}")
 
     target_outputs = [
-        out_dir / filename
-        for filename in (
-            *SNAPSHOT_FILES,
-            SNAPSHOT_CYCLES_FILE,
-            *SNAPSHOT_BUSES_FILES,
-            SNAPSHOT_CRIME_FILE,
-            SNAPSHOT_NEIGHBOURHOOD_FILE,
-            SNAPSHOT_PLACES_FILE,
-        )
+        out_dir / filename for filename in (*SNAPSHOT_FILES, *_OPTIONAL_FILES)
     ]
     for target in target_outputs:
         if target.is_dir():
@@ -1968,6 +1966,7 @@ def build_snapshot(
         ("--tfl-operated", tfl_operated_path),
         ("--walks-bin", walks_bin_path),
         ("--cycles-bin", cycles_bin_path),
+        ("--drives-bin", drives_bin_path),
         ("--buses-timetable-bin", buses_timetable_bin_path),
         ("--buses-walks-bin", buses_walks_bin_path),
         ("--postcodes", postcodes_path),
@@ -2079,6 +2078,7 @@ def build_snapshot(
         staged_stations = stage_dir / "stations.parquet"
         staged_walks = stage_dir / "h3_walks.bin"
         staged_cycles = stage_dir / SNAPSHOT_CYCLES_FILE
+        staged_drives = stage_dir / SNAPSHOT_DRIVES_FILE
         staged_buses_timetable = stage_dir / SNAPSHOT_BUSES_TIMETABLE_FILE
         staged_buses_walks = stage_dir / SNAPSHOT_BUSES_WALKS_FILE
         staged_rents = stage_dir / "rents.bin"
@@ -2242,6 +2242,13 @@ def build_snapshot(
         elif cycles_bin_path is not None:
             shutil.copyfile(cycles_bin_path, staged_cycles)
             cycles_table = read_walks_bin(staged_cycles)
+        drives_table: WalksTable | None = None
+        if build_drives:
+            assert osm_paths is not None
+            drives_table = write_drives(osm_paths, staged_stations, staged_drives)
+        elif drives_bin_path is not None:
+            shutil.copyfile(drives_bin_path, staged_drives)
+            drives_table = read_walks_bin(staged_drives)
 
         # 3c. Build or copy and validate optional bus timetable + walks.
         buses_timetable_header: TimetableHeader | None = None
@@ -2277,12 +2284,11 @@ def build_snapshot(
             )
             buses_walks_table = read_walks_bin(staged_buses_walks)
 
-        # Give areas that only cycling or buses reach their own figures too.
+        # Give areas that only cycling, driving or buses reach their own figures.
         map_hexes = set(walks_table.hex_h3_indices)
-        if cycles_table is not None:
-            map_hexes.update(cycles_table.hex_h3_indices)
-        if buses_walks_table is not None:
-            map_hexes.update(buses_walks_table.hex_h3_indices)
+        for extra_table in (cycles_table, drives_table, buses_walks_table):
+            if extra_table is not None:
+                map_hexes.update(extra_table.hex_h3_indices)
         map_areas = pl.DataFrame(
             {"hex_h3": pl.Series(sorted(map_hexes), dtype=pl.UInt64)}
         )
@@ -2386,11 +2392,7 @@ def build_snapshot(
             nb_result = build_neighbourhood_snapshot(
                 out_path=staged_neighbourhood,
                 places_out_path=staged_places,
-                walks_path=staged_walks,
-                buses_walks_path=(
-                    staged_buses_walks if buses_walks_table is not None else None
-                ),
-                cycles_walks_path=(staged_cycles if cycles_table is not None else None),
+                target_hexes=map_hexes,
                 council_tax_source=resolved_ct_source,
                 onspd_path=effective_nb_onspd,
                 osm_path=effective_nb_osm,
@@ -2426,11 +2428,6 @@ def build_snapshot(
                 )
 
         # 5. Build manifest.json from counts parsed from written binaries.
-        include_cycles = cycles_table is not None
-        include_buses = buses_timetable_header is not None
-        include_crime = crime_table is not None
-        include_neighbourhood = neighbourhood_table is not None
-        include_places = staged_places.exists()
         manifest_sources = dict(cleaned_sources)
         if crime_table is not None and "crime" not in manifest_sources:
             latest_crime_ym = (
@@ -2493,13 +2490,14 @@ def build_snapshot(
             hexes=len(walks_table.hex_h3_indices),
             delay_profiles=parsed_delays.num_profiles,
             sources=manifest_sources,
-            has_cycles=include_cycles,
-            has_buses=include_buses,
-            has_crime=include_crime,
-            has_neighbourhood=include_neighbourhood,
+            has_cycles=cycles_table is not None,
+            has_drives=drives_table is not None,
+            has_buses=buses_timetable_header is not None,
+            has_crime=crime_table is not None,
+            has_neighbourhood=neighbourhood_table is not None,
             places_sha256=(
                 hashlib.sha256(staged_places.read_bytes()).hexdigest()
-                if include_places
+                if staged_places.exists()
                 else None
             ),
             rent_trends=rent_trends,
@@ -2518,25 +2516,11 @@ def build_snapshot(
 
         # Replace binary assets before manifest.json, then remove any stale
         # optional files when the new bundle omits them.
-        for filename in _ordered_snapshot_files(
-            include_cycles,
-            include_buses=include_buses,
-            include_crime=include_crime,
-            include_neighbourhood=include_neighbourhood,
-            include_places=include_places,
-        ):
+        for filename in _ordered_snapshot_files(staged_validated.files):
             os.replace(stage_dir / filename, out_dir / filename)
-        if not include_cycles:
-            (out_dir / SNAPSHOT_CYCLES_FILE).unlink(missing_ok=True)
-        if not include_buses:
-            for bus_filename in SNAPSHOT_BUSES_FILES:
-                (out_dir / bus_filename).unlink(missing_ok=True)
-        if not include_crime:
-            (out_dir / SNAPSHOT_CRIME_FILE).unlink(missing_ok=True)
-        if not include_neighbourhood:
-            (out_dir / SNAPSHOT_NEIGHBOURHOOD_FILE).unlink(missing_ok=True)
-        if not include_places:
-            (out_dir / SNAPSHOT_PLACES_FILE).unlink(missing_ok=True)
+        for filename in _OPTIONAL_FILES:
+            if filename not in staged_validated.files:
+                (out_dir / filename).unlink(missing_ok=True)
 
     final_files = {
         filename: SnapshotFileInfo(
@@ -2559,6 +2543,8 @@ def build_snapshot(
         files=final_files,
         cycles_num_hexes=staged_validated.cycles_num_hexes,
         cycles_num_edges=staged_validated.cycles_num_edges,
+        drives_num_hexes=staged_validated.drives_num_hexes,
+        drives_num_edges=staged_validated.drives_num_edges,
         buses_timetable=staged_validated.buses_timetable,
         buses_num_stations=staged_validated.buses_num_stations,
         buses_num_hexes=staged_validated.buses_num_hexes,
@@ -2676,13 +2662,7 @@ def _build_upload_plan(
         update_latest=update_latest,
     )
 
-    originals = _ordered_snapshot_files(
-        SNAPSHOT_CYCLES_FILE in validated.files,
-        include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in validated.files,
-        include_crime=SNAPSHOT_CRIME_FILE in validated.files,
-        include_neighbourhood=SNAPSHOT_NEIGHBOURHOOD_FILE in validated.files,
-        include_places=SNAPSHOT_PLACES_FILE in validated.files,
-    )
+    originals = _ordered_snapshot_files(validated.files)
     files = {name: validated.files[name] for name in originals} | dict(staged)
     plan: list[PlannedUpload] = []
     for base_key, cache_control in targets:
@@ -2714,8 +2694,8 @@ def publish_snapshot(
     Uploads the binary assets, compressed with gzip, before `manifest.json`
     and verifies each object's remote byte length immediately via
     `head_content_length` so readers never observe a manifest pointing at
-    missing or truncated binaries. When publishing a snapshot without cycles,
-    buses, crime, neighbourhood, or places, deletes any stale `h3_cycles.bin`,
+    missing or truncated binaries. When publishing a snapshot without an
+    optional file, deletes any stale `h3_cycles.bin`, `h3_drives.bin`,
     `timetable_buses.bin`, `h3_walks_buses.bin`, `crime.bin`,
     `neighbourhood.bin`, and `places.bin` objects under the target prefix(es)
     after all uploads and size checks complete. Compact copies go last, because
@@ -2794,33 +2774,14 @@ def publish_snapshot(
         snapshot_id=validated.manifest.snapshot_id,
         update_latest=update_latest,
     )
-    stale_keys: list[str] = []
-    if not validated.manifest.has_cycles:
-        stale_keys.extend(
-            f"{base_key}/{SNAPSHOT_CYCLES_FILE}" for base_key, _ in targets
-        )
-    if not validated.manifest.has_buses:
-        for base_key, _ in targets:
-            for bus_filename in SNAPSHOT_BUSES_FILES:
-                stale_keys.append(f"{base_key}/{bus_filename}")
-    if not validated.manifest.has_crime:
-        stale_keys.extend(
-            f"{base_key}/{SNAPSHOT_CRIME_FILE}" for base_key, _ in targets
-        )
-    if not validated.manifest.has_neighbourhood:
-        stale_keys.extend(
-            f"{base_key}/{SNAPSHOT_NEIGHBOURHOOD_FILE}" for base_key, _ in targets
-        )
-    if validated.manifest.places_sha256 is None:
-        stale_keys.extend(
-            f"{base_key}/{SNAPSHOT_PLACES_FILE}" for base_key, _ in targets
-        )
-    stale_keys.extend(
-        f"{base_key}/{compact_name}"
-        for base_key, _ in targets
-        for filename, compact_name in _COMPACT_NAMES.items()
+    stale_keys = [
+        f"{base_key}/{name}"
+        for filename in _OPTIONAL_FILES
         if filename not in validated.files
-    )
+        for base_key, _ in targets
+        for name in (filename, _COMPACT_NAMES.get(filename))
+        if name is not None
+    ]
     if stale_keys:
         active_store.delete_keys(stale_keys)
 
@@ -2872,6 +2833,8 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
             walks_bin_path=args.walks_bin,
             cycles_bin_path=args.cycles_bin,
             build_cycles=args.build_cycles,
+            drives_bin_path=args.drives_bin,
+            build_drives=args.build_drives,
             build_buses=args.build_buses,
             buses_timetable_bin_path=args.buses_timetable_bin,
             buses_walks_bin_path=args.buses_walks_bin,
@@ -2923,6 +2886,8 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
     cycles_summary = (
         f", {result.cycles_num_hexes} cycle hexes" if result.manifest.has_cycles else ""
     )
+    if result.manifest.has_drives:
+        cycles_summary += f", {result.drives_num_hexes} drive hexes"
     buses_summary = (
         f", {result.buses_num_stations - result.walks_num_stations} bus clusters "
         f"({result.buses_num_hexes} bus walk hexes)"
@@ -2947,13 +2912,7 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
         f"{result.rents_num_hexes} rent hexes{cycles_summary}{buses_summary}"
         f"{crime_summary}{neighbourhood_summary} ({result.total_bytes} bytes total)"
     )
-    for filename in _ordered_snapshot_files(
-        SNAPSHOT_CYCLES_FILE in result.files,
-        include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in result.files,
-        include_crime=SNAPSHOT_CRIME_FILE in result.files,
-        include_neighbourhood=SNAPSHOT_NEIGHBOURHOOD_FILE in result.files,
-        include_places=SNAPSHOT_PLACES_FILE in result.files,
-    ):
+    for filename in _ordered_snapshot_files(result.files):
         info = result.files[filename]
         print(f"  {filename}: {info.size_bytes} bytes sha256={info.sha256}")
     return 0
@@ -3203,6 +3162,20 @@ def register_snapshot_commands(subparsers: Any) -> None:
         help=(
             "Build optional h3_cycles.bin cycling access shed from --osm "
             "(mutually exclusive with --cycles-bin)."
+        ),
+    )
+    build_parser.add_argument(
+        "--drives-bin",
+        type=Path,
+        default=None,
+        help="Optional pre-built h3_drives.bin (LCMW v1) to copy and validate.",
+    )
+    build_parser.add_argument(
+        "--build-drives",
+        action="store_true",
+        help=(
+            "Build optional h3_drives.bin drives to stations outside London from "
+            "--osm (mutually exclusive with --drives-bin)."
         ),
     )
     build_parser.add_argument(
