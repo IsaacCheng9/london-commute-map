@@ -93,6 +93,7 @@ export function createRouterWorkerHandler(
   let initGeneration = 0;
   let walkSpeed: WalkSpeed = "normal";
   let extras: Promise<void> | undefined;
+  let latestIsochrone = 0;
   let activeSource: EngineSource = "demo";
   let areaRoutes:
     | { readonly engine: unknown; readonly key: string; readonly routes: AreaRoutes }
@@ -247,7 +248,14 @@ export function createRouterWorkerHandler(
       return;
     }
     try {
-      if (extras && needsExtras(message)) await extras;
+      const isochroneId =
+        message.type === "COMPUTE_ISOCHRONE" ? message.payload.requestId : 0;
+      latestIsochrone = isochroneId || latestIsochrone;
+      if (extras && needsExtras(message)) {
+        await extras;
+        // Skip a map the page replaced while this one waited.
+        if (isochroneId && isochroneId !== latestIsochrone) return;
+      }
       switch (message.type) {
         case "INIT": {
           const generation = ++initGeneration;

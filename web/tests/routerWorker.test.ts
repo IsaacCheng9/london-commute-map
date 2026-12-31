@@ -5934,7 +5934,8 @@ describe("routerWorker message handler", () => {
     ]);
   });
 
-  it("answers a walking map at once, and all else when the late files arrive", async () => {
+  /** Start with the late files held back, and return a way to send them. */
+  async function startEarly() {
     const core = makeMockBundle();
     const crime = {
       header: {
@@ -6031,6 +6032,31 @@ describe("routerWorker message handler", () => {
       config: { snapshotBaseUrl: "https://r2.example.test/v1" },
     });
     await vi.waitFor(() => expect(messages).toHaveLength(1));
+    return {
+      core,
+      crime,
+      arrive,
+      fromSnapshots,
+      loadBusSnapshots,
+      messages,
+      handler,
+      compute,
+      init,
+    };
+  }
+
+  it("answers a walking map at once, and all else when the late files arrive", async () => {
+    const {
+      core,
+      crime,
+      arrive,
+      fromSnapshots,
+      loadBusSnapshots,
+      messages,
+      handler,
+      compute,
+      init,
+    } = await startEarly();
     expect(messages[0]).toMatchObject({ extrasLoading: true, hasBuses: true });
     expect("hasCrime" in messages[0]!).toBe(false);
 
@@ -6071,6 +6097,15 @@ describe("routerWorker message handler", () => {
     expect(messages.at(-1)).toEqual({ type: "BUSES_READY", available: false });
     expect(fromSnapshots).toHaveBeenCalledTimes(2);
     expect(fromSnapshots.mock.calls[1]![2]).not.toBe(core.walksBytes);
+  });
+
+  it("skips a waiting map that a newer one replaced", async () => {
+    const { core, arrive, messages, compute, init } = await startEarly();
+    const waiting = [compute(2, "cycle"), compute(3, "cycle")];
+    arrive({ ...core });
+    await Promise.all([init, ...waiting]);
+    const maps = messages.filter((msg) => msg.type === "ISOCHRONE_RESULT");
+    expect(maps.map(({ payload }) => payload.requestId)).toEqual([3]);
   });
 
   it("attaches LCMC crime data to both rail and bus WasmEngines and omits zero-rate cells", async () => {
