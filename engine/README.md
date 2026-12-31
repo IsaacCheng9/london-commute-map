@@ -82,7 +82,7 @@ The header continues with three `u32` counts: hexagons (up to 65,535), stations 
 | `edge_hex_ids` | `u16` | Position of the hexagon in `hex_h3_indices`, ascending for each station |
 | `edge_walk_mins` | `u8` | Access minutes, `0` to `45` |
 
-An optional `h3_cycles.bin` file uses the same `LCMW` v1 layout to store cycling times from stations, and can be loaded into `WasmRouter` via `load_cycles`.
+An optional `h3_cycles.bin` file uses the same `LCMW` v1 layout to store cycling times from stations, and can be loaded into `WasmRouter` via `load_cycles`. An optional `h3_drives.bin` does the same for driving via `load_drives`, with parking already in its times. Access mode `3` then uses the quicker of walking and driving for each hexagon. Its `max_access_mins` limits the drive only, and walks can take up to 30 minutes, so `0` gives the times without driving.
 
 ### `rents.bin`
 

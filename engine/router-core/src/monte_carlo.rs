@@ -318,15 +318,19 @@ pub enum AccessMode {
     Cycle = 1,
     /// Best of walking or cycling per hex using both tables.
     WalkOrCycle = 2,
+    /// Best of walking or driving per hex, using `h3_drives.bin`.
+    WalkOrDrive = 3,
 }
 
 impl AccessMode {
-    /// Convert a raw numeric mode (`0 = Walk`, `1 = Cycle`, `2 = WalkOrCycle`).
+    /// Convert a raw numeric mode (`0 = Walk`, `1 = Cycle`, `2 = WalkOrCycle`,
+    /// `3 = WalkOrDrive`).
     pub const fn from_u8(value: u8) -> Option<Self> {
         match value {
             0 => Some(Self::Walk),
             1 => Some(Self::Cycle),
             2 => Some(Self::WalkOrCycle),
+            3 => Some(Self::WalkOrDrive),
             _ => None,
         }
     }
@@ -337,6 +341,7 @@ impl AccessMode {
             Self::Walk => "walk",
             Self::Cycle => "cycle",
             Self::WalkOrCycle => "walk_or_cycle",
+            Self::WalkOrDrive => "walk_or_drive",
         }
     }
 }
@@ -1187,6 +1192,8 @@ pub fn explain_union_hex_from_results(
 pub struct HexRoutes {
     /// Index into `routes` for each hex, or [`NO_ROUTE`] without a station.
     pub hex_routes: Vec<u16>,
+    /// Whether each hex uses the second table. Empty when there is only one.
+    pub uses_extra: Vec<bool>,
     pub routes: Vec<Vec<JourneyLeg>>,
 }
 
@@ -1196,20 +1203,21 @@ pub const NO_ROUTE: u16 = u16::MAX;
 /// Collect the legs that [`explain_hex_with_max_walk`] or [`explain_union_hex`]
 /// would return for every hex, from one scheduled run.
 ///
-/// Give the walking table before the cycling one, each with its map to the
-/// shared hexes, because an earlier table wins a tie.
+/// Give the walking table before any other, each with its map to the shared
+/// hexes and its longest access time, because an earlier table wins a tie.
 pub fn collect_hex_routes(
     timetable: &Timetable,
     delays: &DelayTable,
-    tables: &[(&WalkTable, Option<&[usize]>)],
+    tables: &[(&WalkTable, Option<&[usize]>, u8)],
     num_hexes: usize,
     query: &RaptorQuery<'_>,
-    max_access_mins: u8,
 ) -> Result<HexRoutes, QueryError> {
     let run = run_raptor(timetable, query)?;
     let mut hex_mins = vec![UNREACHABLE; num_hexes];
     let mut stations = vec![None; num_hexes];
-    for &(table, hex_remap) in tables {
+    let mut uses_extra = Vec::new();
+    for (index, &(table, hex_remap, max_access_mins)) in tables.iter().enumerate() {
+        let before = (index > 0).then(|| (hex_mins.clone(), stations.clone()));
         project_table_into(
             &run.durations,
             table,
@@ -1218,6 +1226,12 @@ pub fn collect_hex_routes(
             &mut hex_mins,
             Some((&mut stations, &run)),
         );
+        if let Some((old_mins, old_stations)) = before {
+            // A journey as long as the walk's can still win from a new station.
+            uses_extra = (0..num_hexes)
+                .map(|hex| hex_mins[hex] < old_mins[hex] || stations[hex] != old_stations[hex])
+                .collect();
+        }
     }
 
     let mut route_of_station = vec![NO_ROUTE; timetable.num_stops()];
@@ -1236,7 +1250,11 @@ pub fn collect_hex_routes(
             *route
         })
         .collect();
-    Ok(HexRoutes { hex_routes, routes })
+    Ok(HexRoutes {
+        hex_routes,
+        uses_extra,
+        routes,
+    })
 }
 
 #[cfg(test)]
