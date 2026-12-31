@@ -8,11 +8,19 @@
 
 Try it at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/). It's free and needs no account.
 
-Most commute maps assume that every train runs on time. This one also shows what happens when trains and buses are late or cancelled. Say where you work, and it colours every area by the journey from door to door. Choose an area to see the route, what a month there costs and what the neighbourhood is like.
+Say where you work, and it colours every area by the journey from door to door. Choose an area to see the route, what a month there costs and what the neighbourhood is like.
 
 ![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Blackheath are on the right: 42 minutes on a typical day, 49 on a bad day and £1,857 a month.](https://github.com/user-attachments/assets/ea78c587-df83-4176-b036-bf0fc268e380)
 
-**Contents:** [What You Can Do](#what-you-can-do) · [What It Doesn't Know](#what-it-doesnt-know) · [How It Works](#how-it-works) · [Run It Locally](#run-it-locally) · [Automatic Checks](#automatic-checks) · [Data Sources](#data-sources)
+**Contents:** [Motivation](#motivation) · [What You Can Do](#what-you-can-do) · [What It Doesn't Know](#what-it-doesnt-know) · [How It Works](#how-it-works) · [Engineering Challenges](#engineering-challenges) · [Run It Locally](#run-it-locally) · [Automatic Checks](#automatic-checks) · [Data Sources](#data-sources)
+
+## Motivation
+
+Choosing where to live near London usually means a lot of separate searches. Google Maps and Citymapper are good at one journey at a time, but comparing ten areas takes ten searches, and ten more for a partner's workplace. Rents, council tax, crime and schools are each on another website.
+
+Those tools also plan ahead as if everything runs to the timetable. Two areas can both be 40 minutes away on paper, while one has a train every few minutes and the other leaves you waiting half an hour if yours is cancelled. You'd normally find that out after moving in.
+
+This map answers both at once: every area on one page, on an ordinary day and on a bad one.
 
 ## What You Can Do
 
@@ -36,11 +44,15 @@ Most commute maps assume that every train runs on time. This one also shows what
 ### Look Closer at One
 
 - See each step of the journey, how often trains run, how busy they are, which have air conditioning and when the last one leaves
+- Check your backups: another station that takes little longer, and the quickest way if a line on your route stops
 - See how the commute changes with the time you travel, or check the journey on TfL's website
 - Add up rent, council tax and travel for the days you go to the office, with your railcard or station parking, and see typical sold prices
 - Open homes to rent there on Rightmove, Zoopla or OpenRent
-- See what stands out in a sentence, and check crime, schools, GPs, hospitals, parks, green space, shops, gyms, pubs, restaurants, cafés, broadband, air quality, noise and flood risk
+- See what stands out in a sentence, and check crime, green space, pubs, restaurants, cafés, broadband, air quality, noise and flood risk
+- Find the three nearest parks, supermarkets, gyms, schools, GPs and hospitals by name, on foot or, if you drive, by car where that's quicker
+- See who lives nearby, by age, families and private renting
 - Time Saturday trips to Soho, Shoreditch, Heathrow, Gatwick and up to three places of your own, plus the late trip home from Soho
+- Expand the details over most of the map on a computer. They stay open while you change the settings
 
 ### Compare and Decide
 
@@ -122,7 +134,7 @@ flowchart LR
 1. Once a week, the pipeline reads timetables for one ordinary weekday and Saturday, and works out walks, cycle rides and drives to each station along real streets.
 2. Your browser downloads the results and finds the routes itself, so moving a slider needs no server.
 3. For each area, the engine takes the shortest journey from door to door that arrives in the 30 minutes before your chosen time. That includes the walk to the station, reaching the platform and changing trains.
-4. It then replays that commute over 50 or 100 simulated days. A problem on a line delays its trains together, so the next train isn't a free escape.
+4. It then replays that commute over 50 or 100 simulated days. Trains on the same line tend to be late together, and any train can be cancelled.
 
 | Folder | Contents |
 | --- | --- |
@@ -132,6 +144,38 @@ flowchart LR
 | [`recorder/`](recorder/README.md) | A small Cloudflare Worker that records live trains, to check the bad days against |
 | [`docs/hosting.md`](docs/hosting.md) | Hosting the site, and what to do when an automatic check fails |
 | [`docs/experiments/`](docs/experiments) | Other approaches that were measured, and why they were or weren't used |
+
+## Engineering Challenges
+
+### Routing to a Whole City in the Browser
+
+Every change of workplace or time needs a route from about 38,000 areas, and asking a server each time would be slow and cost money. Instead, a Rust engine compiled to WebAssembly runs in a background thread of the browser. It goes through the timetable once, from the last train to the first (a connection scan), noting how soon each stop can reach work. That one pass answers every area at once: about 6 ms on an Apple M5 Max laptop, with some 20,000 train, tram and boat trips in the timetable. The engine has no `unsafe` code and is a 109 KB download. A check on each change to the engine fails if it passes 150 KiB (154 KB).
+
+### Simulating Bad Days
+
+Published figures give a line's typical delays, not what they do to a journey with two changes. So the engine replays each commute over 100 days, or 50 with buses, missing connections and rerouting as a person would. Trains on a line tend to be late together (a one-factor Gaussian copula with `rho = 0.75`), while each is cancelled on its own. Each line and train gets an even spread of good and bad days instead of purely random ones, and the same seed every time, so the map never changes by itself. A rail map takes about a tenth of a second. With different random numbers, its bad days would move by 1.3 minutes on average.
+
+### Adding Buses Without Slowing the Trains
+
+Buses add about 85,000 trips to those 20,000, and take the timetable from 440,000 stop times to 3.4 million. Three things keep that manageable:
+
+- Trains have their own files, so the first map never waits for buses
+- About 20,000 bus stops are merged into 8,300, one for each hexagon of a grid about 350 m across
+- From each place, you can walk to only one stop of each route and direction, because more walks would slow every search
+
+A map with buses takes about 25 ms by the timetable, or half a second with 50 simulated days.
+
+### Shrinking 24 MB of Timetables and Walks to 3.1 MB
+
+The timetables, delays and journeys to the station are binary files, laid out column by column so that the engine can read them directly. Compressing them with gzip gives 8.6 MB. Storing each time as the difference from the one before it first, which is usually a small number that repeats, gives 3.1 MB. The browser undoes this in place and checks each file's SHA-256, and downloads the original if anything is wrong. This also stops a new timetable from being paired with old delays while an update is being published.
+
+### Reading 150 MB of a 1.7 GB Archive
+
+Police forces publish street crime as one zip of 1.7 GB, but the map needs only about 220 of its 4,490 files. A zip lists its contents at the end, so the pipeline downloads that list first with an HTTP `Range` request, then only the files it wants: about 150 MB. It asks for the same version each time (`If-Match`), so an archive replaced halfway through can't mix two months.
+
+### Not Publishing a Broken Map
+
+The data updates itself every week, and a source can lose a whole line without any error. Before a new map goes live, the engine works out journeys to three workplaces with the old data and the new. If over 30% of areas move by more than 4 minutes for any of them, or over 2% lose their route, the old map stays. So it does if any line loses nearly all of its weekday trains. A separate check compares 30 journeys with TfL's planner every month.
 
 ## Run It Locally
 
