@@ -4,9 +4,11 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-# Average km/h between 07:00 and 10:00 on main roads with each limit in mph. Fit
-# to the DfT's 2025 speeds on 233 A roads around London (table CGN0503e), less 5%
-# as its peak speeds are that much lower. They include waits at junctions.
+# Average km/h between 07:00 and 10:00 on main roads with each limit in mph,
+# including waits at junctions. The 30 and 40 mph values are fitted to the DfT's
+# 2025 speeds on 233 A roads around London (table CGN0503e), less 5% as its peak
+# speeds are that much lower. Few of those roads have one of the other limits
+# throughout, so their fitted values were uneven and were smoothed by hand.
 _PEAK_KMH: dict[int, float] = {
     20: 18.0,
     30: 25.0,
@@ -15,9 +17,10 @@ _PEAK_KMH: dict[int, float] = {
     60: 66.0,
     70: 70.0,
 }
+# The averages for each road type in the DfT's Journey Time Statistics for 2019,
+# also from 07:00 to 10:00, give 84 for motorways and guide the small roads, which
+# are slower than their limit suggests.
 _MOTORWAY_KMH = 84.0
-# Small roads are slower than their limit suggests. These follow the averages for
-# each road type in the DfT's Journey Time Statistics, also for 07:00 to 10:00.
 _SMALL_ROAD_KMH: dict[str, float] = {
     "unclassified": 37.0,
     "residential": 22.0,
