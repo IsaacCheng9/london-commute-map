@@ -50,7 +50,7 @@ const [pinA, pinB] = ["kings_cross", "canary_wharf"].map((id) =>
 );
 const request: AreaRoutesRequest = {
   ...{ mode: "p90", trip: "morning", pinA: pinA!, pinB: null },
-  ...{ accessMode: "walk", maxAccessMins: 20, maxChanges: 1 },
+  ...{ accessMode: "walk,cycle", maxAccessMins: 20, maxChanges: 1 },
   ...{ includeBuses: false, includeHighSpeed: true },
 };
 
@@ -131,7 +131,7 @@ async function startWorker(
           num_hexes: () => 1,
           stop_name: (stop: number) => STOPS[stop],
           load_cycles: () => {},
-          has_cycles: () => false,
+          has_cycles: () => true,
           hex_h3_indices_for_access: () => [BigInt(`0x${home}`)],
           query_isochrone_with_access: () => ({
             ...{ num_hexes: 1, scheduled_mins: [30] },
@@ -189,14 +189,14 @@ describe("journeys without a service", () => {
       },
     ]);
     // Search as the map does: to work by 09:00 on a weekday morning, on foot
-    // for up to 20 minutes, with one change.
+    // or by bike for up to 20 minutes, with one change.
     expect(explainWithout.mock.calls).toEqual(
       [
         [0, VICTORIA],
         [0, BUS],
         [1, THAMESLINK],
       ].map(([stop, closed]) => [
-        ...[0, stop, 0, 540, 1, 0, 20, 1],
+        ...[0, stop, 0, 540, 1, 2, 20, 1],
         Uint16Array.from(closed as number[]),
       ]),
     );
