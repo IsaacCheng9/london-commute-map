@@ -4,8 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { showLastTrain } from "../src/ui/lastTrainLine";
 import { chooseLastTrain } from "../src/worker/lastTrains";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
-import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
-import type { LastTrainSearch, WalkSpeed, WorkerResponse } from "../src/worker/types";
+import type { AccessTable, RemoteSnapshotBundle } from "../src/worker/snapshotClient";
+import type {
+  IsochroneRequest,
+  LastTrainSearch,
+  WalkSpeed,
+  WorkerResponse,
+} from "../src/worker/types";
 import type { WasmRouterBindings } from "../src/worker/wasmEngine";
 import { readGoldenTimetable } from "./goldenTimetable";
 
@@ -150,6 +155,9 @@ describe("finding last trains in the worker", () => {
           rents: { header: { numHexes: 0 }, hexH3Indices: [] },
           manifest: { modes: [], coverageNote: "", stations: 3, hexes: 5, builtAtUtc: "2026-12-30T00:00:00Z", ...(hasLateTrains && { hasLateTrains }) },
         }) as unknown as RemoteSnapshotBundle,
+      // Drives reach the same places as bikes.
+      loadDrives: async () =>
+        ({ bytes: new Uint8Array(4), snapshot: cycles }) as unknown as AccessTable,
       importWasm: async () =>
         ({
           default: async () => undefined,
@@ -159,6 +167,7 @@ describe("finding last trains in the worker", () => {
               num_hexes: () => 5,
               stop_name: (stop: number) => names[stop],
               has_cycles: () => true,
+              load_drives: () => undefined,
               hex_h3_indices_for_access: () =>
                 walks.hexH3Indices.map((h3) => BigInt(`0x${h3}`)),
             }),
@@ -185,7 +194,11 @@ describe("finding last trains in the worker", () => {
       return messages.at(-1);
     };
     const setSpeed = (walkSpeed: WalkSpeed) => handle({ type: "SET_WALK_SPEED", walkSpeed });
-    return { ask, setSpeed, fetchFile, sendFile, journeys_home, ready: messages[0] };
+    const drawDrives = () => {
+      const payload = { requestId: 3, accessMode: "drive" } as IsochroneRequest;
+      return handle({ type: "COMPUTE_ISOCHRONE", payload });
+    };
+    return { ask, setSpeed, drawDrives, fetchFile, sendFile, journeys_home, ready: messages[0] };
   }
 
   it("downloads the late trains once, when first asked", async () => {
@@ -232,6 +245,19 @@ describe("finding last trains in the worker", () => {
       await ask([remote], { accessMode });
       expect(journeys_home).toHaveBeenLastCalledWith(Uint16Array.of(1), 0, 4, 2);
     }
+    expect(journeys_home).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts only the stations to walk home from when driving", async () => {
+    const { ask, drawDrives, journeys_home } = await setUp();
+    await drawDrives();
+    await ask([home]);
+    const [walk] = journeys_home.mock.calls;
+    // The limit is for the drive, so it doesn't shorten the walk.
+    await ask([home], { accessMode: "drive", maxAccessMins: 5 });
+    expect(journeys_home.mock.calls).toEqual([walk, walk]);
+    // Only a drive or a bike reaches a station from here.
+    await ask([remote], { accessMode: "drive" });
     expect(journeys_home).toHaveBeenCalledTimes(2);
   });
 

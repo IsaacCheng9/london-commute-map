@@ -1350,7 +1350,12 @@ export class WasmEngine {
     h3Index: string,
     { pin, accessMode, maxAccessMins }: LastTrainSearch,
   ): { targets: readonly Target[]; homeStops: Uint16Array } {
-    const mode = this.resolveEffectiveAccessMode(accessMode);
+    // The car may be parked at a station without the later train, so with
+    // driving count only the stations near enough to walk home from.
+    const mode = this.resolveEffectiveAccessMode(
+      accessMode === "drive" ? "walk" : accessMode,
+    );
+    const maxMins = maxStationWalkMins(accessMode, maxAccessMins);
     const table = this.getCellTable(mode);
     const hexId = table.hexIds.get(h3Index);
     const homeStops = new Set<number>();
@@ -1362,7 +1367,7 @@ export class WasmEngine {
         for (let i = access.stationEdgeOffsets[stop]!; i < end; i++) {
           if (access.edgeHexIds[i] !== id) continue;
           const mins = scaleWalkMins(access.edgeWalkMins[i]!, speed);
-          if (mins <= maxAccessMins) homeStops.add(stop);
+          if (mins <= maxMins) homeStops.add(stop);
         }
       }
     };
@@ -1372,8 +1377,7 @@ export class WasmEngine {
     const needsNoTrain =
       hexId === undefined ||
       homeStops.size === 0 ||
-      this.directWalkMinsFor(hexId, pin, table) <=
-        directWalkCapMins(maxAccessMins) ||
+      this.directWalkMinsFor(hexId, pin, table) <= directWalkCapMins(maxMins) ||
       targets.some(({ stop }) => homeStops.has(stop));
     return {
       targets: needsNoTrain ? [] : targets,

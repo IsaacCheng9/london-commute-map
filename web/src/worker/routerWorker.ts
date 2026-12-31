@@ -517,7 +517,7 @@ export function createRouterWorkerHandler(
         case "LAST_TRAINS": {
           const { requestId, h3Indexes, search } = message;
           // Leave out buses, whose night routes this timetable doesn't have.
-          const engine = selectEngine(false);
+          const engine = selectEngine({ includeBuses: false });
           // Find the walks before the download, as the walking speed may change
           // while it runs.
           const trips = h3Indexes.map((id) =>
