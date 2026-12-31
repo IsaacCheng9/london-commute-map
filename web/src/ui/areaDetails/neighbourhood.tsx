@@ -304,7 +304,8 @@ function Figures({
       // Another kind of school takes the place of the last one, so keep the
       // same elements for it.
       <Fragment key={schoolWalks ? "school" : (place ?? index)}>
-        {index > 0 ? SEPARATOR : row.lead}
+        {/* A dot already sets a figure apart from the one before. */}
+        {index === 0 ? row.lead : compared ? " " : SEPARATOR}
         {schoolWalks ? (
           <>
             <span className="school-figure">{figure}</span>
