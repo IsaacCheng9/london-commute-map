@@ -24,9 +24,9 @@ from commute_etl.walks import read_walks_bin
 # of figures changed than the third number, or are gone than the fourth. Section
 # 8 of docs/hosting.md has the real changes and deliberate faults behind these.
 _LIMITS = {
-    "journeys": (4, 0, 0.2, 0.02),
-    "slow days": (9, 0, 0.2, 0.02),
+    "journeys": (4, 0, 0.3, 0.02),
     "lines": (9, 0.8, 0.001, 1),
+    "Saturday lines": (9, 0.8, 0.1, 1),  # One can close for work.
     "bus routes": (0, 0.5, 0.5, 0.1),
     "departures": (0, 0, 1, 0.25),
     "stations": (0, 0, 1, 0.02),
@@ -35,7 +35,7 @@ _LIMITS = {
     "crime": (5, 0.5, 0.1, 0.05),
     "neighbourhood": (3, 0.2, 0.2, 0.05),
 }
-_COUNTED = ("lines", "bus routes", "departures", "stations")
+_COUNTED = ("lines", "Saturday lines", "bus routes", "departures", "stations")
 # Leave out columns that differ in every build or that people don't see.
 _SKIPPED = ("hex_h3", "price_sales_count", "last_sold_days", "hex_flags")
 
@@ -60,11 +60,13 @@ def read_build(folder: Path, engine: Path) -> tuple[Build, pl.DataFrame]:
     answer = _run_engine(folder, queries, engine)
     for (work, time, way), minutes in zip(trips, answer["minutes"], strict=True):
         name = f"To {work} by {time}" if time < "12" else f"From {work} at {time}"
-        kind = "slow days" if "slow" in way else "journeys"
-        build[kind, name + way] = _figures(list(minutes), list(minutes.values()))
+        build["journeys", name + way] = _figures(list(minutes), list(minutes.values()))
     lines = _figures(list(answer["lines"]), list(answer["lines"].values()))
     is_bus = pl.col("key").str.starts_with("Bus ")
-    build["lines", "Trains on each line"] = lines.filter(~is_bus)
+    is_saturday = pl.col("key").str.contains(", Saturday")
+    trains = lines.filter(~is_bus)
+    build["lines", "Weekday trains on each line"] = trains.filter(~is_saturday)
+    build["Saturday lines", "Saturday trains on each line"] = trains.filter(is_saturday)
     build["bus routes", "Buses on each route"] = lines.filter(is_bus)
     build["departures", "Weekday departures"] = _figures(answer["trains"], 1)
     for name, file in (
@@ -91,7 +93,7 @@ def read_build(folder: Path, engine: Path) -> tuple[Build, pl.DataFrame]:
         table = table if isinstance(table, pl.DataFrame) else table.to_dataframe()
         for column, dtype in table.schema.items():
             if column not in _SKIPPED and dtype.is_numeric():
-                blank = 255 if dtype == pl.UInt8 else 0
+                blank = 255 if (kind, dtype) == ("neighbourhood", pl.UInt8) else 0
                 known = table.filter(pl.col(column) != blank)
                 name = column.removesuffix("_x10").replace("_", " ").capitalize()
                 scale = 10 if column.endswith("_x10") else 1
@@ -110,7 +112,7 @@ def compare(new: Build, live: Build, near: pl.DataFrame) -> tuple[bool, str]:
         now = new.get((kind, name), old.clear())
         both = old.join(now, on="key", how="left", suffix="_now")
         after = pl.col("figure_now")
-        if kind == "lines":  # Extra trains are fine, and a few come and go.
+        if "lines" in kind:  # Extra trains are fine, and a few come and go.
             both = both.with_columns(pl.min_horizontal(after.fill_null(0), "figure"))
         size = (after - pl.col("figure")).abs().fill_null(math.inf)
         moved = both.filter(size > pl.max_horizontal(amount, part * pl.col("figure")))

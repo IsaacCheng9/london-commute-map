@@ -3,12 +3,18 @@
 import math
 import shutil
 from pathlib import Path
+from struct import pack
 
 import check_times
 import compare_builds
 import polars as pl
 import pytest
 
+from commute_etl.crime import CrimeTable, serialize_crime_binary
+from commute_etl.neighbourhood import (
+    NeighbourhoodTable,
+    serialize_neighbourhood_binary,
+)
 from commute_etl.rents import write_rents_bin
 from commute_etl.walks import WalksTable, write_walks_bin
 
@@ -78,6 +84,14 @@ def test_a_line_may_gain_trains_or_lose_the_few_it_has() -> None:
     assert not passes(Gatwick_Express=24, RB4=5)
 
 
+def test_one_line_may_lose_its_saturday_trains_but_not_every_line() -> None:
+    """Allow for planned work, which looks like one line's trains going missing."""
+    live = _measure("Saturday lines", {f"Line {n}": 30 for n in range(40)})
+    for running, passes in ((39, True), (36, True), (35, False), (0, False)):
+        build = _measure("Saturday lines", {f"Line {n}": 30 for n in range(running)})
+        assert compare_builds.compare(build, live, _NEAR)[0] == passes
+
+
 def test_says_what_changed_with_places_people_know() -> None:
     """Name one station once, put what stopped the build first, and count it."""
     near = pl.DataFrame({"key": ["1", "2", "3"], "place": ["Oval", "Oval", "Brixton"]})
@@ -113,13 +127,35 @@ def builds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
     (engine / "router_wasm.js").write_text(_FAKE_ENGINE)
     (engine / "router_wasm_bg.wasm").write_bytes(b"")
     monkeypatch.setattr(compare_builds, "_ENGINE", str(engine))
-    for name in ("timetable.bin", "timetable_buses.bin"):
-        shutil.copy(_TIMETABLE, live / name)
+    trains = _TIMETABLE.read_bytes()
+    (live / "timetable.bin").write_bytes(trains)
+    # Name its only route, which comes last, after a bus.
+    bus = b"Bus 25 to Ilford"
+    (live / "timetable_buses.bin").write_bytes(trains[:-5] + pack("<I", len(bus)) + bus)
     (live / "delays.bin").write_bytes(b"")
     # Both stations reach the first area, and the second is nearer.
     walks = WalksTable(_AREAS, (0, 2, 3), (0, 1, 0), (12, 9, 4))
     for name in ("h3_walks.bin", "h3_walks_buses.bin", "h3_cycles.bin"):
         write_walks_bin(walks, live / name)
+    drives = WalksTable(_AREAS, (0, 0, 2), (0, 1), (14, 21))
+    write_walks_bin(drives, live / "h3_drives.bin")
+    # Only the first area has figures.
+    rates = [(rate, 0) for rate in (305, 1200, 210, 330, 45, 60)]
+    crime = CrimeTable(11, 2026 * 12, _AREAS, *rates, (40, 0), (0, 0))
+    (live / "crime.bin").write_bytes(serialize_crime_binary(crime))
+    walks_to = [(mins, 255) for mins in (7, 5, 12)]
+    nearby = NeighbourhoodTable(
+        _AREAS,
+        (0, 0),
+        (0, 0),
+        (2100, 0),
+        *walks_to,
+        (0, 255),
+        (90, 0),
+        (215, 0),
+        (95, 0),
+    )
+    (live / "neighbourhood.bin").write_bytes(serialize_neighbourhood_binary(nearby))
     rents = pl.DataFrame({"hex_h3": _AREAS, "median_rent_gbp": [1500, 0]})
     zeros = ("1bed_gbp", "2bed_gbp", "3bed_gbp")
     rents = rents.with_columns(
@@ -153,21 +189,43 @@ def test_reads_what_people_see(
     assert dict(near.rows()) == {first: "Canary Wharf", second: "Bank"}
     assert figures["Median rent gbp"] == {first: 1500}
     assert "Last sold days" not in figures
-    # The small timetable has one weekday train on one line.
-    assert figures["Trains on each line"] and figures["Weekday departures"]
+    assert figures["Drive to a station"] == {first: 14, second: 21}
+    assert figures["Residential rate"] == {first: 30.5}
+    assert figures["Percentile rank"] == {first: 40}
+    assert figures["Park walk mins"] == {first: 7}
+    assert figures["No2 ugm3"] == {first: 21.5}
+    # Nobody there can get gigabit broadband, which isn't the same as a blank.
+    assert figures["Gigabit pct"] == {first: 0}
+    # The small timetable has two weekday trains on one line.
+    assert figures["Weekday trains on each line"] == {"R, morning": 1, "R, evening": 1}
+    assert figures["Buses on each route"] == {
+        "Bus 25, morning": 1,
+        "Bus 25, evening": 1,
+    }
+    assert figures["Weekday departures"]
     assert not any(math.isnan(n) for table in figures.values() for n in table.values())
 
 
 def test_ignores_an_extra_file_but_not_a_lost_one(builds: tuple[Path, Path]) -> None:
     """Let a build add a file that the live map lacks."""
     new, live = builds
-    shutil.copy(live / "h3_walks.bin", new / "h3_drives.bin")
+    (live / "h3_drives.bin").unlink()
     assert compare_builds.check(new, live)[0]
 
     (new / "rents.bin").write_bytes((live / "rents.bin").read_bytes())
     (new / "h3_cycles.bin").unlink()
     passed, text = compare_builds.check(new, live)
     assert not passed and "Too much: Cycle to a station" in text
+
+
+def test_stops_a_build_with_blank_crime_figures(builds: tuple[Path, Path]) -> None:
+    """Notice blanks in a file that is there and can be read."""
+    new, live = builds
+    blank = CrimeTable(11, 2026 * 12, _AREAS, *[(0, 0)] * 8)
+    (new / "crime.bin").write_bytes(serialize_crime_binary(blank))
+    passed, text = compare_builds.check(new, live)
+    assert not passed and "**Too much: Residential rate** | 30.5 | 0 |" in text
+    assert "8 of" not in text and "7 of" in text
 
 
 def test_counts_a_station_that_is_no_areas_nearest(builds: tuple[Path, Path]) -> None:
@@ -208,5 +266,6 @@ def test_counts_trains_in_each_part_of_the_week(
     for name in ("timetable.bin", "timetable_buses.bin"):
         (live / name).write_bytes(timetable)
     build, _ = compare_builds.read_build(live, live.parent / "engine")
-    trains = dict(build["lines", "Trains on each line"].rows())
+    trains = dict(build["lines", "Weekday trains on each line"].rows())
+    trains |= build["Saturday lines", "Saturday trains on each line"].rows()
     assert trains == dict.fromkeys(lines, 1)
