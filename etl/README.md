@@ -18,7 +18,7 @@ The live map's data is rebuilt every Sunday by [the weekly refresh](#the-weekly-
 | [`python -m commute_etl.crowding`](#train-crowding) | Rewrites the map's file of how full TfL trains are, once a year | No |
 | [`snapshot build`](#packaging-and-publishing-snapshots) | Builds and checks a whole snapshot | No |
 | [`snapshot publish`](#packaging-and-publishing-snapshots) | Checks a snapshot and uploads it to Cloudflare R2 | Cloudflare R2 |
-| [`tfl compact`](#live-tfl-data) | Merges each finished day of live train recordings into one file | Cloudflare R2 |
+| [`tfl compact`](#live-tfl-data) | Merges each finished day of live train recordings into two files | Cloudflare R2 |
 | [`hsp probe`](#national-rail-performance) | Downloads past National Rail performance for one corridor | Rail Data Marketplace |
 | [`hsp backfill`](#national-rail-performance) | Batch-downloads National Rail performance across London corridors and windows | Rail Data Marketplace |
 
@@ -612,9 +612,9 @@ With `--update-latest`, it [publishes nothing if too much changed](../docs/hosti
 | Broadband only | Keeps the published broadband and builds the rest |
 | Rent changes | Keeps the published ones |
 
-- **What it builds:** scheduled runs build everything. A manual run has a box for each part, and is a dry run unless you clear `dry_run`. Turning off cycling, driving, buses, crime or neighbourhood removes that file when it publishes. Turning off trains removes them and the last train home, and turning off rents keeps the published ones.
+- **What it builds:** scheduled runs build everything. A manual run has a box for each part, and is a dry run unless you clear `dry_run`. Turning off cycling, driving, buses, crime or neighbourhood removes that file when it publishes. Turning off trains removes them and the last train home, and turning off rents or neighbourhood keeps the published rents.
 - **The copy of TfL's timetables:** `--upload-tfl-archive-to-r2` refreshes it after a successful publish, from a computer that can reach `tfl.gov.uk`. Its key is `--tfl-r2-key`, or the variable `R2_TFL_ARCHIVE_KEY`, or `inputs/tfl/journey-planner-timetables.zip`.
-- **Other sources:** `TFL_SERVICE_STATUS_SOURCE`, `TFL_OPERATED_SOURCE`, `NEIGHBOURHOOD_ONSPD_SOURCE` and `NEIGHBOURHOOD_OFSTED_CSV` are repository variables that take a web address or `r2://<key>`, and the boxes of the same names in a manual run override them. The last two default to `latest`, which [finds the newest file](#newest-postcodes-and-school-ratings).
+- **Other sources:** `TFL_SERVICE_STATUS_SOURCE`, `TFL_OPERATED_SOURCE`, `NEIGHBOURHOOD_ONSPD_SOURCE` and `NEIGHBOURHOOD_OFSTED_CSV` are repository variables that take a web address or `r2://<key>`, and the matching boxes in a manual run override them. The last two default to `latest`, which [finds the newest file](#newest-postcodes-and-school-ratings).
 
 ## Live TfL Data
 

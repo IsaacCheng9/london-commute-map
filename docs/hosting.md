@@ -292,7 +292,7 @@ The limits rest on one National Rail timetable change and no real weekly pairs o
 
 ## 9. Recording live trains
 
-A small Cloudflare Worker, [`recorder/`](../recorder/README.md), saves TfL's live trains to R2 every minute from 07:00 to 10:00 and 16:00 to 20:00 on weekdays, London time. A nightly GitHub job turns them into one file a day, which will be used to check the map's bad days (`P90`) against real trains. [Live TfL Data](../etl/README.md#live-tfl-data) describes the files. Cloudflare runs the timer because GitHub delays or drops frequent scheduled jobs.
+A small Cloudflare Worker, [`recorder/`](../recorder/README.md), saves TfL's live trains to R2 every minute from 07:00 to 10:00 and 16:00 to 20:00 on weekdays, London time. A nightly GitHub job turns them into two files a day, which will be used to check the map's bad days (`P90`) against real trains. [Live TfL Data](../etl/README.md#live-tfl-data) describes the files. Cloudflare runs the timer because GitHub delays or drops frequent scheduled jobs.
 
 The Worker has no public address, and fits Cloudflare's free plan:
 
