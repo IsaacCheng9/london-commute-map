@@ -763,7 +763,10 @@ function bootstrap(): void {
     // Keep the old totals on the map for a moment, so it does not flash. Let a
     // second change share the first one's timer, or they could stay for long.
     if (totalsDrawn) {
-      oldTotalsTimer ??= window.setTimeout(refreshVisualLayers, OLD_TOTALS_MS);
+      oldTotalsTimer ??= window.setTimeout(
+        () => refreshVisualLayers("totals"),
+        OLD_TOTALS_MS,
+      );
     }
     void refreshTotals();
   };
@@ -2080,7 +2083,7 @@ function bootstrap(): void {
     const areaTravel = await loadAreaTravel();
     if (!areaTravel) return;
     setState({ areaTravel });
-    refreshVisualLayers();
+    refreshVisualLayers("totals");
   }
 
   function refreshCoverageBadge(): void {
@@ -2272,7 +2275,11 @@ function bootstrap(): void {
     );
   }
 
-  function refreshControlPanel(): void {
+  /**
+   * Redraw the panels. When only the totals for every area have changed, leave
+   * out the comparison, which does not use them, as redrawing closes its menus.
+   */
+  function refreshControlPanel(only?: "totals"): void {
     const focused = document.activeElement;
     refreshFilterControls();
     bannerHost.classList.toggle(
@@ -2289,7 +2296,7 @@ function bootstrap(): void {
     refreshTflStatusControl();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
     refreshShortlistPanel();
-    refreshComparisonPanel();
+    if (only !== "totals") refreshComparisonPanel();
     refreshMapPickBanner();
     refreshMobileChrome();
     const active = document.activeElement;
@@ -2303,7 +2310,7 @@ function bootstrap(): void {
     }
   }
 
-  function refreshVisualLayers(): void {
+  function refreshVisualLayers(only?: "totals"): void {
     window.clearTimeout(oldTotalsTimer);
     oldTotalsTimer = undefined;
     const geojson = buildHexGeoJson(state.cells, {
@@ -2319,7 +2326,7 @@ function bootstrap(): void {
     });
     totalsDrawn = areaTotals !== null;
     mapController.setHexData(geojson);
-    refreshControlPanel();
+    refreshControlPanel(only);
   }
 
   /** Name the places near these areas, without redrawing what is on screen. */
