@@ -644,29 +644,31 @@ The job fails, and GitHub emails you, if a weekday has fewer than 315 of its 420
 ```bash
 uv run python ../scripts/check_bad_days.py ../data/snapshot ../data/recordings \
   --download \
-  --skip 2027-03-26 2027-03-29
+  --skip 2026-12-31 2027-01-01
 ```
 
 - The first folder is the map's data, which can also be a URL, and the second holds the recordings. `--download` first copies any days that it lacks from R2, using the four `R2_` values in `.env`.
-- Use `--skip` for bank holidays, strikes and planned closures. The map plans around an ordinary weekday's trains, so on a day with fewer of them, people would look late when nothing went wrong.
+- Use `--skip` for bank holidays, strikes, planned closures and days like New Year's Eve. The map plans around an ordinary weekday's trains, so on a day with fewer of them, people would look late when nothing went wrong.
 - The routing engine comes from the live site, unless `--engine` gives a folder.
 - The trips are in [`bad_day_trips.json`](../scripts/bad_day_trips.json).
 
 **What it compares:** the map counts from the minute the first train is due until the last one arrives. The script puts someone on the platform at that same minute on each recorded day, and times whichever train really got them there first. Neither side counts the walks at each end. For a trip with a change, both use the map's walk between the trains.
 
-**How to read it:** about 90% of real journeys should be within the map's bad day.
+**How to read it:** expect 90% to 96% of real journeys to be within the map's bad day. A perfect map would score about 93% on average, not 90%, because its times are whole minutes. There are 30 rows, so one odd one means little.
 
 | Verdict | Meaning |
 | --- | --- |
-| About right | From 85% to 95% were |
+| About right | From 85% to 97% were |
 | Too hopeful, Too gloomy | Clearly fewer or more were, even allowing for luck |
-| Not clear yet | Outside 85% to 95%, but it could be luck |
+| Not clear yet | Outside 85% to 97%, but it could be luck |
 | Too few days | Under 20 days, so ignore the figures |
 
-- **Left out** counts journeys near a gap of over 5 minutes in a line's recordings. TfL also lists no trains when a whole line stops, so a high count can hide the worst days.
-- A train can be caught for up to a minute after it arrives, because TfL gives arrivals and the map uses departures. This matters: on the first morning recorded, 94% of journeys were within the bad day, but only 78% without that minute.
+- **Left out** counts journeys near a gap of over 5 minutes in the recordings. Journeys that start too near the edges of the recorder's hours aren't planned at all.
+- If a line lists no trains while others of its kind do, its journeys count as longer than the bad day. That is right for a breakdown, but not for a planned closure or a fault in TfL's list, so check the `statuses` recording for that day.
+- The Elizabeth line is recorded on its own, so if all of it stops, that still looks like a gap. A high **Left out** there can hide its worst days.
+- A train can be caught for up to a minute after it arrives, because TfL gives arrivals and the map uses departures. Tube trains were seen standing for about 50 to 75 seconds at most of these stops. **Without the boarding minute** shows how much this matters: on the first morning recorded, the share fell from 94% to 78%. If only one of the two shares is near 90%, don't rely on the verdict.
 - If one trip looks far worse than the rest, check that TfL lists its trains. It leaves out most trains towards town at Southfields, for example, and drops some early at Harrow-on-the-Hill.
-- The DLR is missing, because TfL gives its trains no ids to follow.
+- The DLR is missing, because TfL gives its trains no ids to follow. Some Metropolitan line trains share the id `000`, so they are ignored too. That lost about one train at Preston Road on the first morning, so real journeys there can look slightly too long.
 - For the Overground and Elizabeth line, TfL lists a train at its time in the timetable unless it expects a delay. So a cancelled train that stays on the list would look on time.
 
 ## National Rail Performance
