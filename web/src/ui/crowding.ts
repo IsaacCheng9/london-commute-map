@@ -60,7 +60,7 @@ const TRAINS: Readonly<
 };
 
 export const crowdingNote =
-  "How busy is the fullest part of the journey at the time you would be there. It is an average for a typical autumn 2025 day from Transport for London (TfL), estimated from ticket data, not a prediction for one train. Standing likely starts with a quarter of the seats free, as people don't spread out evenly. Busy means 1 to 2 people standing in each square metre, Very busy 2 to 3 and Packed even more. There are no figures for National Rail, buses, trams or River Bus, or for the DLR, Liberty, Lioness and Weaver lines. Stretches with fewer than three trains an hour are not known either.";
+  "How busy is for the fullest stretch, on an average autumn 2025 day. Standing likely starts with a quarter of the seats free. Busy means 1 to 2 people standing per square metre, Very busy 2 to 3 and Packed more.";
 
 interface BusiestHop {
   readonly from: string;

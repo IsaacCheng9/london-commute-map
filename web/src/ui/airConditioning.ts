@@ -187,7 +187,7 @@ const TRAINS: Readonly<Record<string, Answer | RouteAnswers>> = {
 };
 
 export const airConditioningNote =
-  "Air conditioning was last checked in December 2026. Some trains means that different trains share the route, and the timetable doesn't say which will come. Fans don't count, and nor does the weaker air cooling on Great Western Railway's branch lines.";
+  "Some trains means the timetable can't say which will come. Fans and air cooling don't count as air conditioning.";
 
 /** Look up a ride, or return undefined for one that the table leaves out. */
 function findAnswer(leg: RouteLeg): Answer | undefined {

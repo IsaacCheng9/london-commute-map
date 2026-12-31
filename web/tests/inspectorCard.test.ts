@@ -1153,7 +1153,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
         .querySelector('[data-section="journey"] .figure-info')
         ?.getAttribute("aria-description"),
     ).toContain(
-      "Based on the operator's average across all its routes and times of day or the bus network or the whole line, so",
+      "averages for the whole operator at all times of day or the bus network or the whole line, so",
     );
     const labels = Array.from(
       container.querySelectorAll<HTMLElement>(".leg-item__metrics"),

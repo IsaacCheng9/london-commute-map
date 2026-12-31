@@ -8,9 +8,9 @@ export interface Reading {
 // Defra's aircraft map covers 2021, when Heathrow's noisy area was less than
 // half its usual size, so leave aircraft out rather than show them as quiet.
 export const noiseNote =
-  "Noise is the typical outdoor level from roads and railways over a year, modelled by the government (Defra) from 2021 traffic. Low is under 55 decibels (dB), Medium is 55 to 59 and High is 60 or more. Homes facing a busy road or railway will be louder. Aircraft aren't included, as 2021 had unusually few flights, so check flight paths separately.";
+  "Noise is the typical outdoor level from roads and railways in 2021. Low is under 55 decibels (dB) and High is 60 or more. Homes facing a busy road or railway will be louder. Aircraft aren't included, so check flight paths separately.";
 export const floodNote =
-  "Flood risk is the share of land with at least a 1 in 100 chance each year of flooding from rivers, the sea or heavy rain, estimated by the Environment Agency. Low is under 10%, Medium is 10% to 29% and High is 30% or more. It allows for flood defences, but not sewers or groundwater. It can't tell you about one home, so check the postcode on GOV.UK.";
+  "Flood risk is the share of land with at least a 1 in 100 chance of flooding each year from rivers, the sea or heavy rain, allowing for flood defences. Low is under 10% and High is 30% or more. It can't tell you about one home, so check the postcode on GOV.UK.";
 
 /** Label typical road and rail noise, using official 5 dB steps. */
 export function noiseReading(db: number | null | undefined): Reading | null {

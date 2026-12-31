@@ -9,42 +9,46 @@ import {
 // Expected+ adds Expected standard.
 // https://www.gov.uk/guidance/understanding-ofsted-report-cards-and-grades
 const school =
-  "Good+ means Ofsted rated the school Good or Outstanding. On its newer report cards, it means teaching got one of the top two grades, Strong standard or Exceptional. Expected+ counts all of those, plus schools whose teaching got the grade below, Expected standard. Outstanding means the top grade only, and leaves out some schools with older grades. It can be any type of state school unless the label names one, so check it suits your child's age. Special schools and pupil referral units aren't counted.";
+  "Good+ means Good or Outstanding, or one of the top two grades for teaching on Ofsted's newer report cards. Expected+ adds the grade below. Outstanding is the top grade only, and misses some schools with older grades. It can be any mainstream state school unless the label names a type, so check it suits your child's age.";
 const hospital =
-  "The hospital may not have an A&E. Private hospitals, mental health sites and some outpatient centres aren't counted.";
+  "The hospital may not have an A&E.";
 const range = " Only places within 5 km in a straight line are shown.";
 const gigabit =
   "Gigabit is the estimated share of homes and businesses that can get gigabit broadband, the fastest widely sold type.";
 
 export const notes = {
   times:
-    "Counted door to door, from leaving to arriving. To work, it is the shortest journey that arrives in the 30 minutes up to your chosen time. Home, it is the shortest that leaves work in the 30 minutes after it. It can be one that arrives earlier, or leaves work later, if that saves time. Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. They have no time if such a day gets you to work over 45 minutes after your chosen time, or home over 90 minutes later than planned. The map leaves out trains that start late in the evening, so a later one may get you home. If you drive to the station, none of these times includes delays on the road.",
+    "Door to door. To work, it is the shortest journey that arrives in the 30 minutes up to your chosen time. Home, it is the shortest that leaves in the 30 minutes after it. Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. They have no time if such a day gets you to work over 45 minutes after your chosen time, or home over 90 minutes later than planned. The map leaves out trains that start late in the evening, so a later one may get you home. Delays on the road aren't included if you drive to the station.",
   reach:
     "How many areas (map hexagons) meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
   commute:
     "Estimated door-to-door time. With two workplaces, it is the longer of the two commutes.",
   frequency:
-    "How often counts trains or buses to the same stop, half an hour either side. If you change, it is for the one that costs most to miss, or runs least often if none costs over 10 minutes. Later if missed compares the arrival shown with the next best route.",
+    "How often counts trains or buses to the same stop, half an hour either side, for the one that matters most to catch. Later if missed compares it with the next best route.",
   fragility:
     "Fragility is how many minutes a bad day (P90) adds to the timetable.",
-  rent: "Rent is estimated from Office for National Statistics figures, which can cover a wider area than this one. Actual rents vary from home to home.",
+  rent:
+    "Rent is estimated from Office for National Statistics figures, which can cover a wider area. Actual rents vary from home to home.",
   rentTrend:
-    "Borough rents show how private rents have changed across the whole borough, or district outside London, not just this area. They cover existing tenancies as well as new ones, so advertised rents can move faster. Some boroughs have few homes in the sample, so the one-year figure can jump around and the five-year one is a better guide. From the Office for National Statistics. Not available for the City of London.",
+    "Borough rents show how private rents have changed across the whole borough or district. They include existing tenancies, so advertised rents can move faster. The five-year figure is the better guide.",
   price:
-    "The sold price is the middle price of homes sold nearby, across all property types. Where few have sold, it covers a wider area.",
-  tax: "Council tax is the yearly bill for a Band D home, spread over 12 months. Your bill depends on your home's band.",
+    "The sold price is the middle price of all types of home sold nearby, or in a wider area where few have sold.",
+  tax:
+    "Council tax is for a Band D home. Your bill depends on your home's band.",
   total:
-    "The total is typical rent, or a saved flat's own rent in the comparison, plus council tax (Band D, or the band set for a saved flat) and travel for a month. If tax or travel isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
+    "The total is rent, council tax and travel for a month, without bills. If tax or travel isn't known, it says so. A saved flat uses its own rent, and its own band if you set one.",
   areaTotal:
-    "Total cost is typical rent for the chosen bedrooms, council tax (Band D) and travel for a month. Travel uses the office days and railcard chosen under Monthly cost in an area's details. Bills and other costs aren't included. An area has no total if any part isn't known. A total marked 'Up to' leaves out a season ticket or weekly cap, so it will often be less. Map colours, limits and ranking use the figure shown.",
+    "Typical rent for the chosen bedrooms, council tax (Band D) and travel for a month, without bills. An area has no total if any part isn't known. 'Up to' leaves out a season ticket or weekly cap, so it will often be less. Change the office days and railcard under Monthly cost in an area's details.",
   travel:
-    "Travel is the cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go, a monthly Travelcard or bus pass, or a day return with some railcards. Pay as you go trains cost more if you touch in from 06:30 to 09:29 or 16:00 to 18:59, so your arrival and leaving times matter. Evening trips from further out that end in Zone 1 don't cost more. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. From a station outside the fare zones, the price is usually for contactless there and back. 'Up to' means that a season ticket, and sometimes a weekly cap, isn't included, so you will often pay less. The note says if a day return may cost less too. The price is \u00a30 if the route shown is all walking or cycling. If you drive to the station, it includes parking once for each office day, but not petrol. With two workplaces, it adds both people's costs with the same days and railcard.",
+    "Travel is the cheapest way for an adult to pay on the days shown. Trains cost more if you touch in from 06:30 to 09:29 or 16:00 to 18:59. A season ticket between two National Rail stations can be cheaper, but isn't included. 'Up to' means that a season ticket, and sometimes a weekly cap, is left out, so you will often pay less. Driving adds parking, but not petrol. Two workplaces add both people's costs.",
   railcard:
-    "With an Oyster card, most railcards take a third off train fares outside those peak times only, so they often save nothing on a normal commute. The Disabled Persons Railcard covers peak times too. Add the railcard to your Oyster card first, as the discount doesn't work with contactless. Most stations outside the fare zones don't take Oyster. On a direct National Rail train from Zone 5 or 6 into or across Zone 1, an Anytime Day Return bought with a 16-25, 26-30 or Veterans Railcard can cost less, even at peak times. HM Forces Railcards can't be used for commuting. Network, Two Together and Family & Friends railcards don't work on Oyster, and none of them cut bus fares or monthly tickets.",
-  zone: "The zone is the Transport for London fare zone of your home station. 2/3 means it is on the boundary and counts as either zone. It is blank if the stop nearest home has no zone, such as a bus stop or pier, or if the longer commute is all walking or cycling.",
+    "Most railcards only cut Oyster train fares outside those peak times, so they often save nothing on a commute. The Disabled Persons Railcard covers peak times too. Add yours to your Oyster card first, as contactless gives no discount.",
+  zone:
+    "The zone is your home station's. 2/3 counts as either. It is blank if the nearest stop has none, such as a pier, or if you walk or cycle all the way.",
   crime:
-    "Offences recorded by police each year for every 1,000 residents, such as violence, burglary and vehicle crime, but not shoplifting or drugs. The rate is also compared with areas in London. Places with many visitors can look worse. Likely ones are marked as a busy area.",
-  best: "Best match ranks areas by shorter commute, cheaper rent and lower crime, where figures are available. Use Tune to change how much each one counts. Cheapest and Fastest rank by rent or commute first. Total cost ranks by rent, council tax (Band D) and travel together, and leaves out areas where any part isn't known. Each station appears once.",
+    "Offences recorded by police each year for every 1,000 residents, such as violence and burglary, but not shoplifting or drugs. Places with many visitors, marked as a busy area, can look worse.",
+  best:
+    "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Each station appears once.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
   school: "Estimated walking time. " + school + range,
@@ -54,11 +58,12 @@ export const notes = {
     "Estimated walking times. " + school + " GPs and hospitals are NHS ones only. " + hospital + range,
   broadband: gigabit,
   speed: " Mbps is the typical local download speed.",
-  air: "Estimated yearly averages, where lower is better. NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
+  air:
+    "Yearly averages, where lower is better. NO\u2082 is a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
   no2:
     "NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
   lastTrain:
-    "The latest you can leave work and still get home by train, with the walks and changes you allow, rounded down to 5 minutes. It skips a last journey that takes over 30 minutes longer than usual. It comes from one weeknight's timetable, Monday to Thursday. Engineering work can make the real last train earlier or later, so check before you travel. With Drive, it only counts stations you can walk home from, so check the last train to where your car is. Buses aren't counted, and night buses may run later.",
+    "The latest you can leave work and still get home by train, rounded down to 5 minutes. It skips a last journey that takes over 30 minutes longer than usual. It comes from one weeknight's timetable, Monday to Thursday, and engineering work can change it, so check before you travel. With Drive, it only counts stations you can walk home from, so check the last train to where your car is. Buses aren't counted, and night buses may run later.",
   saturdayHome:
     "Home from Soho is the door-to-door time of the shortest journey home that leaves between 23:30 and around midnight on a Saturday. It is always the timetabled time, because delays that late aren't known.",
 };
@@ -137,9 +142,9 @@ export const costNote = (hasRentTrend: boolean, hasRailcard: boolean) =>
     ...[notes.zone, notes.price],
   ].join("\n\n");
 
-/** Explain the delay figures for every mode in a journey, naming each source once. */
+/** Say what the delay figures for every mode in a journey are averages of. */
 export function lineNote(modes: readonly string[]): string {
-  const operator = "operator's average across all its routes and times of day";
+  const operator = "whole operator at all times of day";
   const scopes = modes.flatMap((mode) =>
     mode === "bus"
       ? "bus network"
@@ -152,11 +157,7 @@ export function lineNote(modes: readonly string[]): string {
             : "whole line",
   );
   if (scopes.length === 0) return "";
-  return (
-    "The estimated chance of a cancellation, and the delay on a bad day (about 1 trip in 10 is worse). Based on the " +
-    [...new Set(scopes)].join(" or the ") +
-    ", so your stretch may differ. Another route can reduce the delay to your journey."
-  );
+  return `Cancellations and delays are averages for the ${[...new Set(scopes)].join(" or the ")}, so your stretch may differ.`;
 }
 
 // Compare annual means in micrograms per cubic metre against these references.
