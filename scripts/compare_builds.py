@@ -92,6 +92,10 @@ def read_build(folder: Path, engine: Path) -> tuple[Build, pl.DataFrame]:
         path = folder / f"{kind}.bin"
         table = read(path) if path.exists() else pl.DataFrame()
         table = table if isinstance(table, pl.DataFrame) else table.to_dataframe()
+        if kind == "neighbourhood" and path.exists() and path.read_bytes()[4] < 5:
+            # Before version 5, this was the nearest shop of any size, so don't
+            # compare it with the nearest major supermarket.
+            table = table.drop("supermarket_walk_mins")
         for column, dtype in table.schema.items():
             if column not in _SKIPPED and dtype.is_numeric():
                 blank = 255 if (kind, dtype) == ("neighbourhood", pl.UInt8) else 0

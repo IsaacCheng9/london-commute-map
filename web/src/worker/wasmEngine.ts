@@ -1222,6 +1222,9 @@ export class WasmEngine {
             floodPct: knownU8(nb.floodPct[id]!),
           }
         : {}),
+      ...(nb.convenienceWalkMins
+        ? { convenienceWalkMins: knownU8(nb.convenienceWalkMins[id]!) }
+        : {}),
     };
     return Object.keys(summary).length > 0 ? summary : undefined;
   }

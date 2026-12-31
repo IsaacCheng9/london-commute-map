@@ -386,21 +386,22 @@ uv run commute-etl neighbourhood build \
 | `--council-tax-source` | Band D council tax (needs postcodes) | Table 10 from the Ministry of Housing, Communities and Local Government |
 | `--broadband-coverage-source`, `--broadband-performance-source` | Gigabit coverage and typical speed (needs postcodes) | Ofcom Connected Nations for coverage, and none for speed |
 | None | [GP surgeries and hospitals](#gps-and-hospitals) (needs postcodes) | NHS |
-| `--osm-path` | Parks, supermarkets and gyms | None |
+| `--osm-path` | Parks, [supermarkets, convenience stores](#supermarkets-and-convenience-stores) and gyms | None |
 | `--ofsted-csv` | [Schools by rating and type](#school-ratings-and-types), from a file or web address | None |
 | `--no2-source`, `--pm25-source` | Air quality | Defra |
 | None | [Noise and flood risk](#noise-and-flood-risk) | A summary in this repository |
 
 - Use the full ONSPD file. `postcodes.parquet` leaves out withdrawn postcodes, and the NHS still lists a few hospitals under one.
 - Without `--onspd-path`, schools need coordinates in the Ofsted file.
-- `--format-version` (default `4`) can write an older file. A website from before version 4 hides the whole Neighbourhood section when it meets a newer file, so deploy the website first.
+- `--format-version` (default `5`) can write an older file. A website hides the whole Neighbourhood section when it meets a file newer than it knows, so deploy the website first. A newer website reads every older file.
 
-`LCMN` v4 has a 16-byte header (`<4sHHII`), then 37 bytes for each H3 cell in ascending order, then a UTF-8 string table:
+`LCMN` v5 has a 16-byte header (`<4sHHII`), then 38 bytes for each H3 cell in ascending order, then a UTF-8 string table:
 
 1. **24 bytes from version 1:** borough and outcode (positions in the string table), council tax in pounds, minutes to the nearest large park, supermarket and gym, gigabit coverage in percent, typical download speed in Mbps, and nitrogen dioxide and PM2.5 in tenths of a µg/m³
 2. **3 `u8` from version 2:** minutes to the nearest Good or better school, GP and hospital
 3. **8 `u8` from version 3:** minutes to the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary, Outstanding secondary, Expected standard or better school, Expected or better primary, and Expected or better secondary
 4. **2 `u8` from version 4:** typical noise in decibels and the percentage of land at risk of flooding
+5. **1 `u8` from version 5:** minutes to the nearest convenience store. Before this, the supermarket figure was for the nearest shop tagged `shop=supermarket`, whatever its size
 
 `255` means no data. For schools and hospitals it means none within 5 km, unless the whole column is `255`, which means the source couldn't answer. For GPs it can also mean that only an unconfirmed branch surgery is nearby. The website says that no hospital is near only if `sources.neighbourhood` in `manifest.json` lists `NHS`, because older files missed some.
 
@@ -408,16 +409,28 @@ uv run commute-etl neighbourhood build \
 
 `places.bin` says which place each walking time leads to, such as `Clapham Common` for a park 0 minutes away. The name and the minutes come from the same nearest-place search, so they can't disagree. The website downloads it only when someone opens an area's details or the comparison.
 
-- Names of parks, supermarkets and gyms come from the OpenStreetMap `name` tag. If there isn't one, all but parks use `brand`, then `operator`; a park's operator is usually its council, so an unnamed park stays unnamed.
+- Names of parks, shops and gyms come from the OpenStreetMap `name` tag. If there isn't one, all but parks use `brand`, then `operator`; a park's operator is usually its council, so an unnamed park stays unnamed.
 - A school also has its phase and the minimum Ofsted rating it meets. Its location is the centre of its postcode unless the Ofsted file gives coordinates.
 - An area inside a park gets that park's name. Where parks overlap, one with a name wins.
 - Names of GP surgeries and hospitals come from the NHS lists, changed from capitals to normal lettering. A few hospital names are corrected in [`nhs.py`](src/commute_etl/nhs.py). Where several share a postcode, one name stands for all of them.
 
-The file is gzipped, because R2 sends binary files uncompressed: about 480 KB, or 1.8 MB unpacked, for London and the towns around it. Unpacked, `LCMP` v1 is little-endian and holds:
+The file is gzipped, because R2 sends binary files uncompressed: about 590 KB, or 2 MB unpacked, for London and the towns around it. Unpacked, `LCMP` v2 is little-endian and holds:
 
 1. A 48-byte header (`<4sHHII32s`): magic, version, flags, number of areas, number of places, and the SHA-256 of the `neighbourhood.bin` built with it. Readers must ignore the file if that doesn't match, or if the file's own SHA-256 differs from `placesSha256` in `manifest.json`. The second check catches two builds with the same walking times but different names, such as after a school is renamed.
-2. Fourteen `u16` columns, one per walking time, in the order of `PLACE_COLUMNS` in [`places.py`](src/commute_etl/places.py). Areas follow the order of `neighbourhood.bin`. `0` means no place, and `1` is the first place in the table.
+2. Fifteen `u16` columns, one per walking time (version 1 has no convenience stores, which come last), in the order of `PLACE_COLUMNS` in [`places.py`](src/commute_etl/places.py). Areas follow the order of `neighbourhood.bin`. `0` means no place, and `1` is the first place in the table.
 3. The table of places: `i32` latitudes and then longitudes in units of 0.00001 degrees, a `u8` detail each (for schools, the minimum rating plus 4 times the phase), and names as a `u8` byte length followed by UTF-8.
+
+### Supermarkets and Convenience Stores
+
+OpenStreetMap tags many small shops as supermarkets, so `shop_kind` in [`neighbourhood.py`](src/commute_etl/neighbourhood.py) goes by the chain. For example, a Tesco Superstore is a supermarket, and a Tesco Express is a convenience store however it is tagged.
+
+- **Supermarket:** Tesco, Sainsbury's, Asda, Morrisons, Aldi, Lidl, Waitrose, M&S food shops, Whole Foods Market, Iceland and The Food Warehouse, when tagged `shop=supermarket`. The last two also count as `shop=frozen_food`, and an M&S department store counts if a tag says that it sells food
+- **Convenience store:** everything tagged `shop=convenience`, those chains' small shops (such as Sainsbury's Local, Morrisons Daily and Little Waitrose), and every other `shop=supermarket`, such as Co-op, Budgens and independent shops
+- **Neither:** wholesalers such as Costco, other frozen food shops such as Farmfoods, and closed shops, which are tagged `disused:shop` or `was:shop`
+
+The chain is read from `brand`, or from `name` and then `operator` if there is no brand. To add a chain or one of its small shops, edit `_MAJOR_SUPERMARKETS`.
+
+Most M&S department stores have no tag that says whether they sell food, so they are left out. At most 3% of areas would have a nearer supermarket if every one counted, usually by about 2 minutes.
 
 ### Areas Outside London
 

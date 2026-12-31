@@ -1,4 +1,4 @@
-"""Neighbourhood data for London and nearby towns to H3 Res-9 ETL (LCMN v4)."""
+"""Neighbourhood data for London and nearby towns to H3 Res-9 ETL (LCMN v5)."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import statistics
 import struct
 import sys
 import tempfile
+import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
@@ -84,7 +85,8 @@ NEIGHBOURHOOD_BIN_VERSION_V1 = 1
 NEIGHBOURHOOD_BIN_VERSION_V2 = 2
 NEIGHBOURHOOD_BIN_VERSION_V3 = 3
 NEIGHBOURHOOD_BIN_VERSION_V4 = 4
-NEIGHBOURHOOD_BIN_VERSION = NEIGHBOURHOOD_BIN_VERSION_V4
+NEIGHBOURHOOD_BIN_VERSION_V5 = 5
+NEIGHBOURHOOD_BIN_VERSION = NEIGHBOURHOOD_BIN_VERSION_V5
 NEIGHBOURHOOD_BIN_FLAGS = 0
 NEIGHBOURHOOD_HEADER_STRUCT = struct.Struct("<4sHHII")
 NEIGHBOURHOOD_HEADER_SIZE = NEIGHBOURHOOD_HEADER_STRUCT.size
@@ -92,12 +94,14 @@ NEIGHBOURHOOD_BYTES_PER_HEX_V1 = 24
 NEIGHBOURHOOD_BYTES_PER_HEX_V2 = 27
 NEIGHBOURHOOD_BYTES_PER_HEX_V3 = 35
 NEIGHBOURHOOD_BYTES_PER_HEX_V4 = 37
-NEIGHBOURHOOD_BYTES_PER_HEX = NEIGHBOURHOOD_BYTES_PER_HEX_V4
+NEIGHBOURHOOD_BYTES_PER_HEX_V5 = 38
+NEIGHBOURHOOD_BYTES_PER_HEX = NEIGHBOURHOOD_BYTES_PER_HEX_V5
 _BYTES_PER_HEX_BY_VERSION: dict[int, int] = {
     NEIGHBOURHOOD_BIN_VERSION_V1: NEIGHBOURHOOD_BYTES_PER_HEX_V1,
     NEIGHBOURHOOD_BIN_VERSION_V2: NEIGHBOURHOOD_BYTES_PER_HEX_V2,
     NEIGHBOURHOOD_BIN_VERSION_V3: NEIGHBOURHOOD_BYTES_PER_HEX_V3,
     NEIGHBOURHOOD_BIN_VERSION_V4: NEIGHBOURHOOD_BYTES_PER_HEX_V4,
+    NEIGHBOURHOOD_BIN_VERSION_V5: NEIGHBOURHOOD_BYTES_PER_HEX_V5,
 }
 NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS: frozenset[int] = frozenset(
     _BYTES_PER_HEX_BY_VERSION
@@ -239,6 +243,7 @@ NEIGHBOURHOOD_SCHEMA: dict[str, pl.DataType] = {
     "school_expected_secondary_walk_mins": pl.UInt8(),
     "noise_db": pl.UInt8(),
     "flood_pct": pl.UInt8(),
+    "convenience_walk_mins": pl.UInt8(),
 }
 # Map each v3 column, in file order, to its (minimum rating, school type). The
 # v2 `school_walk_mins` column already covers Good or better of any type.
@@ -256,7 +261,9 @@ _V2_WALK_COLUMNS = ("school_walk_mins", "gp_walk_mins", "hospital_walk_mins")
 # Typical road and rail noise in dB Lden (0 means below 40), and the
 # percentage of land with at least a 1 in 100 chance of flooding each year.
 _V4_COLUMNS = ("noise_db", "flood_pct")
-_AFTER_V2_COLUMNS = (*_SCHOOL_V3_COLUMNS, *_V4_COLUMNS)
+# From v5, `supermarket_walk_mins` only counts the big shops of major chains.
+_V5_COLUMNS = ("convenience_walk_mins",)
+_AFTER_V2_COLUMNS = (*_SCHOOL_V3_COLUMNS, *_V4_COLUMNS, *_V5_COLUMNS)
 
 # Match English councils that set council tax: unitary authorities, districts,
 # metropolitan boroughs and London boroughs.
@@ -310,8 +317,11 @@ _COL_UNPACK_SPECS: tuple[tuple[str, int], ...] = (
 _NUM_COLS_BY_VERSION: dict[int, int] = {
     NEIGHBOURHOOD_BIN_VERSION_V1: len(_COL_UNPACK_SPECS_V1),
     NEIGHBOURHOOD_BIN_VERSION_V2: len(_COL_UNPACK_SPECS_V1) + len(_V2_WALK_COLUMNS),
-    NEIGHBOURHOOD_BIN_VERSION_V3: len(_COL_UNPACK_SPECS) - len(_V4_COLUMNS),
-    NEIGHBOURHOOD_BIN_VERSION_V4: len(_COL_UNPACK_SPECS),
+    NEIGHBOURHOOD_BIN_VERSION_V3: (
+        len(_COL_UNPACK_SPECS) - len(_V4_COLUMNS) - len(_V5_COLUMNS)
+    ),
+    NEIGHBOURHOOD_BIN_VERSION_V4: len(_COL_UNPACK_SPECS) - len(_V5_COLUMNS),
+    NEIGHBOURHOOD_BIN_VERSION_V5: len(_COL_UNPACK_SPECS),
 }
 _OFSTED_GOOD_VALUES: frozenset[str] = frozenset({"1", "2", "outstanding", "good"})
 _OFSTED_QUALITY_GOOD_VALUES: frozenset[str] = frozenset(
@@ -369,7 +379,7 @@ class NeighbourhoodSourceError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class NeighbourhoodTable:
-    """In-memory LCMN v4 H3 Res-9 neighbourhood snapshot table."""
+    """In-memory LCMN v5 H3 Res-9 neighbourhood snapshot table."""
 
     hex_h3_indices: tuple[int, ...]
     borough_name_idx: tuple[int, ...]
@@ -396,6 +406,7 @@ class NeighbourhoodTable:
     school_expected_secondary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
     noise_db: tuple[int, ...] = _UNSET_U8_COLUMN
     flood_pct: tuple[int, ...] = _UNSET_U8_COLUMN
+    convenience_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
 
     def __post_init__(self) -> None:
         """Fill omitted later columns with NO_DATA_U8 (255)."""
@@ -481,6 +492,7 @@ class OsmAmenities:
     park_points: tuple[tuple[float, float, Place], ...]
     park_polygons: tuple[ParkPolygon, ...]
     supermarkets: tuple[Place, ...]
+    convenience_stores: tuple[Place, ...]
     gyms: tuple[Place, ...]
     gps: tuple[Place, ...] = ()
 
@@ -621,12 +633,12 @@ def serialize_neighbourhood_binary(
     *,
     version: int = NEIGHBOURHOOD_BIN_VERSION,
 ) -> bytes:
-    """Serialise and validate a NeighbourhoodTable into LCMN v1-v4 bytes.
+    """Serialise and validate a NeighbourhoodTable into LCMN v1-v5 bytes.
 
     Args:
         table: In-memory NeighbourhoodTable to serialise.
         version: Target LCMN format version (1 for 24 B/hex, 2 for 27 B/hex,
-            3 for 35 B/hex, or 4 for 37 B/hex). Defaults to 4.
+            3 for 35 B/hex, 4 for 37 B/hex, or 5 for 38 B/hex). Defaults to 5.
 
     Returns:
         Exact little-endian LCMN binary payload.
@@ -684,7 +696,7 @@ def serialize_neighbourhood_binary(
 
 
 def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
-    """Parse and strictly validate an LCMN v1-v4 `neighbourhood.bin`.
+    """Parse and strictly validate an LCMN v1-v5 `neighbourhood.bin`.
 
     Columns that an older version lacks decode as `NO_DATA_U8` (255).
 
@@ -779,7 +791,7 @@ def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
 
 
 def read_neighbourhood_bin(path: Path) -> NeighbourhoodTable:
-    """Read and validate an LCMN v1-v4 `neighbourhood.bin` from disk.
+    """Read and validate an LCMN v1-v5 `neighbourhood.bin` from disk.
 
     Args:
         path: Path to an LCMN binary file.
@@ -1491,6 +1503,78 @@ def _park_pin(
     return lat, (west + east) / 2
 
 
+# Count these chains as supermarkets, except their small shops: any whose tags
+# also have one of the words listed for the chain. M&S needs its full name or a
+# food shop's, because other shops have 'M & S' in their names too.
+_MAJOR_SUPERMARKETS: dict[str, tuple[str, ...]] = {
+    "tesco": ("express", "metro"),
+    "sainsburys": ("local",),
+    "asda": ("express", "on the move"),
+    # 'Together with Morrisons' is a sign on independent shops that it supplies.
+    "morrisons": ("daily", "together with"),
+    "aldi": (),
+    "lidl": (),
+    "waitrose": ("little",),
+    "marks and spencer": (),
+    "m and s food": (),
+    "m and s foodhall": (),
+    "m and s simply food": (),
+    "iceland": (),
+    "the food warehouse": (),
+    "whole foods market": (),
+    "wholefoods market": (),
+}
+_FROZEN_SUPERMARKETS = frozenset({"iceland", "the food warehouse"})
+
+
+def _plain_words(text: str | None) -> str:
+    """Return lower-case words without accents, with a space around each."""
+    letters = unicodedata.normalize("NFKD", (text or "").casefold())
+    letters = re.sub(r"['\u2018\u2019`\u0300-\u036f]", "", letters)
+    words = re.findall(r"\w+", letters.replace("&", " and "))
+    return f" {' '.join(words)} "
+
+
+def shop_kind(tags: Any) -> str | None:
+    """Tell a supermarket from a convenience store by its OSM tags.
+
+    A supermarket is big enough for a weekly shop: a full-size shop of a chain
+    in `_MAJOR_SUPERMARKETS`. OSM uses `shop=supermarket` for many small shops
+    too, so any other chain or independent counts as a convenience store.
+
+    Args:
+        tags: OSM tags of a node or area.
+
+    Returns:
+        `"supermarket"`, `"convenience"`, or None for any other place.
+    """
+    # Other values name the shop that was here before.
+    if tags.get("disused:shop") == "yes":
+        return None
+    shop = tags.get("shop")
+    if shop == "convenience":
+        return "convenience"
+    if shop not in {"supermarket", "frozen_food", "department_store"}:
+        return None
+    labels = [_plain_words(tags.get(key)) for key in ("brand", "name", "operator")]
+    # Stop at the first label, because Tesco also runs One Stop, for example.
+    label = next(filter(str.strip, labels), "")
+    chain = next((name for name in _MAJOR_SUPERMARKETS if f" {name} " in label), None)
+    if shop == "frozen_food":
+        return "supermarket" if chain in _FROZEN_SUPERMARKETS else None
+    # Some small shops say so only here, as in 'Little Waitrose Crouch End'.
+    other_labels = [_plain_words(tags.get(key)) for key in ("branch", "alt_name")]
+    text = " ".join((*labels, *other_labels))
+    if shop == "department_store":
+        # Only some of these M&S shops sell food, and few have a tag for it.
+        is_food = tags.get("food") == "yes" or " food" in text
+        is_m_and_s = chain is not None and chain.startswith(("m and s", "marks"))
+        return "supermarket" if is_m_and_s and is_food else None
+    if chain is None or any(f" {word} " in text for word in _MAJOR_SUPERMARKETS[chain]):
+        return "convenience"
+    return "supermarket"
+
+
 def _is_gym_tags(tags: Any) -> bool:
     """Return True when OSM tags describe a gym or fitness centre."""
     leisure = tags.get("leisure")
@@ -1530,46 +1614,46 @@ def _is_gp_tags(tags: Any) -> bool:
 
 
 class _OsmAmenityHandler(osmium.SimpleHandler):
-    """Extract OSM parks (>= 2 ha), supermarkets, gyms, and clinics."""
+    """Extract OSM parks (>= 2 ha), food shops, gyms, and clinics."""
 
     def __init__(self) -> None:
         super().__init__()
         self.park_points: list[tuple[float, float, Place]] = []
         self.park_polygons: list[ParkPolygon] = []
-        self.supermarkets: list[Place] = []
+        self.shops: dict[str, list[Place]] = {"supermarket": [], "convenience": []}
         self.gyms: list[Place] = []
         self.gps: list[Place] = []
 
     def node(self, osm_node: Any) -> None:
-        """Collect supermarket, gym, and GP surgery or clinic nodes."""
+        """Collect food shop, gym, and GP surgery or clinic nodes."""
         if not osm_node.location.valid():
             return
-        is_super = osm_node.tags.get("shop") == "supermarket"
+        shop = shop_kind(osm_node.tags)
         is_gym = _is_gym_tags(osm_node.tags)
         is_gp = _is_gp_tags(osm_node.tags)
         # Skip the slower name tidying for almost every node on the map.
-        if not (is_super or is_gym or is_gp):
+        if not (shop or is_gym or is_gp):
             return
         location = osm_node.location
         place = osm_place(float(location.lat), float(location.lon), osm_node.tags)
-        if is_super:
-            self.supermarkets.append(place)
+        if shop:
+            self.shops[shop].append(place)
         if is_gym:
             self.gyms.append(place)
         if is_gp:
             self.gps.append(place)
 
     def area(self, osm_area: Any) -> None:
-        """Collect park polygons and supermarket, gym, and GP areas."""
+        """Collect park polygons and food shop, gym, and GP areas."""
         access = (osm_area.tags.get("access") or "").strip().lower()
         is_park = (
             osm_area.tags.get("leisure") in {"park", "nature_reserve"}
             or osm_area.tags.get("landuse") == "recreation_ground"
         ) and access not in {"private", "no"}
-        is_super = osm_area.tags.get("shop") == "supermarket"
+        shop = shop_kind(osm_area.tags)
         is_gym = _is_gym_tags(osm_area.tags)
         is_gp = _is_gp_tags(osm_area.tags)
-        if not (is_park or is_super or is_gym or is_gp):
+        if not (is_park or shop or is_gym or is_gp):
             return
         ring_groups: list[
             tuple[list[tuple[float, float]], list[list[tuple[float, float]]]]
@@ -1619,7 +1703,7 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                         place=place,
                     )
                 )
-        if is_super or is_gym or is_gp:
+        if shop or is_gym or is_gp:
             first_outer = ring_groups[0][0]
             core = (
                 first_outer[:-1]
@@ -1631,8 +1715,8 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                 sum(point[1] for point in core) / len(core),
                 osm_area.tags,
             )
-            if is_super:
-                self.supermarkets.append(centroid)
+            if shop:
+                self.shops[shop].append(centroid)
             if is_gym:
                 self.gyms.append(centroid)
             if is_gp:
@@ -1640,14 +1724,14 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
 
 
 def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
-    """Extract parks (>= 2 ha), supermarkets, gyms, and clinics from OSM.
+    """Extract parks (>= 2 ha), food shops, gyms, and clinics from OSM.
 
     Args:
         osm_path: Path to an `.osm.pbf` or `.osm` XML extract.
 
     Returns:
-        OsmAmenities with park boundaries/polygons, supermarkets, gyms, and
-        GP surgeries or clinics.
+        OsmAmenities with park boundaries/polygons, supermarkets, convenience
+        stores, gyms, and GP surgeries or clinics.
 
     Raises:
         FileNotFoundError: If `osm_path` does not exist.
@@ -1666,7 +1750,8 @@ def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
     return OsmAmenities(
         tuple(handler.park_points),
         tuple(handler.park_polygons),
-        tuple(handler.supermarkets),
+        tuple(handler.shops["supermarket"]),
+        tuple(handler.shops["convenience"]),
         tuple(handler.gyms),
         tuple(dict.fromkeys(handler.gps)),
     )
@@ -2731,6 +2816,9 @@ def build_neighbourhood_table(
         amenities.park_points if amenities else (), OSM_MAX_DIST_M
     )
     super_grid = _build_place_grid(amenities.supermarkets if amenities else ())
+    convenience_grid = _build_place_grid(
+        amenities.convenience_stores if amenities else ()
+    )
     gym_grid = _build_place_grid(amenities.gyms if amenities else ())
     # Without postcodes, leave GPs and hospitals unknown, not guessed from OSM.
     gps, hospitals = (
@@ -2833,6 +2921,7 @@ def build_neighbourhood_table(
     school_v3_mins: dict[str, list[int]] = {name: [] for name in _SCHOOL_V3_COLUMNS}
     gp_mins: list[int] = []
     hospital_mins: list[int] = []
+    convenience_mins: list[int] = []
 
     place_layers: list[tuple[str, _SpatialPointGrid[Place], list[int], str | None]] = [
         ("park_walk_mins", park_grid, park_mins, "park_hexes"),
@@ -2845,6 +2934,7 @@ def build_neighbourhood_table(
             (name, grid, school_v3_mins[name], None)
             for name, grid in school_v3_grids.items()
         ),
+        ("convenience_walk_mins", convenience_grid, convenience_mins, None),
     ]
     for cell in sorted_hexes:
         lat, lon = h3_int.cell_to_latlng(cell)
@@ -2941,6 +3031,7 @@ def build_neighbourhood_table(
             **{name: tuple(mins) for name, mins in school_v3_mins.items()},
             noise_db=tuple(noise for noise, _ in noise_flood),
             flood_pct=tuple(flood for _, flood in noise_flood),
+            convenience_walk_mins=tuple(convenience_mins),
         ),
         stats,
         nearest_places,
@@ -2970,7 +3061,7 @@ def build_neighbourhood_snapshot(
 ) -> NeighbourhoodBuildResult:
     """Build and atomically write an LCMN `neighbourhood.bin` snapshot.
 
-    Defaults to LCMN v4 (37 bytes/hex, adding noise and flood risk) unless
+    Defaults to LCMN v5 (38 bytes/hex, adding convenience stores) unless
     `format_version` requests an older version.
 
     Args:
@@ -2991,7 +3082,7 @@ def build_neighbourhood_snapshot(
         parquet_out_path: Optional ZSTD Parquet inspection output path.
         places_out_path: Optional path for `places.bin`, which names the place
             behind each walking time in this exact `neighbourhood.bin`.
-        format_version: Explicit LCMN format version (1-4). Defaults to 4.
+        format_version: Explicit LCMN format version (1-5). Defaults to 5.
         client: Optional httpx.Client for dependency injection.
 
     Returns:
@@ -3079,6 +3170,8 @@ def build_neighbourhood_snapshot(
     )
     # Mask dropped columns so binary, Parquet, and summary stats match.
     dropped: list[str] = []
+    if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V5:
+        dropped.extend(_V5_COLUMNS)
     if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V4:
         dropped.extend(_V4_COLUMNS)
     if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V3:
@@ -3215,7 +3308,7 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
     nb_parser.set_defaults(handler=lambda _args: (nb_parser.print_help(), 0)[1])
     build_parser = nb_parser.add_subparsers(dest="neighbourhood_command").add_parser(
         "build",
-        help="Build neighbourhood.bin (LCMN v1-v4) from public datasets.",
+        help="Build neighbourhood.bin (LCMN v1-v5) from public datasets.",
     )
     build_parser.add_argument(
         "--walks-bin", type=Path, required=True, help="Input h3_walks.bin."
@@ -3288,6 +3381,6 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
         type=int,
         choices=sorted(NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS),
         default=None,
-        help="LCMN binary format version (defaults to 4; pass 1-3 for older files).",
+        help="LCMN binary format version (defaults to 5; pass 1-4 for older files).",
     )
     build_parser.set_defaults(handler=_run_neighbourhood_build)

@@ -1,4 +1,4 @@
-"""Unit tests for LCMN v1-v4 Greater London neighbourhood ETL and CLI."""
+"""Unit tests for LCMN v1-v5 Greater London neighbourhood ETL and CLI."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from commute_etl.neighbourhood import (
     NEIGHBOURHOOD_BIN_VERSION_V2,
     NEIGHBOURHOOD_BIN_VERSION_V3,
     NEIGHBOURHOOD_BIN_VERSION_V4,
+    NEIGHBOURHOOD_BIN_VERSION_V5,
     NEIGHBOURHOOD_BYTES_PER_HEX,
     NEIGHBOURHOOD_BYTES_PER_HEX_V1,
     NEIGHBOURHOOD_BYTES_PER_HEX_V2,
@@ -55,6 +56,7 @@ from commute_etl.neighbourhood import (
     parse_neighbourhood_binary,
     read_neighbourhood_bin,
     serialize_neighbourhood_binary,
+    shop_kind,
 )
 from commute_etl.walks import WalksTable, haversine_m, write_walks_bin
 
@@ -201,7 +203,7 @@ def _make_synthetic_osm(path: Path) -> Path:
   <node id="14" lat="51.5004" lon="-0.1000"/>
 
   <node id="20" lat="51.4618" lon="-0.1380">
-    <tag k="shop" v="supermarket"/>
+    <tag k="shop" v="supermarket"/><tag k="brand" v="Lidl"/>
   </node>
   <node id="21" lat="51.4620" lon="-0.1370">
     <tag k="leisure" v="fitness_centre"/>
@@ -230,7 +232,7 @@ def _make_synthetic_osm(path: Path) -> Path:
   </way>
   <way id="102">
     <nd ref="31"/><nd ref="32"/><nd ref="33"/><nd ref="34"/><nd ref="31"/>
-    <tag k="shop" v="supermarket"/>
+    <tag k="shop" v="convenience"/>
   </way>
 </osm>
 """
@@ -239,9 +241,9 @@ def _make_synthetic_osm(path: Path) -> Path:
 
 
 def test_lcmn_binary_roundtrip_and_empty() -> None:
-    """Round-trip empty and populated LCMN v4 tables with exact byte layout."""
-    assert NEIGHBOURHOOD_BIN_VERSION == NEIGHBOURHOOD_BIN_VERSION_V4 == 4
-    assert NEIGHBOURHOOD_BYTES_PER_HEX == 37
+    """Round-trip empty and populated LCMN v5 tables with exact byte layout."""
+    assert NEIGHBOURHOOD_BIN_VERSION == NEIGHBOURHOOD_BIN_VERSION_V5 == 5
+    assert NEIGHBOURHOOD_BYTES_PER_HEX == 38
     assert NEIGHBOURHOOD_BYTES_PER_HEX_V2 == 27
     assert NEIGHBOURHOOD_BYTES_PER_HEX_V1 == 24
 
@@ -281,17 +283,18 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         school_expected_secondary_walk_mins=(16, 17),
         noise_db=(0, 63),
         flood_pct=(255, 100),
+        convenience_walk_mins=(2, 255),
     )
     payload = serialize_neighbourhood_binary(table)
     magic, version, flags, num_hexes, str_bytes = (
         NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(payload, 0)
     )
-    assert (magic, version, flags, num_hexes) == (b"LCMN", 4, 0, 2)
+    assert (magic, version, flags, num_hexes) == (b"LCMN", 5, 0, 2)
     assert len(payload) == (
         NEIGHBOURHOOD_HEADER_SIZE + 2 * NEIGHBOURHOOD_BYTES_PER_HEX + str_bytes
     )
 
-    # Pin exact LCMN v4 column byte offsets so swapping any two columns fails.
+    # Pin exact LCMN v5 column byte offsets so swapping any two columns fails.
     n = num_hexes
     assert struct.unpack_from(f"<{n}Q", payload, 16) == (h1, h2)
     assert struct.unpack_from(f"<{n}H", payload, 16 + 8 * n) == (3, 4)
@@ -313,11 +316,13 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     )
     # Noise and then flood risk are the only columns v4 adds.
     assert payload[16 + 35 * n : 16 + 37 * n] == bytes((0, 63, 255, 100))
+    # Convenience stores are the only column v5 adds.
+    assert payload[16 + 37 * n : 16 + 38 * n] == bytes((2, 255))
     expected_str_table = struct.pack("<H", len(strings)) + b"".join(
         bytes([len(enc)]) + enc for enc in (s.encode("utf-8") for s in strings)
     )
-    assert struct.unpack_from("<H", payload, 16 + 37 * n) == (len(strings),)
-    assert payload[16 + 37 * n :] == expected_str_table
+    assert struct.unpack_from("<H", payload, 16 + 38 * n) == (len(strings),)
+    assert payload[16 + 38 * n :] == expected_str_table
     assert len(expected_str_table) == str_bytes
 
     decoded = parse_neighbourhood_binary(payload)
@@ -352,7 +357,20 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     assert v3_payload[16:] == payload[16 : 16 + 35 * n] + expected_str_table
     unknown = (NO_DATA_U8, NO_DATA_U8)
     assert parse_neighbourhood_binary(v3_payload) == replace(
-        table, noise_db=unknown, flood_pct=unknown
+        table,
+        noise_db=unknown,
+        flood_pct=unknown,
+        convenience_walk_mins=unknown,
+    )
+
+    # So does a published v4 file, with convenience stores unknown.
+    v4_payload = serialize_neighbourhood_binary(
+        table, version=NEIGHBOURHOOD_BIN_VERSION_V4
+    )
+    assert v4_payload[4:6] == b"\x04\x00"
+    assert v4_payload[16:] == payload[16 : 16 + 37 * n] + expected_str_table
+    assert parse_neighbourhood_binary(v4_payload) == replace(
+        table, convenience_walk_mins=unknown
     )
 
     # Reject cut-short files, older bytes that claim to be newer, and v3 files
@@ -362,6 +380,7 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         payload + b"\x00",
         b"LCMN\x03" + v2_payload[5:],
         b"LCMN\x04" + v3_payload[5:],
+        b"LCMN\x05" + v4_payload[5:],
         v3_payload[: 16 + 32 * n] + expected_str_table,
     ):
         with pytest.raises(ValueError, match="Invalid LCMN length"):
@@ -427,7 +446,7 @@ def test_lcmn_v1_backward_compatible_decode() -> None:
     assert decoded.hospital_walk_mins == (NO_DATA_U8, NO_DATA_U8)
     assert decoded.string_table == strings
 
-    # Re-serialising a decoded v1 table upgrades it to LCMN v4 by default,
+    # Re-serialising a decoded v1 table upgrades it to LCMN v5 by default,
     # while version=1 reproduces exact 24 B/hex v1 bytes.
     re_encoded_v1 = serialize_neighbourhood_binary(
         decoded, version=NEIGHBOURHOOD_BIN_VERSION_V1
@@ -437,10 +456,10 @@ def test_lcmn_v1_backward_compatible_decode() -> None:
 
     re_encoded = serialize_neighbourhood_binary(decoded)
     _, ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(re_encoded, 0)
-    assert ver == NEIGHBOURHOOD_BIN_VERSION_V4
+    assert ver == NEIGHBOURHOOD_BIN_VERSION_V5
     assert parse_neighbourhood_binary(re_encoded) == decoded
 
-    for bad_ver in (0, 5, True):
+    for bad_ver in (0, 6, True):
         with pytest.raises(ValueError, match="Unsupported LCMN version"):
             serialize_neighbourhood_binary(decoded, version=bad_ver)
 
@@ -477,7 +496,7 @@ def test_lcmn_binary_validation_errors() -> None:
         parse_neighbourhood_binary(b"XXXX" + raw[4:])
     with pytest.raises(ValueError, match="Unsupported LCMN version"):
         parse_neighbourhood_binary(
-            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 5, 0, 0, 3) + b"\x01\x00\x00"
+            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 6, 0, 0, 3) + b"\x01\x00\x00"
         )
     with pytest.raises(ValueError, match="Unsupported LCMN version"):
         parse_neighbourhood_binary(
@@ -722,7 +741,8 @@ def test_osm_amenities_extraction_and_park_edge_distance(tmp_path: Path) -> None
     amenities = extract_osm_amenities(osm_path)
     assert len(amenities.park_polygons) == 1
     assert len(amenities.park_points) > 4
-    assert len(amenities.supermarkets) == 2
+    assert len(amenities.supermarkets) == 1
+    assert len(amenities.convenience_stores) == 1
     assert len(amenities.gyms) == 2
 
     # Hex inside park -> 0 mins; hex ~300 m east -> small mins; far -> 255.
@@ -750,6 +770,94 @@ def test_osm_amenities_extraction_and_park_edge_distance(tmp_path: Path) -> None
     assert by_hex[far_hex]["supermarket_walk_mins"] == NO_DATA_U8
     assert by_hex[far_hex]["gym_walk_mins"] == NO_DATA_U8
     assert stats["park_hexes"] == 2
+
+
+@pytest.mark.parametrize(
+    ("shop", "brand", "name", "operator", "kind"),
+    [
+        ("supermarket", "Tesco", "Tesco Superstore Finchley", None, "supermarket"),
+        ("supermarket", None, "Sainsburys", None, "supermarket"),
+        ("supermarket", None, "SAINSBURY\u2019S", None, "supermarket"),
+        ("supermarket", "ALDI", None, None, "supermarket"),
+        ("supermarket", None, "Morr\u00edson's", None, "supermarket"),
+        ("supermarket", "Waitrose & Partners", "Waitrose", None, "supermarket"),
+        ("supermarket", "Marks & Spencer", "M&S", None, "supermarket"),
+        ("supermarket", None, "M & S Foodhall", None, "supermarket"),
+        ("supermarket", "Wholefoods Market", None, None, "supermarket"),
+        ("supermarket", None, None, "Lidl UK GmbH", "supermarket"),
+        ("frozen_food", "Iceland", "Iceland", None, "supermarket"),
+        ("frozen_food", None, "The Food Warehouse", None, "supermarket"),
+        # Small shops of the same chains, however they are tagged.
+        ("supermarket", "Tesco", "Tesco Wood Green Express", None, "convenience"),
+        ("supermarket", "Tesco Metro", "Tesco", None, "convenience"),
+        ("supermarket", None, "Sainsbury\u2019s Local", None, "convenience"),
+        ("supermarket", None, None, "Asda Express", "convenience"),
+        ("supermarket", "Asda", "Asda On the Move", None, "convenience"),
+        ("supermarket", "Morrisons Daily", None, None, "convenience"),
+        ("supermarket", "Together with Morrisons", "Kim's", None, "convenience"),
+        ("supermarket", "Waitrose & Partners", "Little Waitrose", None, "convenience"),
+        ("convenience", "Tesco", "Tesco Extra", None, "convenience"),
+        ("convenience", "M&S Simply Food", "M&S Simply Food", "BP", "convenience"),
+        # Every other chain and independent shop.
+        ("supermarket", "Co-op Food", "Co-op Food", None, "convenience"),
+        ("supermarket", "One Stop", "One Stop", "Tesco", "convenience"),
+        ("supermarket", None, "Masdar Foods", None, "convenience"),
+        ("supermarket", None, "Village Wholefoods", None, "convenience"),
+        ("supermarket", None, "S M & Sons", None, "convenience"),
+        ("supermarket", None, None, None, "convenience"),
+        # Not food shops, or not known to be.
+        ("frozen_food", "Farmfoods", "Farmfoods", None, None),
+        ("frozen_food", None, "Tesco", None, None),
+        ("wholesale", "Costco", "Costco", None, None),
+        ("department_store", "Marks & Spencer", "Marks & Spencer", None, None),
+        ("department_store", "John Lewis", "John Lewis Food Hall", None, None),
+        (None, "Tesco", "Tesco", None, None),
+    ],
+)
+def test_tells_supermarkets_from_convenience_stores(
+    shop: str | None,
+    brand: str | None,
+    name: str | None,
+    operator: str | None,
+    kind: str | None,
+) -> None:
+    """Count only the big shops of major chains as supermarkets."""
+    tags = {"shop": shop, "brand": brand, "name": name, "operator": operator}
+    assert shop_kind(tags) == kind
+
+
+@pytest.mark.parametrize(
+    ("brand", "extra"),
+    [
+        ("Waitrose & Partners", {"branch": "Little Waitrose Crouch End"}),
+        ("Waitrose & Partners", {"alt_name": "Little Waitrose Hampton"}),
+        ("Tesco", {"branch": "Romford Collier Row Metro"}),
+    ],
+)
+def test_finds_a_small_shop_by_its_branch_or_other_name(
+    brand: str, extra: dict[str, str]
+) -> None:
+    """Read every tag that may say a shop is small."""
+    tags = {"shop": "supermarket", "brand": brand, "name": brand}
+    assert shop_kind(tags) == "supermarket"
+    assert shop_kind({**tags, **extra}) == "convenience"
+
+
+@pytest.mark.parametrize("shop", ["supermarket", "convenience", "frozen_food"])
+def test_leaves_out_a_shop_marked_as_disused(shop: str) -> None:
+    """Keep an open shop whose tag names the shop that was there before."""
+    tags = {"shop": shop, "brand": "Iceland"}
+    assert shop_kind({**tags, "disused:shop": "yes"}) is None
+    assert shop_kind({**tags, "disused:shop": "supermarket"}) == shop_kind(tags)
+    assert shop_kind(tags) is not None
+
+
+def test_counts_an_m_and_s_department_store_only_if_it_sells_food() -> None:
+    """Need a tag to say so, because many of them only sell clothes."""
+    tags = {"shop": "department_store", "brand": "Marks & Spencer"}
+    assert shop_kind(tags) is None
+    assert shop_kind({**tags, "food": "yes"}) == "supermarket"
+    assert shop_kind({**tags, "branch": "Simply Food"}) == "supermarket"
 
 
 def test_defra_pcm_header_missing_and_osgb_projection(tmp_path: Path) -> None:
@@ -953,11 +1061,11 @@ def test_end_to_end_snapshot_and_cli_dispatch(
     assert rc == 0
     assert "3 hexes" in capsys.readouterr().out
 
-    # Default CLI build without --ofsted-csv or --format-version emits v4.
+    # Default CLI build without --ofsted-csv or --format-version emits v5.
     _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
         out_bin.read_bytes(), 0
     )
-    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V4
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V5
 
     parsed = read_neighbourhood_bin(out_bin)
     assert parsed.num_hexes == 3
@@ -2327,11 +2435,11 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     assert "gp=1" in stdout
     assert "hospital=1" in stdout
 
-    # Passing --ofsted-csv defaults output format to LCMN v4.
+    # Passing --ofsted-csv defaults output format to LCMN v5.
     _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
         out_bin.read_bytes(), 0
     )
-    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V4
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V5
 
     parsed = read_neighbourhood_bin(out_bin)
     df = parsed.to_dataframe()
@@ -2371,11 +2479,11 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     assert "overwrite an input" in capsys.readouterr().err
 
 
-def test_snapshot_format_version_v4_default_and_older_opt_in(
+def test_snapshot_format_version_v5_default_and_older_opt_in(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Default snapshots to LCMN v4 unless an older version is requested."""
+    """Default snapshots to LCMN v5 unless an older version is requested."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
 
     clapham_hex = _hex(51.4618, -0.1384)
@@ -2415,10 +2523,10 @@ def test_snapshot_format_version_v4_default_and_older_opt_in(
     )
     assert parse_neighbourhood_binary(v1_bytes).num_hexes == 1
 
-    # 2. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v4.
-    v4_default_path = tmp_path / "default_v4.bin"
+    # 2. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v5.
+    v5_default_path = tmp_path / "default_v5.bin"
     build_neighbourhood_snapshot(
-        out_path=v4_default_path,
+        out_path=v5_default_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         no2_source=no2_csv,
@@ -2426,26 +2534,26 @@ def test_snapshot_format_version_v4_default_and_older_opt_in(
         broadband_coverage_source=None,
         broadband_performance_source=None,
     )
-    v4_default_bytes = v4_default_path.read_bytes()
+    v5_default_bytes = v5_default_path.read_bytes()
     _, ver_exp, _, num_hexes_exp, str_bytes_exp = (
-        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v4_default_bytes, 0)
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v5_default_bytes, 0)
     )
-    assert ver_exp == NEIGHBOURHOOD_BIN_VERSION_V4
-    assert len(v4_default_bytes) == (
+    assert ver_exp == NEIGHBOURHOOD_BIN_VERSION_V5
+    assert len(v5_default_bytes) == (
         NEIGHBOURHOOD_HEADER_SIZE
         + num_hexes_exp * NEIGHBOURHOOD_BYTES_PER_HEX
         + str_bytes_exp
     )
-    clapham = parse_neighbourhood_binary(v4_default_bytes)
+    clapham = parse_neighbourhood_binary(v5_default_bytes)
     assert clapham.num_hexes == 1
     # The stored summary fills noise and flood without any download.
     assert clapham.noise_db[0] != NO_DATA_U8
     assert clapham.flood_pct[0] != NO_DATA_U8
 
-    # 3. Supplying ofsted_source also emits LCMN v4.
-    v4_ofsted_path = tmp_path / "ofsted_v4.bin"
+    # 3. Supplying ofsted_source also emits LCMN v5.
+    v5_ofsted_path = tmp_path / "ofsted_v5.bin"
     build_neighbourhood_snapshot(
-        out_path=v4_ofsted_path,
+        out_path=v5_ofsted_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         ofsted_source=ofsted_csv,
@@ -2454,13 +2562,13 @@ def test_snapshot_format_version_v4_default_and_older_opt_in(
         broadband_coverage_source=None,
         broadband_performance_source=None,
     )
-    v4_ofsted_bytes = v4_ofsted_path.read_bytes()
-    _, ver_ofsted, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v4_ofsted_bytes, 0)
-    assert ver_ofsted == NEIGHBOURHOOD_BIN_VERSION_V4
-    assert parse_neighbourhood_binary(v4_ofsted_bytes).school_walk_mins[0] <= 2
+    v5_ofsted_bytes = v5_ofsted_path.read_bytes()
+    _, ver_ofsted, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v5_ofsted_bytes, 0)
+    assert ver_ofsted == NEIGHBOURHOOD_BIN_VERSION_V5
+    assert parse_neighbourhood_binary(v5_ofsted_bytes).school_walk_mins[0] <= 2
 
     # 4. Invalid format_version raises ValueError.
-    for bad_ver in (0, 5, True):
+    for bad_ver in (0, 6, True):
         with pytest.raises(ValueError, match="Unsupported LCMN version"):
             build_neighbourhood_snapshot(
                 out_path=tmp_path / "bad_ver.bin",
@@ -2993,7 +3101,7 @@ def test_v1_snapshot_masks_dropped_v2_columns_and_counts(tmp_path: Path) -> None
         '  <node id="2" lat="51.4640" lon="-0.1390">'
         '<tag k="amenity" v="hospital"/></node>\n'
         '  <node id="3" lat="51.4619" lon="-0.1383">'
-        '<tag k="shop" v="supermarket"/></node>\n'
+        '<tag k="shop" v="supermarket"/><tag k="brand" v="Aldi"/></node>\n'
         "</osm>\n",
         encoding="utf-8",
     )

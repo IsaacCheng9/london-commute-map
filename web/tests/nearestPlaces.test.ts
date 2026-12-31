@@ -8,15 +8,18 @@ const NEIGHBOURHOOD = new TextEncoder().encode("neighbourhood");
 /** Build places.bin with two areas, as etl's serialize_places does. */
 async function buildPlaces(
   columns: Record<number, [number, number]>,
+  version = 2,
 ): Promise<Uint8Array> {
   const names = ["Hyde Park", "", "Caf\u00e9 School"].flatMap((name) => {
     const text = new TextEncoder().encode(name);
     return [text.length, ...text];
   });
-  const bytes = new Uint8Array(131 + names.length);
+  // Two areas have 2 bytes each in every column, and version 1 has 14.
+  const places = 48 + 4 * (version === 1 ? 14 : 15);
+  const bytes = new Uint8Array(places + 27 + names.length);
   const view = new DataView(bytes.buffer);
   bytes.set(new TextEncoder().encode("LCMP"));
-  view.setUint16(4, 1, true);
+  view.setUint16(4, version, true);
   view.setUint32(8, 2, true);
   view.setUint32(12, 3, true);
   const digest = await crypto.subtle.digest("SHA-256", NEIGHBOURHOOD);
@@ -27,10 +30,10 @@ async function buildPlaces(
     );
   }
   [5150000, 5160000, 5170000, -12345, 0, 6789].forEach((value, i) =>
-    view.setInt32(104 + 4 * i, value, true),
+    view.setInt32(places + 4 * i, value, true),
   );
-  bytes[130] = 3 + 4 * 1; // An Outstanding primary school.
-  bytes.set(names, 131);
+  bytes[places + 26] = 3 + 4 * 1; // An Outstanding primary school.
+  bytes.set(names, places + 27);
   return bytes;
 }
 
@@ -63,7 +66,12 @@ async function publish(bytes: Uint8Array) {
 }
 
 describe("loadNearestPlaces", async () => {
-  const bytes = await buildPlaces({ 0: [1, 2], 2: [2, 0], 7: [0, 3] });
+  const bytes = await buildPlaces({
+    0: [1, 2],
+    2: [2, 0],
+    7: [0, 3],
+    14: [2, 0],
+  });
 
   it("names each area's own places, and leaves out the ones it lacks", async () => {
     const { snapshots, fetchImpl } = await publish(bytes);
@@ -72,6 +80,7 @@ describe("loadNearestPlaces", async () => {
     expect(lookup(AREAS[0]!)).toEqual({
       park: { name: "Hyde Park", lat: 51.5, lng: -0.12345 },
       gym: { name: "", lat: 51.6, lng: 0 },
+      convenience: { name: "", lat: 51.6, lng: 0 },
     });
     expect(lookup(AREAS[1]!)).toEqual({
       park: { name: "", lat: 51.6, lng: 0 },
@@ -86,11 +95,22 @@ describe("loadNearestPlaces", async () => {
     expect(lookup("89194ad32c7ffff")).toEqual({});
   });
 
+  it("reads names from before convenience stores were added", async () => {
+    const old = await buildPlaces({ 0: [1, 2], 13: [0, 3] }, 1);
+    const { snapshots, fetchImpl } = await publish(old);
+    const lookup = await loadNearestPlaces("https://x.test", snapshots, fetchImpl);
+    expect(lookup(AREAS[0]!)).toEqual({
+      park: { name: "Hyde Park", lat: 51.5, lng: -0.12345 },
+    });
+    expect(Object.keys(lookup(AREAS[1]!))).toEqual(["park", "expected_secondary"]);
+  });
+
   it.each([
     ["names for another neighbourhood.bin", change(bytes, 16, bytes[16]! ^ 1)],
     ["a cut-off file", bytes.subarray(0, bytes.length - 1)],
     ["extra bytes", new Uint8Array([...bytes, 0])],
-    ["an unknown version", change(bytes, 4, 2)],
+    ["an unknown version", change(bytes, 4, 3)],
+    ["a newer file that says it is older", change(bytes, 4, 1)],
     ["an empty file", new Uint8Array()],
   ])("ignores %s", async (_name, bad) => {
     const { snapshots, fetchImpl } = await publish(bad);

@@ -233,7 +233,7 @@ Before a refresh replaces the live map, [compare_builds.py](../scripts/compare_b
 
 > **Too much: Weekday trains on each line** – Victoria line, evening: 362 to 0
 
-It uses the live site's engine on both maps to work out scheduled and slow-day journeys between every area and Bank, Canary Wharf and Victoria. It also compares the trains on each line, bus routes, stations, walks, cycle rides, drives, rents, crime and neighbourhood figures. A figure that the live map doesn't have yet is ignored.
+It uses the live site's engine on both maps to work out scheduled and slow-day journeys between every area and Bank, Canary Wharf and Victoria. It also compares the trains on each line, bus routes, stations, walks, cycle rides, drives, rents, crime and neighbourhood figures. A figure that the live map doesn't have yet is ignored, and so is one that has changed its meaning: supermarkets, if the live map is from before version 5 of `neighbourhood.bin`.
 
 ### What to do
 
