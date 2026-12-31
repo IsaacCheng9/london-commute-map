@@ -680,19 +680,7 @@ body {
   border-color: var(--accent-primary);
 }
 
-/* Reachability Summary Strip */
-.reach-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px 9px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-sm);
-}
-
+/* Number of Areas That Fit */
 .reach-stat {
   display: inline-flex;
   align-items: baseline;
@@ -710,25 +698,6 @@ body {
 .reach-stat__label {
   font-size: 0.68rem;
   color: var(--ink-subtle);
-}
-
-.reach-delta {
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 0.68rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.reach-delta--neutral {
-  background: var(--bg-muted);
-  color: var(--ink-secondary);
-}
-
-.reach-delta--negative {
-  background: var(--accent-warn-soft);
-  color: var(--accent-warn);
 }
 
 /* Hub Buttons & Pin Dropping */
@@ -867,22 +836,15 @@ body {
 .couple-toggle__copy {
   display: flex;
   align-items: baseline;
-  gap: 4px;
+  gap: 0 4px;
   min-width: 0;
-  flex-wrap: nowrap;
-}
-
-.couple-toggle__label {
-  white-space: nowrap;
+  flex-wrap: wrap;
 }
 
 .couple-toggle__hint {
   font-size: 0.68rem;
   font-weight: 400;
   color: var(--ink-subtle);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .pin-b-section:not([hidden]) {
@@ -1002,6 +964,21 @@ body {
   margin-right: 30px;
 }
 
+/* Rule off the groups under More options, rather than box them again. */
+.fold--groups > .fold__body {
+  gap: 0;
+  padding: 0;
+}
+
+.fold--groups .fold {
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+.fold--groups .fold__line {
+  white-space: normal;
+}
+
 /* Commute at Other Times */
 .time-chart {
   display: grid;
@@ -1076,13 +1053,6 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.area-limits__title {
-  margin: 0;
-  color: var(--ink-primary);
-  font-size: 0.73rem;
-  font-weight: 700;
 }
 
 .area-limits__fields:not([hidden]) {
@@ -1318,6 +1288,10 @@ body {
   width: 100%;
   min-width: 0;
   text-overflow: ellipsis;
+}
+
+.office-walk {
+  flex-wrap: wrap;
 }
 
 .office-walk[hidden] {
@@ -4288,7 +4262,7 @@ select:focus-visible {
   }
 
   .area-limits .slider-field {
-    flex-direction: row;
+    flex-flow: row wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -4678,12 +4652,6 @@ select:focus-visible {
 
   .header-action-btn {
     padding: 4px 7px;
-  }
-
-  .reach-strip {
-    flex-wrap: wrap;
-    gap: 4px 6px;
-    padding: 5px 7px;
   }
 }
 

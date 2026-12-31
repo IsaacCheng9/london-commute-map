@@ -975,10 +975,11 @@ describe("application routing and map interactions", () => {
 
     const hubGrids = document.querySelectorAll("#control-panel .hub-grid");
     expect(hubGrids).toHaveLength(2);
-    // The closed section says that the link changed a setting inside it.
+    // The second workplace is in view, so More options does not count it.
     const more = el("#control-panel .fold");
     expect(more.hasAttribute("open")).toBe(false);
-    expect(more.querySelector(".fold__value")!.textContent).toBe("1 changed");
+    expect(more.contains(hubGrids[1]!)).toBe(false);
+    expect(more.querySelector(".fold__value")!.textContent).toBe("");
     expect(hubGrids[0]?.querySelectorAll(".hub-chip")).toHaveLength(7);
     expect(hubGrids[1]?.querySelectorAll(".hub-chip")).toHaveLength(7);
     expect(
@@ -1107,7 +1108,12 @@ describe("application routing and map interactions", () => {
     const sectionTitles = [
       ...document.querySelectorAll(".panel-section__title"),
     ].map((node) => node.textContent);
-    expect(sectionTitles).toContain("Workplace");
+    expect(sectionTitles.slice(0, 4)).toEqual([
+      "Where you work",
+      "When you travel",
+      "Your limits",
+      "Current Home",
+    ]);
     expect(sectionTitles).not.toContain("Office Hub & Pins");
     expect(el(".pin-drop-btn").textContent).toBe("Pick on map");
     expect(el(".snap-caption").textContent).not.toContain("Pin A:");
@@ -1149,17 +1155,12 @@ describe("application routing and map interactions", () => {
     // Switch to two workplaces and verify labels and Cancel button.
     el(".couple-toggle input").click();
     await route();
-    expect(
-      [...document.querySelectorAll(".panel-section__title")].map(
-        (node) => node.textContent,
-      ),
-    ).toContain("Workplaces");
     expect(el(".panel-subsection__title").textContent).toBe("Second Workplace");
     expect(el(".snap-caption").textContent).toMatch(/^Workplace A: /);
-    expect(el(".office-walk + .snap-caption").textContent).toMatch(
+    expect(el(".pin-b-section .snap-caption").textContent).toMatch(
       /^Workplace B: /,
     );
-    expect(el(".office-walk + .snap-caption").hidden).toBe(false);
+    expect(el(".pin-b-section").hidden).toBe(false);
 
     el(".pin-drop-btn--b").click();
     expect(el(".pin-drop-btn--b").textContent).toBe("Cancel map pick");
@@ -1376,7 +1377,7 @@ describe("application routing and map interactions", () => {
         cells: result.cells.filter((cell) => cell.h3Index === h3Index),
       },
     });
-    expect(el(".office-walk + .snap-caption").textContent).toContain(
+    expect(el(".pin-b-section .snap-caption").textContent).toContain(
       "Workplace B: Soho (via Tottenham Court Road",
     );
 
@@ -2123,7 +2124,7 @@ describe("application routing and map interactions", () => {
       walks()[index]!.value = mins;
       walks()[index]!.dispatchEvent(new Event("change"));
     };
-    const hidden = () => walks().map((menu) => menu.parentElement!.hidden);
+    const hidden = () => walks().map((menu) => menu.closest("[hidden]") !== null);
     expect(hidden()).toEqual([false, true]);
     // Start each choice with its number, so typing one finds it.
     expect([...walks()[0]!.options].slice(0, 3).map(({ text }) => text)).toEqual([
@@ -2131,7 +2132,7 @@ describe("application routing and map interactions", () => {
       "1 min",
       "2 min",
     ]);
-    expect(walks()[0]!.parentElement!.textContent).toMatch(/^Office walk/);
+    expect(walks()[0]!.parentElement!.textContent).toMatch(/^Walk from station to office/);
     expect(walks()[0]!.title).toContain("Times stop at the station");
 
     choose(0, "6");
@@ -2156,8 +2157,8 @@ describe("application routing and map interactions", () => {
     await route();
     expect(window.location.search).toBe("?aw=6&couple=1&bw=12");
     expect(walks().map((menu) => menu.getAttribute("aria-label"))).toEqual([
-      "Office walk from King's Cross",
-      "Office walk from Canary Wharf",
+      "Walk from station to office (King's Cross)",
+      "Walk from station to office (Canary Wharf)",
     ]);
 
     // Another preset starts without one, and leaves the other workplace alone.
@@ -3617,7 +3618,7 @@ describe("station access mode and max access time app wiring", () => {
       el(".segmented-control--access").parentElement!.nextElementSibling!
         .textContent;
     const failed =
-      "Drive times didn't load. To try again, choose Drive under More options.";
+      "Drive times didn't load. To try again, choose Drive in More options, under Getting to the station.";
     /**
      * Return the alert if it is in view. Phones also show it while the filters
      * are closed, but only as a direct part of the panel's header.

@@ -41,7 +41,7 @@ export class FlatsSection {
   constructor(private readonly handlers: FlatsSectionHandlers) {
     this.root.className = "panel-section flats-section";
     this.root.innerHTML = `
-      <div class="panel-section__row"><h2 class="panel-section__title">Flats</h2><button type="button" class="pin-drop-btn">Add a flat</button></div>
+      <div class="panel-section__row"><h4 class="panel-section__title">Flats</h4><button type="button" class="pin-drop-btn">Add a flat</button></div>
       <ul hidden></ul>
       <p class="snap-caption" role="status"></p>
       <div class="panel-section__row snap-caption"><button type="button" class="home-link">Save to a file</button><button type="button" class="home-link">Load from a file</button><input type="file" accept=".json,application/json" aria-label="File of saved flats" hidden></div>`;
@@ -64,6 +64,10 @@ export class FlatsSection {
       file.value = "";
       if (text !== undefined) this.note.textContent = handlers.onLoad(text);
     });
+  }
+
+  public get count(): number {
+    return this.shown?.length ?? 0;
   }
 
   public update(store: FlatStore): void {

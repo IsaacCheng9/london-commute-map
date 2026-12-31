@@ -540,6 +540,8 @@ describe("current home in the app", () => {
     el(".search-result__main").click();
     expect(el(".current-home strong").textContent).toBe("Victoria");
     expect(document.activeElement).toBe(cost());
+    // Only an open section can show it.
+    expect(cost().closest("details:not([open])")).toBeNull();
     expect(window.location.search).toBe("");
     // Adding a place afterwards is a quick trip again.
     el(".quick-trips .pin-drop-btn").click();

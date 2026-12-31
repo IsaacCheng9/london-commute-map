@@ -28,10 +28,6 @@ export class AreaLimitsSection {
 
   constructor(change: (limits: AreaLimits) => void) {
     this.root.className = "area-limits";
-    const title = document.createElement("h3");
-    title.className = "area-limits__title";
-    title.textContent = "Cost, schools, parks & air";
-
     this.fields.className = "area-limits__fields";
     for (const key of AREA_LIMIT_KEYS) {
       const field = document.createElement("div");
@@ -74,7 +70,7 @@ export class AreaLimitsSection {
       this.fields.append(field);
     }
     this.note.className = "snap-caption";
-    this.root.append(title, this.fields, this.note);
+    this.root.append(this.fields, this.note);
   }
 
   public update({

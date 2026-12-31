@@ -322,9 +322,10 @@ export function createFilters({
     const loading =
       state.loading || totals.areasPending() || totals.awaitsExtras();
     const view = { ...state, loading };
+    // List the flats first, as the panel counts them.
+    savedFlats.refreshList(controlPanel.flats);
     controlPanel.update(view, summary);
     updateMapKey(view, summary, totals);
-    savedFlats.refreshList(controlPanel.flats);
   }
 
   return { controlPanel, refreshFilterControls };

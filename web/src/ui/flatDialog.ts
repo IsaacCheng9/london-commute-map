@@ -169,7 +169,7 @@ export class FlatDialog {
     if (!stored) {
       // Stay open, as this is the only chance to say so where it is seen.
       this.showStatus(
-        "Your browser couldn't store this, so it will be lost when you close the page. Choose Save to a file under More options to keep it.",
+        "Your browser couldn't store this, so it will be lost when you close the page. To keep it, choose Save to a file in More options, under Home, flats and quick trips.",
       );
       return;
     }

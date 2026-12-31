@@ -109,7 +109,7 @@ describe("hexLayer", () => {
     maxCutoffMins: 60,
   });
 
-  it("applies rent-band filtering and computes contraction delta vs Scheduled", () => {
+  it("counts fewer areas on a bad day, or with a rent limit", () => {
     const scheduledSummary = computeReachabilitySummary(
       isochrone.cells,
       "scheduled",
@@ -129,15 +129,10 @@ describe("hexLayer", () => {
       1800,
     );
 
-    expect(scheduledSummary.deltaHexesVsScheduled).toBe(0);
-    expect(scheduledSummary.deltaPctVsScheduled).toBe(0);
-
     expect(p90Summary.reachableHexes).toBeLessThan(
       scheduledSummary.reachableHexes,
     );
-    expect(p90Summary.deltaHexesVsScheduled).toBeLessThan(0);
-    expect(p90Summary.deltaPctVsScheduled).toBeLessThan(0);
-    expect(p90Summary.reachableAreaKm2).toBeGreaterThan(0);
+    expect(p90Summary.reachableHexes).toBeGreaterThan(0);
 
     expect(budgetedSummary.affordableHexes).toBeLessThan(
       p90Summary.affordableHexes,
@@ -837,7 +832,6 @@ describe("hexLayer", () => {
     );
     expect(filteredSummary.totalHexes).toBe(3);
     expect(filteredSummary.reachableHexes).toBe(1);
-    expect(filteredSummary.scheduledReachableHexes).toBe(1);
     expect(filteredSummary.affordableHexes).toBe(1);
 
     // When hasCrime is false, maxCrimePer1k is ignored in hexagon properties and the summary.

@@ -17,10 +17,6 @@ import { getOfficeHub, hubToPinInput } from "../src/worker/types";
 const EMPTY_SUMMARY: ReachabilitySummary = {
   totalHexes: 1000,
   reachableHexes: 420,
-  reachableAreaKm2: 44.1,
-  scheduledReachableHexes: 480,
-  deltaHexesVsScheduled: -60,
-  deltaPctVsScheduled: -12,
   affordableHexes: 420,
 };
 
@@ -211,8 +207,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(more.querySelector("h2")!.textContent).toBe("More options");
     expect(count.textContent).toBe("");
     for (const selector of [
-      ".couple-toggle",
-      ".pin-b-section",
       ".quick-trips",
       ".segmented-control--access",
       "#max-access-slider",
@@ -226,6 +220,9 @@ describe("ControlPanel mobile bottom sheet", () => {
       ".horizon-pills",
       ".time-row",
       ".hub-grid",
+      ".couple-toggle",
+      ".pin-b-section",
+      ".reach-stat",
       "#cutoff-slider",
       ".segmented-control--bedrooms",
       "#rent-slider",
@@ -236,7 +233,6 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     const place = { lat: 51.5, lng: -0.1, label: "Gym" };
     const changes: readonly Partial<AppState>[] = [
-      { coupleMode: true },
       { quickTripPlaces: [place, { ...place, label: "Mum" }] },
       { accessMode: "cycle" },
       { maxAccessMins: 15 },
@@ -254,6 +250,11 @@ describe("ControlPanel mobile bottom sheet", () => {
       panel.update(combined, EMPTY_SUMMARY);
       expect(count.textContent).toBe(`${index + 1} changed`);
     });
+    // A second workplace is in view outside the section, but still a change.
+    const couple = { ...state, coupleMode: true };
+    panel.update(couple, EMPTY_SUMMARY);
+    expect(count.textContent).toBe("");
+    expect(hasNonDefaultFilters(couple)).toBe(true);
     // The map key shows the colours, but Reset still has to change them back.
     const recoloured: AppState = { ...state, overlayMode: "rent" };
     panel.update(recoloured, EMPTY_SUMMARY);
@@ -1359,7 +1360,100 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(narrowBlock).toMatch(
       /\.header-action-btn\s*\{[^}]*padding\s*:\s*4px 7px/,
     );
-    expect(narrowBlock).toMatch(/\.reach-strip\s*\{[^}]*flex-wrap\s*:\s*wrap/);
+  });
+
+  it("asks where, when and which limits first, and counts the areas beside them", () => {
+    const { container, panel, state } = mountPanel({ loading: false });
+    const headings = [...container.querySelectorAll(".control-panel__body :is(h2, h3)")].map(
+      (heading) => heading.firstChild!.textContent,
+    );
+    expect(headings).toEqual([
+      "Where you work",
+      "Second Workplace",
+      "When you travel",
+      "Your limits",
+      "More options",
+      "Getting to the station",
+      "Trains and buses",
+      "Cost, schools, parks and air",
+      "Home, flats and quick trips",
+    ]);
+    const fit = container.querySelector(".reach-stat")!;
+    expect(fit.parentElement!.querySelector("h2")!.textContent).toBe(
+      "Your limits",
+    );
+    const text = () =>
+      [...fit.children].slice(0, 2).map((part) => part.textContent).join(" ");
+    expect(text()).toBe("420 areas fit");
+    panel.update(state, { ...EMPTY_SUMMARY, reachableHexes: 1 });
+    expect(text()).toBe("1 area fits");
+    expect(container.textContent).not.toMatch(/km\u00b2|vs Scheduled/);
+    panel.dispose();
+  });
+
+  it("says what each closed group under More options is set to", () => {
+    const { container, panel, state } = mountPanel({ loading: false });
+    const place = { lat: 51.5, lng: -0.1, label: "Gym" };
+    const groups = [
+      ...container.querySelectorAll<HTMLDetailsElement>(".fold .fold"),
+    ];
+    const lines = (change: Partial<AppState> = {}) => {
+      panel.update({ ...state, ...change }, EMPTY_SUMMARY);
+      return groups.map((fold) => fold.querySelector(".fold__line")!.textContent);
+    };
+    expect(groups.map((fold) => fold.open)).toEqual([false, false, false, false]);
+    expect(lines({ hasBuses: true })).toEqual([
+      "Walk, up to 30 min",
+      "Any number of changes, with buses",
+      "No limits",
+      "No home set",
+    ]);
+    expect(
+      lines({
+        accessMode: "both",
+        maxAccessMins: 20,
+        walkSpeed: "slower",
+        maxChanges: 1,
+        hasBuses: true,
+        includeBuses: false,
+        hasHighSpeed: true,
+        includeHighSpeed: false,
+        showTransitLines: true,
+        areaLimits: { maxPark: 10 },
+        home: { ...place, housingGbp: null },
+        quickTripPlaces: [place, place],
+      }),
+    ).toEqual([
+      "Walk or cycle, up to 20 min, slower walking",
+      "Up to 1 change, no buses, no high-speed trains, lines on the map",
+      expect.stringMatching(/within 10 min$/),
+      "Home set, 2 quick trips",
+    ]);
+    // Do not mention what the data has none of.
+    expect(
+      lines({
+        maxChanges: 0,
+        hasBuses: false,
+        hasHighSpeed: false,
+        includeHighSpeed: false,
+      })[1],
+    ).toBe("Direct only");
+    expect(lines({ maxChanges: 2, hasBuses: false })[1]).toBe("Up to 2 changes");
+    panel.dispose();
+  });
+
+  it("opens every section around a new quick trip, so its name can be typed", () => {
+    const { container, panel, state } = mountPanel({ loading: false });
+    const place = { lat: 51.5, lng: -0.1, label: "Gym" };
+    panel.update({ ...state, quickTripPlaces: [place] }, EMPTY_SUMMARY);
+    panel.quickTrips.focusLastName();
+    const field = container.querySelector(".quick-trips input")!;
+    for (const fold of [field.closest(".fold")!, field.closest(".fold--groups")!]) {
+      expect((fold as HTMLDetailsElement).open).toBe(true);
+    }
+    // Leave the other groups as they were.
+    expect(container.querySelectorAll(".fold[open]")).toHaveLength(2);
+    panel.dispose();
   });
 
   it("renders a compact inline trip selector alongside the time picker", () => {
@@ -1769,8 +1863,8 @@ describe("ControlPanel explanations", () => {
       ?.getAttribute("aria-description");
 
   it.each([
-    ["Time and Reliability", notes.times],
-    ["areas", notes.reach],
+    ["When you travel", notes.times],
+    ["areas that fit", notes.reach],
     ["Max total cost", notes.areaTotal],
     ["Air quality (NO\u2082)", notes.no2],
   ] as const)("explains %s", (label, note) => {
@@ -1786,7 +1880,7 @@ describe("ControlPanel explanations", () => {
   ])("hides the reach explanation %s", (_, change) => {
     const { container, panel, state } = mountPanel({ loading: false });
     const reach = [...container.querySelectorAll<HTMLElement>(".figure-info")]
-      .find((button) => button.getAttribute("aria-label") === "Explain areas")!;
+      .find((button) => button.getAttribute("aria-label") === "Explain areas that fit")!;
     expect(reach.closest("[hidden]")).toBeNull();
     panel.update({ ...state, ...change }, EMPTY_SUMMARY);
     expect(reach.closest("[hidden]")).not.toBeNull();

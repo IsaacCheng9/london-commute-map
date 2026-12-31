@@ -198,7 +198,6 @@ describe("area limits on the map, count and shortlist", () => {
   it("combines with rent in the count and Top areas, and labels the export", () => {
     const summary = computeReachabilitySummary(three, "p90", 60, 2000, "1bed", null, true, allowedAreas);
     expect(summary.reachableHexes).toBe(1);
-    expect(summary.scheduledReachableHexes).toBe(1);
     const areas = buildTopAreasShortlist(three, options);
     expect(areas.map((a) => a.hexId)).toEqual(["89194ad14d3ffff"]);
     expect(
