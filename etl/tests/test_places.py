@@ -473,6 +473,13 @@ def test_places_must_give_the_published_minutes(tmp_path: Path) -> None:
     places = parse_places(places_out.read_bytes(), out.read_bytes())
     table = parse_neighbourhood_binary(out.read_bytes())
     check_places(table, places)
+    # An older file has no kinds, but it still needs every area.
+    older = PlaceTable({}, [[]] * table.num_hexes)
+    check_places(table, older)
+    for whole in (places, older):
+        for parks in (whole.parks[:-1], [*whole.parks, []]):
+            with pytest.raises(ValueError, match=f"{len(parks)} areas, not 4"):
+                check_places(table, whole._replace(parks=parks))
     row = next(row for row, parks in enumerate(places.parks) if len(parks) > 1)
     for parks in (places.parks[row][::-1], []):
         changed = [*places.parks]
@@ -496,7 +503,7 @@ def test_accepts_files_with_one_place_each(version: int, num_columns: int) -> No
         indexes = struct.pack(f"<{num_columns}H", first, *(0,) * (num_columns - 1))
         return gzip.compress(header + indexes + struct.pack("<iiB", 1, 2, 0) + b"\1A")
 
-    assert parse_places(pack(1), b"") == PlaceTable({}, [])
+    assert parse_places(pack(1), b"") == PlaceTable({}, [[]])
     with pytest.raises(ValueError, match="does not have"):
         parse_places(pack(2), b"")
     # A version that nobody has written yet could mean anything.

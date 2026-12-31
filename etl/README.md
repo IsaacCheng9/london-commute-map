@@ -411,7 +411,7 @@ In the one-byte columns, `255` means no data. For schools and hospitals it means
 
 `places.bin` says which places the walking times lead to, such as `Clapham Common` for a park 0 minutes away, and the next two nearest of each kind. The website downloads it only when someone opens an area's details or the comparison.
 
-The file lists every place once, with the walking times it counts for, and the website finds the nearest three within 5 km itself, in under a millisecond. Each area's three parks are stored instead, because a walk to a park ends at its edge. Checking a snapshot looks up the nearest place for every tenth area, and refuses the file if any gives other minutes than `neighbourhood.bin`.
+The file lists every place once, with the walking times it counts for, and the website finds the nearest three within 5 km itself, in under a millisecond. Each area's three parks are stored instead, because a walk to a park ends at its edge. Checking a snapshot looks up the nearest place for every tenth area, and refuses the file if any gives other minutes than `neighbourhood.bin`, or if the two files have different numbers of areas.
 
 - Names of parks, shops and gyms come from the OpenStreetMap `name` tag. If there isn't one, all but parks use `brand`, then `operator`; a park's operator is usually its council, so a park with no name stays unnamed unless it is part of a named one.
 - A school also has its phase and the minimum Ofsted rating it meets. Its location is the centre of its postcode unless the Ofsted file gives coordinates.

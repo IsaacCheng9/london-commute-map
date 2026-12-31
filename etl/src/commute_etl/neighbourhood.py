@@ -2879,7 +2879,14 @@ def check_places(table: NeighbourhoodTable, places: PlaceTable) -> None:
     Raises:
         ValueError: If a place would contradict a figure.
     """
-    for park_mins, parks in zip(table.park_walk_mins, places.parks, strict=False):
+    if len(places.parks) != table.num_hexes:
+        raise ValueError(
+            f"places.bin has {len(places.parks)} areas, not {table.num_hexes}"
+        )
+    if not places.kinds:
+        # Versions 1 and 2 are read without their places.
+        return
+    for park_mins, parks in zip(table.park_walk_mins, places.parks, strict=True):
         mins = [mins for mins, _ in parks] or [NO_DATA_U8]
         if mins[0] != park_mins or mins != sorted(mins):
             raise ValueError(f"places.bin has parks {mins} mins away, not {park_mins}")

@@ -190,8 +190,9 @@ def parse_places(data: bytes, neighbourhood_bytes: bytes) -> PlaceTable:
         neighbourhood_bytes: Bytes of the `neighbourhood.bin` it names.
 
     Returns:
-        The places in the file. Versions 1 and 2 are checked too, but give an
-        empty table, because only the website still reads them.
+        The places in the file. Versions 1 and 2 are checked too, but give no
+        kinds and no parks for any area, because only the website still reads
+        them.
 
     Raises:
         ValueError: If the file is malformed, or was built with a different
@@ -239,7 +240,7 @@ def parse_places(data: bytes, neighbourhood_bytes: bytes) -> PlaceTable:
         if max(positions, default=0) > num_places:
             raise ValueError("LCMP lists a place that it does not have")
         if is_older:
-            return PlaceTable({}, [])
+            return PlaceTable({}, [[] for _ in range(num_hexes)])
         return PlaceTable(
             {
                 # The first at one point is the nearest, so put it last.
