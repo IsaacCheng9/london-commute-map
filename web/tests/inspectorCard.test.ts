@@ -849,6 +849,7 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
         getModeTagClass("national_rail", `${name} to Bank`).split(" ").at(-1)!,
       ]),
     ];
+    const colours = new Set<string>();
     for (const [mode, label] of labels) {
       const baseIdx = stylesCss.search(
         new RegExp(`(?:^|\\n)\\.mode-tag--${mode}\\s*\\{`),
@@ -878,6 +879,7 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
         `Missing #rrggbb color for .${label}`,
       ).not.toBeNull();
 
+      colours.add(`${bgMatch![0]} ${fgMatch![0]}`);
       const [, rStr, gStr, bStr, aStr] = bgMatch!;
       const alpha = Number(aStr);
       expect(
@@ -907,6 +909,38 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
         `.${label} contrast ratio ${ratio.toFixed(2)}:1 is below WCAG AA 4.5:1`,
       ).toBeGreaterThanOrEqual(4.5);
     }
+    expect(colours.size).toBe(labels.length);
+  });
+
+  it("marks each ride with its drawing and its company's colour", () => {
+    const root = document.createElement("aside");
+    const leg = makeExplanation().legs[0]!;
+    const rides: ReadonlyArray<readonly [TransitMode, string]> = [
+      ["national_rail", "Southeastern High Speed to St Pancras"],
+      ["tube", "Victoria line to Brixton"],
+      ["bus", "73 to Oxford Circus"],
+      ["dlr", "DLR to Bank"],
+    ];
+    new HexInspectorCard(root, () => {}).render(
+      makeExplanation({
+        legs: rides.map(([mode, routeName]) => ({ ...leg, mode, routeName })),
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    const tags = [...root.querySelectorAll(".mode-tag")];
+    expect(tags[0]!.className).toContain("mode-tag--national_rail-southeastern");
+    const drawings = tags.map((tag) => tag.querySelector("svg")?.innerHTML);
+    expect(drawings.map(Boolean)).toEqual([true, true, true, false]);
+    expect(new Set(drawings).size).toBe(rides.length);
+    // The label beside each drawing already says what it is.
+    expect(root.querySelector(".mode-tag svg:not([aria-hidden])")).toBeNull();
+    expect(
+      root.querySelector('[data-section="journey"] > summary')!.textContent,
+    ).toContain("Southeastern, then Victoria line, then Bus");
   });
 });
 

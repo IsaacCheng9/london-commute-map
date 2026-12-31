@@ -2381,6 +2381,7 @@ body {
 .mode-tag--national_rail-c2c {
   background: rgba(183, 28, 140, 0.14);
   color: #9f187a;
+  text-transform: none;
 }
 
 .mode-tag--national_rail-chiltern {
@@ -3436,8 +3437,10 @@ body {
 }
 
 .comparison-modes .mode-tag {
+  min-width: 0;
   font-size: 0.6rem;
   padding: 1px 5px;
+  overflow-wrap: anywhere;
 }
 
 /* Fit "Southeastern" and its icon in a phone's narrow columns. */
@@ -3450,7 +3453,7 @@ body {
 
   .comparison-modes .mode-icon {
     width: 0.9em;
-    margin-right: 0.1em;
+    margin-right: 0.2em;
   }
 }
 

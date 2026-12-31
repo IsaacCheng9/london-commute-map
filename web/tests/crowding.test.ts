@@ -170,6 +170,9 @@ describe("summariseCrowding", () => {
     expect(summarise([bus, train, morning])?.gaps).toBe(
       "Bus and Greater Anglia parts not known",
     );
+    // The high-speed trains are Southeastern's too.
+    const fast = { ...train, routeName: "Southeastern High Speed to St Pancras" };
+    expect(summarise([fast, morning])?.gaps).toBe("Southeastern part not known");
     expect(summarise([train])).toEqual({ band: "Not known", gaps: "" });
     // One unknown stretch could be the fullest, so leave out the whole ride.
     const stops = [...CENTRAL, "Atlantis (Central)"];
