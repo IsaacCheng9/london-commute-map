@@ -283,13 +283,17 @@ def describe(name: str, rides: Sequence[Ride], results: Sequence[Result]) -> str
 
     figures = [""] * 6
     shares = [fmean(within) for within in days.values()]
+    strict_shares = [fmean(within) for within in strict_days.values()]
+    verdict = judge(shares)
+    if judge(strict_shares) != verdict:
+        verdict = "Depends on boarding"
     if real:
         figures = [rank(typical, 0.5), rank(real, 0.5), rank(bad, 0.5), rank(real, 0.9)]
         figures.append(f"{fmean(shares):.0%}")
-        figures.append(f"{fmean(map(fmean, strict_days.values())):.0%}")
+        figures.append(f"{fmean(strict_shares):.0%}")
     lines = ", ".join("/".join(ride.lines) for ride in rides)
     counts = [len(days), len(real), len(results) - len(real)]
-    cells = [lines, name, *counts, *figures, judge(shares)]
+    cells = [lines, name, *counts, *figures, verdict]
     return f"| {' | '.join(map(str, cells))} |"
 
 
@@ -309,7 +313,7 @@ def download(folder: Path) -> None:
     load_dotenv()
     store = R2Store(R2Config.from_env())
     prefix = "tfl/recordings/"
-    for key in store.list_keys(f"{prefix}arrivals/"):
+    for key in store.list_keys(prefix):
         if not (path := folder / key.removeprefix(prefix)).exists():
             store.download_file(key, path)
 
@@ -340,13 +344,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     trips = json.loads(_TRIPS.read_text(encoding="utf-8"))
     ways = ask_map(args.data, args.engine, trips)
     results = {name: [] for name in ways}
+    stuck = []
     for day, path in days.items():
         for name, found in time_journeys(day, pl.read_parquet(path), ways).items():
             results[name] += found
+            if count := sum(r.mins == r.plan.bad + _EXTRA_MINS for r in found):
+                stuck.append(f"- {day}: {name} ({count} of {len(found)})")
     print(f"| {' | '.join(_COLUMNS)} |")
     print("| --- | --- |" + " ---: |" * (len(_COLUMNS) - 3) + " --- |")
     for name, (rides, _) in ways.items():
         print(describe(name, rides, results[name]))
+    if stuck:
+        print(
+            f"\nThese journeys were given up on, {_EXTRA_MINS} minutes after the map's "
+            "bad day. Check each day's statuses for a closure:\n"
+        )
+        print(*stuck, sep="\n")
     if len(days) < _MIN_DAYS:
         print(
             f"\nDon't judge the map by this. It covers {len(days)} of the "

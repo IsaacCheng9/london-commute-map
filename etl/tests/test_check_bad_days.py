@@ -123,6 +123,15 @@ def test_waits_for_the_next_train_if_one_is_cancelled() -> None:
     assert _time(_record(trains, gone={"1": 5}), 10) == [23]
 
 
+@pytest.mark.parametrize("gone", [{}, {"1": 14}])
+def test_follows_a_train_as_it_slips(gone: dict[str, float]) -> None:
+    """Use TfL's last prediction, even if a train vanishes as it arrives."""
+    first = _record({"1": {"HOME": 10}}, missed=range(8, 100))
+    later = _record({"1": {"HOME": 14}}, missed=range(8), gone=gone)
+    arrivals = check_bad_days.find_arrivals(pl.concat([first, later]))
+    assert arrivals.filter(stop_point_id="HOME")["at"].to_list() == [_at(14)]
+
+
 def test_skips_a_train_that_turns_short() -> None:
     """Take the next train if the first never gets there, or only much later."""
     trains = {"1": {"HOME": 10, "WORK": 25}, "2": {"HOME": 18, "WORK": 33}}
@@ -138,6 +147,13 @@ def test_takes_the_train_that_arrives_first() -> None:
     assert _time(rows, 10) == [20]
 
 
+def test_takes_only_the_lines_of_the_trip() -> None:
+    """Tell trains apart where two lines share a stop and TfL's train ids."""
+    ours = _record({"1": {"HOME": 10, "WORK": 30}})
+    other = _record({"1": {"HOME": 11, "WORK": 18}}, line="central")
+    assert _time(pl.concat([ours, other]), 10) == [20]
+
+
 def test_leaves_out_every_journey_near_a_gap() -> None:
     """Leave out quick journeys too, but allow for a few missed minutes."""
     trains = {str(n): {"HOME": n, "WORK": n + 15} for n in range(5, 80, 5)}
@@ -148,6 +164,9 @@ def test_leaves_out_every_journey_near_a_gap() -> None:
     assert _time(_record(trains, missed=missed), 10, 25, 40) == [None, None, 15]
     # The recording ends before the 50 minutes that each journey is followed for.
     assert _time(_record(trains), 55) == [None]
+    # That kind of train was not recorded at all.
+    rides = (Ride("overground", ["mildmay"], "HOME", "WORK"),)
+    assert _time(_record(trains), 10, rides=rides) == [None]
 
 
 def test_counts_a_stopped_line_as_long() -> None:
@@ -282,6 +301,24 @@ def test_describes_days_not_journeys() -> None:
 
 
 @pytest.mark.parametrize(
+    ("strict_mins", "verdict"), [(20, "About right"), (21, "Depends on boarding")]
+)
+def test_doubts_a_verdict_that_depends_on_boarding(
+    strict_mins: int, verdict: str
+) -> None:
+    """Judge a trip only if the minute for boarding makes no difference."""
+    plan = Plan(500, 15, 20, [2])
+    # 9 in 10 journeys are within the bad day, before leaving out the minute.
+    results = [
+        Result(_DAY + timedelta(days=day), plan, *mins)
+        for day in range(20)
+        for mins in [(15, 15)] * 4 + [(15, strict_mins)] * 5 + [(30, 30)]
+    ]
+    row = check_bad_days.describe("Trip", [_RIDE], results)
+    assert row.endswith(f"| {verdict} |")
+
+
+@pytest.mark.parametrize(
     ("shares", "verdict"),
     [
         ([1.0] * 19, "Too few days"),
@@ -326,10 +363,11 @@ def test_prints_a_table_and_refuses_to_judge(
     monkeypatch.setattr(check_bad_days, "_TRIPS", trips)
     # 08:40 is when the only journey to compare leaves. The walk between trains
     # ends as the second one does, so it is only caught if that stands a while.
+    # It then runs 2 minutes late.
     rows = pl.concat(
         [
             _record({"1": {"HOME": 41, "X": 52}}),
-            _record({"2": {"X": 55, "WORK": 60}}, line="hammersmith-city"),
+            _record({"2": {"X": 55, "WORK": 62}}, line="hammersmith-city"),
         ]
     )
     # The same trains run back from 16:02.
@@ -341,26 +379,39 @@ def test_prints_a_table_and_refuses_to_judge(
     ).with_columns(pl.col("polled_at_utc", "expected_arrival_utc") + timedelta(hours=8))
     rows = pl.concat([rows, evening])
     rows.write_parquet(days / "arrivals-2027-01-04.parquet")
-    rows.write_parquet(days / "arrivals" / "dt=2027-01-05" / "data.parquet")
-    rows.write_parquet(days / "statuses-2027-01-04.parquet")
+    # The Victoria line stops for the second day, but others still run.
+    stopped = rows.filter(pl.col("line_id") != "victoria").with_columns(
+        pl.col("polled_at_utc", "expected_arrival_utc") + timedelta(days=1)
+    )
+    stopped.write_parquet(days / "arrivals" / "dt=2027-01-05" / "data.parquet")
+    # The statuses beside them hold no trains.
+    pl.DataFrame({"line_id": ["victoria"]}).write_parquet(
+        days / "statuses-2027-01-04.parquet"
+    )
 
     def run(*extra: str) -> tuple[str, str]:
         check_bad_days.main([str(data), str(days), "--engine", str(engine), *extra])
         return capfd.readouterr()
 
     table, asked = run("--skip", "2027-01-05")
-    assert "asked 1 1 0 540 1 100 42 0 3" in asked
-    assert "asked 1 1 1 960 4 100 42 0 3" in asked
+    assert "asked 1 1 0 540 1 100 42 0 3\n" in asked
+    assert "asked 1 1 1 960 4 100 42 0 3\n" in asked
     assert table.splitlines()[2:] == [
         "| victoria, hammersmith-city | Oval to Bank, morning "
-        "| 1 | 1 | 0 | 20 | 20 | 26 | 20 | 100% | 0% | Too few days |",
+        "| 1 | 1 | 0 | 20 | 22 | 26 | 22 | 100% | 0% | Too few days |",
         "| hammersmith-city, victoria | Bank to Oval, evening "
         "| 1 | 1 | 0 | 19 | 19 | 25 | 19 | 100% | 100% | Too few days |",
         "",
         "Don't judge the map by this. It covers 1 of the 20 days needed, and a bad "
         "day is one in ten.",
     ]
-    assert "It covers 2 of the 20 days" in run()[0]
+    both = run()[0]
+    assert "It covers 2 of the 20 days" in both
+    assert both.split("closure:\n\n")[1].splitlines()[:3] == [
+        "- 2027-01-05: Oval to Bank, morning (1 of 1)",
+        "- 2027-01-05: Bank to Oval, evening (1 of 1)",
+        "",
+    ]
     with pytest.raises(SystemExit):
         run("--skip", "2027-01-04", "2027-01-05")
 
@@ -369,7 +420,11 @@ def test_downloads_only_new_days(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Copy days from R2 into folders that the script can read back."""
-    keys = [f"tfl/recordings/arrivals/dt=2027-01-0{n}/data.parquet" for n in (4, 5)]
+    keys = [
+        f"tfl/recordings/{kind}/dt=2027-01-0{n}/data.parquet"
+        for kind in ("arrivals", "statuses")
+        for n in (4, 5)
+    ]
     copied = []
 
     class Store:
