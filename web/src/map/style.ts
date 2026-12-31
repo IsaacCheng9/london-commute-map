@@ -1,5 +1,19 @@
-import maplibregl, { type StyleSpecification } from "maplibre-gl";
+import maplibregl, {
+  type ExpressionSpecification,
+  type StyleSpecification,
+} from "maplibre-gl";
 import { Protocol } from "pmtiles";
+
+/** The names of towns and districts, which the map's colours go under. */
+export const PLACE_NAMES_LAYER_ID = "places-labels";
+
+const IS_CITY_OR_TOWN: ExpressionSpecification = [
+  "match",
+  ["get", "kind_detail"],
+  ["city", "town"],
+  true,
+  false,
+];
 
 let pmtilesProtocolRegistered = false;
 
@@ -144,19 +158,34 @@ export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
         },
       },
       {
-        id: "places-labels",
+        id: PLACE_NAMES_LAYER_ID,
         type: "symbol",
         source: "protomaps",
         "source-layer": "places",
         layout: {
           "text-field": ["get", "name"],
-          "text-size": ["interpolate", ["linear"], ["zoom"], 8, 10, 13, 13],
-          "text-font": ["Noto Sans Regular"],
+          "text-size": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            8,
+            ["case", IS_CITY_OR_TOWN, 11.5, 10],
+            13,
+            ["case", IS_CITY_OR_TOWN, 15, 13],
+          ],
+          "text-font": [
+            "case",
+            IS_CITY_OR_TOWN,
+            ["literal", ["Noto Sans Medium"]],
+            ["literal", ["Noto Sans Regular"]],
+          ],
+          // Where names would overlap, keep the biggest place.
+          "symbol-sort-key": ["-", ["coalesce", ["get", "population"], 0]],
         },
         paint: {
-          "text-color": "#434952",
-          "text-halo-color": "#f8f7f3",
-          "text-halo-width": 1.2,
+          "text-color": ["case", IS_CITY_OR_TOWN, "#1a222b", "#434952"],
+          "text-halo-color": "rgba(248, 247, 243, 0.9)",
+          "text-halo-width": 1.8,
         },
       },
     ],

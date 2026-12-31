@@ -1,4 +1,5 @@
 import maplibregl, {
+  type AddLayerObject,
   type ExpressionSpecification,
   type GeoJSONSource,
   type MapLayerMouseEvent,
@@ -32,7 +33,11 @@ import {
   type MapOverlayMode,
 } from "./hexLayer";
 import { HexShapes } from "./hexShapes";
-import { registerPmtilesProtocol, resolveBasemapStyle } from "./style";
+import {
+  PLACE_NAMES_LAYER_ID,
+  registerPmtilesProtocol,
+  resolveBasemapStyle,
+} from "./style";
 
 export type MapInteractionMode = "inspect" | "drop_a" | "drop_b";
 
@@ -532,6 +537,8 @@ export class CommuteMapController {
   private tooltipHeight = 0;
   private pinAMarker: maplibregl.Marker | null = null;
   private pinBMarker: maplibregl.Marker | null = null;
+  /** Missing from the demo, whose names are part of its pictures. */
+  private readonly placeNamesLayerId: string | undefined;
   private pinALabelEl: HTMLSpanElement | null = null;
   private pinBLabelEl: HTMLSpanElement | null = null;
   private attributionControl: maplibregl.AttributionControl | null = null;
@@ -552,9 +559,13 @@ export class CommuteMapController {
 
     registerPmtilesProtocol();
 
+    const style = resolveBasemapStyle(pmtilesUrl);
+    this.placeNamesLayerId = style.layers.find(
+      ({ id }) => id === PLACE_NAMES_LAYER_ID,
+    )?.id;
     this.map = new maplibregl.Map({
       container,
-      style: resolveBasemapStyle(pmtilesUrl),
+      style,
       center: LONDON_CENTER,
       zoom: LONDON_ZOOM,
       // Let a phone show the whole map, about 120 km across.
@@ -1007,7 +1018,11 @@ export class CommuteMapController {
       },
     });
 
-    this.map.addLayer({
+    // Keep place names above the colours and lines, which would wash them out.
+    const addUnderNames = (layer: AddLayerObject): void => {
+      this.map.addLayer(layer, this.placeNamesLayerId);
+    };
+    addUnderNames({
       id: HEX_FILL_LAYER_ID,
       type: "fill",
       source: HEX_SOURCE_ID,
@@ -1038,7 +1053,7 @@ export class CommuteMapController {
       },
     });
 
-    this.map.addLayer({
+    addUnderNames({
       id: TRANSIT_NETWORK_CASING_LAYER_ID,
       type: "line",
       source: TRANSIT_NETWORK_LINES_SOURCE_ID,
@@ -1072,7 +1087,7 @@ export class CommuteMapController {
       },
     });
 
-    this.map.addLayer({
+    addUnderNames({
       id: TRANSIT_NETWORK_LINES_LAYER_ID,
       type: "line",
       source: TRANSIT_NETWORK_LINES_SOURCE_ID,
@@ -1098,7 +1113,7 @@ export class CommuteMapController {
       },
     });
 
-    this.map.addLayer({
+    addUnderNames({
       id: TRANSIT_NETWORK_STATIONS_LAYER_ID,
       type: "circle",
       source: TRANSIT_NETWORK_STATIONS_SOURCE_ID,

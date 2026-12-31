@@ -19,6 +19,7 @@ const mockState = vi.hoisted(() => {
   const onListeners = new Map<string, (event: unknown) => void>();
   const layerListeners = new Map<string, (event: unknown) => void>();
   const addedLayers: Array<Record<string, unknown>> = [];
+  const layersAbove = new Map<unknown, string>();
   const sourceData = new Map<string, unknown[]>();
   const featureStates: unknown[] = [];
   const filters = new Map<string, unknown>();
@@ -55,6 +56,7 @@ const mockState = vi.hoisted(() => {
     onListeners,
     layerListeners,
     addedLayers,
+    layersAbove,
     sourceData,
     layoutProps,
     featureStates,
@@ -145,8 +147,9 @@ vi.mock("maplibre-gl", () => ({
       }
 
       addSource() {}
-      addLayer(layer: Record<string, unknown>) {
+      addLayer(layer: Record<string, unknown>, beforeId?: string) {
         mockState.addedLayers.push(layer);
+        if (beforeId) mockState.layersAbove.set(layer.id, beforeId);
       }
       getSource(id: string) {
         return {
@@ -241,6 +244,7 @@ describe("CommuteMapController attribution and scale controls", () => {
     mockState.layerListeners.clear();
     mockState.clearRenderedFeatures();
     mockState.addedLayers.length = 0;
+    mockState.layersAbove.clear();
     mockState.sourceData.clear();
     mockState.layoutProps.length = 0;
     mockState.setMountAttributionMode("immediate");
@@ -252,6 +256,32 @@ describe("CommuteMapController attribution and scale controls", () => {
     container.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [undefined, []],
+    [
+      "https://tiles.example.test/london.pmtiles",
+      [
+        "commute-hexes-fill",
+        "transit-network-lines-casing",
+        "transit-network-lines",
+        "transit-network-stations",
+      ],
+    ],
+  ])("draws place names over the colours and lines of %s", (url, under) => {
+    const controller = new CommuteMapController(container, url, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+    // The demo's pictures have no layer of names, and MapLibre would refuse to
+    // add a layer under one that doesn't exist.
+    expect(Object.fromEntries(mockState.layersAbove)).toEqual(
+      Object.fromEntries(under.map((id) => [id, "places-labels"])),
+    );
+    expect(mockState.addedLayers.length).toBe(11);
+    controller.dispose();
   });
 
   it("uses compact attribution and 72px scale on mobile and collapses expanded details immediately", () => {

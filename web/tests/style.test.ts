@@ -1,5 +1,9 @@
+import {
+  createExpression,
+  type StylePropertySpecification,
+} from "@maplibre/maplibre-gl-style-spec";
 import { expect, it, vi } from "vitest";
-import { resolveBasemapStyle } from "../src/map/style";
+import { PLACE_NAMES_LAYER_ID, resolveBasemapStyle } from "../src/map/style";
 import { readStylesCss } from "./readStylesCss";
 
 vi.mock("maplibre-gl", () => ({ default: {} }));
@@ -36,6 +40,44 @@ it("filters PMTiles layers by the Protomaps v4 schema", () => {
     "roads-major": ["in", "kind", "highway", "major_road"],
     railways: ["==", "kind", "rail"],
   });
+});
+
+it("makes cities and towns stand out from smaller places", () => {
+  const { layers } = resolveBasemapStyle("https://tiles.example.test/v4.pmtiles");
+  const names = layers.find(({ id }) => id === PLACE_NAMES_LAYER_ID)!;
+  if (names.type !== "symbol") throw new Error("Expected a layer of names.");
+  const read = (value: unknown, type: string, place: object, zoom = 10) => {
+    const { result, value: expression } = createExpression(value, {
+      type,
+    } as StylePropertySpecification);
+    if (result !== "success") throw new Error("Invalid expression.");
+    return expression.evaluate({ zoom }, { type: 1, properties: place } as never);
+  };
+  const [town, village, city] = [
+    { kind_detail: "town", population: 120_000 },
+    { kind_detail: "village" },
+    { kind_detail: "city", population: 8_900_000 },
+  ];
+  const { "text-size": size, "symbol-sort-key": order } = names.layout!;
+  for (const zoom of [8, 10, 13]) {
+    expect(read(size, "number", city, zoom)).toBe(read(size, "number", town, zoom));
+    expect(read(size, "number", town, zoom)).toBeGreaterThan(
+      read(size, "number", village, zoom),
+    );
+  }
+  // MapLibre places the lowest first, and leaves out names that would overlap.
+  const orders = [city, town, village].map((place) => read(order, "number", place));
+  expect(orders).toEqual([...orders].sort((a, b) => a - b));
+  expect(new Set(orders).size).toBe(3);
+
+  // The host has these fonts, but not Noto Sans Bold.
+  const font = (place: object) => read(names.layout!["text-font"], "array", place);
+  expect(font(town)).toEqual(["Noto Sans Medium"]);
+  expect(font(village)).toEqual(["Noto Sans Regular"]);
+  const { "text-color": color, "text-halo-width": outline } = names.paint!;
+  const shade = (place: object) => String(read(color, "color", place));
+  expect(shade(town)).not.toBe(shade(village));
+  expect(outline).toBeGreaterThan(0);
 });
 
 it("keeps touch-screen fields at 16px so iOS does not zoom on focus", async () => {
