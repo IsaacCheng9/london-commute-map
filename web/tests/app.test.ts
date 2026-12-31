@@ -98,7 +98,9 @@ vi.mock("maplibre-gl", () => ({
           }
         });
       }
-      addLayer = addLayer;
+      addLayer(layer: unknown) {
+        addLayer(layer);
+      }
       addControl() {}
       removeControl() {}
       addSource() {}
