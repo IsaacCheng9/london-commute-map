@@ -39,17 +39,17 @@ describe("exportData", () => {
 
   it("names what matters, and says how each area does on it", () => {
     const whatMatters = {
-      label: "Quiet streets, A park nearby",
+      label: "Quiet streets, Park",
       explain: (h3Index: string) => `54 dB at ${h3Index}`,
     };
     const areas = [makeArea()];
     expect(formatShortlistCsv(areas, { whatMatters }).split("\r\n")).toEqual([
-      'Rank,Area,Commute (min),Rent (GBP/mo),Crime (/1k/yr),"What matters: Quiet streets, A park nearby"',
+      'Rank,Area,Commute (min),Rent (GBP/mo),Crime (/1k/yr),"What matters: Quiet streets, Park"',
       "1,Barking,36,1450,62,54 dB at 89194ad292fffff",
     ]);
     const markdown = formatShortlistMarkdown(areas, { whatMatters });
     expect(markdown).toContain(
-      "| Crime (/1k/yr) | What matters: Quiet streets, A park nearby |",
+      "| Crime (/1k/yr) | What matters: Quiet streets, Park |",
     );
     expect(markdown).toContain("| 62 | 54 dB at 89194ad292fffff |");
   });

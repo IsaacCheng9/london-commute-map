@@ -8,7 +8,7 @@ import {
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
 import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
-import { nameService } from "./services";
+import { nameService, splitStop } from "./services";
 import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
@@ -195,7 +195,13 @@ interface Explanation {
   /** When to leave home, or on the way back, the workplace or its station. */
   departure_mins?: number;
   legs: JourneyLeg[];
-  dominant_risk?: { summary: string };
+  dominant_risk?: {
+    route_name: string;
+    from_stop_name: string;
+    to_stop_name: string;
+    p_cancel_bps: number;
+    p90_delay_s: number;
+  };
 }
 
 interface HexRoutes {
@@ -363,6 +369,15 @@ function transferLabel(leg: JourneyLeg): string {
     return "Station exit";
   }
   return "Transfer";
+}
+
+/** Say which ride is likeliest to go wrong, and how badly. */
+function describeRisk(risk: NonNullable<Explanation["dominant_risk"]>): string {
+  const [from] = splitStop(risk.from_stop_name);
+  const [to] = splitStop(risk.to_stop_name);
+  const cancelled = (risk.p_cancel_bps / 100).toFixed(1);
+  const lateMins = Math.round(Math.max(0, risk.p90_delay_s) / 60);
+  return `Biggest risk \u2013 ${nameService(risk.route_name)}: ${from} \u2192 ${to}, ${cancelled}% cancelled, ${lateMins} min late on a bad day (P90)`;
 }
 
 type PassedStopFields = Pick<RouteLeg, "viaStops" | "viaDepartureMins">;
@@ -2424,10 +2439,9 @@ export class WasmEngine {
               ]),
         driver: walkOnly
           ? formatDirectWalkDriver(nameOffice(target), directWalk, homebound)
-          : exp.dominant_risk?.summary.replace(
-              /^(.*)% cancel, P90 \+(\d+)m delay$/,
-              "Biggest delay risk: $1% cancelled, $2 min late on a bad day (P90)",
-            ) || fallbackDriver,
+          : exp.dominant_risk
+            ? describeRisk(exp.dominant_risk)
+            : fallbackDriver,
       };
     };
     const explainPin = (

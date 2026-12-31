@@ -153,10 +153,9 @@ function describeBroadband(
   const shares = new Map(listBroadband(area));
   const median = formatMedianSpeed(area);
   if (shares.size === 0 && !median) return null;
-  const pct30 = shares.get("30 Mbps");
   return {
     value: speeds.map((speed) => shares.get(speed) ?? "\u2014").join(" / "),
-    sub: [pct30 && `30 Mbps ${pct30}`, median].filter(Boolean).join(" \u00b7 "),
+    sub: median ?? "",
   };
 }
 
@@ -228,7 +227,7 @@ export function listNeighbourhoodRows(
     describeSchool(schoolWalks, schoolKey)?.label ?? "School";
   const hasStores = hasFigure(columns, "convenienceWalkMins");
   const speeds = hasFigure(columns, "broadband100Pct")
-    ? ["Gigabit", "100 Mbps"]
+    ? ["Gigabit", "100 Mbps", "30 Mbps"]
     : ["Gigabit"];
 
   return [

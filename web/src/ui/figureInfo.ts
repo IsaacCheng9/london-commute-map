@@ -181,17 +181,27 @@ export function lineNote(modes: readonly string[]): string {
   return `Cancellations and delays are averages for the ${[...new Set(scopes)].join(" or the ")}, so your stretch may differ.`;
 }
 
+export const AIR_UNIT = "\u00b5g/m\u00b3";
+
 // Compare annual means in micrograms per cubic metre against these references.
 // https://www.who.int/news/item/07-09-2022-who-releases-new-repository-of-resources-for-air-quality-management
 // https://www.gov.uk/government/publications/air-pollution-in-the-uk-2025/methods-for-compliance-assessment-against-the-air-quality-standards-regulations-2010
 // https://uk-air.defra.gov.uk/air-pollution/uk-policy-context.php
-export function airReading(kind: "no2" | "pm25", value?: number): string | null {
+export function rateAir(
+  kind: "no2" | "pm25",
+  value?: number,
+): { readonly amount: string; readonly rating: string } | null {
   if (value === undefined || !Number.isFinite(value) || value <= 0) return null;
   const fine = kind === "pm25";
   const rating = value > (fine ? 20 : 40) ? "Above UK limit"
     : fine && value > 10 ? "Above 2040 target"
     : value > (fine ? 5 : 10) ? "Above WHO guideline" : "Meets WHO guideline";
-  return value.toFixed(1) + " \u00b5g/m\u00b3 (" + rating + ")";
+  return { amount: value.toFixed(1), rating };
+}
+
+export function airReading(kind: "no2" | "pm25", value?: number): string | null {
+  const air = rateAir(kind, value);
+  return air && `${air.amount} ${AIR_UNIT} (${air.rating})`;
 }
 
 let dismiss: (() => void) | undefined;

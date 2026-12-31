@@ -111,7 +111,7 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
     content: (
       <>
         <p className="inspector-disclosure__text">
-          {"Times go by the timetable. Other lines get busier when one stops, and a track fault can stop more than one company."}
+          {"Other lines get busier when one stops, and a track fault can stop more than one company."}
           {losses.flat().some(({ isDoubtful }) => isDoubtful) && ` ${edge}`}
         </p>
         {losses.map((list, index) => {

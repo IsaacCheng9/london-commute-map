@@ -47,7 +47,7 @@ function nameTimes(view: AreaDetailsView): string {
     tripMins === usual
       ? ""
       : ` \u00b7 ${evening ? "from" : "by"} ${formatClockMins(tripMins)}`;
-  return `Commute Times (Weekday ${evening ? "Evening" : "Morning"}${suffix})`;
+  return `Times (Weekday ${evening ? "Evening" : "Morning"}${suffix})`;
 }
 
 /** Give the time on each kind of day, as buttons that choose one. */

@@ -480,8 +480,8 @@ describe("HexInspectorCard sold-price sample metadata", () => {
       (node) => node.textContent ?? "",
     );
     expect(legRows[0]).toContain("Walk to Dalston Junction (Bus)");
-    expect(legRows[1]).toContain("Bus 38");
-    expect(legRows[1]).toContain("Dalston Junction (Bus) \u2192 Angel (Bus)");
+    expect(legRows[1]).toContain("Bus3814 min");
+    expect(legRows[1]).toContain("Dalston Junction \u2192 Angel");
 
     const nodeFsModule = "node:fs";
     const nodePathModule = "node:path";
@@ -1827,7 +1827,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
 
     expect(
       container.querySelector('[data-neighbourhood-row="air"]')?.textContent,
-    ).toContain("NO\u2082 22.4 \u00b5g/m\u00b3 (Above WHO guideline) \u00b7 PM2.5 9.8 \u00b5g/m\u00b3 (Above WHO guideline)");
+    ).toContain("Above WHO guideline: NO\u2082 22.4 \u00b7 PM2.5 9.8 \u00b5g/m\u00b3");
 
     expect(container.querySelector(".inspector-quick-trips")?.textContent).toContain(
       tripLine("Soho 24m", "Heathrow 52m", "Gatwick 74m"),
@@ -2489,7 +2489,7 @@ describe("HexInspectorCard live TfL leg badges", () => {
 
 describe("HexInspectorCard explanations", () => {
   it.each([
-    ["Commute Times (Weekday Morning)", {}, notes.times],
+    ["Times (Weekday Morning)", {}, notes.times],
     ["Partial monthly cost", { councilTaxBandDGbp: 1015 }, costNote(false, false)],
     ["Partial monthly cost", { councilTaxBandDGbp: 1015, boroughRentTrend: null }, costNote(true, false)],
     ["Neighbourhood", { gymWalkMins: 6 }, notes.amenities],
