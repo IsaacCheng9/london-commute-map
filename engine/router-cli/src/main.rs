@@ -297,6 +297,7 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
             time_mins: j.time_mins,
             max_rounds: 4,
             window_mask: j.window_mask,
+            closed_routes: &[],
         };
         let mc = run_monte_carlo_sequential(&fx.timetable, &fx.delays, &query, num_draws, seed)
             .map_err(|e| format!("journey '{}' failed: {e}", j.name))?;
@@ -391,6 +392,7 @@ fn cmd_explain(args: &[String]) -> Result<(), String> {
         time_mins: journey.time_mins,
         max_rounds: 4,
         window_mask: journey.window_mask,
+        closed_routes: &[],
     };
 
     let exp = explain_hex(

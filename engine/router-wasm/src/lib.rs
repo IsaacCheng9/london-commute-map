@@ -136,6 +136,7 @@ fn build_query(
         time_mins,
         max_rounds: resolve_max_rounds(max_changes)?,
         window_mask,
+        closed_routes: &[],
     })
 }
 
@@ -406,6 +407,50 @@ impl WasmRouter {
         max_access_mins: u8,
         max_changes: Option<u8>,
     ) -> Result<HexExplanation, String> {
+        let search = self.search(SearchKey {
+            target_stop_id,
+            mode,
+            time_mins,
+            window_mask,
+            num_draws,
+            seed,
+            max_changes,
+        })?;
+        self.explain_search(hex_index, access_mode, max_access_mins, &search)
+    }
+
+    /// Explain a single hex by the timetable, as if no trips ran on
+    /// `closed_routes`.
+    pub fn compute_hex_explanation_without_routes(
+        &self,
+        hex_index: u32,
+        target_stop_id: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        access_mode: u8,
+        max_access_mins: u8,
+        max_changes: Option<u8>,
+        closed_routes: &[u16],
+    ) -> Result<HexExplanation, String> {
+        let targets = self.targets(target_stop_id);
+        let query = RaptorQuery {
+            closed_routes,
+            ..build_query(&targets, mode, time_mins, window_mask, max_changes)?
+        };
+        // Don't keep this search, as the map must never use it.
+        let search = plan_and_simulate(&self.timetable, &self.delays, &query, 0, 0)
+            .map_err(|e| e.to_string())?;
+        self.explain_search(hex_index, access_mode, max_access_mins, &search)
+    }
+
+    fn explain_search(
+        &self,
+        hex_index: u32,
+        access_mode: u8,
+        max_access_mins: u8,
+        (plan, times): &SearchResult,
+    ) -> Result<HexExplanation, String> {
         let access = self.resolve_access(access_mode, max_access_mins)?;
         let hex_index = hex_index as usize;
         let &h3_index = access.hex_h3_indices.get(hex_index).ok_or_else(|| {
@@ -416,18 +461,6 @@ impl WasmRouter {
             }
             .to_string()
         })?;
-        let key = SearchKey {
-            target_stop_id,
-            mode,
-            time_mins,
-            window_mask,
-            num_draws,
-            seed,
-            max_changes,
-        };
-        let search = self.search(key)?;
-        let (plan, times) = search.as_ref();
-
         Ok(explain_hex_by_ways(
             hex_index,
             h3_index,
@@ -560,6 +593,15 @@ impl WasmRouter {
     pub fn stop_name(&self, stop_id: u16) -> Option<String> {
         let idx = usize::from(stop_id);
         (idx < self.timetable.num_stops()).then(|| self.timetable.stop_name(idx).to_owned())
+    }
+
+    /// Return each route's name, such as `Victoria line to Brixton`, in the
+    /// order that `closed_routes` numbers them.
+    #[wasm_bindgen]
+    pub fn route_names(&self) -> Vec<String> {
+        (0..self.timetable.num_routes())
+            .map(|route| self.timetable.route_name(route).to_owned())
+            .collect()
     }
 
     /// Return the number to pass as a target stop for a workplace in this area,
@@ -811,6 +853,40 @@ impl WasmRouter {
                 access_mode,
                 max_access_mins,
                 max_changes,
+            )
+            .map_err(|err| JsValue::from_str(&err))?;
+        let serializer =
+            serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);
+        serde::Serialize::serialize(&result, &serializer)
+            .map_err(|err| JsValue::from_str(&err.to_string()))
+    }
+
+    /// Explain a single hex by the timetable, as `explain_hex_with_access` does
+    /// without simulated days, but as if no trips ran on `closed_routes`.
+    #[wasm_bindgen]
+    pub fn explain_hex_without_routes(
+        &self,
+        hex_index: u32,
+        target_stop_id: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        access_mode: u8,
+        max_access_mins: u8,
+        max_changes: Option<u8>,
+        closed_routes: &[u16],
+    ) -> Result<JsValue, JsValue> {
+        let result = self
+            .compute_hex_explanation_without_routes(
+                hex_index,
+                target_stop_id,
+                mode,
+                time_mins,
+                window_mask,
+                access_mode,
+                max_access_mins,
+                max_changes,
+                closed_routes,
             )
             .map_err(|err| JsValue::from_str(&err))?;
         let serializer =
@@ -1093,6 +1169,65 @@ mod tests {
         // Keep the latest with delays, as the map is showing them.
         assert!((553..557).all(|time_mins| kept_keys().contains(&SearchKey { time_mins, ..slow })));
         assert!(explain(&router, fx.walks.num_hexes() as u32, kgx, None).is_err());
+    }
+
+    #[test]
+    fn closing_routes_changes_nothing_else() {
+        let fx = build_london_validation_fixture();
+        let router = WasmRouter::from_snapshot_slices(
+            &fx.timetable.to_bytes().unwrap(),
+            &fx.delays.to_bytes().unwrap(),
+            &fx.walks.to_bytes().unwrap(),
+            &fx.rents.to_bytes().unwrap(),
+        )
+        .unwrap();
+        let stop = fx.journeys[0].destination_stop;
+        let map = || {
+            router.compute_isochrone_with_access(
+                stop,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                0,
+                42,
+                0,
+                30,
+                None,
+            )
+        };
+        let explain = |hex, closed: &[u16]| {
+            router.compute_hex_explanation_without_routes(
+                hex,
+                stop,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                0,
+                30,
+                None,
+                closed,
+            )
+        };
+        let before = map().unwrap();
+        let names = router.route_names();
+        let mut lost = 0;
+        for hex in 0..fx.walks.num_hexes() as u32 {
+            let usual = explain(hex, &[]).unwrap();
+            assert_eq!(usual.scheduled_mins, before.scheduled_mins[hex as usize]);
+            for name in usual.legs.iter().filter_map(|leg| leg.route_name.as_ref()) {
+                let is_closed = |route: &u16| &names[usize::from(*route)] == name;
+                let closed: Vec<u16> = (0..names.len() as u16).filter(is_closed).collect();
+                let backup = explain(hex, &closed).unwrap();
+                let mut rides = backup.legs.iter();
+                assert!(rides.all(|leg| leg.route_name.as_ref() != Some(name)));
+                lost += usize::from(backup.scheduled_mins == UNREACHABLE);
+            }
+        }
+        assert!(lost > 0);
+        // Searches with closed routes are never kept, or the map could use one.
+        assert_eq!(router.searches.borrow().len(), 1);
+        assert_eq!(map().unwrap(), before);
+        assert!(explain(fx.walks.num_hexes() as u32, &[]).is_err());
     }
 
     #[test]

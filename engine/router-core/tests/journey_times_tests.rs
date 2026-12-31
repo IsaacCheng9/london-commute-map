@@ -266,6 +266,7 @@ fn journeys_match_a_slow_exact_search() {
                     time_mins: TIME,
                     max_rounds,
                     window_mask: WINDOW_WEEKDAY_AM,
+                    closed_routes: &[],
                 };
                 let planned = run_raptor(&tt, &query).unwrap();
                 let first = run_raptor_first_arrival(&tt, &query).unwrap();
@@ -351,6 +352,7 @@ fn time_line(
         time_mins,
         max_rounds: DEFAULT_MAX_ROUNDS,
         window_mask: WINDOW_WEEKDAY_AM,
+        closed_routes: &[],
     };
     let planned = run_raptor(&tt, &query).unwrap();
     let home = usize::from(home);
@@ -588,6 +590,56 @@ fn nobody_waits_or_rides_on_to_arrive_within_the_half_hour() {
 }
 
 #[test]
+fn closed_routes_match_a_timetable_without_their_trips() {
+    let mut rng = Xoshiro256StarStar::seed_from_u64(11);
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: Vec::new(),
+        delay_quantiles_s: Vec::new(),
+    };
+    let (mut slower, mut lost) = (0, 0);
+    for _ in 0..DELAY_FREE_NETWORKS {
+        let tt = build_random_network(&mut rng, true);
+        let closed: Vec<u16> = (0..tt.num_routes() as u16)
+            .filter(|_| rng.next_bounded_u16(3) == 0)
+            .collect();
+        let mut without = tt.clone();
+        for &route in &closed {
+            for trip in tt.trips_of_route(route.into()) {
+                without.trip_window_mask[trip] = 0;
+            }
+        }
+        let target = [rng.next_bounded_u16(STOPS)];
+        for mode in [QueryMode::ArriveBy, QueryMode::DepartAfter] {
+            let open = RaptorQuery {
+                mode,
+                max_rounds: 1 + rng.next_bounded_u16(4) as u8,
+                ..RaptorQuery::arrive_by(&target, TIME, WINDOW_WEEKDAY_AM)
+            };
+            let query = RaptorQuery {
+                closed_routes: &closed,
+                ..open
+            };
+            let usual = run_raptor(&tt, &open).unwrap();
+            let found = run_raptor(&tt, &query).unwrap();
+            let expected = run_raptor(&without, &open).unwrap();
+            assert_eq!(found.durations, expected.durations);
+            assert_eq!(found.departures, expected.departures);
+            for stop in 0..STOPS {
+                let legs = found.reconstruct_legs(stop, &tt, &delays);
+                assert_eq!(legs, expected.reconstruct_legs(stop, &without, &delays));
+                let stop = usize::from(stop);
+                if usual.durations[stop] != UNREACHABLE {
+                    lost += usize::from(found.durations[stop] == UNREACHABLE);
+                    slower += usize::from(found.durations[stop] > usual.durations[stop]);
+                }
+            }
+        }
+    }
+    assert!(lost > 0 && slower > lost);
+}
+
+#[test]
 fn allowing_more_rides_never_mixes_two_journeys() {
     let mut builder = TimetableBuilder::new();
     let [work, near, home] = ["Work", "Near", "Home"].map(|name| builder.add_stop(name));
@@ -745,6 +797,7 @@ fn a_day_without_delays_goes_as_planned() {
                     time_mins: TIME,
                     max_rounds,
                     window_mask: WINDOW_WEEKDAY_AM,
+                    closed_routes: &[],
                 };
                 let planned = run_raptor(&tt, &query).unwrap();
                 let day = time_day(&tt, &query, &vec![0; tt.num_trips()]).unwrap();
@@ -1042,6 +1095,7 @@ fn walks_to_the_workplace_match_a_stop_without_services_there() {
                     time_mins: TIME,
                     max_rounds,
                     window_mask: WINDOW_WEEKDAY_AM,
+                    closed_routes: &[],
                 };
                 let linked_query = RaptorQuery {
                     target_stops: &target,

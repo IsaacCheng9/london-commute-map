@@ -73,6 +73,18 @@ try {
         return { result, detail };
     };
 
+    // Close every route that Hatfield's journey rides, then none of them.
+    const routeNames = router.route_names();
+    const rides = explanation.legs.map(leg => leg.route_name).filter(Boolean);
+    const closed = routeNames.flatMap((name, i) => (rides.includes(name) ? [i] : []));
+    assert.ok(closed.length > 0);
+    const [backup, usual] = [closed, []].map(routes =>
+        router.explain_hex_without_routes(index, 0, 0, 540, 1, 0, 30, undefined, Uint16Array.from(routes)));
+    assert.equal(backup.h3_index, hatfield);
+    assert.ok(backup.scheduled_mins > explanation.scheduled_mins);
+    assert.ok(backup.legs.every(leg => !rides.includes(leg.route_name)));
+    assert.deepEqual(usual.legs, explanation.legs);
+
     // A workplace in Hatfield's area ends with an unnamed walk from its station.
     const workplace = router.workplace_stop(hatfield);
     assert.equal(workplace, router.num_stops());
