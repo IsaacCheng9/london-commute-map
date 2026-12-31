@@ -6,6 +6,7 @@ import { createMapPick } from "./app/mapPick";
 import { createMapView } from "./app/mapView";
 import { createPhoneBar, type PhoneChip } from "./app/phoneBar";
 import { createStatusPills } from "./app/statusPills";
+import { createSheets } from "./app/sheets";
 import {
   changesTravelPrices,
   onStateChange,
@@ -13,8 +14,6 @@ import {
   state,
 } from "./app/store";
 import {
-  COMPACT_QUERY,
-  getLayout,
   isCompactViewport,
   isMobileViewport,
   isOnePanelViewport,
@@ -206,7 +205,6 @@ function bootstrap(): void {
   /** The open area's Scheduled times, which are missing while they load. */
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
   let homeRequest = "";
-  let lastFocused: HTMLElement | null = null;
   const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
   const flatStore = new FlatStore();
@@ -241,38 +239,6 @@ function bootstrap(): void {
     } else if (focusInInspector && isCompactViewport()) {
       focusShownPanel();
     }
-  }
-
-  function toggleMobileFiltersSheet(): void {
-    const nextExpanded = !state.mobileSheetExpanded;
-    const activeEl = document.activeElement;
-    const focusInFiltersContent =
-      !nextExpanded &&
-      activeEl instanceof Element &&
-      panelEl.contains(activeEl) &&
-      activeEl.closest(".control-panel__mobile-toggle") === null;
-    if (nextExpanded) {
-      shortlistPanel.collapse();
-      closePopovers();
-      dismissInspectorForMobileSheet();
-    }
-    setState({
-      mobileSheetExpanded: nextExpanded,
-      ...(nextExpanded && state.comparisonOpen
-        ? { comparisonOpen: false }
-        : {}),
-    });
-    refreshControlPanel();
-    if (focusInFiltersContent && isMobileViewport() && phoneBar.isShown()) {
-      phoneBar.focusChip("filters");
-    }
-  }
-
-  /** Close the filter sheet and comparison, and return whether one was open. */
-  function closeSheets(): boolean {
-    if (!state.mobileSheetExpanded && !state.comparisonOpen) return false;
-    setState({ mobileSheetExpanded: false, comparisonOpen: false });
-    return true;
   }
 
   function setComparisonOpen(open: boolean): void {
@@ -384,12 +350,7 @@ function bootstrap(): void {
     panelEl,
     inspectorEl,
     comparisonEl,
-    makeWayForDetails: () => {
-      controlPanel.closeSavedPopover(false);
-      shortlistPanel.collapse();
-      closePopovers();
-      if (isOnePanelViewport()) closeSheets();
-    },
+    makeWayForDetails: () => sheets.makeWayForDetails(),
     selectHex,
     hasShownDetails: () => getShownDetails() !== null,
     onPinDropped: (...pin) => mapPick.onPinDropped(...pin),
@@ -781,7 +742,7 @@ function bootstrap(): void {
         controlPanel.closeSavedPopover(false);
         closePopovers();
         dismissInspectorForMobileSheet();
-        closeSheets();
+        sheets.closeSheets();
       }
       refreshMobileChrome();
       if (expanded) {
@@ -892,7 +853,7 @@ function bootstrap(): void {
     controlPanel,
     shortlistPanel,
     showLineStatuses: (byLine) => inspectorCard.updateLiveStatuses(byLine),
-    closeSheets,
+    closeSheets: () => sheets.closeSheets(),
     dismissInspectorForMobileSheet,
     refreshControlPanel,
   });
@@ -918,7 +879,7 @@ function bootstrap(): void {
     mapController,
     shortlistPanel,
     countCompared,
-    toggleMobileFiltersSheet,
+    toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
     setComparisonOpen,
     changeMode,
     changeOverlay,
@@ -1095,15 +1056,6 @@ function bootstrap(): void {
       state.cells.some((cell) => cell.h3Index === id),
     );
     return [...new Set([...areas, ...onMap])];
-  }
-
-  /** Reopen folded filters, where a place that was just added can be edited. */
-  function showFilters(): void {
-    const panelOpen = bannerHost.classList.contains("app-shell--panel-open");
-    const canFold = isMobileViewport() || (isCompactViewport() && panelOpen);
-    if (canFold && !state.mobileSheetExpanded) {
-      toggleMobileFiltersSheet();
-    }
   }
 
   function setHome(home: CurrentHome | null): void {
@@ -1290,73 +1242,20 @@ function bootstrap(): void {
     }
   }
 
-  function reconcileMobileSheetsOnResize(): void {
-    if (!isMobileViewport()) {
-      refreshControlPanel();
-      mapView.checkAgain();
-      return;
-    }
-    const comparisonActive =
-      state.comparisonOpen && countCompared() > 0;
-    const shortlistActive = shortlistPanel.isExpanded();
-    const inspectorActive =
-      state.selectedHexId !== null || state.explanation !== null;
-
-    if (comparisonActive) {
-      if (shortlistActive) {
-        shortlistPanel.collapse(false);
-      }
-      closePopovers();
-      dismissInspectorForMobileSheet();
-      if (state.mobileSheetExpanded) {
-        setState({ mobileSheetExpanded: false });
-      }
-    } else if (shortlistActive) {
-      closePopovers();
-      dismissInspectorForMobileSheet();
-      closeSheets();
-    } else if (inspectorActive) {
-      closePopovers();
-      closeSheets();
-    }
-    refreshControlPanel();
-  }
-
-  let layout = getLayout();
-
-  function handleLayoutChange(): void {
-    // Paper is often narrower than the window, but printing must not change
-    // the panels. The screen reports its own layout again afterwards.
-    if (window.matchMedia("print").matches || layout === getLayout()) return;
-    layout = getLayout();
-    // Skip controls that were already hidden or removed before the resize.
-    const lost = lastFocused;
-    const wasShown = lost?.isConnected && !lost.closest("[hidden]");
-    reconcileMobileSheetsOnResize();
-    const active = document.activeElement;
-    if (!lost || !wasShown) return;
-    if (active !== document.body && active !== lost) return;
-    // Moving the search box drops its focus, though it stays on screen.
-    if (isShown(lost)) lost.focus({ preventScroll: true });
-    else focusShownPanel(lost);
-  }
-
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    for (const query of ["(max-width: 768px)", COMPACT_QUERY]) {
-      window
-        .matchMedia(query)
-        .addEventListener?.("change", handleLayoutChange);
-    }
-    // Browsers drop focus from a control that a resize hides before reporting
-    // the resize, so remember it unless the user moved focus away themselves.
-    document.addEventListener("focusin", ({ target }) => {
-      lastFocused = target as HTMLElement;
-    });
-    document.addEventListener("focusout", () => {
-      const dropped = document.activeElement === document.body;
-      if (dropped && lastFocused && isShown(lastFocused)) lastFocused = null;
-    });
-  }
+  const sheets = createSheets({
+    bannerHost,
+    panelEl,
+    setState,
+    controlPanel,
+    shortlistPanel,
+    phoneBar,
+    checkAgain: mapView.checkAgain,
+    closePopovers,
+    countCompared,
+    dismissInspectorForMobileSheet,
+    refreshControlPanel,
+  });
+  const { showFilters, focusShownPanel, toggleMobileFiltersSheet } = sheets;
   syncSearchPlacement();
 
   window.addEventListener("keydown", (event) => {
@@ -1808,23 +1707,6 @@ function bootstrap(): void {
     const loading = state.loading || areasPending() || awaitsExtras();
     controlPanel.update({ ...state, loading }, summary, totalsDrawn);
     controlPanel.flats?.update(flatStore);
-  }
-
-  /** Move focus to a panel on screen after hiding the one that held it. */
-  function focusShownPanel(lost?: Element): void {
-    const inFilters = lost?.closest(".control-panel, .mobile-chip--filters");
-    for (const selector of [
-      ...(inFilters ? [] : [".comparison-tray__close"]),
-      ".control-panel__mobile-toggle",
-      ".mobile-chip--filters",
-      ".header-action-btn--saved",
-    ]) {
-      const button = bannerHost.querySelector<HTMLElement>(selector);
-      if (button && isShown(button)) {
-        button.focus({ preventScroll: true });
-        return;
-      }
-    }
   }
 
   /**
