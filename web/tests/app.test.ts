@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cellToLatLng, latLngToCell } from "h3-js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { PeopleLookup } from "../src/app/people";
 import {
   getHexFillColorExpression,
   getHexFillOpacityExpression,
@@ -76,8 +77,10 @@ vi.mock("../src/map/hexShapes", async (load) => {
   };
 });
 
-// Leave out who lives where, as some tests count downloads.
-vi.mock("../src/app/people", () => ({ loadPeople: async () => () => ({}) }));
+// Leave out who lives where unless a test adds it, as some count downloads.
+const noPeople = async (): Promise<PeopleLookup> => () => ({});
+let loadPeople = noPeople;
+vi.mock("../src/app/people", () => ({ loadPeople: () => loadPeople() }));
 vi.mock("maplibre-gl", () => ({
   default: {
     addProtocol: vi.fn(),
@@ -10061,6 +10064,35 @@ describe("Best match weights, export, and saved searches integration", () => {
     await chooseBedrooms("2-bed");
     expect(requests).toHaveLength(0);
     expect(document.querySelectorAll(".place-figure")).toHaveLength(3);
+  });
+
+  it("adds who lives nearby to open details and an open comparison once it arrives", async () => {
+    let arrive!: (lookup: PeopleLookup) => void;
+    loadPeople = () => new Promise((resolve) => (arrive = resolve));
+    onTestFinished(() => void (loadPeople = noPeople));
+    await openWithPlaces();
+    const details = () => document.querySelector('#inspector-card [data-section="people"]');
+    const row = () => document.querySelector('[data-metric="people-adults"]');
+    expect(el("#inspector-card").textContent).toContain("Park 6m");
+    expect(document.querySelector('[data-metric="amenities"]')).not.toBeNull();
+    expect([details(), row()]).toEqual([null, null]);
+
+    arrive((id) => ({
+      twenties: { value: id === h3Index ? 34 : 9, moreThanPct: 50 },
+    }));
+    await settle();
+    expect(details()!.textContent).toContain("In their 20s34%");
+    expect([...row()!.querySelectorAll("td")].map((cell) => cell.textContent)).toEqual([
+      "34% / \u2014",
+      "9% / \u2014",
+    ]);
+
+    // Another area shows its own figures, not the last one's.
+    listeners.get("style.load")?.({});
+    clickedH3Index = secondH3Index;
+    clickMap();
+    await answerDetails();
+    expect(details()!.textContent).toContain("In their 20s9%");
   });
 
   it("asks for names again at the next redraw after a failed download", async () => {

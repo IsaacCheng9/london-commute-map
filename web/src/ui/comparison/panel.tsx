@@ -7,6 +7,7 @@
 import { createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import type { PeopleNearby } from "../../app/people";
 import type { Flat } from "../../state/flats";
 import type {
   CommuteTimes,
@@ -44,6 +45,7 @@ export interface ComparisonPanelHandlers {
   readonly onTravelChange?: (options: Partial<TravelOptions>) => void;
   readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined;
   readonly getLastTrain?: (h3Index: string) => LastTrain | undefined;
+  readonly getPeople?: (h3Index: string) => PeopleNearby | undefined;
 }
 
 export interface ComparisonPanelViewState {

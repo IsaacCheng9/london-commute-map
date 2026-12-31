@@ -19,7 +19,10 @@ const SMALL = {
 const answer = (body: unknown) => new Response(JSON.stringify(body));
 const fetchMock = vi.fn<typeof fetch>();
 
-beforeEach(() => void vi.stubGlobal("fetch", fetchMock));
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock);
+  setState({ engineSource: "wasm" });
+});
 afterEach(() => {
   setState({ explanation: null, comparisonOpen: false });
   vi.unstubAllGlobals();
@@ -98,6 +101,22 @@ describe("who lives in the areas shown", () => {
     await facts.loadNearestPlaces();
     await vi.waitFor(() => expect(showPeople).toHaveBeenCalledOnce());
     expect(facts.getPeople(second!)?.twenties?.value).toBe(5);
+  });
+
+  it("keeps real figures out of the demo, where all others are made up", async () => {
+    fetchMock.mockImplementation(async () => answer(SMALL));
+    setState({ engineSource: "demo" });
+    const { facts, showPeople } = createFacts();
+    open(first!);
+    await facts.loadNearestPlaces();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // The map can also turn into the demo after the file arrives.
+    setState({ engineSource: "wasm" });
+    await facts.loadNearestPlaces();
+    await vi.waitFor(() => expect(showPeople).toHaveBeenCalledOnce());
+    setState({ engineSource: "demo" });
+    expect(facts.getPeople(first!)).toBeUndefined();
   });
 
   it.each([
