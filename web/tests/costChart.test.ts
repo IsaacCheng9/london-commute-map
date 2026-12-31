@@ -1,0 +1,277 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { buildHexProperties } from "../src/map/hexLayer";
+import { createInitialAppState, type AppState } from "../src/state/appState";
+import {
+  CostChart,
+  describeDeals,
+  findBestDeals,
+  type ChartDot,
+} from "../src/ui/costChart";
+import type { AreaFigures, HexCommuteCell } from "../src/worker/types";
+
+/** Put a few areas with the same time and cost around one station. */
+const around = (station: string, mins: number, gbp: number, count = 3) =>
+  Array.from(
+    { length: count },
+    (_, i): ChartDot => ({
+      h3Index: `${station} ${mins} ${i}`,
+      mins,
+      gbp,
+      upTo: false,
+      station,
+    }),
+  );
+const names = (dots: readonly ChartDot[]) =>
+  findBestDeals(dots).map(({ station, mins }) => `${station} ${mins}`);
+
+describe("findBestDeals", () => {
+  it("leaves out places that another beats on both time and cost", () => {
+    const dots = [
+      ...around("Hackney", 22, 2000),
+      ...around("Slow", 30, 2100),
+      ...around("Leyton", 32, 1760),
+      ...around("Slower", 45, 1760),
+    ];
+    expect(names(dots)).toEqual(["Hackney 22", "Leyton 32"]);
+  });
+
+  it("ignores a lone cheap area until three around a station do as well", () => {
+    const lucky = around("Leyton", 24, 1500, 1);
+    const dots = [...around("Hackney", 22, 2000), ...lucky];
+    expect(names(dots)).toEqual(["Hackney 22"]);
+    expect(names([...dots, ...around("Leyton", 30, 1600, 1)])).toEqual(["Hackney 22"]);
+    // The third area sets the figures, as only then do three do as well.
+    expect(names([...dots, ...around("Leyton", 30, 1600, 2)])).toEqual([
+      "Hackney 22",
+      "Leyton 30",
+    ]);
+    // Areas around other stations don't count.
+    expect(names([...dots, ...around("Stratford", 30, 1600, 2)])).toEqual(["Hackney 22"]);
+  });
+
+  it("needs a saving worth having in all, and for every minute", () => {
+    const from = around("Hackney", 20, 2000);
+    expect(names([...from, ...around("A", 26, 1951)])).toHaveLength(1);
+    expect(names([...from, ...around("A", 26, 1950)])).toHaveLength(2);
+    expect(names([...from, ...around("A", 50, 1851)])).toHaveLength(1);
+    expect(names([...from, ...around("A", 50, 1850)])).toHaveLength(2);
+  });
+
+  it("keeps the cheaper of two that are close in time", () => {
+    const from = around("Hackney", 10, 2300);
+    const dots = [...from, ...around("A", 30, 1900), ...around("B", 31, 1800)];
+    expect(names(dots)).toEqual(["Hackney 10", "B 31"]);
+  });
+
+  it("lists at most five, from quickest to cheapest", () => {
+    const dots = Array.from({ length: 12 }, (_, i) =>
+      around(`S${i}`, 5 + i * 5, 3000 - i * 100),
+    ).flat();
+    const deals = findBestDeals(dots.reverse());
+    expect(deals.length).toBeGreaterThan(2);
+    expect(deals.length).toBeLessThanOrEqual(5);
+    expect(deals.at(-1)!.station).toBe("S11");
+    expect(deals.map((deal) => deal.mins)).toEqual(
+      deals.map((deal) => deal.mins).sort((a, b) => a - b),
+    );
+  });
+});
+
+describe("describeDeals", () => {
+  const [hackney, leyton, barking] = [
+    around("Hackney", 22, 2003, 1)[0]!,
+    around("Leyton", 32, 1761, 1)[0]!,
+    around("Barking", 50, 1600, 1)[0]!,
+  ];
+
+  it("gives the step that saves the most for each minute", () => {
+    const text =
+      "10 more minutes saves about \u00a3240 a month: 32 min near Leyton, against 22 min near Hackney.";
+    expect(describeDeals([hackney, leyton, barking])).toBe(text);
+    const slow = { ...hackney, station: "Bank", mins: 2, gbp: 2100 };
+    expect(describeDeals([slow, hackney, leyton])).toBe(text);
+  });
+
+  it("says so when a longer commute isn't worth it, or areas are too few", () => {
+    expect(describeDeals([hackney])).toBe(
+      "Within your limits, a longer commute doesn't save much. The best deal is 22 min, near Hackney.",
+    );
+    expect(describeDeals([])).toContain("too few areas");
+  });
+});
+
+describe("CostChart", () => {
+  const cell = (
+    station: string,
+    p90Mins: number,
+    i: number,
+  ): HexCommuteCell => ({
+    h3Index: `${station} ${i}`,
+    scheduledMins: p90Mins,
+    p50Mins: p90Mins,
+    p90Mins,
+    medianRentGbp: 1500,
+    medianPriceKGbp: 0,
+    nearestStationName: station,
+  });
+  const cells = [
+    ...[0, 1, 2].map((i) => cell("Hackney", 20, i)),
+    ...[0, 1, 2].map((i) => cell("Leyton", 40, i)),
+    cell("Unpriced", 30, 0),
+    cell("Too far", 90, 0),
+  ];
+  const totals = new Map(
+    cells.flatMap(({ h3Index, p90Mins }) =>
+      h3Index.startsWith("Unpriced") ? [] : [[h3Index, 2400 - p90Mins! * 10]],
+    ),
+  );
+  const areaFigures = { councilTaxBandDGbp: Uint16Array.of(1) } as unknown as AreaFigures;
+  const onShow = vi.fn();
+  const onPick = vi.fn();
+  let resize: () => void;
+  let drawer: HTMLElement;
+  let chart: CostChart;
+
+  const update = (
+    patch: Partial<AppState> = {},
+    areaTotals: ReadonlyMap<string, number> | null = totals,
+  ) => {
+    const state = { ...createInitialAppState(), cells, areaFigures, loading: false, ...patch };
+    chart.update({ ...state, hexes: buildHexProperties(state.cells, { ...state, areaTotals }) });
+  };
+  const text = (part: string) => drawer.querySelector(`.cost-chart__${part}`)!.textContent;
+  const toggle = () => drawer.querySelector<HTMLElement>(".cost-chart-toggle")!.click();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+      },
+    );
+    document.body.innerHTML = `<section class="shortlist-drawer"><button class="sheet-handle" aria-pressed="false"></button><button class="shortlist-drawer__close"></button></section>`;
+    drawer = document.querySelector("section")!;
+    chart = new CostChart(drawer, onShow, onPick);
+  });
+
+  it("does nothing until it is on screen", () => {
+    update();
+    expect(text("summary")).toBe("");
+    drawer.hidden = true;
+    toggle();
+    expect(chart.shown).toBe(false);
+    expect(onShow).not.toHaveBeenCalled();
+    drawer.hidden = false;
+    chart.show();
+    expect(onShow).toHaveBeenCalledOnce();
+    expect(text("summary")).toContain("20 more minutes saves about \u00a3200");
+  });
+
+  it("leaves out what the map fades, and counts areas without a total", () => {
+    toggle();
+    update();
+    expect(text("count")).toMatch(/^6 areas shown\. 1 left out/);
+    expect(drawer.querySelectorAll("li")).toHaveLength(2);
+    expect(drawer.querySelector(".figure-info")!.getAttribute("aria-label")).toBe(
+      "Explain this chart",
+    );
+    update({ maxCutoffMins: 90 });
+    expect(text("count")).toMatch(/^7 areas/);
+    update({ maxCutoffMins: 30 });
+    expect(text("summary")).toContain("Within your limits");
+    expect(drawer.querySelectorAll("li")).toHaveLength(1);
+  });
+
+  it("names the view and says when it waits for or lacks totals", () => {
+    toggle();
+    update({ mode: "p50", coupleMode: true });
+    expect(text("x")).toBe("Longer Commute in Minutes (P50)");
+    update({}, null);
+    expect(text("summary")).toContain("Working out");
+    update({ cells: [], loading: true });
+    expect(text("summary")).toContain("Working out");
+    chart.update({ ...createInitialAppState(), cells, areaFigures, loading: false, hexes: [] });
+    expect(text("summary")).toContain("Working out");
+    update({ maxCutoffMins: 15 });
+    expect(text("summary")).toContain("No area with a known total cost");
+    update({ areaFigures: null }, null);
+    expect(text("summary")).toContain("unavailable");
+  });
+
+  it("fills a phone's panel while it is open, and names its button", () => {
+    const handle = drawer.querySelector<HTMLElement>(".sheet-handle")!;
+    handle.addEventListener("click", () => {
+      const tall = handle.getAttribute("aria-pressed") === "true";
+      handle.setAttribute("aria-pressed", String(!tall));
+    });
+    const isTall = () => handle.getAttribute("aria-pressed") === "true";
+    const button = drawer.querySelector(".cost-chart-toggle")!;
+    toggle();
+    expect([isTall(), button.textContent]).toEqual([true, "Show list"]);
+    // Closing the panel makes it short again, so opening it must not.
+    handle.click();
+    chart.show();
+    expect(isTall()).toBe(true);
+    toggle();
+    expect([isTall(), button.textContent]).toEqual([false, "Show chart"]);
+  });
+
+  it("describes the chart in words, and draws it again at a new size", () => {
+    toggle();
+    update();
+    const summary = drawer.querySelector(".cost-chart__summary")!;
+    const said = summary.firstChild;
+    update();
+    expect(summary.getAttribute("role")).toBe("status");
+    expect(summary.firstChild).toBe(said);
+    const canvas = drawer.querySelector("canvas")!;
+    expect(canvas.getAttribute("aria-label")).toBe(
+      `Commute against cost. ${text("summary")}`,
+    );
+    const fillRect = vi.fn();
+    const context = new Proxy({ fillRect }, { get: (t, key) => (key === "fillRect" ? t.fillRect : () => {}), set: () => true });
+    canvas.getContext = (() => context) as never;
+    vi.spyOn(canvas, "clientWidth", "get").mockReturnValue(354);
+    resize();
+    expect(fillRect).toHaveBeenCalled();
+  });
+
+  it("opens a deal's own area from the list", () => {
+    toggle();
+    update();
+    drawer.querySelectorAll<HTMLElement>("li button")[1]!.click();
+    expect(onPick).toHaveBeenCalledExactlyOnceWith("Leyton 2");
+  });
+
+  it("opens the dot under a mouse, or the deal nearest to a finger", () => {
+    const canvas = drawer.querySelector("canvas")!;
+    vi.spyOn(canvas, "clientWidth", "get").mockReturnValue(354);
+    vi.spyOn(canvas, "clientHeight", "get").mockReturnValue(228);
+    const context = new Proxy({}, { get: () => () => {}, set: () => true });
+    canvas.getContext = (() => context) as never;
+    // Each minute is 5px wide, and each pound 0.4px high up to 2,500.
+    const press = (mins: number, gbp: number, pointerType: string) => {
+      onPick.mockClear();
+      const event = new MouseEvent("click");
+      Object.defineProperties(event, {
+        offsetX: { value: 42 + mins * 5 },
+        offsetY: { value: 8 + (2500 - gbp) * 0.4 },
+        pointerType: { value: pointerType },
+      });
+      canvas.dispatchEvent(event);
+      return onPick.mock.lastCall?.[0];
+    };
+    toggle();
+    update({ cells: [...cells, cell("Lone", 50, 0)] }, new Map([...totals, ["Lone 0", 2400]]));
+    expect(press(50, 2400, "mouse")).toBe("Lone 0");
+    expect(press(41, 2000, "mouse")).toBe("Leyton 2");
+    expect(press(50, 2200, "mouse")).toBeUndefined();
+    expect(press(50, 2200, "touch")).toBe("Leyton 2");
+    expect(press(2, 2100, "touch")).toBe("Hackney 2");
+  });
+});

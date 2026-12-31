@@ -50,6 +50,7 @@ import { ComparisonPanel, formatCompareLabel } from "./ui/comparisonPanel";
 import { FlatDialog } from "./ui/flatDialog";
 import { FlatsHere } from "./ui/flatsSection";
 import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
+import { CostChart } from "./ui/costChart";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
@@ -907,6 +908,7 @@ function bootstrap(): void {
       refreshMobileChrome();
       if (expanded) {
         refreshControlPanel();
+        costChart.show();
       }
     },
     onRestoreFocus: () => {
@@ -917,6 +919,16 @@ function bootstrap(): void {
       return true;
     },
   });
+  const costChart = new CostChart(
+    shortlistEl.querySelector<HTMLElement>(".shortlist-drawer")!,
+    () => void refreshTotals(),
+    (hexId) => {
+      shortlistPanel.collapse(true);
+      const [lat, lng] = cellToLatLng(hexId);
+      flyTo(lng, lat, 12);
+      void selectHex(hexId, { focusInspectorOnNarrow: true });
+    },
+  );
 
   const comparisonPanel = new ComparisonPanel(comparisonEl, {
     onSelectHex: (h3Index: string) => {
@@ -2091,6 +2103,7 @@ function bootstrap(): void {
     const needed =
       state.areaLimits.maxTotal !== undefined ||
       state.overlayMode === "total" ||
+      costChart.shown ||
       state.shortlistSort === "total";
     if (!needed || !state.areaFigures?.councilTaxBandDGbp) return undefined;
     const { officeDays, railcard } = state;
@@ -2367,6 +2380,7 @@ function bootstrap(): void {
     });
     totalsDrawn = areaTotals !== null;
     mapController.setHexData(hexes);
+    costChart.update({ ...state, hexes });
     refreshControlPanel(only);
   }
 
