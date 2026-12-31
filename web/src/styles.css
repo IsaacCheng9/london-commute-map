@@ -6282,6 +6282,20 @@ select:focus-visible {
   }
 }
 
+/* Dim figures from before the latest change, but not for a quick one. The
+   body and its columns can have no box of their own to dim. */
+.inspector-card--old
+  :is(
+    .inspector-card__heading,
+    .inspector-card__compare,
+    .home-link--set,
+    .inspector-card__body > :not(.inspector-card__column),
+    .inspector-card__column > *
+  ) {
+  opacity: 0.5;
+  transition: opacity 150ms 150ms;
+}
+
 /* Expanded Panels */
 .expand-button {
   display: none;

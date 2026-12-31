@@ -33,6 +33,11 @@ export interface AreaActions {
 }
 
 const NO_HEIGHTS: LastHeights = new Map();
+/** Marks details that are for the settings before the latest change. */
+const OLD_CLASS = "inspector-card--old";
+/** What still works in old details, as it does not use their figures. */
+const WORKS_WHEN_OLD =
+  ".inspector-card__close, .expand-button, .inspector-card__handle, summary";
 
 export function createAreaPanel(
   container: HTMLElement,
@@ -125,6 +130,18 @@ export function createAreaPanel(
   }
   onTooNarrowToExpand(shrink, listening.signal);
 
+  // Making the card inert would do this too, but would also drop the focus.
+  container.addEventListener(
+    "click",
+    (event) => {
+      const isOld = container.classList.contains(OLD_CLASS);
+      if (!isOld || (event.target as Element).closest(WORKS_WHEN_OLD)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    { capture: true, signal: listening.signal },
+  );
+
   render();
   const swipe = attachSheetSwipeDismiss({
     sheetEl: container,
@@ -148,6 +165,7 @@ export function createAreaPanel(
       render(lastHeights);
       container.classList.toggle(EXPANDED_CLASS, isExpanded);
       container.hidden = false;
+      container.classList.remove(OLD_CLASS);
       container.setAttribute("aria-busy", String(details.loading === true));
       // Start at the top, but stay put when moving from one area to another.
       if (isOpening) container.scrollTop = 0;
@@ -162,9 +180,14 @@ export function createAreaPanel(
       swipe.clearDrag();
       container.hidden = true;
       // The stylesheet hides the map's status pills for this class.
-      container.classList.remove(EXPANDED_CLASS);
+      container.classList.remove(EXPANDED_CLASS, OLD_CLASS);
       shown = null;
       render();
+    },
+    /** Dim the card until the next draw, as its figures are out of date. */
+    markOld(): void {
+      container.classList.add(OLD_CLASS);
+      container.setAttribute("aria-busy", "true");
     },
     shrink,
     /** Open the next area at the usual size, once this one is closed. */

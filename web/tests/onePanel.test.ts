@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
+  type IsochroneResponse,
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
@@ -64,6 +65,12 @@ let compact = true;
 let phone = false;
 let printing = false;
 let hasRoom = true;
+/** Answers of these kinds wait in `answers` until a test sends them. */
+let held: WorkerResponse["type"][] = [];
+let answers: (() => void)[] = [];
+let hasBuses = false;
+/** Changes the next maps that the worker returns. */
+let changeMap: ((map: IsochroneResponse) => WorkerResponse) | null = null;
 let onLayoutChange: Map<string, () => void>;
 let port: EventTarget & { postMessage: (message: WorkerRequest) => void };
 const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
@@ -166,6 +173,10 @@ beforeEach(() => {
   phone = false;
   printing = false;
   hasRoom = true;
+  held = [];
+  answers = [];
+  hasBuses = false;
+  changeMap = null;
   onLayoutChange = new Map();
   map.easeTo.mockClear();
   map.fitBounds.mockReset();
@@ -188,18 +199,18 @@ beforeEach(() => {
   Element.prototype.checkVisibility = isVisible;
   port = Object.assign(new EventTarget(), {
     postMessage(message: WorkerRequest) {
-      const reply = (data: unknown) =>
-        queueMicrotask(() =>
-          port.dispatchEvent(
-            new MessageEvent("message", { data: data as WorkerResponse }),
-          ),
-        );
+      const reply = (data: unknown) => {
+        const send = () =>
+          port.dispatchEvent(new MessageEvent("message", { data }));
+        if (held.includes((data as WorkerResponse).type)) answers.push(send);
+        else queueMicrotask(send);
+      };
       if (message.type === "INIT") {
         const { requestId } = message;
-        reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+        reply({ type: "INIT_READY", requestId, engineSource: "demo", hasBuses });
       } else if (message.type === "COMPUTE_ISOCHRONE") {
         const payload = engine.computeIsochrone(message.payload);
-        reply({ type: "ISOCHRONE_RESULT", payload });
+        reply(changeMap?.(payload) ?? { type: "ISOCHRONE_RESULT", payload });
       } else if (message.type === "EXPLAIN_HEX") {
         const { requestId, h3Index, mode, trip, pinA, pinB } = message;
         const explanation = engine.explainHex(h3Index, mode, trip, pinA, pinB);
@@ -980,17 +991,19 @@ it("stays expanded through a new calculation, until the area closes", async () =
   expandButton().click();
   const sections = openSections();
   chooseWorkplace("Victoria");
-  // The map's status pills show again while the card is hidden.
-  expect([el("#inspector-card").hidden, isExpanded()]).toEqual([true, false]);
+  expect(isExpanded()).toBe(true);
   await settle();
   expect(el("#inspector-card").hidden).toBe(false);
   expect(isExpanded()).toBe(true);
   expect(expandButton().title).toBe("Shrink");
   expect(openSections()).toEqual(sections);
 
-  // Escape closes the area, as there is no panel to shrink.
+  // Escape still shrinks and then closes them, for good.
   chooseWorkplace("Bank");
   press("Escape");
+  expect([el("#inspector-card").hidden, isExpanded()]).toEqual([false, false]);
+  press("Escape");
+  expect(el("#inspector-card").hidden).toBe(true);
   await settle();
   expect(el("#inspector-card").hidden).toBe(true);
   await clickArea(hatfield);
@@ -1015,6 +1028,173 @@ it.each([
   await settle();
   expect(el("#inspector-card").hidden).toBe(false);
   expect(isExpanded()).toBe(false);
+});
+
+const card = () => el("#inspector-card");
+const isOld = () => card().classList.contains("inspector-card--old");
+const isBusy = () => card().getAttribute("aria-busy") === "true";
+const answer = () => el(".area-answer").textContent;
+/** Send the answers that were held back, from the last to the first. */
+async function sendAnswers(): Promise<void> {
+  for (const send of answers.splice(0).reverse()) send();
+  await settle();
+}
+
+it.each(["wide", "phone"])("swaps the figures in place on a %s screen", async (screen) => {
+  compact = false;
+  phone = screen === "phone";
+  await open(`?hex=${hatfield}`);
+  const old = answer();
+  expect(old).toContain("King's Cross");
+  const summary = el('[data-section="cost"] > summary');
+  summary.focus();
+  card().scrollTop = 120;
+  held = ["ISOCHRONE_RESULT", "EXPLAIN_RESULT"];
+  const check = () => {
+    expect([card().hidden, isOld(), isBusy()]).toEqual([false, true, true]);
+    expect(answer()).toBe(old);
+  };
+  chooseWorkplace("Victoria");
+  check();
+  // Neither the new map nor a wait for the route blanks them.
+  await sendAnswers();
+  await vi.advanceTimersByTimeAsync(500);
+  check();
+  // Nor does a new limit pass the old figures off as new ones.
+  const rent = el("#rent-slider") as HTMLInputElement;
+  rent.value = "1000";
+  rent.dispatchEvent(new Event("input", { bubbles: true }));
+  check();
+  await sendAnswers();
+  expect([card().hidden, isOld(), isBusy()]).toEqual([false, false, false]);
+  expect(answer()).toContain("Victoria");
+  // The limit on waiting has gone too, or the card would close and reopen.
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(card().hidden).toBe(false);
+  expect(document.activeElement).toBe(summary);
+  expect(card().scrollTop).toBe(120);
+});
+
+it("takes no action from old details, but still folds and closes them", async () => {
+  compact = false;
+  await open(`?hex=${hatfield}`);
+  held = ["ISOCHRONE_RESULT"];
+  chooseWorkplace("Victoria");
+  el(".inspector-card__compare").click();
+  el(".home-link--set").click();
+  expect(window.location.search).not.toContain("cmp=");
+  expect(window.localStorage.getItem("lcm.currentHome.v1")).toBeNull();
+  const link = new MouseEvent("click", { bubbles: true, cancelable: true });
+  el("#inspector-card a").dispatchEvent(link);
+  expect(link.defaultPrevented).toBe(true);
+  const fold = el('[data-section="cost"]') as HTMLDetailsElement;
+  const wasOpen = fold.open;
+  el('[data-section="cost"] > summary').click();
+  expect(fold.open).toBe(!wasOpen);
+  el(".inspector-card__close").click();
+  expect(card().hidden).toBe(true);
+
+  // New details work as usual.
+  await sendAnswers();
+  held = [];
+  await clickArea(hatfield);
+  el(".inspector-card__compare").click();
+  expect(window.location.search).toContain(`cmp=${hatfield}`);
+});
+
+it("hides old details if the new map is slow", async () => {
+  compact = false;
+  await open(`?hex=${hatfield}`);
+  held = ["ISOCHRONE_RESULT"];
+  chooseWorkplace("Victoria");
+  await vi.advanceTimersByTimeAsync(2900);
+  expect([card().hidden, isOld()]).toEqual([false, true]);
+  await vi.advanceTimersByTimeAsync(200);
+  expect([card().hidden, isOld()]).toEqual([true, false]);
+  await sendAnswers();
+  expect([card().hidden, isOld()]).toEqual([false, false]);
+  expect(answer()).toContain("Victoria");
+});
+
+it("shows the new map's times if only the route is slow", async () => {
+  compact = false;
+  await open(`?hex=${hatfield}`);
+  held = ["EXPLAIN_RESULT"];
+  chooseWorkplace("Victoria");
+  await vi.advanceTimersByTimeAsync(3100);
+  expect([card().hidden, isOld(), isBusy()]).toEqual([false, false, true]);
+  expect(answer()).toContain("Victoria");
+  expect(el(".inspector-card__title").textContent).toBe("Loading\u2026");
+});
+
+it("doesn't keep one area's old details for another area", async () => {
+  compact = false;
+  await open(`?hex=${hatfield}`);
+  held = ["EXPLAIN_RESULT"];
+  chooseWorkplace("Victoria");
+  await settle();
+  expect(isOld()).toBe(true);
+  await clickArea(stratford);
+  await vi.advanceTimersByTimeAsync(100);
+  expect([card().hidden, isOld()]).toEqual([false, false]);
+  expect(answer()).toContain("Victoria");
+});
+
+it.each([
+  [
+    "the calculation fails",
+    ({ requestId }: IsochroneResponse) =>
+      ({ type: "ERROR", requestId, message: "No" }) as const,
+  ],
+  [
+    "the area has no route",
+    (payload: IsochroneResponse) =>
+      ({ type: "ISOCHRONE_RESULT", payload: { ...payload, cells: [] } }) as const,
+  ],
+  [
+    "only buses that are still loading may reach the area",
+    (payload: IsochroneResponse) =>
+      ({ type: "ISOCHRONE_RESULT", payload: { ...payload, cells: [] } }) as const,
+    true,
+  ],
+])("hides old details if %s", async (_, change, withBuses = false) => {
+  compact = false;
+  hasBuses = withBuses;
+  await open(`?hex=${hatfield}`);
+  changeMap = change;
+  chooseWorkplace("Victoria");
+  expect(isOld()).toBe(true);
+  await settle();
+  expect([card().hidden, isOld()]).toEqual([true, false]);
+  expect(window.location.search.includes("hex=")).toBe(withBuses);
+});
+
+it("settles on the last of several quick changes", async () => {
+  compact = false;
+  await open(`?hex=${hatfield}`);
+  held = ["ISOCHRONE_RESULT", "EXPLAIN_RESULT"];
+  const old = answer();
+  for (const name of ["Victoria", "Bank", "Soho"]) {
+    chooseWorkplace(name);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect([card().hidden, isOld(), answer()]).toEqual([false, true, old]);
+  }
+  await sendAnswers();
+  expect([isOld(), answer()]).toEqual([true, old]);
+  // Change it again while the route for the last one is on its way.
+  chooseWorkplace("Mayfair");
+  await sendAnswers();
+  expect([isOld(), answer()]).toEqual([true, old]);
+  await sendAnswers();
+  expect(isOld()).toBe(false);
+  expect(answer()).toContain("Mayfair");
+});
+
+it("dims old details only once a calculation has taken a while", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  expect(css).toMatch(
+    /\.inspector-card--old :is\([^{]+\{ opacity: 0\.5; transition: opacity 150ms 150ms; \}/,
+  );
 });
 
 it("shrinks in a window that is too narrow, but not to print", async () => {
