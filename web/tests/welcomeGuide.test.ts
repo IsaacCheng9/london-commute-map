@@ -166,28 +166,13 @@ describe("welcome guide on app start", () => {
     window.dispatchEvent(new Event("pagehide"));
   });
 
-  it("opens on a first visit and leaves the URL alone", async () => {
-    await startApp("/");
-    expect(guide().open).toBe(true);
-    el(".welcome-guide__open").click();
-    expect(window.location.search).toBe("");
-  });
-
-  it("stays closed for a returning visitor", async () => {
-    window.localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, "1");
+  it("waits for About, even on a first visit", async () => {
     await startApp("/");
     expect(guide().open).toBe(false);
-  });
-
-  it("stays closed for a shared link, even one holding a default", async () => {
-    await startApp("/?mode=p90");
-    expect(guide().open).toBe(false);
-    expect(hasSeenWelcome()).toBe(false);
-  });
-
-  it("still opens when the URL holds only unrelated parameters", async () => {
-    await startApp("/?utm_source=newsletter");
+    el(".opening-screen .home-link").click();
+    el(".about-btn").click();
     expect(guide().open).toBe(true);
+    expect(guide().textContent).not.toContain("Reopen this guide");
   });
 
   it("applies an example and opens Top areas when it asks for them", async () => {

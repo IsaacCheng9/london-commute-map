@@ -297,6 +297,8 @@ export class ControlPanel {
   private readonly handlers: ControlPanelHandlers;
 
   public readonly searchContainer: HTMLDivElement;
+  /** Controls that the opening screen borrows, in the order it needs them. */
+  public readonly essentials: readonly HTMLElement[];
   public readonly quickTrips: QuickTripsSection;
   public readonly currentHome: CurrentHomeSection;
   public readonly flats?: FlatsSection;
@@ -1130,6 +1132,7 @@ export class ControlPanel {
       rentField,
     );
 
+    this.essentials = [this.pinASnapEl, hubAGrid, cutoffField, rentBedroomsGroup, rentField];
     // Add less common settings here, and count them in countMoreOptions.
     this.moreOptions = buildFold(
       "More options",

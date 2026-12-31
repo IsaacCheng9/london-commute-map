@@ -40,7 +40,7 @@ export interface LocationSearchOptions {
 }
 
 /** What the next chosen result becomes, instead of opening its area. */
-export type AddedPlace = "trip" | "home" | "flat";
+export type AddedPlace = "trip" | "home" | "flat" | "workplace";
 
 type RemoteQueryKind = "postcode" | "outcode" | "place";
 
@@ -52,6 +52,7 @@ const ADD_PLACEHOLDERS: Readonly<Record<AddedPlace, string>> = {
   trip: "Search for a place to add...",
   home: "Search for your current home...",
   flat: "Search for the flat's postcode...",
+  workplace: "Station, postcode or place",
 };
 
 const DEFAULT_NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
@@ -882,7 +883,7 @@ export class LocationSearch {
     // Catch Escape across the entire search subtree so focused result buttons
     // close the dropdown without bubbling to the global Escape handler.
     this.onRootKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && this.adding) {
+      if (event.key === "Escape" && this.adding && this.adding !== "workplace") {
         event.preventDefault();
         event.stopPropagation();
         this.clear();
@@ -909,7 +910,7 @@ export class LocationSearch {
         event.target instanceof Node &&
         !this.root.contains(event.target)
       ) {
-        if (this.adding) {
+        if (this.adding && this.adding !== "workplace") {
           this.clear();
         } else if (this.isOpen) {
           this.closeDropdown();
@@ -917,6 +918,11 @@ export class LocationSearch {
       }
     };
     document.addEventListener("pointerdown", this.onDocumentPointerDown);
+    // Uncover the opening screen's other choices when Tab moves on to them.
+    this.root.addEventListener("focusout", ({ relatedTarget }) => {
+      if (this.adding !== "workplace" || !(relatedTarget instanceof Node)) return;
+      if (!this.root.contains(relatedTarget)) this.closeDropdown();
+    });
   }
 
   public updateContext(context: {
@@ -955,15 +961,16 @@ export class LocationSearch {
 
   /** Make the next chosen result a quick trip, the current home or a flat. */
   public startAddingPlace(kind: AddedPlace = "trip"): void {
-    this.clear();
-    this.adding = kind;
-    this.inputEl.placeholder = ADD_PLACEHOLDERS[kind];
+    this.clear(kind);
     this.inputEl.focus();
   }
 
-  public clear(): void {
-    this.adding = null;
-    this.inputEl.placeholder = DEFAULT_PLACEHOLDER;
+  /** Empty the search box, and say what the next chosen result becomes. */
+  public clear(adding: AddedPlace | null = null): void {
+    this.adding = adding;
+    this.inputEl.placeholder = adding
+      ? ADD_PLACEHOLDERS[adding]
+      : DEFAULT_PLACEHOLDER;
     this.cancelPending();
     this.inputEl.value = "";
     this.clearBtn.hidden = true;
@@ -1369,7 +1376,11 @@ export class LocationSearch {
     }
 
     if (kind === "place" && remote === null) {
-      this.setFeedback("OpenStreetMap search is unavailable.");
+      this.setFeedback(
+        this.adding === "workplace"
+          ? "Search isn't working right now. Try a station or postcode."
+          : "OpenStreetMap search is unavailable.",
+      );
     } else if (remote !== null) {
       this.setFeedback(null);
     }
@@ -1472,6 +1483,9 @@ export class LocationSearch {
         this.results[0];
       if (chosen) {
         this.chooseInspect(chosen);
+      } else {
+        // Say again that nothing matched, in case the list was closed.
+        this.openDropdown();
       }
     }
   }
@@ -1482,6 +1496,7 @@ export class LocationSearch {
       this.clear();
       if (adding === "home") this.handlers.onSetHome?.(place);
       else if (adding === "flat") this.handlers.onAddFlat?.(place);
+      else if (adding === "workplace") this.handlers.onSetWorkplace("A", place);
       else this.handlers.onAddPlace?.(place);
       return;
     }
@@ -1537,7 +1552,7 @@ export class LocationSearch {
 
     const labelEl = document.createElement("span");
     labelEl.className = "search-result__label";
-    labelEl.textContent = `Search OpenStreetMap for "${trimmed}"`;
+    labelEl.textContent = `Search ${this.adding === "workplace" ? "all places" : "OpenStreetMap"} for "${trimmed}"`;
 
     const metaEl = document.createElement("span");
     metaEl.className = "search-result__meta";
@@ -1657,7 +1672,9 @@ export class LocationSearch {
           ? "Set as current home"
           : this.adding === "flat"
             ? "Save a flat here"
-            : "Add to quick trips";
+            : this.adding === "workplace"
+              ? "Set as workplace"
+              : "Add to quick trips";
       mainBtn.title = this.adding
         ? `${action}: ${place.label}`
         : `Check commute from ${place.label}`;

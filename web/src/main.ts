@@ -84,6 +84,7 @@ import {
   type AddedPlace,
   type SearchPlace,
 } from "./ui/search";
+import { OpeningScreen } from "./ui/openingScreen";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
 import {
   DEFAULT_MAX_ACCESS_MINS,
@@ -276,6 +277,7 @@ function bootstrap(): void {
   const flatStore = new FlatStore();
   let searchedPlace: SearchPlace | null = null;
   let movingFlat: Flat | undefined;
+  let openingScreen: OpeningScreen | undefined;
 
   function dismissInspectorForMobileSheet(): void {
     if (!isMobileViewport() || state.selectedHexId === null) {
@@ -600,6 +602,7 @@ function bootstrap(): void {
       changeOverlay(overlayMode);
     },
     onSelectHubA: (hub: OfficeHub) => {
+      if (openingScreen?.accept(hubToPinInput(hub), state.pinA) === false) return;
       setState({
         // Choosing the same preset again keeps its walk.
         pinA: state.pinA.hubId === hub.id ? state.pinA : hubToPinInput(hub),
@@ -1298,6 +1301,7 @@ function bootstrap(): void {
       void selectHex(h3Index);
     },
     onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => {
+      if (openingScreen?.accept(place, state.pinA) === false) return;
       const pin: PinInput = {
         lng: place.lng,
         lat: place.lat,
@@ -1319,7 +1323,7 @@ function bootstrap(): void {
         });
       }
       mapController.setInteractionMode("inspect");
-      flyTo(place.lng, place.lat, 12);
+      flyTo(place.lng, place.lat, openingScreen ? undefined : 12);
       void recomputeIsochrone();
     },
     onAddPlace: ({ lng, lat, label }: SearchPlace) => {
@@ -1582,6 +1586,7 @@ function bootstrap(): void {
   }
 
   function syncSearchPlacement(): void {
+    if (openingScreen) return;
     if (isMobileViewport()) {
       if (controlPanel.searchContainer.parentElement !== mobileSearchSlot) {
         mobileSearchSlot.appendChild(controlPanel.searchContainer);
@@ -2979,7 +2984,7 @@ function bootstrap(): void {
     }
   }
 
-  const welcomeGuide = new WelcomeGuide(bannerHost, (example) => {
+  new WelcomeGuide(bannerHost, (example) => {
     shortlistPanel.collapse();
     applySavedSearch(example);
     if (example.opensTopAreas) {
@@ -2992,7 +2997,10 @@ function bootstrap(): void {
   });
   // Open shared links straight on the map they describe.
   if (!hasUrlState(window.location.search) && !hasSeenWelcome()) {
-    welcomeGuide.open();
+    openingScreen = new OpeningScreen(controlPanel, locationSearch, () => {
+      openingScreen = undefined;
+      syncSearchPlacement();
+    });
   }
 
   void start();
