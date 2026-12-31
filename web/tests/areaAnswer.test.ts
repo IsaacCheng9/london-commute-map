@@ -317,12 +317,15 @@ describe("what stands out about an area", () => {
   });
 
   it("keeps room for the words while the area's crime could change them", () => {
-    const waiting = answer({ loading: true }, { areaFigures });
-    expect(waiting.standsOut).toBe("");
-    expect(
-      waiting.root.querySelector(".area-answer__stands-out")?.classList,
-    ).toContain("is-loading");
-    // Nothing follows if the areas' figures never arrived.
+    // The areas' own figures may still be loading too.
+    for (const figures of [areaFigures, undefined]) {
+      const waiting = answer({ loading: true }, { areaFigures: figures });
+      expect(waiting.standsOut).toBe("");
+      expect(
+        waiting.root.querySelector(".area-answer__stands-out")?.classList,
+      ).toContain("is-loading");
+    }
+    // Nothing follows if the map has no figures.
     expect(
       answer({ loading: true }, { areaFigures: null }).standsOut,
     ).toBeUndefined();

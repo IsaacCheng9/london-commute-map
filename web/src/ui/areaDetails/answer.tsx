@@ -55,7 +55,7 @@ export function Answer({
         </p>
       )}
       {/* Keep room for it meanwhile, as most areas have a sentence. */}
-      {loading && areaFigures && (
+      {loading && areaFigures !== null && (
         <p className="area-answer__stands-out is-loading" />
       )}
       {standsOut && <p className="area-answer__stands-out">{standsOut}.</p>}
