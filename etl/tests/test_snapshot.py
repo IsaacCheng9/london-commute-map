@@ -7,9 +7,10 @@ import json
 import os
 import struct
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -2493,6 +2494,100 @@ def test_build_snapshot_with_prebuilt_cycles_bin_and_rent_union(tmp_path: Path) 
     assert set(rents_df["hex_h3"].to_list()) == {walk_hex, cycle_hex}
 
 
+def test_build_and_publish_snapshot_with_drives(tmp_path: Path) -> None:
+    """Bundle h3_drives.bin, cover its areas, publish it and clear it away."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+    drive_hex = h3.str_to_int(h3.latlng_to_cell(51.5390, -0.1238, 9))
+    drives_bin = tmp_path / "drives.bin"
+    write_walks_bin(WalksTable((drive_hex,), (0, 1, 1, 1, 1), (0,), (20,)), drives_bin)
+    rents_bin = tmp_path / "rents.bin"
+    write_rents_bin(
+        pl.DataFrame(
+            [{name: None for name in RENTS_SCHEMA} | {"hex_h3": drive_hex}],
+            schema=RENTS_SCHEMA,
+        ),
+        rents_bin,
+    )
+    build = partial(
+        build_snapshot, stop_times_path=stop_times, osm_path=osm, snapshot_id="v1"
+    )
+
+    with_drives = build(
+        out_dir=tmp_path / "out",
+        drives_bin_path=drives_bin,
+        rents_bin_path=rents_bin,
+        trim_rents=True,
+    )
+
+    assert with_drives.manifest.to_dict()["hasDrives"] is True
+    assert (with_drives.drives_num_hexes, with_drives.drives_num_edges) == (1, 1)
+    assert (tmp_path / "out/h3_drives.bin").read_bytes() == drives_bin.read_bytes()
+    # Only driving reaches this area, and it still has its own rent.
+    assert with_drives.rents_num_hexes == 1
+
+    client = RecordingS3Client()
+    store = R2Store(R2Config("https://example.r2.test", "b", "i", "s"), client=client)
+    publish = partial(publish_snapshot, snapshot_dir=tmp_path / "out", store=store)
+    publish()
+    published = {key for _, key in client.objects}
+    copies = {"snapshots/v1/h3_drives.bin", "snapshots/v1/h3_drives.compact.bin"}
+    assert copies <= published
+    manifest = json.loads(client.objects["b", "snapshots/v1/manifest.json"])
+    assert "h3_drives.bin" in manifest["compactFiles"]
+
+    without = build(out_dir=tmp_path / "out")
+    assert "hasDrives" not in without.manifest.to_dict()
+    assert not (tmp_path / "out/h3_drives.bin").exists()
+    publish()
+    assert copies.isdisjoint(key for _, key in client.objects)
+
+
+def test_build_snapshot_builds_drives_and_checks_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Build h3_drives.bin from OSM, and reject bad options and files."""
+    stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
+    osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
+    out_dir = tmp_path / "out"
+    build = partial(build_snapshot, out_dir=out_dir, stop_times_path=stop_times)
+
+    # Every sample station is in London.
+    with pytest.raises(ValueError, match="--osm has no car parks"):
+        build(osm_path=osm, build_drives=True)
+    monkeypatch.setattr("commute_etl.drives.in_london", lambda lat, lon: False)
+    osm.write_text(
+        osm.read_text(encoding="utf-8").replace(
+            "</osm>",
+            '<node id="4" lat="51.5309" lon="-0.1238"><tag k="amenity" v="parking"/>'
+            '</node><way id="12"><nd ref="1"/><nd ref="3"/>'
+            '<tag k="highway" v="residential"/></way></osm>',
+        ),
+        encoding="utf-8",
+    )
+    result = build(osm_path=osm, build_drives=True)
+    assert result.manifest.has_drives is True
+    assert result.drives_num_edges > 0
+
+    drives_bin = out_dir / "h3_drives.bin"
+    walks_bin = out_dir / "h3_walks.bin"
+    with pytest.raises(ValueError, match="--build-drives cannot be combined"):
+        build(osm_path=osm, build_drives=True, drives_bin_path=drives_bin)
+    with pytest.raises(ValueError, match="--build-drives requires --osm"):
+        build(walks_bin_path=walks_bin, build_drives=True)
+
+    cell = h3.str_to_int(h3.latlng_to_cell(51.5390, -0.1238, 9))
+    write_walks_bin(WalksTable((cell,), (0, 1, 1, 1, 1), (0,), (21,)), drives_bin)
+    with pytest.raises(ValueError, match="Drive times exceed 20 minutes"):
+        validate_snapshot_dir(out_dir)
+    write_walks_bin(WalksTable((), (0, 0), (), ()), drives_bin)
+    with pytest.raises(ValueError, match="Drive table station count"):
+        validate_snapshot_dir(out_dir)
+    drives_bin.unlink()
+    with pytest.raises(ValueError, match="hasDrives is true"):
+        validate_snapshot_dir(out_dir)
+
+
 def test_build_snapshot_cleans_stale_cycles_bin_only_after_valid_rebuild(
     tmp_path: Path,
 ) -> None:
@@ -2773,6 +2868,14 @@ def test_manifest_and_validate_snapshot_dir_cycles_invariants(
         validate_snapshot_dir(snap_dir)
 
 
+def _stale_keys(folders: Collection[str], *filenames: str) -> list[str]:
+    """List the keys of files and their compact copies, in alphabetical order."""
+    copied = (SNAPSHOT_CYCLES_FILE, "h3_drives.bin", *SNAPSHOT_BUSES_FILES)
+    copies = [n.replace(".bin", ".compact.bin") for n in filenames if n in copied]
+    names = (*filenames, *copies)
+    return sorted(f"snapshots/{folder}/{name}" for folder in folders for name in names)
+
+
 def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
     tmp_path: Path,
 ) -> None:
@@ -2811,24 +2914,15 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
     )
     versioned_cycles = f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}"
     latest_cycles = f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}"
-    expected_optional_deletes = [
-        f"snapshots/2026-12-28/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
-        f"snapshots/2026-12-28/{SNAPSHOT_BUSES_WALKS_FILE}",
-        f"snapshots/latest/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
-        f"snapshots/latest/{SNAPSHOT_BUSES_WALKS_FILE}",
-        f"snapshots/2026-12-28/{SNAPSHOT_CRIME_FILE}",
-        f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
-        f"snapshots/2026-12-28/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
-        f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
-        f"snapshots/2026-12-28/{SNAPSHOT_PLACES_FILE}",
-        f"snapshots/latest/{SNAPSHOT_PLACES_FILE}",
-    ]
-    compact_bus_deletes = [
-        f"snapshots/{folder}/{name}.compact.bin"
-        for folder in ("2026-12-28", "latest")
-        for name in ("timetable_buses", "h3_walks_buses")
-    ]
-    assert client.delete_log == [expected_optional_deletes + compact_bus_deletes]
+    folders = ("2026-12-28", "latest")
+    others = (
+        "h3_drives.bin",
+        *SNAPSHOT_BUSES_FILES,
+        SNAPSHOT_CRIME_FILE,
+        SNAPSHOT_NEIGHBOURHOOD_FILE,
+        SNAPSHOT_PLACES_FILE,
+    )
+    assert sorted(*client.delete_log) == _stale_keys(folders, *others)
     assert (bucket, versioned_cycles) in client.objects
     assert (bucket, latest_cycles) in client.objects
 
@@ -2841,17 +2935,9 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
         store=store,
     )
 
-    assert client.delete_log == [
-        [
-            versioned_cycles,
-            latest_cycles,
-            *expected_optional_deletes,
-            "snapshots/2026-12-28/h3_cycles.compact.bin",
-            *compact_bus_deletes[:2],
-            "snapshots/latest/h3_cycles.compact.bin",
-            *compact_bus_deletes[2:],
-        ]
-    ]
+    assert sorted(*client.delete_log) == _stale_keys(
+        folders, SNAPSHOT_CYCLES_FILE, *others
+    )
     assert (bucket, versioned_cycles) not in client.objects
     assert (bucket, latest_cycles) not in client.objects
     assert (bucket, "snapshots/2026-12-28/manifest.json") in client.objects
@@ -2917,19 +3003,15 @@ def test_publish_snapshot_walk_only_without_latest_keeps_latest_cycles(
 
     versioned_cycles = f"snapshots/2026-12-28/{SNAPSHOT_CYCLES_FILE}"
     latest_cycles = f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}"
-    assert client.delete_log == [
-        [
-            versioned_cycles,
-            f"snapshots/2026-12-28/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
-            f"snapshots/2026-12-28/{SNAPSHOT_BUSES_WALKS_FILE}",
-            f"snapshots/2026-12-28/{SNAPSHOT_CRIME_FILE}",
-            f"snapshots/2026-12-28/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
-            f"snapshots/2026-12-28/{SNAPSHOT_PLACES_FILE}",
-            "snapshots/2026-12-28/h3_cycles.compact.bin",
-            "snapshots/2026-12-28/timetable_buses.compact.bin",
-            "snapshots/2026-12-28/h3_walks_buses.compact.bin",
-        ]
-    ]
+    assert sorted(*client.delete_log) == _stale_keys(
+        ["2026-12-28"],
+        SNAPSHOT_CYCLES_FILE,
+        "h3_drives.bin",
+        *SNAPSHOT_BUSES_FILES,
+        SNAPSHOT_CRIME_FILE,
+        SNAPSHOT_NEIGHBOURHOOD_FILE,
+        SNAPSHOT_PLACES_FILE,
+    )
     assert (bucket, versioned_cycles) not in client.objects
     assert (bucket, latest_cycles) in client.objects
 
@@ -3660,16 +3742,14 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
         store=store,
     )
     # With cycles and buses present, absent crime/neighbourhood bins delete.
-    assert client.delete_log == [
-        [
-            f"snapshots/2027-01-19/{SNAPSHOT_CRIME_FILE}",
-            f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
-            f"snapshots/2027-01-19/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
-            f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
-            f"snapshots/2027-01-19/{SNAPSHOT_PLACES_FILE}",
-            f"snapshots/latest/{SNAPSHOT_PLACES_FILE}",
-        ]
-    ]
+    folders = ("2027-01-19", "latest")
+    others = (
+        "h3_drives.bin",
+        SNAPSHOT_CRIME_FILE,
+        SNAPSHOT_NEIGHBOURHOOD_FILE,
+        SNAPSHOT_PLACES_FILE,
+    )
+    assert sorted(*client.delete_log) == _stale_keys(folders, *others)
     client.delete_log.clear()
     expected_order = (
         *SNAPSHOT_BINARY_FILES,
@@ -3696,18 +3776,9 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
         f"snapshots/latest/{SNAPSHOT_BUSES_TIMETABLE_FILE}",
         f"snapshots/latest/{SNAPSHOT_BUSES_WALKS_FILE}",
     ]
-    assert client.delete_log == [
-        [
-            *stale_bus_keys,
-            f"snapshots/2027-01-19/{SNAPSHOT_CRIME_FILE}",
-            f"snapshots/latest/{SNAPSHOT_CRIME_FILE}",
-            f"snapshots/2027-01-19/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
-            f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
-            f"snapshots/2027-01-19/{SNAPSHOT_PLACES_FILE}",
-            f"snapshots/latest/{SNAPSHOT_PLACES_FILE}",
-            *(key.replace(".bin", ".compact.bin") for key in stale_bus_keys),
-        ]
-    ]
+    assert sorted(*client.delete_log) == _stale_keys(
+        folders, *SNAPSHOT_BUSES_FILES, *others
+    )
     for key in stale_bus_keys:
         assert (bucket, key) not in client.objects
 
