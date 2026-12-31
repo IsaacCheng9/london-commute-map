@@ -42,6 +42,16 @@ const second = "89195da6807ffff";
 const farringdonHex = "89194ad329bffff";
 const walkAlternativeHex = "89194ad3283ffff";
 
+const risk = (route_name: string) => ({
+  route_name,
+  from_stop_name: "Barbican (Circle)",
+  to_stop_name: "King's Cross St. Pancras (Circle)",
+  p_cancel_bps: 200,
+  p90_delay_s: 480,
+});
+const describeRisk = (route: string) =>
+  `Biggest risk – ${route}: Barbican → King's Cross St. Pancras, 2.0% cancelled, 8 min late on a bad day (P90)`;
+
 async function setupWasm(
   extra: Partial<RemoteSnapshotBundle> = {},
   loadPlaces?: typeof loadNearestPlaces,
@@ -76,7 +86,7 @@ async function setupWasm(
         scheduled_mins: direction ? (stop ? 32 : 40) : 15,
         p50_mins: 18,
         p90_mins: 25,
-        dominant_risk: { summary: "Risk" },
+        dominant_risk: risk("Risk"),
         legs: [
           {
             kind: "Transit" as const,
@@ -338,7 +348,7 @@ describe("routerWorker message handler", () => {
         walkMins: 5,
         medianRentGbp: 2100,
         p90Mins: 25,
-        degradationDriver: "Risk",
+        degradationDriver: describeRisk("Risk"),
         reliabilityNotice:
           "Based on average delays, not today's service. See About.",
         legs: [
@@ -986,7 +996,7 @@ describe("routerWorker message handler", () => {
         scheduled_mins: 15,
         p50_mins: 18,
         p90_mins: 25,
-        dominant_risk: { summary: "Risk" },
+        dominant_risk: risk("Risk"),
         legs: [
           {
             kind: "Transfer" as const,
@@ -1217,7 +1227,7 @@ describe("routerWorker message handler", () => {
         scheduled_mins: 22,
         p50_mins: 24,
         p90_mins: 29,
-        dominant_risk: { summary: "Risk" },
+        dominant_risk: risk("Risk"),
         legs: [
           {
             kind: "Transfer" as const,
@@ -1447,7 +1457,7 @@ describe("routerWorker message handler", () => {
             scheduled_mins: direction ? 65535 : 14,
             p50_mins: direction ? 65535 : 22,
             p90_mins: direction ? 65535 : 42,
-            dominant_risk: { summary: "Thameslink delays" },
+            dominant_risk: risk("Thameslink delays"),
             legs: direction
               ? []
               : [
@@ -1474,10 +1484,7 @@ describe("routerWorker message handler", () => {
             p50_mins: 24,
             p90_mins: 45,
             // Match the engine's own wording, from monte_carlo.rs.
-            dominant_risk: {
-              summary:
-                "Circle line (Barbican -> King's Cross St. Pancras): 2.0% cancel, P90 +8m delay",
-            },
+            dominant_risk: risk("Circle line"),
             legs: [
               {
                 kind: "Transit" as const,
@@ -1500,7 +1507,7 @@ describe("routerWorker message handler", () => {
           scheduled_mins: 20,
           p50_mins: 26,
           p90_mins: 36,
-          dominant_risk: { summary: "Elizabeth line delays" },
+          dominant_risk: risk("Elizabeth line delays"),
           legs: [
             {
               kind: "Transit" as const,
@@ -1588,7 +1595,7 @@ describe("routerWorker message handler", () => {
         bestStationName: "Farringdon",
         walkMins: 4,
         directWalkMins: 30,
-        degradationDriver: "Thameslink delays",
+        degradationDriver: describeRisk("Thameslink delays"),
         legs: [{ routeName: "Thameslink" }],
       },
     });
@@ -1669,7 +1676,7 @@ describe("routerWorker message handler", () => {
         p90Mins: 45,
         legs: [{ routeName: "Circle line" }],
         degradationDriver:
-          "Biggest delay risk: Circle line (Barbican -> King's Cross St. Pancras): 2.0% cancelled, 8 min late on a bad day (P90)",
+          "Biggest risk – Circle line: Barbican → King's Cross St. Pancras, 2.0% cancelled, 8 min late on a bad day (P90)",
       },
     });
 
@@ -1718,8 +1725,7 @@ describe("routerWorker message handler", () => {
         pinBStationName: "Farringdon",
         pinBWalkMins: 4,
         pinBLegs: [{ routeName: "Elizabeth line" }],
-        degradationDriver:
-          "The longer commute is for Canary Wharf. Elizabeth line delays",
+        degradationDriver: `The longer commute is for Canary Wharf. ${describeRisk("Elizabeth line delays")}`,
       },
     });
     expect(
@@ -1983,7 +1989,7 @@ describe("routerWorker message handler", () => {
           scheduled_mins: 15,
           p50_mins: 18,
           p90_mins: 25,
-          dominant_risk: { summary: "Risk" },
+          dominant_risk: risk("Risk"),
           legs: [],
         })),
       };
@@ -2385,7 +2391,7 @@ describe("routerWorker message handler", () => {
             scheduled_mins: stop === 1 ? 24 : 20,
             p50_mins: stop === 1 ? 27 : 22,
             p90_mins: stop === 1 ? 31 : 25,
-            dominant_risk: { summary: "Low delay risk" },
+            dominant_risk: risk("Low delay risk"),
             legs: [
               {
                 kind: "Transit" as const,
@@ -3391,7 +3397,7 @@ describe("routerWorker message handler", () => {
           scheduled_mins: number;
           p50_mins: number;
           p90_mins: number;
-          dominant_risk?: { summary: string };
+          dominant_risk?: ReturnType<typeof risk>;
           legs: never[];
         } => ({
           hex_index: BigInt(id),
@@ -3700,7 +3706,7 @@ describe("routerWorker message handler", () => {
         scheduled_mins: 22,
         p50_mins: 25,
         p90_mins: 30,
-        dominant_risk: { summary: "Fast Express is faster despite longer walk" },
+        dominant_risk: risk("Fast Express is faster despite longer walk"),
         legs: [],
       })),
     };
@@ -4557,7 +4563,7 @@ describe("routerWorker message handler", () => {
         scheduled_mins: 15,
         p50_mins: 18,
         p90_mins: 25,
-        dominant_risk: { summary: "Rail risk" },
+        dominant_risk: risk("Rail risk"),
         legs: [
           {
             kind: "Transit" as const,
@@ -4609,7 +4615,7 @@ describe("routerWorker message handler", () => {
         scheduled_mins: 22,
         p50_mins: 25,
         p90_mins: 31,
-        dominant_risk: { summary: "Bus congestion risk" },
+        dominant_risk: risk("Bus congestion risk"),
         legs: [
           {
             kind: "Transit" as const,
@@ -5081,7 +5087,7 @@ describe("routerWorker message handler", () => {
               scheduled_mins: 12,
               p50_mins: 14,
               p90_mins: 18,
-              dominant_risk: { summary: "Rail risk" },
+              dominant_risk: risk("Rail risk"),
               legs: [
                 {
                   kind: "Transit" as const,
@@ -5107,7 +5113,7 @@ describe("routerWorker message handler", () => {
               scheduled_mins: 24,
               p50_mins: 28,
               p90_mins: 32,
-              dominant_risk: { summary: "Slower rail risk" },
+              dominant_risk: risk("Slower rail risk"),
               legs: [
                 {
                   kind: "Transit" as const,
@@ -5133,7 +5139,7 @@ describe("routerWorker message handler", () => {
               scheduled_mins: hexId === 4 ? 22 : 20,
               p50_mins: 24,
               p90_mins: 26,
-              dominant_risk: { summary: "Tie-break rail risk" },
+              dominant_risk: risk("Tie-break rail risk"),
               legs: [
                 {
                   kind: "Transit" as const,
@@ -5169,7 +5175,7 @@ describe("routerWorker message handler", () => {
               scheduled_mins: 30,
               p50_mins: 33,
               p90_mins: 40,
-              dominant_risk: { summary: "Bus risk" },
+              dominant_risk: risk("Bus risk"),
               legs: [
                 {
                   kind: "Transit" as const,
@@ -5195,7 +5201,7 @@ describe("routerWorker message handler", () => {
               scheduled_mins: 17,
               p50_mins: 20,
               p90_mins: 23,
-              dominant_risk: { summary: "Faster bus risk" },
+              dominant_risk: risk("Faster bus risk"),
               legs: [
                 {
                   kind: "Transit" as const,
@@ -5221,7 +5227,7 @@ describe("routerWorker message handler", () => {
               scheduled_mins: 28,
               p50_mins: 30,
               p90_mins: 32,
-              dominant_risk: { summary: "Tie-break bus risk" },
+              dominant_risk: risk("Tie-break bus risk"),
               legs: [
                 {
                   kind: "Transit" as const,
@@ -5246,7 +5252,7 @@ describe("routerWorker message handler", () => {
             scheduled_mins: 20,
             p50_mins: 22,
             p90_mins: 28,
-            dominant_risk: { summary: "Bus congestion risk" },
+            dominant_risk: risk("Bus congestion risk"),
             legs: [
               {
                 kind: "Transit" as const,
@@ -5271,7 +5277,7 @@ describe("routerWorker message handler", () => {
           scheduled_mins: 16,
           p50_mins: 18,
           p90_mins: 21,
-          dominant_risk: { summary: "Hub rail risk" },
+          dominant_risk: risk("Hub rail risk"),
           legs: [
             {
               kind: "Transit" as const,
@@ -5366,7 +5372,7 @@ describe("routerWorker message handler", () => {
       pinAOfficeStationName: "Canary Wharf",
       pinAOfficeWalkMins: 8,
       p90Mins: 26,
-      degradationDriver: "Rail risk",
+      degradationDriver: describeRisk("Rail risk"),
     });
     expect(railExp.legs[0]?.mode).toBe("tube");
 
@@ -5382,7 +5388,7 @@ describe("routerWorker message handler", () => {
       pinAOfficeStationName: "Westferry Road (Bus)",
       pinAOfficeWalkMins: 2,
       p90Mins: 30,
-      degradationDriver: "Bus congestion risk",
+      degradationDriver: describeRisk("Bus congestion risk"),
     });
     expect(busExp.legs[0]?.mode).toBe("bus");
 
@@ -5399,7 +5405,7 @@ describe("routerWorker message handler", () => {
       pinAOfficeStationName: "Westferry Road (Bus)",
       pinAOfficeWalkMins: 2,
       p90Mins: 25,
-      degradationDriver: "Faster bus risk",
+      degradationDriver: describeRisk("Faster bus risk"),
     });
     expect(busFasterExp.legs[0]?.mode).toBe("bus");
 
@@ -5416,7 +5422,7 @@ describe("routerWorker message handler", () => {
       pinAOfficeStationName: "Westferry Road (Bus)",
       pinAOfficeWalkMins: 2,
       p90Mins: 34,
-      degradationDriver: "Tie-break bus risk",
+      degradationDriver: describeRisk("Tie-break bus risk"),
     });
     expect(walkTieExp.legs[0]?.mode).toBe("bus");
 
@@ -5433,7 +5439,7 @@ describe("routerWorker message handler", () => {
       pinAOfficeStationName: "Canary Wharf",
       pinAOfficeWalkMins: 8,
       p90Mins: 34,
-      degradationDriver: "Tie-break rail risk",
+      degradationDriver: describeRisk("Tie-break rail risk"),
     });
     expect(scheduledTieExp.legs[0]?.mode).toBe("dlr");
 
@@ -6560,7 +6566,7 @@ describe("routerWorker message handler", () => {
         scheduled_mins: 15,
         p50_mins: 18,
         p90_mins: 24,
-        dominant_risk: { summary: "Low risk" },
+        dominant_risk: risk("Low risk"),
         legs: [],
       })),
     });

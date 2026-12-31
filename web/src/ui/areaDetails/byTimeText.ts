@@ -79,7 +79,7 @@ export function describeByTime(
   const doubtful = bars.filter(({ isDoubtful }) => isDoubtful);
   const missing = bars.filter((bar) => bar.mins === null && !bar.isDoubtful);
   const notes = [
-    `Minutes from door to door with no delays${twoWorkplaces ? ", for the longer of the two commutes" : ""}.`,
+    `Minutes from door to door${twoWorkplaces ? ", for the longer of the two commutes" : ""}.`,
     doubtful.length > 0 &&
       `The map's timetable ${homebound ? "ends" : "starts"} at ${formatClockMins(edge)}, so ${list(doubtful)} may be missing or look too slow.`,
     missing.length > 0 && `No journey found for ${list(missing)}.`,

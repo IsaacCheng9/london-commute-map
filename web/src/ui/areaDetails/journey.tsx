@@ -25,8 +25,10 @@ import {
   MODE_LABELS,
   describeLegDelays,
   describeRoute,
+  describeStops,
   findDisruption,
   listSteps,
+  nameRoute,
   type WalkStep,
 } from "./journeyText";
 
@@ -65,7 +67,7 @@ function Ride({
               {MODE_LABELS[mode]}
             </span>
           )}
-          <strong className="leg-item__route">{routeName}</strong>
+          <strong className="leg-item__route">{nameRoute(leg)}</strong>
           {disruption && (
             <span
               className={`leg-live-badge leg-live-badge--${disruption.severity}`}
@@ -78,9 +80,7 @@ function Ride({
         <span className="leg-item__mins">{`${leg.durationMins} min`}</span>
       </div>
       {(mode || !isBackup) && (
-        <div className="leg-item__stops">
-          {`${leg.fromStop} \u2192 ${leg.toStop}`}
-        </div>
+        <div className="leg-item__stops">{describeStops(leg)}</div>
       )}
       {delays && <div className="leg-item__metrics">{delays}</div>}
     </li>

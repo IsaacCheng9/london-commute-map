@@ -9,7 +9,7 @@ import type {
   SchoolWalks,
 } from "../../worker/types";
 import { Explain } from "../explain";
-import { airReading, notes } from "../figureInfo";
+import { AIR_UNIT, airReading, notes, rateAir } from "../figureInfo";
 import {
   formatMedianSpeed,
   getAmenitiesNote,
@@ -151,13 +151,20 @@ function getBroadband(area: NeighbourhoodSummary): AreaRow {
 }
 
 function getAir({ no2Ugm3, pm25Ugm3 }: NeighbourhoodSummary): AreaRow {
-  const no2 = airReading("no2", no2Ugm3);
-  const pm25 = airReading("pm25", pm25Ugm3);
+  const no2 = rateAir("no2", no2Ugm3);
+  const pm25 = rateAir("pm25", pm25Ugm3);
   return {
     key: "air",
     label: "Air Quality",
     note: notes.air,
-    value: join(no2 && `NO\u2082 ${no2}`, pm25 && `PM2.5 ${pm25}`),
+    // Say a rating that they share only once.
+    value:
+      no2 && no2.rating === pm25?.rating
+        ? `${no2.rating}: NO\u2082 ${no2.amount} \u00b7 PM2.5 ${pm25.amount} ${AIR_UNIT}`
+        : join(
+            no2 && `NO\u2082 ${airReading("no2", no2Ugm3)}`,
+            pm25 && `PM2.5 ${airReading("pm25", pm25Ugm3)}`,
+          ),
   };
 }
 

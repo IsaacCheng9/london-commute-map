@@ -1478,7 +1478,7 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(el(".inspector-card .inspector-section > h4").textContent).toBe(
-      "Commute Times (Weekday Morning \u00b7 by 08:30)",
+      "Times (Weekday Morning \u00b7 by 08:30)",
     );
 
     // Switch to evening: Leave at 17:30, 13 options from 16:30 to 19:30.
@@ -1534,7 +1534,7 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(el(".inspector-card .inspector-section > h4").textContent).toBe(
-      "Commute Times (Weekday Evening \u00b7 from 18:00)",
+      "Times (Weekday Evening \u00b7 from 18:00)",
     );
   });
 
