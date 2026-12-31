@@ -201,7 +201,7 @@ python3 scripts/check_dates.py 2027-03-01
 [check-times.yml](../.github/workflows/check-times.yml) asks TfL's Journey Planner for 30 fixed journeys on the 2nd of each month, and works out the same ones from the published map data with the live site's routing engine. It fails, and GitHub emails you, if a refresh has quietly made the times wrong:
 
 - **Journeys that moved** – since times were last accepted, one journey has moved by at least 10 minutes, or two by at least 5, when TfL's times didn't
-- **Trains that are missing** – the map lacks more than 15% of the Elizabeth line, Overground and National Rail trains in TfL's answers, for example because every time is 20 minutes out
+- **Trains that are missing** – the map lacks more than 15% of the Elizabeth line, Overground and National Rail trains in TfL's answers, for example because every time is 20 minutes out, or no longer knows the names of their stations
 - **Could not check** – TfL, the map data or the engine couldn't be read, which says nothing about the times. Run it again later from the **Actions** tab, unless the summary says that the engine did not run. In that case, [map_times.mjs](../scripts/map_times.mjs) probably needs to match a change to the engine
 
 Engineering work or an odd answer from TfL doesn't fail it, because the map hasn't moved. It would miss the loss of the Circle line, EMR or Gatwick Express, and possibly the Hammersmith & City line, because other trains on the same tracks take nearly as long.

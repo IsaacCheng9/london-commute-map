@@ -262,8 +262,8 @@ def test_allows_a_few_missing_trains(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(check_times.CannotCheckError):
         check_times.find_missing_trains([_answer(*trains[1:])], trains)
     # The map may have changed how it writes the names of stations.
-    with pytest.raises(check_times.CannotCheckError, match="only 0 of the 40"):
-        check_times.find_missing_trains(answers, [f"A (x) 07:{m}" for m in range(60)])
+    renamed = [f"A (x) 07:{minute}" for minute in range(60)]
+    assert "only 0 of the 40" in check_times.find_missing_trains(answers, renamed)[0]
 
 
 def test_asks_for_the_timetables_own_weekday() -> None:
