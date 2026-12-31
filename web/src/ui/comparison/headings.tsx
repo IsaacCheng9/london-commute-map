@@ -34,8 +34,9 @@ function passFocusOn(button: HTMLElement): HTMLElement | undefined {
  */
 function uncover(button: HTMLElement): void {
   const corner = button.closest("tr")?.cells[0];
-  if (!corner) return;
-  const scroller = button.closest(".comparison-table-wrap")!;
+  const scroller = button.closest(".comparison-table-wrap");
+  // Removing a column can close the table, which takes the button with it.
+  if (!corner || !scroller) return;
   const { left, top } = button.getBoundingClientRect();
   const covered = corner.getBoundingClientRect().right - left;
   if (covered > 0) scroller.scrollLeft -= covered;
