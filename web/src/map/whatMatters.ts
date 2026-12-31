@@ -20,18 +20,6 @@ const GOOD_ENOUGH_RANK = 0.7;
 /** Count an unknown figure as halfway, as it is neither good nor bad. */
 const UNKNOWN_SCORE = 0.5;
 
-/** Say why something can't be ticked, or return nothing if it can. */
-export function whyOff(
-  figures: AreaFigures | null | undefined,
-  key: AspectKey,
-  school: SchoolKey,
-): string | undefined {
-  // The figures are null once their file has failed, as opposed to loading.
-  const canTick =
-    figures === undefined || (figures && rankAspect(figures, key, school));
-  return canTick ? undefined : "Not available in this map's data";
-}
-
 export interface WhatMattersRanking {
   /** Name these, such as 'Quiet streets, A park nearby'. */
   readonly label: string;

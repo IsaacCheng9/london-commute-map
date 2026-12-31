@@ -50,7 +50,7 @@ export const notes = {
   people:
     "Who lives nearby is from the March 2021 Census. That was during a lockdown, so some students and renters may have been counted elsewhere. Quiet areas count people up to about 900 metres away, and have no figures if there are still too few. Ages 15 to 19 and 50 to 64 aren't shown.",
   best:
-    "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Each station appears once.",
+    "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Anything you tick in the filters under What matters to you counts for 40%. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Each station appears once.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
   green:

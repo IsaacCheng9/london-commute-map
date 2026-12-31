@@ -24,11 +24,22 @@ export interface AreaRow {
   readonly costs: readonly (Fact | false)[];
 }
 
-/** Give the walk to a park and the noise, once their file has loaded. */
+/**
+ * Give what matters to someone, or the walk to a park and the noise if they
+ * haven't said. Leave out what isn't known until the figures have loaded.
+ */
 function describeSurroundings(
   hexId: string,
-  figures: ShortlistPanelViewState["areaFigures"],
+  {
+    areaFigures: figures,
+    sortBy,
+    whatMatters,
+  }: Pick<ShortlistPanelViewState, "areaFigures" | "sortBy" | "whatMatters">,
 ): readonly (Fact | false)[] {
+  if (whatMatters) {
+    const text = whatMatters.explain(hexId);
+    return [{ id: "matters", text, isPrimary: sortBy === "best" }];
+  }
   if (!figures) return [];
   const read = (key: "parks" | "quiet") =>
     readAspect(figures, key, DEFAULT_SCHOOL_KEY)(hexId);
@@ -45,11 +56,9 @@ function describeSurroundings(
 
 export function describeArea(
   area: ShortlistArea,
-  {
-    sortBy,
-    areaFigures,
-  }: Pick<ShortlistPanelViewState, "sortBy" | "areaFigures">,
+  view: Pick<ShortlistPanelViewState, "areaFigures" | "sortBy" | "whatMatters">,
 ): AreaRow {
+  const { sortBy } = view;
   const { activeMins, crimeRatePer1k, rentGbp, totalGbp, walkMins } = area;
   const name = tidyAreaName(area.stationName);
   return {
@@ -68,7 +77,7 @@ export function describeArea(
         id: "crime",
         text: `${Math.max(1, Math.round(crimeRatePer1k))}/1k`,
       },
-      ...describeSurroundings(area.hexId, areaFigures),
+      ...describeSurroundings(area.hexId, view),
     ],
     costs: [
       {

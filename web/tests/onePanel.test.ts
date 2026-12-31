@@ -1479,6 +1479,74 @@ it("adds who lives nearby to the expanded Top areas once the file arrives", asyn
   expect(row().some((text) => /\d+%/.test(text))).toBe(true);
 });
 
+it("ranks Top areas by what matters as soon as it is ticked", async () => {
+  compact = false;
+  // Leave every other area unknown, which counts as halfway.
+  extras = {
+    areaFigures: {
+      h3Indexes: [hatfield, stratford],
+      noiseDb: Uint8Array.of(40, 70),
+      schoolWalkMins: {},
+    },
+  };
+  await open("?sort=rent");
+  el(".shortlist-toggle").click();
+  const names = listNames;
+  const box = el('.what-matters [value="quiet"]') as HTMLInputElement;
+  const sortBy = (sort: string) => el(`[data-shortlist-sort="${sort}"]`).click();
+  expect(el('.what-matters [value="gym"]').closest("[hidden]")).not.toBeNull();
+  sortBy("best");
+  await settle();
+  const before = names();
+  expect(before[0]).not.toBe("Hatfield");
+  sortBy("rent");
+  await settle();
+
+  // Only Best match counts it, so go back to that rather than do nothing.
+  box.click();
+  await settle();
+  expect(window.location.search).toBe("?matters=quiet");
+  expect(names()[0]).toBe("Hatfield");
+  expect(texts(".shortlist-row__matters")[0]).toBe("40 dB");
+
+  // The file names it too.
+  const saved = vi.fn((_: Blob) => "blob:list");
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: saved, revokeObjectURL: vi.fn() }));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue();
+  el('[data-shortlist-export="csv"]').click();
+  expect(await saved.mock.lastCall![0].text()).toMatch(
+    /What matters: Quiet streets\r\n1,Hatfield,.*,40 dB\r\n/,
+  );
+
+  // Taking it away brings the old list back, in whatever order it has.
+  box.click();
+  await settle();
+  expect(names()).toEqual(before);
+  box.click();
+  sortBy("rent");
+  box.click();
+  await settle();
+  expect(window.location.search).toBe("?sort=rent");
+});
+
+it("ranks Top areas by the chosen kind of school", async () => {
+  compact = false;
+  // Each area is the best one for only one of the two kinds.
+  extras = {
+    areaFigures: {
+      h3Indexes: [hatfield, stratford],
+      schoolWalkMins: {
+        good_any: Uint8Array.of(30, 2),
+        good_primary: Uint8Array.of(3, 40),
+      },
+    },
+  };
+  await open("?matters=schools&school=good_primary");
+  el(".shortlist-toggle").click();
+  expect(listNames()[0]).toBe("Hatfield");
+  expect(texts(".shortlist-row__matters")[0]).toBe("good primary school 3 min");
+});
+
 it("follows the ranking and settings in the expanded Top areas, but not once it shrinks", async () => {
   compact = false;
   await open("");

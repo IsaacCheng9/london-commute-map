@@ -22,7 +22,7 @@ export interface ShortlistExportContext {
   readonly hasCrime?: boolean;
   readonly areaLimitsLabel?: string;
   /** What people said matters, and how each area does on it. */
-  readonly whatMatters?: Pick<WhatMattersRanking, "label" | "explain">;
+  readonly whatMatters?: Pick<WhatMattersRanking, "label" | "explain"> | null;
 }
 
 const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;

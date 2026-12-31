@@ -1,6 +1,7 @@
 /** Pick the best area around each station, and rank those. */
 import { cellToLatLng } from "h3-js";
 import { isWithinCrimeLimit } from "../../map/hexLayer";
+import type { WhatMattersRanking } from "../../map/whatMatters";
 import {
   DEFAULT_RENT_BEDROOM_BAND,
   getModeMinutes,
@@ -56,6 +57,8 @@ export interface BuildTopAreasShortlistOptions {
   readonly hasCrime?: boolean;
   readonly sortBy?: ShortlistSortBy;
   readonly weights?: ShortlistWeights;
+  /** What else Best match counts, or null for nothing. */
+  readonly whatMatters?: WhatMattersRanking | null;
   readonly limit?: number;
   readonly allowedAreas?: ReadonlySet<string> | null;
   /** Monthly total by area where known, or null until worked out. */
@@ -344,6 +347,12 @@ export function buildTopAreasShortlist(
 
   if (sortBy === "best") {
     assignBestMatchScores(eligible, options.maxCutoffMins, options.weights);
+    if (options.whatMatters) {
+      const { blend } = options.whatMatters;
+      for (const area of eligible) {
+        area.bestScore = blend(area.bestScore, area.hexId);
+      }
+    }
   }
 
   const bestByStation = new Map<string, CandidateArea>();

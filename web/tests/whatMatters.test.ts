@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rankWhatMatters, whyOff } from "../src/map/whatMatters";
+import { rankWhatMatters } from "../src/map/whatMatters";
 import type { AspectKey } from "../src/map/areaAspects";
 import type { AreaFigures } from "../src/worker/types";
 
@@ -78,15 +78,5 @@ describe("rankWhatMatters", () => {
       "noise unknown, air quality unknown, no park within 5 km, no good school within 5 km",
     );
     expect(rank("parks").explain("elsewhere")).toBe("park unknown");
-  });
-});
-
-describe("whyOff", () => {
-  it("gives a reason once the data has loaded without an answer", () => {
-    const reason = "Not available in this map's data";
-    expect(whyOff(figures, "gym", "good_any")).toBe(reason);
-    expect(whyOff(null, "quiet", "good_any")).toBe(reason);
-    expect(whyOff(figures, "quiet", "good_any")).toBeUndefined();
-    expect(whyOff(undefined, "quiet", "good_any")).toBeUndefined();
   });
 });

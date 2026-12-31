@@ -456,6 +456,7 @@ describe("area limits in the app", () => {
         maxRentGbp: null,
         sortBy: state.shortlistSort,
         weights: state.shortlistWeights,
+        whatMatters: null,
         allowedAreas,
       }).map((area) =>
         area.isApproximateStation ? `Near ${area.stationName}` : area.stationName,

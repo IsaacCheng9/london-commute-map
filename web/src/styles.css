@@ -1178,7 +1178,8 @@ body {
 }
 
 .panel-toggles-row,
-.access-ways__boxes {
+.access-ways__boxes,
+.what-matters__boxes {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1187,6 +1188,7 @@ body {
 
 .bus-toggle,
 .access-way,
+.what-matters__box,
 .transit-lines-toggle {
   flex: 1 1 auto;
   display: flex;
@@ -1203,11 +1205,14 @@ body {
   min-width: 0;
 }
 
+.what-matters[hidden],
+.what-matters__box[hidden],
 .bus-toggle[hidden] {
   display: none;
 }
 
 .access-way input,
+.what-matters__box input,
 .bus-toggle input {
   accent-color: var(--accent-primary);
   width: 14px;
@@ -1240,6 +1245,7 @@ body {
   white-space: nowrap;
 }
 
+.what-matters__box small,
 .bus-toggle__hint {
   font-size: 0.67rem;
   font-weight: 400;
@@ -2788,9 +2794,15 @@ body {
   white-space: nowrap;
 }
 
-.shortlist-row__commute.is-primary {
+.shortlist-row__commute.is-primary,
+.shortlist-row__matters.is-primary {
   color: var(--accent-primary);
   font-weight: 700;
+}
+
+/* Several things can matter, which take more than one line. */
+.shortlist-row__meta > .shortlist-row__matters {
+  white-space: normal;
 }
 
 .shortlist-row__walk,
@@ -4666,7 +4678,8 @@ select:focus-visible {
     font-size: 0.74rem;
   }
 
-  .access-way {
+  .access-way,
+  .what-matters__box {
     min-height: 32px;
   }
 
