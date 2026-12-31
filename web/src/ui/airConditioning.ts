@@ -181,6 +181,9 @@ const TRAINS: Readonly<Record<string, Answer | RouteAnswers>> = {
     ],
     ["some", []],
   ],
+  // Class 395.
+  // https://en.wikipedia.org/wiki/British_Rail_Class_395
+  "Southeastern High Speed": "yes",
 };
 
 export const airConditioningNote =
