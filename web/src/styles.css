@@ -1683,8 +1683,8 @@ body {
 
 /* Line the link up with the menu beside it. */
 .flat-dialog a {
-  align-self: end;
-  padding-bottom: 14px;
+  place-self: end start;
+  margin-bottom: 14px;
 }
 
 .flat-dialog p {

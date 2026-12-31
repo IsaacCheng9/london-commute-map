@@ -261,10 +261,10 @@ export class FlatStore {
 
   private save(flats: readonly Flat[]): boolean {
     this.flats = flats;
-    // Other tabs read both when the flats change, so store those last.
+    // Store the flats first, so that removing one works in a full browser.
     this.saved =
-      savePrivate(FLAT_BANDS_STORAGE_KEY, flats.length ? this.bands : null) &&
-      savePrivate(FLATS_STORAGE_KEY, flats.length ? { flats } : null);
+      savePrivate(FLATS_STORAGE_KEY, flats.length ? { flats } : null) &&
+      savePrivate(FLAT_BANDS_STORAGE_KEY, flats.length ? this.bands : null);
     // Keep the old rents until the flats that replace them are safely stored.
     if (this.saved && this.oldRents.splice(0).length > 0) {
       savePrivate(OLD_RENTS_STORAGE_KEY, null);

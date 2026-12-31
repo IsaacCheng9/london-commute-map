@@ -100,6 +100,25 @@ function blockStorage(...methods: ("getItem" | "setItem" | "removeItem")[]) {
 describe("flat storage", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("removes a flat even when the browser has no space left", () => {
+    storeWithoutBands(["a", "b", "c"].map((id) => flatIn(hexA, { id })));
+    const used = () =>
+      Object.values({ ...localStorage }).reduce((n, v) => n + v.length, 0);
+    const limit = used();
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(
+      function (this: Storage, key, value) {
+        const size = used() - (this.getItem(key)?.length ?? 0) + value.length;
+        if (size > limit) throw new DOMException("Full", "QuotaExceededError");
+        setItem.call(this, key, value);
+      },
+    );
+    const flats = new FlatStore();
+    flats.remove("a");
+    expect(flats.saved).toBe(true);
+    expect(stored().map(({ id }) => id)).toEqual(["b", "c"]);
+  });
+
   it("reads rents strictly", () => {
     for (const [text, gbp] of [
       ["", null],
