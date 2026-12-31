@@ -1163,7 +1163,7 @@ describe("area limits in the app", () => {
     it.each([
       "?cutoff=15&rent=1300",
       "?cutoff=20&rent=1500&maxCrime=50&maxNo2=15",
-      "?cutoff=15&rent=1500&maxPark=5&maxPrimary=5",
+      "?cutoff=20&rent=1500&maxPark=5&maxPrimary=5",
       "?cutoff=20&maxTotal=1750",
       "?a=canary_wharf&cutoff=20&changes=0&rent=1500",
       "?a=canary_wharf&cutoff=20&changes=0&maxTotal=1750",
