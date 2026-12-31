@@ -1562,6 +1562,12 @@ body {
   color: var(--ink-subtle);
 }
 
+.normal-route {
+  margin: 6px 2px 0;
+  font-size: 0.72rem;
+  line-height: 1.3;
+}
+
 .home-line:not([hidden]) {
   display: grid;
   grid-template-columns: 1fr auto;

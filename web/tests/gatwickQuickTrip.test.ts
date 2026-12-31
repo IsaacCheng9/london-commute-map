@@ -203,16 +203,23 @@ describe("Gatwick with real data", () => {
     expect(query).toHaveBeenCalledTimes(calls);
   });
 
-  it("arrives by 14:00 on a Saturday, with no simulated delays", async () => {
-    const saturday = await readGoldenTimetable([1, 8]);
-    const { gatwick, explain, query } = makeWasmEngine(stops, saturday);
-    expect(gatwick(0).scheduledMins).toBe(7);
-    const trips = () => query.mock.calls.filter(([, , , window]) => window === 8);
-    expect(trips()).toEqual([[2, 0, 840, 8, 0, 42n, 0, 30]]);
-    gatwick(1);
-    expect(trips()).toHaveLength(1);
-    expect(explain(0).weekdayQuickTrips).toBeUndefined();
-  });
+  it.each([
+    ["without high-speed trains", [1, 8], 8],
+    ["allowing high-speed trains", [17, 136], 128],
+  ] as const)(
+    "arrives by 14:00 on a Saturday, with no simulated delays, %s",
+    async (_, windows, mask) => {
+      const saturday = await readGoldenTimetable(windows);
+      const { gatwick, explain, query } = makeWasmEngine(stops, saturday);
+      expect(gatwick(0).scheduledMins).toBe(7);
+      const trips = () =>
+        query.mock.calls.filter(([, , , window]) => window === mask);
+      expect(trips()).toEqual([[2, 0, 840, mask, 0, 42n, 0, 30]]);
+      gatwick(1);
+      expect(trips()).toHaveLength(1);
+      expect(explain(0).weekdayQuickTrips).toBeUndefined();
+    },
+  );
 
   it.each([undefined, [1, 2]] as const)(
     "falls back to a weekday when the data has no Saturday afternoon (%s)",

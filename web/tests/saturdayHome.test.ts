@@ -23,6 +23,8 @@ const LABEL = "Home from Soho, Saturday 23:30";
 const kingsCross = hubToPinInput(getOfficeHub("kings_cross"));
 const NO_ROUTE = 65535;
 const SATURDAY = 2;
+/** The same window in searches that allow high-speed trains. */
+const SATURDAY_HIGH_SPEED = 32;
 
 /** Build a real-data engine that gets home on Saturday only to one area. */
 function makeWasmEngine(timetableBytes: Uint8Array) {
@@ -31,7 +33,7 @@ function makeWasmEngine(timetableBytes: Uint8Array) {
     latLngToCell(51.5035, -0.0195, 9),
   ].sort();
   const query = vi.fn((...args: unknown[]) => {
-    const isSaturday = args[3] === SATURDAY;
+    const isSaturday = args[3] === SATURDAY || args[3] === SATURDAY_HIGH_SPEED;
     const mins = isSaturday ? [41, NO_ROUTE] : [20, 20];
     return {
       num_hexes: 2,
@@ -85,7 +87,7 @@ function makeWasmEngine(timetableBytes: Uint8Array) {
       .saturdayHomeMins;
   const saturdayCalls = () =>
     query.mock.calls.filter((args) => args[3] === SATURDAY);
-  return { homeMins, saturdayCalls };
+  return { homeMins, saturdayCalls, query };
 }
 
 describe("trip home from Soho with real data", () => {
@@ -96,6 +98,14 @@ describe("trip home from Soho with real data", () => {
     expect(homeMins(0)).toBe(41);
     // Search homebound from 23:30, with no delay draws and a 30-minute walk.
     expect(saturdayCalls()).toEqual([[0, 1, 1410, 2, 0, 42n, 0, 30]]);
+  });
+
+  it("allows high-speed trains if the data has any", async () => {
+    const { homeMins, query } = makeWasmEngine(
+      await readGoldenTimetable([17, SATURDAY + SATURDAY_HIGH_SPEED]),
+    );
+    expect(homeMins(0)).toBe(41);
+    expect(query.mock.calls.at(-1)).toEqual([0, 1, 1410, 32, 0, 42n, 0, 30]);
   });
 
   it("says when there is no way home", async () => {

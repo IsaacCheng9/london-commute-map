@@ -8,6 +8,7 @@ import {
   type CommuteTimes,
   type HexCommuteCell,
   type HexExplanation,
+  type PricedRoute,
   type RentBedroomBand,
   type RouteLeg,
   type TransitMode,
@@ -25,6 +26,7 @@ import {
   type PricesByZone,
   type RailRide,
 } from "./nationalRailFares";
+import { addHighSpeedFares, hasHighSpeedFare } from "./highSpeedFares";
 import { DEFAULT_OFFICE_DAYS } from "./officeDays";
 import {
   getHomeZone,
@@ -336,6 +338,7 @@ export function getRouteTravelCost(
   }[] = [];
   let lastRide: RailRide | undefined;
   const busRides: { start: number; end: number }[] = [];
+  const highSpeedRides: { start: number; end: number }[] = [];
   // Walks have no departure time, so count back from the first timed ride.
   const firstTimed = legs.findIndex((leg) => leg.departureMins !== undefined);
   const routeStart = legs
@@ -352,6 +355,8 @@ export function getRouteTravelCost(
     if (leg.mode === "bus" || leg.mode === "tram") {
       lastRide = undefined;
       busRides.push({ start, end: mins });
+    } else if (hasHighSpeedFare(leg)) {
+      highSpeedRides.push({ start, end: mins });
     } else if (leg.mode !== undefined) {
       // Without the stops passed on the way, a ride through Zone 1 could look
       // like one that avoids it, so give no price instead of one too low.
@@ -416,6 +421,27 @@ export function getRouteTravelCost(
       evening: times.eveningDepartMins + officeWalkMins + fromWork,
     };
   };
+  if (highSpeedRides.length > 0) {
+    // Price the rest as if the high-speed train were a walk of the same length,
+    // because it has a fare of its own that no cap or Travelcard covers.
+    const rest = legs.map((leg) =>
+      hasHighSpeedFare(leg) ? { ...leg, mode: undefined } : leg,
+    );
+    return addHighSpeedFares(
+      getRouteTravelCost(rest, walkMins, {
+        officeDays,
+        railcard,
+        times,
+        homebound,
+        officeWalkMins,
+      }),
+      highSpeedRides
+        .map(getStarts)
+        .flatMap(({ morning, evening }) => [isPeak(morning), isPeak(evening)]),
+      officeDays,
+      railcard,
+    );
+  }
   const busStarts = busRides.map(getStarts);
   const busFares = [
     ...getPaidBoardings(busStarts.map((ride) => ride.morning)),
@@ -530,7 +556,7 @@ export function getRouteTravelCost(
  * for each, because the rent and council tax are for the whole home.
  */
 export function getTravelCost(
-  exp: HexExplanation,
+  exp: PricedRoute,
   twoWorkplaces: boolean,
   options?: Omit<RouteCostOptions, "officeWalkMins">,
 ): TravelCost {

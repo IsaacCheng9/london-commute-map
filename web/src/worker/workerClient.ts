@@ -119,6 +119,7 @@ export interface InitAck {
   readonly engineSource: EngineSource;
   readonly hasCycles?: boolean;
   readonly hasBuses?: boolean;
+  readonly hasHighSpeed?: boolean;
   readonly hasCrime?: boolean;
   readonly hasPlaces?: boolean;
   readonly areaFigures?: AreaFigures;
@@ -230,6 +231,7 @@ export class RouterWorkerClient {
     readonly maxAccessMins?: number;
     readonly maxChanges: MaxChanges;
     readonly includeBuses?: boolean;
+    readonly includeHighSpeed?: boolean;
     readonly quickTripPlaces?: readonly PinInput[];
   }): Promise<HexExplanation> {
     const requestId = this.allocateId();
@@ -321,6 +323,7 @@ export class RouterWorkerClient {
             ...(message.hasBuses !== undefined
               ? { hasBuses: message.hasBuses }
               : {}),
+            ...(message.hasHighSpeed ? { hasHighSpeed: true } : {}),
             ...(message.hasPlaces ? { hasPlaces: true } : {}),
             ...(message.hasCrime !== undefined
               ? { hasCrime: message.hasCrime }

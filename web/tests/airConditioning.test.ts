@@ -47,6 +47,7 @@ describe("buildAirConditioningLine", () => {
   it.each([
     ["Yes", [walk, elizabeth, walk, mildmay]],
     ["No", [victoria]],
+    ["Yes", [nationalRail("Southeastern High Speed", "King's Cross", "Rochester", "King's Cross")]],
     ["Some trains", [dlr]],
     ["Some trams", [tram]],
     ["Yes on Mildmay line, no on Victoria line", [mildmay, victoria]],

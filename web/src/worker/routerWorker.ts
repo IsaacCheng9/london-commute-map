@@ -247,6 +247,7 @@ export function createRouterWorkerHandler(
             engineSource: activeSource,
             hasCycles: railEngine ? railEngine.hasCycles : true,
             hasBuses: initResult.hasBuses,
+            ...(railEngine?.hasHighSpeed ? { hasHighSpeed: true } : {}),
             hasCrime: railEngine ? railEngine.hasCrime : true,
             ...(initResult.railEngine &&
             snapshots?.manifest?.placesSha256 &&
@@ -327,6 +328,7 @@ export function createRouterWorkerHandler(
             message.maxAccessMins,
             message.quickTripPlaces,
             message.maxChanges,
+            message.includeHighSpeed,
           );
           deps.postMessage({
             type: "EXPLAIN_RESULT",

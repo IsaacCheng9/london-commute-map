@@ -81,6 +81,7 @@ from commute_etl.rents import (
     write_rents_bin,
 )
 from commute_etl.timetable import (
+    HIGH_SPEED_LINE,
     MAX_STOP_TIME_MINS,
     NO_DELAY_PROFILE,
     NOT_SERVED,
@@ -2175,7 +2176,7 @@ def build_snapshot(
             include_river_bus="river_bus" in stop_time_modes,
         )
         all_delay_profiles = append_rail_operator_delay_profiles(
-            all_delay_profiles, gtfs_lines
+            all_delay_profiles, gtfs_lines - {HIGH_SPEED_LINE}
         )
         staged_delays.write_bytes(serialize_delays(all_delay_profiles))
         delay_profile_map = {

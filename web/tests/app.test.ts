@@ -3689,6 +3689,7 @@ describe("station access mode and max access time app wiring", () => {
       engineSource: "wasm",
       hasCycles: true,
       hasBuses: true,
+      hasHighSpeed: true,
       notice: "Live snapshot (2026-12-29): Rail + buses.",
     });
 
@@ -3827,14 +3828,34 @@ describe("station access mode and max access time app wiring", () => {
     });
     expect(next("EXPLAIN_HEX").maxChanges).toBe(1);
 
-    // Clicking Reset restores both settings and removes them from the URL.
+    // So does leaving out high-speed trains.
+    const highSpeedInput = document.querySelectorAll<HTMLInputElement>(
+      ".bus-toggle__input",
+    )[1]!;
+    highSpeedInput.click();
+    expect(window.location.search).toContain("highspeed=0");
+    const normalIsoReq = next("COMPUTE_ISOCHRONE");
+    expect(normalIsoReq.payload.includeHighSpeed).toBe(false);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...railResult,
+        requestId: normalIsoReq.payload.requestId,
+        engineSource: "wasm",
+      },
+    });
+    expect(next("EXPLAIN_HEX").includeHighSpeed).toBe(false);
+
+    // Clicking Reset restores every setting and removes them from the URL.
     el(".header-action-btn--reset").click();
     expect(busInput.checked).toBe(true);
     expect(changesMenu.value).toBe("");
+    expect(highSpeedInput.checked).toBe(true);
     expect(window.location.search).toBe("");
     const resetIsoReq = next("COMPUTE_ISOCHRONE");
     expect(resetIsoReq.payload.includeBuses).toBe(true);
     expect(resetIsoReq.payload.maxChanges).toBeNull();
+    expect(resetIsoReq.payload.includeHighSpeed).toBe(true);
   });
 
   it("hides Include buses without recomputing on BUSES_READY(false) and respects ?buses=0 on startup", async () => {

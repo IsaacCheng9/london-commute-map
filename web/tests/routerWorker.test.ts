@@ -21,6 +21,7 @@ import {
   hubToPinInput,
   type PinInput,
   type WorkerResponse,
+  type HexExplanation,
 } from "../src/worker/types";
 import { WasmEngine } from "../src/worker/wasmEngine";
 import { GATWICK_PIN } from "../src/worker/gatwick";
@@ -28,6 +29,7 @@ import {
   HEATHROW_PIN,
   SHOREDITCH_PIN,
 } from "../src/worker/quickTripPresets";
+import { readGoldenTimetable } from "./goldenTimetable";
 import { NO_TIMES, tripTo } from "./quickTripTimes";
 
 const first = "89194ad1683ffff";
@@ -391,6 +393,53 @@ describe("routerWorker message handler", () => {
       },
     });
   });
+  it("searches with or without high-speed trains and compares both", async () => {
+    const { handler, messages, router } = await setupWasm({
+      timetableBytes: await readGoldenTimetable([17, 16]),
+    });
+    expect(messages[0]).toMatchObject({ hasHighSpeed: true });
+    const pin = { pinA: kingsCrossPin, pinB: null } as const;
+    const query = { ...pin, mode: "scheduled", trip: "morning" } as const;
+    for (const includeHighSpeed of [undefined, false, true]) {
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: { ...query, includeHighSpeed, requestId: 2, maxCutoffMins: 60 },
+      });
+    }
+    const masks = (mock: { calls: readonly (readonly unknown[])[] }, at: number) =>
+      mock.calls.map((args) => args[at]);
+    // Search again for each setting, instead of keeping the other's times.
+    expect(masks(router.query_isochrone_with_access.mock, 3)).toEqual([16, 1, 16]);
+
+    // Make every route that may use a high-speed train use one, 5 min faster.
+    const explain = router.explain_hex_with_access.getMockImplementation()!;
+    router.explain_hex_with_access.mockImplementation((...args: unknown[]) => {
+      const normal = explain(...(args as Parameters<typeof explain>));
+      if (args[4] !== 16) return { ...normal, scheduled_mins: 20 };
+      const route_name = "Southeastern High Speed to King's Cross";
+      return { ...normal, legs: [{ ...normal.legs[0]!, route_name }] };
+    });
+    for (const includeHighSpeed of [undefined, false]) {
+      await handler({
+        type: "EXPLAIN_HEX",
+        ...query,
+        includeHighSpeed,
+        requestId: 3,
+        h3Index: second,
+      });
+    }
+    expect(masks(router.explain_hex_with_access.mock, 4)).toEqual([16, 1, 1]);
+    const [fast, normal] = messages
+      .slice(-2)
+      .map((message) => (message as { explanation: HexExplanation }).explanation);
+    expect(fast).toMatchObject({
+      scheduledMins: 15,
+      legs: [{ routeName: "Southeastern High Speed to King's Cross" }],
+      normalRoute: { mins: 20, legs: [{ routeName: "Victoria Line" }] },
+    });
+    expect(normal).not.toHaveProperty("normalRoute");
+  });
+
   it("leaves the office at 17:30 for evening trips, after the walk to the station", async () => {
     const { handler, messages, router } = await setupWasm();
     const [lat, lng] = cellToLatLng(first);
