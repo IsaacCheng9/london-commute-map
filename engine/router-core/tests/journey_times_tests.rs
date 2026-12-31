@@ -510,7 +510,7 @@ fn explain_by_ways(
 ) -> HexExplanation {
     let (run, times) = plan_and_simulate(tt, delays, query, 0, 1).unwrap();
     let h3 = shared.hex_h3_indices[hex];
-    explain_hex_by_ways(hex, h3, tt, delays, ways, None, &run, &times)
+    explain_hex_by_ways(hex, h3, tt, delays, ways, None, &run, &times, None)
 }
 
 #[test]

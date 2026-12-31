@@ -85,6 +85,14 @@ try {
     assert.ok(backup.legs.every(leg => !rides.includes(leg.route_name)));
     assert.deepEqual(usual.legs, explanation.legs);
 
+    // Leaving out no stations gives the same journey, and all of them none.
+    const byStation = leftOut => router.explain_hex_by_other_station(
+        index, 0, 0, 540, 1, 10, 42n, 0, 30, undefined, Uint16Array.from(leftOut), 0);
+    const allStops = Array.from({ length: router.num_stops() }, (_, i) => i);
+    assert.deepEqual(byStation([]).legs, explanation.legs);
+    assert.equal(byStation([]).best_station_name, explanation.best_station_name);
+    assert.equal(byStation(allStops).best_station_name, undefined);
+
     // A workplace in Hatfield's area ends with an unnamed walk from its station.
     const workplace = router.workplace_stop(hatfield);
     assert.equal(workplace, router.num_stops());

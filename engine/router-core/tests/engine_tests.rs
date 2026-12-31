@@ -4,10 +4,11 @@ use router_core::fixtures::{
     TimetableBuilder, build_benchmark_fixture, build_london_validation_fixture,
 };
 use router_core::monte_carlo::{
-    AccessWay, DEFAULT_NUM_DRAWS, SharedHexes, combine_dual_pins, explain_hex, explain_hex_by_ways,
-    explain_hex_with_max_walk, plan_and_simulate, project_monte_carlo_by_ways,
-    project_monte_carlo_to_hexes, project_monte_carlo_to_hexes_with_max_walk, project_to_hexes,
-    project_to_hexes_with_max_walk, run_monte_carlo, run_monte_carlo_sequential,
+    AccessWay, DEFAULT_NUM_DRAWS, HexExplanation, SharedHexes, Xoshiro256StarStar,
+    combine_dual_pins, explain_hex, explain_hex_by_ways, explain_hex_with_max_walk,
+    plan_and_simulate, project_monte_carlo_by_ways, project_monte_carlo_to_hexes,
+    project_monte_carlo_to_hexes_with_max_walk, project_to_hexes, project_to_hexes_with_max_walk,
+    run_monte_carlo, run_monte_carlo_sequential,
 };
 use router_core::raptor::{
     DEFAULT_MAX_ROUNDS, JourneyLeg, LegKind, QueryError, QueryMode, RaptorQuery, RaptorResult,
@@ -2103,7 +2104,7 @@ fn walking_or_cycling_takes_the_quicker_on_every_kind_of_day() {
 
             for (idx, expected_mode, expected_access_mins) in expected_modes {
                 let h3 = shared.hex_h3_indices[idx];
-                let exp = explain_hex_by_ways(idx, h3, &tt, &delays, &ways, None, &run, &mc);
+                let exp = explain_hex_by_ways(idx, h3, &tt, &delays, &ways, None, &run, &mc, None);
                 assert_eq!(exp.h3_index, shared.hex_h3_indices[idx]);
                 assert_eq!(exp.access_mode.as_deref(), expected_mode);
                 assert_eq!(exp.walk_mins, expected_access_mins);
@@ -3303,4 +3304,128 @@ fn raptor_routes_over_tram_and_river_bus_with_mode_transfer_buffers() {
         assert_eq!(rev_legs[1].mode, Some(second_mode));
         assert_reconstructed_invariants(&rev_3m, &[dest_3m], &tt, &delays);
     }
+}
+
+#[test]
+fn another_station_matches_timing_each_one_alone() {
+    const STATIONS: usize = 12;
+    const HEXES: u64 = 40;
+    let mut rng = Xoshiro256StarStar::seed_from_u64(7);
+    let mut between = |low: u16, high: u16| low + rng.next_bounded_u16(high - low);
+    let mut b = TimetableBuilder::new();
+    let stations: Vec<u16> = (0..STATIONS)
+        .map(|station| b.add_stop(format!("Station {station}")))
+        .collect();
+    let office = b.add_stop("Office");
+    for (profile, &station) in stations.iter().enumerate() {
+        let line = b.add_route("Line", TransitMode::Tube, 1, vec![station, office]);
+        for _ in 0..3 {
+            let leaves = between(470, 510);
+            let times = vec![leaves, leaves + between(15, 35)];
+            let profile = profile as u16;
+            b.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+        }
+    }
+    let tt = b.build().unwrap();
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: (0..STATIONS).map(|_| between(0, 1500)).collect(),
+        delay_quantiles_s: (0..STATIONS)
+            .flat_map(|_| {
+                let most = between(1, 300).cast_signed();
+                [0, 0, 0, 1, 2, 3, 4, 5, 6].map(|step| step * most / 2)
+            })
+            .collect(),
+    };
+    let table = |edges: &[Vec<(u16, u8)>]| WalkTable {
+        flags: 0,
+        hex_h3_indices: (1..=HEXES).collect(),
+        station_edge_offsets: (0..=edges.len())
+            .map(|end| edges[..end].iter().map(|edges| edges.len() as u32).sum())
+            .collect(),
+        edge_hex_ids: edges.concat().iter().map(|edge| edge.0).collect(),
+        edge_walk_mins: edges.concat().iter().map(|edge| edge.1).collect(),
+    };
+    // Leave some areas without a way to some stations, and put some too far.
+    let mut edges = [(5, 40), (3, 18)].map(|(low, high)| {
+        let mut stations: Vec<Vec<(u16, u8)>> = (0..STATIONS)
+            .map(|_| {
+                let mut edges = Vec::new();
+                for hex in 0..HEXES as u16 {
+                    if between(0, 3) > 0 {
+                        edges.push((hex, between(low, high) as u8));
+                    }
+                }
+                edges
+            })
+            .collect();
+        stations.push(Vec::new());
+        stations
+    });
+    edges[0][3].clear();
+    let tables = edges.each_ref().map(|edges| table(edges));
+    let shared = SharedHexes::build(&[&tables[0], &tables[1]]);
+    let way = |table, index: usize, min_saving_mins| AccessWay {
+        name: ["walk", "drive"][index],
+        table,
+        hex_remap: Some(&shared.remaps[index][..]),
+        max_mins: [30, 15][index],
+        min_saving_mins,
+    };
+    let target = [office];
+    let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
+    let (run, mc) = plan_and_simulate(&tt, &delays, &query, 50, 3).unwrap();
+    let explain = |hex: usize, ways: &[AccessWay<'_>], other: Option<(&[u16], u8)>| {
+        let h3 = shared.hex_h3_indices[hex];
+        explain_hex_by_ways(hex, h3, &tt, &delays, ways, None, &run, &mc, other)
+    };
+    let both = [way(&tables[0], 0, 0), way(&tables[1], 1, 10)];
+    // Time every way to every station alone, with nothing to compare it with.
+    let alone = [0, 1].map(|index| {
+        let edges = &edges[index];
+        (0..STATIONS)
+            .map(|only| {
+                let only_edges: Vec<_> = (0..=STATIONS)
+                    .map(|station| {
+                        if station == only {
+                            edges[station].clone()
+                        } else {
+                            Vec::new()
+                        }
+                    })
+                    .collect();
+                table(&only_edges)
+            })
+            .collect::<Vec<_>>()
+    });
+    let mut found = [0; 3];
+    for hex in 0..HEXES as usize {
+        let time = |exp: &HexExplanation| [exp.scheduled_mins, exp.p50_mins, exp.p90_mins];
+        let on_foot = explain(hex, &both[..1], None).scheduled_mins;
+        let main = explain(hex, &both, None).best_station_id.unwrap_or(office);
+        for left_out in [vec![], vec![main], (0..10).collect()] {
+            for view in 0..3 {
+                let mut options = Vec::new();
+                for (index, tables) in alone.iter().enumerate() {
+                    for station in (0..STATIONS).filter(|&id| !left_out.contains(&(id as u16))) {
+                        let exp = explain(hex, &[way(&tables[station], index, 0)], None);
+                        let times = time(&exp);
+                        let saves = on_foot.saturating_sub(times[0]) >= 10;
+                        if times[view] < UNREACHABLE && (index == 0 || saves) {
+                            options.push(exp);
+                        }
+                    }
+                }
+                let best = options.iter().map(|exp| time(exp)[view]).min();
+                let other = explain(hex, &both, Some((&left_out, view as u8)));
+                assert_eq!(time(&other)[view], best.unwrap_or(UNREACHABLE));
+                // Give one station's own way, times and train.
+                assert!(best.is_none() || options.contains(&other));
+                found[usize::from(best.is_some())] += 1;
+                let is_drive = other.access_mode.as_deref() == Some("drive");
+                found[2] += usize::from(is_drive);
+            }
+        }
+    }
+    assert!(found.iter().all(|&count| count > 10), "{found:?}");
 }
