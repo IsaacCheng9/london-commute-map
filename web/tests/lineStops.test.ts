@@ -106,6 +106,7 @@ describe("what a line stopping costs", () => {
     expect(describeFirst(none, { trip: "evening", at: 1350 - 87 })).toBe("Not certain");
     expect(describeFirst(without(80, 53), { at: 470 })).toBe("At most 80 min, 53 longer");
     expect(describeFirst(without(80, 53), { at: 471 })).toBe("80 min, 53 longer");
+    expect(describeFirst(without(32, 5), { at: 390 })).toBe("At most 32 min, 5 longer");
     // A few minutes more needs no missing train to explain it.
     expect(describeFirst(without(31, 4), { at: 390 })).toBe("31 min, 4 longer");
   });
@@ -206,7 +207,9 @@ describe("the section in the area details", () => {
   });
 
   it("draws the other way in steps, without its delays", () => {
-    const { fold } = show(answer(workplace(without(38, 11))));
+    const transfer = { ...ride("Transfer"), mode: undefined, durationMins: 3 };
+    const legs = [ride("Northern line to Morden"), transfer];
+    const { fold } = show(answer(workplace(without(38, 11, { legs }))));
     const [entry, similar] = fold!.querySelectorAll(".backup");
     expect(entry!.querySelector(".leave-arrive")!.textContent).toBe(
       "Leave 08:22, arrive 09:00 with no delays",
@@ -214,6 +217,7 @@ describe("the section in the area details", () => {
     expect([...entry!.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
       "Walk to Brixton4 min",
       "TubeNorthern line to Morden20 minBrixton \u2192 Oxford Circus",
+      "Transfer3 min",
     ]);
     expect(similar!.querySelector("ol")).toBeNull();
     expect(root.querySelector('[data-section="journey"] .leg-item__metrics')).not.toBeNull();
@@ -242,6 +246,23 @@ describe("the section in the area details", () => {
       "H5 Workplace B: Bank",
     ]);
     expect(body).toContain("Workplace B: BankThis journey uses no trains or buses.");
+  });
+
+  it("tells a missing route from a walk", () => {
+    const pinB = { ...PIN, label: "Bank" };
+    const missing = { legs: [], bestStationName: undefined, walkMins: undefined };
+    const { line, body } = show(undefined, { details: missing });
+    expect([line, body]).toEqual(["No route available", "No route available."]);
+    // With two workplaces, the missing one counts even if the other is a walk.
+    const both = { ...missing, pinAWalkMins: 9, pinBLegs: [] };
+    expect(show(undefined, { pinB, details: both }).line).toBe("No route available");
+
+    const none = { main: journey(null, { legs: [] }), backups: [] };
+    const one = show(answer(workplace(without(38, 11)), none), {
+      ...{ pinB, details: { ...missing, legs: [VICTORIA], pinBLegs: [] } },
+    });
+    expect(one.body).toMatch(/Workplace B: BankNo route available\.$/);
+    expect(one.line).toBe("A: Without the Victoria line: 38 min, 11 longer");
   });
 
   it("says why it isn't certain near the start of the timetable", () => {

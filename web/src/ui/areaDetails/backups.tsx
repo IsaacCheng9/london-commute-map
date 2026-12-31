@@ -14,6 +14,8 @@ import { Steps } from "./journey";
 import { findDisruption } from "./journeyText";
 
 const TITLE = "If a line stops";
+const NO_RIDES = "This journey uses no trains or buses";
+const NO_ROUTE = "No route available";
 /** TfL's codes for suspended, part suspended and severe delays. */
 const STOPPED_CODES = new Set([2, 3, 6]);
 
@@ -81,7 +83,10 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
     ...{ key, title: TITLE, line },
     content: <p className="inspector-disclosure__text">{more}</p>,
   });
-  if (!getLegs(view).some(({ mode }) => mode)) return say("This journey uses no trains or buses");
+  // The unlettered figures are for the longer commute, or the missing one.
+  if (!getLegs(view).some(({ mode }) => mode)) {
+    return say(details.walkMins === undefined ? NO_ROUTE : NO_RIDES);
+  }
   if (backups === undefined) return loadingSection(key, TITLE);
   if (backups === null) {
     const failed = "Couldn't look for other ways";
@@ -120,7 +125,7 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
               )}
               {list.length === 0 && (
                 <p className="inspector-disclosure__text">
-                  This journey uses no trains or buses.
+                  {`${workplaces[index]!.main.mins === null ? NO_ROUTE : NO_RIDES}.`}
                 </p>
               )}
               {list.map((loss) => (
