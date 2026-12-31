@@ -620,7 +620,7 @@ With `--update-latest`, it [publishes nothing if too much changed](../docs/hosti
 
 The [train recorder](../recorder/README.md) saves TfL's live trains every minute of the weekday commute. The recordings are there to check the map's bad days against real trains, and nothing on the map uses them yet.
 
-Every night, [`tfl-compact.yml`](../.github/workflows/tfl-compact.yml) merges the day's 2,100 saved answers into two files, checks that each uploaded in full, and then deletes the answers. It catches up on any days it missed. To run it by hand, set the four `R2_` values in `.env`:
+Every night, [`tfl-compact.yml`](../.github/workflows/tfl-compact.yml) merges the day's 2,100 saved answers into two files, checks that each uploaded in full, and then deletes the answers. It catches up on any days it missed, and deletes merged files after about six months (183 days). To run it by hand, set the four `R2_` values in `.env`:
 
 ```bash
 uv run commute-etl tfl compact

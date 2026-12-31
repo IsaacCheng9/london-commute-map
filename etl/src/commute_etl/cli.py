@@ -20,7 +20,11 @@ from commute_etl.neighbourhood import register_neighbourhood_commands
 from commute_etl.r2 import R2Store
 from commute_etl.rents import register_rents_commands
 from commute_etl.snapshot import register_snapshot_commands
-from commute_etl.tfl import _write_parquet_atomic, compact_finished_days
+from commute_etl.tfl import (
+    _write_parquet_atomic,
+    compact_finished_days,
+    delete_old_recordings,
+)
 from commute_etl.timetable import register_timetable_commands
 from commute_etl.transxchange import build_tfl_stop_times
 from commute_etl.walks import register_walks_commands
@@ -74,13 +78,15 @@ def _handle_tfl_compact(_args: argparse.Namespace) -> int:
         1 if a day has a problem, so that GitHub emails the owner, else 0.
     """
     exit_code = 0
-    for day, problems in compact_finished_days(
-        R2Store.from_env(), datetime.now(UTC).date()
-    ):
+    store = R2Store.from_env()
+    today = datetime.now(UTC).date()
+    for day, problems in compact_finished_days(store, today):
         print(f"TfL {day}: compacted")
         for problem in problems:
             print(f"::error::TfL {day}: {problem}")
             exit_code = 1
+    for key in delete_old_recordings(store, today):
+        print(f"Deleted {key}, which is over six months old")
     return exit_code
 
 

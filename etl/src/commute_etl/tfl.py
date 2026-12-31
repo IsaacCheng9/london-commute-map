@@ -1,5 +1,6 @@
 """Turn the live TfL answers that recorder/ saves in R2 into daily files."""
 
+import contextlib
 import json
 import os
 import re
@@ -43,6 +44,8 @@ ARRIVAL_SCHEMA: dict[str, pl.DataType] = {
 # 16:00 to 20:00. Allow for a few gaps, but not for a broken recorder.
 _EXPECTED_RECORDINGS = 7 * 60
 _MIN_RECORDINGS = _EXPECTED_RECORDINGS * 3 // 4
+# A month of recordings can take 1 GB, and R2 is free up to 10 GB.
+_KEEP_RECORDINGS = timedelta(days=183)
 
 
 def _normalize_utc(timestamp: datetime) -> datetime:
@@ -340,3 +343,26 @@ def compact_finished_days(
     since = {last + timedelta(days=n) for n in range(1, (today - last).days)}
     for day in sorted(since | {day for day in list_days("tfl/raw/") if day < today}):
         yield day, compact_day(day, store)
+
+
+def delete_old_recordings(store: R2Store, today: date) -> list[str]:
+    """Delete daily files from over six months before the newest one.
+
+    Match only the files that `compact_day` writes, as this can't be undone.
+    Count back from the newest, so that the last recordings stay if the
+    recorder stops.
+
+    Returns:
+        The keys deleted.
+    """
+    pattern = r"tfl/recordings/(?:arrivals|statuses)/dt=(\d{4}-\d\d-\d\d)/data\.parquet"
+    days: dict[str, date] = {}
+    for key in store.list_keys("tfl/recordings/"):
+        if match := re.fullmatch(pattern, key):
+            # Leave a date that doesn't exist for someone to look at.
+            with contextlib.suppress(ValueError):
+                days[key] = date.fromisoformat(match[1])
+    oldest = min(today, max(days.values(), default=today)) - _KEEP_RECORDINGS
+    old = [key for key, day in days.items() if day < oldest]
+    store.delete_keys(old)
+    return old

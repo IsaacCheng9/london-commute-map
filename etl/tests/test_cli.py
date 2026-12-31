@@ -282,11 +282,14 @@ def test_main_tfl_compact_fails_when_a_day_has_a_problem(
             [(date(2027, 1, 4), problems), (date(2027, 1, 5), [])]
         ),
     )
+    old = "tfl/recordings/arrivals/dt=2026-01-05/data.parquet"
+    monkeypatch.setattr(cli, "delete_old_recordings", lambda store, today: [old])
 
     assert cli.main(["tfl", "compact"]) == (1 if problems else 0)
 
     output = capsys.readouterr().out
     assert "TfL 2027-01-05: compacted" in output
+    assert f"Deleted {old}" in output
     for problem in problems:
         assert f"::error::TfL 2027-01-04: {problem}" in output
 
