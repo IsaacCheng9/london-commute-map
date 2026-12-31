@@ -10,8 +10,10 @@ import {
 } from "../worker/types";
 
 interface Column {
-  /** One figure for each area, where the lowest is best. */
+  /** One figure for each area, where the lowest is best unless it says so. */
   readonly values: ArrayLike<number>;
+  /** Say that the highest is best, such as for a count of places. */
+  readonly moreIsBetter?: true;
   /** Marks an area without a figure, if any can lack one. */
   readonly unknown?: number;
   /** Marks a walk of over 5 km, which is the worst answer, not a gap. */
@@ -65,7 +67,7 @@ export interface RankedAspect extends Column {
   readonly ranks: Float32Array;
 }
 
-function rank({ values, unknown }: Column): Float32Array {
+function rank({ values, unknown, moreIsBetter }: Column): Float32Array {
   // Figures are small whole numbers, so counting them is quicker than sorting.
   const counts: number[] = [];
   let known = 0;
@@ -78,8 +80,9 @@ function rank({ values, unknown }: Column): Float32Array {
   const shares: number[] = [];
   let before = 0;
   counts.forEach((count, value) => {
-    const better = before + (count - 1) / 2;
-    shares[value] = known > 1 ? 1 - better / (known - 1) : 0.5;
+    const lower = before + (count - 1) / 2;
+    const share = known > 1 ? lower / (known - 1) : 0.5;
+    shares[value] = moreIsBetter ? share : 1 - share;
     before += count;
   });
   return Float32Array.from(values, (value) =>
