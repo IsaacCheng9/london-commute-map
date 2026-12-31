@@ -82,6 +82,7 @@ async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
   document.body.append(root);
   const actions = {
     onClose: noop,
+    onExpandChange: noop,
     onToggleCompare: noop,
     onModeChange: noop,
     onSetHome: noop,

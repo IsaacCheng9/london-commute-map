@@ -10,6 +10,7 @@ import type { AreaDetailsView } from "../../app/areaDetails";
 import type { Flat } from "../../state/flats";
 import type { ReliabilityMode, SchoolKey } from "../../worker/types";
 import { closeTip } from "../figureInfo";
+import { EXPANDED_CLASS, onTooNarrowToExpand } from "../expandButton";
 import { attachSheetSwipeDismiss, createSheetHandle } from "../sheetSwipe";
 import type { TravelOptions } from "../travelMenus";
 import { Card } from "./card";
@@ -18,6 +19,8 @@ import { measureSections, type LastHeights } from "./fold";
 /** What pressing something in the area details does. */
 export interface AreaActions {
   readonly onClose: () => void;
+  /** Make way for the expanded details, or follow their return. */
+  readonly onExpandChange: (isExpanded: boolean) => void;
   readonly onToggleCompare: (h3Index: string) => void;
   readonly onModeChange: (mode: ReliabilityMode) => void;
   readonly onSchoolChange: (key: SchoolKey) => void;
@@ -44,6 +47,8 @@ export function createAreaPanel(
   });
   const handle = createSheetHandle("inspector-card__handle");
   let shown: AreaDetailsView | null = null;
+  let isExpanded = false;
+  const listening = new AbortController();
   container.className = "inspector-card";
   container.hidden = true;
 
@@ -70,7 +75,13 @@ export function createAreaPanel(
     isDrawing = true;
     flushSync(() =>
       root.render(
-        <Card view={shown} actions={actions} lastHeights={lastHeights} />,
+        <Card
+          view={shown}
+          actions={actions}
+          lastHeights={lastHeights}
+          isExpanded={isExpanded}
+          onToggleExpanded={() => setExpanded(!isExpanded)}
+        />,
       ),
     );
     isDrawing = false;
@@ -79,6 +90,22 @@ export function createAreaPanel(
     if (!container.contains(handle)) container.prepend(handle);
     if (errors.length > 0) throw errors.splice(0)[0];
   }
+
+  function setExpanded(isOn: boolean): void {
+    isExpanded = isOn;
+    // Dragging adds classes here too, so leave the others alone.
+    container.classList.toggle(EXPANDED_CLASS, isOn);
+    render();
+    appActions.onExpandChange(isOn);
+  }
+
+  /** Go back to the normal size, and return whether that changed anything. */
+  function shrink(): boolean {
+    if (!isExpanded) return false;
+    setExpanded(false);
+    return true;
+  }
+  onTooNarrowToExpand(shrink, listening.signal);
 
   render();
   const swipe = attachSheetSwipeDismiss({
@@ -115,9 +142,12 @@ export function createAreaPanel(
     hide(): void {
       swipe.clearDrag();
       container.hidden = true;
+      container.classList.remove(EXPANDED_CLASS);
+      isExpanded = false;
       shown = null;
       render();
     },
+    shrink,
     /** Open the next area at the lower height, once this one is closed. */
     resetHeight: swipe.reset,
     /**
@@ -126,6 +156,7 @@ export function createAreaPanel(
      */
     holdRedraw: swipe.holdRedraw,
     dispose(): void {
+      listening.abort();
       swipe.destroy();
       root.unmount();
     },

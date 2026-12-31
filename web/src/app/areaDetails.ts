@@ -142,6 +142,7 @@ export interface AreaDetailsNeeds {
   readonly changeMode: (mode: ReliabilityMode) => void;
   readonly setHome: ReturnType<typeof createHome>["setHome"];
   readonly editHome: () => void;
+  readonly onExpandChange: AreaActions["onExpandChange"];
   readonly getLineStatuses: () => LineStatuses | undefined;
   readonly focusShownPanel: () => void;
   readonly refreshControlPanel: () => void;
@@ -170,6 +171,7 @@ export function createAreaDetails({
   changeMode,
   setHome,
   editHome,
+  onExpandChange,
   getLineStatuses,
   focusShownPanel,
   refreshControlPanel,
@@ -193,6 +195,7 @@ export function createAreaDetails({
   let view: AreaDetailsView | null = null;
   const panel = createAreaPanel(inspectorEl, {
     onClose: () => closeInspector(),
+    onExpandChange,
     onToggleCompare: (h3Index) => comparedAreas.toggleComparedHex(h3Index),
     onModeChange: changeMode,
     onSetHome: (h3Index, name) => {
@@ -676,6 +679,8 @@ export function createAreaDetails({
       pendingSelectionFocus = null;
     },
     hideCard,
+    /** Undo expanding the card, and return whether it was expanded. */
+    shrink: (): boolean => panel.shrink(),
     /** Open the next area at the lower height, once this one is closed. */
     resetHeight: (): void => panel.resetHeight(),
   };

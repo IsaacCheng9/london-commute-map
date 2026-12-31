@@ -38,6 +38,7 @@ export class TestCard {
   ) {
     this.card = createAreaPanel(root, {
       onClose,
+      onExpandChange: noop,
       onToggleCompare,
       onModeChange: noop,
       onSchoolChange: noop,

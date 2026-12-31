@@ -4,6 +4,7 @@ import {
   CommuteMapController,
   type MapControllerCallbacks,
 } from "../map/mapController";
+import { EXPANDED_CLASS } from "../ui/expandButton";
 import { state } from "./store";
 import { isCompactViewport } from "./viewport";
 
@@ -36,6 +37,7 @@ export function createMapView({
   let frontPanel: string | null = null;
   let destination: readonly [number, number] | null = null;
   let resizedInFullScreen = false;
+  let wasExpanded = false;
 
   const mapController = new CommuteMapController(
     mapEl,
@@ -77,19 +79,28 @@ export function createMapView({
       : state.mobileSheetExpanded
         ? "filters"
         : selectedHexId;
+    const isExpanded =
+      front === selectedHexId && inspectorEl.classList.contains(EXPANDED_CLASS);
+    const cardResized = isExpanded !== wasExpanded;
+    wasExpanded = isExpanded;
     const chosen = destination;
     destination = null;
-    const opened = front !== frontPanel || chosen !== null;
+    const opened = front !== frontPanel || chosen !== null || cardResized;
     if (!opened && !resized) return;
     frontPanel = front;
-    if (!isCompactViewport() || (selectedHexId === null && !comparing)) return;
-    const folded = front !== "filters";
+    if (selectedHexId === null && !comparing) return;
+    // Wide windows have room beside the panels, unless the details fill it.
+    if (!isCompactViewport() && !isExpanded && !(cardResized && !comparing)) {
+      return;
+    }
+    const folded = isCompactViewport() && !isExpanded && front !== "filters";
     const filters = panelEl.getBoundingClientRect();
     const tray = comparisonEl.querySelector(".comparison-tray")!;
     const area = chosen ?? (selectedHexId && cellToLatLng(selectedHexId));
     const areas = area ? [area] : [];
-    // Zooming out for a workplace would undo the zoom to a chosen place.
-    const pins = chosen ? [] : coupleMode ? [pinA, pinB] : [pinA];
+    // Zooming out for a workplace would undo the zoom to a chosen place, and
+    // the strip of map beside the expanded details is too narrow for both.
+    const pins = chosen || isExpanded ? [] : coupleMode ? [pinA, pinB] : [pinA];
     const workplaces = pins.map(({ lat, lng }) => [lat, lng] as const);
     mapController.keepInView(
       opened ? areas : [],

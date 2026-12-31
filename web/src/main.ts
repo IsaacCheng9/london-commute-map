@@ -227,6 +227,13 @@ function bootstrap(): void {
       sheets.showFilters();
       controlPanel.currentHome.focusCost();
     },
+    onExpandChange: (isExpanded) => {
+      if (isExpanded) {
+        sheets.makeWayForDetails();
+        sheets.closeSheets();
+      }
+      refreshControlPanel();
+    },
     getLineStatuses: () => statusPills.getLineStatuses(),
     focusShownPanel: () => sheets.focusShownPanel(),
     refreshControlPanel,
@@ -249,7 +256,11 @@ function bootstrap(): void {
     selectHex,
     dismissInspectorForMobileSheet,
     closePopovers: () => statusPills.closePopovers(),
-    closeSheets: () => sheets.closeSheets(),
+    closeSheets: () => {
+      // Top areas is opening, under where the expanded details are.
+      areaDetails.shrink();
+      return sheets.closeSheets();
+    },
     refreshMobileChrome: () => phoneBar.refreshMobileChrome(),
     refreshControlPanel,
     refreshVisualLayers,
@@ -421,6 +432,7 @@ function bootstrap(): void {
           toggleMobileFiltersSheet();
           return;
         }
+        if (areaDetails.shrink()) return;
         closeInspector();
       }
     }
@@ -428,6 +440,10 @@ function bootstrap(): void {
 
   onStateChange((patch, previous) => {
     totals.update(patch);
+    // Uncover the comparison, or the map to drop a pin on.
+    if (patch.comparisonOpen || (patch.interactionMode ?? "inspect") !== "inspect") {
+      areaDetails.shrink();
+    }
     const opened =
       (patch.explanation &&
         patch.explanation.h3Index !== previous.explanation?.h3Index) ||

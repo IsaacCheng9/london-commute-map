@@ -68,6 +68,7 @@ let port: EventTarget & { postMessage: (message: WorkerRequest) => void };
 const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
 const shell = () => document.querySelector("main")!.classList;
 const toggle = () => el(".control-panel__mobile-toggle");
+const expandButton = () => el(".expand-button");
 const settle = () => vi.advanceTimersByTimeAsync(0);
 const filtersOpen = () => toggle().getAttribute("aria-expanded") === "true";
 const press = (key: string) =>
@@ -572,6 +573,12 @@ it("covers the sides that the comparison and open filters take", async () => {
   el(".comparison-tray__close").click();
   toggle().click();
   expect(lastFit().padding).toEqual({ top: 56, right: 64, bottom: 24, left: 452 });
+
+  // Expanded details leave only the strip beside the folded filters.
+  toggle().click();
+  expandButton().click();
+  expect(lastFit().padding).toMatchObject({ top: 56, bottom: 24 });
+  expect(lastFit().padding.left).toBeCloseTo(388 + 142 / 3);
 });
 
 it("keeps the chosen area clear of the map key", async () => {
@@ -847,6 +854,163 @@ it("does not take focus on a resize when the user had none", async () => {
   name.blur();
   resize("phone");
   expect(document.activeElement).toBe(document.body);
+});
+
+const EXPAND_QUERY = "(min-width: 1280px)";
+const isExpanded = () =>
+  el("#inspector-card").classList.contains("expanded-panel");
+const openSections = () =>
+  [...document.querySelectorAll<HTMLElement>("#inspector-card .fold[open]")].map(
+    (fold) => fold.dataset.section,
+  );
+/** Report the window crossing the width that the expanded details need. */
+const changeRoom = (matches: boolean) =>
+  (onLayoutChange.get(EXPAND_QUERY) as (event: object) => void)({ matches });
+
+it("expands the area details with every section open, and folds them again", async () => {
+  const saved = '["cost"]';
+  window.localStorage.setItem("lcm.openSections.v1", saved);
+  await open(`?hex=${hatfield}`);
+  const link = window.location.search;
+  const before = openSections();
+  expect(before).toContain("cost");
+  expect(before).not.toContain("commute");
+  expect(expandButton().getAttribute("aria-label")).toBe("Expand");
+
+  expandButton().focus();
+  expandButton().click();
+  await settle();
+  expect(isExpanded()).toBe(true);
+  expect(expandButton().getAttribute("aria-label")).toBe("Shrink");
+  expect(expandButton().title).toBe("Shrink");
+  expect(document.activeElement).toBe(expandButton());
+  const all = [...document.querySelectorAll("#inspector-card .fold")];
+  expect(openSections()).toHaveLength(all.length);
+
+  // Closing one lasts only until the card shrinks, and is not remembered.
+  const cost = el('#inspector-card [data-section="cost"]') as HTMLDetailsElement;
+  cost.open = false;
+  await settle();
+  expect(openSections()).not.toContain("cost");
+  expandButton().click();
+  await settle();
+  expect(isExpanded()).toBe(false);
+  expect(openSections()).toEqual(before);
+  expect(document.activeElement).toBe(expandButton());
+  expandButton().click();
+  await settle();
+  expect(openSections()).toHaveLength(all.length);
+  expect(window.localStorage.getItem("lcm.openSections.v1")).toBe(saved);
+  expect(window.location.search).toBe(link);
+  window.localStorage.removeItem("lcm.openSections.v1");
+});
+
+it("shrinks the area details on Escape before closing them", async () => {
+  await open(`?hex=${hatfield}`);
+  expandButton().click();
+  // The filters are in front once they open, so they close first.
+  toggle().click();
+  press("Escape");
+  expect(filtersOpen()).toBe(false);
+  expect(isExpanded()).toBe(true);
+  press("Escape");
+  expect(isExpanded()).toBe(false);
+  expect(el("#inspector-card").hidden).toBe(false);
+  press("Escape");
+  expect(el("#inspector-card").hidden).toBe(true);
+});
+
+it("stays expanded for another area, but not once closed", async () => {
+  await open(`?hex=${hatfield}`);
+  expandButton().click();
+  await clickArea(stratford);
+  expect(el(".inspector-card__title").textContent).toContain("Stratford");
+  expect(isExpanded()).toBe(true);
+  el(".inspector-card__close").click();
+  await clickArea(hatfield);
+  expect(isExpanded()).toBe(false);
+  expect(expandButton().title).toBe("Expand");
+});
+
+it("shrinks in a window that is too narrow, but not to print", async () => {
+  await open(`?hex=${hatfield}`);
+  expandButton().click();
+  printing = true;
+  changeRoom(false);
+  printing = false;
+  changeRoom(true);
+  expect(isExpanded()).toBe(true);
+  changeRoom(false);
+  expect(isExpanded()).toBe(false);
+});
+
+it("shows the expanded details or another panel, one at a time", async () => {
+  compact = false;
+  await open(`?hex=${hatfield}&cmp=${stratford}`);
+  const list = el(".shortlist-drawer");
+  const tray = el(".comparison-tray");
+
+  el(".shortlist-toggle").click();
+  expandButton().click();
+  expect([isExpanded(), list.hidden]).toEqual([true, true]);
+  el(".shortlist-toggle").click();
+  expect([isExpanded(), list.hidden]).toEqual([false, false]);
+
+  el(".comparison-toggle").click();
+  expandButton().click();
+  expect([isExpanded(), tray.hidden]).toEqual([true, true]);
+  // Comparing a second area opens the comparison too.
+  el(".inspector-card__compare").click();
+  expect([isExpanded(), tray.hidden]).toEqual([false, false]);
+
+  // Dropping a pin needs the map.
+  expandButton().click();
+  el(".pin-drop-btn").click();
+  expect(isExpanded()).toBe(false);
+});
+
+it("keeps the area in the strip of map beside the expanded details", async () => {
+  compact = false;
+  await open("");
+  placePanels();
+  await clickArea(hatfield);
+  expect(map.fitBounds).not.toHaveBeenCalled();
+
+  // Leave 120px between the filters and the details.
+  const left = window.innerWidth - 452;
+  const card = vi.spyOn(el("#inspector-card"), "getBoundingClientRect");
+  card.mockReturnValue({ left } as DOMRect);
+  expandButton().click();
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+  const [[low, high], options] = map.fitBounds.mock.lastCall!;
+  expect(low).toEqual(high);
+  expect(low[1]).toBeGreaterThan(51.7);
+  expect(options).toMatchObject({
+    maxZoom: 10,
+    padding: { top: 56, right: 492, bottom: 24, left: 428 },
+  });
+  await clickArea(stratford);
+  expect(map.fitBounds).toHaveBeenCalledTimes(2);
+
+  // Show the workplace again too, once there is room for it.
+  card.mockReturnValue({ left: window.innerWidth - 430 } as DOMRect);
+  map.project.mockImplementation(() => ({ x: 500, y: 500 }));
+  expandButton().click();
+  expect(map.fitBounds).toHaveBeenCalledTimes(3);
+  const { bounds, padding } = lastFit();
+  expect(bounds[0]).not.toEqual(bounds[1]);
+  expect(padding.right).toBeCloseTo(430 + 142 / 3);
+});
+
+it("offers to expand at the width that the stylesheet has room for", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  const start = css.indexOf(`@media screen and ${EXPAND_QUERY} {`);
+  expect(start).toBeGreaterThan(-1);
+  const block = css.slice(start, css.indexOf("@media", start + 1));
+  expect(block).toContain(".expand-button { display: inline-flex; }");
+  expect(block).toContain(".expanded-panel { right:");
+  const source = await import("../src/ui/expandButton");
+  expect(source.EXPAND_QUERY).toBe(EXPAND_QUERY);
 });
 
 it("keeps the stylesheet and script on the same width range", async () => {
