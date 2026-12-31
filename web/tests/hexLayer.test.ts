@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BEYOND_CUTOFF_OPACITY,
-  buildHexGeoJson,
+  buildHexProperties,
   COMMUTE_LEGEND_STOPS,
   computeReachabilitySummary,
   CRIME_LEGEND_STOPS,
@@ -42,7 +42,9 @@ function evaluate(expr: unknown, props: HexFeatureProperties): unknown {
   if (!Array.isArray(expr)) return expr;
   const [op, ...args] = expr;
   const value = (arg: unknown) => evaluate(arg, props);
-  if (op === "get") return props[args[0] as keyof HexFeatureProperties];
+  if (op === "feature-state") {
+    return props[args[0] as keyof HexFeatureProperties] ?? null;
+  }
   if (op === "!") return !value(args[0]);
   if (op === "==") return value(args[0]) === value(args[1]);
   if (op === "<") return Number(value(args[0])) < Number(value(args[1]));
@@ -87,6 +89,15 @@ function contrast(a: readonly number[], b: readonly number[]): number {
 }
 
 describe("hexLayer", () => {
+  it("draws nothing for a shape that has no figures", () => {
+    const hidden = {} as HexFeatureProperties;
+    for (const mode of ["commute", "rent", "total", "crime", "fragility"] as const) {
+      expect(evaluate(getHexFillColorExpression(mode), hidden)).toBe("transparent");
+      expect(evaluate(getHexFillOpacityExpression(mode), hidden)).toBe(0);
+    }
+    expect(evaluate(getHexOutlineColorExpression(), hidden)).toBe("transparent");
+  });
+
   const engine = new LondonDemoEngine();
   const kingsCross = OFFICE_HUBS.find((h) => h.id === "kings_cross")!;
   const isochrone = engine.computeIsochrone({
@@ -96,38 +107,6 @@ describe("hexLayer", () => {
     pinA: hubToPinInput(kingsCross),
     pinB: null,
     maxCutoffMins: 60,
-  });
-
-  it("generates closed GeoJSON polygons with [lng, lat] coordinate ordering", () => {
-    const sample = isochrone.cells.slice(0, 25);
-    const geojson = buildHexGeoJson(sample, {
-      mode: "p90",
-      maxCutoffMins: 60,
-      maxRentGbp: 2500,
-    });
-
-    expect(geojson.type).toBe("FeatureCollection");
-    expect(geojson.features.length).toBe(sample.length);
-
-    for (const feature of geojson.features) {
-      expect(feature.geometry.type).toBe("Polygon");
-      const ring = feature.geometry.coordinates[0];
-      expect(ring).toBeDefined();
-      expect(ring!.length).toBe(7);
-
-      const first = ring![0]!;
-      const last = ring![ring!.length - 1]!;
-      expect(first[0]).toBe(last[0]);
-      expect(first[1]).toBe(last[1]);
-
-      // Verify [lng, lat] order for Greater London / South East coordinates.
-      for (const [lng, lat] of ring!) {
-        expect(lng).toBeGreaterThan(-1.5);
-        expect(lng).toBeLessThan(0.8);
-        expect(lat).toBeGreaterThan(51.0);
-        expect(lat).toBeLessThan(52.1);
-      }
-    }
   });
 
   it("applies rent-band filtering and computes contraction delta vs Scheduled", () => {
@@ -169,25 +148,25 @@ describe("hexLayer", () => {
   });
 
   it("marks features outside maxRentGbp as withinBudget=false", () => {
-    const geojson = buildHexGeoJson(isochrone.cells, {
+    const hexes = buildHexProperties(isochrone.cells, {
       mode: "p50",
       maxCutoffMins: 60,
       maxRentGbp: 1600,
     });
 
-    const overBudget = geojson.features.filter(
-      (f) => f.properties.medianRentGbp > 1600,
+    const overBudget = hexes.filter(
+      (f) => f.medianRentGbp > 1600,
     );
-    const inBudget = geojson.features.filter(
-      (f) => f.properties.medianRentGbp <= 1600,
+    const inBudget = hexes.filter(
+      (f) => f.medianRentGbp <= 1600,
     );
 
     expect(overBudget.length).toBeGreaterThan(0);
     expect(inBudget.length).toBeGreaterThan(0);
-    expect(overBudget.every((f) => f.properties.withinBudget === false)).toBe(
+    expect(overBudget.every((f) => f.withinBudget === false)).toBe(
       true,
     );
-    expect(inBudget.every((f) => f.properties.withinBudget === true)).toBe(
+    expect(inBudget.every((f) => f.withinBudget === true)).toBe(
       true,
     );
   });
@@ -207,8 +186,8 @@ describe("hexLayer", () => {
       const summary = computeReachabilitySummary(cells, "p90", 60, maxRentGbp);
       expect(summary.affordableHexes).toBe(0);
       expect(summary.reachableHexes).toBe(maxRentGbp === 4000 ? 1 : 0);
-      const data = buildHexGeoJson(cells, { mode: "p90", maxCutoffMins: 60, maxRentGbp });
-      expect(data.features[0]?.properties.withinBudget).toBe(maxRentGbp === 4000);
+      const data = buildHexProperties(cells, { mode: "p90", maxCutoffMins: 60, maxRentGbp });
+      expect(data[0]?.withinBudget).toBe(maxRentGbp === 4000);
     }
   });
 
@@ -220,7 +199,7 @@ describe("hexLayer", () => {
       cap = 4000,
       areaTotals: ReadonlyMap<string, number> | null = null,
     ) =>
-      buildHexGeoJson(
+      buildHexProperties(
         [
           {
             ...base,
@@ -235,7 +214,7 @@ describe("hexLayer", () => {
           maxRentGbp: cap,
           areaTotals,
         },
-      ).features[0]!.properties;
+      )[0]!;
     const paint = (overlay: MapOverlayMode, props: HexFeatureProperties) => ({
       color: evaluate(getHexFillColorExpression(overlay), props),
       opacity: evaluate(getHexFillOpacityExpression(overlay), props),
@@ -366,7 +345,8 @@ describe("hexLayer", () => {
     expect(contrast(unreachable, excluded)).toBeGreaterThan(1.3);
 
     for (const overlay of ["commute", "rent"] as const) {
-      const ramp = getHexFillColorExpression(overlay).at(-1) as unknown[];
+      const rules = getHexFillColorExpression(overlay).at(-1) as unknown[];
+      const ramp = rules.at(-1) as unknown[];
       const vividOpacity = evaluate(
         getHexFillOpacityExpression(overlay),
         feature(30, 1500),
@@ -417,11 +397,11 @@ describe("hexLayer", () => {
     const colorExpr = getHexFillColorExpression("commute");
     const opacityExpr = getHexFillOpacityExpression("commute");
     const propsAt = (mins: number): HexFeatureProperties =>
-      buildHexGeoJson([{ ...base, p90Mins: mins }], {
+      buildHexProperties([{ ...base, p90Mins: mins }], {
         mode: "p90",
         maxCutoffMins: 90,
         maxRentGbp: 4000,
-      }).features[0]!.properties;
+      })[0]!;
 
     const legendMarks = [
       { label: "15m", mins: 15 },
@@ -478,12 +458,12 @@ describe("hexLayer", () => {
       medianRent1BedGbp: 4150,
     };
 
-    const uncappedGeoJson = buildHexGeoJson([luxuryCell], {
+    const uncappedHexes = buildHexProperties([luxuryCell], {
       mode: "p90",
       maxCutoffMins: 60,
       maxRentGbp: 4000,
     });
-    expect(uncappedGeoJson.features[0]?.properties.withinBudget).toBe(true);
+    expect(uncappedHexes[0]?.withinBudget).toBe(true);
 
     const uncappedSummary = computeReachabilitySummary(
       [luxuryCell],
@@ -494,12 +474,12 @@ describe("hexLayer", () => {
     expect(uncappedSummary.affordableHexes).toBe(1);
     expect(uncappedSummary.reachableHexes).toBe(1);
 
-    const cappedGeoJson = buildHexGeoJson([luxuryCell], {
+    const cappedHexes = buildHexProperties([luxuryCell], {
       mode: "p90",
       maxCutoffMins: 60,
       maxRentGbp: 3900,
     });
-    expect(cappedGeoJson.features[0]?.properties.withinBudget).toBe(false);
+    expect(cappedHexes[0]?.withinBudget).toBe(false);
 
     const cappedSummary = computeReachabilitySummary(
       [luxuryCell],
@@ -511,7 +491,7 @@ describe("hexLayer", () => {
     expect(cappedSummary.reachableHexes).toBe(0);
   });
 
-  it("switches GeoJSON active rent and budget filtering across bedroom bands without falling back to all", () => {
+  it("switches active rent and budget filtering across bedroom bands without falling back to all", () => {
     const baseCell = isochrone.cells[0]!;
     const cell = {
       ...baseCell,
@@ -532,13 +512,13 @@ describe("hexLayer", () => {
     ];
 
     for (const { band, rent, inBudgetAt2250 } of expectations) {
-      const geojson = buildHexGeoJson([cell], {
+      const hexes = buildHexProperties([cell], {
         mode: "p90",
         maxCutoffMins: 60,
         maxRentGbp: 2250,
         rentBedrooms: band,
       });
-      const props = geojson.features[0]!.properties;
+      const props = hexes[0]!;
       expect(props.medianRentGbp).toBe(rent);
       expect(props.rentBedrooms).toBe(band);
       expect(props.withinBudget).toBe(inBudgetAt2250);
@@ -555,23 +535,23 @@ describe("hexLayer", () => {
       medianRent2BedGbp: 0,
       medianRent3BedGbp: 0,
     };
-    const v1GeoJson = buildHexGeoJson([v1Cell], {
+    const v1Hexes = buildHexProperties([v1Cell], {
       mode: "p90",
       maxCutoffMins: 60,
       maxRentGbp: 4000,
       rentBedrooms: "1bed",
     });
-    expect(v1GeoJson.features[0]!.properties.medianRentGbp).toBe(0);
+    expect(v1Hexes[0]!.medianRentGbp).toBe(0);
     expect(
       computeReachabilitySummary([v1Cell], "p90", 60, 4000, "1bed")
         .affordableHexes,
     ).toBe(0);
   });
 
-  it("forwards cell accessMode into GeoJSON feature properties", () => {
+  it("forwards cell accessMode into hexagon properties", () => {
     const baseCell = isochrone.cells[0]!;
     const { accessMode: _omitted, ...withoutAccessMode } = baseCell;
-    const geojson = buildHexGeoJson(
+    const hexes = buildHexProperties(
       [
         { ...withoutAccessMode, accessMode: "walk" },
         { ...withoutAccessMode, accessMode: "cycle" },
@@ -584,9 +564,9 @@ describe("hexLayer", () => {
       },
     );
 
-    expect(geojson.features[0]?.properties.accessMode).toBe("walk");
-    expect(geojson.features[1]?.properties.accessMode).toBe("cycle");
-    expect(geojson.features[2]?.properties.accessMode).toBeUndefined();
+    expect(hexes[0]?.accessMode).toBe("walk");
+    expect(hexes[1]?.accessMode).toBe("cycle");
+    expect(hexes[2]?.accessMode).toBeUndefined();
   });
 
   it("renders crime overlay ramp, NO_CRIME_FILL, beyond-cutoff dimming, and perceptual separation", () => {
@@ -597,7 +577,7 @@ describe("hexLayer", () => {
       rentGbp = 1500,
       cap = 4000,
     ) =>
-      buildHexGeoJson(
+      buildHexProperties(
         [
           {
             ...base,
@@ -612,7 +592,7 @@ describe("hexLayer", () => {
           maxCutoffMins: 60,
           maxRentGbp: cap,
         },
-      ).features[0]!.properties;
+      )[0]!;
     const paint = (props: HexFeatureProperties) => ({
       color: evaluate(getHexFillColorExpression("crime"), props),
       opacity: evaluate(getHexFillOpacityExpression("crime"), props),
@@ -686,7 +666,7 @@ describe("hexLayer", () => {
       rentGbp = 1500,
       cap = 4000,
     ) =>
-      buildHexGeoJson(
+      buildHexProperties(
         [
           {
             ...base,
@@ -702,7 +682,7 @@ describe("hexLayer", () => {
           maxCutoffMins: 60,
           maxRentGbp: cap,
         },
-      ).features[0]!.properties;
+      )[0]!;
     const paint = (props: HexFeatureProperties) => ({
       color: evaluate(getHexFillColorExpression("fragility"), props),
       opacity: evaluate(getHexFillOpacityExpression("fragility"), props),
@@ -778,7 +758,7 @@ describe("hexLayer", () => {
     expect(dist(noDataVivid, noDataBeyond)).toBeGreaterThan(35);
   });
 
-  it("applies maxCrimePer1k across GeoJSON, map styling, and reachability summary, and no-ops when hasCrime is false", () => {
+  it("applies maxCrimePer1k across hexagon properties, map styling, and reachability summary, and no-ops when hasCrime is false", () => {
     expect(MAX_CRIME_FILTER_OPTIONS).toEqual([50, 80, 110]);
     expect(isWithinCrimeLimit(45, 50, true)).toBe(true);
     expect(isWithinCrimeLimit(50, 50, true)).toBe(true);
@@ -823,14 +803,14 @@ describe("hexLayer", () => {
       },
     ];
 
-    const filteredGeo = buildHexGeoJson(cells, {
+    const filteredHexes = buildHexProperties(cells, {
       mode: "p90",
       maxCutoffMins: 60,
       maxRentGbp: 4000,
       maxCrimePer1k: 80,
       hasCrime: true,
     });
-    expect(filteredGeo.features.map((f) => f.properties.withinBudget)).toEqual([
+    expect(filteredHexes.map((f) => f.withinBudget)).toEqual([
       true,
       false,
       false,
@@ -838,7 +818,7 @@ describe("hexLayer", () => {
 
     // Crime-excluded cells render with the same muted excluded fill as rent-excluded hexes.
     for (const overlay of ["commute", "rent", "crime", "fragility"] as const) {
-      const highCrimeProps = filteredGeo.features[1]!.properties;
+      const highCrimeProps = filteredHexes[1]!;
       expect({
         color: evaluate(getHexFillColorExpression(overlay), highCrimeProps),
         opacity: evaluate(getHexFillOpacityExpression(overlay), highCrimeProps),
@@ -860,15 +840,15 @@ describe("hexLayer", () => {
     expect(filteredSummary.scheduledReachableHexes).toBe(1);
     expect(filteredSummary.affordableHexes).toBe(1);
 
-    // When hasCrime is false, maxCrimePer1k is ignored across GeoJSON and summary.
-    const noCrimeGeo = buildHexGeoJson(cells, {
+    // When hasCrime is false, maxCrimePer1k is ignored in hexagon properties and the summary.
+    const noCrimeHexes = buildHexProperties(cells, {
       mode: "p90",
       maxCutoffMins: 60,
       maxRentGbp: 4000,
       maxCrimePer1k: 50,
       hasCrime: false,
     });
-    expect(noCrimeGeo.features.every((f) => f.properties.withinBudget)).toBe(
+    expect(noCrimeHexes.every((f) => f.withinBudget)).toBe(
       true,
     );
 
@@ -906,7 +886,7 @@ describe("hexLayer", () => {
       },
     ];
 
-    const geo = buildHexGeoJson(missingRentCells, {
+    const hexes = buildHexProperties(missingRentCells, {
       mode: "p90",
       maxCutoffMins: 60,
       maxRentGbp: 4000,
@@ -914,8 +894,8 @@ describe("hexLayer", () => {
       hasCrime: true,
     });
 
-    const excludedMissingRent = geo.features[0]!.properties;
-    const allowedMissingRent = geo.features[1]!.properties;
+    const excludedMissingRent = hexes[0]!;
+    const allowedMissingRent = hexes[1]!;
     expect(excludedMissingRent.withinAreaLimits).toBe(false);
     expect(allowedMissingRent.withinAreaLimits).toBe(true);
 

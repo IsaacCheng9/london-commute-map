@@ -89,13 +89,19 @@ function watch() {
     return performance.now();
   };
   /** Wait until the areas on the map have stayed ready, and say since when. */
-  b.drawn = async () => {
+  b.drawn = async (start = Infinity) => {
+    // New colours need no message, so also time the frame that shows them.
+    const frame = new Promise((resolve) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => resolve(performance.now())),
+      ),
+    );
     for (let at; at !== b.drawnAt || drawing.size > 0; ) {
       await b.until(() => drawing.size === 0);
       at = b.drawnAt;
       await new Promise((resolve) => setTimeout(resolve, 80));
     }
-    return b.drawnAt;
+    return start < Infinity ? Math.max(b.drawnAt, await frame) : b.drawnAt;
   };
 
   // Each of these does one thing, and returns how long it took.
@@ -124,14 +130,14 @@ function watch() {
     const start = performance.now();
     button.click();
     await b.until(() => seen.ISOCHRONE_RESULT > answers);
-    return (await b.drawn()) - start;
+    return (await b.drawn(start)) - start;
   };
   b.slide = async (value) => {
     const slider = document.querySelector("#cutoff-slider");
     const start = performance.now();
     slider.value = value;
     slider.dispatchEvent(new Event("input", { bubbles: true }));
-    return (await b.drawn()) - start;
+    return (await b.drawn(start)) - start;
   };
 }
 

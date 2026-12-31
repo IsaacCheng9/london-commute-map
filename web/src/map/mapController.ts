@@ -12,12 +12,9 @@ import {
   type TransitNetworkOverlay,
 } from "../worker/transitNetwork";
 import {
-  DEFAULT_RENT_BEDROOM_BAND,
-  RENT_BEDROOM_BANDS,
   formatRentBedroomShortLabel,
   type HexExplanation,
   type PinInput,
-  type RentBedroomBand,
   type RouteLeg,
   type TransitMode,
 } from "../worker/types";
@@ -25,9 +22,10 @@ import {
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   getHexOutlineColorExpression,
-  type HexFeatureCollection,
+  type HexFeatureProperties,
   type MapOverlayMode,
 } from "./hexLayer";
+import { HexShapes } from "./hexShapes";
 import { registerPmtilesProtocol, resolveBasemapStyle } from "./style";
 
 export type MapInteractionMode = "inspect" | "drop_a" | "drop_b";
@@ -508,12 +506,13 @@ export class CommuteMapController {
   private readonly container: HTMLElement;
   private readonly tooltipEl: HTMLDivElement;
   private readonly callbacks: MapControllerCallbacks;
+  private readonly hexShapes: HexShapes;
 
   private mapReady = false;
   private interactionMode: MapInteractionMode = "inspect";
   private overlayMode: MapOverlayMode = "commute";
   private transitLinesVisible = false;
-  private pendingGeoJson: HexFeatureCollection | null = null;
+  private pendingHexes: readonly HexFeatureProperties[] | null = null;
   private pendingRouteOverlay: HexExplanation | null = null;
   private pendingTransitNetwork: TransitNetworkOverlay | null | undefined =
     undefined;
@@ -557,6 +556,7 @@ export class CommuteMapController {
       maxZoom: 15.5,
       attributionControl: false,
     });
+    this.hexShapes = new HexShapes(this.map, HEX_SOURCE_ID);
     // Safari can run this before the stylesheet applies, when the container is
     // the wrong size. MapLibre skips its first resize notice, so measure again.
     if (document.readyState !== "complete") {
@@ -592,9 +592,9 @@ export class CommuteMapController {
     this.map.once("style.load", () => {
       this.setupHexLayers();
       this.mapReady = true;
-      if (this.pendingGeoJson) {
-        this.setHexData(this.pendingGeoJson);
-        this.pendingGeoJson = null;
+      if (this.pendingHexes) {
+        this.setHexData(this.pendingHexes);
+        this.pendingHexes = null;
       }
       if (this.pendingRouteOverlay) {
         this.setRouteOverlay(this.pendingRouteOverlay);
@@ -606,6 +606,10 @@ export class CommuteMapController {
       }
       this.applySelectedFilter();
     });
+
+    this.map.on("webglcontextrestored", () =>
+      this.map.once("style.load", () => this.hexShapes.restore()),
+    );
 
     this.map.on("resize", () => this.callbacks.onResize?.());
     this.map.on("moveend", () => (this.targetZoom = null));
@@ -626,10 +630,9 @@ export class CommuteMapController {
       const features = this.map.queryRenderedFeatures(event.point, {
         layers: [HEX_FILL_LAYER_ID],
       });
-      const hit = features[0];
-      const h3Index = hit?.properties?.h3Index;
-      if (typeof h3Index === "string") {
-        this.callbacks.onHexClick(h3Index);
+      const hex = this.findHex(features);
+      if (hex) {
+        this.callbacks.onHexClick(hex.h3Index);
       }
     });
   }
@@ -662,23 +665,18 @@ export class CommuteMapController {
     );
   }
 
-  public setHexData(geojson: HexFeatureCollection): void {
+  public setHexData(hexes: readonly HexFeatureProperties[]): void {
     const wasVisible = !this.tooltipEl.hidden;
     this.hideTooltip();
     if (!this.mapReady) {
-      this.pendingGeoJson = geojson;
+      this.pendingHexes = hexes;
       return;
     }
     if (wasVisible && this.interactionMode === "inspect") {
       this.map.getCanvas().style.cursor = "";
     }
-    const source = this.map.getSource(HEX_SOURCE_ID) as
-      GeoJSONSource | undefined;
-    if (source) {
-      source.setData(
-        geojson as unknown as Parameters<GeoJSONSource["setData"]>[0],
-      );
-    }
+    this.hexShapes.update(hexes);
+    this.applySelectedFilter();
   }
 
   public setSelectedHex(h3Index: string | null): void {
@@ -1261,11 +1259,7 @@ export class CommuteMapController {
         const hexHits = this.map.queryRenderedFeatures(event.point, {
           layers: [HEX_FILL_LAYER_ID],
         });
-        if (
-          hexHits.some(
-            (candidate) => typeof candidate?.properties?.h3Index === "string",
-          )
-        ) {
+        if (this.findHex(hexHits)) {
           this.hoveredTransitLine = false;
           return;
         }
@@ -1301,8 +1295,9 @@ export class CommuteMapController {
       if (this.interactionMode !== "inspect") {
         return;
       }
-      const feature = event.features?.[0];
-      if (!feature || !feature.properties) {
+      const hex = this.findHex(event.features);
+      if (!hex) {
+        if (this.hoveredHex) this.leaveHex();
         return;
       }
       this.hoveredHex = true;
@@ -1313,21 +1308,32 @@ export class CommuteMapController {
       this.renderTooltip(
         event.point.x,
         event.point.y,
-        feature.properties,
+        hex,
         this.getHoveredDisruptedLineSuffix(event.point),
       );
     });
 
-    this.map.on("mouseleave", HEX_FILL_LAYER_ID, () => {
-      this.hoveredHex = false;
-      if (this.hoveredTransitLine) {
-        return;
-      }
-      if (this.interactionMode === "inspect") {
-        this.map.getCanvas().style.cursor = "";
-      }
-      this.hideTooltip();
-    });
+    this.map.on("mouseleave", HEX_FILL_LAYER_ID, () => this.leaveHex());
+  }
+
+  private leaveHex(): void {
+    this.hoveredHex = false;
+    if (this.hoveredTransitLine) {
+      return;
+    }
+    if (this.interactionMode === "inspect") {
+      this.map.getCanvas().style.cursor = "";
+    }
+    this.hideTooltip();
+  }
+
+  /** Find the area under the pointer, as hidden ones are still on the map. */
+  private findHex(
+    features: MapLayerMouseEvent["features"],
+  ): HexFeatureProperties | undefined {
+    return features
+      ?.map((feature) => this.hexShapes.get(feature.properties.h3Index))
+      .find((hex) => hex !== undefined);
   }
 
   private hideTooltip(): void {
@@ -1344,7 +1350,7 @@ export class CommuteMapController {
     this.map.setFilter(HEX_SELECTED_LAYER_ID, [
       "==",
       ["get", "h3Index"],
-      this.selectedHexId ?? "",
+      this.hexShapes.get(this.selectedHexId)?.h3Index ?? "",
     ]);
   }
 
@@ -1455,48 +1461,36 @@ export class CommuteMapController {
   private renderTooltip(
     x: number,
     y: number,
-    props: Record<string, unknown>,
+    hex: HexFeatureProperties,
     lineStatusSuffix = "",
   ): void {
-    const station = String(props.bestStationName ?? "");
-    const activeMins = Number(props.activeMins ?? -1);
-    const rent = Number(props.medianRentGbp ?? 0);
-    const walkMins = Number(props.walkMins ?? -1);
-    const rawBand = props.rentBedrooms;
-    const rentBand: RentBedroomBand =
-      typeof rawBand === "string" &&
-      RENT_BEDROOM_BANDS.includes(rawBand as RentBedroomBand)
-        ? (rawBand as RentBedroomBand)
-        : DEFAULT_RENT_BEDROOM_BAND;
-
+    const { activeMins, bestStationName: station, walkMins } = hex;
     const minsText = activeMins >= 0 ? `${activeMins} min` : "Unreachable";
-    const rentLabel = `Rent (${formatRentBedroomShortLabel(rentBand)})`;
-    const rentText = formatHousing(rent, "/mo");
-    const priceText = formatHousing(Number(props.medianPriceKGbp), "k");
+    const rentLabel = `Rent (${formatRentBedroomShortLabel(hex.rentBedrooms)})`;
+    const rentText = formatHousing(hex.medianRentGbp, "/mo");
+    const priceText = formatHousing(hex.medianPriceKGbp, "k");
 
-    const accessUnit = props.accessMode === "cycle" ? "cycle" : "walk";
+    const accessUnit = hex.accessMode === "cycle" ? "cycle" : "walk";
     const prefix =
-      station && walkMins >= 0
+      station && walkMins !== undefined && walkMins >= 0
         ? `${station} (${walkMins}m ${accessUnit}) \u00b7 `
         : "";
     let overlaySuffix = "";
     if (this.overlayMode === "crime") {
-      const crimeRate = Number(props.crimeRatePer1k ?? 0);
       const crimeText =
-        Number.isFinite(crimeRate) && crimeRate > 0
-          ? `${crimeRate.toFixed(1)}/1k`
+        hex.crimeRatePer1k > 0
+          ? `${hex.crimeRatePer1k.toFixed(1)}/1k`
           : "No data";
       overlaySuffix = ` \u00b7 Crime ${crimeText}`;
     } else if (this.overlayMode === "total") {
-      const total = Number(props.totalGbp ?? -1);
+      const total = hex.totalGbp;
       if (total >= 0) {
-        overlaySuffix = ` \u00b7 Total ${total > 0 ? `${props.totalUpTo ? "up to " : ""}${formatHousing(total, "/mo")}` : "not known"}`;
+        overlaySuffix = ` \u00b7 Total ${total > 0 ? `${hex.totalUpTo ? "up to " : ""}${formatHousing(total, "/mo")}` : "not known"}`;
       }
     } else if (this.overlayMode === "fragility") {
-      const fragilityMins = Number(props.fragilityMins ?? -1);
       const fragilityText =
-        Number.isFinite(fragilityMins) && fragilityMins >= 0
-          ? `+${fragilityMins}m (P90 - Sched)`
+        hex.fragilityMins >= 0
+          ? `+${hex.fragilityMins}m (P90 - Sched)`
           : "No data";
       overlaySuffix = ` \u00b7 Delay spread: ${fragilityText}`;
     }

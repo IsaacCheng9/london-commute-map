@@ -5,6 +5,7 @@ import {
   buildTflStatusSnapshot,
   parseTflStatusResponse,
 } from "../src/ui/tflStatus";
+import type { HexFeatureProperties } from "../src/map/hexLayer";
 import type { TransitMode } from "../src/worker/types";
 
 const mockState = vi.hoisted(() => {
@@ -17,6 +18,8 @@ const mockState = vi.hoisted(() => {
   const layerListeners = new Map<string, (event: unknown) => void>();
   const addedLayers: Array<Record<string, unknown>> = [];
   const sourceData = new Map<string, unknown[]>();
+  const featureStates: unknown[] = [];
+  const filters = new Map<string, unknown>();
   const layoutProps: Array<readonly [string, string, unknown]> = [];
   let renderedFeaturesByLayer = new Map<string, Array<Record<string, unknown>>>();
   let mountAttributionMode: "immediate" | "deferred" = "immediate";
@@ -52,6 +55,8 @@ const mockState = vi.hoisted(() => {
     addedLayers,
     sourceData,
     layoutProps,
+    featureStates,
+    filters,
     getRenderedFeatures: (layers?: readonly string[]) => {
       if (!layers) return [];
       const out: Array<Record<string, unknown>> = [];
@@ -150,7 +155,12 @@ vi.mock("maplibre-gl", () => ({
           },
         };
       }
-      setFilter() {}
+      setFeatureState(_target: unknown, state: unknown) {
+        mockState.featureStates.push(state);
+      }
+      setFilter(layerId: string, filter: unknown) {
+        mockState.filters.set(layerId, filter);
+      }
       setPaintProperty() {}
       setLayoutProperty(layerId: string, name: string, value: unknown) {
         mockState.layoutProps.push([layerId, name, value]);
@@ -186,6 +196,35 @@ function fireOnce(eventName: string): void {
   for (const handler of handlers) {
     handler({});
   }
+}
+
+const HEX_ID = "89195da49b7ffff";
+
+/** Show one area on the map, and return it as MapLibre finds it. */
+function showHex(
+  controller: CommuteMapController,
+  figures: Partial<HexFeatureProperties>,
+) {
+  const hex: HexFeatureProperties = {
+    h3Index: HEX_ID,
+    activeMins: 42,
+    reachable: true,
+    withinBudget: true,
+    withinAreaLimits: true,
+    scheduledMins: 30,
+    p50Mins: 35,
+    p90Mins: 42,
+    fragilityMins: 12,
+    medianRentGbp: 1500,
+    rentBedrooms: "1bed",
+    totalGbp: -1,
+    totalUpTo: false,
+    medianPriceKGbp: 365,
+    crimeRatePer1k: 0,
+    ...figures,
+  };
+  controller.setHexData([hex]);
+  return { properties: { h3Index: hex.h3Index } };
 }
 
 describe("CommuteMapController attribution and scale controls", () => {
@@ -489,18 +528,16 @@ describe("CommuteMapController attribution and scale controls", () => {
     mockState.onListeners.get("mousemove")?.({
       point: { x: 100, y: 120 },
       features: [
-        {
-          properties: {
-            bestStationName: "Hatfield",
-            walkMins: 5,
-            accessMode: "walk",
-            activeMins: 42,
-            fragilityMins: 14,
-            medianRentGbp: 1500,
-            medianPriceKGbp: 365,
-            rentBedrooms: "1bed",
-          },
-        },
+        showHex(controller, {
+          bestStationName: "Hatfield",
+          walkMins: 5,
+          accessMode: "walk",
+          activeMins: 42,
+          fragilityMins: 14,
+          medianRentGbp: 1500,
+          medianPriceKGbp: 365,
+          rentBedrooms: "1bed",
+        }),
       ],
     });
     expect(tooltip.hidden).toBe(false);
@@ -510,18 +547,147 @@ describe("CommuteMapController attribution and scale controls", () => {
     mockState.onListeners.get("mousemove")?.({
       point: { x: 100, y: 120 },
       features: [
-        {
-          properties: {
-            activeMins: 42,
-            fragilityMins: -1,
-            medianRentGbp: 1500,
-            medianPriceKGbp: 365,
-          },
-        },
+        showHex(controller, {
+          activeMins: 42,
+          fragilityMins: -1,
+          medianRentGbp: 1500,
+          medianPriceKGbp: 365,
+        }),
       ],
     });
     expect(tooltip.textContent).toContain("Delay spread: No data");
 
+    controller.dispose();
+  });
+
+  it("answers no hover or click on an area that is not shown", () => {
+    const onHexClick = vi.fn();
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick,
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+    const shape = showHex(controller, {});
+    const other = { properties: { h3Index: "89194ad14d3ffff" } };
+    const tooltip = container.querySelector<HTMLElement>(".map-tooltip")!;
+    const hover = (features: unknown[]) =>
+      mockState.layerListeners.get("mousemove:commute-hexes-fill")!({
+        point: { x: 100, y: 120 },
+        features,
+      });
+    const click = (features: Record<string, unknown>[]) => {
+      mockState.setRenderedFeatures("commute-hexes-fill", features);
+      mockState.onListeners.get("click")!({ point: { x: 100, y: 120 } });
+    };
+
+    // A point on an edge touches both areas, so answer for the one shown.
+    hover([other, shape]);
+    expect(tooltip.textContent).toContain("42 min");
+    click([other, shape]);
+    expect(onHexClick).toHaveBeenCalledExactlyOnceWith(HEX_ID);
+
+    // MapLibre reports no leaving here, as there is still a shape below.
+    hover([other]);
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+    click([other]);
+
+    controller.setHexData([]);
+    hover([shape]);
+    expect(tooltip.hidden).toBe(true);
+    click([shape]);
+    expect(onHexClick).toHaveBeenCalledOnce();
+    controller.dispose();
+  });
+
+  it("outlines the selected area only while it is shown", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+    const outlined = () =>
+      (mockState.filters.get("commute-hexes-selected") as unknown[]).at(-1);
+    showHex(controller, {});
+    controller.setSelectedHex(HEX_ID);
+    expect(outlined()).toBe(HEX_ID);
+    controller.setHexData([]);
+    expect(outlined()).toBe("");
+    showHex(controller, {});
+    expect(outlined()).toBe(HEX_ID);
+    controller.dispose();
+  });
+
+  it("labels a transport line above an area that is not shown", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    controller.setTransitLinesVisible(true);
+    fireOnce("style.load");
+    const tooltip = container.querySelector<HTMLElement>(".map-tooltip")!;
+    const shape = showHex(controller, {});
+    mockState.setRenderedFeatures("commute-hexes-fill", [shape]);
+    const hover = () =>
+      mockState.layerListeners.get("mousemove:transit-network-lines")!({
+        point: { x: 100, y: 120 },
+        features: [{ properties: { lineName: "Victoria", mode: "tube" } }],
+      });
+    hover();
+    expect(tooltip.hidden).toBe(true);
+    controller.setHexData([]);
+    hover();
+    expect(tooltip.textContent).toContain("Victoria");
+    controller.dispose();
+  });
+
+  it("labels an area with its latest figures while the map still has old ones", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+    controller.setOverlayMode("total");
+    const tooltip = container.querySelector<HTMLElement>(".map-tooltip")!;
+    const hover = () => {
+      mockState.layerListeners.get("mousemove:commute-hexes-fill")!({
+        point: { x: 100, y: 120 },
+        // Carry old figures, as a drawn area may until MapLibre catches up.
+        features: [
+          { properties: { h3Index: HEX_ID, activeMins: 42, totalGbp: 2960 } },
+        ],
+      });
+      return tooltip.textContent;
+    };
+    showHex(controller, { totalGbp: 2960 });
+    expect(hover()).toContain("Total \u00a32,960/mo");
+
+    // Show no total while new ones are worked out.
+    showHex(controller, { totalGbp: -1 });
+    expect(tooltip.hidden).toBe(true);
+    expect(hover()).not.toContain("Total");
+
+    showHex(controller, { totalGbp: 2853, activeMins: 40 });
+    expect(tooltip.hidden).toBe(true);
+    expect(hover()).toMatch(/^40 min .* Total \u00a32,853\/mo$/);
+    controller.dispose();
+  });
+
+  it("colours the areas again after the drawing context is restored", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+    showHex(controller, {});
+    mockState.featureStates.length = 0;
+    mockState.onListeners.get("webglcontextrestored")!({});
+    // MapLibre accepts no values until it has loaded the style again.
+    expect(mockState.featureStates).toHaveLength(0);
+    fireOnce("style.load");
+    expect(mockState.featureStates).toEqual([
+      expect.objectContaining({ activeMins: 42 }),
+    ]);
     controller.dispose();
   });
 
@@ -542,15 +708,13 @@ describe("CommuteMapController attribution and scale controls", () => {
       mockState.onListeners.get("mousemove")?.({
         point: { x: 100, y: 120 },
         features: [
-          {
-            properties: {
-              activeMins: 42,
-              medianRentGbp: 1500,
-              medianPriceKGbp: 365,
-              totalGbp,
-              totalUpTo,
-            },
-          },
+          showHex(controller, {
+            activeMins: 42,
+            medianRentGbp: 1500,
+            medianPriceKGbp: 365,
+            totalGbp,
+            totalUpTo,
+          }),
         ],
       });
       return container.querySelector(".map-tooltip")!.textContent;
@@ -704,17 +868,15 @@ describe("CommuteMapController attribution and scale controls", () => {
     mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
       point: { x: 100, y: 120 },
       features: [
-        {
-          properties: {
-            bestStationName: "Camden Town",
-            walkMins: 4,
-            accessMode: "walk",
-            activeMins: 18,
-            medianRentGbp: 1800,
-            medianPriceKGbp: 550,
-            rentBedrooms: "1bed",
-          },
-        },
+        showHex(controller, {
+          bestStationName: "Camden Town",
+          walkMins: 4,
+          accessMode: "walk",
+          activeMins: 18,
+          medianRentGbp: 1800,
+          medianPriceKGbp: 550,
+          rentBedrooms: "1bed",
+        }),
       ],
     });
     expect(tooltip.textContent).toContain("Northern: Severe Delays");
@@ -724,17 +886,15 @@ describe("CommuteMapController attribution and scale controls", () => {
     mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
       point: { x: 100, y: 120 },
       features: [
-        {
-          properties: {
-            bestStationName: "Camden Town",
-            walkMins: 4,
-            accessMode: "walk",
-            activeMins: 18,
-            medianRentGbp: 1800,
-            medianPriceKGbp: 550,
-            rentBedrooms: "1bed",
-          },
-        },
+        showHex(controller, {
+          bestStationName: "Camden Town",
+          walkMins: 4,
+          accessMode: "walk",
+          activeMins: 18,
+          medianRentGbp: 1800,
+          medianPriceKGbp: 550,
+          rentBedrooms: "1bed",
+        }),
       ],
     });
     expect(tooltip.textContent).not.toContain("Northern: Severe Delays");
@@ -773,17 +933,15 @@ describe("CommuteMapController attribution and scale controls", () => {
     mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
       point: { x: 100, y: 120 },
       features: [
-        {
-          properties: {
-            bestStationName: "Camden Town",
-            walkMins: 4,
-            accessMode: "walk",
-            activeMins: 18,
-            medianRentGbp: 1800,
-            medianPriceKGbp: 550,
-            rentBedrooms: "1bed",
-          },
-        },
+        showHex(controller, {
+          bestStationName: "Camden Town",
+          walkMins: 4,
+          accessMode: "walk",
+          activeMins: 18,
+          medianRentGbp: 1800,
+          medianPriceKGbp: 550,
+          rentBedrooms: "1bed",
+        }),
       ],
     });
     mockState.layerListeners.get("mousemove:transit-network-lines")?.({
@@ -806,17 +964,15 @@ describe("CommuteMapController attribution and scale controls", () => {
     mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
       point: { x: 100, y: 120 },
       features: [
-        {
-          properties: {
-            bestStationName: "Camden Town",
-            walkMins: 4,
-            accessMode: "walk",
-            activeMins: 18,
-            medianRentGbp: 1800,
-            medianPriceKGbp: 550,
-            rentBedrooms: "1bed",
-          },
-        },
+        showHex(controller, {
+          bestStationName: "Camden Town",
+          walkMins: 4,
+          accessMode: "walk",
+          activeMins: 18,
+          medianRentGbp: 1800,
+          medianPriceKGbp: 550,
+          rentBedrooms: "1bed",
+        }),
       ],
     });
     mockState.layerListeners.get("mouseleave:transit-network-lines")?.({});
@@ -831,22 +987,20 @@ describe("CommuteMapController attribution and scale controls", () => {
 
     // Mousemove on transit-network-lines over a rendered hex hit leaves the hex tooltip in charge.
     mockState.setRenderedFeatures("commute-hexes-fill", [
-      { properties: { h3Index: "89195da49b7ffff" } },
+      { properties: { h3Index: HEX_ID } },
     ]);
     mockState.layerListeners.get("mousemove:commute-hexes-fill")?.({
       point: { x: 100, y: 120 },
       features: [
-        {
-          properties: {
-            bestStationName: "Camden Town",
-            walkMins: 4,
-            accessMode: "walk",
-            activeMins: 18,
-            medianRentGbp: 1800,
-            medianPriceKGbp: 550,
-            rentBedrooms: "1bed",
-          },
-        },
+        showHex(controller, {
+          bestStationName: "Camden Town",
+          walkMins: 4,
+          accessMode: "walk",
+          activeMins: 18,
+          medianRentGbp: 1800,
+          medianPriceKGbp: 550,
+          rentBedrooms: "1bed",
+        }),
       ],
     });
     mockState.layerListeners.get("mousemove:transit-network-lines")?.({

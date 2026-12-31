@@ -6,9 +6,9 @@ import {
   type AreaLimits,
 } from "../src/map/areaLimits";
 import {
-  buildHexGeoJson,
+  buildHexProperties,
   computeReachabilitySummary,
-  type HexFeatureCollection,
+  type HexFeatureProperties,
 } from "../src/map/hexLayer";
 import { createInitialAppState } from "../src/state/appState";
 import {
@@ -33,7 +33,20 @@ import {
 } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
 
-const drawn: HexFeatureCollection[] = [];
+const drawn: (readonly HexFeatureProperties[])[] = [];
+
+vi.mock("../src/map/hexShapes", async (load) => {
+  const { HexShapes } =
+    await load<typeof import("../src/map/hexShapes")>();
+  return {
+    HexShapes: class extends HexShapes {
+      override update(hexes: readonly HexFeatureProperties[]) {
+        drawn.push(hexes);
+        super.update(hexes);
+      }
+    },
+  };
+});
 
 vi.mock("maplibre-gl", () => ({
   default: {
@@ -50,11 +63,8 @@ vi.mock("maplibre-gl", () => ({
       addControl() {}
       removeControl() {}
       addSource() {}
-      getSource = (id: string) => ({
-        setData: (data: HexFeatureCollection) => {
-          if (id === "commute-hexes") drawn.push(data);
-        },
-      });
+      getSource = () => ({ setData() {} });
+      setFeatureState() {}
       setFilter() {}
       setPaintProperty() {}
       setLayoutProperty() {}
@@ -180,9 +190,9 @@ describe("area limits on the map, count and shortlist", () => {
   const options = { mode: "p90", maxCutoffMins: 60, maxRentGbp: 2000, allowedAreas } as const;
 
   it("fades an area over either limit in the same way", () => {
-    const features = buildHexGeoJson(three, options).features;
-    expect(features.map((f) => f.properties.withinBudget)).toEqual([true, false, false]);
-    expect(features.map((f) => f.properties.withinAreaLimits)).toEqual([true, true, false]);
+    const features = buildHexProperties(three, options);
+    expect(features.map((f) => f.withinBudget)).toEqual([true, false, false]);
+    expect(features.map((f) => f.withinAreaLimits)).toEqual([true, true, false]);
   });
 
   it("combines with rent in the count and Top areas, and labels the export", () => {
@@ -314,10 +324,10 @@ describe("area limits in the app", () => {
     findAllowedAreas(figures, limits, key)!;
   /** Check that every drawing with areas in it already applied the limits. */
   const expectOnlyDrew = (areas: ReadonlySet<string>) => {
-    const draws = drawn.filter((data) => data.features.length > 0);
+    const draws = drawn.filter((data) => data.length > 0);
     expect(draws.length).toBeGreaterThan(0);
-    for (const { features } of draws) {
-      for (const { properties } of features) {
+    for (const hexes of draws) {
+      for (const properties of hexes) {
         expect(properties.withinBudget).toBe(areas.has(properties.h3Index));
       }
     }
@@ -407,7 +417,7 @@ describe("area limits in the app", () => {
     expect(count()).not.toBe(before);
     expect(el(".legend-keys").textContent).toContain("Excluded by Filters");
     const areas = withLimits({ maxNo2: 18 });
-    for (const { properties } of drawn.at(-1)!.features) {
+    for (const properties of drawn.at(-1)!) {
       expect(properties.withinBudget).toBe(areas.has(properties.h3Index));
     }
 
@@ -583,10 +593,10 @@ describe("area limits in the app", () => {
 
   it("marks totals that may be less on the map and in the list", async () => {
     await start("?maxTotal=3500&sort=rent");
-    const { features } = drawn.at(-1)!;
-    const marked = features.filter(({ properties: p }) => p.totalUpTo);
+    const features = drawn.at(-1)!;
+    const marked = features.filter((p) => p.totalUpTo);
     const hex = engine.getStationHex("st_albans")!;
-    expect(marked.map(({ id }) => id)).toContain(hex);
+    expect(marked.map((p) => p.h3Index)).toContain(hex);
     expect(marked.length).toBeLessThan(features.length / 2);
     el(".shortlist-toggle").click();
     const totals = [...document.querySelectorAll(".shortlist-row__total")].map(
@@ -598,17 +608,17 @@ describe("area limits in the app", () => {
 
   it("draws the map before limiting areas by total cost", async () => {
     await start("?maxTotal=1750");
-    const draws = drawn.filter((data) => data.features.length > 0);
-    expect(draws[0]!.features.every((f) => f.properties.totalGbp === -1)).toBe(true);
+    const draws = drawn.filter((data) => data.length > 0);
+    expect(draws[0]!.every((f) => f.totalGbp === -1)).toBe(true);
     const totals = totalsFor(5, "1bed");
-    const { features } = draws.at(-1)!;
-    for (const { properties } of features) {
+    const features = draws.at(-1)!;
+    for (const properties of features) {
       const total = totals.get(properties.h3Index);
       expect(properties.totalGbp).toBe(total ?? 0);
       expect(properties.withinBudget).toBe((total ?? Infinity) <= 1750);
     }
     const reachable = features.filter(
-      ({ properties }) => properties.withinBudget && properties.reachable,
+      (hex) => hex.withinBudget && hex.reachable,
     );
     expect(count()).toBe(`${reachable.length}`);
     expect(reachable.length).toBeGreaterThan(0);
@@ -631,7 +641,7 @@ describe("area limits in the app", () => {
     expect(legend()).toContain("1-Bed Total Cost (GBP/mo)");
     expect(legend()).toContain("Total Not Known");
     const drawnTotal = () =>
-      drawn.at(-1)!.features.find((f) => f.id === hex)!.properties.totalGbp;
+      drawn.at(-1)!.find((f) => f.h3Index === hex)!.totalGbp;
     const shownTotal = () =>
       Number(
         el(".inspector-card")
@@ -679,14 +689,14 @@ describe("area limits in the app", () => {
     overlayBtn("total").click();
     await settle();
     expect(
-      drawn.at(-1)!.features.find((f) => f.id === hex)!.properties.totalGbp,
+      drawn.at(-1)!.find((f) => f.h3Index === hex)!.totalGbp,
     ).toBe(totalsFor(1, "1bed").get(hex));
   });
 
   it("clears the old totals if a slow worker is still pricing new days", async () => {
     const hex = engine.getStationHex("clapham_junction")!;
     await start(`?hex=${hex}&overlay=total&maxTotal=1750`);
-    const properties = () => drawn.at(-1)!.features.map((f) => f.properties);
+    const properties = () => drawn.at(-1)!;
     expect(properties().some(({ totalGbp }) => totalGbp > 0)).toBe(true);
     expect(properties().some(({ withinBudget }) => !withinBudget)).toBe(true);
 
@@ -716,7 +726,7 @@ describe("area limits in the app", () => {
     late.forEach(receive);
     await vi.advanceTimersByTimeAsync(0);
     expect(
-      drawn.at(-1)!.features.find((f) => f.id === hex)!.properties.totalGbp,
+      drawn.at(-1)!.find((f) => f.h3Index === hex)!.totalGbp,
     ).toBe(totalsFor(1, "1bed").get(hex));
 
     // Clear them again after a later change, with a timer of its own.
@@ -744,7 +754,7 @@ describe("area limits in the app", () => {
       // One drawing, with no flash before it and none left to come.
       expect(drawn).toHaveLength(1);
       const totals = totalsFor(Number(value), "1bed");
-      for (const { properties } of drawn[0]!.features) {
+      for (const properties of drawn[0]!) {
         const total = totals.get(properties.h3Index);
         expect(properties.totalGbp).toBe(total ?? 0);
         expect(properties.withinBudget).toBe((total ?? Infinity) <= 1750);
@@ -794,12 +804,12 @@ describe("area limits in the app", () => {
   it("prices the routes that the limit on changes allows", async () => {
     await start("?overlay=total");
     const drawnTotals = () =>
-      drawn.at(-1)!.features.map(({ properties }) => properties.totalGbp);
+      drawn.at(-1)!.map((hex) => hex.totalGbp);
     const expected = (maxChanges: MaxChanges) => {
       const totals = totalsFor(5, "1bed", maxChanges);
       return drawn
         .at(-1)!
-        .features.map(({ properties }) => totals.get(properties.h3Index) ?? 0);
+        .map((hex) => totals.get(hex.h3Index) ?? 0);
     };
     const anyRoute = drawnTotals();
     expect(anyRoute).toEqual(expected(null));
@@ -837,9 +847,9 @@ describe("area limits in the app", () => {
     expect(shown.length).toBeGreaterThan(3);
     expect(shown).toEqual([...shown].sort((a, b) => a - b));
     expect(shown[0]).toBe(
-      Math.min(...drawn.at(-1)!.features
-        .filter(({ properties: p }) => p.reachable && p.totalGbp > 0)
-        .map(({ properties: p }) => p.totalGbp)),
+      Math.min(...drawn.at(-1)!
+        .filter((p) => p.reachable && p.totalGbp > 0)
+        .map((p) => p.totalGbp)),
     );
   });
 
@@ -868,9 +878,9 @@ describe("area limits in the app", () => {
     expect(sentTypes()).toEqual(["COMPUTE_ISOCHRONE", "AREA_TRAVEL"]);
     expect(drawn.length).toBeGreaterThan(0);
     const totals = totalsFor(5, "1bed");
-    for (const { features } of drawn) {
-      expect(features.length).toBeGreaterThan(0);
-      for (const { properties } of features) {
+    for (const hexes of drawn) {
+      expect(hexes.length).toBeGreaterThan(0);
+      for (const properties of hexes) {
         const total = totals.get(properties.h3Index);
         expect(properties.totalGbp).toBe(total ?? 0);
         expect(properties.withinBudget).toBe((total ?? Infinity) <= 1750);
