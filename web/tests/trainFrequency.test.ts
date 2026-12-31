@@ -769,14 +769,32 @@ describe("figures in the panels", () => {
     const { panel, show } = openComparison();
     const cells = show([asking()]);
     await vi.waitFor(() => expect(cells()[1]![0]).toBe("Every 30 min"));
-    let answer = () => {};
+
+    // Change the route again while the first of its two rides is timed.
+    const replies: (() => void)[] = [];
     setRideSource(
-      () => new Promise((resolve) => (answer = () => resolve(tube))),
+      () => new Promise((resolve) => replies.push(() => resolve(tube))),
     );
-    show([asking()]);
+    const old = asking({ to: "Hub" }, { from: "Hub" });
+    show([old]);
     await settle();
     expect(cells()[1]).toEqual(["\u2026"]);
-    answer();
+    show([asking()]);
+    replies[0]!();
+    await settle();
+    expect(cells()[1]).toEqual(["\u2026"]);
+    // The second reply is for the new route, as the old one's was dropped.
+    expect(replies).toHaveLength(2);
+    // The old route has no answer, so going back to it must not show one.
+    show([old]);
+    expect(cells()[1]).toEqual(["\u2026"]);
+    const latest = asking();
+    show([latest]);
+    replies[1]!();
+    await settle();
+    expect(cells()[1]).toEqual(["\u2026"]);
+    expect(replies).toHaveLength(3);
+    replies[2]!();
     await vi.waitFor(() => expect(cells()[1]).toEqual(["Every 2\u20133 min"]));
     panel.dispose();
   });

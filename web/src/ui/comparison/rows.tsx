@@ -1,27 +1,11 @@
 /** Draw rows of figures. The files ending in Rows say what is in them. */
-import { useReducer, type ReactElement } from "react";
+import { useReducer } from "react";
 import { Explain } from "../explain";
+import type { Figure } from "../figure";
 import { readOpenFolds, saveFold } from "../fold";
 import { Built } from "./bridge";
 import { classNames } from "./classNames";
 import { findBestMin, type Column } from "./columns";
-
-/** What one column says in a row. An element brings its own style. */
-export interface Figure {
-  readonly value: string | ReactElement;
-  /** Smaller text under the value. */
-  readonly sub?: string | ReactElement | false | undefined;
-  readonly title?: string;
-  readonly isMuted?: boolean;
-  /** Amount to rank, where the lowest is best. Leave it out to not compare. */
-  readonly rank?: number | null;
-}
-
-/** A figure in words alone, for helpers that know nothing of React. */
-export interface TextFigure extends Figure {
-  readonly value: string;
-  readonly sub?: string;
-}
 
 /** To add a row to the table, add one of these to its group. */
 export interface Row {

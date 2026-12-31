@@ -5,6 +5,7 @@ import type {
   NeighbourhoodSummary,
   PlaceKey,
 } from "../../worker/types";
+import type { Figure } from "../figure";
 import { airReading, explain, notes } from "../figureInfo";
 import { formatCrimeRank } from "../inspectorCard";
 import {
@@ -19,7 +20,7 @@ import { describeSchool, type SchoolTrigger } from "../schoolOptions";
 import { Built } from "./bridge";
 import type { Column } from "./columns";
 import type { ComparisonPanelViewState } from "./panel";
-import type { Figure, Row } from "./rows";
+import type { Row } from "./rows";
 
 /** Look up the names of the places near an area, once they have loaded. */
 type GetPlaces = (h3Index: string) => NearestPlaces | undefined;

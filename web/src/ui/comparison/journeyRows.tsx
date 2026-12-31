@@ -8,6 +8,7 @@ import {
   withSummary,
   type CrowdingSummary,
 } from "../crowding";
+import type { Figure } from "../figure";
 import { notes } from "../figureInfo";
 import { roundLastTrain } from "../lastTrainLine";
 import {
@@ -19,7 +20,7 @@ import { resolveColumnAccess, type ComparisonModePill } from "./access";
 import { classNames } from "./classNames";
 import type { Column } from "./columns";
 import type { ComparisonPanelViewState } from "./panel";
-import { FigureText, type Figure, type Row } from "./rows";
+import { FigureText, type Row } from "./rows";
 
 const MAX_VISIBLE_MODE_PILLS = 3;
 

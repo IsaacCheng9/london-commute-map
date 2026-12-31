@@ -6,6 +6,7 @@ import {
   getRentForBand,
   isHomebound,
 } from "../../worker/types";
+import type { Figure } from "../figure";
 import { costNote } from "../figureInfo";
 import {
   describeFlatRent,
@@ -34,7 +35,7 @@ import {
 } from "../travelMenus";
 import type { Column } from "./columns";
 import type { ComparisonPanelViewState } from "./panel";
-import type { Figure, Row } from "./rows";
+import type { Row } from "./rows";
 
 const getTravelOptions = (view: ComparisonPanelViewState): TravelOptions => ({
   officeDays: view.officeDays ?? DEFAULT_OFFICE_DAYS,

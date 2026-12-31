@@ -1155,6 +1155,22 @@ describe("ComparisonPanel", () => {
     }
   });
 
+  it("hands on the focus when closed in Safari, which doesn't focus a press", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const panel: ComparisonPanel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: (open) => panel.update(makeViewState({ open })),
+    });
+    panel.update(makeViewState());
+    expect(document.activeElement).toBe(document.body);
+    root.querySelector<HTMLElement>(".comparison-tray__close")!.click();
+    expect(document.activeElement).toBe(root.querySelector(".comparison-toggle"));
+    panel.dispose();
+  });
+
   it("restores focus via onRestoreFocus only when swipe-dismissing with focus inside the tray", () => {
     let now = 1000;
     vi.spyOn(performance, "now").mockImplementation(() => now);

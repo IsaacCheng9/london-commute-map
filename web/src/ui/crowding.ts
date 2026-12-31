@@ -1,6 +1,6 @@
 import { stripPlatformSuffix } from "../worker/transitNetwork";
 import type { HexExplanation, RouteLeg } from "../worker/types";
-import type { TextFigure } from "./comparison/rows";
+import type { TextFigure } from "./figure";
 
 interface CrowdingFigures {
   /** Minutes past midnight on a weekday. */

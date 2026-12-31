@@ -7,10 +7,11 @@ import {
   getQuickTripMins,
   type PinInput,
 } from "../../worker/types";
+import type { Figure } from "../figure";
 import { describeTrips, notes, tripsStatusText } from "../figureInfo";
 import type { Column } from "./columns";
 import type { ComparisonPanelViewState } from "./panel";
-import type { Figure, Row } from "./rows";
+import type { Row } from "./rows";
 
 type Trips = ReturnType<typeof describeTrips>;
 

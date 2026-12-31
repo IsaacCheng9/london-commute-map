@@ -7,7 +7,7 @@ import {
 } from "../worker/rideTiming";
 import type { HexExplanation } from "../worker/types";
 import type { RouterWorkerClient } from "../worker/workerClient";
-import type { TextFigure } from "./comparison/rows";
+import type { TextFigure } from "./figure";
 
 type TimeRide = RouterWorkerClient["timeRide"];
 
