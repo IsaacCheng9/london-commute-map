@@ -1651,10 +1651,10 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(handlers.onToggleIncludeHighSpeed).toHaveBeenCalledWith(false);
   });
 
-  it("renders the compact Transport lines toggle alongside Include buses", async () => {
+  it("renders the compact Train & tube lines toggle alongside Include buses", async () => {
     const { container, handlers, panel, state } = createPanel();
 
-    // Transport lines checkbox sits alongside Include buses inside one flex row.
+    // The Train & tube lines checkbox sits alongside Include buses inside one flex row.
     const togglesRow =
       container.querySelector<HTMLDivElement>(".panel-toggles-row")!;
     const busToggle = container.querySelector<HTMLLabelElement>(".bus-toggle")!;
@@ -1666,7 +1666,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     )!;
     expect(busToggle.parentElement).toBe(togglesRow);
     expect(linesToggle.parentElement).toBe(togglesRow);
-    expect(linesToggle.textContent).toContain("Transport lines");
+    expect(linesToggle.textContent).toContain("Train & tube lines");
     expect(linesToggle.title).toBe(
       "Overlay TfL and National Rail lines and stations",
     );

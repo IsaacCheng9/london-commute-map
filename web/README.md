@@ -98,7 +98,7 @@ The page calls the three kinds of day `Scheduled`, `Typical day` and `Bad day`. 
 - **`Changes`** can be limited to none, one or two. The engine finds the best route within the limit, and an area without one turns grey. Any bus, tram or boat counts as boarding again, a walk between stations is part of a change, and with two workplaces the limit applies to each. Up to three changes are possible.
 - **`Include buses`** turns off the buses in TfL's timetables. Walks to and from a bus stop can take up to 15 minutes.
 - **`High-speed trains`** turns off Southeastern's trains to and from St Pancras, which are quicker but cost more. An area uses one only if it saves time in the chosen view, and its details then also give the quickest route without them. The map, limits and ranking use the route shown.
-- **`Transport lines`** (`Train lines` on phones) draws the lines and stations in the timetable. National Rail companies share one thin line. Where a fast train skips stations, the map draws the stopping trains' route if it is at most 1.3 times as long.
+- **`Train & tube lines`** draws the lines and stations in the timetable. National Rail companies share one thin line. Where a fast train skips stations, the map draws the stopping trains' route if it is at most 1.3 times as long.
 
 ### Workplaces
 

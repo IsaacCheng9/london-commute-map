@@ -1309,19 +1309,25 @@ describe("application routing and map interactions", () => {
     vi.useRealTimers();
   });
 
-  it("omits the walk suffix in the workplace caption when snapWalkMins is 0", async () => {
-    el(".hub-chip:first-child").click();
-    const { payload } = next("COMPUTE_ISOCHRONE");
-    const result = engine.computeIsochrone(payload);
-    await reply({
-      type: "ISOCHRONE_RESULT",
-      payload: {
-        ...result,
-        cells: result.cells.filter((cell) => cell.h3Index === h3Index),
-        pinA: { ...result.pinA, snapWalkMins: 0 },
-      },
-    });
-    expect(el(".snap-caption").textContent).toBe("Bank (via Bank / Monument)");
+  it("shows a caption for a preset only if its station has another name", async () => {
+    for (const [chip, caption, repeats] of [
+      [1, "Bank", true],
+      [3, "Soho (via Tottenham Court Road)", false],
+    ] as const) {
+      el(`.hub-chip:nth-child(${chip})`).click();
+      const { payload } = next("COMPUTE_ISOCHRONE");
+      const result = engine.computeIsochrone(payload);
+      await reply({
+        type: "ISOCHRONE_RESULT",
+        payload: {
+          ...result,
+          cells: result.cells.filter((cell) => cell.h3Index === h3Index),
+          pinA: { ...result.pinA, snapWalkMins: 0 },
+        },
+      });
+      expect(el(".snap-caption").textContent).toBe(caption);
+      expect(el(".snap-caption").classList.contains("is-repeat")).toBe(repeats);
+    }
   });
 
   it("sets Workplace B from search in two-workplace mode and guards inspect while loading", async () => {
@@ -7674,12 +7680,12 @@ describe("station access mode and max access time app wiring", () => {
     ) as HTMLButtonElement;
     const compareChip = el('[data-mobile-chip="compare"]') as HTMLButtonElement;
     expect(el('[data-mobile-chip="transit-lines"]').title).toBe(
-      "Toggle transport line overlay",
+      "Show or hide train and tube lines",
     );
 
     expect(
       [...el(".mobile-quick-chips").children].map((chip) => chip.textContent),
-    ).toEqual(["Filters", "Top areas (2)", "Compare (0/3)", "Train lines"]);
+    ).toEqual(["Filters", "Top areas (2)", "Compare (0/3)", "Train & tube lines"]);
     expect(day.value).toBe("p90");
     expect(colour("commute").classList.contains("is-active")).toBe(true);
     expect(colour("crime").disabled).toBe(true);
@@ -8231,7 +8237,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el(".inspector-tax").textContent).toContain("Council Tax (Band D)");
     // Hatfield is outside the fare zones, but its trains take contactless.
     const cost = el('[data-section="cost"] > summary').textContent;
-    expect(cost).toMatch(/^Monthly costUp to .*Travel up to \u00a3476\.67$/);
+    expect(cost).toMatch(/^Monthly costRent .*Travel up to \u00a3476\.67$/);
     expect(el(".inspector-neighbourhood").textContent).toContain("Gigabit");
     expect(el(".inspector-quick-trips").textContent).toContain("Soho");
     expect(el(".inspector-quick-trips").textContent).toContain("Heathrow");
@@ -10110,7 +10116,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     const shown = () => [
       el(".tax-metric--travel .label-menu > span").textContent,
       el(".tax-metric--travel .tax-metric__value").textContent,
-      el('[data-section="cost"] .fold__value').textContent,
+      el(".area-answer__cost strong").textContent!.replace(" a month", "/mo"),
       el('[data-metric="travel"] .label-menu > span').textContent,
       el('[data-metric="travel"] .comparison-cell__value').textContent,
       el('[data-metric="est-total"] .comparison-cell__value').textContent,

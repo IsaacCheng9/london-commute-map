@@ -680,9 +680,8 @@ export class HexInspectorCard {
         : `${label} ${formatMonthlyGbp(gbp, label === "Travel" && travel.upTo).replace("/mo", "").replace("Up", "up")}`,
     );
     if (details.loading) {
-      // Only the rent is known yet. Hold the space of the total beside it.
+      // Only the rent is known yet.
       return loadingSection("cost", "Monthly cost", {
-        value: "\u00a0",
         line: `${parts[0]} \u00b7 ${LOADING}`,
         content: [housing],
       });
@@ -730,7 +729,6 @@ export class HexInspectorCard {
     return {
       key: "cost",
       title: total?.complete === false ? "Partial monthly cost" : "Monthly cost",
-      value: total ? formatMonthlyGbp(total.gbp, travel.upTo) : "No total",
       line: [
         parts.join(" \u00b7 "),
         ...(travel.gbp === null ? [] : formatUnusualOptions(options)),

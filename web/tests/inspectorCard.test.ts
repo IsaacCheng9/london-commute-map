@@ -1661,7 +1661,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     }), "p90", "morning", PIN_A, null, "wasm", undefined, "1bed");
     expect(container.querySelector(".inspector-housing")).not.toBeNull();
     expect(container.querySelector('[data-section="cost"] summary')?.textContent).toBe(
-      "Monthly costNo totalno rent figure \u00b7 no council tax figure \u00b7 no travel figure",
+      "Monthly costno rent figure \u00b7 no council tax figure \u00b7 no travel figure",
     );
     expect(container.querySelector('[data-neighbourhood-row="air"]')).toBeNull();
     expect(
@@ -1745,7 +1745,10 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(taxSection.textContent).toContain("\u00a385/mo \u00b7 \u00a31,015/yr");
     expect(
       container.querySelector('[data-section="cost"] summary')?.textContent,
-    ).toMatch(/^Partial monthly cost\u00a32,185\/mo/);
+    ).toMatch(/^Partial monthly costRent /);
+    expect(
+      container.querySelector(".area-answer__cost")?.textContent,
+    ).toContain("\u00a32,185 a month");
 
     expect(
       container.querySelector('[data-neighbourhood-row="amenities"]')
@@ -1820,8 +1823,8 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
 
     expect(container.querySelector(".inspector-card__area")).toBeNull();
     expect(
-      container.querySelector('[data-section="cost"] .fold__value')?.textContent,
-    ).toBe("No total");
+      container.querySelector(".area-answer__cost")?.textContent,
+    ).toMatch(/^No monthly total, /);
     expect(container.querySelector(".inspector-tax")?.textContent).toContain(
       "\u00a3168/mo \u00b7 \u00a32,010/yr",
     );
@@ -2882,7 +2885,7 @@ describe("HexInspectorCard sections", () => {
       ["Delays", "", "A bad day (P90) adds 12 min"],
       [
         "Partial monthly cost",
-        "\u00a31,550/mo",
+        "",
         "Rent \u00a31,450 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
       ],
       ["Neighbourhood", "", "Park 4m \u00b7 Crime above 98% of London \u00b7 Busy area"],
