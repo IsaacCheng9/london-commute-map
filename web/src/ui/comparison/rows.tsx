@@ -17,6 +17,12 @@ export interface Figure {
   readonly rank?: number | null;
 }
 
+/** A figure in words alone, for helpers that know nothing of React. */
+export interface TextFigure extends Figure {
+  readonly value: string;
+  readonly sub?: string;
+}
+
 /** To add a row to the table, add one of these to its group. */
 export interface Row {
   /** Name the row in the page, for styles, tests and explanations. */

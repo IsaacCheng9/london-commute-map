@@ -80,7 +80,7 @@ export function getComparisonModePills(
   return pills;
 }
 
-export interface ColumnAccessDisplay {
+interface ColumnAccessDisplay {
   readonly text: string;
   readonly muted: boolean;
   readonly comparableMins: number | null;

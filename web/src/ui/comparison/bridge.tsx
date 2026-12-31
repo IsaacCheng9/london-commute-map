@@ -6,7 +6,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { redraw } from "../redraw";
 
-export interface BuiltProps {
+interface BuiltProps {
   readonly as: "th" | "span";
   readonly className: string;
   readonly scope?: "row";

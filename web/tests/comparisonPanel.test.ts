@@ -925,6 +925,32 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
+  it("draws once when closed from full screen, and not again while closed", () => {
+    const root = document.createElement("aside");
+    const panel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    panel.update(makeViewState());
+    root.querySelector<HTMLElement>(".comparison-tray__full")!.click();
+    expect(root.classList).toContain("comparison-panel--full");
+    // The tray's heading reads this on every draw.
+    const read = vi.fn(() => "1bed" as const);
+    const closed = Object.defineProperty(
+      makeViewState({ open: false }),
+      "rentBedrooms",
+      { get: read },
+    );
+    panel.update(closed);
+    expect(read).toHaveBeenCalledOnce();
+    expect(root.classList).not.toContain("comparison-panel--full");
+    panel.showPlaces();
+    expect(read).toHaveBeenCalledOnce();
+    panel.dispose();
+  });
+
   it("closes on Escape when open without propagating to other window handlers", () => {
     const root = document.createElement("aside");
     document.body.append(root);
@@ -1854,7 +1880,7 @@ describe("ComparisonPanel explanations", () => {
     panel.dispose();
   });
 
-  it("hides all but the main rows until a group is opened, and remembers", () => {
+  it("hides all but the main rows until a group is opened, and remembers", async () => {
     localStorage.setItem("lcm.openSections.v1", '["journey"]');
     const { root, panel, view } = mount();
     const group = (title: string) =>
@@ -1878,15 +1904,25 @@ describe("ComparisonPanel explanations", () => {
     expect(group("Neighbourhood").getAttribute("aria-label")).toBe("Neighbourhood");
     expect(group("Journey").getAttribute("aria-expanded")).toBe("false");
 
-    group("Journey").focus();
-    group("Journey").click();
-    panel.update({ ...view });
-    expect(shown()).toEqual([
+    const opened = [
       ...closed.slice(0, 4),
       ...["crowding", "access"],
       ...closed.slice(4),
-    ]);
-    expect(group("Journey").getAttribute("aria-expanded")).toBe("true");
+    ];
+    const check = (rows: readonly string[], expanded: string) => {
+      expect(shown()).toEqual(rows);
+      expect(group("Journey").getAttribute("aria-expanded")).toBe(expanded);
+    };
+    // React draws a press once its event ends. Nothing else may redraw here.
+    const press = async () => {
+      group("Journey").click();
+      await Promise.resolve();
+    };
+    group("Journey").focus();
+    await press();
+    check(opened, "true");
+    panel.update({ ...view });
+    check(opened, "true");
     expect(document.activeElement).toBe(group("Journey"));
     // Keep the sections that area details left open.
     expect(localStorage.getItem("lcm.openSections.v1")).toBe(
@@ -1897,16 +1933,19 @@ describe("ComparisonPanel explanations", () => {
     const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("Full", "QuotaExceededError");
     });
-    group("Journey").click();
+    await press();
+    check(closed, "false");
     panel.update({ ...view });
-    expect(shown()).toEqual(closed);
-    group("Journey").click();
+    check(closed, "false");
+    await press();
+    check(opened, "true");
     panel.update({ ...view });
-    expect(shown()).toContain("crowding");
+    check(opened, "true");
     full.mockRestore();
-    group("Journey").click();
+    await press();
+    check(closed, "false");
     panel.update({ ...view });
-    expect(shown()).toEqual(closed);
+    check(closed, "false");
     expect(localStorage.getItem("lcm.openSections.v1")).toBe("[]");
     // Once saving works again, follow what other tabs choose.
     localStorage.setItem("lcm.openSections.v1", '["compare-group-Journey"]');

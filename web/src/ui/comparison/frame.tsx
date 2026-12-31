@@ -14,7 +14,7 @@ import { KeepNote } from "./keepNote";
 import type { ComparisonPanelHandlers, ComparisonPanelViewState } from "./panel";
 import { Table } from "./table";
 
-export interface FrameProps {
+interface FrameProps {
   readonly view: ComparisonPanelViewState;
   readonly isOpen: boolean;
   readonly isFullScreen: boolean;

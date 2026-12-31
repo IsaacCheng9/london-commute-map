@@ -22,7 +22,7 @@ import type { ComparisonPanelViewState } from "./panel";
 import type { Figure, Row } from "./rows";
 
 /** Look up the names of the places near an area, once they have loaded. */
-export type GetPlaces = (h3Index: string) => NearestPlaces | undefined;
+type GetPlaces = (h3Index: string) => NearestPlaces | undefined;
 
 function CrimeRank({
   crime: { percentileRank, highFootfall },

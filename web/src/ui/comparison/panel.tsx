@@ -187,15 +187,18 @@ export function createComparisonPanel(
       const count = next.comparedHexIds.length + (next.flats?.length ?? 0);
       container.hidden = count === 0 || Boolean(next.mapPickActive);
       isOpen = next.open && !container.hidden;
-      if (!isOpen) setFullScreen(false);
-      draw();
+      // Leaving full screen draws too, so don't draw twice.
+      if (!isOpen && isFullScreen) setFullScreen(false);
+      else draw();
       // The focus can't stay in a closed tray, so give it to what opens it.
       if (wasOpen && !isOpen && hadFocus && !container.hidden) {
         if (!handlers.onRestoreFocus?.()) toggleRef.current!.focus();
       }
     },
     /** Name the places behind the walking times, once those have loaded. */
-    showPlaces: draw,
+    showPlaces(): void {
+      if (isOpen) draw();
+    },
     dispose(): void {
       setFullScreen(false);
       window.removeEventListener("keydown", closeOnEscape);

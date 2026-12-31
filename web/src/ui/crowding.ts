@@ -1,5 +1,6 @@
 import { stripPlatformSuffix } from "../worker/transitNetwork";
 import type { HexExplanation, RouteLeg } from "../worker/types";
+import type { TextFigure } from "./comparison/rows";
 
 interface CrowdingFigures {
   /** Minutes past midnight on a weekday. */
@@ -223,11 +224,9 @@ export function buildCrowdingLine(explanation: HexExplanation): HTMLElement | ""
 }
 
 /** Give a comparison's band, and the figures behind it in smaller text. */
-export function describeCrowding(summary: CrowdingSummary | null): {
-  readonly value: string;
-  readonly sub?: string;
-  readonly isMuted?: boolean;
-} {
+export function describeCrowding(
+  summary: CrowdingSummary | null,
+): TextFigure {
   if (!summary?.hop) return { value: summary?.band ?? "No trains", isMuted: true };
   const { band, hop, gaps } = summary;
   return {

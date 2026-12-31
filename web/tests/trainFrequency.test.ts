@@ -680,9 +680,7 @@ describe("figures in the panels", () => {
     await settle();
   });
 
-  it("compares how often trains run", async () => {
-    const answers = [halfHourly, uneven, tube, []];
-    setRideSource(async () => answers.shift()!);
+  function openComparison() {
     const root = document.createElement("aside");
     document.body.append(root);
     const panel = createComparisonPanel(root, {
@@ -691,7 +689,11 @@ describe("figures in the panels", () => {
       onClearAll: vi.fn(),
       onToggleOpen: vi.fn(),
     });
-    const show = (explanations: HexExplanation[], engineSource = "wasm") => {
+    const show = (
+      explanations: HexExplanation[],
+      engineSource = "wasm",
+      open = true,
+    ) => {
       const ids = explanations.map((_, i) => `8919${i}`);
       panel.update({
         comparedHexIds: ids,
@@ -702,7 +704,7 @@ describe("figures in the panels", () => {
           ]),
         ),
         cells: [],
-        open: true,
+        open,
         activeMode: "scheduled",
         trip: "morning",
         times: DEFAULT_COMMUTE_TIMES,
@@ -730,6 +732,13 @@ describe("figures in the panels", () => {
           ].map((part) => part.textContent),
         );
     };
+    return { panel, show };
+  }
+
+  it("compares how often trains run", async () => {
+    const answers = [halfHourly, uneven, tube, []];
+    setRideSource(async () => answers.shift()!);
+    const { panel, show } = openComparison();
     const cells = show([
       asking(),
       asking({ workplace: "A", from: "Hub" }),
@@ -752,6 +761,42 @@ describe("figures in the panels", () => {
     // Leave the row out if no area has anything to say, and in the demo.
     expect(show([exp, exp])()).toEqual([]);
     expect(show([asking(), exp], "demo")()).toEqual([]);
+    panel.dispose();
+  });
+
+  it("drops a column's old figure when its route changes", async () => {
+    setRideSource(async () => halfHourly);
+    const { panel, show } = openComparison();
+    const cells = show([asking()]);
+    await vi.waitFor(() => expect(cells()[1]![0]).toBe("Every 30 min"));
+    let answer = () => {};
+    setRideSource(
+      () => new Promise((resolve) => (answer = () => resolve(tube))),
+    );
+    show([asking()]);
+    await settle();
+    expect(cells()[1]).toEqual(["\u2026"]);
+    answer();
+    await vi.waitFor(() => expect(cells()[1]).toEqual(["Every 2\u20133 min"]));
+    panel.dispose();
+  });
+
+  it("times no more rides once the comparison closes", async () => {
+    let answer = () => {};
+    const source = vi.fn(
+      () =>
+        new Promise<typeof tube>((resolve) => (answer = () => resolve(tube))),
+    );
+    setRideSource(source);
+    const { panel, show } = openComparison();
+    const area = asking({ to: "Hub" }, { from: "Hub" });
+    show([area]);
+    await settle();
+    expect(source).toHaveBeenCalledOnce();
+    show([area], "wasm", false);
+    answer();
+    await settle();
+    expect(source).toHaveBeenCalledOnce();
     panel.dispose();
   });
 });

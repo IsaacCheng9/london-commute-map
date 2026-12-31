@@ -7,6 +7,7 @@ import {
 } from "../worker/rideTiming";
 import type { HexExplanation } from "../worker/types";
 import type { RouterWorkerClient } from "../worker/workerClient";
+import type { TextFigure } from "./comparison/rows";
 
 type TimeRide = RouterWorkerClient["timeRide"];
 
@@ -94,11 +95,9 @@ export const formatTiming = (timing: RideTiming): string =>
  * Give how often a comparison's trains run, and the rest in smaller text. The
  * timing is undefined until it is known, and null if it can't be.
  */
-export function describeFrequency(timing: RideTiming | null | undefined): {
-  readonly value: string;
-  readonly sub?: string;
-  readonly isMuted?: boolean;
-} {
+export function describeFrequency(
+  timing: RideTiming | null | undefined,
+): TextFigure {
   if (!timing) {
     return { value: timing === null ? "Not known" : "\u2026", isMuted: true };
   }
