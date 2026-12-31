@@ -5595,16 +5595,12 @@ select:focus-visible {
   border: none;
 }
 
-/* Cover the choices below, as moving them would make a tap miss. */
+/* Open below any message, and cover the choices: moving them, even as the list
+   closes, would make a tap miss. */
 .opening-screen .search-results {
   position: absolute;
-  inset: 48px 0 auto;
+  inset: calc(100% + 4px) 0 auto;
   z-index: 1;
-}
-
-/* A message sits below the box, where the list would hide it. */
-.opening-screen .search-results:has(+ .search-feedback:not([hidden])) {
-  position: static;
 }
 
 .opening-screen :is(button:not([class^="search"], .home-link), .search-input) {
