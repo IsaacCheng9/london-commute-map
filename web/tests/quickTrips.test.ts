@@ -603,7 +603,11 @@ describe("quick trips in the app", () => {
     });
     // Cover every parameter, so that a new one has to be counted here too.
     const used = new Set(new URLSearchParams(full).keys());
-    expect(URL_STATE_PARAMS.filter((name) => !used.has(name))).toEqual([]);
+    // Only presets have aw and bw, and their links are far shorter.
+    expect(URL_STATE_PARAMS.filter((name) => !used.has(name))).toEqual([
+      "aw",
+      "bw",
+    ]);
 
     await start(full);
     el(".header-action-btn--saved").click();

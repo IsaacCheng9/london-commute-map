@@ -54,6 +54,7 @@ import { CoverageBadge } from "./ui/coverageBadge";
 import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import { getAreaTotals } from "./ui/monthlyCost";
+import { formatWorkplaceWithWalk, withOfficeWalk } from "./ui/officeWalk";
 import { createSchoolOptions } from "./ui/schoolOptions";
 import {
   createUnsyncedSearches,
@@ -594,7 +595,8 @@ function bootstrap(): void {
     },
     onSelectHubA: (hub: OfficeHub) => {
       setState({
-        pinA: hubToPinInput(hub),
+        // Choosing the same preset again keeps its walk.
+        pinA: state.pinA.hubId === hub.id ? state.pinA : hubToPinInput(hub),
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
@@ -603,11 +605,15 @@ function bootstrap(): void {
     },
     onSelectHubB: (hub: OfficeHub) => {
       setState({
-        pinB: hubToPinInput(hub),
+        pinB: state.pinB.hubId === hub.id ? state.pinB : hubToPinInput(hub),
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
       flyTo(hub.lng, hub.lat);
+      void recomputeIsochrone();
+    },
+    onOfficeWalkChange: (pin, mins) => {
+      setState({ [pin]: withOfficeWalk(state[pin], mins) });
       void recomputeIsochrone();
     },
     onToggleCoupleMode: (coupleMode: boolean) => {
@@ -2131,8 +2137,10 @@ function bootstrap(): void {
       officeDays: state.officeDays,
       railcard: state.railcard,
       coupleMode: state.coupleMode,
-      workplaceLabel: state.pinA.label,
-      secondWorkplaceLabel: state.coupleMode ? state.pinB.label : undefined,
+      workplaceLabel: formatWorkplaceWithWalk(state.pinA),
+      secondWorkplaceLabel: state.coupleMode
+        ? formatWorkplaceWithWalk(state.pinB)
+        : undefined,
       loading: state.loading || pending,
       selectedHexId: state.selectedHexId,
       inspectorOpen: !inspectorEl.hidden,

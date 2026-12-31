@@ -1061,10 +1061,10 @@ describe("application routing and map interactions", () => {
     ).toContain("Workplaces");
     expect(el(".panel-subsection__title").textContent).toBe("Second Workplace");
     expect(el(".snap-caption").textContent).toMatch(/^Workplace A: /);
-    expect(el(".snap-caption + .snap-caption").textContent).toMatch(
+    expect(el(".office-walk + .snap-caption").textContent).toMatch(
       /^Workplace B: /,
     );
-    expect(el(".snap-caption + .snap-caption").hidden).toBe(false);
+    expect(el(".office-walk + .snap-caption").hidden).toBe(false);
 
     el(".pin-drop-btn--b").click();
     expect(el(".pin-drop-btn--b").textContent).toBe("Cancel map pick");
@@ -1281,7 +1281,7 @@ describe("application routing and map interactions", () => {
         cells: result.cells.filter((cell) => cell.h3Index === h3Index),
       },
     });
-    expect(el(".snap-caption + .snap-caption").textContent).toContain(
+    expect(el(".office-walk + .snap-caption").textContent).toContain(
       "Workplace B: Soho (via Tottenham Court Road",
     );
 
@@ -1982,6 +1982,61 @@ describe("application routing and map interactions", () => {
 
     expect(window.location.search).toBe("");
     expect(startupResetBtn.disabled).toBe(true);
+  });
+
+  it("adds the walk to an office to each preset, and to no other workplace", async () => {
+    const walks = () => [
+      ...document.querySelectorAll<HTMLSelectElement>(".office-walk"),
+    ];
+    const choose = (index: number, mins: string) => {
+      walks()[index]!.value = mins;
+      walks()[index]!.dispatchEvent(new Event("change"));
+    };
+    expect(walks().map(({ hidden }) => hidden)).toEqual([false, true]);
+    expect(walks()[0]!.selectedOptions[0]!.text).toBe("Office walk: not added");
+
+    choose(0, "6");
+    expect(requests[0]).toMatchObject({
+      payload: { pinA: { hubId: "kings_cross", officeWalkMins: 6 } },
+    });
+    await route();
+    expect(window.location.search).toBe("?aw=6");
+    expect(el(".snap-caption").textContent).not.toContain("min walk");
+    const reset = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(reset.disabled).toBe(false);
+
+    // Choosing the same preset again keeps the walk.
+    el(".hub-chip.is-active").click();
+    await route();
+    expect(window.location.search).toBe("?aw=6");
+
+    el(".couple-toggle input").click();
+    await route();
+    choose(1, "12");
+    await route();
+    expect(window.location.search).toBe("?aw=6&couple=1&bw=12");
+
+    // Another preset starts without one, and leaves the other workplace alone.
+    el(".hub-chip:first-child").click();
+    await route();
+    expect(window.location.search).toBe("?a=bank_monument&couple=1&bw=12");
+    expect(walks().map(({ value }) => value)).toEqual(["0", "12"]);
+
+    // A place on the map has its own walk, so it needs no menu.
+    choose(0, "6");
+    await route();
+    el(".pin-drop-btn").click();
+    clickMap();
+    expect(next("COMPUTE_ISOCHRONE").payload.pinA).not.toHaveProperty(
+      "officeWalkMins",
+    );
+    expect(walks().map(({ hidden }) => hidden)).toEqual([true, false]);
+    expect(window.location.search).not.toContain("aw=");
+
+    el(".header-action-btn--reset").click();
+    await route();
+    expect(window.location.search).toBe("");
+    expect(walks().map(({ value }) => value)).toEqual(["0", "0"]);
   });
 
   it("re-disables Reset when couple mode is toggled off after picking a non-default Workplace B", async () => {

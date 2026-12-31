@@ -55,6 +55,7 @@ import {
 import { describeNormalRoute } from "./normalRoute";
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
+import { nameOffice } from "./officeWalk";
 import { DEFAULT_RAILCARD, formatRailcard } from "./railcard";
 import { formatPlaceMins, placeFigure, showPlaces } from "./placeFigure";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
@@ -1487,8 +1488,8 @@ export class HexInspectorCard {
       list.append(
         this.walkItem(
           homebound
-            ? `Walk directly home from ${pin.label}`
-            : `Walk directly to ${pin.label}`,
+            ? `Walk directly home from ${nameOffice(pin)}`
+            : `Walk directly to ${nameOffice(pin)}`,
           walkMins,
         ),
       );
@@ -1510,7 +1511,7 @@ export class HexInspectorCard {
     const officeWalk = this.walkItem(
       homebound
         ? `Walk to ${resolvedOfficeStationName}`
-        : `Walk to ${pin.label}`,
+        : `Walk to ${nameOffice(pin)}`,
       resolvedOfficeWalkMins,
     );
     if (homebound) {
@@ -1664,7 +1665,7 @@ export class HexInspectorCard {
     }
     const note = document.createElement("p");
     note.className = "inspector-disclosure__text walk-alternative";
-    note.textContent = `Walk-only alternative: about ${directWalkMins} min directly ${homebound ? "from" : "to"} ${pin.label} (no rail delay risk).`;
+    note.textContent = `Walk-only alternative: about ${directWalkMins} min directly ${homebound ? "from" : "to"} ${nameOffice(pin)} (no rail delay risk).`;
     return note;
   }
 

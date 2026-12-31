@@ -3057,7 +3057,8 @@ export class LondonDemoEngine {
             hubId: hub.id,
             snappedStationId: station.id,
             snappedStationName: station.name,
-            snapWalkMins: 2,
+            officeWalkMins: pin.officeWalkMins,
+            snapWalkMins: 2 + (pin.officeWalkMins ?? 0),
           };
         }
       }
@@ -3948,7 +3949,9 @@ export class LondonDemoEngine {
           ? p90.total
           : Math.max(rawP50, p90.total);
 
-    const directWalk = estimateDirectWalkMins(hex.lat, hex.lng, pin.lat, pin.lng);
+    const directWalk =
+      estimateDirectWalkMins(hex.lat, hex.lng, pin.lat, pin.lng) +
+      (pin.officeWalkMins ?? 0);
     const walkCap = directWalkCapMins(maxAccessMins);
     const scheduledMins = capWithDirectWalk(rawScheduled, directWalk, walkCap);
     const p50Mins = capWithDirectWalk(rawP50, directWalk, walkCap);

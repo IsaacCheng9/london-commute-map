@@ -333,13 +333,11 @@ export interface PinInput {
   readonly lat: number;
   readonly label: string;
   readonly hubId?: string;
+  /** Walk from a preset's station that the user added. */
+  readonly officeWalkMins?: number;
 }
 
-export interface ResolvedPin {
-  readonly lng: number;
-  readonly lat: number;
-  readonly label: string;
-  readonly hubId?: string;
+export interface ResolvedPin extends PinInput {
   readonly snappedStationId: string;
   readonly snappedStationName: string;
   readonly snapWalkMins: number;

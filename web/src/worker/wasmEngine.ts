@@ -11,6 +11,7 @@ import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
 import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
+import { nameOffice } from "../ui/officeWalk";
 import {
   findTripStops,
   findViaStops,
@@ -885,7 +886,7 @@ export class WasmEngine {
           stop,
           snappedStationId: String(stop),
           snappedStationName: name,
-          snapWalkMins: 0,
+          snapWalkMins: pin.officeWalkMins ?? 0,
         },
       ];
     }
@@ -1317,7 +1318,11 @@ export class WasmEngine {
     table: AccessCellTable,
   ): number {
     const [lat, lng] = table.hexLatLngs[hexId]!;
-    return estimateDirectWalkMins(lat, lng, pin.lat, pin.lng);
+    // The office could be on any side of its preset, so go there first.
+    return (
+      estimateDirectWalkMins(lat, lng, pin.lat, pin.lng) +
+      (pin.officeWalkMins ?? 0)
+    );
   }
 
   private queryPin(
@@ -1749,7 +1754,7 @@ export class WasmEngine {
         legMins: sumLegMins(exp.legs),
         legs: walkOnly ? [] : this.mapLegs(exp.legs, args[2]),
         driver: walkOnly
-          ? formatDirectWalkDriver(target.label, directWalk, homebound)
+          ? formatDirectWalkDriver(nameOffice(target), directWalk, homebound)
           : exp.dominant_risk?.summary.replace(
               /^(.*)% cancel, P90 \+(\d+)m delay$/,
               "Biggest delay risk: $1% cancelled, $2 min late on a bad day (P90)",

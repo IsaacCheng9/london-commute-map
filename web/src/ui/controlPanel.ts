@@ -35,6 +35,7 @@ import {
   type SavedSearch,
 } from "./savedSearches";
 import type { CurrentHome } from "../state/currentHome";
+import { buildOfficeWalkSelect, updateOfficeWalkSelect } from "./officeWalk";
 import { CurrentHomeSection } from "./currentHomeSection";
 import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
 import { QuickTripsSection } from "./quickTripsSection";
@@ -175,7 +176,11 @@ function findTouchById(
 }
 
 function isSamePinInput(a: PinInput, b: PinInput): boolean {
-  return a.hubId !== undefined && a.hubId === b.hubId;
+  return (
+    a.hubId !== undefined &&
+    a.hubId === b.hubId &&
+    a.officeWalkMins === b.officeWalkMins
+  );
 }
 
 /** Count the settings under More options that differ from their defaults. */
@@ -239,8 +244,9 @@ function formatWorkplaceCaption(
   if (!resolved) {
     return `${head}${pin.label}`;
   }
-  const walk =
-    resolved.snapWalkMins > 0 ? `, ${resolved.snapWalkMins} min walk` : "";
+  // The menu beside a preset already shows a walk added to it.
+  const walkMins = pin.officeWalkMins ? 0 : resolved.snapWalkMins;
+  const walk = walkMins > 0 ? `, ${walkMins} min walk` : "";
   return `${head}${resolved.label} (via ${resolved.snappedStationName}${walk})`;
 }
 
@@ -261,6 +267,7 @@ export interface ControlPanelHandlers {
   readonly onOverlayModeChange: (overlay: MapOverlayMode) => void;
   readonly onSelectHubA: (hub: OfficeHub) => void;
   readonly onSelectHubB: (hub: OfficeHub) => void;
+  readonly onOfficeWalkChange?: (pin: "pinA" | "pinB", mins: string) => void;
   readonly onToggleCoupleMode: (enabled: boolean) => void;
   readonly onToggleDropPin: (mode: MapInteractionMode) => void;
   readonly onToggleMobileSheet: () => void;
@@ -342,12 +349,18 @@ export class ControlPanel {
   private readonly hubAButtons = new Map<string, HTMLButtonElement>();
   private readonly dropPinABtn: HTMLButtonElement;
   private readonly pinASnapEl: HTMLElement;
+  private readonly officeWalkA = buildOfficeWalkSelect((mins) =>
+    this.handlers.onOfficeWalkChange?.("pinA", mins),
+  );
 
   private readonly coupleToggle: HTMLInputElement;
   private readonly pinBSection: HTMLDivElement;
   private readonly hubBButtons = new Map<string, HTMLButtonElement>();
   private readonly dropPinBBtn: HTMLButtonElement;
   private readonly pinBSnapEl: HTMLElement;
+  private readonly officeWalkB = buildOfficeWalkSelect((mins) =>
+    this.handlers.onOfficeWalkChange?.("pinB", mins),
+  );
 
   private readonly cutoffSlider: HTMLInputElement;
   private readonly cutoffValueEl: HTMLElement;
@@ -808,7 +821,9 @@ export class ControlPanel {
       hubHeaderRow,
       hubAGrid,
       this.pinASnapEl,
+      this.officeWalkA,
       this.pinBSnapEl,
+      this.officeWalkB,
     );
 
     this.quickTrips = new QuickTripsSection(
@@ -1521,6 +1536,7 @@ export class ControlPanel {
       state.coupleMode ? "Workplace A" : null,
     );
 
+    updateOfficeWalkSelect(this.officeWalkA, state.pinA);
     this.coupleToggle.checked = state.coupleMode;
     this.pinBSection.hidden = !state.coupleMode;
 
@@ -1536,6 +1552,7 @@ export class ControlPanel {
     this.pinBSnapEl.textContent = state.coupleMode
       ? formatWorkplaceCaption(state.pinB, state.resolvedPinB, "Workplace B")
       : "";
+    updateOfficeWalkSelect(this.officeWalkB, state.pinB, state.coupleMode);
 
     this.cutoffSlider.value = String(state.maxCutoffMins);
     this.cutoffValueEl.textContent = `${state.maxCutoffMins} mins`;

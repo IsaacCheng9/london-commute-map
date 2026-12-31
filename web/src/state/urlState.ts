@@ -6,6 +6,7 @@ import {
 } from "../map/areaLimits";
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
 import { parseOfficeDays } from "../ui/officeDays";
+import { withOfficeWalk } from "../ui/officeWalk";
 import { parseRailcard } from "../ui/railcard";
 import {
   SHORTLIST_WEIGHT_PRESETS,
@@ -378,6 +379,17 @@ function parseCustomLabel(raw: string | null): string {
   return truncateLabel(trimmed);
 }
 
+/** Read a workplace, keeping its walk off another one if it can't be read. */
+function parseWorkplace(
+  params: URLSearchParams,
+  key: "a" | "b",
+  base: PinInput,
+): PinInput {
+  const pin = parsePin(params.get(key), params.get(`${key}l`));
+  const walk = params.get(`${key}w`);
+  return withOfficeWalk(pin ?? base, pin || !params.has(key) ? walk : null);
+}
+
 function parsePin(
   raw: string | null,
   labelRaw: string | null,
@@ -508,6 +520,9 @@ function appendPinParams(
   pin: PinInput,
   defaultPin: PinInput,
 ): void {
+  if (pin.hubId && pin.officeWalkMins) {
+    parts.push(`${key}w=${pin.officeWalkMins}`);
+  }
   if (isSamePin(pin, defaultPin)) {
     return;
   }
@@ -530,7 +545,7 @@ function appendPinParams(
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] = [
   ...AREA_LIMIT_KEYS,
-  ..."mode trip am pm cutoff access walk changes buses highspeed rent beds maxCrime school days railcard sort w overlay lines couple a al b bl hex cmp qt".split(
+  ..."mode trip am pm cutoff access walk changes buses highspeed rent beds maxCrime school days railcard sort w overlay lines couple a al aw b bl bw hex cmp qt".split(
     " ",
   ),
 ];
@@ -592,8 +607,6 @@ export function parseUrlState(search: string, base: AppState): AppState {
   const overlayMode = parseOverlayMode(params.get("overlay"));
   const showTransitLines = parseBooleanFlag(params.get("lines"));
   const coupleMode = parseBooleanFlag(params.get("couple"));
-  const pinA = parsePin(params.get("a"), params.get("al"));
-  const pinB = parsePin(params.get("b"), params.get("bl"));
   const selectedHexId = parseHexId(params.get("hex"));
   const comparedHexIds = parseComparedHexIds(params.get("cmp"));
   const quickTripPlaces = parseQuickTripPlaces(params.getAll("qt"));
@@ -622,8 +635,8 @@ export function parseUrlState(search: string, base: AppState): AppState {
     overlayMode: overlayMode ?? base.overlayMode,
     showTransitLines: showTransitLines ?? base.showTransitLines,
     coupleMode: coupleMode ?? base.coupleMode,
-    pinA: pinA ?? base.pinA,
-    pinB: pinB ?? base.pinB,
+    pinA: parseWorkplace(params, "a", base.pinA),
+    pinB: parseWorkplace(params, "b", base.pinB),
     selectedHexId: selectedHexId ?? base.selectedHexId,
     comparedHexIds: comparedHexIds ?? base.comparedHexIds,
     quickTripPlaces:

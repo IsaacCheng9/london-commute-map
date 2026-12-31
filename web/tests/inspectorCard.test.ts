@@ -439,6 +439,24 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     expect(stylesCss).toMatch(/\.mode-tag--bus\s*\{[^}]*color\s*:\s*#c62828/i);
   });
 
+  it("shows the walk added to a preset as a walk to the office", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const pin = { ...PIN_A, officeWalkMins: 6, snapWalkMins: 6 };
+    const show = (exp: HexExplanation, trip: "morning" | "evening") => {
+      card.render(exp, "p90", trip, pin, null, "wasm");
+      return [...container.querySelectorAll(".leg-item--walk")].map(
+        ({ textContent }) => textContent,
+      );
+    };
+    expect(show(makeExplanation(), "morning").at(-1)).toBe(
+      "Walk to your office6 min",
+    );
+    expect(show(makeExplanation(), "evening")[0]).toBe(
+      "Walk to King's Cross St. Pancras6 min",
+    );
+  });
+
   it("uses the winning target office station and walk time when a non-hub pin's bus stop wins", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
