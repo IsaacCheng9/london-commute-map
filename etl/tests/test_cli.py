@@ -264,7 +264,9 @@ def test_main_tfl_without_subcommand_prints_help(
     assert "compact" in captured.out
 
 
-@pytest.mark.parametrize("problems", [[], ["only 3 of 420 recordings of dlr arrivals"]])
+@pytest.mark.parametrize(
+    "problems", [[], ["only 3 of 420 recordings held any dlr arrivals"]]
+)
 def test_main_tfl_compact_fails_when_a_day_has_a_problem(
     problems: list[str],
     capsys: pytest.CaptureFixture[str],

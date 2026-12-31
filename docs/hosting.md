@@ -290,7 +290,7 @@ The Worker has no public address, and fits Cloudflare's free plan:
 | | A normal weekday | Free allowance |
 | --- | --- | --- |
 | Timers | 3 | 5 for the whole account |
-| Runs | 1,620 | 100,000 a day |
+| Runs | 1,740 | 100,000 a day |
 | Files written to R2 | 2,100, or about 50,000 a month | 1 million a month |
 | Space until the nightly job | About 3 GB | 10 GB, shared with the map data |
 | Space afterwards | 20 to 50 MB, or up to 1 GB a month | The same 10 GB |
@@ -308,7 +308,7 @@ The space is an estimate from rush hour on 31 December 2026, a quiet day, plus 6
 
 GitHub emails you when [tfl-compact.yml](../.github/workflows/tfl-compact.yml) fails. The run lists what is wrong:
 
-- **Only some of the 420 recordings** – look at the Worker's **Logs** in Cloudflare, which name each answer it skipped and why, such as 'TfL answered 429'. If the runs stopped with 'exceeded CPU', TfL's answers have grown too big for one run. Share them between more timers in [`worker.mjs`](../recorder/worker.mjs) and [`wrangler.jsonc`](../recorder/wrangler.jsonc). The first day also fails if the Worker was deployed partway through it
+- **Only some of the 420 recordings held any trains** – if there was a strike or a holiday closure, such as the Elizabeth line on Boxing Day, nothing is wrong. Otherwise, look at the Worker's **Logs** in Cloudflare, which name each answer it skipped and why, such as 'TfL answered 429'. If the runs stopped with 'exceeded CPU', TfL's answers have grown too big for one run. Share them between more timers in [`worker.mjs`](../recorder/worker.mjs) and [`wrangler.jsonc`](../recorder/wrangler.jsonc). The first day also fails if the Worker was deployed partway through it
 - **Could not read** – download the named file from R2 to see what TfL sent, and delete it once you have. The job fails every night until then
 
 Each missed day is reported once recording starts again, and every night until it does. The nightly job catches up by itself on days it missed, so there is nothing to re-run.

@@ -282,10 +282,13 @@ def compact_day(day: date, store: R2Store) -> list[str]:
         read_keys: list[str] = []
         with tempfile.TemporaryDirectory(prefix="tfl-compact-") as tmp_dir:
             daily_path = Path(tmp_dir) / "daily.parquet"
+            # List these first. If another run is deleting them, this one then
+            # stops instead of replacing its full daily file with what is left.
+            raw_keys = store.list_keys(f"tfl/raw/{dataset}/dt={day}/")
             if store.list_keys(daily_key):
                 store.download_file(daily_key, daily_path)
                 frames.append(pl.read_parquet(daily_path))
-            for key in store.list_keys(f"tfl/raw/{dataset}/dt={day}/"):
+            for key in raw_keys:
                 path = Path(tmp_dir) / key.rpartition("/")[2]
                 store.download_file(key, path)
                 try:
@@ -306,13 +309,14 @@ def compact_day(day: date, store: R2Store) -> list[str]:
                     raise RuntimeError(f"{daily_key} did not upload in full")
                 store.delete_keys(read_keys)
 
-        # Trains run on every weekday but Christmas Day.
+        # Strikes and holiday closures are reported too, since an empty answer
+        # can also be a fault. Only Christmas Day never has any trains.
         if day.weekday() < 5 and (day.month, day.day) != (12, 25):
             for mode in TFL_MODES:
                 count = rows.filter(mode_name=mode)["polled_at_utc"].n_unique()
                 if count < _MIN_RECORDINGS:
                     found = f"{count} of {_EXPECTED_RECORDINGS} recordings"
-                    problems.append(f"only {found} of {mode} {dataset}")
+                    problems.append(f"only {found} held any {mode} {dataset}")
     return problems
 
 

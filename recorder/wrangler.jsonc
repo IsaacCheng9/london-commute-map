@@ -6,9 +6,10 @@
   "workers_dev": false,
   "preview_urls": false,
   // UTC hours that cover the London ones in both GMT and BST. The Worker skips
-  // the two hours a day that are outside them. worker.mjs says what each saves.
+  // the rest. Keep the hours different, as Cloudflare may refuse timers that
+  // match, and worker.mjs uses them to choose what to save.
   "triggers": {
-    "crons": ["* 6-9,15-19 * * MON-FRI", "*/1 6-9,15-19 * * MON-FRI", "0-59 6-9,15-19 * * MON-FRI"],
+    "crons": ["* 6-9,15-19 * * MON-FRI", "* 5-9,15-19 * * MON-FRI", "* 6-10,15-19 * * MON-FRI"],
   },
   // The deploy workflow fills in the bucket's name, which is a secret.
   "r2_buckets": [{ "binding": "RECORDINGS", "bucket_name": "set-by-deploy-workflow" }],

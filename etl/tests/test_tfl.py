@@ -383,6 +383,35 @@ def test_compact_day_adds_late_answers_to_an_earlier_daily_file(
     assert _read_daily(s3, tmp_path, "arrivals", MONDAY).height == 20 * 4
 
 
+def test_compact_day_never_shrinks_the_daily_file_of_an_overlapping_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop when another run compacts the day between this run's requests."""
+    store, s3 = _make_store()
+    other_store, _ = _make_store(s3)
+    _save_answers(s3, MONDAY, COMMUTE)
+    list_keys = store.list_keys
+    calls: list[str] = []
+
+    def list_while_the_other_run_works(prefix: str) -> list[str]:
+        keys = list_keys(prefix)
+        calls.append(prefix)
+        if len(calls) == 1:
+            late_key = "tfl/raw/statuses/dt=2027-01-04/0719.json"
+            late = s3.objects[(BUCKET, late_key)]
+            assert compact_day(MONDAY, other_store) == []
+            # The other run has not deleted this one yet.
+            s3.objects[(BUCKET, late_key)] = late
+        return keys
+
+    monkeypatch.setattr(store, "list_keys", list_while_the_other_run_works)
+
+    with pytest.raises(KeyError, match="0700"):
+        compact_day(MONDAY, store)
+
+    assert _read_daily(s3, tmp_path, "statuses", MONDAY).height == 20 * 4
+
+
 def test_compact_day_reads_parquet_from_the_old_workflow(tmp_path: Path) -> None:
     """Read recordings that the GitHub workflow left behind."""
     store, s3 = _make_store()
@@ -459,7 +488,7 @@ def test_compact_day_reports_too_few_recordings(count: int, enough: bool) -> Non
 
     assert (problems == []) is enough
     if not enough:
-        assert "only 14 of 20 recordings of tube arrivals" in problems
+        assert "only 14 of 20 recordings held any tube arrivals" in problems
 
 
 def test_compact_day_reports_one_mode_that_is_missing() -> None:
@@ -468,8 +497,8 @@ def test_compact_day_reports_one_mode_that_is_missing() -> None:
     _save_answers(s3, MONDAY, COMMUTE, modes=TFL_MODES[:3])
 
     assert compact_day(MONDAY, store) == [
-        "only 0 of 20 recordings of dlr statuses",
-        "only 0 of 20 recordings of dlr arrivals",
+        "only 0 of 20 recordings held any dlr statuses",
+        "only 0 of 20 recordings held any dlr arrivals",
     ]
 
 

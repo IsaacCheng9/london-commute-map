@@ -1,11 +1,11 @@
 // Save TfL's live trains to R2 each minute of the weekday commute. The daily
 // job in etl/ (tfl compact) turns the saved answers into one file per day.
 // A run gets 10 ms of processor time, so share the answers between timers. All
-// run each minute, and the way each spells its minutes tells them apart.
+// run each minute of the commute. A spare hour here and there tells them apart.
 const TIMERS = {
-  "*": ["tube"],
-  "*/1": ["overground"],
-  "0-59": ["elizabeth-line", "dlr", "statuses"],
+  "6-9,15-19": ["tube"],
+  "5-9,15-19": ["overground"],
+  "6-10,15-19": ["elizabeth-line", "dlr", "statuses"],
 };
 const LONDON = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/London",
@@ -45,7 +45,7 @@ export default {
     const minute = clock.slice(0, 5).replace(":", "");
     // One failure must not lose the rest. Never retry: the next minute is soon.
     await Promise.all(
-      TIMERS[cron.split(" ")[0]].map(async (name) => {
+      TIMERS[cron.split(" ")[1]].map(async (name) => {
         const [path, key] =
           name === "statuses"
             ? ["/Line/Mode/tube,elizabeth-line,overground,dlr/Status",
