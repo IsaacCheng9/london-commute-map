@@ -15,7 +15,7 @@ More days even out the luck, but each takes time, and people wait for the result
 
 ## The Test
 
-- Today's engine with each way of choosing days. The random one is the code from before #193
+- Today's engine with each way of choosing days. The random one is the code from before #193.
 - The live timetables and delays of 31 December 2026, by rail, tram and boat, and with buses added
 - Journeys to and from four workplaces (Bank, King's Cross, Canary Wharf and Oxford Circus), arriving by 09:00 or leaving at 17:30 on a weekday, with up to 30 minutes' walk at the home end
 - Four sets of random numbers for each number of days, the same for every workplace, giving 32 maps for each figure below

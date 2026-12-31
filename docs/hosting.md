@@ -214,8 +214,8 @@ python3 scripts/check_dates.py 2027-03-01
 [check-times.yml](../.github/workflows/check-times.yml) asks TfL's Journey Planner for 30 fixed journeys on the 2nd of each month, and works out the same ones from the published map data with the live site's routing engine. It fails, and GitHub emails you, if a refresh has quietly made the times wrong:
 
 - **Journeys that moved** – since times were last accepted, one journey has moved by at least 10 minutes, or two by at least 5, when TfL's times didn't
-- **Trains that are missing** – the map lacks more than 15% of the Elizabeth line, Overground and National Rail trains in TfL's answers, for example because every time is 20 minutes out, or no longer knows the names of their stations. If the summary says that the map knows few of the stations and no journeys have moved, TfL or the map probably writes their names differently now. Update the name pattern in `find_missing_trains` in [check_times.py](../scripts/check_times.py), because `--accept` can't clear this
-- **Could not check** – TfL, the map data or the engine couldn't be read, which says nothing about the times. Run it again later from the **Actions** tab, unless the summary says that the engine did not run. In that case, [map_times.mjs](../scripts/map_times.mjs) probably needs to match a change to the engine
+- **Trains that are missing** – the map lacks more than 15% of the Elizabeth line, Overground and National Rail trains in TfL's answers, for example because every time is 20 minutes out, or no longer knows the names of their stations. If the summary says that the map knows few of the stations and no journeys have moved, TfL or the map probably writes their names differently now. Update the name pattern in `find_missing_trains` in [check_times.py](../scripts/check_times.py), because `--accept` can't clear this.
+- **Could not check** – TfL, the map data or the engine couldn't be read, which says nothing about the times. Run it again later from the **Actions** tab, unless the summary says that the engine did not run. In that case, [map_times.mjs](../scripts/map_times.mjs) probably needs to match a change to the engine.
 
 Engineering work or an odd answer from TfL doesn't fail it, because the map hasn't moved. It would miss the loss of the Circle line, EMR or Gatwick Express, and possibly the Hammersmith & City line, because other trains on the same tracks take nearly as long.
 
@@ -286,11 +286,11 @@ The limits are in one table at the top of the script. They were set on 31 Decemb
 
 Some changes can't be told apart:
 
-- **Part of a line missing** looks like engineering work, so both are published. Closing part of the Jubilee line moved 21.5% of journeys, and part of the Northern line 12.4%. A line only counts as lost without over 80% of its trains, and more than 9, in one part of the week
-- **One line without its Saturday trains** also looks like engineering work, so it is published. Losing them on over a tenth of lines is stopped
+- **Part of a line missing** looks like engineering work, so both are published. Closing part of the Jubilee line moved 21.5% of journeys, and part of the Northern line 12.4%. A line only counts as lost without over 80% of its trains, and more than 9, in one part of the week.
+- **One line without its Saturday trains** also looks like engineering work, so it is published. Losing them on over a tenth of lines is stopped.
 - **A whole line closed on weekdays** looks like a missing line, so it is stopped and you need to accept it
 - **Holiday trains** are stopped, but a refresh normally picks ordinary days
-- **Slow days** use random delays, so 5–11% of areas move by over 4 minutes between ordinary builds, and 1–4% by over 9. The tables above are from when the map simulated half as many days, which moved 10–21%. Losing every measured TfL delay moved 54.9%, so that is stopped. Giving every TfL line a delay pattern from live recordings, as they build up, moved about 10%
+- **Slow days** use random delays, so 5–11% of areas move by over 4 minutes between ordinary builds, and 1–4% by over 9. The tables above are from when the map simulated half as many days, which moved 10–21%. Losing every measured TfL delay moved 54.9%, so that is stopped. Giving every TfL line a delay pattern from live recordings, as they build up, moved about 10%.
 
 The limits rest on one National Rail timetable change and no real weekly pairs of whole maps, and the limit for drives is copied from walks. Look at them again if an ordinary refresh is stopped, or if the engine changes which journey it counts.
 
@@ -321,8 +321,8 @@ The space is an estimate from rush hour on 31 December 2026, a quiet day, plus 6
 
 GitHub emails you when [tfl-compact.yml](../.github/workflows/tfl-compact.yml) fails. The run lists what is wrong:
 
-- **Only some of the 420 recordings held any trains** – if there was a strike or a holiday closure, such as the Elizabeth line on Boxing Day, nothing is wrong. Otherwise, look at the Worker's **Logs** in Cloudflare, which name each answer it skipped and why, such as 'TfL answered 429'. If the runs stopped with 'exceeded CPU', TfL's answers have grown too big for one run. Share them between more timers in [`worker.mjs`](../recorder/worker.mjs) and [`wrangler.jsonc`](../recorder/wrangler.jsonc). The first day also fails if the Worker was deployed partway through it
-- **Could not read** – download the named file from R2 to see what TfL sent, and delete it once you have. The job fails every night until then
+- **Only some of the 420 recordings held any trains** – if there was a strike or a holiday closure, such as the Elizabeth line on Boxing Day, nothing is wrong. Otherwise, look at the Worker's **Logs** in Cloudflare, which name each answer it skipped and why, such as 'TfL answered 429'. If the runs stopped with 'exceeded CPU', TfL's answers have grown too big for one run. Share them between more timers in [`worker.mjs`](../recorder/worker.mjs) and [`wrangler.jsonc`](../recorder/wrangler.jsonc). The first day also fails if the Worker was deployed partway through it.
+- **Could not read** – download the named file from R2 to see what TfL sent, and delete it once you have. The job fails every night until then.
 
 Each missed day is reported once recording starts again, and every night until it does. The nightly job catches up by itself on days it missed, so there is nothing to re-run.
 

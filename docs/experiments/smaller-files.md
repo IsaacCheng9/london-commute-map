@@ -11,7 +11,7 @@ The map works out journeys in the browser, so every visitor downloads the timeta
 ## The Options
 
 - **gzip**, which every browser can unpack
-- **Brotli**, which is newer and usually smaller. All the main browsers have had it since 2017
+- **Brotli**, which is newer and usually smaller. All the main browsers have had it since 2017.
 - **zstd**, which is quick to unpack, but [Safari only has it from version 26.3](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Encoding#browser_compatibility)
 - **Differences first**, followed by any of these
 
@@ -22,7 +22,7 @@ Notes from the time show that Brotli was measured too. It cut an early version o
 - The map's data of 31 December 2026: the rail and bus timetables, walking times with and without buses, and cycling times
 - gzip at level 6, as the map is published, and strong settings for the others: Brotli 11 and zstd 19
 - Unpacking timed in Chrome 159 on an Apple M5 Max, 31 times each, with the versions taking turns
-- First visits in the same Chrome at a simulated 10 Mbps with a 60 ms delay, six for each version, in turn and two at a time. The street map and the website's own files shared the connection
+- First visits in the same Chrome at a simulated 10 Mbps with a 60 ms delay, six for each version, in turn and two at a time. The street map and the website's own files shared the connection.
 
 The computer was busy with other work, so the tables give the middle time and the range.
 
