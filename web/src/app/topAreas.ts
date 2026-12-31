@@ -18,6 +18,7 @@ import {
   type ShortlistSortBy,
   type ShortlistWeights,
 } from "../ui/shortlistPanel";
+import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
 import { state, type SetState } from "./store";
@@ -37,11 +38,10 @@ export interface TopAreasNeeds {
   readonly flyTo: MapView["flyTo"];
   readonly controlPanel: Pick<ControlPanel, "closeSavedPopover">;
   readonly focusChip: PhoneBar["focusChip"];
-  readonly totals: {
-    readonly allowedAreas: ReadonlySet<string> | null;
-    readonly areaTotals: ReadonlyMap<string, number> | null;
-    readonly areasPending: () => boolean;
-  };
+  readonly totals: Pick<
+    MapTotals,
+    "allowedAreas" | "areaTotals" | "areasPending"
+  >;
   readonly areExtrasLoading: () => boolean;
   readonly selectHex: (
     h3Index: string,

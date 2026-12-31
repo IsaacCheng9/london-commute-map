@@ -7,11 +7,11 @@ import {
 } from "../state/currentHome";
 import type { ControlPanel } from "../ui/controlPanel";
 import type { HomeView } from "../ui/homeComparison";
-import type { AreaRoutesRequest } from "../worker/types";
 import {
   SupersededRequestError,
   type RouterWorkerClient,
 } from "../worker/workerClient";
+import { getRouteRequest } from "./routeRequest";
 import { state, type SetState } from "./store";
 
 export interface HomeNeeds {
@@ -22,7 +22,6 @@ export interface HomeNeeds {
     readonly revision: number;
     readonly isCurrent: () => boolean;
   };
-  readonly getRouteRequest: () => Required<AreaRoutesRequest>;
   /** Compare the open area with home. */
   readonly showHomeInDetails: (home: HomeView) => void;
   readonly refreshComparisonPanel: (only: "home") => void;
@@ -33,7 +32,6 @@ export function createHome({
   workerClient,
   controlPanel,
   times,
-  getRouteRequest,
   showHomeInDetails,
   refreshComparisonPanel,
 }: HomeNeeds) {

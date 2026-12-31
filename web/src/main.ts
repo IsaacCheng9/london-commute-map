@@ -6,34 +6,24 @@ import { createComparedAreas } from "./app/comparedAreas";
 import { createFilters } from "./app/filters";
 import { createHome } from "./app/home";
 import { createMapPick } from "./app/mapPick";
+import { createMapTotals } from "./app/mapTotals";
 import { createMapView } from "./app/mapView";
-import { withoutMissingFigures, withoutTotals } from "./app/missingFigures";
+import { withoutMissingFigures } from "./app/missingFigures";
 import { createPhoneBar, type PhoneChip } from "./app/phoneBar";
 import { createPlaceSearch } from "./app/placeSearch";
 import { createSettings } from "./app/settings";
+import { getRouteRequest } from "./app/routeRequest";
 import { createStatusPills } from "./app/statusPills";
 import { createSavedFlats } from "./app/savedFlats";
 import { createSheets } from "./app/sheets";
 import { createTopAreas } from "./app/topAreas";
-import {
-  changesTravelPrices,
-  onStateChange,
-  setState,
-  state,
-} from "./app/store";
+import { onStateChange, setState, state } from "./app/store";
 import { isCompactViewport, isMobileViewport, isShown } from "./app/viewport";
-import { findAllowedAreas, lacksTotals } from "./map/areaLimits";
-import { buildHexProperties } from "./map/hexLayer";
-import {
-  MAX_COMPARED_HEXES,
-  cleanQuickTripName,
-  type AppState,
-} from "./state/appState";
+import { MAX_COMPARED_HEXES, cleanQuickTripName } from "./state/appState";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
 import { hasUrlState } from "./state/urlState";
 import { HexInspectorCard } from "./ui/inspectorCard";
-import { getAreaTotals } from "./ui/monthlyCost";
 import { createSchoolOptions } from "./ui/schoolOptions";
 import { setRideSource } from "./ui/trainFrequency";
 import { createTravelMenus } from "./ui/travelMenus";
@@ -43,8 +33,6 @@ import {
   DEFAULT_MAX_ACCESS_MINS,
   chooseAccess,
   type AccessChoice,
-  type AreaRoutesRequest,
-  type AreaTravel,
   type CommuteByTime,
   type HexExplanation,
   type LastTrain,
@@ -62,9 +50,6 @@ import {
 
 /** Longer than most details take, so that few areas are drawn twice. */
 const EARLY_DETAILS_MS = 50;
-/** Long enough for most new prices to arrive, as they take about 0.1 s. */
-const OLD_TOTALS_MS = 250;
-
 function requireMountNode(id: string): HTMLElement {
   const el = document.getElementById(id);
   if (!el) {
@@ -81,12 +66,6 @@ function bootstrap(): void {
   const comparisonEl = requireMountNode("comparison-panel");
   const bannerHost = mapEl.parentElement ?? document.body;
 
-  let allowedAreas: ReadonlySet<string> | null = null;
-  // Areas with a known monthly total, or null until something needs them.
-  let areaTotals: ReadonlyMap<string, number> | null = null;
-  let totalsDrawn = false;
-  let oldTotalsTimer: number | undefined;
-  let travelSeq = 0;
   interface SelectHexOptions {
     readonly focusInspectorOnNarrow?: boolean;
     readonly focusInspectorClose?: boolean;
@@ -166,6 +145,17 @@ function bootstrap(): void {
   });
   const { mapController, flyTo, keepPlacesInView } = mapView;
 
+  const totals = createMapTotals({
+    setState,
+    workerClient,
+    mapController,
+    areExtrasLoading: () => extrasLoading,
+    isChartShown: () => costChart.shown,
+    updateChart: (view) => costChart.update(view),
+    refreshControlPanel,
+  });
+  const { loadAreaTravel, refreshTotals, refreshVisualLayers } = totals;
+
   const settings = createSettings({
     setState,
     mapController,
@@ -175,14 +165,14 @@ function bootstrap(): void {
     isRoutingReady: () => routingReady,
     areExtrasLoading: () => extrasLoading,
     hasValidIsochrone: () => hasValidIsochrone,
-    hasAllowedAreas: () => allowedAreas !== null,
+    hasAllowedAreas: () => totals.allowedAreas !== null,
     pauseExplaining: () => comparedAreas.pauseExplaining(),
     forgetDetails: () => comparedAreas.forgetDetails(),
     hideDetails: () => inspectorCard.hide(),
     updateDetails,
     setQuickTripPlaces,
     toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
-    clearOldTotalsSoon,
+    clearOldTotalsSoon: totals.clearOldTotalsSoon,
     refreshControlPanel,
     refreshVisualLayers,
     refreshTotals,
@@ -204,20 +194,6 @@ function bootstrap(): void {
     refreshControlPanel,
   });
 
-  /** Which areas the limits allow, and what they cost in total. */
-  const totals = {
-    get allowedAreas() {
-      return allowedAreas;
-    },
-    get areaTotals() {
-      return areaTotals;
-    },
-    get totalsDrawn() {
-      return totalsDrawn;
-    },
-    areasPending,
-    awaitsExtras,
-  };
   const { controlPanel, refreshFilterControls } = createFilters({
     panelEl,
     setState,
@@ -332,7 +308,6 @@ function bootstrap(): void {
       getLastTrain,
     },
     times,
-    getRouteRequest,
     selectHex,
     isOpeningArea: () => activeSelectedExplainSeq !== null,
     hasCurrentDetails,
@@ -430,7 +405,6 @@ function bootstrap(): void {
     workerClient,
     controlPanel,
     times,
-    getRouteRequest,
     showHomeInDetails: (view) => inspectorCard.setHome(view),
     refreshComparisonPanel,
   });
@@ -594,147 +568,14 @@ function bootstrap(): void {
     inspectorCard.hide();
   }
 
-  /** Work out the totals and allowed areas again, only when they can change. */
-  function updateTotals(patch: Partial<AppState>): void {
-    if (changesTravelPrices(patch)) travelSeq += 1;
-    // Work these out only when they can change, to keep dragging smooth.
-    const { areaFigures, areaTravel } = state;
-    const oldTotals = areaTotals;
-    if (!areaTravel || !areaFigures) {
-      areaTotals = null;
-    } else if ("areaTravel" in patch || "rentBedrooms" in patch) {
-      areaTotals = getAreaTotals(
-        state.cells,
-        areaTravel,
-        areaFigures,
-        state.rentBedrooms,
-      );
-    }
-    if (
-      areaTotals !== oldTotals ||
-      "areaLimits" in patch ||
-      "schoolKey" in patch ||
-      "areaFigures" in patch
-    ) {
-      allowedAreas = findAllowedAreas(
-        areaFigures,
-        state.areaLimits,
-        state.schoolKey,
-        areaTotals,
-      );
-    }
-  }
-
-  /**
-   * Keep the old totals on the map for a moment, so it does not flash. Let a
-   * second change share the first one's timer, or they could stay for long.
-   */
-  function clearOldTotalsSoon(): void {
-    if (totalsDrawn) {
-      oldTotalsTimer ??= window.setTimeout(
-        () => refreshVisualLayers("totals"),
-        OLD_TOTALS_MS,
-      );
-    }
-  }
-
   onStateChange((patch, previous) => {
-    updateTotals(patch);
+    totals.update(patch);
     const opened =
       (patch.explanation &&
         patch.explanation.h3Index !== previous.explanation?.h3Index) ||
       (patch.comparisonOpen && !previous.comparisonOpen);
     if (opened) void refreshHome();
   });
-
-  /** Return whether a limit or ranking still waits for the totals. */
-  function areasPending(): boolean {
-    return (
-      areaTotals === null &&
-      state.cells.length > 0 &&
-      !lacksTotals(state.areaFigures) &&
-      (state.areaLimits.maxTotal !== undefined ||
-        state.shortlistSort === "total")
-    );
-  }
-
-  /**
-   * Return whether the map waits for figures that are still loading. Cycling
-   * is left out, because the worker keeps those times back itself.
-   */
-  function awaitsExtras(): boolean {
-    return (
-      extrasLoading &&
-      (state.overlayMode === "crime" ||
-        state.overlayMode === "total" ||
-        state.maxCrimePer1k !== null ||
-        Object.values(state.areaLimits).some((limit) => limit !== undefined))
-    );
-  }
-
-  /**
-   * Read what decides each area's route, so that its time, details and price
-   * all use the same one.
-   */
-  function getRouteRequest(): Required<AreaRoutesRequest> {
-    return {
-      mode: state.mode,
-      trip: state.trip,
-      pinA: state.pinA,
-      pinB: state.coupleMode ? state.pinB : null,
-      morningArriveMins: state.morningArriveMins,
-      eveningDepartMins: state.eveningDepartMins,
-      accessMode: state.accessMode,
-      maxAccessMins: state.maxAccessMins,
-      maxChanges: state.maxChanges,
-      includeBuses: state.includeBuses,
-      includeHighSpeed: state.includeHighSpeed,
-    };
-  }
-
-  /**
-   * Price travel for every area, but only while a limit, the map colours or the
-   * ranking needs it. Return undefined if it does not, or if the settings
-   * change before the answer arrives.
-   */
-  async function loadAreaTravel(): Promise<AreaTravel | undefined> {
-    const needed =
-      state.areaLimits.maxTotal !== undefined ||
-      state.overlayMode === "total" ||
-      costChart.shown ||
-      state.shortlistSort === "total";
-    if (!needed || !state.areaFigures?.councilTaxBandDGbp) return undefined;
-    const { officeDays, railcard, parkingGbp } = state;
-    const seq = ++travelSeq;
-    try {
-      const areaTravel = await workerClient.areaTravel(getRouteRequest(), {
-        officeDays,
-        railcard,
-        parkingGbp,
-      });
-      return seq === travelSeq ? areaTravel : undefined;
-    } catch (error) {
-      if (seq !== travelSeq || error instanceof SupersededRequestError) {
-        return undefined;
-      }
-      // Turn total costs off, as when the data has no council tax, because an
-      // engine cached before they were added cannot price every area.
-      const { councilTaxBandDGbp: _, ...areaFigures } = state.areaFigures;
-      setState({ areaFigures, ...withoutTotals(state) });
-      mapController.setOverlayMode(state.overlayMode);
-      refreshVisualLayers();
-      return undefined;
-    }
-  }
-
-  /** Add the total costs to the map and Top areas once they are ready. */
-  async function refreshTotals(): Promise<void> {
-    if (state.areaTravel || state.cells.length === 0) return;
-    const areaTravel = await loadAreaTravel();
-    if (!areaTravel) return;
-    setState({ areaTravel });
-    refreshVisualLayers("totals");
-  }
 
   /**
    * Redraw the panels. When only the totals for every area have changed, leave
@@ -768,26 +609,6 @@ function bootstrap(): void {
     ) {
       focusShownPanel(focused);
     }
-  }
-
-  function refreshVisualLayers(only?: "totals"): void {
-    window.clearTimeout(oldTotalsTimer);
-    oldTotalsTimer = undefined;
-    const hexes = buildHexProperties(awaitsExtras() ? [] : state.cells, {
-      mode: state.mode,
-      maxCutoffMins: state.maxCutoffMins,
-      maxRentGbp: state.maxRentGbp,
-      rentBedrooms: state.rentBedrooms,
-      maxCrimePer1k: state.maxCrimePer1k,
-      hasCrime: state.hasCrime,
-      allowedAreas,
-      areaTotals,
-      upTo: state.areaTravel?.upTo,
-    });
-    totalsDrawn = areaTotals !== null;
-    mapController.setHexData(hexes);
-    costChart.update({ ...state, hexes });
-    refreshControlPanel(only);
   }
 
   /** List every area shown, because a new request replaces the last one. */

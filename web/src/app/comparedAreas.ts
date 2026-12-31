@@ -9,13 +9,14 @@ import {
 } from "../ui/comparisonPanel";
 import type { ControlPanel } from "../ui/controlPanel";
 import type { ShortlistPanel } from "../ui/shortlistPanel";
-import type { AreaRoutesRequest, HexExplanation } from "../worker/types";
+import type { HexExplanation } from "../worker/types";
 import {
   SupersededRequestError,
   type RouterWorkerClient,
 } from "../worker/workerClient";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
+import { getRouteRequest } from "./routeRequest";
 import type { SavedFlats } from "./savedFlats";
 import { state, type SetState } from "./store";
 import {
@@ -59,7 +60,6 @@ export interface ComparedAreasNeeds {
     readonly isCurrent: () => boolean;
     readonly hasValidIsochrone: () => boolean;
   };
-  readonly getRouteRequest: () => Required<AreaRoutesRequest>;
   readonly selectHex: (
     h3Index: string,
     options: { readonly focusInspectorClose: boolean },
@@ -95,7 +95,6 @@ export function createComparedAreas({
   savedFlats,
   shared,
   times,
-  getRouteRequest,
   selectHex,
   isOpeningArea,
   hasCurrentDetails,
