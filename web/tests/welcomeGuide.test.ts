@@ -9,6 +9,10 @@ import {
   hasSeenWelcome,
   type WelcomeExample,
 } from "../src/ui/welcomeGuide";
+import {
+  BUS_WASM_NUM_DRAWS,
+  DEFAULT_WASM_NUM_DRAWS,
+} from "../src/worker/wasmEngine";
 
 vi.mock("../src/map/mapController", () => ({
   CommuteMapController: class {
@@ -91,6 +95,15 @@ describe("WelcomeGuide", () => {
     const text = guide().textContent!;
     expect(text).toContain("Rail Delivery Group data converted by gb-transit");
     expect(text).toContain("averages for each train operator");
+  });
+
+  it("explains what delays rest on, as area details only point here", () => {
+    mount();
+    const text = guide().textContent!;
+    expect(text).toContain("averages, not each train's own record");
+    expect(text).toContain(
+      `${BUS_WASM_NUM_DRAWS} or ${DEFAULT_WASM_NUM_DRAWS} times`,
+    );
   });
 
   it("says that grey areas can be too late to time", () => {

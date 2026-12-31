@@ -338,9 +338,8 @@ describe("routerWorker message handler", () => {
         medianRentGbp: 2100,
         p90Mins: 25,
         degradationDriver: "Risk",
-        reliabilityNotice: expect.stringMatching(
-          /^National Rail legs use operator-level estimates.*Tube and DLR legs use line-level data.*100 simulated journeys/,
-        ),
+        reliabilityNotice:
+          "Based on average delays, not today's service. See About.",
         legs: [
           {
             mode: "tube",
@@ -523,9 +522,7 @@ describe("routerWorker message handler", () => {
     };
     const timetabled = await ask("scheduled", null);
     expect(timetabled.leaveArriveMins).toEqual([480, 514]);
-    expect(timetabled.reliabilityNotice).toContain(
-      "Station and legs follow the scheduled route.",
-    );
+    expect(timetabled.reliabilityNotice).not.toContain("route");
     const badDay = await ask("p90", null);
     expect(badDay.pinAOfficeStationName).toBe("King's Cross St. Pancras");
     expect(badDay).not.toHaveProperty("leaveArriveMins");
@@ -4705,10 +4702,6 @@ describe("routerWorker message handler", () => {
       expect(busExplain.explanation.legs[0]?.mode).toBe("bus");
       expect(busExplain.explanation.legs[0]?.fromCoords).toBeDefined();
       expect(busExplain.explanation.legs[1]?.routeName).toBe("Transfer");
-      expect(busExplain.explanation.reliabilityNotice).toContain(`${BUS_WASM_NUM_DRAWS} simulated journeys`);
-      expect(busExplain.explanation.reliabilityNotice).toContain(
-        "network-level congestion profiles",
-      );
     }
 
     // With includeBuses: false, queries continue to use railEngine.

@@ -661,21 +661,11 @@ describe("application routing and map interactions", () => {
       "Illustrative Sold Price (all types)",
     );
     const card = el("#inspector-card").textContent!;
-    const [demoCopy, snapshotCopy] = card.split("With real snapshots, ");
     expect(el(".inspector-driver .inspector-disclosure__text").textContent).toContain(
-      "Reliability, housing and crime figures are illustrative",
+      "Delay, housing and crime figures are made up for this demo.",
     );
-    expect(demoCopy).not.toMatch(
+    expect(card).not.toMatch(
       /empirical|historical|observed|measured|HSP|EJT|service-level|line-level/i,
-    );
-    expect(snapshotCopy).toMatch(
-      /National Rail legs use operator-level estimates.* not the history of each train/,
-    );
-    expect(snapshotCopy).toMatch(
-      /Elizabeth line and Overground legs.* operator-level estimates otherwise/,
-    );
-    expect(snapshotCopy).toMatch(
-      /Any Tram or River Bus legs use fixed mode-wide estimates/,
     );
   });
 

@@ -368,9 +368,9 @@ export function isHomebound(trip: WeekdayTrip): boolean {
   return trip === "evening";
 }
 
-/** Describe how the source of real snapshot data differs between modes. */
+/** Say what delay times rest on; the About dialog explains the sources. */
 export const RELIABILITY_DATA_NOTICE =
-  "National Rail legs use operator-level estimates based on published punctuality and cancellation averages, not the history of each train. Tube and DLR legs use line-level data. Elizabeth line and Overground legs use line-level data where TfL provides it, and operator-level estimates otherwise. TfL bus legs use calibrated network-level congestion profiles rather than service-level data. Any Tram or River Bus legs use fixed mode-wide estimates unless TfL performance data is available.";
+  "Based on average delays, not today's service. See About.";
 
 export interface OfficeHub {
   readonly id: string;
