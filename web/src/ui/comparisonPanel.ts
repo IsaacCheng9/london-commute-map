@@ -433,7 +433,7 @@ export class ComparisonPanel {
   private readonly forgetInfoFocus = () => { this.infoFocus = undefined; };
   private pendingFocus:
     | { readonly kind: "remove"; readonly index: number }
-    | { readonly kind: "select"; readonly hexId: string }
+    | { readonly kind: "select"; readonly id: string }
     | null = null;
   private readonly onWindowKeyDown: (event: KeyboardEvent) => void;
 
@@ -679,7 +679,7 @@ export class ComparisonPanel {
   private restoreTableFocus(
     focusAction:
       | { readonly kind: "remove"; readonly index: number }
-      | { readonly kind: "select"; readonly hexId: string },
+      | { readonly kind: "select"; readonly id: string },
   ): void {
     if (focusAction.kind === "remove") {
       const removeBtns = this.tableWrapEl.querySelectorAll<HTMLButtonElement>(
@@ -697,9 +697,7 @@ export class ComparisonPanel {
     const selectBtns = this.tableWrapEl.querySelectorAll<HTMLButtonElement>(
       ".comparison-col__select",
     );
-    const matchingBtn = [...selectBtns].find(
-      (btn) => btn.dataset.hexId === focusAction.hexId,
-    );
+    const matchingBtn = [...selectBtns].find(({ id }) => id === focusAction.id);
     if (matchingBtn) {
       matchingBtn.focus();
     } else {
@@ -838,6 +836,13 @@ export class ComparisonPanel {
         th.classList.add("is-selected");
       }
 
+      // Say which column it is if another has the same name.
+      const repeated = entries.filter(({ name }) => name === entry.name)[1];
+      const label = repeated
+        ? `${entry.name} (${colIndex + 1} of ${entries.length})`
+        : entry.name;
+      const id = entry.flat?.id ?? entry.hexId;
+
       const headWrap = document.createElement("div");
       headWrap.className = "comparison-col__head";
       headWrap.dataset.name = entry.name;
@@ -846,8 +851,10 @@ export class ComparisonPanel {
       selectBtn.type = "button";
       selectBtn.className = "comparison-col__select";
       selectBtn.dataset.hexId = entry.hexId;
+      selectBtn.id = `column-select-${id}`;
       selectBtn.textContent = entry.name;
-      selectBtn.title = `Inspect ${entry.name}`;
+      selectBtn.title = `Inspect ${label}`;
+      if (repeated) selectBtn.setAttribute("aria-label", label);
       if (view.selectedHexId === entry.hexId) {
         selectBtn.classList.add("is-selected");
         selectBtn.setAttribute("aria-current", "true");
@@ -855,7 +862,7 @@ export class ComparisonPanel {
       selectBtn.disabled = !entry.typical && !view.loading;
       selectBtn.addEventListener("click", () => {
         if (document.activeElement === selectBtn) {
-          this.pendingFocus = { kind: "select", hexId: entry.hexId };
+          this.pendingFocus = { kind: "select", id: selectBtn.id };
         }
         this.setFullScreen(false);
         this.handlers.onSelectHex(entry.hexId);
@@ -864,7 +871,8 @@ export class ComparisonPanel {
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
       removeBtn.className = "comparison-col__remove";
-      removeBtn.setAttribute("aria-label", `Remove ${entry.name} from comparison`);
+      removeBtn.id = `column-remove-${id}`;
+      removeBtn.setAttribute("aria-label", `Remove ${label} from comparison`);
       removeBtn.textContent = "\u00d7";
       removeBtn.addEventListener("click", () => {
         if (document.activeElement === removeBtn) {
@@ -880,7 +888,7 @@ export class ComparisonPanel {
         const { flat, place } = entry;
         removeBtn.title = "Take this flat off the comparison. It stays saved.";
         th.append(
-          buildFlatLine(flat, place, () => this.handlers.onEditFlat?.(flat)),
+          buildFlatLine(flat, place, label, () => this.handlers.onEditFlat?.(flat)),
         );
       }
       headRow.append(th);
@@ -1905,9 +1913,7 @@ export class ComparisonPanel {
     const active = document.activeElement;
     const metric = active?.closest(".figure-info")?.closest<HTMLElement>(".comparison-table tr")?.dataset.metric;
     if (active !== document.body) this.infoFocus = { metric, open: active?.hasAttribute("aria-describedby"), top: this.tableWrapEl.scrollTop };
-    const nameButton = (button: Element) =>
-      button.id || button.getAttribute("aria-label");
-    const header = active?.closest(".comparison-col") && nameButton(active);
+    const header = active?.closest(".comparison-col") && active.id;
     const scrollLeft = this.tableWrapEl.scrollLeft;
     this.tableWrapEl.replaceChildren(table);
     this.tableWrapEl.scrollLeft = scrollLeft;
@@ -1915,7 +1921,7 @@ export class ComparisonPanel {
     if (header) {
       // Editing a flat, here or in another tab, redraws the button in use.
       [...table.querySelectorAll<HTMLElement>(".comparison-col button")]
-        .find((button) => nameButton(button) === header)
+        .find(({ id }) => id === header)
         ?.focus({ preventScroll: true });
     }
     focusedButton?.focus({ preventScroll: true });

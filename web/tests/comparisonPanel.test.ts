@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { cellToLatLng } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
+import { createFlat } from "../src/state/flats";
 import {
   ComparisonPanel,
   findBestMin,
@@ -699,6 +701,39 @@ describe("ComparisonPanel", () => {
     expect(stylesCss).toMatch(
       /\.comparison-table__label\s*\{[^}]*white-space:\s*normal/,
     );
+    // Printed names wrap inside their columns, even without spaces.
+    expect(stylesCss).toMatch(
+      /\.comparison-col__head::before\s*\{[^}]*overflow-wrap:\s*anywhere/,
+    );
+  });
+
+  it("returns to the chosen column when a flat is in the same area", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const [lat, lng] = cellToLatLng(HEX_A);
+    const flat = {
+      ...createFlat({ lat, lng, label: "Mine" }, 1),
+      rentGbp: 1650,
+    };
+    const view = makeViewState({
+      comparedHexIds: [HEX_A],
+      flats: [flat],
+      open: true,
+    });
+    const panel: ComparisonPanel = new ComparisonPanel(root, {
+      onSelectHex: () => panel.update(view),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    panel.update(view);
+    const area = () =>
+      root.querySelectorAll<HTMLElement>(".comparison-col__select")[1]!;
+    area().focus();
+    area().click();
+    expect(document.activeElement).toBe(area());
+    panel.dispose();
+    root.remove();
   });
 
   it("restores keyboard focus after column remove and column select re-renders", () => {
@@ -1700,9 +1735,11 @@ describe("ComparisonPanel explanations", () => {
       panel.update({ ...view });
       expect(document.activeElement).toBe(focused);
     }
-    root.querySelector<HTMLElement>(".comparison-col__select")!.focus();
+    // A column's own button is redrawn, so the focus goes to its replacement.
+    const select = () => root.querySelector(".comparison-col__select");
+    (select() as HTMLElement).focus();
     panel.update({ ...view });
-    expect(document.activeElement).toBe(document.body);
+    expect(document.activeElement).toBe(select());
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
     panel.dispose();
   });

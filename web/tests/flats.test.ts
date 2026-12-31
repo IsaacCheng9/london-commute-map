@@ -658,6 +658,28 @@ describe("flats in the app", () => {
     expect(stored()).toMatchObject([{ ...both, notes: "Still here" }]);
   });
 
+  it("tells columns with the same name apart", async () => {
+    const twins = ["a", "b"].map((id) => flatIn(hexA, { id, name: "Same" }));
+    store(twins);
+    await start();
+    el(".comparison-toggle").click();
+    await answerAll();
+    const buttons = (type: string) => [
+      ...document.querySelectorAll<HTMLElement>(`.comparison-col ${type}`),
+    ];
+    for (const [type, label] of [
+      [".comparison-col__select", "Same (2 of 2)"],
+      [".comparison-col__remove", "Remove Same (2 of 2) from comparison"],
+      [".home-link", "Edit Same (2 of 2)"],
+    ] as const) {
+      expect(buttons(type)[1]!.getAttribute("aria-label")).toBe(label);
+      buttons(type)[1]!.focus();
+      store(twins.map((flat) => ({ ...flat, rentGbp: 1700 + label.length })));
+      window.dispatchEvent(new StorageEvent("storage", { key: null }));
+      expect(document.activeElement).toBe(buttons(type)[1]);
+    }
+  });
+
   it("moves a flat to another place", async () => {
     store([flatIn(hexA, { id: "a", name: "Mine" })]);
     await start();

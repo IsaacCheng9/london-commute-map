@@ -5763,6 +5763,7 @@ select:focus-visible {
     content: attr(data-name);
     color: var(--ink-primary);
     font-size: 0.75rem;
+    overflow-wrap: anywhere;
   }
 
   /* Print a menu's choice as plain words, and close the gap its button left. */

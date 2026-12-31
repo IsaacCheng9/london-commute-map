@@ -40,6 +40,7 @@ export const getHost = (link: string) =>
 export function buildFlatLine(
   flat: Flat,
   place: string,
+  label: string,
   onEdit: () => void,
 ): HTMLElement {
   const line = document.createElement("div");
@@ -51,7 +52,7 @@ export function buildFlatLine(
   edit.className = "home-link";
   edit.id = `column-${flat.id}`;
   edit.textContent = "Edit";
-  edit.setAttribute("aria-label", `Edit ${flat.name}`);
+  edit.setAttribute("aria-label", `Edit ${label}`);
   edit.addEventListener("click", onEdit);
   line.append(area, edit);
   return line;
