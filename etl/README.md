@@ -96,7 +96,7 @@ The evening runs until 22:30 so that long journeys home from 19:30 can finish on
 
 To keep the bus download small, Saturday bus times that the website never asks about are blank: those before 12:00 or after 14:00, and those before 23:30 late at night. A bus stop used only on Saturday afternoons is left out.
 
-Walks to buses follow real streets for up to 15 minutes: from home, between buses, and between a bus and a train. Keeping every one would make searches much slower, so the file keeps one stop of each route and direction for each place. Between buses, that is the nearest. For a train, it is the quickest by the timetable, as getting off early to walk can beat staying on in traffic. Dropping the rest makes about 1 in 300 areas slower for a ready-made workplace. For a searched or dropped one it is 2–6%, because that journey can end at a small bus stop. Both are slower by about 3 minutes.
+Walks to buses follow real streets for up to 15 minutes: from home, between buses, and between a bus and a train. Keeping every one would make searches much slower, so the file keeps one stop of each route and direction for each place. Between buses, that is the nearest. For a train, it is the quickest by the timetable, as getting off early to walk can beat staying on in traffic. Dropping the rest makes about 1 in 300 areas slower for a ready-made workplace, usually by 1–3 minutes, but by up to an hour for the few that then miss an infrequent bus. For a searched or dropped one it averages 2–11% in random samples, because that journey can end at a small bus stop. A few of those are slower for almost every area, such as one in Plumstead by about 8 minutes.
 
 TfL's timetables don't say how long it takes to reach platforms or change trains, so these are estimates:
 
