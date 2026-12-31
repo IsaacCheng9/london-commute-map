@@ -111,7 +111,8 @@ export function describeAreaLimits(
     const limit = limits[key];
     if (limit === undefined) return [];
     const name = LIMIT_NAMES[key];
-    if (figures && !findLimitColumn(figures, key, schoolKey)) {
+    // The figures are null once their file has failed, as opposed to loading.
+    if (figures === null || (figures && !findLimitColumn(figures, key, schoolKey))) {
       return [`${name} limit not available`];
     }
     return key === "maxTotal"

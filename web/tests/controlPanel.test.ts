@@ -1429,6 +1429,11 @@ describe("ControlPanel mobile bottom sheet", () => {
       expect.stringMatching(/within 10 min$/),
       "Home set, 2 quick trips",
     ]);
+    const drive = { accessMode: "drive", maxAccessMins: 20 } as const;
+    expect(lines(drive)[0]).toBe("Drive, up to 20 min");
+    expect(lines({ ...drive, parkingGbp: 12 })[0]).toBe(
+      "Drive, up to 20 min, \u00a312 a day parking",
+    );
     // Do not mention what the data has none of.
     expect(
       lines({
@@ -1446,8 +1451,11 @@ describe("ControlPanel mobile bottom sheet", () => {
     const { container, panel, state } = mountPanel({ loading: false });
     const place = { lat: 51.5, lng: -0.1, label: "Gym" };
     panel.update({ ...state, quickTripPlaces: [place] }, EMPTY_SUMMARY);
-    panel.quickTrips.focusLastName();
     const field = container.querySelector(".quick-trips input")!;
+    // It is the last group, so it may be below the part of the panel in view.
+    const scroll = (field.scrollIntoView = vi.fn());
+    panel.quickTrips.focusLastName();
+    expect(scroll).toHaveBeenCalledOnce();
     for (const fold of [field.closest(".fold")!, field.closest(".fold--groups")!]) {
       expect((fold as HTMLDetailsElement).open).toBe(true);
     }

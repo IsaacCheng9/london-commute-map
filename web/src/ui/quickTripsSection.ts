@@ -73,6 +73,8 @@ export class QuickTripsSection {
 
   public focusLastName(): void {
     openFoldsAround(this.root);
-    this.inputs[this.places.length - 1]?.select();
+    const input = this.inputs[this.places.length - 1];
+    input?.select();
+    input?.scrollIntoView?.({ block: "center" });
   }
 }

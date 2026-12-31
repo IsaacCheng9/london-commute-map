@@ -21,7 +21,7 @@ import { CurrentHomeSection } from "./currentHomeSection";
 import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
 import { findLimits } from "./mapKey";
 import { DEFAULT_PARKING_GBP } from "./monthlyCost";
-import { buildParkingRow } from "./parkingRow";
+import { buildParkingRow, formatParkingGbp } from "./parkingRow";
 import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
 import { buildWalkSpeedRow } from "./walkSpeedRow";
@@ -163,7 +163,8 @@ function countMoreOptions(state: AppState): number {
 
 /** Say what each group under More options is set to, in their order there. */
 function describeGroups(state: AppState, flats: number): string[] {
-  const { accessMode, walkSpeed, maxChanges, quickTripPlaces } = state;
+  const { accessMode, parkingGbp, walkSpeed, maxChanges, quickTripPlaces } =
+    state;
   const list = (...parts: (string | false)[]) =>
     parts.filter(Boolean).join(", ");
   const count = (n: number, name: string) =>
@@ -173,6 +174,9 @@ function describeGroups(state: AppState, flats: number): string[] {
       accessMode === "both" ? "Walk or cycle" : ACCESS_TEXT[accessMode][0],
       `up to ${state.maxAccessMins} min`,
       walkSpeed !== "normal" && `${walkSpeed} walking`,
+      accessMode === "drive" &&
+        parkingGbp !== DEFAULT_APP_STATE.parkingGbp &&
+        `\u00a3${formatParkingGbp(parkingGbp)} a day parking`,
     ),
     list(
       maxChanges === null

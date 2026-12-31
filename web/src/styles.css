@@ -774,6 +774,13 @@ body {
   gap: 4px;
 }
 
+/* Shrink the name rather than widen the filters at large text sizes. */
+.quick-trips__row input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+}
+
 .quick-trips__row[hidden] {
   display: none;
 }
