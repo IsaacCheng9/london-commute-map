@@ -1597,33 +1597,111 @@ body {
   cursor: pointer;
 }
 
-.listing-rent {
-  display: grid;
-  gap: 4px;
+.home-link:disabled {
+  color: var(--ink-subtle);
+  cursor: not-allowed;
+}
+
+.flats-here {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   padding: 0 2px;
   font-size: 0.72rem;
 }
 
-.listing-rent > .home-link {
-  justify-self: start;
+.flats-section ul {
+  max-height: 200px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
 }
 
-.listing-rent__row:not([hidden]) {
+.flats-section li {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 0.73rem;
 }
 
-.listing-rent__label {
-  flex: 1;
+.flats-section .home-link {
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
-.listing-rent .saved-searches-form__input {
-  flex: 0 0 88px;
+.flat-dialog {
+  width: min(420px, 100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  background: #fbf9f4;
+  box-shadow: var(--shadow-panel);
+  color: var(--ink-primary);
+  font-size: 0.78rem;
 }
 
-.listing-rent [aria-invalid="true"] {
-  border-color: var(--accent-warn);
+.flat-dialog::backdrop {
+  background: rgba(26, 34, 43, 0.42);
+}
+
+.flat-dialog form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.flat-dialog :is(h2, p) {
+  margin: 0;
+}
+
+.flat-dialog :is(h2, .flat-dialog__wide) {
+  grid-column: 1 / -1;
+}
+
+.flat-dialog label {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  font-weight: 600;
+}
+
+.flat-dialog :is(input, select, textarea) {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: inherit;
+  /* Anything smaller makes iPhones zoom in on the field. */
+  font: 1rem var(--font-sans);
+  resize: vertical;
+}
+
+.flat-dialog p {
+  color: var(--ink-secondary);
+}
+
+.flat-dialog__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.flat-dialog__save {
+  min-height: 34px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  color: #ffffff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 /* Sit under the other buttons, beside the area's own lines. */
@@ -2815,6 +2893,42 @@ body {
 .comparison-col__select:hover,
 .comparison-col__select.is-selected {
   color: var(--accent-primary);
+}
+
+.comparison-col__select:disabled {
+  color: inherit;
+  cursor: default;
+}
+
+.comparison-col__flat {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  color: var(--ink-secondary);
+  font-size: 0.64rem;
+  font-weight: 500;
+}
+
+/* Some stops have long names, which would push the figures down on phones. */
+.comparison-col__flat > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Keep the row names in view while more columns scroll past them. */
+.comparison-table--wide :is(.comparison-table__corner, .comparison-table__label) {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg-muted);
+}
+
+[data-metric="flat-notes"] .comparison-cell__value {
+  font-weight: 500;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .comparison-col__remove {
@@ -4138,6 +4252,10 @@ select:focus-visible {
   .comparison-table {
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+
+  .comparison-table--wide {
+    min-width: calc(98px + var(--comparison-cols) * 92px);
   }
 
   .comparison-table th, .comparison-table td {
@@ -5534,6 +5652,10 @@ select:focus-visible {
       box-shadow: inset 0 -1px var(--border-strong);
     }
 
+    .comparison-table--wide .comparison-table__corner {
+      z-index: 3;
+    }
+
     .comparison-col.is-selected {
       background-image: linear-gradient(var(--accent-primary-soft) 0 0);
     }
@@ -5616,6 +5738,7 @@ select:focus-visible {
 
   .comparison-panel .comparison-tray {
     position: static;
+    min-width: min-content;
     box-shadow: none;
     transform: none;
   }
@@ -5625,7 +5748,8 @@ select:focus-visible {
   .home-link,
   .inspector-card__actions,
   .school-options-btn,
-  .listing-rent,
+  .flats-here,
+  .flats-section,
   .comparison-toggle,
   .comparison-tray__actions,
   .comparison-col__select,
@@ -5639,6 +5763,7 @@ select:focus-visible {
     content: attr(data-name);
     color: var(--ink-primary);
     font-size: 0.75rem;
+    overflow-wrap: anywhere;
   }
 
   /* Print a menu's choice as plain words, and close the gap its button left. */

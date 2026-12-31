@@ -31,7 +31,14 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
-import { withListingRent, type ListingRents } from "../state/listingRents";
+import { getHomeHex } from "../state/currentHome";
+import type { Flat } from "../state/flats";
+import {
+  buildFlatLine,
+  describeFlatRent,
+  describeFlatSize,
+  getHost,
+} from "./flatColumn";
 import { describeHome, type HomeView } from "./homeComparison";
 import { formatHousing, formatRentTrend } from "./housing";
 import {
@@ -65,6 +72,9 @@ import {
 export interface ComparisonPanelHandlers {
   readonly onSelectHex: (h3Index: string) => void;
   readonly onRemoveHex: (h3Index: string) => void;
+  readonly onEditFlat?: (flat: Flat) => void;
+  /** Take a flat off the comparison, without deleting it. */
+  readonly onRemoveFlat?: (flat: Flat) => void;
   readonly onClearAll: () => void;
   readonly onToggleOpen: (open: boolean) => void;
   /** Called after returning to the map, which may have changed size. */
@@ -97,13 +107,16 @@ export interface ComparisonPanelViewState {
   readonly loading: boolean;
   readonly engineSource: EngineSource;
   /** The only rows that changed, so that the rest can stay in place. */
-  readonly only?: "home" | "listingRents" | "quickTrips";
+  readonly only?: "home" | "quickTrips";
   readonly quickTripPlaces?: readonly PinInput[];
   readonly schoolKey?: SchoolKey;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
   readonly homeView?: HomeView;
-  readonly listingRents?: ListingRents;
+  /** Saved flats to show in columns of their own, before the areas. */
+  readonly flats?: readonly Flat[];
+  /** Areas whose details could not be worked out. */
+  readonly failedHexIds?: readonly string[];
 }
 
 export interface ComparisonModePill {
@@ -120,6 +133,8 @@ interface CostCell {
 }
 
 const MAX_VISIBLE_MODE_PILLS = 3;
+/** The most columns that fit without scrolling sideways. */
+const MAX_FITTED_COLUMNS = 3;
 
 const TUBE_SHORT_LABELS: Readonly<Record<TubeLineSlug, string>> = {
   bakerloo: "Bakerloo",
@@ -385,9 +400,17 @@ function getAreaDisplayName(
   return loading ? "Loading..." : hexId.slice(0, 9);
 }
 
+/** Count the columns, with their limit while they are only areas. */
+export function formatCompareLabel(areas: number, flats: number): string {
+  return flats === 0
+    ? `Compare (${areas}/${MAX_COMPARED_HEXES})`
+    : `Compare (${areas + flats})`;
+}
+
 /**
  * Collapsible floating area comparison tray comparing up to 3 pinned H3
- * hexagons side by side across commute horizons, housing, crime, and access.
+ * hexagons, and saved flats, side by side across commute horizons, housing,
+ * crime, and access.
  */
 export class ComparisonPanel {
   private readonly root: HTMLElement;
@@ -410,7 +433,7 @@ export class ComparisonPanel {
   private readonly forgetInfoFocus = () => { this.infoFocus = undefined; };
   private pendingFocus:
     | { readonly kind: "remove"; readonly index: number }
-    | { readonly kind: "select"; readonly hexId: string }
+    | { readonly kind: "select"; readonly id: string }
     | null = null;
   private readonly onWindowKeyDown: (event: KeyboardEvent) => void;
 
@@ -428,7 +451,7 @@ export class ComparisonPanel {
 
     this.toggleLabelEl = document.createElement("span");
     this.toggleLabelEl.className = "comparison-toggle__label";
-    this.toggleLabelEl.textContent = `Compare (0/${MAX_COMPARED_HEXES})`;
+    this.toggleLabelEl.textContent = formatCompareLabel(0, 0);
 
     this.toggleChevronEl = document.createElement("span");
     this.toggleChevronEl.className = "comparison-toggle__chevron";
@@ -562,7 +585,9 @@ export class ComparisonPanel {
         this.root.contains(activeEl));
 
     this.view = view;
-    const count = view.comparedHexIds.length;
+    const areas = view.comparedHexIds.length;
+    const flats = view.flats?.length ?? 0;
+    const count = areas + flats;
     const mapPickActive = Boolean(view.mapPickActive);
     const hidden = count === 0 || mapPickActive;
     if (hidden || !view.open) {
@@ -594,7 +619,7 @@ export class ComparisonPanel {
       back ? "Back to details" : "Collapse area comparison",
     );
 
-    this.toggleLabelEl.textContent = `Compare (${count}/${MAX_COMPARED_HEXES})`;
+    this.toggleLabelEl.textContent = formatCompareLabel(areas, flats);
     this.toggleBtn.setAttribute("aria-expanded", String(view.open));
     this.toggleChevronEl.textContent = view.open ? "\u25be" : "\u25b4";
     this.trayEl.hidden = !view.open;
@@ -608,7 +633,10 @@ export class ComparisonPanel {
     }
 
     const subtitleParts: string[] = [
-      `${count} of ${MAX_COMPARED_HEXES} pinned`,
+      ...(flats ? [`${flats} ${flats === 1 ? "flat" : "flats"}`] : []),
+      ...(areas || !flats
+        ? [`${areas} of ${MAX_COMPARED_HEXES} ${flats ? "areas" : "pinned"}`]
+        : []),
       formatRentBedroomShortLabel(view.rentBedrooms),
       view.trip === "evening" ? "Weekday Evening" : "Weekday Morning",
     ];
@@ -651,7 +679,7 @@ export class ComparisonPanel {
   private restoreTableFocus(
     focusAction:
       | { readonly kind: "remove"; readonly index: number }
-      | { readonly kind: "select"; readonly hexId: string },
+      | { readonly kind: "select"; readonly id: string },
   ): void {
     if (focusAction.kind === "remove") {
       const removeBtns = this.tableWrapEl.querySelectorAll<HTMLButtonElement>(
@@ -669,9 +697,7 @@ export class ComparisonPanel {
     const selectBtns = this.tableWrapEl.querySelectorAll<HTMLButtonElement>(
       ".comparison-col__select",
     );
-    const matchingBtn = [...selectBtns].find(
-      (btn) => btn.dataset.hexId === focusAction.hexId,
-    );
+    const matchingBtn = [...selectBtns].find(({ id }) => id === focusAction.id);
     if (matchingBtn) {
       matchingBtn.focus();
     } else {
@@ -747,18 +773,13 @@ export class ComparisonPanel {
   }
 
   private renderTable(view: ComparisonPanelViewState): void {
-    // Keep the current rows, buttons included, when only quick trips, home or
-    // listing rents change. New quick trips go before `access`, and `swaps`
-    // names the rows to replace whole.
+    // Keep the current rows, buttons included, when only quick trips or home
+    // change. New quick trips go before `access`, and `swaps` names the rows to
+    // replace whole.
     const access = view.only === "quickTrips"
       ? this.tableWrapEl.querySelector('[data-metric="access"]')
       : null;
-    const swaps =
-      view.only === "home"
-        ? ["home"]
-        : view.only === "listingRents"
-          ? ["home", "rent", "est-total"]
-          : [];
+    const swaps = view.only === "home" ? ["home"] : [];
     const keepRows = access !== null || swaps.length > 0;
     let focusedButton: HTMLElement | undefined;
     const cellMap = new Map<string, HexCommuteCell>();
@@ -766,18 +787,34 @@ export class ComparisonPanel {
       cellMap.set(cell.h3Index, cell);
     }
 
-    const entries = view.comparedHexIds.map((hexId) => {
+    const columns = [
+      ...(view.flats ?? []).map((flat) => ({ flat, hexId: getHomeHex(flat) })),
+      ...view.comparedHexIds.map((hexId) => ({ flat: undefined, hexId })),
+    ];
+    const entries = columns.map(({ flat, hexId }) => {
       const areaExp = view.comparedExplanations[hexId];
-      const areaCell = cellMap.get(hexId);
-      const exp = areaExp && withListingRent(areaExp, view.listingRents);
-      const cell = areaCell && withListingRent(areaCell, view.listingRents);
-      const name = getAreaDisplayName(hexId, exp, cell, view.loading);
-      return { hexId, exp, cell, name };
+      const areaCell = view.failedHexIds?.includes(hexId)
+        ? undefined
+        : cellMap.get(hexId);
+      // Give a flat everything known about its area, with its own rent.
+      const own = flat && { flatRentGbp: flat.rentGbp };
+      const exp = areaExp && { ...areaExp, ...own };
+      const cell = areaCell && { ...areaCell, ...own };
+      const area = getAreaDisplayName(hexId, exp, cell, view.loading);
+      const name = flat?.name ?? area;
+      // Off the map, only what the user typed is known.
+      const place = exp || cell || view.loading ? area : "Commute not known";
+      const typical = areaExp ?? areaCell;
+      return { hexId, exp, cell, name, flat, place, typical };
     });
 
     const table = document.createElement("table");
     table.className = "comparison-table";
     table.style.setProperty("--comparison-cols", String(entries.length));
+    table.classList.toggle(
+      "comparison-table--wide",
+      entries.length > MAX_FITTED_COLUMNS,
+    );
 
     // Header row with clickable station/area name + unpin button.
     const thead = document.createElement("thead");
@@ -799,6 +836,13 @@ export class ComparisonPanel {
         th.classList.add("is-selected");
       }
 
+      // Say which column it is if another has the same name.
+      const repeated = entries.filter(({ name }) => name === entry.name)[1];
+      const label = repeated
+        ? `${entry.name} (${colIndex + 1} of ${entries.length})`
+        : entry.name;
+      const id = entry.flat?.id ?? entry.hexId;
+
       const headWrap = document.createElement("div");
       headWrap.className = "comparison-col__head";
       headWrap.dataset.name = entry.name;
@@ -807,15 +851,18 @@ export class ComparisonPanel {
       selectBtn.type = "button";
       selectBtn.className = "comparison-col__select";
       selectBtn.dataset.hexId = entry.hexId;
+      selectBtn.id = `column-select-${id}`;
       selectBtn.textContent = entry.name;
-      selectBtn.title = `Inspect ${entry.name}`;
+      selectBtn.title = `Inspect ${label}`;
+      if (repeated) selectBtn.setAttribute("aria-label", label);
       if (view.selectedHexId === entry.hexId) {
         selectBtn.classList.add("is-selected");
         selectBtn.setAttribute("aria-current", "true");
       }
+      selectBtn.disabled = !entry.typical && !view.loading;
       selectBtn.addEventListener("click", () => {
         if (document.activeElement === selectBtn) {
-          this.pendingFocus = { kind: "select", hexId: entry.hexId };
+          this.pendingFocus = { kind: "select", id: selectBtn.id };
         }
         this.setFullScreen(false);
         this.handlers.onSelectHex(entry.hexId);
@@ -824,17 +871,26 @@ export class ComparisonPanel {
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
       removeBtn.className = "comparison-col__remove";
-      removeBtn.setAttribute("aria-label", `Remove ${entry.name} from comparison`);
+      removeBtn.id = `column-remove-${id}`;
+      removeBtn.setAttribute("aria-label", `Remove ${label} from comparison`);
       removeBtn.textContent = "\u00d7";
       removeBtn.addEventListener("click", () => {
         if (document.activeElement === removeBtn) {
           this.pendingFocus = { kind: "remove", index: colIndex };
         }
-        this.handlers.onRemoveHex(entry.hexId);
+        if (entry.flat) this.handlers.onRemoveFlat?.(entry.flat);
+        else this.handlers.onRemoveHex(entry.hexId);
       });
 
       headWrap.append(selectBtn, removeBtn);
       th.append(headWrap);
+      if (entry.flat) {
+        const { flat, place } = entry;
+        removeBtn.title = "Take this flat off the comparison. It stays saved.";
+        th.append(
+          buildFlatLine(flat, place, label, () => this.handlers.onEditFlat?.(flat)),
+        );
+      }
       headRow.append(th);
     });
 
@@ -1024,7 +1080,8 @@ export class ComparisonPanel {
     const hasRailcard = (view.railcard ?? DEFAULT_RAILCARD) !== DEFAULT_RAILCARD;
     startGroup("Monthly cost", costNote(hasRentTrend, hasRailcard));
     const costBody = tbody;
-    const rents = entries.map(({ exp, cell }) => {
+    const rents = entries.map(({ exp, cell, flat }) => {
+      if (flat) return flat.rentGbp;
       const source = exp ?? cell;
       if (!source) return null;
       const rent = getRentForBand(source, view.rentBedrooms);
@@ -1036,15 +1093,19 @@ export class ComparisonPanel {
       const labelTh = document.createElement("th");
       labelTh.scope = "row";
       labelTh.className = "comparison-table__label";
-      labelTh.textContent = `${formatRentBedroomMetricLabel(view.rentBedrooms)} Rent`;
+      // Each flat names its own bedrooms.
+      labelTh.textContent =
+        view.comparedHexIds.length > 0
+          ? `${formatRentBedroomMetricLabel(view.rentBedrooms)} Rent`
+          : "Rent";
       tr.append(labelTh);
 
       const bestRent = findBestMin(rents);
 
-      entries.forEach(({ exp, cell }, index) => {
+      entries.forEach(({ exp, cell, flat, typical }, index) => {
         const td = document.createElement("td");
         td.className = "comparison-cell";
-        const source = exp ?? cell;
+        const source = flat ?? exp ?? cell;
         const rent = rents[index] ?? null;
 
         const main = document.createElement("span");
@@ -1062,10 +1123,10 @@ export class ComparisonPanel {
           }
         }
         td.append(main);
-        if (source?.listingRentGbp !== undefined) {
+        if (flat) {
           const sub = document.createElement("span");
           sub.className = "comparison-cell__sub";
-          sub.textContent = "Listing's rent";
+          sub.textContent = describeFlatRent(flat, typical);
           td.append(sub);
         }
         tr.append(td);
@@ -1097,6 +1158,14 @@ export class ComparisonPanel {
         this.buildCostRow(view, entries, metric, label, values, emptyLabel),
       );
 
+    const sizes = entries.map(({ flat }) => flat && describeFlatSize(flat));
+    if (sizes.some(Boolean)) {
+      appendRow(
+        "flat-size",
+        "Rent per m\u00b2",
+        sizes.map((size) => size ?? { text: "\u2014", rank: null }),
+      );
+    }
     const rentTrends = entries.map(({ exp }) => {
       const trend = exp?.neighbourhood?.boroughRentTrend;
       return trend ? formatRentTrend(trend) : null;
@@ -1125,10 +1194,7 @@ export class ComparisonPanel {
           (total, index) =>
             total && {
               text: formatMonthlyGbp(total.gbp, travelCosts[index]?.upTo),
-              sub:
-                entries[index]!.exp?.listingRentGbp === undefined
-                  ? total.parts
-                  : total.parts.replace("Rent", "Listing's rent"),
+              sub: total.parts,
               rank: comparable ? total.gbp : null,
             },
         ),
@@ -1740,12 +1806,16 @@ export class ComparisonPanel {
     }
 
     // 5. Property listing links row: shown when any pinned area has a valid outcode.
-    const linksByEntry = entries.map(({ exp }) =>
-      buildPropertyLinks(
-        exp?.neighbourhood?.outcode,
-        view.rentBedrooms,
-        view.maxRentGbp,
-      ),
+    const linksByEntry = entries.map(({ exp, flat }) =>
+      flat
+        ? flat.link
+          ? [{ label: getHost(flat.link), href: flat.link }]
+          : []
+        : buildPropertyLinks(
+            exp?.neighbourhood?.outcode,
+            view.rentBedrooms,
+            view.maxRentGbp,
+          ),
     );
     if (linksByEntry.some((links) => links.length > 0)) {
       const tr = document.createElement("tr");
@@ -1760,7 +1830,7 @@ export class ComparisonPanel {
         const td = document.createElement("td");
         td.className = "comparison-cell comparison-cell--listings";
         const links = linksByEntry[index] ?? [];
-        if (!exp) {
+        if (!exp && links.length === 0) {
           const main = document.createElement("span");
           main.className = "comparison-cell__value is-muted";
           main.textContent =
@@ -1796,6 +1866,14 @@ export class ComparisonPanel {
       });
 
       costBody.append(tr);
+    }
+
+    const allNotes = entries.map(({ flat }) => flat?.notes ?? "");
+    if (allNotes.some(Boolean)) {
+      const values = allNotes.map((text) => ({ text, rank: null }));
+      tbody.append(
+        this.buildCostRow(view, entries, "flat-notes", "Your notes", values),
+      );
     }
 
     if (swaps.length > 0) {
@@ -1835,8 +1913,17 @@ export class ComparisonPanel {
     const active = document.activeElement;
     const metric = active?.closest(".figure-info")?.closest<HTMLElement>(".comparison-table tr")?.dataset.metric;
     if (active !== document.body) this.infoFocus = { metric, open: active?.hasAttribute("aria-describedby"), top: this.tableWrapEl.scrollTop };
+    const header = active?.closest(".comparison-col") && active.id;
+    const scrollLeft = this.tableWrapEl.scrollLeft;
     this.tableWrapEl.replaceChildren(table);
+    this.tableWrapEl.scrollLeft = scrollLeft;
     this.showPlaces();
+    if (header) {
+      // Editing a flat, here or in another tab, redraws the button in use.
+      [...table.querySelectorAll<HTMLElement>(".comparison-col button")]
+        .find(({ id }) => id === header)
+        ?.focus({ preventScroll: true });
+    }
     focusedButton?.focus({ preventScroll: true });
     const info = table.querySelector<HTMLButtonElement>(`[data-metric="${this.infoFocus?.metric}"] .figure-info`);
     if (info && this.infoFocus) this.tableWrapEl.scrollTop = this.infoFocus.top;

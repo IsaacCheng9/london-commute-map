@@ -29,6 +29,7 @@ export interface LocationSearchHandlers {
   readonly onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => void;
   readonly onAddPlace?: (place: SearchPlace) => void;
   readonly onSetHome?: (place: SearchPlace) => void;
+  readonly onAddFlat?: (place: SearchPlace) => void;
 }
 
 export interface LocationSearchOptions {
@@ -38,14 +39,20 @@ export interface LocationSearchOptions {
   readonly fetchImpl?: typeof fetch;
 }
 
+/** What the next chosen result becomes, instead of opening its area. */
+export type AddedPlace = "trip" | "home" | "flat";
+
 type RemoteQueryKind = "postcode" | "outcode" | "place";
 
 const FULL_POSTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i;
 const OUTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?$/i;
 
 const DEFAULT_PLACEHOLDER = "Search station, postcode, or place...";
-const ADD_PLACE_PLACEHOLDER = "Search for a place to add...";
-const SET_HOME_PLACEHOLDER = "Search for your current home...";
+const ADD_PLACEHOLDERS: Readonly<Record<AddedPlace, string>> = {
+  trip: "Search for a place to add...",
+  home: "Search for your current home...",
+  flat: "Search for the flat's postcode...",
+};
 
 const DEFAULT_NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 
@@ -778,8 +785,7 @@ export class LocationSearch {
   private isOpen = false;
   private searching = false;
   private suppressFocusOpen = false;
-  private addingPlace = false;
-  private settingHome = false;
+  private adding: AddedPlace | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPostcodeRequestAt: number | null = null;
@@ -832,7 +838,7 @@ export class LocationSearch {
     this.clearBtn.textContent = "\u00d7";
     this.clearBtn.hidden = true;
     this.clearBtn.addEventListener("click", () => {
-      if (this.addingPlace) this.startAddingPlace(this.settingHome);
+      if (this.adding) this.startAddingPlace(this.adding);
       else this.clear();
       this.inputEl.focus();
     });
@@ -876,7 +882,7 @@ export class LocationSearch {
     // Catch Escape across the entire search subtree so focused result buttons
     // close the dropdown without bubbling to the global Escape handler.
     this.onRootKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && this.addingPlace) {
+      if (event.key === "Escape" && this.adding) {
         event.preventDefault();
         event.stopPropagation();
         this.clear();
@@ -903,7 +909,7 @@ export class LocationSearch {
         event.target instanceof Node &&
         !this.root.contains(event.target)
       ) {
-        if (this.addingPlace) {
+        if (this.adding) {
           this.clear();
         } else if (this.isOpen) {
           this.closeDropdown();
@@ -947,19 +953,16 @@ export class LocationSearch {
     this.feedbackEl.hidden = !message;
   }
 
-  /** Make the next chosen result a quick trip, or the current home. */
-  public startAddingPlace(asHome = false): void {
+  /** Make the next chosen result a quick trip, the current home or a flat. */
+  public startAddingPlace(kind: AddedPlace = "trip"): void {
     this.clear();
-    this.addingPlace = true;
-    this.settingHome = asHome;
-    this.inputEl.placeholder = asHome
-      ? SET_HOME_PLACEHOLDER
-      : ADD_PLACE_PLACEHOLDER;
+    this.adding = kind;
+    this.inputEl.placeholder = ADD_PLACEHOLDERS[kind];
     this.inputEl.focus();
   }
 
   public clear(): void {
-    this.addingPlace = false;
+    this.adding = null;
     this.inputEl.placeholder = DEFAULT_PLACEHOLDER;
     this.cancelPending();
     this.inputEl.value = "";
@@ -1474,9 +1477,11 @@ export class LocationSearch {
   }
 
   private chooseInspect(place: SearchPlace): void {
-    if (this.addingPlace) {
+    const { adding } = this;
+    if (adding) {
       this.clear();
-      if (this.settingHome) this.handlers.onSetHome?.(place);
+      if (adding === "home") this.handlers.onSetHome?.(place);
+      else if (adding === "flat") this.handlers.onAddFlat?.(place);
       else this.handlers.onAddPlace?.(place);
       return;
     }
@@ -1646,12 +1651,14 @@ export class LocationSearch {
       const mainBtn = document.createElement("button");
       mainBtn.type = "button";
       mainBtn.className = "search-result__main";
-      const action = !this.addingPlace
+      const action = !this.adding
         ? "Check commute"
-        : this.settingHome
+        : this.adding === "home"
           ? "Set as current home"
-          : "Add to quick trips";
-      mainBtn.title = this.addingPlace
+          : this.adding === "flat"
+            ? "Save a flat here"
+            : "Add to quick trips";
+      mainBtn.title = this.adding
         ? `${action}: ${place.label}`
         : `Check commute from ${place.label}`;
       mainBtn.addEventListener("click", () => this.chooseInspect(place));
@@ -1708,7 +1715,7 @@ export class LocationSearch {
         actions.appendChild(setWorkplaceBtn);
       }
 
-      li.append(mainBtn, ...(this.addingPlace ? [] : [actions]));
+      li.append(mainBtn, ...(this.adding ? [] : [actions]));
       this.listEl.appendChild(li);
     }
 

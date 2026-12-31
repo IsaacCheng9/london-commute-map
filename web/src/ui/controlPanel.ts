@@ -36,6 +36,7 @@ import {
 } from "./savedSearches";
 import type { CurrentHome } from "../state/currentHome";
 import { CurrentHomeSection } from "./currentHomeSection";
+import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
 import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
 import {
@@ -269,6 +270,7 @@ export interface ControlPanelHandlers {
   readonly onStartAddPlace?: () => void;
   readonly onStartSetHome?: () => void;
   readonly onHomeChange?: (home: CurrentHome | null) => void;
+  readonly flats?: FlatsSectionHandlers;
   readonly onAreaLimitsChange?: (limits: AreaLimits) => void;
   readonly onQuickTripsChange?: (places: readonly PinInput[]) => void;
 }
@@ -283,6 +285,7 @@ export class ControlPanel {
   public readonly searchContainer: HTMLDivElement;
   public readonly quickTrips: QuickTripsSection;
   public readonly currentHome: CurrentHomeSection;
+  public readonly flats?: FlatsSection;
 
   private readonly sheetToggleBtn: HTMLButtonElement;
   private readonly headerEl: HTMLElement;
@@ -811,6 +814,7 @@ export class ControlPanel {
       () => this.handlers.onStartSetHome?.(),
       (home) => this.handlers.onHomeChange?.(home),
     );
+    this.flats = handlers.flats && new FlatsSection(handlers.flats);
 
     // Section 3: Commute & Rent Filters
     const filterSection = document.createElement("section");
@@ -1089,6 +1093,7 @@ export class ControlPanel {
           this.pinBSection,
           this.quickTrips.root,
           this.currentHome.root,
+          this.flats?.root ?? "",
           accessRow,
           maxAccessField,
           changesRow,

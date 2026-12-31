@@ -35,19 +35,20 @@ import {
   type HomeDetails,
 } from "./state/currentHome";
 import {
-  LISTING_RENTS_STORAGE_KEY,
-  readListingRents,
-  saveListingRents,
-  setListingRent,
-  type ListingRents,
-} from "./state/listingRents";
+  FLATS_STORAGE_KEY,
+  FlatStore,
+  createFlat,
+  type Flat,
+} from "./state/flats";
 import {
   hasUrlState,
   parseUrlState,
   serializeUrlState,
   writeUrlState,
 } from "./state/urlState";
-import { ComparisonPanel } from "./ui/comparisonPanel";
+import { ComparisonPanel, formatCompareLabel } from "./ui/comparisonPanel";
+import { FlatDialog } from "./ui/flatDialog";
+import { FlatsHere } from "./ui/flatsSection";
 import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
 import { CoverageBadge } from "./ui/coverageBadge";
 import { copyTextToClipboard } from "./ui/exportData";
@@ -79,6 +80,7 @@ import {
   LocationSearch,
   buildLocalPlaces,
   isWithinLondonBounds,
+  type AddedPlace,
   type SearchPlace,
 } from "./ui/search";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
@@ -223,7 +225,6 @@ function bootstrap(): void {
   let state: AppState = {
     ...initialParsed,
     home: readCurrentHome(),
-    listingRents: readListingRents(),
     comparisonOpen:
       initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
   };
@@ -266,6 +267,9 @@ function bootstrap(): void {
   let liveTflStatus: TflStatusSnapshot | null = null;
   const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
+  const flatStore = new FlatStore();
+  let searchedPlace: SearchPlace | null = null;
+  let movingFlat: Flat | undefined;
 
   function dismissInspectorForMobileSheet(): void {
     if (!isMobileViewport() || state.selectedHexId === null) {
@@ -275,7 +279,7 @@ function bootstrap(): void {
     setState({ selectedHexId: null, explanation: null });
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
-    inspectorCard.close();
+    inspectorCard.hide();
   }
 
   function closeInspector(): void {
@@ -286,7 +290,7 @@ function bootstrap(): void {
     setState({ selectedHexId: null, explanation: null });
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
-    inspectorCard.close();
+    inspectorCard.hide();
     refreshControlPanel();
     if (focusInInspector && isMobileViewport() && !mobileTopChrome.hidden) {
       if (!mobileShortlistChip.hidden) {
@@ -350,6 +354,7 @@ function bootstrap(): void {
       setState({ comparisonOpen: false });
     }
     refreshControlPanel();
+    if (open) void refreshComparedExplanations();
   }
 
   function applySavedSearch(search: Pick<SavedSearch, "query">): void {
@@ -671,7 +676,7 @@ function bootstrap(): void {
       mapController.setTransitLinesVisible(defaults.showTransitLines);
       mapController.setSelectedHex(null);
       mapController.setRouteOverlay(null);
-      inspectorCard.close();
+      inspectorCard.hide();
       if (onlyQuickTrips) {
         refreshControlPanel();
         return;
@@ -710,8 +715,8 @@ function bootstrap(): void {
         tflStatusControl.closePopover();
       }
     },
-    onStartAddPlace: () => searchForPlace(false),
-    onStartSetHome: () => searchForPlace(true),
+    onStartAddPlace: () => searchForPlace("trip"),
+    onStartSetHome: () => searchForPlace("home"),
     onHomeChange: (home) => setHome(home),
     onAreaLimitsChange: (areaLimits: AreaLimits) => {
       setState({ areaLimits });
@@ -719,6 +724,19 @@ function bootstrap(): void {
       void refreshTotals();
     },
     onQuickTripsChange: (places) => setQuickTripPlaces(places),
+    flats: {
+      onAdd: () => searchForPlace("flat"),
+      onEdit: (flat) => flatDialog.open(flat),
+      onCompare: ({ id }, compared) => {
+        flatStore.compare([id], compared);
+        showFlats();
+      },
+      onLoad: (text) => {
+        const result = flatStore.addFile(text);
+        showFlats();
+        return result;
+      },
+    },
   });
   controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
 
@@ -743,6 +761,46 @@ function bootstrap(): void {
     void refreshTotals();
   };
   const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
+  let newPlace = false;
+  const flatDialog = new FlatDialog({
+    onSave: (flat, opened) => {
+      newPlace =
+        !flatStore.flats.some(({ id }) => id === flat.id) ||
+        opened.lat !== flat.lat ||
+        opened.lng !== flat.lng;
+      return flatStore.put(flat, opened);
+    },
+    onSaved: (flat) => {
+      // Show a flat in a new place beside the others straight away.
+      flatsHere.update(flatStore);
+      const isCompared = flatStore.compared.some(({ id }) => id === flat.id);
+      if (newPlace && isCompared) setComparisonOpen(true);
+      else showFlats();
+    },
+    onRemove: ({ id }) => {
+      flatStore.remove(id);
+      showFlats();
+    },
+    onMove: (moved) =>
+      searchForPlace("flat", flatStore.flats.find(({ id }) => id === moved.id)),
+    onClose: () => {
+      // The button that opened it may have gone, or be covered by now.
+      const active = document.activeElement;
+      if (!active || active === document.body || !isShown(active)) {
+        focusShownPanel();
+      }
+    },
+  });
+  const flatsHere = new FlatsHere(
+    (h3Index) => {
+      const [lat, lng] = cellToLatLng(h3Index);
+      const isSearched =
+        searchedPlace !== null && getHomeHex(searchedPlace) === h3Index;
+      const label = getShownDetails()?.bestStationName ?? "Flat";
+      openNewFlat(isSearched ? searchedPlace! : { lat, lng, label });
+    },
+    (flat) => flatDialog.open(flat),
+  );
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
     () => {
@@ -769,12 +827,8 @@ function bootstrap(): void {
         controlPanel.currentHome.focusCost();
       },
     },
-    (h3Index, gbp) => {
-      const listingRents = setListingRent(state.listingRents, h3Index, gbp);
-      saveListingRents(listingRents);
-      showListingRents(listingRents);
-    },
     changeMode,
+    flatsHere.root,
   );
 
   const bannerHost = mapEl.parentElement ?? document.body;
@@ -865,6 +919,11 @@ function bootstrap(): void {
         restoreFocusAfterComparisonHidden();
       }
     },
+    onEditFlat: (flat) => flatDialog.open(flat),
+    onRemoveFlat: ({ id }) => {
+      flatStore.compare([id], false);
+      showFlats();
+    },
     onClearAll: () => {
       const focusInComparison =
         document.activeElement instanceof Node &&
@@ -876,8 +935,12 @@ function bootstrap(): void {
         comparedExplanations: {},
         comparisonOpen: false,
       });
+      flatStore.compare(
+        flatStore.compared.map(({ id }) => id),
+        false,
+      );
       refreshOpenInspector();
-      refreshControlPanel();
+      showFlats();
       if (focusInComparison && comparisonEl.hidden) {
         restoreFocusAfterComparisonHidden();
       }
@@ -1039,10 +1102,10 @@ function bootstrap(): void {
   mobileCompareChip.dataset.mobileChip = "compare";
   mobileCompareChip.setAttribute("aria-expanded", "false");
   mobileCompareChip.setAttribute("aria-controls", "comparison-tray");
-  mobileCompareChip.textContent = `Compare (0/${MAX_COMPARED_HEXES})`;
+  mobileCompareChip.textContent = formatCompareLabel(0, 0);
   mobileCompareChip.hidden = true;
   mobileCompareChip.addEventListener("click", () => {
-    if (state.comparedHexIds.length === 0) {
+    if (countCompared() === 0) {
       return;
     }
     setComparisonOpen(!state.comparisonOpen);
@@ -1150,6 +1213,7 @@ function bootstrap(): void {
 
   const locationSearch = new LocationSearch(controlPanel.searchContainer, {
     onInspectPlace: (place: SearchPlace) => {
+      searchedPlace = place;
       setState({
         interactionMode: "inspect",
         mobileSheetExpanded: false,
@@ -1262,14 +1326,57 @@ function bootstrap(): void {
       setHome({ lng, lat, label: cleanQuickTripName(label), housingGbp: null });
       controlPanel.currentHome.focusCost();
     },
+    onAddFlat: (place: SearchPlace) => {
+      const { lat, lng, label } = place;
+      if (!isWithinLondonBounds(lat, lng)) {
+        locationSearch.setFeedback(`${label} is too far from London to compare.`);
+        return;
+      }
+      if (movingFlat) flatDialog.open(movingFlat, { lat, lng });
+      else openNewFlat(place);
+    },
   });
 
-  /** Move to the search box to choose a quick trip, or the current home. */
-  function searchForPlace(asHome: boolean): void {
+  /** Move to the search box to choose a quick trip, a home or a flat. */
+  function searchForPlace(kind: AddedPlace, flat?: Flat): void {
+    // The comparison covers the search box on phones and in full screen.
+    if (flat && state.comparisonOpen) setComparisonOpen(false);
     if (state.mobileSheetExpanded) {
       toggleMobileFiltersSheet();
     }
-    locationSearch.startAddingPlace(asHome);
+    movingFlat = flat;
+    locationSearch.startAddingPlace(kind);
+  }
+
+  function openNewFlat(place: Pick<SearchPlace, "lat" | "lng" | "label">): void {
+    const bedrooms = parseInt(state.rentBedrooms) || null;
+    flatDialog.open(createFlat(place, bedrooms));
+  }
+
+  /** Show saved flats in every list, and explain any new column's area. */
+  function showFlats(): void {
+    if (state.comparisonOpen && countCompared() === 0) {
+      setState({ comparisonOpen: false });
+    }
+    flatsHere.update(flatStore);
+    refreshControlPanel();
+    void refreshComparedExplanations();
+  }
+
+  function countCompared(): number {
+    return state.comparedHexIds.length + flatStore.compared.length;
+  }
+
+  /**
+   * List the areas that the comparison needs. Flats stay in it for months, so
+   * leave theirs until it opens, to keep every other visit quick.
+   */
+  function getComparedHexIds(areas = state.comparedHexIds): readonly string[] {
+    const flats = state.comparisonOpen ? flatStore.compared.map(getHomeHex) : [];
+    const onMap = flats.filter((id) =>
+      state.cells.some((cell) => cell.h3Index === id),
+    );
+    return [...new Set([...areas, ...onMap])];
   }
 
   /** Reopen folded filters, where a place that was just added can be edited. */
@@ -1302,17 +1409,11 @@ function bootstrap(): void {
     if (key === CURRENT_HOME_STORAGE_KEY || key === null) {
       useHome(readCurrentHome());
     }
-    if (key === LISTING_RENTS_STORAGE_KEY || key === null) {
-      showListingRents(readListingRents());
+    if (key === FLATS_STORAGE_KEY || key === null) {
+      flatStore.refresh();
+      showFlats();
     }
   });
-
-  /** Use new listing rents in details and the comparison, not on the map. */
-  function showListingRents(listingRents: ListingRents): void {
-    setState({ listingRents });
-    inspectorCard.setListingRents(listingRents);
-    refreshComparisonPanel("listingRents");
-  }
 
   function showHome(): void {
     controlPanel.currentHome.update(state);
@@ -1496,9 +1597,11 @@ function bootstrap(): void {
       filtersActive ? "Filters (active)" : "Filters",
     );
 
-    const compareCount = state.comparedHexIds.length;
-    mobileCompareChip.hidden = compareCount === 0;
-    mobileCompareChip.textContent = `Compare (${compareCount}/${MAX_COMPARED_HEXES})`;
+    mobileCompareChip.hidden = countCompared() === 0;
+    mobileCompareChip.textContent = formatCompareLabel(
+      state.comparedHexIds.length,
+      flatStore.compared.length,
+    );
     mobileCompareChip.classList.toggle("is-active", comparisonOpen);
     mobileCompareChip.setAttribute("aria-expanded", String(comparisonOpen));
 
@@ -1545,7 +1648,7 @@ function bootstrap(): void {
       return;
     }
     const comparisonActive =
-      state.comparisonOpen && state.comparedHexIds.length > 0;
+      state.comparisonOpen && countCompared() > 0;
     const shortlistActive = shortlistPanel.isExpanded();
     const inspectorActive =
       state.selectedHexId !== null || state.explanation !== null;
@@ -1693,23 +1796,20 @@ function bootstrap(): void {
     if (retained.length === state.comparedHexIds.length) {
       return;
     }
-    const nextExplanations: Record<string, HexExplanation> = {};
-    for (const id of retained) {
-      const existing = state.comparedExplanations[id];
-      if (existing) {
-        nextExplanations[id] = existing;
-      }
-    }
+    keepComparedHexes(retained);
+  }
+
+  /** Drop details nothing shows now, so that they are asked for again later. */
+  function keepComparedHexes(comparedHexIds: readonly string[]): void {
+    const needed = getComparedHexIds(comparedHexIds);
     for (const id of comparedExplanationRevisions.keys()) {
-      if (!retained.includes(id)) {
-        comparedExplanationRevisions.delete(id);
-      }
+      if (!needed.includes(id)) comparedExplanationRevisions.delete(id);
     }
-    setState({
-      comparedHexIds: retained,
-      comparedExplanations: nextExplanations,
-      ...(retained.length === 0 ? { comparisonOpen: false } : {}),
-    });
+    const kept = Object.entries(state.comparedExplanations).filter(([id]) =>
+      needed.includes(id),
+    );
+    setState({ comparedHexIds, comparedExplanations: Object.fromEntries(kept) });
+    if (countCompared() === 0) setState({ comparisonOpen: false });
     refreshOpenInspector();
   }
 
@@ -1717,21 +1817,7 @@ function bootstrap(): void {
     if (!state.comparedHexIds.includes(h3Index)) {
       return;
     }
-    const nextIds = state.comparedHexIds.filter((id) => id !== h3Index);
-    const nextExplanations: Record<string, HexExplanation> = {};
-    for (const id of nextIds) {
-      const existing = state.comparedExplanations[id];
-      if (existing) {
-        nextExplanations[id] = existing;
-      }
-    }
-    comparedExplanationRevisions.delete(h3Index);
-    setState({
-      comparedHexIds: nextIds,
-      comparedExplanations: nextExplanations,
-      ...(nextIds.length === 0 ? { comparisonOpen: false } : {}),
-    });
-    refreshOpenInspector();
+    keepComparedHexes(state.comparedHexIds.filter((id) => id !== h3Index));
     refreshControlPanel();
   }
 
@@ -1772,7 +1858,7 @@ function bootstrap(): void {
     });
     refreshOpenInspector();
     refreshControlPanel();
-    if (!reuseActive) {
+    if (!reuseActive || shouldAutoOpen) {
       void refreshComparedExplanations();
     }
   }
@@ -1788,7 +1874,7 @@ function bootstrap(): void {
       state.loading ||
       isochroneRevision !== revision ||
       activeSelectedExplainSeq !== null ||
-      state.comparedHexIds.length === 0 ||
+      getComparedHexIds().length === 0 ||
       !state.resolvedPinA
     ) {
       return;
@@ -1797,12 +1883,12 @@ function bootstrap(): void {
     const currentRevision = revision;
     const routeRequest = getRouteRequest();
 
-    const hexIds = [...state.comparedHexIds];
+    const hexIds = getComparedHexIds();
     for (const h3Index of hexIds) {
       if (seq !== comparisonExplainSeq || currentRevision !== revision) {
         return;
       }
-      if (!state.comparedHexIds.includes(h3Index)) {
+      if (!getComparedHexIds().includes(h3Index)) {
         continue;
       }
       if (comparedExplanationRevisions.get(h3Index) === currentRevision) {
@@ -1839,7 +1925,7 @@ function bootstrap(): void {
         if (seq !== comparisonExplainSeq || currentRevision !== revision) {
           return;
         }
-        if (!state.comparedHexIds.includes(h3Index)) {
+        if (!getComparedHexIds().includes(h3Index)) {
           continue;
         }
         comparedExplanationRevisions.set(h3Index, currentRevision);
@@ -1860,6 +1946,11 @@ function bootstrap(): void {
         }
         // Remove invalid or unexplorable hexes cleanly without disrupting valid pins.
         removeComparedHex(h3Index);
+        // Keep a flat there, but stop it waiting for details.
+        if (getComparedHexIds().includes(h3Index)) {
+          comparedExplanationRevisions.set(h3Index, currentRevision);
+          refreshComparisonPanel();
+        }
       }
     }
   }
@@ -2039,20 +2130,18 @@ function bootstrap(): void {
   }
 
   function refreshComparisonPanel(
-    only?: "home" | "listingRents" | "quickTrips",
+    only?: "home" | "quickTrips",
   ): void {
     const mapPickActive = state.interactionMode !== "inspect";
-    const visible = state.comparedHexIds.length > 0 && !mapPickActive;
+    const visible = countCompared() > 0 && !mapPickActive;
     bannerHost.classList.toggle("app-shell--has-comparison", visible);
     const activeComparedExplanations: Record<string, HexExplanation> = {};
-    for (const id of state.comparedHexIds) {
+    const failedHexIds: string[] = [];
+    for (const id of getComparedHexIds()) {
       const existing = state.comparedExplanations[id];
-      if (
-        existing &&
-        comparedExplanationRevisions.get(id) === isochroneRevision
-      ) {
-        activeComparedExplanations[id] = withCurrentPlaces(existing);
-      }
+      if (comparedExplanationRevisions.get(id) !== isochroneRevision) continue;
+      if (existing) activeComparedExplanations[id] = withCurrentPlaces(existing);
+      else failedHexIds.push(id);
     }
     comparisonPanel.update({
       comparedHexIds: state.comparedHexIds,
@@ -2082,7 +2171,8 @@ function bootstrap(): void {
       officeDays: state.officeDays,
       railcard: state.railcard,
       homeView: state,
-      listingRents: state.listingRents,
+      flats: flatStore.compared,
+      failedHexIds,
     });
     void loadNearestPlaces();
   }
@@ -2100,6 +2190,7 @@ function bootstrap(): void {
     );
     const loading = state.loading || areasPending();
     controlPanel.update({ ...state, loading }, summary, totalsDrawn);
+    controlPanel.flats?.update(flatStore);
   }
 
   /** Move focus to a panel on screen after hiding the one that held it. */
@@ -2228,7 +2319,7 @@ function bootstrap(): void {
     // Ask for every area shown, because a new request replaces the last one.
     const ids = [
       ...(state.explanation ? [state.explanation.h3Index] : []),
-      ...(state.comparisonOpen ? state.comparedHexIds : []),
+      ...(state.comparisonOpen ? getComparedHexIds() : []),
     ].filter((id) => !nearestPlaces.has(id));
     const request = ids.join();
     if (!hasPlaces || !request || request === placesRequest) return;
@@ -2265,7 +2356,7 @@ function bootstrap(): void {
     inspectorCard.setSchoolKey(state.schoolKey);
     inspectorCard.setTravelOptions(state);
     inspectorCard.setHome(state);
-    inspectorCard.setListingRents(state.listingRents);
+    flatsHere.update(flatStore, details.h3Index);
     inspectorCard.render(
       details,
       state.mode,
@@ -2412,7 +2503,7 @@ function bootstrap(): void {
       } else {
         pendingSelectionFocus = null;
       }
-      if (!explainingSelected && state.comparedHexIds.length > 0) {
+      if (!explainingSelected) {
         void refreshComparedExplanations();
       }
       // Ask last, so an open area's details do not wait for these.
@@ -2612,9 +2703,7 @@ function bootstrap(): void {
         shortlistFocusEligible,
         comparisonFocusEligible,
       );
-      if (state.comparedHexIds.length > 0) {
-        void refreshComparedExplanations();
-      }
+      void refreshComparedExplanations();
       return;
     }
 
@@ -2667,7 +2756,7 @@ function bootstrap(): void {
         activeSelectedExplainSeq = null;
       }
       selectedExplanationRevision = current;
-      const inCompared = state.comparedHexIds.includes(h3Index);
+      const inCompared = getComparedHexIds().includes(h3Index);
       if (inCompared) {
         comparedExplanationRevisions.set(h3Index, current);
       }
@@ -2706,16 +2795,11 @@ function bootstrap(): void {
       mapController.setRouteOverlay(null);
       inspectorCard.hide();
       refreshControlPanel();
-      if (state.comparedHexIds.length > 0) {
-        void refreshComparedExplanations();
-      }
+      void refreshComparedExplanations();
     } finally {
       if (activeSelectedExplainSeq === explainSeq) {
         activeSelectedExplainSeq = null;
-        if (
-          state.comparedHexIds.length > 0 &&
-          state.selectedHexId !== h3Index
-        ) {
+        if (state.selectedHexId !== h3Index) {
           void refreshComparedExplanations();
         }
       }

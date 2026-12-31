@@ -175,11 +175,8 @@ export function describeHome(
   settings: HomeSettings,
 ): HomeText | null {
   if (!home) return null;
-  // A listing near home can still cost more or less than home does.
-  if (
-    area.h3Index === getHomeHex(home) &&
-    area.listingRentGbp === undefined
-  ) {
+  // A flat near home can still cost more or less than home does.
+  if (area.h3Index === getHomeHex(home) && area.flatRentGbp === undefined) {
     return { line: "Your current home is in this area", text: "Your home" };
   }
   if (homeDetails === undefined) {
@@ -195,11 +192,8 @@ export function describeHome(
       ? "typical"
       : `typical ${formatRentBedroomShortLabel(settings.rentBedrooms)}`;
   const words = describeHomeGaps(gaps);
-  const usesListing =
-    area.listingRentGbp !== undefined && typeof gaps.gbp === "number";
   return {
     ...words,
-    ...(usesListing && { sub: `${words.sub} \u00b7 Listing's rent` }),
     ...(home.housingGbp === null && typeof gaps.gbp === "number"
       ? { typical: `Home uses ${beds} costs for its area` }
       : {}),
