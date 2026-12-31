@@ -1117,16 +1117,21 @@ describe("area limits in the app", () => {
   });
   const notKnown =
     "Total cost isn't known for any area that matches your filters.";
-  const noMatch = "No areas match all your filters. Try relaxing one.";
+  const noMatch = "No areas fit your limits.Loosen one limit to see some:";
   it.each([
     ["ranking by total", "?sort=total", taxOf(() => 0), notKnown],
-    ["a total limit", "?maxTotal=3500", taxOf(() => 0), notKnown],
+    [
+      "a total limit",
+      "?maxTotal=3500",
+      taxOf(() => 0),
+      /^No areas fit.*Any total cost: [\d,]+ areas with no known total cost$/,
+    ],
     [
       "both with another limit",
       "?maxTotal=3500&maxPark=5&sort=total",
       // Know totals only where the park limit removes the area.
       taxOf((parkWalkMins) => (parkWalkMins <= 5 ? 0 : 1200)),
-      notKnown,
+      / with no known total cost/,
     ],
     [
       "totals that are known but over the limit",
@@ -1144,7 +1149,59 @@ describe("area limits in the app", () => {
     await start(search, served);
     expect(document.querySelectorAll(".shortlist-row")).toHaveLength(0);
     expect(el(".shortlist-empty").hidden).toBe(false);
-    expect(el(".shortlist-empty").textContent).toBe(reason);
+    expect(el(".shortlist-empty").textContent).toMatch(reason);
+  });
+
+  describe("when nothing fits", () => {
+    const offered = (panel: string) => [
+      ...document.querySelectorAll<HTMLButtonElement>(`${panel} .looser-limits button`),
+    ];
+    const settleAll = async () => {
+      for (let i = 0; i < 6; i += 1) await settle();
+    };
+
+    it.each([
+      "?cutoff=15&rent=1300",
+      "?cutoff=20&rent=1500&maxCrime=50&maxNo2=15",
+      "?cutoff=15&rent=1500&maxPark=5&maxPrimary=5",
+      "?cutoff=20&maxTotal=1750",
+    ])("promises the count that each button then gives, for %s", async (search) => {
+      await start(search);
+      await settleAll();
+      expect(count()).toBe("0");
+      const labels = offered("#control-panel").map((button) => button.textContent);
+      expect(labels.length).toBeGreaterThan(0);
+      expect(offered("#shortlist-panel").map((b) => b.textContent)).toEqual(labels);
+      // Come back to these limits after each one.
+      el(".header-action-btn--saved").click();
+      el(".saved-searches-form__submit").click();
+      const before = window.location.search;
+      for (const [i, label] of labels.entries()) {
+        offered("#control-panel")[i]!.click();
+        expect(document.activeElement).toBe(el(".reach-stat"));
+        await settleAll();
+        expect(count()).toBe(label!.match(/: ([\d,]+) area/)![1]);
+        expect(window.location.search).not.toBe(before);
+        expect(offered("#control-panel")).toHaveLength(0);
+        el(".saved-searches-item__apply").click();
+        await settleAll();
+      }
+      window.localStorage.clear();
+    });
+
+    it("moves the focus to the first area, once the engine has found it", async () => {
+      await start("?cutoff=15&rent=1300");
+      el(".shortlist-toggle").click();
+      offered("#shortlist-panel")[0]!.click();
+      expect(document.activeElement).toBe(el(".shortlist-row"));
+    });
+
+    it("asks the engine nothing while areas fit, or without that limit", async () => {
+      await start("?cutoff=15&rent=1300");
+      await settleAll();
+      choose("maxPark", "10");
+      expect(sentTypes().filter((type) => type === "COMPUTE_ISOCHRONE")).toHaveLength(1);
+    });
   });
 
   it.each([

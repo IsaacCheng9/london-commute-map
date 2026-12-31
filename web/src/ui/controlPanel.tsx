@@ -20,6 +20,7 @@ import type { ControlPanelHandlers, FilterProps } from "./filters/view";
 import { WhatMatters } from "./filters/whatMatters";
 import { Workplaces } from "./filters/workplaces";
 import type { HomeView } from "./homeComparison";
+import type { LooserLimits } from "./findLooserLimits";
 import type { SavedSearch } from "./savedSearches";
 
 export type ControlPanel = ReturnType<typeof createControlPanel>;
@@ -38,6 +39,7 @@ export function createControlPanel(
     affordableHexes: 0,
   };
   let flats: FlatStore | undefined;
+  let looser: LooserLimits | undefined;
   /** Draws some of the controls elsewhere, while they are out of here. */
   let borrower: ((props: FilterProps) => void) | undefined;
   let isDisposed = false;
@@ -63,7 +65,7 @@ export function createControlPanel(
           <div className="control-panel__body">
             <Workplaces {...lendingProps} />
             <TravelTimes {...props} />
-            <Limits {...lendingProps} summary={summary} />
+            <Limits {...lendingProps} summary={summary} looser={looser} />
             <WhatMatters {...props} />
             <MoreOptions {...lendingProps} />
             <p className="panel-footnote" hidden={!state.snapshotNotice}>
@@ -109,12 +111,14 @@ export function createControlPanel(
       newState: AppState,
       newSummary: ReachabilitySummary,
       newFlats?: FlatStore,
+      newLooser?: LooserLimits,
     ): void {
       const isExpanded = newState.mobileSheetExpanded;
       if (state.mobileSheetExpanded && !isExpanded) saved.close();
       state = newState;
       summary = newSummary;
       flats = newFlats;
+      looser = newLooser;
       root.classList.toggle("control-panel--expanded", isExpanded);
       drag.setExpanded(isExpanded);
       draw();

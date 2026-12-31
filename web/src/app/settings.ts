@@ -246,6 +246,12 @@ export function createSettings({
     void refreshTotals();
   }
 
+  /** Loosen one limit, with the same effects as its own control. */
+  function loosen(settings: Partial<AppState>): void {
+    setState(settings);
+    refreshVisualLayers();
+  }
+
   return {
     applySavedSearch,
     resetSettings,
@@ -253,5 +259,6 @@ export function createSettings({
     onTravelChange,
     changeMode,
     changeOverlay,
+    loosen,
   };
 }

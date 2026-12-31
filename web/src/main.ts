@@ -6,6 +6,7 @@ import { createAreaFacts } from "./app/areaFacts";
 import { createComparedAreas } from "./app/comparedAreas";
 import { createFilters } from "./app/filters";
 import { createHome } from "./app/home";
+import { createLooserLimits } from "./app/looserLimits";
 import { createMapPick } from "./app/mapPick";
 import { createMapTimes } from "./app/mapTimes";
 import { createMapTotals } from "./app/mapTotals";
@@ -103,6 +104,7 @@ function bootstrap(): void {
     refreshControlPanel,
   });
   const { recomputeIsochrone } = times;
+  const looserLimits = createLooserLimits({ totals });
 
   const { setQuickTripPlaces, refreshQuickTrips } = createQuickTrips({
     setState,
@@ -163,7 +165,7 @@ function bootstrap(): void {
     recomputeIsochrone,
   });
   const { applySavedSearch, changeMode, changeOverlay } = settings;
-  const { onSchoolChange, onTravelChange } = settings;
+  const { onSchoolChange, onTravelChange, loosen } = settings;
   /** What the comparison's table shares, in its own tray and in Top areas. */
   const table = {
     onSchoolChange,
@@ -196,6 +198,8 @@ function bootstrap(): void {
     flyTo,
     savedFlats,
     totals,
+    looserLimits,
+    loosen,
     updateMapKey: (...view) => mapKey.update(...view),
     acceptWorkplace: (pin) => placeSearch.acceptWorkplace(pin),
     searchForPlace: (kind) => placeSearch.searchForPlace(kind),
@@ -276,6 +280,8 @@ function bootstrap(): void {
     controlPanel,
     focusChip: (chip) => phoneBar.focusChip(chip),
     totals,
+    looserLimits,
+    loosen,
     areExtrasLoading: () => startUp.areExtrasLoading(),
     selectHex,
     dismissInspectorForMobileSheet,

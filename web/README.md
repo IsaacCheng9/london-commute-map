@@ -288,6 +288,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 - `More options` counts the settings that differ from the defaults, such as `2 changed`, so that a link or saved search never hides one.
 - The limits on cost, schools, parks, air, rent and crime all fade an area on the map and remove it from the count, `Top areas` and its exports. An area without a figure for a limit is hidden too.
+- When nothing fits, the filters offer up to three single changes that would bring areas back, such as `10 more minutes: 16 areas`, and `Top areas` offers them instead while it is open. Each goes only as far as is worthwhile: `findLooserLimits.ts` picks the step that adds the most areas for its size, and counts no more than ten, as that is enough to choose from. The page already holds every figure for this. If no single change is enough, it names the two limits that most often hide an area together.
 - A limit that the data can't answer is shown as unavailable and isn't applied. It stays in the link in case a later visit can use it.
 - There is no choice for the WHO nitrogen dioxide guideline, because few areas meet it and none are near the centre.
 

@@ -40,6 +40,7 @@ export function createPanel(
     onSelectHex: vi.fn(),
     onSortChange: vi.fn(),
     onWeightsChange: vi.fn(),
+    onLoosen: vi.fn(),
     onMaxCrimeChange: vi.fn(),
     onExpandChange: vi.fn(),
     onShowChart: vi.fn(),
