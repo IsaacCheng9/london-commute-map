@@ -37,7 +37,6 @@ import {
   type RentBedroomBand,
   type ResolvedAccessMode,
   type ResolvedPin,
-  type RouteLeg,
   type SchoolKey,
   type SchoolWalks,
   type TransitMode,
@@ -59,6 +58,7 @@ import {
 } from "./monthlyCost";
 import { describeNormalRoute } from "./normalRoute";
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
+import { getJourneys, isDirectWalkOnly, type Journey } from "./journeys";
 import { DEFAULT_OFFICE_DAYS } from "./officeDays";
 import { nameOffice } from "./officeWalk";
 import { DEFAULT_RAILCARD } from "./railcard";
@@ -149,21 +149,6 @@ function legMetricsLabel(mode: TransitMode | undefined): string {
     : "Line average";
 }
 
-/**
- * Return true when a commuter route is a direct walk with no transit legs.
- */
-export function isDirectWalkOnly(
-  legs: readonly RouteLeg[],
-  walkMins: number | undefined,
-  directWalkMins: number | undefined,
-): boolean {
-  return (
-    legs.length === 0 &&
-    directWalkMins !== undefined &&
-    walkMins === directWalkMins
-  );
-}
-
 const SHORT_MONTHS = [
   "Jan",
   "Feb",
@@ -203,10 +188,7 @@ function formatCrimePeriod(crime: CrimeSummary, demo: boolean): string | null {
 
 /** Name the lines or modes ridden, in order, to summarise a route. */
 function describeRoute(
-  legs: readonly RouteLeg[],
-  walkMins: number | undefined,
-  accessMode: ResolvedAccessMode,
-  officeWalkMins: number,
+  { legs, walkMins, accessMode, officeWalkMins }: Journey,
   homebound: boolean,
 ): string {
   if (walkMins === undefined) return "No route available";
@@ -223,6 +205,9 @@ function describeRoute(
     ? `Walk, then ${access.toLowerCase()}`
     : `${access}, then walk`;
 }
+
+const isWalkOnly = ({ legs, walkMins, directWalkMins }: Journey): boolean =>
+  isDirectWalkOnly(legs, walkMins, directWalkMins);
 
 const LOADING = "Loading\u2026";
 
@@ -524,34 +509,18 @@ export class HexInspectorCard {
     const meta = document.createElement("div");
     meta.className = "inspector-card__meta";
 
-    const pinAStation = pinB
-      ? explanation.pinAStationName
-      : explanation.bestStationName;
-    const pinAWalkMins = pinB ? explanation.pinAWalkMins : explanation.walkMins;
-    const pinADirectWalkOnly = isDirectWalkOnly(
-      explanation.legs,
-      pinAWalkMins,
-      explanation.directWalkMins,
-    );
-    const pinBDirectWalkOnly =
-      pinB !== null &&
-      explanation.pinBLegs !== undefined &&
-      isDirectWalkOnly(
-        explanation.pinBLegs,
-        explanation.pinBWalkMins,
-        explanation.pinBDirectWalkMins,
-      );
+    const [first, second] = getJourneys(explanation, pinA, pinB);
     const activeMins = getExplanationMinutes(explanation, activeMode);
     const headerDirectWalkOnly = pinB
-      ? explanation.walkMins !== undefined &&
-        activeMins === explanation.walkMins &&
-        ((pinADirectWalkOnly &&
-          explanation.bestStationName === pinAStation &&
-          explanation.walkMins === pinAWalkMins) ||
-          (pinBDirectWalkOnly &&
-            explanation.bestStationName === explanation.pinBStationName &&
-            explanation.walkMins === explanation.pinBWalkMins))
-      : pinADirectWalkOnly;
+      ? activeMins === explanation.walkMins &&
+        [first, second].some(
+          (journey) =>
+            journey !== undefined &&
+            isWalkOnly(journey) &&
+            explanation.bestStationName === journey.stationName &&
+            explanation.walkMins === journey.walkMins,
+        )
+      : isWalkOnly(first);
 
     const headerAccessMode: ResolvedAccessMode =
       explanation.accessMode ?? "walk";
@@ -834,116 +803,23 @@ export class HexInspectorCard {
       driverSection.append(driverNote);
     }
 
-    // Route Breakdown for Pin A
-    const pinAAccessMode: ResolvedAccessMode = pinB
-      ? (explanation.pinAAccessMode ?? "walk")
-      : (explanation.pinAAccessMode ?? explanation.accessMode ?? "walk");
-    const legsSection = document.createElement("section");
-    legsSection.className = "inspector-section";
-    const legsTitle = document.createElement("h4");
-    legsTitle.className = "inspector-section__title";
-    legsTitle.textContent = `Workplace A: ${pinA.label}`;
-    if (pinB) legsSection.append(legsTitle);
-    legsSection.append(
-      this.renderLeaveArrive(explanation.leaveArriveMins),
-      this.renderLegList(
-        pinA,
-        homebound,
-        explanation.legs,
-        pinAStation,
-        pinAWalkMins,
-        explanation.directWalkMins,
-        pinAAccessMode,
-        explanation.pinAOfficeStationName,
-        explanation.pinAOfficeWalkMins,
-        liveStatuses,
-      ),
-    );
-    const pinAAlternative = this.renderWalkAlternative(
-      pinA,
-      homebound,
-      explanation.legs,
-      explanation.directWalkMins,
-    );
-    if (pinAAlternative) legsSection.append(pinAAlternative);
     const tripMins =
       resolvedTimes[homebound ? "eveningDepartMins" : "morningArriveMins"];
-    legsSection.append(
-      buildTflLink({
-        pin: pinA,
-        homebound,
-        mins: tripMins,
-        homeCoords: explanation.homeCoords,
-        stationName: pinAStation,
-        accessMode: pinAAccessMode,
-        directWalkMins: explanation.directWalkMins,
-        legs: explanation.legs,
-      }),
+    const shown = { homebound, mins: tripMins, homeCoords: explanation.homeCoords };
+    const journeys = [first, second].flatMap((journey, i) =>
+      journey
+        ? this.renderJourney(
+            journey,
+            pinB && `Workplace ${i ? "B" : "A"}: ${journey.pin.label}`,
+            shown,
+            liveStatuses,
+          )
+        : [],
     );
-
-    const journeys = [legsSection];
-    let journeyLine = describeRoute(
-      explanation.legs,
-      pinAWalkMins,
-      pinAAccessMode,
-      explanation.pinAOfficeWalkMins ?? pinA.snapWalkMins,
-      homebound,
-    );
-
-    // Optional Pin B Route Breakdown in Couple Overlap Mode
-    if (pinB && explanation.pinBLegs) {
-      const pinBAccessMode: ResolvedAccessMode =
-        explanation.pinBAccessMode ?? "walk";
-      const legsBSection = document.createElement("section");
-      legsBSection.className = "inspector-section";
-      const legsBTitle = document.createElement("h4");
-      legsBTitle.className = "inspector-section__title";
-      legsBTitle.textContent = `Workplace B: ${pinB.label}`;
-      legsBSection.append(
-        legsBTitle,
-        this.renderLeaveArrive(explanation.pinBLeaveArriveMins),
-        this.renderLegList(
-          pinB,
-          homebound,
-          explanation.pinBLegs,
-          explanation.pinBStationName,
-          explanation.pinBWalkMins,
-          explanation.pinBDirectWalkMins,
-          pinBAccessMode,
-          explanation.pinBOfficeStationName,
-          explanation.pinBOfficeWalkMins,
-          liveStatuses,
-        ),
-      );
-      const pinBAlternative = this.renderWalkAlternative(
-        pinB,
-        homebound,
-        explanation.pinBLegs,
-        explanation.pinBDirectWalkMins,
-      );
-      if (pinBAlternative) legsBSection.append(pinBAlternative);
-      legsBSection.append(
-        buildTflLink({
-          pin: pinB,
-          homebound,
-          mins: tripMins,
-          homeCoords: explanation.homeCoords,
-          stationName: explanation.pinBStationName,
-          accessMode: pinBAccessMode,
-          directWalkMins: explanation.pinBDirectWalkMins,
-          legs: explanation.pinBLegs,
-        }),
-      );
-      journeys.push(legsBSection);
-      const lineB = describeRoute(
-        explanation.pinBLegs,
-        explanation.pinBWalkMins,
-        pinBAccessMode,
-        explanation.pinBOfficeWalkMins ?? pinB.snapWalkMins,
-        homebound,
-      );
-      journeyLine = `A: ${journeyLine} \u00b7 B: ${lineB}`;
-    }
+    const lineA = describeRoute(first, homebound);
+    const journeyLine = second
+      ? `A: ${lineA} \u00b7 B: ${describeRoute(second, homebound)}`
+      : lineA;
 
     const notice = document.createElement("p");
     notice.className = "inspector-disclosure__text";
@@ -1568,18 +1444,51 @@ export class HexInspectorCard {
     });
   }
 
+  /** Draw one workplace's route, ending with how to check it. */
+  private renderJourney(
+    journey: Journey,
+    title: string | null,
+    shown: Pick<Parameters<typeof buildTflLink>[0], "homebound" | "mins" | "homeCoords">,
+    liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
+  ): HTMLElement {
+    const { pin, legs, directWalkMins, leaveArriveMins: times } = journey;
+    const { homebound } = shown;
+    const section = document.createElement("section");
+    section.className = "inspector-section";
+    const add = (tag: string, className: string, text: string) => {
+      const line = document.createElement(tag);
+      line.className = className;
+      line.textContent = text;
+      section.append(line);
+    };
+    if (title) add("h4", "inspector-section__title", title);
+    if (times) {
+      add(
+        "p",
+        "inspector-disclosure__text leave-arrive",
+        `Leave ${formatClockMins(times[0])}, arrive ${formatClockMins(times[1])} with no delays`,
+      );
+    }
+    section.append(this.renderLegList(journey, homebound, liveStatuses));
+    // The engine only times walks that are short enough to suggest.
+    if (legs.length > 0 && directWalkMins !== undefined) {
+      add(
+        "p",
+        "inspector-disclosure__text walk-alternative",
+        `Walk-only alternative: about ${directWalkMins} min directly ${homebound ? "from" : "to"} ${nameOffice(pin)} (no rail delay risk).`,
+      );
+    }
+    section.append(buildTflLink({ ...journey, ...shown }));
+    return section;
+  }
+
   private renderLegList(
-    pin: ResolvedPin,
+    journey: Journey,
     homebound: boolean,
-    legs: readonly RouteLeg[],
-    stationName: string | undefined,
-    walkMins: number | undefined,
-    directWalkMins: number | undefined,
-    accessMode: ResolvedAccessMode = "walk",
-    officeStationName?: string,
-    officeWalkMins?: number,
     liveStatuses?: ReadonlyMap<string, LineLiveStatus>,
   ): HTMLOListElement {
+    const { pin, legs, stationName, walkMins, accessMode } = journey;
+    const { officeStationName, officeWalkMins } = journey;
     const list = document.createElement("ol");
     list.className = "leg-list";
 
@@ -1590,7 +1499,7 @@ export class HexInspectorCard {
       return list;
     }
 
-    if (isDirectWalkOnly(legs, walkMins, directWalkMins)) {
+    if (isWalkOnly(journey)) {
       list.append(
         this.walkItem(
           homebound
@@ -1602,9 +1511,6 @@ export class HexInspectorCard {
       return list;
     }
 
-    const resolvedOfficeStationName =
-      officeStationName ?? pin.snappedStationName;
-    const resolvedOfficeWalkMins = officeWalkMins ?? pin.snapWalkMins;
     const verb = { walk: "Walk", cycle: "Cycle", drive: "Drive" }[accessMode];
     const homeWalk = this.walkItem(
       `${verb} ${homebound ? "home from" : "to"} ${stationName}`,
@@ -1618,12 +1524,12 @@ export class HexInspectorCard {
     }
     const officeWalk = this.walkItem(
       homebound
-        ? `Walk to ${resolvedOfficeStationName}`
+        ? `Walk to ${officeStationName}`
         : `Walk to ${nameOffice(pin)}`,
-      resolvedOfficeWalkMins,
+      officeWalkMins,
     );
     if (homebound) {
-      if (resolvedOfficeWalkMins) list.append(officeWalk);
+      if (officeWalkMins) list.append(officeWalk);
     } else {
       list.append(homeWalk);
     }
@@ -1678,7 +1584,7 @@ export class HexInspectorCard {
 
     if (homebound) {
       list.append(homeWalk);
-    } else if (resolvedOfficeWalkMins) {
+    } else if (officeWalkMins) {
       list.append(officeWalk);
     }
     return list;
@@ -1759,32 +1665,6 @@ export class HexInspectorCard {
       }
     }
     return Number.isFinite(maxP90) ? maxP90 : null;
-  }
-
-  private renderLeaveArrive(
-    times: readonly [number, number] | undefined,
-  ): HTMLParagraphElement | string {
-    if (!times) return "";
-    const line = document.createElement("p");
-    line.className = "inspector-disclosure__text leave-arrive";
-    line.textContent = `Leave ${formatClockMins(times[0])}, arrive ${formatClockMins(times[1])} with no delays`;
-    return line;
-  }
-
-  private renderWalkAlternative(
-    pin: ResolvedPin,
-    homebound: boolean,
-    legs: readonly RouteLeg[],
-    directWalkMins: number | undefined,
-  ): HTMLParagraphElement | null {
-    // The engine only sets directWalkMins for walks short enough to suggest.
-    if (legs.length === 0 || directWalkMins === undefined) {
-      return null;
-    }
-    const note = document.createElement("p");
-    note.className = "inspector-disclosure__text walk-alternative";
-    note.textContent = `Walk-only alternative: about ${directWalkMins} min directly ${homebound ? "from" : "to"} ${nameOffice(pin)} (no rail delay risk).`;
-    return note;
   }
 
   private walkItem(label: string, minutes: number): HTMLLIElement {
