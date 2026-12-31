@@ -1492,6 +1492,29 @@ it("follows the ranking and settings in the expanded Top areas, but not once it 
   expect(countAsked("QUICK_TRIPS")).toBe(0);
 });
 
+it("charts the expanded Top areas in place of the table", async () => {
+  compact = false;
+  await open("");
+  expandTopAreas();
+  await settle();
+  const button = el(".cost-chart-toggle");
+  button.click();
+  expect(button.textContent).toBe("Show table");
+  expect(isTopExpanded()).toBe(true);
+  expect(el(`${TOP} .comparison-table`)).toBeNull();
+
+  // Ask for no details of areas that nothing shows.
+  const count = countAsked("EXPLAIN_HEX");
+  el('[data-shortlist-sort="rent"]').click();
+  await settle();
+  expect(countAsked("EXPLAIN_HEX")).toBe(count);
+
+  button.click();
+  await settle();
+  expect(tableNames()).toEqual(listNames().slice(0, 5));
+  expect(countAsked("EXPLAIN_HEX")).toBeGreaterThan(count);
+});
+
 it("opens an area from the expanded Top areas, or adds it to the comparison", async () => {
   compact = false;
   await open("");
