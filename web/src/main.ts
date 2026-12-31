@@ -2920,6 +2920,10 @@ function bootstrap(): void {
 
   workerClient.onExtrasReady((extras, crimeRates) => {
     if (!extras) {
+      // The demo's times are made up, so show no real disruptions beside them.
+      tflStatusPoller.dispose();
+      liveTflStatus = null;
+      mapController.setLiveStatuses(null);
       void start();
       return;
     }

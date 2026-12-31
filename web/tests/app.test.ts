@@ -3897,8 +3897,28 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     it("starts again with the demo if the engine failed", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          Response.json([
+            {
+              id: "victoria",
+              name: "Victoria",
+              modeName: "tube",
+              lineStatuses: [
+                {
+                  statusSeverity: 6,
+                  statusSeverityDescription: "Severe Delays",
+                },
+              ],
+            },
+          ]),
+        ),
+      );
       await start("");
+      await vi.waitFor(() => expect(el(".tfl-status").hidden).toBe(false));
       await reply({ type: "EXTRAS_READY", crimeRates: new Map() });
+      expect(el(".tfl-status").hidden).toBe(true);
       await reply({
         type: "INIT_READY",
         requestId: next("INIT").requestId,

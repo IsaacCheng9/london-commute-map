@@ -255,6 +255,8 @@ export function createRouterWorkerHandler(
       latestIsochrone = isochroneId || latestIsochrone;
       if (extras && needsExtras(message)) {
         await extras;
+        // The page starts again after this, and asks for everything it needs.
+        if (engineError) return;
         // Skip a map the page replaced while this one waited.
         if (isochroneId && isochroneId !== latestIsochrone) return;
       }

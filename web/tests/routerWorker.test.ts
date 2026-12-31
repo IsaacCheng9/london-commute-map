@@ -6125,11 +6125,10 @@ describe("routerWorker message handler", () => {
     });
     arrive({ ...core });
     await Promise.all([init, waiting]);
-    expect(messages[1]).toEqual({ type: "EXTRAS_READY", crimeRates: new Map() });
-    expect(messages[2]).toMatchObject({
-      type: "ISOCHRONE_RESULT",
-      payload: { requestId: 2, engineSource: "demo" },
-    });
+    // The page asks again, so the waiting map gets no answer from the demo.
+    expect(messages.slice(1)).toEqual([
+      { type: "EXTRAS_READY", crimeRates: new Map() },
+    ]);
 
     // The page then starts again, and hears why it has the demo. Never try the
     // engine again, or it could fail and start again for ever.
@@ -6139,7 +6138,7 @@ describe("routerWorker message handler", () => {
       requestId: 3,
       config: { snapshotBaseUrl: "https://r2.example.test/v1" },
     });
-    expect(messages[3]).toMatchObject({
+    expect(messages[2]).toMatchObject({
       type: "INIT_READY",
       requestId: 3,
       engineSource: "demo",
@@ -6148,7 +6147,7 @@ describe("routerWorker message handler", () => {
     });
     expect(fromSnapshots).not.toHaveBeenCalled();
     await compute(4, "walk");
-    expect(messages[4]).toMatchObject({ payload: { engineSource: "demo" } });
+    expect(messages[3]).toMatchObject({ payload: { engineSource: "demo" } });
     expect(loadBusSnapshots).not.toHaveBeenCalled();
   });
 
