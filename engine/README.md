@@ -47,7 +47,7 @@ cargo run --release -p router-cli -- bench
 cargo run -p router-cli -- validate
 
 # Break one of those journeys down step by step.
-cargo run -p router-cli -- explain --journey "Hatfield"
+cargo run -p router-cli -- explain --journey "Reading"
 ```
 
 The [Benchmarks workflow](../.github/workflows/benchmarks.yml) runs `bench` every day on `main`, unless nothing that affects speed has changed, and fails when a whole map (`isochrone`) is clearly slower than at a fixed earlier commit. The [web guide](../web/README.md#speed-checks) explains the limits, and how to compare two commits yourself.
