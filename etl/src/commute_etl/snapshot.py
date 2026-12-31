@@ -1723,7 +1723,7 @@ def build_snapshot(
             `osm_path`; mutually exclusive with `drives_bin_path`).
         build_buses: Build optional `timetable_buses.bin` and
             `h3_walks_buses.bin` from `tfl_archive_path` (requires
-            `tfl_archive_path`; mutually exclusive with
+            `tfl_archive_path` and `osm_path`; mutually exclusive with
             `buses_timetable_bin_path` and `buses_walks_bin_path`).
         buses_timetable_bin_path: Optional pre-built `timetable_buses.bin`
             (LCMT v1) to copy and validate (requires `buses_walks_bin_path`).
@@ -1873,6 +1873,8 @@ def build_snapshot(
         )
     if build_buses and tfl_archive_path is None:
         raise ValueError("--build-buses requires --tfl-archive")
+    if build_buses and osm_path is None:
+        raise ValueError("--build-buses requires --osm")
 
     # Validate optional rents inputs.
     has_rents_build_inputs = any(
@@ -2300,6 +2302,7 @@ def build_snapshot(
         buses_timetable_header: TimetableHeader | None = None
         buses_walks_table: WalksTable | None = None
         if build_buses:
+            assert osm_paths is not None
             assert tfl_archive_path is not None
             assert weekday is not None
             assert saturday is not None
@@ -2309,6 +2312,7 @@ def build_snapshot(
                 saturday=saturday,
                 rail_stop_times=stop_times,
                 base_walks=walks_table,
+                osm_path=osm_paths,
                 delay_profiles=delay_profile_map,
                 timetable_out=staged_buses_timetable,
                 walks_out=staged_buses_walks,

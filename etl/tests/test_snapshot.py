@@ -3589,6 +3589,15 @@ def test_build_snapshot_prebuilt_buses_and_stale_cleanup_and_guards(
         )
     dummy_bin = tmp_path / "dummy.bin"
     dummy_bin.write_bytes(b"dummy")
+    with pytest.raises(ValueError, match="--build-buses requires --osm"):
+        build_snapshot(
+            out_dir=tmp_path / "err1",
+            tfl_archive_path=tfl_archive,
+            weekday=date(2027, 1, 19),
+            saturday=date(2027, 1, 23),
+            walks_bin_path=dummy_bin,
+            build_buses=True,
+        )
     with pytest.raises(ValueError, match="must be provided together"):
         build_snapshot(
             out_dir=tmp_path / "err2",

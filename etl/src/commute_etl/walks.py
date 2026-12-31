@@ -1048,6 +1048,33 @@ def _largest_scc(graph: WalkGraph) -> bytearray:
     return flags
 
 
+def _index_points(
+    graph: WalkGraph, access_mode: AccessMode
+) -> tuple[bytearray, pl.DataFrame]:
+    """Find the main connected streets, and list the points to start from.
+
+    Args:
+        graph: Pedestrian or bicycle WalkGraph.
+        access_mode: Access mode, either 'walk' or 'cycle'.
+
+    Returns:
+        One byte for each point, 1 on the main streets, and the table that
+        `_nearest_point` searches.
+    """
+    # Start from the main connected streets, because the nearest path can lead
+    # nowhere, such as a mapped platform or a one-way dead end.
+    is_main = _largest_scc(graph)
+    main = pl.Series("main", is_main, dtype=pl.UInt8).cast(pl.Boolean)
+    # Keep other walking paths for places that only a tunnel links to the
+    # streets, such as the middle of Heathrow.
+    points_by_lat = (
+        graph.points.select("lat", "lon", pl.int_range(pl.len()).alias("point"), main)
+        .filter(pl.lit(access_mode == "walk") | pl.col("main"))
+        .sort("lat")
+    )
+    return is_main, points_by_lat
+
+
 def _dijkstra_bounded(
     graph: WalkGraph,
     start: int,
@@ -1140,6 +1167,7 @@ def compute_walks_table(
     max_snap_m: float = DEFAULT_MAX_SNAP_M,
     access_mode: AccessMode = DEFAULT_ACCESS_MODE,
     access_overhead_mins: float | None = None,
+    mapped_cells: Collection[int] = (),
 ) -> WalksComputeResult:
     """Compute bounded H3 Resolution-9 access sheds for all stations.
 
@@ -1153,7 +1181,7 @@ def compute_walks_table(
     streets that homes front when it has at least 3. Nodes past the cutoff
     count towards the median, so a cell is left out when fewer than half of
     its nodes are within it. A station's own H3 cell is always included. Open
-    country outside London is left out.
+    country outside London is left out, unless it is already on the map.
 
     Args:
         graph: WalkGraph for one access mode.
@@ -1166,6 +1194,7 @@ def compute_walks_table(
         access_mode: Access mode: 'walk', 'cycle' or 'drive'.
         access_overhead_mins: Fixed station overhead in minutes (defaults to
             0.0 for 'walk', 2.0 for 'cycle' and 5.0 for 'drive').
+        mapped_cells: H3 cells that are already on the map.
 
     Returns:
         WalksComputeResult containing the validated WalksTable and snap stats.
@@ -1201,9 +1230,7 @@ def compute_walks_table(
     speed_mps = resolved_speed_kmh * (1000.0 / 3600.0)
     overhead_secs = resolved_overhead_mins * 60.0
     max_walk_secs = max_walk_mins * 60.0
-    # Start from the main connected streets, because the nearest path can lead
-    # nowhere, such as a mapped platform or a one-way dead end.
-    is_main = _largest_scc(graph)
+    is_main, points_by_lat = _index_points(graph, access_mode)
     cells = array(
         "Q",
         (
@@ -1215,13 +1242,6 @@ def compute_walks_table(
     points = graph.points.select("lat", "lon", "street").with_columns(
         cell=pl.Series(cells, dtype=pl.UInt64),
         main=pl.Series(is_main, dtype=pl.UInt8).cast(pl.Boolean),
-    )
-    # Keep other walking paths for places that only a tunnel links to the
-    # streets, such as the middle of Heathrow.
-    points_by_lat = (
-        points.select("lat", "lon", pl.int_range(pl.len()).alias("point"), "main")
-        .filter(pl.lit(access_mode == "walk") | pl.col("main"))
-        .sort("lat")
     )
     # Count the connected streets in each cell once, so that a search can tell
     # how many it did not reach.
@@ -1287,6 +1307,7 @@ def compute_walks_table(
         per_station_hex_mins.append(rounded)
 
     mapped = _cells_to_map(ordered_stations, per_station_hex_mins, graph.home_cells)
+    mapped.update(mapped_cells)
     all_hexes = mapped & set[int]().union(*per_station_hex_mins)
 
     if len(all_hexes) > MAX_HEXES:
@@ -1323,6 +1344,53 @@ def compute_walks_table(
         snapped_stations=snapped_stations,
         unsnapped_stations=unsnapped_stations,
     )
+
+
+def compute_walks_between(
+    graph: WalkGraph,
+    origins: Sequence[tuple[float, float]],
+    places: Sequence[tuple[float, float]],
+    max_walk_mins: int,
+) -> list[dict[int, float]]:
+    """Time the walks between nearby places along real streets.
+
+    Args:
+        graph: Pedestrian WalkGraph, where a walk takes as long either way.
+        origins: Latitude and longitude of each place to start from.
+        places: Latitude and longitude of each place to reach.
+        max_walk_mins: Inclusive limit in minutes.
+
+    Returns:
+        For each origin, the seconds to each place within the limit, by the
+        place's position in `places`. A place over 300 m from any street has
+        no walks.
+    """
+    _, points_by_lat = _index_points(graph, "walk")
+    speed_mps = DEFAULT_WALK_SPEED_KMH / 3.6
+
+    def snap(place: tuple[float, float]) -> tuple[int, float] | None:
+        nearest = _nearest_point(points_by_lat, *place, DEFAULT_MAX_SNAP_M)
+        return nearest and (nearest[0], nearest[1] / speed_mps)
+
+    places_at: dict[int, list[tuple[int, float]]] = {}
+    for idx, place in enumerate(places):
+        if (snapped := snap(place)) is not None:
+            places_at.setdefault(snapped[0], []).append((idx, snapped[1]))
+
+    limit = max_walk_mins * 60.0
+    walks: list[dict[int, float]] = []
+    for origin in origins:
+        snapped = snap(origin)
+        reached = _dijkstra_bounded(graph, *snapped, limit) if snapped else {}
+        walks.append(
+            {
+                idx: secs
+                for point in sorted(places_at.keys() & reached.keys())
+                for idx, extra in places_at[point]
+                if (secs := reached[point] + extra) <= limit
+            }
+        )
+    return walks
 
 
 def validate_walks_table(table: WalksTable) -> None:
