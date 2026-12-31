@@ -2,7 +2,7 @@
 import { latLngToCell } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
-import { ComparisonPanel } from "../src/ui/comparisonPanel";
+import { createComparisonPanel } from "../src/ui/comparison/panel";
 import { notes } from "../src/ui/figureInfo";
 import { TestCard as HexInspectorCard } from "./areaCard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
@@ -222,7 +222,7 @@ describe("trip home from Soho text", () => {
 
   function renderRow(value: HexExplanation, mode: ReliabilityMode = "p90") {
     const root = document.createElement("aside");
-    new ComparisonPanel(root, {
+    createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),

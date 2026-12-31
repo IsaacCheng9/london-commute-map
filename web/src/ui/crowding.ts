@@ -1,5 +1,6 @@
 import { stripPlatformSuffix } from "../worker/transitNetwork";
 import type { HexExplanation, RouteLeg } from "../worker/types";
+import type { TextFigure } from "./figure";
 
 interface CrowdingFigures {
   /** Minutes past midnight on a weekday. */
@@ -124,7 +125,7 @@ function findBusiestHop(
   return busiest;
 }
 
-interface CrowdingSummary {
+export interface CrowdingSummary {
   readonly band: string;
   /** Name the fullest hop and its train, unless nothing is known. */
   readonly hop?: BusiestHop;
@@ -184,7 +185,7 @@ let figures: CrowdingFigures | undefined;
  * Pass the summary of a journey to a function. Download the figures for the
  * first journey that could have any, and go without them if that fails.
  */
-function withSummary(
+export function withSummary(
   explanation: HexExplanation,
   use: (summary: CrowdingSummary | null) => void,
 ): void {
@@ -222,20 +223,14 @@ export function buildCrowdingLine(explanation: HexExplanation): HTMLElement | ""
   return line;
 }
 
-/** Fill a comparison cell with the band, and the figures behind it below. */
-export function fillCrowdingCell(
-  cell: HTMLElement,
-  explanation: HexExplanation,
-): void {
-  const value = cell.querySelector(".comparison-cell__value")!;
-  withSummary(explanation, (summary) => {
-    value.textContent = summary?.band ?? "No trains";
-    value.classList.toggle("is-muted", !summary?.hop);
-    if (!summary?.hop) return;
-    const { hop, gaps } = summary;
-    const sub = document.createElement("span");
-    sub.className = "comparison-cell__sub";
-    sub.textContent = `${hop.from} to ${hop.to}, ${formatPeople(hop)}, ${hop.seats} seats${gaps && `. ${gaps}`}`;
-    cell.append(sub);
-  });
+/** Give a comparison's band, and the figures behind it in smaller text. */
+export function describeCrowding(
+  summary: CrowdingSummary | null,
+): TextFigure {
+  if (!summary?.hop) return { value: summary?.band ?? "No trains", isMuted: true };
+  const { band, hop, gaps } = summary;
+  return {
+    value: band,
+    sub: `${hop.from} to ${hop.to}, ${formatPeople(hop)}, ${hop.seats} seats${gaps && `. ${gaps}`}`,
+  };
 }

@@ -3,12 +3,13 @@ import { cellToLatLng } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import { createFlat } from "../src/state/flats";
+import { getComparisonModePills } from "../src/ui/comparison/access";
+import { findBestMin } from "../src/ui/comparison/columns";
 import {
-  ComparisonPanel,
-  findBestMin,
-  getComparisonModePills,
+  createComparisonPanel,
+  type ComparisonPanel,
   type ComparisonPanelViewState,
-} from "../src/ui/comparisonPanel";
+} from "../src/ui/comparison/panel";
 import { crowdingNote } from "../src/ui/crowding";
 import { costNote, notes } from "../src/ui/figureInfo";
 import { createTravelMenus } from "../src/ui/travelMenus";
@@ -207,7 +208,7 @@ describe("ComparisonPanel", () => {
 
   it("hides completely when no hexes are pinned or during map-pick mode", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -232,7 +233,7 @@ describe("ComparisonPanel", () => {
     const onRemoveHex = vi.fn();
     const onClearAll = vi.fn();
     const onToggleOpen = vi.fn();
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex,
       onRemoveHex,
       onClearAll,
@@ -332,7 +333,7 @@ describe("ComparisonPanel", () => {
 
   it("renders Crime row with lowest-rate highlight and Busy area badge, plus couple Pin A / Pin B sub-line", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -450,7 +451,7 @@ describe("ComparisonPanel", () => {
 
   it("respects missing-data, tie, and direct-walk rules for Sold Price and Access and transport highlights", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -519,7 +520,7 @@ describe("ComparisonPanel", () => {
 
   it("classifies Pin B direct walks accurately in couple mode without mixing Pin A legs or governing walkMins", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -631,7 +632,7 @@ describe("ComparisonPanel", () => {
 
   it("says when a bad day is too late to time, not unreachable", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -661,7 +662,7 @@ describe("ComparisonPanel", () => {
 
   it("shows Unavailable instead of ellipsis in metric cells after a routing failure when not loading", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -755,7 +756,7 @@ describe("ComparisonPanel", () => {
       flats: [flat],
       open: true,
     });
-    const panel: ComparisonPanel = new ComparisonPanel(root, {
+    const panel: ComparisonPanel = createComparisonPanel(root, {
       onSelectHex: () => panel.update(view),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -785,7 +786,7 @@ describe("ComparisonPanel", () => {
       },
       open: true,
     });
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: (hexId) => {
         currentView = { ...currentView, selectedHexId: hexId };
         panel.update(currentView);
@@ -836,10 +837,10 @@ describe("ComparisonPanel", () => {
       );
 
       // 4. If removing collapses the tray while pins remain, focus returns to the Compare pill toggle.
-      const togglePanel = new ComparisonPanel(root, {
+      panel.dispose();
+      const togglePanel: ComparisonPanel = createComparisonPanel(root, {
         onSelectHex: vi.fn(),
         onRemoveHex: () => {
-          panel.dispose();
           togglePanel.update(
             makeViewState({ comparedHexIds: [HEX_B], open: false }),
           );
@@ -862,12 +863,146 @@ describe("ComparisonPanel", () => {
     }
   });
 
+  it("shows the next button to remove a column, without scrolling past it", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    let view = makeViewState();
+    const panel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: (hexId) => {
+        view = {
+          ...view,
+          comparedHexIds: view.comparedHexIds.filter((id) => id !== hexId),
+        };
+        panel.update(view);
+      },
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    panel.update(view);
+    const wrap = root.querySelector(".comparison-table-wrap")!;
+    const corner = root.querySelector(".comparison-table__corner")!;
+    const [first, last] = root.querySelectorAll<HTMLElement>(
+      ".comparison-col__remove",
+    );
+    // The row names stay put on the left, and cover what scrolls under them.
+    corner.getBoundingClientRect = () => new DOMRect(16, 0, 98, 40);
+    first!.getBoundingClientRect = () =>
+      new DOMRect(294 - wrap.scrollLeft, 0, 24, 24);
+    wrap.scrollLeft = 204;
+    const focus = vi.spyOn(first!, "focus");
+    last!.focus();
+    last!.click();
+    expect(document.activeElement).toBe(first);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(first!.getBoundingClientRect().left).toBe(114);
+    panel.dispose();
+  });
+
+  it("shows the next button when removing a column shortens the headings", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    let view = makeViewState();
+    const panel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: () => {
+        view = { ...view, comparedHexIds: [HEX_B] };
+        panel.update(view);
+      },
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    panel.update(view);
+    const wrap = root.querySelector(".comparison-table-wrap")!;
+    const [first, last] = root.querySelectorAll<HTMLElement>(
+      ".comparison-col__remove",
+    );
+    wrap.getBoundingClientRect = () => new DOMRect(16, 100, 358, 300);
+    // A long name in the first column makes the headings taller.
+    const setTop = (button: HTMLElement) => {
+      button.getBoundingClientRect = () => {
+        const top = view.comparedHexIds.length > 1 ? 160 : 106;
+        return new DOMRect(200, top - wrap.scrollTop, 32, 32);
+      };
+    };
+    setTop(first!);
+    setTop(last!);
+    wrap.scrollTop = 46;
+    first!.focus();
+    first!.click();
+    expect(document.activeElement).toBe(last);
+    expect(wrap.scrollTop).toBe(0);
+
+    // Leave the table alone while the button shows.
+    view = makeViewState();
+    panel.update(view);
+    wrap.scrollTop = 5;
+    const added = root.querySelector<HTMLElement>(".comparison-col__remove")!;
+    setTop(added);
+    added.focus();
+    added.click();
+    expect(wrap.scrollTop).toBe(5);
+    panel.dispose();
+  });
+
+  it("keeps a flat apart from an area, even if a file gave it the same ID", () => {
+    const root = document.createElement("aside");
+    const flat = (id: string, name: string) => ({
+      ...createFlat({ lat: 51.5, lng: -0.1, label: name }, 1),
+      id,
+      rentGbp: 1650,
+    });
+    const flats = [flat("other", "Other"), flat(HEX_A, "Imported")];
+    const panel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    const names = () =>
+      [...root.querySelectorAll(".comparison-col__select")].map(
+        (button) => button.textContent,
+      );
+    const view = makeViewState({ comparedHexIds: [HEX_A], flats });
+    panel.update(view);
+    expect(names()).toEqual(["Other", "Imported", "Hatfield"]);
+    panel.update({ ...view, flats: flats.slice(1) });
+    expect(names()).toEqual(["Imported", "Hatfield"]);
+    panel.dispose();
+  });
+
+  it("draws once when closed from full screen, and not again while closed", () => {
+    const root = document.createElement("aside");
+    const panel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    panel.update(makeViewState());
+    root.querySelector<HTMLElement>(".comparison-tray__full")!.click();
+    expect(root.classList).toContain("comparison-panel--full");
+    // The tray's heading reads this on every draw.
+    const read = vi.fn(() => "1bed" as const);
+    const closed = Object.defineProperty(
+      makeViewState({ open: false }),
+      "rentBedrooms",
+      { get: read },
+    );
+    panel.update(closed);
+    expect(read).toHaveBeenCalledOnce();
+    expect(root.classList).not.toContain("comparison-panel--full");
+    panel.showPlaces();
+    expect(read).toHaveBeenCalledOnce();
+    panel.dispose();
+  });
+
   it("closes on Escape when open without propagating to other window handlers", () => {
     const root = document.createElement("aside");
     document.body.append(root);
     const onToggleOpen = vi.fn();
     const otherEscape = vi.fn();
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -917,7 +1052,7 @@ describe("ComparisonPanel", () => {
     const root = document.createElement("aside");
     document.body.append(root);
     const onToggleOpen = vi.fn();
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1020,6 +1155,22 @@ describe("ComparisonPanel", () => {
     }
   });
 
+  it("hands on the focus when closed in Safari, which doesn't focus a press", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const panel: ComparisonPanel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: (open) => panel.update(makeViewState({ open })),
+    });
+    panel.update(makeViewState());
+    expect(document.activeElement).toBe(document.body);
+    root.querySelector<HTMLElement>(".comparison-tray__close")!.click();
+    expect(document.activeElement).toBe(root.querySelector(".comparison-toggle"));
+    panel.dispose();
+  });
+
   it("restores focus via onRestoreFocus only when swipe-dismissing with focus inside the tray", () => {
     let now = 1000;
     vi.spyOn(performance, "now").mockImplementation(() => now);
@@ -1049,7 +1200,7 @@ describe("ComparisonPanel", () => {
     const onToggleOpen = vi.fn((open: boolean) => {
       panel.update(makeViewState({ open }));
     });
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1104,7 +1255,7 @@ describe("ComparisonPanel", () => {
 
   it("renders est. total, council tax, neighbourhood metrics, quick trips, and listing links when present", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1225,7 +1376,7 @@ describe("ComparisonPanel", () => {
 
   it("compares borough rent changes without ranking them", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1263,7 +1414,7 @@ describe("ComparisonPanel", () => {
 
   it("omits neighbourhood, quick-trip, and listing rows when no pinned area has data", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1320,7 +1471,7 @@ describe("ComparisonPanel", () => {
     ]);
 
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1359,10 +1510,11 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
-  it.each(["quickTrips", "home"] as const)("keeps shared controls when only %s changes", (only) => {
+  it("leaves the menus and school button alone while the figures around them change", () => {
     const schoolButton = document.createElement("button");
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    document.body.append(root);
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1384,20 +1536,44 @@ describe("ComparisonPanel", () => {
       },
     });
     panel.update(view);
-    panel.update({ ...view, only });
-    expect(root.contains(schoolButton)).toBe(true);
     const menu = root.querySelector<HTMLSelectElement>(
       '[data-metric="travel"] .label-menu select',
     )!;
+    // Moving a menu closes it, even when it goes straight back.
+    const moves = new MutationObserver(() => {});
+    for (const metric of ["travel", "school-health"]) {
+      const label = root.querySelector(`[data-metric="${metric}"] th`)!;
+      moves.observe(label, { childList: true });
+    }
+    const quickTrips = { presets: presetTimes({ Soho: 24 }) };
+    for (const change of [
+      { quickTripPlaces: [{ label: "Gym", lat: 51.5, lng: -0.1 }] },
+      { homeView: { home: null } },
+      { schoolKey: "good_any" as const },
+      {
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, { neighbourhood, quickTrips }),
+        },
+      },
+    ]) {
+      for (const control of [menu, schoolButton]) {
+        control.focus();
+        panel.update({ ...view, ...change });
+        expect(document.activeElement).toBe(control);
+      }
+      expect(moves.takeRecords()).toEqual([]);
+    }
     expect(menu.selectedOptions[0]!.textContent).toBe("1 day a week");
     expect(
       root.querySelector<HTMLElement>('[data-metric="est-total"] th')!.dataset.hint,
     ).toBe("rent + council tax + travel, 1 day a week");
+    moves.disconnect();
+    panel.dispose();
   });
 
   it("adds, drops and marks quick trip rows when only they change", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1417,14 +1593,14 @@ describe("ComparisonPanel", () => {
       );
     panel.update(without);
     expect(rows()).toEqual([]);
-    panel.update({ ...timed, only: "quickTrips" });
+    panel.update({ ...timed });
     expect(rows()).toEqual(["quick-trips", "saturday-home"]);
-    panel.update({ ...timed, quickTripPlaces: [place], only: "quickTrips" });
+    panel.update({ ...timed, quickTripPlaces: [place] });
     expect(rows()).toEqual(["quick-trips", "quick-trip-place", "saturday-home"]);
     expect(
-      root.querySelector('[id="compare-group-Quick trips"]')!.textContent,
+      root.querySelector('[data-metric="group-Quick trips"] button')!.textContent,
     ).toContain("Gym");
-    panel.update({ ...without, only: "quickTrips" });
+    panel.update({ ...without });
     expect(rows()).toEqual([]);
     panel.dispose();
   });
@@ -1433,7 +1609,7 @@ describe("ComparisonPanel", () => {
     const root = document.createElement("aside");
     const place = (name: string) => ({ name, lat: 51.5, lng: -0.1 });
     let loaded = false;
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1481,7 +1657,7 @@ describe("ComparisonPanel", () => {
   it("compares last trains home once they are known, without a full redraw", () => {
     const root = document.createElement("aside");
     const trains = new Map<string, LastTrain>();
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1497,7 +1673,7 @@ describe("ComparisonPanel", () => {
     expect(cells()).toEqual([]);
 
     trains.set(HEX_A, { leaveMins: 23 * 60 + 44 });
-    panel.update({ ...view, only: "last-train" });
+    panel.update({ ...view });
     expect(cells()).toEqual(["23:40", "\u2014"]);
     expect(root.querySelector('[data-metric="last-train"] th')!.textContent).toBe(
       "Last weeknight train home from Bank",
@@ -1508,11 +1684,11 @@ describe("ComparisonPanel", () => {
       root.querySelector('[data-metric="last-train"]')!.closest("tbody"),
     ).toBe(access!.closest("tbody"));
     trains.set(HEX_B, { leaveMins: 26 * 60 + 40, nightGapMins: 60 });
-    panel.update({ ...view, only: "last-train" });
+    panel.update({ ...view });
     expect(cells()).toEqual(["23:40", "All night (best)"]);
     // Times that look the same are a tie, as are trains that run all night.
     trains.set(HEX_A, { leaveMins: 27 * 60, nightGapMins: 30 });
-    panel.update({ ...view, only: "last-train" });
+    panel.update({ ...view });
     expect(cells()).toEqual(["All night", "All night"]);
     expect(root.querySelector('[data-metric="access"]')).toBe(access);
     panel.dispose();
@@ -1521,7 +1697,7 @@ describe("ComparisonPanel", () => {
   it("names the chosen schools and shows areas with none in range", () => {
     const root = document.createElement("aside");
     const button = document.createElement("button");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1569,7 +1745,7 @@ describe("ComparisonPanel", () => {
 
     // Keep the button when only quick trips change, and its focus otherwise.
     document.body.append(root);
-    panel.update({ ...view, only: "quickTrips" });
+    panel.update({ ...view });
     expect(row().contains(button)).toBe(true);
     button.focus();
     panel.update(view);
@@ -1580,7 +1756,7 @@ describe("ComparisonPanel", () => {
 
   it("renders the School / GP / Hospital row when only hospital times exist", () => {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1618,7 +1794,7 @@ describe("ComparisonPanel", () => {
 describe("ComparisonPanel crowding", () => {
   function mount(overrides: Partial<ComparisonPanelViewState> = {}) {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1636,7 +1812,7 @@ describe("ComparisonPanel crowding", () => {
       cancelRatePct: 0,
       p90DelayMins: 0,
     };
-        panel.update(
+    panel.update(
       makeViewState({
         comparedHexIds: [HEX_A, HEX_B, HEX_C],
         comparedExplanations: {
@@ -1691,7 +1867,7 @@ describe("ComparisonPanel explanations", () => {
   function mount(medianDownloadMbps?: number) {
     const root = document.createElement("aside");
     document.body.append(root);
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
@@ -1766,11 +1942,13 @@ describe("ComparisonPanel explanations", () => {
     panel.dispose();
   });
 
-  it("hides all but the main rows until a group is opened, and remembers", () => {
+  it("hides all but the main rows until a group is opened, and remembers", async () => {
     localStorage.setItem("lcm.openSections.v1", '["journey"]');
     const { root, panel, view } = mount();
     const group = (title: string) =>
-      root.querySelector<HTMLButtonElement>(`[id="compare-group-${title}"]`)!;
+      root.querySelector<HTMLButtonElement>(
+        `[data-metric="group-${title}"] .comparison-group__toggle`,
+      )!;
     // Styles hide the marked rows of a closed group, on screens only.
     const shown = () =>
       [...root.querySelectorAll("tbody tr")]
@@ -1788,15 +1966,25 @@ describe("ComparisonPanel explanations", () => {
     expect(group("Neighbourhood").getAttribute("aria-label")).toBe("Neighbourhood");
     expect(group("Journey").getAttribute("aria-expanded")).toBe("false");
 
-    group("Journey").focus();
-    group("Journey").click();
-    panel.update({ ...view });
-    expect(shown()).toEqual([
+    const opened = [
       ...closed.slice(0, 4),
       ...["crowding", "access"],
       ...closed.slice(4),
-    ]);
-    expect(group("Journey").getAttribute("aria-expanded")).toBe("true");
+    ];
+    const check = (rows: readonly string[], expanded: string) => {
+      expect(shown()).toEqual(rows);
+      expect(group("Journey").getAttribute("aria-expanded")).toBe(expanded);
+    };
+    // React draws a press once its event ends. Nothing else may redraw here.
+    const press = async () => {
+      group("Journey").click();
+      await Promise.resolve();
+    };
+    group("Journey").focus();
+    await press();
+    check(opened, "true");
+    panel.update({ ...view });
+    check(opened, "true");
     expect(document.activeElement).toBe(group("Journey"));
     // Keep the sections that area details left open.
     expect(localStorage.getItem("lcm.openSections.v1")).toBe(
@@ -1807,16 +1995,19 @@ describe("ComparisonPanel explanations", () => {
     const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("Full", "QuotaExceededError");
     });
-    group("Journey").click();
+    await press();
+    check(closed, "false");
     panel.update({ ...view });
-    expect(shown()).toEqual(closed);
-    group("Journey").click();
+    check(closed, "false");
+    await press();
+    check(opened, "true");
     panel.update({ ...view });
-    expect(shown()).toContain("crowding");
+    check(opened, "true");
     full.mockRestore();
-    group("Journey").click();
+    await press();
+    check(closed, "false");
     panel.update({ ...view });
-    expect(shown()).toEqual(closed);
+    check(closed, "false");
     expect(localStorage.getItem("lcm.openSections.v1")).toBe("[]");
     // Once saving works again, follow what other tabs choose.
     localStorage.setItem("lcm.openSections.v1", '["compare-group-Journey"]');
@@ -1829,7 +2020,9 @@ describe("ComparisonPanel explanations", () => {
   it("leaves a plain heading over a group whose rows all show", () => {
     const { root, panel, view } = mount();
     const heading = () =>
-      root.querySelector<HTMLButtonElement>("[id='compare-group-Neighbourhood']")!;
+      root.querySelector<HTMLButtonElement>(
+        '[data-metric="group-Neighbourhood"] .comparison-group__toggle',
+      )!;
     expect(heading().disabled).toBe(false);
     const comparedExplanations = { [HEX_A]: makeExplanation(HEX_A, { crime }) };
     panel.update({ ...view, comparedExplanations });
@@ -1852,11 +2045,65 @@ describe("ComparisonPanel explanations", () => {
     before.click();
     panel.update({ ...view });
     await new Promise((resolve) => setTimeout(resolve));
-    expect(button("crime")).not.toBe(before);
+    expect(button("crime")).toBe(before);
     expect(document.activeElement).toBe(button("crime"));
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(notes.crime);
     button("crime")!.click();
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    panel.dispose();
+  });
+
+  it("gives an open explanation its new words when a redraw changes them", () => {
+    const { panel, view, button } = mount();
+    button("group-Monthly cost")!.click();
+    const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent;
+    expect(tooltip()).toBe(costNote(false, false));
+    const [area] = Object.values(view.comparedExplanations);
+    panel.update({
+      ...view,
+      comparedExplanations: {
+        [HEX_A]: { ...area!, neighbourhood: { ...area!.neighbourhood, boroughRentTrend: null } },
+      },
+    });
+    expect(tooltip()).toBe(costNote(true, false));
+    expect(document.activeElement).toBe(button("group-Monthly cost"));
+    // A closed one stays closed when its words change back.
+    button("group-Monthly cost")!.click();
+    panel.update({ ...view });
+    expect(tooltip()).toBeUndefined();
+    panel.dispose();
+  });
+
+  it("keeps every element, scroll position and drag through a redraw", () => {
+    const { root, panel, view } = mount();
+    const press = (type: string, clientY: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        clientX: 180,
+        clientY,
+        pointerId: 1,
+        pointerType: "touch",
+      });
+    const tray = root.querySelector<HTMLElement>("#comparison-tray")!;
+    const wrap = root.querySelector(".comparison-table-wrap")!;
+    wrap.scrollTop = 120;
+    root.querySelector(".comparison-tray__header")!
+      .dispatchEvent(press("pointerdown", 320));
+    window.dispatchEvent(press("pointermove", 344));
+    // Safari drops a drag or a scroll when the element under the finger goes.
+    const before = [...root.querySelectorAll("*")];
+    const [area] = Object.values(view.comparedExplanations);
+    panel.update({
+      ...view,
+      activeMode: "p50",
+      comparedExplanations: { [HEX_A]: { ...area!, p50Mins: 51 } },
+    });
+    expect(root.querySelector('[data-metric="p50"]')!.textContent).toContain("51 min");
+    expect(before.filter((element) => !element.isConnected)).toEqual([]);
+    expect(wrap.scrollTop).toBe(120);
+    expect(tray.classList.contains("is-dragging")).toBe(true);
+    window.dispatchEvent(press("pointermove", 350));
+    expect(tray.style.transform).toBe("translateY(30px)");
     panel.dispose();
   });
 

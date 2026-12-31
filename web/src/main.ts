@@ -111,8 +111,7 @@ function bootstrap(): void {
     times,
     refreshShownQuickTrips: () => areaDetails.updateDetails("quickTrips"),
     refreshFilterControls: () => refreshFilterControls(),
-    refreshComparisonPanel: (only) =>
-      comparedAreas.refreshComparisonPanel(only),
+    refreshComparisonPanel: () => comparedAreas.refreshComparisonPanel(),
   });
   const areaFacts = createAreaFacts({
     workerClient,
@@ -123,7 +122,7 @@ function bootstrap(): void {
     },
     showLastTrains: () => {
       areaDetails.updateDetails("last-train");
-      if (state.comparisonOpen) refreshComparisonPanel("last-train");
+      if (state.comparisonOpen) refreshComparisonPanel();
     },
   });
   const { getPlaces, getLastTrain, loadNearestPlaces } = areaFacts;
@@ -438,11 +437,8 @@ function bootstrap(): void {
     if (opened) void refreshHome();
   });
 
-  /**
-   * Redraw the panels. When only the totals for every area have changed, leave
-   * out the comparison, which does not use them, as redrawing closes its menus.
-   */
-  function refreshControlPanel(only?: "totals"): void {
+  /** Redraw the panels. */
+  function refreshControlPanel(): void {
     const focused = document.activeElement;
     refreshFilterControls();
     bannerHost.classList.toggle(
@@ -458,7 +454,7 @@ function bootstrap(): void {
     refreshStatusPills();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
     refreshShortlistPanel();
-    if (only !== "totals") refreshComparisonPanel();
+    refreshComparisonPanel();
     refreshMapPickBanner();
     refreshMobileChrome();
     const active = document.activeElement;

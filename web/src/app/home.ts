@@ -21,7 +21,7 @@ export interface HomeNeeds {
   readonly times: Pick<MapTimes, "isCurrent" | "revision">;
   /** Compare the open area with home. */
   readonly showHomeInDetails: () => void;
-  readonly refreshComparisonPanel: (only: "home") => void;
+  readonly refreshComparisonPanel: () => void;
 }
 
 export function createHome({
@@ -52,7 +52,7 @@ export function createHome({
   function showHome(): void {
     controlPanel.currentHome.update(state);
     showHomeInDetails();
-    refreshComparisonPanel("home");
+    refreshComparisonPanel();
   }
 
   /**

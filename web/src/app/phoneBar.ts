@@ -1,6 +1,6 @@
 /** Draw the phone's top bar: its search box, and chips that open panels. */
 import type { CommuteMapController } from "../map/mapController";
-import { formatCompareLabel } from "../ui/comparisonPanel";
+import { formatCompareLabel } from "../ui/comparison/columns";
 import { hasNonDefaultFilters } from "../ui/controlPanel";
 import type { ShortlistPanel } from "../ui/shortlistPanel";
 import { state, type SetState } from "./store";

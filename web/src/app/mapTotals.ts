@@ -29,7 +29,7 @@ export interface MapTotalsNeeds {
   readonly areExtrasLoading: () => boolean;
   readonly isChartShown: () => boolean;
   readonly updateChart: CostChart["update"];
-  readonly refreshControlPanel: (only?: "totals") => void;
+  readonly refreshControlPanel: () => void;
   /** Check an open area against the limits again. */
   readonly refreshLimits: () => void;
 }
@@ -91,10 +91,7 @@ export function createMapTotals({
    */
   function clearOldTotalsSoon(): void {
     if (totalsDrawn) {
-      oldTotalsTimer ??= window.setTimeout(
-        () => refreshVisualLayers("totals"),
-        OLD_TOTALS_MS,
-      );
+      oldTotalsTimer ??= window.setTimeout(refreshVisualLayers, OLD_TOTALS_MS);
     }
   }
 
@@ -164,10 +161,10 @@ export function createMapTotals({
     const areaTravel = await loadAreaTravel();
     if (!areaTravel) return;
     setState({ areaTravel });
-    refreshVisualLayers("totals");
+    refreshVisualLayers();
   }
 
-  function refreshVisualLayers(only?: "totals"): void {
+  function refreshVisualLayers(): void {
     window.clearTimeout(oldTotalsTimer);
     oldTotalsTimer = undefined;
     const hexes = buildHexProperties(awaitsExtras() ? [] : state.cells, {
@@ -186,7 +183,7 @@ export function createMapTotals({
     mapController.setHexData(hexes);
     updateChart({ ...state, hexes });
     refreshLimits();
-    refreshControlPanel(only);
+    refreshControlPanel();
   }
 
   return {

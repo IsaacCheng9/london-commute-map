@@ -186,6 +186,12 @@ let dismiss: (() => void) | undefined;
 export const closeTip = (): void => dismiss?.();
 
 /** Keep the description available to screen readers even before focus. */
+export const describeNote = (name: string | null, note: string) => ({
+  "aria-label": "Explain " + name,
+  "aria-description": note,
+});
+
+/** Add a button after a label that explains it. */
 export function explain(
   label: HTMLElement,
   text: string,
@@ -194,11 +200,18 @@ export function explain(
   const button = document.createElement("button");
   button.type = "button";
   button.className = "figure-info";
-  button.setAttribute("aria-label", "Explain " + name);
-  button.setAttribute("aria-description", text);
+  for (const [key, value] of Object.entries(describeNote(name, text))) {
+    button.setAttribute(key, value);
+  }
   // Name only roles that allow it, so they are not read as "P50 Explain P50".
   if (label.matches("h2, h3, th")) label.setAttribute("aria-label", label.textContent ?? "");
   label.append(button);
+  attachNote(button);
+  return button;
+}
+
+/** Open a button's own description as a note beside it. */
+export function attachNote(button: HTMLButtonElement): void {
   attachTip(button, (tip) => {
     // Read it again, as some notes grow once their figures are known.
     const note = button.getAttribute("aria-description")!;
@@ -207,7 +220,6 @@ export function explain(
     tip.textContent = note;
     document.body.append(tip);
   });
-  return button;
 }
 
 /** Open a box beside a button on hover, focus or tap, one box at a time. */
@@ -245,11 +257,17 @@ export function attachTip(
     }
     const events = new AbortController();
     const options = { capture: true, signal: events.signal };
-    // Close detached triggers when the panel redraws without a blur event.
+    // Stay beside the button when a redraw moves it, and close if it has gone,
+    // as removing it doesn't always call blur.
     const observer = new MutationObserver(() => {
-      if (!button.isConnected) close?.();
+      if (button.isConnected) position();
+      else close?.();
     });
-    observer.observe(button.getRootNode(), { childList: true, subtree: true });
+    observer.observe(button.getRootNode(), {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
     close = dismiss = () => {
       clearTimeout(closing);
       observer.disconnect();

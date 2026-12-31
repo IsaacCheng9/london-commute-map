@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import { airConditioningNote } from "../src/ui/airConditioning";
 import {
-  ComparisonPanel,
+  createComparisonPanel,
   type ComparisonPanelViewState,
-} from "../src/ui/comparisonPanel";
+} from "../src/ui/comparison/panel";
 import { crowdingNote } from "../src/ui/crowding";
 import { lineNote, notes } from "../src/ui/figureInfo";
 import { TestCard as HexInspectorCard } from "./areaCard";
@@ -680,18 +680,20 @@ describe("figures in the panels", () => {
     await settle();
   });
 
-  it("compares how often trains run", async () => {
-    const answers = [halfHourly, uneven, tube, []];
-    setRideSource(async () => answers.shift()!);
+  function openComparison() {
     const root = document.createElement("aside");
     document.body.append(root);
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
       onToggleOpen: vi.fn(),
     });
-    const show = (explanations: HexExplanation[], engineSource = "wasm") => {
+    const show = (
+      explanations: HexExplanation[],
+      engineSource = "wasm",
+      open = true,
+    ) => {
       const ids = explanations.map((_, i) => `8919${i}`);
       panel.update({
         comparedHexIds: ids,
@@ -702,7 +704,7 @@ describe("figures in the panels", () => {
           ]),
         ),
         cells: [],
-        open: true,
+        open,
         activeMode: "scheduled",
         trip: "morning",
         times: DEFAULT_COMMUTE_TIMES,
@@ -730,6 +732,13 @@ describe("figures in the panels", () => {
           ].map((part) => part.textContent),
         );
     };
+    return { panel, show };
+  }
+
+  it("compares how often trains run", async () => {
+    const answers = [halfHourly, uneven, tube, []];
+    setRideSource(async () => answers.shift()!);
+    const { panel, show } = openComparison();
     const cells = show([
       asking(),
       asking({ workplace: "A", from: "Hub" }),
@@ -752,6 +761,60 @@ describe("figures in the panels", () => {
     // Leave the row out if no area has anything to say, and in the demo.
     expect(show([exp, exp])()).toEqual([]);
     expect(show([asking(), exp], "demo")()).toEqual([]);
+    panel.dispose();
+  });
+
+  it("drops a column's old figure when its route changes", async () => {
+    setRideSource(async () => halfHourly);
+    const { panel, show } = openComparison();
+    const cells = show([asking()]);
+    await vi.waitFor(() => expect(cells()[1]![0]).toBe("Every 30 min"));
+
+    // Change the route again while the first of its two rides is timed.
+    const replies: (() => void)[] = [];
+    setRideSource(
+      () => new Promise((resolve) => replies.push(() => resolve(tube))),
+    );
+    const old = asking({ to: "Hub" }, { from: "Hub" });
+    show([old]);
+    await settle();
+    expect(cells()[1]).toEqual(["\u2026"]);
+    show([asking()]);
+    replies[0]!();
+    await settle();
+    expect(cells()[1]).toEqual(["\u2026"]);
+    // The second reply is for the new route, as the old one's was dropped.
+    expect(replies).toHaveLength(2);
+    // The old route has no answer, so going back to it must not show one.
+    show([old]);
+    expect(cells()[1]).toEqual(["\u2026"]);
+    const latest = asking();
+    show([latest]);
+    replies[1]!();
+    await settle();
+    expect(cells()[1]).toEqual(["\u2026"]);
+    expect(replies).toHaveLength(3);
+    replies[2]!();
+    await vi.waitFor(() => expect(cells()[1]).toEqual(["Every 2\u20133 min"]));
+    panel.dispose();
+  });
+
+  it("times no more rides once the comparison closes", async () => {
+    let answer = () => {};
+    const source = vi.fn(
+      () =>
+        new Promise<typeof tube>((resolve) => (answer = () => resolve(tube))),
+    );
+    setRideSource(source);
+    const { panel, show } = openComparison();
+    const area = asking({ to: "Hub" }, { from: "Hub" });
+    show([area]);
+    await settle();
+    expect(source).toHaveBeenCalledOnce();
+    show([area], "wasm", false);
+    answer();
+    await settle();
+    expect(source).toHaveBeenCalledOnce();
     panel.dispose();
   });
 });
