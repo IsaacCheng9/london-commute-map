@@ -1548,6 +1548,9 @@ def shop_kind(tags: Any) -> str | None:
     Returns:
         `"supermarket"`, `"convenience"`, or None for any other place.
     """
+    # Other values name the shop that was here before.
+    if tags.get("disused:shop") == "yes":
+        return None
     shop = tags.get("shop")
     if shop == "convenience":
         return "convenience"
@@ -1559,10 +1562,11 @@ def shop_kind(tags: Any) -> str | None:
     chain = next((name for name in _MAJOR_SUPERMARKETS if f" {name} " in label), None)
     if shop == "frozen_food":
         return "supermarket" if chain in _FROZEN_SUPERMARKETS else None
-    text = " ".join(labels)
+    # Some small shops say so only here, as in 'Little Waitrose Crouch End'.
+    other_labels = [_plain_words(tags.get(key)) for key in ("branch", "alt_name")]
+    text = " ".join((*labels, *other_labels))
     if shop == "department_store":
         # Only some of these M&S shops sell food, and few have a tag for it.
-        text += _plain_words(tags.get("branch"))
         is_food = tags.get("food") == "yes" or " food" in text
         is_m_and_s = chain is not None and chain.startswith(("m and s", "marks"))
         return "supermarket" if is_m_and_s and is_food else None

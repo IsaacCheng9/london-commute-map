@@ -1079,7 +1079,7 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
     (LCMW v1), optional `timetable_buses.bin` (LCMT v1) +
     `h3_walks_buses.bin` (LCMW v1), optional `crime.bin` (LCMC v1), and
     optional `neighbourhood.bin` (LCMN v1-v5) with its optional `places.bin`
-    (LCMP v1), and verifies cross-file consistency:
+    (LCMP v1-v2), and verifies cross-file consistency:
       - `walks.num_stations <= timetable.num_stops`
       - `manifest.stations == walks.num_stations`
       - `manifest.hexes == len(walks.hex_h3_indices)`

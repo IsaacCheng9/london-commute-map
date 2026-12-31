@@ -826,6 +826,32 @@ def test_tells_supermarkets_from_convenience_stores(
     assert shop_kind(tags) == kind
 
 
+@pytest.mark.parametrize(
+    ("brand", "extra"),
+    [
+        ("Waitrose & Partners", {"branch": "Little Waitrose Crouch End"}),
+        ("Waitrose & Partners", {"alt_name": "Little Waitrose Hampton"}),
+        ("Tesco", {"branch": "Romford Collier Row Metro"}),
+    ],
+)
+def test_finds_a_small_shop_by_its_branch_or_other_name(
+    brand: str, extra: dict[str, str]
+) -> None:
+    """Read every tag that may say a shop is small."""
+    tags = {"shop": "supermarket", "brand": brand, "name": brand}
+    assert shop_kind(tags) == "supermarket"
+    assert shop_kind({**tags, **extra}) == "convenience"
+
+
+@pytest.mark.parametrize("shop", ["supermarket", "convenience", "frozen_food"])
+def test_leaves_out_a_shop_marked_as_disused(shop: str) -> None:
+    """Keep an open shop whose tag names the shop that was there before."""
+    tags = {"shop": shop, "brand": "Iceland"}
+    assert shop_kind({**tags, "disused:shop": "yes"}) is None
+    assert shop_kind({**tags, "disused:shop": "supermarket"}) == shop_kind(tags)
+    assert shop_kind(tags) is not None
+
+
 def test_counts_an_m_and_s_department_store_only_if_it_sells_food() -> None:
     """Need a tag to say so, because many of them only sell clothes."""
     tags = {"shop": "department_store", "brand": "Marks & Spencer"}
