@@ -148,7 +148,13 @@ def test_streets_in_the_sea_are_an_error(
     # The end of each street marks nine points.
     monkeypatch.setattr(green_space, "_MAX_STREETS_IN_SEA", 9)
     streets = [(STREET, (up, up, 425, 425)) for up in (-425, 425)]
-    assert _share(tmp_path, SEA_STARTS, streets[0], street=False) == 0
+    # Streets on dry land or by inland water don't count.
+    others = [
+        (STREET, (-425, -425, -825, -825)),
+        (STREET, (425, 425, -825, -825)),
+        ("natural=water", (325, 525, -925, -725)),
+    ]
+    assert _share(tmp_path, SEA_STARTS, *others, streets[0], street=False) == 0
     with pytest.raises(NeighbourhoodSourceError, match="puts 18 points"):
         _share(tmp_path, SEA_STARTS, *streets, street=False)
 
