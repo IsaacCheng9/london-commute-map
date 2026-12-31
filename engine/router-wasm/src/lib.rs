@@ -5,15 +5,18 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use router_core::frequency::{mins_lost, ride_frequency};
 use router_core::monte_carlo::{
     AccessMode, AccessUnionIndex, HexExplanation, HexRoutes, MonteCarloHexResult,
     MonteCarloStationResult, collect_hex_routes, combine_dual_hex_results, explain_hex,
     explain_hex_from_results_with_max_walk, explain_union_hex_from_results, plan_and_simulate,
     project_monte_carlo_to_hexes, project_monte_carlo_to_hexes_with_max_walk,
-    project_monte_carlo_to_union_hexes, run_monte_carlo_sequential,
+    project_monte_carlo_to_union_hexes, project_to_hexes_with_max_walk, project_to_union_hexes,
+    run_monte_carlo_sequential,
 };
 use router_core::raptor::{
-    DEFAULT_MAX_ROUNDS, QueryError, QueryMode, RaptorQuery, RaptorResult, list_journeys,
+    DEFAULT_MAX_ROUNDS, QueryError, QueryMode, RaptorQuery, RaptorResult, UNREACHABLE,
+    list_journeys, run_raptor_first_arrival,
 };
 use router_core::snapshot::{
     DelayTable, MAX_STOP_TIME_MINS, MAX_WALK_MINS, RentTable, Timetable, WalkTable,
@@ -806,6 +809,99 @@ impl WasmRouter {
             .map_err(|err| JsValue::from_str(&err.to_string()))
     }
 
+    /// Time one ride of a scheduled journey, given where it boards and alights.
+    ///
+    /// Return the minutes lost by missing it, services an hour, then each gap
+    /// between services, as in `router_core::frequency`. The first is 65535,
+    /// and there are no gaps, where the snapshot can't tell.
+    ///
+    /// The journey ends at `arrival_mins`, at the best of `office_stops`, each
+    /// with its walk, or in `home_hex` when going home. Allow `max_changes`
+    /// after this ride.
+    #[wasm_bindgen]
+    pub fn ride_timing(
+        &self,
+        board_stop: u16,
+        alight_stop: u16,
+        departure_mins: u16,
+        arrival_mins: u16,
+        window_mask: u8,
+        max_changes: u8,
+        office_stops: &[u16],
+        office_walks: &[u8],
+        home_hex: Option<u32>,
+        access_mode: u8,
+        max_access_mins: u8,
+    ) -> Result<Vec<u16>, String> {
+        let num_stops = self.timetable.num_stops();
+        if let Some(&stop_id) = office_stops
+            .iter()
+            .chain([&board_stop, &alight_stop])
+            .find(|&&stop| usize::from(stop) >= num_stops)
+        {
+            return Err(QueryError::StopOutOfBounds { stop_id, num_stops }.to_string());
+        }
+        let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
+        let target_stops = [board_stop];
+        let lost = mins_lost(window_mask, departure_mins, arrival_mins, |time_mins| {
+            let query = build_query(
+                &target_stops,
+                QueryMode::DepartAfter as u8,
+                time_mins,
+                window_mask,
+                Some(max_changes),
+            )?;
+            let found =
+                run_raptor_first_arrival(&self.timetable, &query).map_err(|e| e.to_string())?;
+            let arrivals: Vec<u16> = found
+                .departures
+                .iter()
+                .zip(&found.durations)
+                .map(|(&departure, &mins)| departure.saturating_add(mins))
+                .collect();
+            let end = match home_hex {
+                None => office_stops
+                    .iter()
+                    .zip(office_walks)
+                    .map(|(&stop, &walk)| arrivals[usize::from(stop)].saturating_add(walk.into()))
+                    .min(),
+                Some(hex) => match access {
+                    ResolvedAccess::Single { table, .. } => {
+                        project_to_hexes_with_max_walk(&arrivals, table, max_access_mins)
+                    }
+                    ResolvedAccess::Union {
+                        walks,
+                        max_walk_mins,
+                        extra,
+                        ..
+                    } => project_to_union_hexes(
+                        &arrivals,
+                        walks,
+                        &extra.table,
+                        &extra.union_index,
+                        max_walk_mins,
+                        max_access_mins,
+                    ),
+                }
+                .get(hex as usize)
+                .copied(),
+            };
+            Ok::<_, String>(end.unwrap_or(UNREACHABLE))
+        })?;
+        let mut result = vec![lost.unwrap_or(UNREACHABLE)];
+        if let Some(frequency) = ride_frequency(
+            &self.timetable,
+            window_mask,
+            board_stop,
+            alight_stop,
+            departure_mins,
+        ) {
+            result.push(frequency.per_hour);
+            result.extend(frequency.gaps_mins);
+        }
+        Ok(result)
+    }
+
     /// Return the scheduled legs behind every hex, once per home station, as
     /// `{ hex_routes, routes, uses_extra }`. `hex_routes` follows
     /// `hex_h3_indices_for_access(access_mode)`, with 65535 for no station.
@@ -888,7 +984,10 @@ mod tests {
     use router_core::fixtures::{TimetableBuilder, build_london_validation_fixture};
     use router_core::monte_carlo::NO_ROUTE;
     use router_core::raptor::UNREACHABLE;
-    use router_core::snapshot::{DelayTable, RentTable, TransitMode, WINDOW_WEEKDAY_AM, WalkTable};
+    use router_core::snapshot::{
+        DelayTable, RentTable, TransitMode, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM,
+        WINDOW_WEEKDAY_PM, WalkTable,
+    };
 
     use super::{MAX_KEPT_SEARCHES, WasmRouter};
 
@@ -1692,6 +1791,126 @@ mod tests {
             Some(4),
         );
         assert!(too_many.unwrap_err().contains("max_changes"));
+    }
+
+    #[test]
+    fn wasm_router_times_a_ride() {
+        let mut b = TimetableBuilder::new();
+        let [home, hub, office, far_office] =
+            ["Home", "Hub", "Office", "Far Office"].map(|name| b.add_stop(name));
+        let mut add = |name, stops: &[u16], first: u16, ride: u16, every: usize| {
+            for (window, start) in [(WINDOW_WEEKDAY_AM, 360), (WINDOW_WEEKDAY_PM, 960)] {
+                let route = b.add_route(name, TransitMode::Tube, 1, stops.to_vec());
+                for dep in (start + first..start + 240).step_by(every) {
+                    let times = vec![dep, dep + ride];
+                    b.add_trip(route, window, 0, times.clone(), times);
+                }
+            }
+        };
+        // Meet a half-hourly train with a Tube every 5 minutes.
+        add("Train", &[home, hub], 0, 20, 30);
+        add("Tube", &[hub, office], 2, 5, 5);
+        // Run straight to an office further away, ten minutes later.
+        add("Direct", &[home, far_office], 10, 25, 30);
+        // Take less time but arrive later, so the first to arrive must win.
+        add("Express", &[home, far_office], 28, 22, 30);
+        add("Back", &[office, home], 0, 25, 20);
+        let timetable = b.build().unwrap();
+        let hexes = vec![0x8919_5da0_0000_0001u64, 0x8919_5da0_0000_0002u64];
+        let walks = WalkTable {
+            flags: 0,
+            hex_h3_indices: hexes.clone(),
+            station_edge_offsets: vec![0, 1, 1, 2, 2],
+            edge_hex_ids: vec![0, 1],
+            edge_walk_mins: vec![5, 5],
+        };
+        let delays = DelayTable {
+            flags: 0,
+            p_cancel_bps: vec![0],
+            delay_quantiles_s: vec![0; 9],
+        };
+        let rents = RentTable {
+            flags: 0,
+            hex_h3_indices: hexes,
+            median_rent_gbp: vec![0; 2],
+            median_rent_1bed_gbp: vec![0; 2],
+            median_rent_2bed_gbp: vec![0; 2],
+            median_rent_3bed_gbp: vec![0; 2],
+            median_price_k_gbp: vec![0; 2],
+            price_sales_count: vec![0; 2],
+            last_sold_days: vec![0; 2],
+        };
+        let walks = walks.to_bytes().unwrap();
+        let mut router = WasmRouter::from_snapshot_slices(
+            &timetable.to_bytes().unwrap(),
+            &delays.to_bytes().unwrap(),
+            &walks,
+            &rents.to_bytes().unwrap(),
+        )
+        .unwrap();
+        router.load_cycles_slice(&walks).unwrap();
+
+        let morning =
+            |[board, alight]: [u16; 2], arrival, window, changes, ends: &[u16], walks: &[u8]| {
+                router.ride_timing(
+                    board, alight, 480, arrival, window, changes, ends, walks, None, 0, 30,
+                )
+            };
+        let train = |arrival, changes, ends: &[u16], walks: &[u8]| {
+            morning(
+                [home, hub],
+                arrival,
+                WINDOW_WEEKDAY_AM,
+                changes,
+                ends,
+                walks,
+            )
+            .unwrap()
+        };
+        // Leave at 08:00 and arrive at 08:31, or go half an hour later.
+        assert_eq!(train(511, 3, &[office], &[4]), [30, 2, 30, 30]);
+        // Take the direct train at 08:10 instead, despite its longer walk.
+        let both = [office, far_office];
+        assert_eq!(train(511, 3, &both, &[4, 12]), [16, 2, 30, 30]);
+        // Lose nothing if that arrives before the journey shown.
+        assert_eq!(train(530, 3, &both, &[4, 12]), [0, 2, 30, 30]);
+        // Say so if no allowed route reaches the office at all.
+        assert_eq!(train(511, 0, &[office], &[4]), [UNREACHABLE, 2, 30, 30]);
+
+        // Go home to an area by any kind of access.
+        for access_mode in 0..=2 {
+            let evening = |hex, max_access| {
+                router
+                    .ride_timing(
+                        office,
+                        home,
+                        1040,
+                        1070,
+                        WINDOW_WEEKDAY_PM,
+                        3,
+                        &[],
+                        &[],
+                        Some(hex),
+                        access_mode,
+                        max_access,
+                    )
+                    .unwrap()
+            };
+            assert_eq!(evening(0, 30), [20, 3, 20, 20, 20, 20]);
+            // Miss the area if its only station is too far away.
+            assert_eq!(evening(0, 4)[0], UNREACHABLE);
+            assert_eq!(evening(9, 30)[0], UNREACHABLE);
+        }
+
+        // Say nothing outside the hours that the timetable covers.
+        for window in [WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_PM] {
+            let result = morning([home, hub], 511, window, 3, &[office], &[4]);
+            assert_eq!(result.unwrap(), [UNREACHABLE]);
+        }
+        for (ride, end) in [([4, hub], office), ([home, 4], office), ([home, hub], 4)] {
+            let result = morning(ride, 511, WINDOW_WEEKDAY_AM, 3, &[end], &[4]);
+            assert!(result.unwrap_err().contains("out of bounds"));
+        }
     }
 
     /// Display a mode through its serde unit-variant name.
