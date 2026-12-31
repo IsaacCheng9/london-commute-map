@@ -2440,6 +2440,114 @@ describe("HexInspectorCard explanations", () => {
   });
 });
 
+describe("HexInspectorCard TfL link", () => {
+  const homeCoords = [-0.207, 51.801] as const;
+  const draw = (
+    changes: Partial<HexExplanation>,
+    trip: "morning" | "evening" = "morning",
+    pinB: ResolvedPin | null = null,
+  ) => {
+    const container = document.createElement("div");
+    new HexInspectorCard(container, vi.fn()).render(
+      makeExplanation({ homeCoords, ...changes }),
+      "scheduled",
+      trip,
+      PIN_A,
+      pinB,
+      "wasm",
+      { morningArriveMins: 510, eveningDepartMins: 1095 },
+    );
+    return [...container.querySelectorAll<HTMLAnchorElement>(".tfl-check a")];
+  };
+  const read = (link: HTMLAnchorElement) => {
+    const query = new URL(link.href).searchParams;
+    return ["Time", "TimeIs", "InputFrom", "InputTo"].map((k) => query.get(k));
+  };
+
+  it("ends the journey's steps with a link for the chosen time", () => {
+    const [morning, ...others] = draw({});
+    expect(others).toEqual([]);
+    expect(morning!.closest("section")!.lastElementChild).toBe(
+      morning!.parentElement,
+    );
+    expect(read(morning!)).toEqual([
+      "0830",
+      "arriving",
+      "51.8010,-0.2070",
+      "51.5308,-0.1238",
+    ]);
+    const evening = draw({}, "evening")[0]!;
+    expect(evening.textContent).toBe(
+      "Check this journey on TfL from King's Cross",
+    );
+    expect(read(evening)).toEqual([
+      "1815",
+      "departing",
+      "51.5308,-0.1238",
+      "51.8010,-0.2070",
+    ]);
+  });
+
+  it("moves the day on when clicked in a tab left open", () => {
+    vi.useFakeTimers({ now: new Date("2027-02-01T12:00:00Z") });
+    try {
+      const [link] = draw({});
+      expect(link!.href).toContain("Date=20270202");
+      vi.setSystemTime(new Date("2027-02-08T12:00:00Z"));
+      link!.dispatchEvent(new MouseEvent("click", { cancelable: true }));
+      expect(link!.href).toContain("Date=20270209");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("links each of two workplaces, except one within a walk", () => {
+    const pinBLegs = makeExplanation().legs;
+    const both = draw({ pinBLegs, pinBWalkMins: 9 }, "morning", PIN_B);
+    expect(both.map((link) => [link.textContent, read(link)[3]])).toEqual([
+      ["Check this journey on TfL to King's Cross", "51.5308,-0.1238"],
+      ["Check this journey on TfL to Canary Wharf", "51.5035,-0.0195"],
+    ]);
+    const near = { pinBLegs, pinBWalkMins: 9, directWalkMins: 25 };
+    expect(
+      draw(near, "morning", PIN_B).map((link) => read(link)[3]),
+    ).toEqual(["51.5035,-0.0195"]);
+    const nearB = { pinBLegs, pinBWalkMins: 9, pinBDirectWalkMins: 25 };
+    expect(
+      draw(nearB, "morning", PIN_B).map((link) => read(link)[3]),
+    ).toEqual(["51.5308,-0.1238"]);
+  });
+
+  it("starts from each workplace's own station when only one needs a drive", () => {
+    const [leg] = makeExplanation().legs;
+    const pinBLegs = [{ ...leg!, fromCoords: [-0.19, 51.82] as const }];
+    const [onlyA] = draw({
+      legs: pinBLegs,
+      pinAAccessMode: "drive",
+      bestStationName: "Hatfield",
+      pinBStationName: "Welwyn North",
+    });
+    expect(onlyA!.parentElement!.textContent).toContain("Starts at Hatfield,");
+    const links = draw(
+      {
+        pinBLegs,
+        pinBWalkMins: 9,
+        pinBAccessMode: "drive",
+        pinBStationName: "Welwyn North",
+      },
+      "morning",
+      PIN_B,
+    );
+    expect(links.map((link) => read(link)[2])).toEqual([
+      "51.8010,-0.2070",
+      "51.8200,-0.1900",
+    ]);
+    expect(links[1]!.parentElement!.textContent).toContain(
+      "Starts at Welwyn North, leaving out your drive.",
+    );
+  });
+});
+
 describe("HexInspectorCard crowding", () => {
   function mount(engine: "wasm" | "demo") {
     const container = document.createElement("aside");
