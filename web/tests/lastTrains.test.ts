@@ -63,6 +63,7 @@ describe("the last train line", () => {
     );
     const note = line.querySelector(".figure-info")!.getAttribute("aria-description");
     for (const text of [
+      "skips a last journey that takes over 30 minutes longer than usual",
       "one weeknight's timetable",
       "Engineering work can make the real last train earlier or later",
       "check before you travel",

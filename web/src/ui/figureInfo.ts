@@ -56,7 +56,7 @@ export const notes = {
   no2:
     "NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
   lastTrain:
-    "The latest you can leave work and still get home by train, with the walks and changes you allow, rounded down to 5 minutes. It comes from one weeknight's timetable, Monday to Thursday. Engineering work can make the real last train earlier or later, so check before you travel. Buses aren't counted, and night buses may run later.",
+    "The latest you can leave work and still get home by train, with the walks and changes you allow, rounded down to 5 minutes. It skips a last journey that takes over 30 minutes longer than usual. It comes from one weeknight's timetable, Monday to Thursday. Engineering work can make the real last train earlier or later, so check before you travel. Buses aren't counted, and night buses may run later.",
   saturdayHome:
     "Home from Soho is the door-to-door time of the shortest journey home that leaves between 23:30 and around midnight on a Saturday. It is always the timetabled time, because delays that late aren't known.",
 };
