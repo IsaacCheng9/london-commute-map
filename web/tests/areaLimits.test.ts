@@ -752,6 +752,34 @@ describe("area limits in the app", () => {
     }
   });
 
+  it("keeps an open comparison menu while the new totals arrive", async () => {
+    const hexes = ["clapham_junction", "st_albans"].map(
+      (id) => engine.getStationHex(id)!,
+    );
+    await start(`?cmp=${hexes.join(",")}&compare=1&overlay=total&maxTotal=1750`);
+    vi.useFakeTimers();
+    const late: WorkerResponse[] = [];
+    held = late;
+    drawn.length = 0;
+    const menu = (name: string) =>
+      el<HTMLSelectElement>(`#comparison-panel select[aria-label="${name}"]`);
+    menu("Days in the office").value = "1";
+    menu("Days in the office").dispatchEvent(new Event("change"));
+
+    // Moving a menu to a new row closes its list of choices.
+    const railcardRow = () => menu("Railcard").closest("tr");
+    const row = railcardRow();
+    expect(row).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(drawn).toHaveLength(1);
+    expect(railcardRow()).toBe(row);
+    held = null;
+    late.forEach(receive);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(drawn).toHaveLength(2);
+    expect(railcardRow()).toBe(row);
+  });
+
   it("prices travel again for a new railcard", async () => {
     const hex = engine.getStationHex("clapham_junction")!;
     await start(`?hex=${hex}&overlay=total`);
