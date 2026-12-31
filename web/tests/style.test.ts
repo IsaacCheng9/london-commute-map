@@ -62,6 +62,11 @@ it("keeps touch-screen fields at 16px so iOS does not zoom on focus", async () =
   }
 });
 
+it("leaves the TfL link and its note out of print", async () => {
+  const [, print] = (await readStylesCss()).split("@media print");
+  expect(print).toMatch(/\.tfl-check,[^{}]*\{\s*display: none !important;/);
+});
+
 it("prints every closed section in full", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   expect(print).toMatch(/\.fold::details-content \{\s*content-visibility: visible;/);

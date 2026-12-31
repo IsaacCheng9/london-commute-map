@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import {
-  buildTflJourneyUrl,
   buildTflLink,
   describeTflCheck,
   nextTypicalDay,
@@ -39,7 +38,7 @@ const shown = (changes: Partial<ShownJourney> = {}): ShownJourney => ({
 });
 
 const urlFor = (changes: Partial<ShownJourney> = {}) =>
-  buildTflJourneyUrl(describeTflCheck(shown(changes))!.journey, NOW);
+  describeTflCheck(shown(changes), NOW)!.href;
 
 describe("nextTypicalDay", () => {
   it.each([
@@ -86,10 +85,10 @@ describe("TfL journey link", () => {
     (accessMode) => {
       const station = { accessMode, stationName: "Welwyn North" };
       const legs = [leg(WGC, HOME), leg(HOME, KINGS_CROSS)];
-      const morning = describeTflCheck(shown({ ...station, legs }))!;
-      expect(morning.journey.from).toEqual(WGC);
+      const morning = describeTflCheck(shown({ ...station, legs }), NOW)!;
+      expect(morning.href).toContain("&InputFrom=51.8011,-0.2041&");
       expect(morning.note).toBe(
-        `Starts at Welwyn North, as TfL can't include your ${accessMode}.`,
+        `Starts at Welwyn North, leaving out your ${accessMode}.`,
       );
       const evening = describeTflCheck(
         shown({
@@ -97,23 +96,31 @@ describe("TfL journey link", () => {
           homebound: true,
           legs: [leg(KINGS_CROSS, HOME), leg(HOME, WGC)],
         }),
+        NOW,
       )!;
-      expect(evening.journey.to).toEqual(WGC);
+      expect(evening.href).toMatch(/&InputTo=51\.8011,-0\.2041$/);
       expect(evening.note).toBe(
-        `Ends at Welwyn North, as TfL can't include your ${accessMode}.`,
+        `Ends at Welwyn North, leaving out your ${accessMode}.`,
       );
     },
   );
 
-  it("says that it leaves out a walk to an office it can't place", () => {
+  it("leaves out a walk to an office it can't place, and its minutes", () => {
     const pin = { ...shown().pin, hubId: "kings-cross", officeWalkMins: 8 };
-    expect(describeTflCheck(shown({ pin }))!.note).toBe(
+    const morning = describeTflCheck(shown({ pin }), NOW)!;
+    expect(morning.href).toContain("&Time=0852&TimeIs=arriving&");
+    expect(morning.note).toBe(
       "Leaves out your 8 min walk to your office from King's Cross.",
     );
-    expect(describeTflCheck(shown({ pin, homebound: true }))!.note).toBe(
+    const evening = describeTflCheck(
+      shown({ pin, homebound: true, mins: 1050 }),
+      NOW,
+    )!;
+    expect(evening.href).toContain("&Time=1738&TimeIs=departing&");
+    expect(evening.note).toBe(
       "Leaves out your 8 min walk from your office to King's Cross.",
     );
-    expect(describeTflCheck(shown())!.note).toBe("");
+    expect(describeTflCheck(shown(), NOW)!.note).toBe("");
   });
 
   it("is left out without a journey, a start or a need for transport", () => {
@@ -127,7 +134,7 @@ describe("TfL journey link", () => {
     const link = (buildTflLink(shown()) as HTMLElement).querySelector("a")!;
     expect(link.target).toBe("_blank");
     expect(link.rel).toBe("noopener noreferrer");
-    expect(link.textContent).toBe("Check this journey to King's Cross on TfL");
+    expect(link.textContent).toBe("Check this journey on TfL to King's Cross");
     expect([...new URL(link.href).searchParams.keys()]).toEqual([
       "IsAsync",
       "JpType",

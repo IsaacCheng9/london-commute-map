@@ -2488,13 +2488,17 @@ describe("HexInspectorCard TfL link", () => {
     const pinBLegs = makeExplanation().legs;
     const both = draw({ pinBLegs, pinBWalkMins: 9 }, "morning", PIN_B);
     expect(both.map((link) => [link.textContent, read(link)[3]])).toEqual([
-      ["Check this journey to King's Cross on TfL", "51.5308,-0.1238"],
-      ["Check this journey to Canary Wharf on TfL", "51.5035,-0.0195"],
+      ["Check this journey on TfL to King's Cross", "51.5308,-0.1238"],
+      ["Check this journey on TfL to Canary Wharf", "51.5035,-0.0195"],
     ]);
     const near = { pinBLegs, pinBWalkMins: 9, directWalkMins: 25 };
     expect(
       draw(near, "morning", PIN_B).map((link) => read(link)[3]),
     ).toEqual(["51.5035,-0.0195"]);
+    const nearB = { pinBLegs, pinBWalkMins: 9, pinBDirectWalkMins: 25 };
+    expect(
+      draw(nearB, "morning", PIN_B).map((link) => read(link)[3]),
+    ).toEqual(["51.5308,-0.1238"]);
   });
 
   it("starts from each workplace's own station when only one needs a drive", () => {
@@ -2515,7 +2519,7 @@ describe("HexInspectorCard TfL link", () => {
       "51.8200,-0.1900",
     ]);
     expect(links[1]!.parentElement!.textContent).toContain(
-      "Starts at Welwyn North, as TfL can't include your drive.",
+      "Starts at Welwyn North, leaving out your drive.",
     );
   });
 });

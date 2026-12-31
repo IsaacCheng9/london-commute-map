@@ -8,13 +8,6 @@ import {
 
 type LngLat = readonly [number, number];
 
-export interface TflJourney {
-  readonly from: LngLat;
-  readonly to: LngLat;
-  readonly timeIs: "arriving" | "departing";
-  readonly mins: number;
-}
-
 /** One workplace's journey, as area details show it. */
 export interface ShownJourney {
   readonly pin: PinInput;
@@ -57,29 +50,19 @@ export function nextTypicalDay(now: Date): string {
   return day.toISOString().slice(0, 10).replaceAll("-", "");
 }
 
-/** Build the address of a journey in TfL's planner. */
-export function buildTflJourneyUrl(
-  { from, to, timeIs, mins }: TflJourney,
-  now: Date,
-): string {
-  // Four decimal places are about 10 m, and TfL wants the latitude first.
-  const place = ([lng, lat]: LngLat) => `${lat.toFixed(4)},${lng.toFixed(4)}`;
-  const time = formatClockMins(mins).replace(":", "");
-  return `https://tfl.gov.uk/plan-a-journey/results?IsAsync=true&JpType=publictransport&Date=${nextTypicalDay(now)}&Time=${time}&TimeIs=${timeIs}&InputFrom=${place(from)}&InputTo=${place(to)}`;
-}
-
 /**
- * Choose what to ask TfL's planner for, and say how it differs from the
- * journey shown. Return null if there is no train or bus to check, or if the
- * workplace is close enough to walk to.
+ * Build the address of a journey in TfL's planner, and say what it leaves out.
+ * Return null if there is no train or bus to check, or if the workplace is
+ * close enough to walk to.
  */
 export function describeTflCheck(
   journey: ShownJourney,
-): { readonly journey: TflJourney; readonly note: string } | null {
+  now: Date,
+): { readonly href: string; readonly note: string } | null {
   const { pin, homebound, mins, accessMode, legs } = journey;
   if (legs.length === 0 || journey.directWalkMins !== undefined) return null;
-  // The planner can only cycle all the way and cannot drive, so compare from
-  // the station instead. From home, it would suggest a different journey.
+  // Check only the trains and buses after a cycle or drive to a station. From
+  // home, the planner could choose another station and so another journey.
   const usesStation = accessMode !== "walk";
   const home = !usesStation
     ? journey.homeCoords
@@ -87,28 +70,33 @@ export function describeTflCheck(
       ? legs.at(-1)!.toCoords
       : legs[0]!.fromCoords;
   if (!home) return null;
-  const work: LngLat = [pin.lng, pin.lat];
-  const [from, to] = homebound ? [work, home] : [home, work];
+  // Four decimal places are about 10 m, and TfL wants the latitude first.
+  const place = ([lng, lat]: LngLat) => `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const ends = [place(home), place([pin.lng, pin.lat])];
+  const [from, to] = homebound ? ends.reverse() : ends;
+  // Only the length of an added office walk is known, not where the office
+  // is. Ask for the time at the workplace's station instead.
+  const walk = pin.officeWalkMins ?? 0;
+  const time = formatClockMins(homebound ? mins + walk : mins - walk);
   const notes = [
     usesStation &&
-      `${homebound ? "Ends" : "Starts"} at ${journey.stationName}, as TfL can't include your ${accessMode}.`,
-    // Only the length of this walk is known, not where the office is.
-    pin.officeWalkMins &&
-      `Leaves out your ${pin.officeWalkMins} min walk ${homebound ? "from your office to" : "to your office from"} ${pin.label}.`,
+      `${homebound ? "Ends" : "Starts"} at ${journey.stationName}, leaving out your ${accessMode}.`,
+    walk > 0 &&
+      `Leaves out your ${walk} min walk ${homebound ? "from your office to" : "to your office from"} ${pin.label}.`,
   ];
   return {
-    journey: { from, to, timeIs: homebound ? "departing" : "arriving", mins },
+    href: `https://tfl.gov.uk/plan-a-journey/results?IsAsync=true&JpType=publictransport&Date=${nextTypicalDay(now)}&Time=${time.replace(":", "")}&TimeIs=${homebound ? "departing" : "arriving"}&InputFrom=${from}&InputTo=${to}`,
     note: notes.filter(Boolean).join(" "),
   };
 }
 
 /** Build the link that ends a journey's steps, or nothing without one. */
 export function buildTflLink(shown: ShownJourney): HTMLElement | string {
-  const check = describeTflCheck(shown);
+  const check = describeTflCheck(shown, new Date());
   if (!check) return "";
   const link = document.createElement("a");
   link.className = "home-link";
-  link.href = buildTflJourneyUrl(check.journey, new Date());
+  link.href = check.href;
   link.target = "_blank";
   // Leave out the referrer too, as property links do.
   link.rel = "noopener noreferrer";
@@ -116,7 +104,7 @@ export function buildTflLink(shown: ShownJourney): HTMLElement | string {
   const place = document.createElement("span");
   place.className = "sr-only";
   place.textContent = ` ${shown.homebound ? "from" : "to"} ${shown.pin.label}`;
-  link.append("Check this journey", place, " on TfL");
+  link.append("Check this journey on TfL", place);
   const root = document.createElement("p");
   root.className = "inspector-disclosure__text tfl-check";
   root.append(link, check.note && ` ${check.note}`);
