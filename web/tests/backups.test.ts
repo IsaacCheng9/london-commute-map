@@ -64,8 +64,11 @@ type Backup = readonly [
   lateMins?: number,
 ];
 
-/** The same by another station, and where its first train is if not there. */
-type OtherWay = readonly [name: string, backup: Backup, boards?: string];
+/** The same by another station, where its first train is, and its rides. */
+type OtherWay = readonly [
+  ...[name: string, backup: Backup, boards?: string],
+  rides?: readonly string[],
+];
 
 /**
  * Start a worker with an engine that gives these routes, each taking 30 minutes
@@ -122,7 +125,8 @@ async function startWorker(
     const leftOut = [...(args[10] as Uint16Array)].map((id) => STOPS[id]);
     const other = others![args[1]]!.find(([name]) => !leftOut.includes(name));
     if (!other) return explain(trip, [], [65535]);
-    return explain(trip, ["Northern line to Bank"], other[1], other[0], other[2]);
+    const [name, backup, boards, rides = ["Northern line to Bank"]] = other;
+    return explain(trip, rides, backup, name, boards);
   });
   const messages: WorkerResponse[] = [];
   let finishPlaces = () => {};
@@ -259,14 +263,59 @@ describe("the best journey by another station", () => {
     expect(otherStation).toMatchObject({ stationName: "Home Lane" });
   });
 
-  it("takes Bank and Monument as one place, but not Home and Home Lane", async () => {
+  it("looks past both places that a usual journey by bus and train uses", async () => {
+    // Its train is at Euston, as is the one that the bus from Bank goes to.
+    const rides = ["Bus 73", ...TUBE];
     const some: readonly OtherWay[] = [
-      ["Bank", [31], "Home"],
-      ["Monument", [32]],
-      ["Home Lane", [33]],
+      ["Home DLR", [30]],
+      ["Bank", [31], "Bank", rides],
+      ["Angel", [33]],
     ];
+    const { otherStation } = await find(some, {}, rides);
+    expect(otherStation).toMatchObject({ stationName: "Angel" });
+  });
+
+  it("takes Bank and Monument as one place, but not Home and Home Lane", async () => {
+    const some: readonly OtherWay[] = [["Home Lane", [31], "Home"], ["Bank", [32], "Monument"]];
+    expect((await find(some)).otherStation).toMatchObject({ stationName: "Bank" });
+  });
+
+  const TRAIN = "Northern line to Bank";
+  it.each<["morning" | "evening", string, OtherWay]>([
+    ["morning", "Angel", ["Euston", [31], "Angel"]],
+    ["evening", "Angel", ["Euston", [31], "Angel"]],
+    // The bus is no help in getting to the train if it comes after it.
+    ["morning", "Angel", ["Euston", [31], "Angel", [TRAIN, "Bus 73"]]],
+    ["morning", "Angel", ["Euston", [31], "Euston", ["Bus 73"]]],
+    // The stand-in engine changes from this bus to a train at Euston.
+    ["morning", "Bank", ["Bank", [31], "Bank", ["Bus 73", TRAIN]]],
+    ["evening", "Euston", ["Euston", [31], "Bank", [TRAIN, "Bus 73"]]],
+  ])("names a station only if you board there, in the %s: %s", async (trip, name, first) => {
+    const { otherStation } = await find([first, ["Angel", [33]]], { trip });
+    expect(otherStation).toMatchObject({ stationName: name });
+  });
+
+  it("still tries another platform in the same place as one that fails", async () => {
+    const some: readonly OtherWay[] = [["Monument", [31, 480]], ["Bank", [36]], ["Angel", [37]]];
     const { otherStation } = await find(some);
-    expect(otherStation).toMatchObject({ stationName: "Home Lane" });
+    expect(otherStation).toMatchObject({ stationName: "Bank", lossMins: 6 });
+  });
+
+  it("looks past a walk to the workplace's own station, but not a walk all the way", async () => {
+    const some: readonly OtherWay[] = [["Euston", [31], "Euston", []], ["Angel", [36]]];
+    const { otherStation } = await find(some);
+    expect(otherStation).toMatchObject({ stationName: "Angel", lossMins: 6 });
+
+    // Put work just over 2 km away, for a walk between the two journeys' times.
+    const [lat, lng] = cellToLatLng(home);
+    const near = { ...pinA!, lat: lat + 0.021, lng };
+    const changes = { pinA: near, mode: "scheduled", accessMode: "walk", maxAccessMins: 45 } as const;
+    const onFoot = await find([["Angel", [40]]], changes);
+    expect(onFoot.otherStation).toBeUndefined();
+    expect(onFoot.explainOther).toHaveBeenCalledOnce();
+    // Asking again can't help, even if work shares its name with a station.
+    const named = await find([["Angel", [40]]], { ...changes, pinA: { ...near, label: "Euston" } });
+    expect(named.otherStation).toBeUndefined();
   });
 
   it("finds nothing for a walk, with nothing in reach or with an older engine", async () => {

@@ -2144,28 +2144,38 @@ export class WasmEngine {
     ): OtherStation | undefined => {
       const canFind = this.router.explain_hex_by_other_station !== undefined;
       if (!canFind || !main.legs.length || !Number.isFinite(main.dayMins)) return;
-      // Go by where the first train is, as a bus can take people to it.
-      const listPlaces = ({ legs, stationName }: ScheduledJourney) => {
-        const trains = legs.filter(({ mode }) => mode && mode !== "bus");
-        const stop = homebound ? trains.at(-1)?.toStop : trains[0]?.fromStop;
-        return [stationName, stop].flatMap((name) => (name ? namePlace(name) : []));
+      // Find where the first train is, or the last going home, as a bus can
+      // take people to it.
+      const findTrain = ({ legs }: ScheduledJourney) => {
+        const rides = legs.filter(({ mode }) => mode);
+        if (homebound) rides.reverse();
+        const index = rides.findIndex(({ mode }) => mode !== "bus");
+        const stop = rides[index]?.[homebound ? "toStop" : "fromStop"];
+        return { place: stop && namePlace(stop), isByBus: index > 0 };
       };
-      const taken = new Set(listPlaces(main));
-      for (;;) {
-        const leftOut = [...this.stopNames].flatMap(([stop, name]) =>
-          isBusStopName(name) || taken.has(namePlace(name)) ? stop : [],
-        );
+      const mainPlaces = [namePlace(main.stationName!), findTrain(main).place];
+      const leftOut = new Set<number>();
+      const leaveOut = (isUnwanted: (name: string) => boolean) => {
+        for (const [stop, name] of this.stopNames) {
+          if (isUnwanted(name)) leftOut.add(stop);
+        }
+      };
+      leaveOut((name) => isBusStopName(name) || mainPlaces.includes(namePlace(name)));
+      for (let numTried = -1; leftOut.size > numTried; ) {
         const other = planTo(targets, { leftOut: Uint16Array.from(leftOut) });
-        const longestMins = main.dayMins + MAX_OTHER_STATION_LOSS_MINS;
-        if (!other.legs.length || other.dayMins > longestMins) return;
+        if (other.dayMins > main.dayMins + MAX_OTHER_STATION_LOSS_MINS) return;
         const lossMins = getLossMins(main, other, homebound, "dayMins");
-        const places = listPlaces(other);
-        const isAnother = !places.some((place) => taken.has(place));
+        const { place, isByBus } = findTrain(other);
+        // Look past a station that people only walk through to another's trains.
+        const isBoarded = isByBus || place === namePlace(other.stationName!);
+        const isAnother = isBoarded && !mainPlaces.includes(place);
         if (isAnother && lossMins <= MAX_OTHER_STATION_LOSS_MINS) {
           return { ...other, lossMins };
         }
-        // Look past one that walks on to the same trains, or leaves too soon.
-        for (const place of places) taken.add(place);
+        // Leave out this stop alone, as others in the same place may do. Stop
+        // at a walk all the way, which has no stop to leave out.
+        numTried = leftOut.size;
+        leaveOut((name) => name === other.stationName);
       }
     };
     const routeNames = this.router.route_names!();
