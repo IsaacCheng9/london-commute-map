@@ -1008,10 +1008,11 @@ impl<'a> Search<'a> {
         for step in steps.iter().rev() {
             let (run, stop) = ((step.run & RUN) as usize, usize::from(step.stop));
             if step.run & RUN_ALIGHT != 0 && late[run] != L::NEVER {
+                // Go on even if someone could already be here sooner. They may
+                // have walked, and one walk never follows another, so only
+                // people getting off can walk on from here.
                 let at = late[run].ridden().after(step.at) | allowed;
-                if (!at.at_least(open[stop])).is_set().0 {
-                    self.reach_from(open, step.stop, at);
-                }
+                self.reach_from(open, step.stop, at);
             }
             if step.run & RUN_BOARD != 0 && leads[run].is_set().0 {
                 let can_catch = L::all(step.at + MAX_CATCH_UP_MINS).at_least(open[stop]);

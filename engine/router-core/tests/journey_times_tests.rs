@@ -14,6 +14,8 @@ use router_core::snapshot::{
 };
 
 const NETWORKS: u16 = 60;
+/// Check many more networks where that takes no slow search.
+const DELAY_FREE_NETWORKS: u16 = 2_500;
 const STOPS: u16 = 8;
 /// Time by which to arrive, or from which to leave. Every trip in the made-up
 /// timetables runs within an hour of it, so that no limit of the engine's
@@ -383,6 +385,57 @@ fn a_late_journey_can_use_a_stop_that_nobody_could_start_from() {
     assert_eq!(planned.durations[usize::from(detour)], UNREACHABLE);
     let late = time_day(&tt, &query, &[10, 0, 0, 0]).unwrap();
     assert_eq!(late[usize::from(home)], 65);
+}
+
+#[test]
+fn a_day_without_delays_goes_as_planned() {
+    let mut rng = Xoshiro256StarStar::seed_from_u64(11);
+    for network in 0..DELAY_FREE_NETWORKS {
+        let tt = build_random_network(&mut rng);
+        let target = [rng.next_bounded_u16(STOPS)];
+        for mode in [QueryMode::ArriveBy, QueryMode::DepartAfter] {
+            for max_rounds in 1..=DEFAULT_MAX_ROUNDS {
+                let query = RaptorQuery {
+                    target_stops: &target,
+                    mode,
+                    time_mins: TIME,
+                    max_rounds,
+                    window_mask: WINDOW_WEEKDAY_AM,
+                };
+                let planned = run_raptor(&tt, &query).unwrap().durations;
+                let day = time_day(&tt, &query, &vec![0; tt.num_trips()]).unwrap();
+                assert_eq!(day, planned, "network {network}, {mode:?}, {max_rounds}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ride_can_lead_to_a_walk_from_a_stop_that_others_walk_to() {
+    let mut builder = TimetableBuilder::new();
+    let [far, home, change, platform, office] =
+        ["Far", "Home", "Change", "Platform", "Office"].map(|name| builder.add_stop(name));
+    builder.add_transfer(change, platform, 2);
+    builder.add_transfer(office, change, 1);
+    for (mode, from, to, times) in [
+        (TransitMode::Bus, far, office, vec![503, 511]),
+        (TransitMode::Bus, home, change, vec![522, 527]),
+        (TransitMode::Tube, platform, office, vec![534, 534]),
+    ] {
+        let line = builder.add_route("Line", mode, 1, vec![from, to]);
+        let profile = NO_DELAY_PROFILE;
+        builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+    }
+    let tt = builder.build().unwrap();
+    let target = [office];
+    let query = RaptorQuery {
+        max_rounds: 2,
+        ..RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM)
+    };
+    // People from Far can walk to Change before the bus from Home gets there,
+    // but only those from Home can walk on to Platform.
+    let day = time_day(&tt, &query, &[0; 3]).unwrap();
+    assert_eq!(day[usize::from(home)], 12);
 }
 
 #[test]
