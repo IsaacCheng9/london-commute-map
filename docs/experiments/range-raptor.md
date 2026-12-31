@@ -1,6 +1,6 @@
 # Would Range RAPTOR Make the Map Faster?
 
-**No. It took 3 to 6 times as long, so the engine kept its connection scan.** Measured on 31 December 2026.
+**No. It took 2 to 3 times as long, so the engine kept its connection scan.** Measured on 31 December 2026.
 
 ## The Question
 
@@ -15,7 +15,7 @@ A version called range RAPTOR can do that too, and wasn't tested at the time. Th
 
 ## Where the Time Goes
 
-The engine plans every journey once from the timetable, then times it again on 100 simulated days with delays and cancellations, or 50 with buses. Planning takes only 3 to 5% of a rail search and 6 to 8% with buses, so range RAPTOR would have to be quicker at the simulated days to make a real difference. That's the part tested here.
+The engine plans every journey once from the timetable, then times it again on 100 simulated days with delays and cancellations, or 50 with buses. Planning takes only 3 to 4% of a rail search and 6 to 9% with buses, so range RAPTOR would have to be quicker at the simulated days to make a real difference. That's the part tested here.
 
 ## The Test
 
@@ -24,7 +24,7 @@ The engine plans every journey once from the timetable, then times it again on 1
 - Journeys to six workplaces (Bank, King's Cross, Canary Wharf, Oxford Circus, Waterloo and Stratford) by 09:00 on a weekday, with any number of changes
 - Native code on one core of an Apple M5 Max, over 100 days by rail and 50 with buses. Each day counts the fastest of three runs, or two with buses, as other work was running
 
-The prototype got every shortcut that was easy to give it. It skips the same trains and stops as the engine, never follows a train twice from the same place, and keeps its times packed together in memory.
+The prototype skips the same trains and stops as the engine, never follows a train twice from the same place, and goes back to a line only when there's another train to catch. That last shortcut matters: without it, the first version took 3 to 6 times as long.
 
 ## Results
 
@@ -32,27 +32,25 @@ Each range covers the six workplaces:
 
 | Time for one simulated day | Connection scan | Range RAPTOR | Times as long |
 | --- | ---: | ---: | ---: |
-| Rail, tram and boat | 0.8–1.1 ms | 3.5–6.3 ms | 4.3–6.2 |
-| With buses | 7.0–9.4 ms | 21.7–38.7 ms | 3.1–4.2 |
+| Rail, tram and boat | 0.8–1.1 ms | 2.0–2.8 ms | 2.3–2.5 |
+| With buses | 7.4–10.1 ms | 19.7–27.9 ms | 2.7–2.9 |
 
-For a whole search, that would mean about 0.3 to 0.7 seconds instead of 0.1 by rail, and 1.2 to 2 seconds instead of 0.5 with buses.
+For a whole search, that would mean about 0.2 to 0.3 seconds instead of 0.1 by rail, and 1.1 to 1.4 seconds instead of 0.5 with buses.
 
 With no delays, both gave the same time for every stop. With delays, they matched for 99.1 to 99.9% of stops, and range RAPTOR was later for the rest. It assumes that trains on a line stay in order, so it can miss one that overtakes another.
 
 ## Why It's Slower Here
 
-- **It repeats work.** It goes back to the same lines for many arrival minutes. In one simulated day by rail it looked at a stop on a line 0.8 to 1.7 million times, while the scan goes through about 80,000 stops made by trains.
-- **The map needs every area.** RAPTOR does well on a trip between two places, where it can ignore most trains. Here, almost every train matters to someone.
+- **It has more to check.** Each time it finds a later train from a stop, it checks every line there for another one to catch. In one simulated day by rail it made 200,000 to 330,000 of those checks and followed trains through about 90,000 to 120,000 stops. The scan goes through about 80,000 stops, once each.
+- **There's little to skip.** The map needs times from every area, so almost every train matters to someone.
 - **Going in order is quick.** The scan reads one sorted list from start to end, which suits a processor better than jumping between lines.
 
-Published tests point the same way. In [the connection scan paper](https://arxiv.org/pdf/1703.05997) (Table 7), finding journeys between one stop and every other in London took 0.21 seconds with a connection scan and 0.97 with range RAPTOR. Both also looked for journeys with fewer changes.
+Published tests point the same way, though the gap depends on tuning. In [the connection scan paper](https://arxiv.org/pdf/1703.05997), finding the best journeys between one stop and every other in London took 0.97 seconds with range RAPTOR and 0.21 with a connection scan (Table 7). That scan used special processor instructions and a shortcut for walks, which the engine doesn't. Without them it took 0.78 seconds (Table 6).
 
 ## What This Doesn't Show
 
-- **WebAssembly wasn't timed.** The website runs the engine that way, which is slower for both. A gap this size is unlikely to turn around.
-- **The prototype could be faster.** It has had far less tuning than the engine, though more is unlikely to make up a factor of three.
+- **WebAssembly wasn't timed.** The website runs the engine that way, which is slower for both. The gap could differ there.
+- **The prototype could be faster.** It has had less tuning than the engine, so the real gap may be smaller. It would have to more than double in speed just to draw level.
 - **Trips home and limits on changes weren't tested.**
-
-It would be worth another look if the map only needed a few areas at a time, or stopped simulating delays.
 
 The prototype isn't in this repository, as nothing uses it.

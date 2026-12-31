@@ -131,7 +131,7 @@ flowchart LR
 | [`etl/`](etl/README.md) | The data pipeline, with its sources and estimates |
 | [`recorder/`](recorder/README.md) | A small Cloudflare Worker that records live trains, to check the bad days against |
 | [`docs/hosting.md`](docs/hosting.md) | Hosting the site, and what to do when an automatic check fails |
-| [`docs/experiments`](docs/experiments) | Other approaches that were measured, and why they were or weren't used |
+| [`docs/experiments/`](docs/experiments) | Other approaches that were measured, and why they were or weren't used |
 
 ## Run It Locally
 

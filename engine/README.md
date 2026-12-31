@@ -4,7 +4,7 @@ A Rust engine that works out door-to-door commute times across London. It runs i
 
 It does three things:
 
-1. **Finds routes** by going through every train in the timetable once, which is called a connection scan. [Range RAPTOR](../docs/experiments/range-raptor.md), another common method, took 3 to 6 times as long
+1. **Finds routes** by going through every train in the timetable once, which is called a connection scan. [Range RAPTOR](../docs/experiments/range-raptor.md), another common method, took 2 to 3 times as long
 2. **Allows for delays** by simulating many days with random delays and cancellations
 3. **Covers the map** by adding the walk, cycle or drive from each hexagon of the [H3 grid](https://h3geo.org) (resolution 9, about 350 m across)
 
