@@ -10086,6 +10086,13 @@ describe("Best match weights, export, and saved searches integration", () => {
       "34% / \u2014",
       "9% / \u2014",
     ]);
+
+    // Another area shows its own figures, not the last one's.
+    listeners.get("style.load")?.({});
+    clickedH3Index = secondH3Index;
+    clickMap();
+    await answerDetails();
+    expect(details()!.textContent).toContain("In their 20s9%");
   });
 
   it("asks for names again at the next redraw after a failed download", async () => {

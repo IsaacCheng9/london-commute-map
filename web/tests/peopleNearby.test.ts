@@ -220,17 +220,22 @@ it("keeps who lives nearby out of rankings, filters and map colours", () => {
     eager: true,
   });
   const readers = Object.entries(sources)
-    .filter(([, source]) => /"[./\w]*\/(people|peopleNearby)"/.test(source))
+    .filter(([, source]) =>
+      /"[./\w]*\/(people|peopleNearby)"|\bgetPeople\b/.test(source),
+    )
     .map(([path]) => path.replace("../src/", ""));
   // Only fetch these figures and show them. Nothing should judge an area by
   // them, so think twice before adding a file here.
   expect(readers.sort()).toEqual([
     "app/areaDetails.ts",
     "app/areaFacts.ts",
+    "app/comparedAreas.ts",
+    "main.ts",
     "ui/areaDetails/neighbourhood.tsx",
     "ui/areaDetails/people.tsx",
     "ui/comparison/neighbourhoodRows.tsx",
     "ui/comparison/panel.tsx",
+    "ui/comparison/table.tsx",
     "ui/peopleNearby.ts",
   ]);
 });

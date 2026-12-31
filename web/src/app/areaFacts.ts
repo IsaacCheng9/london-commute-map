@@ -45,8 +45,12 @@ export function createAreaFacts({
   const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
   const getLastTrain = (h3Index: string) =>
     lastTrains.get(getLastTrainKey(h3Index));
-  /** Undefined until the file arrives, and empty where too few people live. */
-  const getPeople = (h3Index: string) => people?.(h3Index);
+  /**
+   * Undefined until the file arrives and in demo mode, whose figures are all
+   * made up, and empty where too few people live.
+   */
+  const getPeople = (h3Index: string) =>
+    state.engineSource === "demo" ? undefined : people?.(h3Index);
 
   /** List every area shown, because a new request replaces the last one. */
   function getDetailedHexIds(): readonly string[] {
@@ -92,7 +96,8 @@ export function createAreaFacts({
 
   /** Fetch who lives in every area once, when the first details open. */
   async function loadPeopleOnce(): Promise<void> {
-    if (people || isLoadingPeople || !getDetailedHexIds().length) return;
+    if (people || isLoadingPeople || state.engineSource === "demo") return;
+    if (!getDetailedHexIds().length) return;
     isLoadingPeople = true;
     try {
       people = await loadPeople();
