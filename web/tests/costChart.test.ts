@@ -95,7 +95,7 @@ describe("describeDeals", () => {
 
   it("says so when a longer commute isn't worth it, or areas are too few", () => {
     expect(describeDeals([hackney])).toBe(
-      "No longer commute within your limits saves much. The best deal is 22 min, near Hackney.",
+      "Within your limits, a longer commute doesn't save much. The best deal is 22 min, near Hackney.",
     );
     expect(describeDeals([])).toContain("too few areas");
   });
@@ -183,7 +183,7 @@ describe("CostChart", () => {
     update({ maxCutoffMins: 90 });
     expect(text("count")).toMatch(/^7 areas/);
     update({ maxCutoffMins: 30 });
-    expect(text("summary")).toContain("within your limits");
+    expect(text("summary")).toContain("Within your limits");
     expect(drawer.querySelectorAll("li")).toHaveLength(1);
   });
 
@@ -224,6 +224,11 @@ describe("CostChart", () => {
   it("describes the chart in words, and draws it again at a new size", () => {
     toggle();
     update();
+    const summary = drawer.querySelector(".cost-chart__summary")!;
+    const said = summary.firstChild;
+    update();
+    expect(summary.getAttribute("role")).toBe("status");
+    expect(summary.firstChild).toBe(said);
     const canvas = drawer.querySelector("canvas")!;
     expect(canvas.getAttribute("aria-label")).toBe(
       `Commute against cost. ${text("summary")}`,

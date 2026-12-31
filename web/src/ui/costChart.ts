@@ -67,7 +67,7 @@ export function describeDeals(deals: readonly ChartDot[]): string {
   });
   const [best] = steps.sort((a, b) => b.rate - a.rate);
   if (!best) {
-    return `No longer commute within your limits saves much. The best deal is ${first.mins} min, near ${first.station}.`;
+    return `Within your limits, a longer commute doesn't save much. The best deal is ${first.mins} min, near ${first.station}.`;
   }
   const { from, to } = best;
   return `${to.mins - from.mins} more minutes saves about ${formatSaving(from, to)} a month: ${to.mins} min near ${to.station}, against ${from.mins} min near ${from.station}.`;
@@ -153,7 +153,9 @@ export class CostChart {
         : length === 0
           ? "No area with a known total cost matches your filters."
           : describeDeals(this.deals);
-    this.find(".cost-chart__summary").textContent = summary;
+    const heading = this.find(".cost-chart__summary");
+    // Screen readers may repeat even the same words when they are set again.
+    if (heading.textContent !== summary) heading.textContent = summary;
     this.find("div").hidden = length === 0;
     this.canvas.setAttribute("aria-label", `Commute against cost. ${summary}`);
     this.find(".cost-chart__x").textContent =
