@@ -10,7 +10,9 @@ import {
   type InspectorCompareState,
 } from "../ui/inspectorCard";
 import type { SchoolTrigger } from "../ui/schoolOptions";
+import { getKnownTiming, getTiming } from "../ui/trainFrequency";
 import type { TravelMenus, TravelOptions } from "../ui/travelMenus";
+import type { RideTiming } from "../worker/rideTiming";
 import type {
   CommuteByTime,
   CommuteTimes,
@@ -62,6 +64,8 @@ export interface AreaDetailsView {
   readonly home: HomeView;
   /** Undefined while it loads, and null if there is nothing to chart. */
   readonly commuteByTime: CommuteByTime | null | undefined;
+  /** Undefined while it loads, and null if unknown or for no train. */
+  readonly trainFrequency: RideTiming | null | undefined;
   /** The flats saved in this area, and whether there is room for more. */
   readonly flatsHere: Pick<FlatStore, "flats" | "full">;
   /** These arrive later, so the card also looks them up for itself. */
@@ -78,6 +82,7 @@ const PARTS = {
   lines: "lineStatuses",
   flats: "flatsHere",
   "by-time": "commuteByTime",
+  "train-frequency": "trainFrequency",
   places: "places",
   "last-train": "lastTrain",
   quickTrips: "details",
@@ -287,6 +292,14 @@ export function createAreaDetails({
     }
   }
 
+  /** Time the open area's trains, sharing the card's questions and answers. */
+  async function loadTrainFrequency(): Promise<void> {
+    const request = view?.details.ridesRequest;
+    if (!request || view!.trainFrequency !== undefined) return;
+    await getTiming(request, () => view?.details.ridesRequest === request);
+    updateDetails("train-frequency");
+  }
+
   /** Return the open area's chart, undefined while it loads, or null. */
   function getCommuteByTime(): CommuteByTime | null | undefined {
     if (state.engineSource === "demo") return null;
@@ -339,6 +352,7 @@ export function createAreaDetails({
       travel: state,
       home: state,
       commuteByTime: getCommuteByTime(),
+      trainFrequency: getKnownTiming(details),
       flatsHere: savedFlats.getFlatsIn(details.h3Index),
       places: getPlaces(details.h3Index),
       lastTrain: getLastTrain(details.h3Index),
@@ -376,6 +390,7 @@ export function createAreaDetails({
     draw(next);
     void loadNearestPlaces();
     void loadCommuteByTime();
+    void loadTrainFrequency();
   }
 
   function refreshShownQuickTrips(): void {
@@ -408,7 +423,8 @@ export function createAreaDetails({
     else if (only === "by-time")
       inspectorCard.setCommuteByTime(view.commuteByTime);
     else if (only === "places") inspectorCard.showPlaces();
-    else inspectorCard.showLastTrain();
+    else if (only === "last-train") inspectorCard.showLastTrain();
+    // The card writes the train frequency itself, from the same answer.
   }
 
   function isFocusEligible(
