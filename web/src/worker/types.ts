@@ -515,6 +515,17 @@ export const DEFAULT_SCHOOL_KEY: SchoolKey = "good_any";
  */
 export type SchoolWalks = Readonly<Partial<Record<SchoolKey, number | null>>>;
 
+/** Find the closest choice of school that the data can answer, if any. */
+export function findSchoolKey(
+  known: Readonly<Partial<Record<SchoolKey, unknown>>> | undefined,
+  wanted: SchoolKey,
+): SchoolKey | undefined {
+  const [rating, type] = wanted.split("_");
+  return (
+    [wanted, `${rating}_any`, `good_${type}`, DEFAULT_SCHOOL_KEY] as SchoolKey[]
+  ).find((key) => known?.[key] !== undefined);
+}
+
 export interface NeighbourhoodSummary {
   readonly boroughName?: string;
   readonly outcode?: string;
@@ -539,13 +550,17 @@ export interface NeighbourhoodSummary {
 }
 
 /**
- * Figures behind the area limits, one entry per area in the order of
- * h3Indexes. A column the data cannot answer is left out.
+ * Figures that limit, rank and colour areas, one entry per area in the order
+ * of h3Indexes. A column the data cannot answer is left out.
  */
 export interface AreaFigures {
   readonly h3Indexes: readonly string[];
   /** Minutes on foot, or 255 when none is in range. */
   readonly parkWalkMins?: Uint8Array;
+  readonly supermarketWalkMins?: Uint8Array;
+  readonly gymWalkMins?: Uint8Array;
+  /** Road and rail noise in dB Lden, 0 for below 40 or 255 when unknown. */
+  readonly noiseDb?: Uint8Array;
   readonly schoolWalkMins: Readonly<Partial<Record<SchoolKey, Uint8Array>>>;
   /** Tenths of a microgram per cubic metre, or 0 when unknown. */
   readonly no2Ugm3X10?: Uint16Array;

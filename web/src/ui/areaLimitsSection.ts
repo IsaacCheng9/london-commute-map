@@ -80,7 +80,12 @@ export class AreaLimitsSection {
   }: Pick<AppState, "areaFigures" | "areaLimits" | "schoolKey">): void {
     this.limits = limits;
     // Undefined means the data is still loading, so leave the choices usable.
-    const unavailable = figures === null;
+    const unavailable =
+      figures === null ||
+      (figures !== undefined &&
+        AREA_LIMIT_KEYS.every(
+          (key) => !findLimitColumn(figures, key, schoolKey),
+        ));
     this.fields.hidden = unavailable;
     for (const [key, select] of this.selects) {
       const missing = figures && !findLimitColumn(figures, key, schoolKey);
