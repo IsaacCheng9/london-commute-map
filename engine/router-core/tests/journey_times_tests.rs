@@ -184,12 +184,12 @@ fn plan_slowly(
     let shortest = journeys.iter().copied().min_by_key(|&(leave, at)| {
         if to_work {
             let start = TIME - CHOICE_MINS;
-            let tie = if at < start { at } else { !at };
-            (at.max(start) - leave, at < start, tie)
+            let tie = if at <= start { at } else { !at };
+            (at.max(start) - leave, at <= start, tie)
         } else {
             let end = TIME + CHOICE_MINS;
-            let tie = if leave > end { !leave } else { leave };
-            (at - leave.min(end), leave > end, tie)
+            let tie = if leave >= end { !leave } else { leave };
+            (at - leave.min(end), leave >= end, tie)
         }
     });
     let first =
@@ -332,6 +332,8 @@ fn people_take_the_shortest_journey_within_half_an_hour() {
     // beats a train that takes 31 minutes and loses to one that takes 30.
     assert_eq!(to_work(&[[480, 490], [509, 540]]), (480, 10));
     assert_eq!(to_work(&[[480, 490], [510, 540]]), (510, 30));
+    // Of two that leave together, arriving at 08:30 doesn't beat arriving sooner.
+    assert_eq!(to_work(&[[480, 510], [480, 500]]), (480, 20));
     // Of two equal journeys, take the one that arrives last.
     assert_eq!(to_work(&[[480, 520], [490, 530]]), (490, 40));
     // When all arrive too early, take the last to leave.
@@ -341,6 +343,8 @@ fn people_take_the_shortest_journey_within_half_an_hour() {
     // Leaving after 09:30 counts as a journey from then on.
     assert_eq!(to_home(&[[540, 601], [580, 630]]), (580, 50));
     assert_eq!(to_home(&[[540, 600], [580, 630]]), (540, 60));
+    // Of two that arrive together, leaving at 09:30 doesn't beat leaving later.
+    assert_eq!(to_home(&[[570, 600], [580, 600]]), (580, 20));
     // Of two equal journeys, take the one that leaves first.
     assert_eq!(to_home(&[[545, 585], [560, 600]]), (545, 40));
     // When all leave too late, take the first one home.

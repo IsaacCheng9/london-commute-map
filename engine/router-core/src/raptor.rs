@@ -682,10 +682,12 @@ impl<'a> Search<'a> {
         let earliest = choice_mins.map_or(goal + 1, |mins| goal.saturating_sub(mins));
         // Put the shortest journey first. One that arrives before `earliest`
         // must save time even after a wait until then, or people who could
-        // leave later would set off for the quickest train of the day.
+        // leave later would set off for the quickest train of the day. Count
+        // one that arrives at `earliest` as early too, or it would beat a
+        // quicker one that leaves with it.
         let rank = |c: &Choice| {
             let arrive = c.arrive % EARLY;
-            let is_early = arrive < earliest;
+            let is_early = arrive <= earliest;
             let tie = if is_early { arrive } else { !arrive };
             (arrive.max(earliest) - c.leave, is_early, tie, c.rides)
         };
