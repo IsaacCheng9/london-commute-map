@@ -47,6 +47,8 @@ describe("findLooserLimits", () => {
     expect(at([9, 35, 1400], [1, 90, 1400])).toEqual(["5 more minutes: 9 areas"]);
     expect(at([12, 35, 1400], [500, 40, 1400])).toEqual(["5 more minutes: 12 areas"]);
     expect(at([1, 45, 1400])).toEqual(["15 more minutes: 1 area"]);
+    // Nobody wants an hour more for a single area.
+    expect(at([1, 90, 1400])).toEqual([]);
     // The rent slider moves in hundreds, whatever the areas cost.
     expect(at([3, 20, 1610])).toEqual(["\u00a3200 more rent: 3 areas"]);
   });

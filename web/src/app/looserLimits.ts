@@ -66,6 +66,8 @@ export function createLooserLimits({
   async function tryChanges({ settings }: LooserLimit): Promise<void> {
     const basis = [state.cells, getTotals()];
     isTrying = true;
+    // Let a new map ask for an open area's details first.
+    await null;
     // If this fails, leave changes out instead of asking again.
     const trial = await search(settings, basis).catch(
       (): Trial => ({ mins: [], totals: null }),

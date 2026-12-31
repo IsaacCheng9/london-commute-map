@@ -106,7 +106,7 @@ export function Limits({
         <LooserLimits
           looser={looser}
           onLoosen={(settings) => {
-            // The button is about to go, so read out the new count instead.
+            // The button is about to go, so move on to the count.
             countRef.current!.focus();
             props.handlers.onLoosen?.(settings);
           }}

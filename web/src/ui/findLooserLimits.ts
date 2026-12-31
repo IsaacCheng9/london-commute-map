@@ -23,6 +23,8 @@ import {
 /** Enough areas to choose from, so more don't justify a bigger change. */
 const ENOUGH_AREAS = 10;
 const MAX_PICKS = 3;
+/** Leave out going far for little, such as an hour more for one area. */
+const MIN_AREAS_PER_STEP = 0.25;
 
 export interface LooserLimit {
   readonly label: string;
@@ -175,7 +177,7 @@ function pickStep(steps: readonly Found[]): readonly Found[] {
       ...step,
       gain: Math.min(step.areas, ENOUGH_AREAS) / (i + 1),
     }))
-    .filter(({ gain }) => gain > 0)
+    .filter(({ gain }) => gain >= MIN_AREAS_PER_STEP)
     // Leave equal ones in order, to go no further than needed.
     .sort((a, b) => b.gain - a.gain)
     .slice(0, 1);

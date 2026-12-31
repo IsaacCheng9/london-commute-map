@@ -4076,10 +4076,9 @@ describe("station access mode and max access time app wiring", () => {
     const expectTrial = async () => {
       // A new map cancels the last one, which takes a moment to be noticed.
       await vi.advanceTimersByTimeAsync(0);
-      expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
-        isTrial: true,
-        maxChanges: 1,
-      });
+      const { payload } = next("COMPUTE_ISOCHRONE");
+      expect(payload).toMatchObject({ isTrial: true, maxChanges: 1 });
+      return payload;
     };
     await expectTrial();
     await search();
@@ -4122,11 +4121,33 @@ describe("station access mode and max access time app wiring", () => {
         cells: [nullCell],
       },
     });
-    await expectTrial();
+    const lastTrial = await expectTrial();
     await search();
 
     const explainReq = next("EXPLAIN_HEX");
     expect(explainReq.h3Index).toBe(searchedHex);
+
+    // On a new map, the open area's details don't wait for the trial.
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: { ...engine.computeIsochrone(lastTrial), cells: [nullCell] },
+    });
+    requests.length = 0;
+    moveSlider(slider, 25);
+    const walk25Iso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(walk25Iso.payload),
+        engineSource: "wasm",
+        cells: [nullCell],
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requests.map(({ type }) => type).slice(0, 2)).toEqual([
+      "EXPLAIN_HEX",
+      "COMPUTE_ISOCHRONE",
+    ]);
   });
 
   it("opens the inspector with maxAccessMins < 30 when any time is reachable, and rejects only when every time is null", async () => {
