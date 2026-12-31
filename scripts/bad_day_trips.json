@@ -1,0 +1,17 @@
+[
+  {"home": "Kilburn Park", "work": "Oxford Circus (Bakerloo)", "rides": [[["bakerloo"], "940GZZLUKPK", "940GZZLUOXC"]]},
+  {"home": "North Acton", "work": "Oxford Circus (Central)", "rides": [[["central"], "940GZZLUNAN", "940GZZLUOXC"]]},
+  {"home": "Goldhawk Road", "work": "Paddington (H&C Line) (Circle, Hammersmith & City)", "rides": [[["circle", "hammersmith-city"], "940GZZLUGHK", "940GZZLUPAH"]]},
+  {"home": "Upton Park", "work": "Whitechapel (Circle, District, Hammersmith & City)", "rides": [[["district", "hammersmith-city"], "940GZZLUUPK", "940GZZLUWPL"]]},
+  {"home": "Willesden Green", "work": "Bond Street (Jubilee)", "rides": [[["jubilee"], "940GZZLUWIG", "940GZZLUBND"]]},
+  {"home": "Preston Road", "work": "Finchley Road (Metropolitan)", "rides": [[["metropolitan"], "940GZZLUPRD", "940GZZLUFYR"]]},
+  {"home": "Colindale", "work": "Camden Town (Northern)", "rides": [[["northern"], "940GZZLUCND", "940GZZLUCTN"]]},
+  {"home": "Wood Green", "work": "Holborn (Piccadilly)", "rides": [[["piccadilly"], "940GZZLUWOG", "940GZZLUHBN"]]},
+  {"home": "Seven Sisters", "work": "Oxford Circus (Victoria)", "rides": [[["victoria"], "940GZZLUSVS", "940GZZLUOXC"]]},
+  {"home": "Woolwich (Elizabeth line)", "work": "Liverpool Street (Elizabeth)", "rides": [[["elizabeth"], "910GWOLWXR", "910GLIVSTLL"]]},
+  {"home": "Homerton", "work": "Camden Road (Mildmay)", "rides": [[["mildmay"], "910GHOMRTON", "910GCMDNRD"]]},
+  {"home": "Forest Hill", "work": "Canada Water (Windrush)", "rides": [[["windrush"], "910GFORESTH", "910GCNDAW"]]},
+  {"home": "Willesden Green", "work": "Holborn (Central)", "rides": [[["jubilee"], "940GZZLUWIG", "940GZZLUBND"], [["central"], "940GZZLUBND", "940GZZLUHBN"]]},
+  {"home": "Wood Green", "work": "Bank (Central)", "rides": [[["piccadilly"], "940GZZLUWOG", "940GZZLUHBN"], [["central"], "940GZZLUHBN", "940GZZLUBNK"]]},
+  {"home": "Forest Hill", "work": "Canary Wharf (Jubilee)", "rides": [[["windrush"], "910GFORESTH", "910GCNDAW"], [["jubilee"], "940GZZLUCWR", "940GZZLUCYF"]]}
+]

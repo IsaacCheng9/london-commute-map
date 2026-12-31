@@ -1,5 +1,5 @@
-// Read journey times and trains from the map's data, for check_times.py and
-// compare_builds.py.
+// Read journey times and trains from the map's data, for check_times.py,
+// compare_builds.py and check_bad_days.py.
 //
 // Usage: node map_times.mjs <folder of map data> [folder of engine] < journeys.json
 //
@@ -7,7 +7,11 @@
 // journey, or null for no route, each weekday departure, such as "Orpington
 // 07:20", how many trains each line has, and the name of each stop. For a
 // journey without an area, give the minutes from every area that has a route,
-// or the bad-day time (P90) if it asks for random delays.
+// or the bad-day time (P90) if it asks for random delays. For a journey from a
+// station, give { leave, typical, bad, rides }: the minute its first train is
+// due, the typical and bad-day minutes (P50 and P90) from then until its last
+// train arrives, and the name of each train's route with the walk before it. Give
+// null if it takes no train, or can't be made on a bad day.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -24,18 +28,55 @@ function load(suffix) {
     const router = WasmRouter.from_snapshots(timetable, read('delays.bin'), walks, read('rents.bin'));
     const areas = Array.from({ length: router.num_hexes() }, (_, i) => walks.readBigUInt64LE(20 + 8 * i));
     const stops = Array.from({ length: router.num_stops() }, (_, i) => router.stop_name(i));
-    return { timetable, router, areas, stops };
+    return { timetable, walks, router, areas, stops };
 }
 
 const networks = { false: load('') };
 if (existsSync(resolve(folder, 'timetable_buses.bin'))) networks.true = load('_buses');
-const minutes = JSON.parse(readFileSync(0, 'utf8')).map(({ area, work, time, buses, draws }) => {
-    const { router, areas, stops } = networks[buses] ?? { areas: [], stops: [] };
+
+// Find the area with the shortest walk to a stop, as [minutes, area].
+function nearestArea(walks, stop) {
+    const [numAreas, numStops, numWalks] = [8, 12, 16].map(at => walks.readUInt32LE(at));
+    const offsets = 20 + 8 * numAreas;
+    const areas = offsets + 4 * (numStops + 1);
+    let nearest = [Infinity, -1];
+    for (let i = walks.readUInt32LE(offsets + 4 * stop); i < walks.readUInt32LE(offsets + 4 * stop + 4); i++) {
+        const mins = walks[areas + 2 * numWalks + i];
+        if (mins < nearest[0]) nearest = [mins, walks.readUInt16LE(areas + 2 * i)];
+    }
+    return nearest;
+}
+
+const minutes = JSON.parse(readFileSync(0, 'utf8')).map(({ area, from, work, time, buses, draws }) => {
+    const { walks, router, areas, stops } = networks[buses] ?? { areas: [], stops: [] };
     const stop = stops.indexOf(work);
     const [hours, mins] = time.split(':').map(Number);
     // Arrive by a morning time (0) or leave at an evening one (1), using that
     // part of the timetable (1 or 4). As on the map, walk up to 30 minutes.
     const [direction, trips] = hours < 12 ? [0, 1] : [1, 4];
+    if (from) {
+        const home = stops.indexOf(from);
+        if (home < 0 || stop < 0) throw new Error(`The map has no ${from} or no ${work}.`);
+        const [walk, hex] = nearestArea(walks, home);
+        // Allow no longer walk, so that nobody uses another station instead.
+        const { legs, scheduled_mins, p50_mins, p90_mins } = router.explain_hex_with_access(
+            hex, stop, direction, hours * 60 + mins, trips, draws, 42n, 0, walk,
+        );
+        const rides = [];
+        let [leave, arrive, walked] = [null, null, 0];
+        for (const leg of legs) {
+            if (leg.kind === 'Transit') {
+                rides.push([leg.route_name, walked]);
+                leave ??= leg.departure_mins;
+                arrive = leg.arrival_mins;
+                walked = 0;
+            } else walked += leg.duration_mins;
+        }
+        if (!rides.length || p90_mins === 65535) return null;
+        // Leave out the walks to the first platform and from the last.
+        const outside = scheduled_mins - (arrive - leave);
+        return { leave, typical: p50_mins - outside, bad: p90_mins - outside, rides };
+    }
     if (area === undefined) {
         if (stop < 0) return {};
         const times = router.query_isochrone_with_access(
