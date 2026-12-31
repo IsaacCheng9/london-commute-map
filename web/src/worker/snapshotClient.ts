@@ -1070,22 +1070,11 @@ function formatManifestDate(builtAtUtc: string): string {
   return trimmed.replace(/\s+/g, " ");
 }
 
-/**
- * Format a concise single-line footer notice from a parsed snapshot manifest.
- */
+/** Say in the footer how old the data is. */
 export function formatSnapshotManifestNotice(
   manifest: SnapshotManifest,
 ): string {
-  const dateLabel = formatManifestDate(manifest.builtAtUtc);
-  const coverage = manifest.coverageNote
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/[.]+$/, "");
-  const stations = manifest.stations.toLocaleString("en-GB");
-  const hexes = manifest.hexes.toLocaleString("en-GB");
-  const stationUnit = manifest.stations === 1 ? "station" : "stations";
-  const areaUnit = manifest.hexes === 1 ? "area" : "areas";
-  return `Live snapshot (${dateLabel}): ${coverage} \u00b7 ${stations} ${stationUnit}, ${hexes} ${areaUnit}.`;
+  return `Data updated ${formatManifestDate(manifest.builtAtUtc)}.`;
 }
 
 async function fetchBinaryAsset(

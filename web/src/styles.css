@@ -250,6 +250,11 @@ body {
   border: 1px solid var(--border-hairline);
 }
 
+/* Phones hide the panel's own pill inside the filters. */
+.map-top-pills > .pill--demo {
+  display: none;
+}
+
 .pill--status {
   background: transparent;
   color: var(--ink-subtle);
@@ -1746,7 +1751,7 @@ body {
 /* Line the link up with the menu beside it. */
 .flat-dialog a {
   place-self: end start;
-  margin-bottom: 14px;
+  margin-bottom: 6px;
 }
 
 .flat-dialog p {
@@ -3264,8 +3269,75 @@ span:has(+ .school-options-btn) {
 }
 
 .comparison-group th {
-  padding-block: 3px;
+  padding-block: 0;
   background: var(--bg-muted);
+}
+
+.comparison-group__head {
+  display: flex;
+  align-items: center;
+}
+
+/* Keep the heading in view while more columns scroll past it. */
+.comparison-table--wide .comparison-group__head {
+  position: sticky;
+  left: 8px;
+  width: min(420px, 100vw - 60px);
+}
+
+.comparison-group__toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.comparison-group__toggle::before {
+  content: "\25b4" / "";
+}
+
+.is-closed .comparison-group__toggle::before {
+  content: "\25be" / "";
+}
+
+.comparison-group__toggle:disabled {
+  cursor: auto;
+}
+
+.comparison-group__toggle:disabled::before {
+  content: none;
+}
+
+.comparison-group__toggle:enabled:hover .inspector-section__title {
+  color: var(--accent-primary);
+}
+
+.comparison-group__line {
+  display: none;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+/* Paper shows every row, as nothing can be opened there. */
+@media screen {
+  .is-closed .comparison-group__line {
+    display: block;
+  }
+
+  .is-closed > .comparison-row--extra {
+    display: none;
+  }
 }
 
 /* Drop a group's heading when the data has no rows for it. */
@@ -3387,7 +3459,7 @@ select:focus-visible {
 
 /* Show one panel at a time, so the map keeps at least half of the window. From
    1640px, the filters and area details fit beside it in the other half. Matches
-   COMPACT_QUERY in main.ts. */
+   COMPACT_QUERY in app/viewport.ts. */
 @media (min-width: 769px) and (max-width: 1639px) {
   .app-shell--panel-open .control-panel__mobile-toggle {
     display: block;
@@ -4330,17 +4402,18 @@ select:focus-visible {
     padding: 5px 3px;
   }
 
+  /* Wrap names, even mid-word, as phones have no tooltip for a clipped one. */
   .comparison-col__select {
     white-space: normal;
+    overflow-wrap: anywhere;
     margin: 0;
     padding: 0;
   }
 
-  /* Give the name the full width, so it doesn't break in the middle. */
-  .comparison-col__head {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
+  .comparison-col__remove {
+    width: 24px;
+    height: 32px;
+    margin-right: -3px;
   }
 
   /* The buttons beside it leave too little room for one line. */
@@ -4392,6 +4465,25 @@ select:focus-visible {
   .header-action-btn {
     padding: 4px 9px;
     min-height: 28px;
+  }
+}
+
+/* Put each cross under its name, so three long names rarely break. */
+@media (max-width: 480px) {
+  tr:has(.comparison-col ~ .comparison-col ~ .comparison-col) {
+    .comparison-col__head {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+    }
+
+    .comparison-col__select {
+      font-size: 0.68rem;
+    }
+
+    .comparison-col__remove {
+      margin-left: -7px;
+    }
   }
 }
 
@@ -4887,6 +4979,15 @@ select:focus-visible {
     align-items: flex-start;
     gap: 6px;
     max-width: none;
+  }
+
+  .map-top-pills > .pill--demo:not([hidden]) {
+    display: inline-flex;
+    padding: 6px 12px;
+    background: var(--bg-surface);
+    box-shadow: 0 6px 20px rgba(20, 29, 38, 0.12);
+    font-size: 0.74rem;
+    letter-spacing: normal;
   }
 
   .app-shell--inspector-open .map-top-pills {
@@ -5904,6 +6005,7 @@ select:focus-visible {
     text-decoration: none;
   }
 
+  .comparison-group__toggle::before,
   .label-menu::after,
   .fold__summary::after {
     content: none !important;

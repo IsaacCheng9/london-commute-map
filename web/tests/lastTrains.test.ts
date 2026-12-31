@@ -95,7 +95,7 @@ describe("the last train line", () => {
     for (const text of [
       "skips a last journey that takes over 30 minutes longer than usual",
       "one weeknight's timetable",
-      "Engineering work can make the real last train earlier or later",
+      "engineering work can change it",
       "check before you travel",
       "check the last train to where your car is",
       "Buses aren't counted, and night buses may run later",

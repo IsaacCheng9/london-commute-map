@@ -40,6 +40,12 @@ export function createStatusPills({
   topPillsHost.className = "map-top-pills";
   bannerHost.appendChild(topPillsHost);
 
+  const demoPill = document.createElement("span");
+  demoPill.className = "pill pill--demo";
+  demoPill.textContent = "Demo mode: made-up figures";
+  demoPill.hidden = true;
+  topPillsHost.append(demoPill);
+
   const coverageBadge = new CoverageBadge(topPillsHost, {
     onPopoverOpenChange: (open: boolean) => {
       if (open) {
@@ -103,6 +109,9 @@ export function createStatusPills({
       tflStatusControl.closePopover();
     },
     refreshStatusPills(): void {
+      // The source starts as the demo, so wait until its areas are drawn.
+      demoPill.hidden =
+        state.engineSource !== "demo" || state.cells.length === 0;
       refreshCoverageBadge();
       refreshTflStatusControl();
     },

@@ -1,5 +1,5 @@
-import { formatOfficeDays, OFFICE_DAY_OPTIONS } from "./officeDays";
-import { formatRailcard, RAILCARD_OPTIONS, type Railcard } from "./railcard";
+import { DEFAULT_OFFICE_DAYS, formatOfficeDays, OFFICE_DAY_OPTIONS } from "./officeDays";
+import { DEFAULT_RAILCARD, formatRailcard, RAILCARD_OPTIONS, type Railcard } from "./railcard";
 
 /** Choices that change the travel cost without changing the route. */
 export interface TravelOptions {
@@ -14,6 +14,15 @@ export type TravelMenus = (label: HTMLElement, options: TravelOptions) => void;
 
 export function formatTravelOptions(options: TravelOptions): string {
   return `${formatOfficeDays(options.officeDays)}, ${formatRailcard(options.railcard)}`;
+}
+
+/** Name the choices that differ from the usual ones behind a total. */
+export function formatUnusualOptions(options: TravelOptions): string[] {
+  const { officeDays, railcard } = options;
+  return [
+    ...(officeDays === DEFAULT_OFFICE_DAYS ? [] : [formatOfficeDays(officeDays)]),
+    ...(railcard === DEFAULT_RAILCARD ? [] : [formatRailcard(railcard)]),
+  ];
 }
 
 /** Create one menu, and return a function that lays it over some words. */

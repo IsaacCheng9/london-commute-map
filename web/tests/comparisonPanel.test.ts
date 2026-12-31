@@ -247,6 +247,10 @@ describe("ComparisonPanel", () => {
     );
     const tray = root.querySelector<HTMLElement>("#comparison-tray")!;
     expect(tray.hidden).toBe(false);
+    // The button above already counts the areas.
+    expect(tray.querySelector(".comparison-tray__subtitle")!.textContent).toBe(
+      "1-bed \u00b7 Weekday Morning",
+    );
 
     // P90 row is marked active and Stratford (26 min) is highlighted best.
     const p90Row = tray.querySelector('tr[data-metric="p90"]')!;
@@ -758,6 +762,9 @@ describe("ComparisonPanel", () => {
       onToggleOpen: vi.fn(),
     });
     panel.update(view);
+    expect(root.querySelector(".comparison-tray__subtitle")!.textContent).toBe(
+      "1 flat \u00b7 1 of 3 areas \u00b7 1-bed \u00b7 Weekday Morning",
+    );
     const area = () =>
       root.querySelectorAll<HTMLElement>(".comparison-col__select")[1]!;
     area().focus();
@@ -1367,6 +1374,7 @@ describe("ComparisonPanel", () => {
       parkWalkMins: 3,
       supermarketWalkMins: 2,
       schoolWalks: { good_any: 6 },
+      councilTaxBandDGbp: 1200,
     };
     const view = makeViewState({
       comparedExplanations: { [HEX_A]: makeExplanation(HEX_A, { neighbourhood }) },
@@ -1382,6 +1390,43 @@ describe("ComparisonPanel", () => {
       '[data-metric="travel"] .label-menu select',
     )!;
     expect(menu.selectedOptions[0]!.textContent).toBe("1 day a week");
+    expect(
+      root.querySelector<HTMLElement>('[data-metric="est-total"] th')!.dataset.hint,
+    ).toBe("rent + council tax + travel, 1 day a week");
+  });
+
+  it("adds, drops and marks quick trip rows when only they change", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    const quickTrips = { presets: presetTimes({ Soho: 24 }) };
+    const place = { label: "Gym", lat: 51.5, lng: -0.1 };
+    const without = makeViewState({
+      comparedExplanations: { [HEX_A]: makeExplanation(HEX_A) },
+    });
+    const timed = makeViewState({
+      comparedExplanations: { [HEX_A]: makeExplanation(HEX_A, { quickTrips }) },
+    });
+    const rows = () =>
+      [...root.querySelectorAll<HTMLElement>('[data-metric*="quick-trip"], [data-metric="saturday-home"]')].map(
+        (row) => row.dataset.metric + (row.matches(".comparison-row--extra") ? "" : " (shown)"),
+      );
+    panel.update(without);
+    expect(rows()).toEqual([]);
+    panel.update({ ...timed, only: "quickTrips" });
+    expect(rows()).toEqual(["quick-trips", "saturday-home"]);
+    panel.update({ ...timed, quickTripPlaces: [place], only: "quickTrips" });
+    expect(rows()).toEqual(["quick-trips", "quick-trip-place", "saturday-home"]);
+    expect(
+      root.querySelector('[id="compare-group-Quick trips"]')!.textContent,
+    ).toContain("Gym");
+    panel.update({ ...without, only: "quickTrips" });
+    expect(rows()).toEqual([]);
+    panel.dispose();
   });
 
   it("names each area's own places beside its walking times", () => {
@@ -1459,6 +1504,9 @@ describe("ComparisonPanel", () => {
     );
 
     const access = root.querySelector('[data-metric="access"]');
+    expect(
+      root.querySelector('[data-metric="last-train"]')!.closest("tbody"),
+    ).toBe(access!.closest("tbody"));
     trains.set(HEX_B, { leaveMins: 26 * 60 + 40, nightGapMins: 60 });
     panel.update({ ...view, only: "last-train" });
     expect(cells()).toEqual(["23:40", "All night (best)"]);
@@ -1689,7 +1737,8 @@ describe("ComparisonPanel explanations", () => {
     const { root, panel, button } = mount();
     expect(button(metric)?.getAttribute("aria-description")).toBe(note);
     const header = button(metric)!.closest("th")!;
-    expect(header.getAttribute("aria-label")).toBe(header.textContent);
+    const name = header.querySelector(".inspector-section__title") ?? header;
+    expect(header.getAttribute("aria-label")).toBe(name.textContent);
     expect(root.querySelectorAll(".figure-info")).toHaveLength(6);
     panel.dispose();
   });
@@ -1699,15 +1748,92 @@ describe("ComparisonPanel explanations", () => {
     const metrics = [...root.querySelectorAll("tbody")].map((group) =>
       [...group.rows].map((row) => row.dataset.metric),
     );
-    expect(metrics[0]).toEqual(["scheduled", "p50", "p90", "crowding"]);
-    expect(metrics[1]).toEqual(
-      expect.arrayContaining(["rent", "est-total", "travel", "price"]),
+    expect(metrics.slice(0, 2)).toEqual([
+      ["scheduled", "p50", "p90"],
+      ["group-Journey", "crowding", "access"],
+    ]);
+    // Put the total first, as it settles most choices.
+    expect(metrics[2]!.slice(0, 3)).toEqual([
+      "group-Monthly cost",
+      "est-total",
+      "rent",
+    ]);
+    expect(metrics[2]).toEqual(expect.arrayContaining(["travel", "price"]));
+    expect(metrics[3]![0]).toBe("group-Neighbourhood");
+    expect(metrics[3]).toEqual(
+      expect.arrayContaining(["crime", "amenities", "school-health"]),
     );
-    expect(metrics[1]![0]).toBe("group-Monthly cost");
-    expect(metrics[2]).toEqual(
-      expect.arrayContaining(["crime", "amenities", "school-health", "access"]),
+    panel.dispose();
+  });
+
+  it("hides all but the main rows until a group is opened, and remembers", () => {
+    localStorage.setItem("lcm.openSections.v1", '["journey"]');
+    const { root, panel, view } = mount();
+    const group = (title: string) =>
+      root.querySelector<HTMLButtonElement>(`[id="compare-group-${title}"]`)!;
+    // Styles hide the marked rows of a closed group, on screens only.
+    const shown = () =>
+      [...root.querySelectorAll("tbody tr")]
+        .filter((row) => !row.matches(".is-closed > .comparison-row--extra"))
+        .map((row) => (row as HTMLElement).dataset.metric);
+    const closed = [
+      ...["scheduled", "p50", "p90", "group-Journey"],
+      ...["group-Monthly cost", "est-total", "rent"],
+      ...["group-Neighbourhood", "crime", "group-Quick trips"],
+    ];
+    expect(shown()).toEqual(closed);
+    expect(group("Neighbourhood").textContent).toBe(
+      "NeighbourhoodPark / Shop / Gym \u00b7 School / GP / Hospital \u00b7 Gigabit / Air",
     );
-    expect(metrics[2]![0]).toBe("group-Neighbourhood");
+    expect(group("Neighbourhood").getAttribute("aria-label")).toBe("Neighbourhood");
+    expect(group("Journey").getAttribute("aria-expanded")).toBe("false");
+
+    group("Journey").focus();
+    group("Journey").click();
+    panel.update({ ...view });
+    expect(shown()).toEqual([
+      ...closed.slice(0, 4),
+      ...["crowding", "access"],
+      ...closed.slice(4),
+    ]);
+    expect(group("Journey").getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(group("Journey"));
+    // Keep the sections that area details left open.
+    expect(localStorage.getItem("lcm.openSections.v1")).toBe(
+      '["journey","compare-group-Journey"]',
+    );
+    // Keep the choices through a redraw if they cannot be stored.
+    localStorage.setItem("lcm.openSections.v1", '["compare-group-Journey"]');
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    group("Journey").click();
+    panel.update({ ...view });
+    expect(shown()).toEqual(closed);
+    group("Journey").click();
+    panel.update({ ...view });
+    expect(shown()).toContain("crowding");
+    full.mockRestore();
+    group("Journey").click();
+    expect(shown()).toEqual(closed);
+    expect(localStorage.getItem("lcm.openSections.v1")).toBe("[]");
+    // Once saving works again, follow what other tabs choose.
+    localStorage.setItem("lcm.openSections.v1", '["compare-group-Journey"]');
+    panel.update({ ...view });
+    expect(shown()).toContain("crowding");
+    localStorage.clear();
+    panel.dispose();
+  });
+
+  it("leaves a plain heading over a group whose rows all show", () => {
+    const { root, panel, view } = mount();
+    const heading = () =>
+      root.querySelector<HTMLButtonElement>("[id='compare-group-Neighbourhood']")!;
+    expect(heading().disabled).toBe(false);
+    const comparedExplanations = { [HEX_A]: makeExplanation(HEX_A, { crime }) };
+    panel.update({ ...view, comparedExplanations });
+    expect(heading().disabled).toBe(true);
+    expect(root.querySelector('[data-metric="crime"]')).not.toBeNull();
     panel.dispose();
   });
 

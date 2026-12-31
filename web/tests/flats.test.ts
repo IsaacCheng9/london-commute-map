@@ -462,6 +462,8 @@ describe("flats in the app", () => {
     [
       ...document.querySelectorAll<HTMLElement>(`[data-metric="${metric}"] td`),
     ].map((cell) => cell.textContent!);
+  const group = (tr: HTMLElement) =>
+    tr.closest("tbody")!.rows[0]!.dataset.metric;
   const columns = () =>
     [...document.querySelectorAll(".comparison-col__select")].map(
       ({ textContent }) => textContent,
@@ -633,9 +635,9 @@ describe("flats in the app", () => {
     expect(pounds(row("est-total")[0]!)).toBe(pounds(total!) + extra);
     expect(row("est-total")[0]).toContain("council tax (Band\u00a0H)");
     expect(pounds(row("home")[0]!)).toBe(gap + extra);
-    // The area itself keeps its typical bill and its plain words.
+    // The area itself keeps its typical bill, with no band to name.
     expect(row("est-total")[2]).toBe(area);
-    expect(area).toContain("Rent + council tax + travel");
+    expect(area).toMatch(/^\u00a3[\d,]+\/mo$/);
 
     editButton().click();
     expect(field("band").value).toBe("H");
@@ -684,6 +686,12 @@ describe("flats in the app", () => {
     ]);
     expect(row("rent")[1]).toBe("\u00a39,000/moStudio");
     expect(row("flat-notes")).toEqual(["", "Top floor\nNo lift", ""]);
+    // Show a flat's notes even in a closed group.
+    const flatNotes = el('[data-metric="flat-notes"]');
+    expect(flatNotes.closest("tbody")!.matches(".is-closed")).toBe(true);
+    expect(flatNotes.matches(".comparison-row--extra")).toBe(false);
+    expect(group(flatNotes)).toBe("group-Monthly cost");
+    expect(group(el('[data-metric="listings"]'))).toBe("group-Monthly cost");
     const link = el<HTMLAnchorElement>('[data-metric="listings"] a');
     expect([link.textContent, link.href, link.target, link.rel]).toEqual([
       "example.com",

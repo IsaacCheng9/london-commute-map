@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { airReading, explain, notes } from "../src/ui/figureInfo";
+import { airConditioningNote } from "../src/ui/airConditioning";
+import { crowdingNote } from "../src/ui/crowding";
+import { airReading, costNote, explain, lineNote, notes } from "../src/ui/figureInfo";
+import { floodNote, noiseNote } from "../src/ui/noiseFlood";
 
 function setup() {
   const panel = document.createElement("aside");
@@ -177,10 +180,27 @@ it.each([undefined, 0, -1, NaN, Infinity])("omits invalid reading %s", (value) =
 });
 
 it("describes the travel price as the cheapest option, not only a ticket", () => {
-  expect(notes.travel).toBe(
-    "Travel is the cheapest way for an adult to pay for this commute on the number of days shown, which you can change: pay as you go, a monthly Travelcard or bus pass, or a day return with some railcards. Pay as you go trains cost more if you touch in from 06:30 to 09:29 or 16:00 to 18:59, so your arrival and leaving times matter. Evening trips from further out that end in Zone 1 don't cost more. National Rail often costs more than the Tube, and using both on one trip can cost more again. A season ticket between two National Rail stations can be cheaper, but isn't included. From a station outside the fare zones, the price is usually for contactless there and back. 'Up to' means that a season ticket, and sometimes a weekly cap, isn't included, so you will often pay less. The note says if a day return may cost less too. The price is \u00a30 if the route shown is all walking or cycling. If you drive to the station, it includes parking once for each office day, but not petrol. With two workplaces, it adds both people's costs with the same days and railcard.",
-  );
+  expect(notes.travel).toMatch(/^Travel is the cheapest way for an adult to pay/);
+  for (const text of [
+    "touch in from 06:30 to 09:29 or 16:00 to 18:59",
+    "'Up to' means that a season ticket, and sometimes a weekly cap, is left out",
+    "parking, but not petrol",
+    "Two workplaces add both people's costs",
+  ]) {
+    expect(notes.travel).toContain(text);
+  }
+  expect(notes.railcard).toContain("Some also cut an Anytime Day Return at peak times");
   expect(notes.zone).toMatch(
-    /It is blank if the stop nearest home has no zone, such as a bus stop or pier, or if the longer commute is all walking or cycling\.$/,
+    /blank if the nearest stop has none, such as a pier, or if you walk or cycle all the way\.$/,
   );
+});
+
+it("keeps the longest boxes short enough to read at a glance", () => {
+  const count = (...texts: string[]) => texts.join(" ").split(/\s+/).length;
+  const { frequency, amenities, broadband, speed, air } = notes;
+  const lines = lineNote(["tube", "national_rail", "bus"]);
+  expect(count(notes.times)).toBeLessThanOrEqual(125);
+  expect(count(frequency, lines, crowdingNote, airConditioningNote)).toBeLessThanOrEqual(120);
+  expect(count(costNote(true, true))).toBeLessThanOrEqual(300);
+  expect(count(amenities, broadband, speed, air, noiseNote, floodNote)).toBeLessThanOrEqual(200);
 });

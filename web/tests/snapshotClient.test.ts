@@ -1262,21 +1262,18 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     ).toThrow(/sources\.timetable/i);
   });
 
-  it("formats concise 1-line notices with clean UTC dates and count formatting", () => {
+  it("says only when the data was updated, as a clean UTC date", () => {
     expect(formatSnapshotManifestNotice(validManifestInput)).toBe(
-      "Live snapshot (2026-12-28): Tube & DLR timetables \u00b7 317 stations, 14,820 areas.",
+      "Data updated 2026-12-28.",
     );
 
     expect(
       formatSnapshotManifestNotice({
         ...validManifestInput,
         builtAtUtc: "2026-12-29T00:30:00+02:00",
-        coverageNote: "Tube, DLR   and Overground.",
-        stations: 1,
-        hexes: 1,
       }),
     ).toBe(
-      "Live snapshot (2026-12-28): Tube, DLR and Overground \u00b7 1 station, 1 area.",
+      "Data updated 2026-12-28.",
     );
 
     expect(
@@ -1285,7 +1282,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         builtAtUtc: "Dec 2026",
       }),
     ).toBe(
-      "Live snapshot (Dec 2026): Tube & DLR timetables \u00b7 317 stations, 14,820 areas.",
+      "Data updated Dec 2026.",
     );
   });
 
@@ -1303,7 +1300,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
             builtAtUtc: naiveIso,
           }),
         ).toBe(
-          "Live snapshot (2026-12-28): Tube & DLR timetables \u00b7 317 stations, 14,820 areas.",
+          "Data updated 2026-12-28.",
         );
         expect(parseSpy).toHaveBeenCalledTimes(1);
         expect(parseSpy).toHaveBeenCalledWith(`${naiveIso}Z`);
@@ -1319,7 +1316,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         builtAtUtc: "Dec\n  2026",
       }),
     ).toBe(
-      "Live snapshot (Dec 2026): Tube & DLR timetables \u00b7 317 stations, 14,820 areas.",
+      "Data updated Dec 2026.",
     );
   });
 

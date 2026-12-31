@@ -698,7 +698,8 @@ describe("quick trips in the app", () => {
     const buttons = () =>
       all(".comparison-table button, .comparison-table a, .shortlist-row");
     const before = buttons();
-    expect(all(".comparison-table button:not(.figure-info)")).toHaveLength(4);
+    // Two for each column, and one for each group.
+    expect(all(".comparison-table button:not(.figure-info)")).toHaveLength(8);
     expect(all(".shortlist-row").length).toBeGreaterThan(0);
     const metrics = () =>
       all(".comparison-table tr").map((row) => row.dataset.metric);

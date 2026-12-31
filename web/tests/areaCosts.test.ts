@@ -420,7 +420,7 @@ describe("high-speed trains", () => {
    * from each area to Canary Wharf, then King's Cross. The rest have none.
    */
   const SAVED: Savings = [
-    [[3, 3], [0, 0], undefined, undefined, [3, 3]],
+    [[3, 3], [3, 0], undefined, undefined, [3, 3]],
     [[0, 0], [3, 0], [0, 3], [3, 3]],
   ];
   const isFast = (legs?: readonly RouteLeg[] | null) =>
@@ -461,26 +461,27 @@ describe("high-speed trains", () => {
       expect(travel.travelGbp[i]).toBe(travelGbp ?? NaN);
 
       // Say when the timetabled time is by a train that the route avoids.
-      const timetableOnly = [
+      const otherRoutes = [
         [pinA, legs] as const,
         [pinB, pinBLegs] as const,
       ].filter(
-        ([pin, shown]) =>
+        ([pin]) =>
           pin &&
-          // Leave out an area whose whole route is a walk.
-          shown!.length > 0 &&
           !saves(i, pin) &&
           (SAVED[pin === kingsCross ? 1 : 0][i]?.[0] ?? 0) > 0,
       );
+      // A walk all the way isn't there to avoid these trains.
+      const avoidsTrain = otherRoutes.some(([, shown]) => shown!.length > 0);
+      // Name the workplace only if this isn't true of both.
       const prefix =
-        pinB && timetableOnly.length === 1
-          ? `For ${timetableOnly[0]![0]!.label}, the`
+        pinB && otherRoutes.length === 1
+          ? `For ${otherRoutes[0]![0]!.label}, the`
           : "The";
       expect(
         explanation.reliabilityNotice.includes(
           `${prefix} Scheduled time is by high-speed train`,
         ),
-      ).toBe(timetableOnly.length > 0);
+      ).toBe(avoidsTrain);
       expect(explanation.reliabilityNotice).toContain(
         "may use other stations or high-speed trains.",
       );

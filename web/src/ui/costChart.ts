@@ -16,7 +16,7 @@ const MIN_SAVING_PER_MIN_GBP = 5;
 /** Treat commutes closer than this as much the same. */
 const MIN_GAP_MINS = 5;
 
-const NOTE = `Each dot is an area on the map, with the same commute and total cost as its details. The numbered best deals are the quickest places at each price. At least ${MIN_AREAS} areas around the station must do as well, so one lucky spot doesn't count. A longer commute must save at least \u00a3${MIN_SAVING_GBP} a month, and \u00a3${MIN_SAVING_PER_MIN_GBP} for each extra minute. Rents are estimates for a whole borough or postcode district, so savings are only a rough guide.`;
+const NOTE = `Each dot is an area on the map. The numbered best deals are the quickest places at each price, where at least ${MIN_AREAS} areas around the station do as well. A longer commute must save at least \u00a3${MIN_SAVING_GBP} a month, and \u00a3${MIN_SAVING_PER_MIN_GBP} for each extra minute. Rents are estimates for a whole borough or postcode district, so savings are only a rough guide.`;
 
 export interface ChartDot {
   readonly h3Index: string;
