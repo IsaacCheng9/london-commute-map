@@ -22,6 +22,8 @@ export interface StatusPillsNeeds {
   readonly refreshControlPanel: () => void;
 }
 
+export type StatusPills = ReturnType<typeof createStatusPills>;
+
 export function createStatusPills({
   bannerHost,
   mapController,

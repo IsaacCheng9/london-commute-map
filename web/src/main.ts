@@ -10,16 +10,16 @@ import { createMapPick } from "./app/mapPick";
 import { createMapTimes } from "./app/mapTimes";
 import { createMapTotals } from "./app/mapTotals";
 import { createMapView } from "./app/mapView";
-import { withoutMissingFigures } from "./app/missingFigures";
 import { createPhoneBar } from "./app/phoneBar";
 import { createPlaceSearch } from "./app/placeSearch";
-import { createSettings } from "./app/settings";
 import { createQuickTrips } from "./app/quickTrips";
-import { createStatusPills } from "./app/statusPills";
 import { createSavedFlats } from "./app/savedFlats";
+import { createSettings } from "./app/settings";
 import { createSheets } from "./app/sheets";
-import { createTopAreas } from "./app/topAreas";
+import { createStartUp } from "./app/startUp";
+import { createStatusPills } from "./app/statusPills";
 import { onStateChange, setState, state } from "./app/store";
+import { createTopAreas } from "./app/topAreas";
 import { isCompactViewport, isShown } from "./app/viewport";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
@@ -28,7 +28,6 @@ import { createSchoolOptions } from "./ui/schoolOptions";
 import { setRideSource } from "./ui/trainFrequency";
 import { createTravelMenus } from "./ui/travelMenus";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
-import { chooseAccess, type SnapshotExtras } from "./worker/types";
 import { RouterWorkerClient } from "./worker/workerClient";
 
 function requireMountNode(id: string): HTMLElement {
@@ -47,9 +46,6 @@ function bootstrap(): void {
   const comparisonEl = requireMountNode("comparison-panel");
   const bannerHost = mapEl.parentElement ?? document.body;
 
-  let routingReady = false;
-  // Whether the cycling, crime and neighbourhood files are still on their way.
-  let extrasLoading = false;
   const workerClient = new RouterWorkerClient();
   setRideSource((...ride) => workerClient.timeRide(...ride));
 
@@ -69,7 +65,7 @@ function bootstrap(): void {
     setState,
     workerClient,
     mapController,
-    areExtrasLoading: () => extrasLoading,
+    areExtrasLoading: () => startUp.areExtrasLoading(),
     isChartShown: () => costChart.shown,
     updateChart: (view) => costChart.update(view),
     refreshControlPanel,
@@ -78,7 +74,7 @@ function bootstrap(): void {
 
   const times = createMapTimes({
     setState,
-    isRoutingReady: () => routingReady,
+    isRoutingReady: () => startUp.isRoutingReady(),
     workerClient,
     mapController,
     totals,
@@ -134,8 +130,8 @@ function bootstrap(): void {
     clearSearch: () => locationSearch.clear(),
     collapseTopAreas: () => shortlistPanel.collapse(),
     resetTopAreas: () => shortlistPanel.reset(),
-    isRoutingReady: () => routingReady,
-    areExtrasLoading: () => extrasLoading,
+    isRoutingReady: () => startUp.isRoutingReady(),
+    areExtrasLoading: () => startUp.areExtrasLoading(),
     hasValidIsochrone: times.hasValidIsochrone,
     hasAllowedAreas: () => totals.allowedAreas !== null,
     pauseExplaining: () => comparedAreas.pauseExplaining(),
@@ -245,7 +241,7 @@ function bootstrap(): void {
     controlPanel,
     focusChip: (chip) => phoneBar.focusChip(chip),
     totals,
-    areExtrasLoading: () => extrasLoading,
+    areExtrasLoading: () => startUp.areExtrasLoading(),
     selectHex,
     dismissInspectorForMobileSheet,
     closePopovers: () => statusPills.closePopovers(),
@@ -462,110 +458,20 @@ function bootstrap(): void {
     }
   }
 
-  workerClient.onBusesReady((available: boolean) => {
-    if (available) {
-      setState({
-        busesLoading: false,
-        busesReady: true,
-      });
-      if (state.includeBuses && routingReady) {
-        void recomputeIsochrone({ silent: true });
-      } else {
-        refreshControlPanel();
-      }
-      return;
-    }
-    setState({
-      hasBuses: false,
-      busesLoading: false,
-      busesReady: false,
-    });
-    areaDetails.clearUnmatchedSelectedHex();
-    pruneUnmatchedComparedHexes();
-    refreshControlPanel();
-    void refreshHome();
+  const startUp = createStartUp({
+    setState,
+    workerClient,
+    mapController,
+    areaFacts,
+    statusPills,
+    clearUnmatchedSelectedHex: areaDetails.clearUnmatchedSelectedHex,
+    pruneUnmatchedComparedHexes,
+    refreshHome,
+    refreshControlPanel,
+    refreshVisualLayers,
+    refreshTotals,
+    recomputeIsochrone,
   });
-
-  /** Use the late files, dropping any setting that they can't support. */
-  function useExtras(extras: SnapshotExtras): void {
-    extrasLoading = false;
-    areaFacts.useExtras(extras);
-    const hasCycles = extras.hasCycles ?? state.hasCycles;
-    const hasCrime = extras.hasCrime ?? state.hasCrime;
-    const areaFigures = extras.areaFigures ?? null;
-    const shown = withoutMissingFigures(state, { hasCrime, areaFigures });
-    const overlayChanged = shown.overlayMode !== state.overlayMode;
-    setState({
-      hasCycles,
-      hasCrime,
-      areaFigures,
-      ...chooseAccess(state, { hasCycles, hasDrives: state.hasDrives }),
-      ...shown,
-    });
-    if (overlayChanged) mapController.setOverlayMode(shown.overlayMode);
-  }
-
-  workerClient.onExtrasReady((extras, crimeRates) => {
-    if (!extras) {
-      // The demo's times are made up, so show no real disruptions beside them.
-      statusPills.stopLiveStatus();
-      void start();
-      return;
-    }
-    useExtras(extras);
-    // Add crime to the areas already on the map, without a new search.
-    setState({
-      cells: state.cells.map((cell) => {
-        const crimeRatePer1k = crimeRates.get(cell.h3Index);
-        return crimeRatePer1k === undefined ? cell : { ...cell, crimeRatePer1k };
-      }),
-    });
-    refreshVisualLayers();
-    void refreshTotals();
-    void refreshHome();
-  });
-
-  async function start(): Promise<void> {
-    mapController.setOverlayMode(state.overlayMode);
-    mapController.setTransitLinesVisible(state.showTransitLines);
-    refreshControlPanel();
-    try {
-      const ack = await workerClient.init({
-        snapshotBaseUrl: import.meta.env.VITE_SNAPSHOT_BASE_URL,
-        wasmUrl: import.meta.env.VITE_WASM_URL,
-      });
-      routingReady = true;
-      const hasBuses = Boolean(ack.hasBuses);
-      const hasDrives = Boolean(ack.hasDrives);
-      setState({
-        engineSource: ack.engineSource,
-        snapshotNotice: ack.notice,
-        hasDrives,
-        ...chooseAccess(state, { hasCycles: state.hasCycles, hasDrives }),
-        hasBuses,
-        hasHighSpeed: Boolean(ack.hasHighSpeed),
-        busesLoading: hasBuses,
-        busesReady: false,
-      });
-      extrasLoading = Boolean(ack.extrasLoading);
-      if (!extrasLoading) useExtras(ack);
-      mapController.setTransitNetwork(ack.transitNetwork ?? null);
-      if (ack.engineSource === "wasm") {
-        statusPills.startLiveStatus();
-      }
-      await recomputeIsochrone();
-    } catch (error) {
-      const detail =
-        error instanceof Error
-          ? error.message
-          : "Failed to initialise routing worker.";
-      setState({
-        loading: false,
-        routingError: `Routing engine unavailable: ${detail}`,
-      });
-      refreshControlPanel();
-    }
-  }
 
   new WelcomeGuide(bannerHost, (example) => {
     shortlistPanel.collapse();
@@ -583,7 +489,7 @@ function bootstrap(): void {
     placeSearch.showOpeningScreen();
   }
 
-  void start();
+  void startUp.start();
 }
 
 bootstrap();
