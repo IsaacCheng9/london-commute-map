@@ -3,7 +3,15 @@ import { ASPECTS } from "../src/map/areaAspects";
 import { describeArea } from "../src/map/areaDescription";
 import type { AreaFigures, SchoolKey } from "../src/worker/types";
 
-const MIDDLE = { noise: 56, air: 130, park: 15, school: 15, shop: 15, gym: 15 };
+const MIDDLE = {
+  noise: 56,
+  air: 130,
+  green: 11,
+  park: 15,
+  school: 15,
+  shop: 15,
+  gym: 15,
+};
 
 /** Put one area among ten that share a middling figure for everything. */
 function describeWith(
@@ -28,6 +36,7 @@ function describeWith(
     h3Indexes: ["mine", ..."abcdefghij"],
     noiseDb: Uint8Array.from(column("noise")),
     no2Ugm3X10: Uint16Array.from(column("air")),
+    greenSpacePct: Uint8Array.from(column("green")),
     parkWalkMins: Uint8Array.from(column("park")),
     schoolWalkMins: { [school]: Uint8Array.from(column("school")) },
     supermarketWalkMins: Uint8Array.from(column("shop")),
@@ -62,6 +71,21 @@ describe("describeArea", () => {
   it("doesn't let 'close by' or 'little' seem to cover clean air", () => {
     expect(describeWith({ noise: 45, air: 80, school: 3 })).toBe(
       "A good school close by, clean air and little road or rail noise",
+    );
+  });
+
+  it("mentions green space or a park, but not both for the same reason", () => {
+    expect(describeWith({ green: 30, park: 3, shop: 3 })).toBe(
+      "A supermarket close by and lots of green space",
+    );
+    expect(describeWith({ green: 3, park: 40, gym: 40 })).toBe(
+      "Little public green space and a long walk to a gym",
+    );
+    expect(describeWith({ green: 3, park: 3 })).toBe(
+      "A park close by, but little public green space",
+    );
+    expect(describeWith({ green: 30, park: 40 })).toBe(
+      "Lots of green space, but a long walk to a park",
     );
   });
 
@@ -117,6 +141,8 @@ describe("describeArea", () => {
     ["noise", 60, 59, 45, "Noisy roads or railways"],
     ["air", 100, 101, 200, "Clean air"],
     ["air", 101, 100, 50, "More air pollution than most of the map"],
+    ["green", 20, 19, 5, "Lots of green space"],
+    ["green", 5, 6, 30, "Little public green space"],
     ["park", 10, 11, 30, "A park close by"],
     ["park", 25, 24, 3, "A long walk to a park"],
   ] as const)(

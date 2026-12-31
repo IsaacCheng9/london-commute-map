@@ -30,7 +30,7 @@ Most commute maps assume that every train runs on time. This one also shows what
   | `Bad day` (P90) | 9 in 10 journeys are quicker |
 
 - Set the longest commute and highest rent you'd accept. You can also limit total cost, crime, air pollution, and the walk to schools and parks
-- Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, or the walk to parks, schools, supermarkets and gyms. You can also draw the train and tube lines on top
+- Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, green space, or the walk to parks, schools, supermarkets and gyms. You can also draw the train and tube lines on top
 - Walk, cycle or drive to the station, change your walking speed, limit changes, or avoid buses and dearer high-speed trains
 
 ### Look Closer at One
@@ -39,7 +39,7 @@ Most commute maps assume that every train runs on time. This one also shows what
 - See how the commute changes with the time you travel, or check the journey on TfL's website
 - Add up rent, council tax and travel for the days you go to the office, with your railcard or station parking, and see typical sold prices
 - Open homes to rent there on Rightmove, Zoopla or OpenRent
-- See what stands out in a sentence, and check crime, schools, GPs, hospitals, parks, shops, gyms, pubs, restaurants, cafés, broadband, air quality, noise and flood risk
+- See what stands out in a sentence, and check crime, schools, GPs, hospitals, parks, green space, shops, gyms, pubs, restaurants, cafés, broadband, air quality, noise and flood risk
 - Time Saturday trips to Soho, Shoreditch, Heathrow, Gatwick and up to three places of your own, plus the late trip home from Soho
 
 ### Compare and Decide
@@ -234,7 +234,7 @@ Sources marked OGL are under the [Open Government Licence v3.0](https://www.nati
 - **Tube, DLR, tram, river and bus timetables, fare zones, crowding and live status** – [Powered by TfL Open Data](https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service). Contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights [2019]
 - **National Rail, Elizabeth line and Overground timetables** – Rail Delivery Group, under the Rail Settlement Plan data licence, converted by [gb-transit](https://github.com/planarnetwork/gb-transit), with station locations from the Department for Transport's NaPTAN (OGL). It isn't clear whether that data licence lets this map publish files made from the timetable, and Rail Delivery Group hasn't been asked to confirm it. The map is not commercial
 - **Reliability of those trains** – Office of Rail and Road [performance statistics](https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/), where TfL has no figures for the line
-- **Streets, places, search and base map** – © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), with search by Nominatim. The OpenStreetMap places listed in `places.bin` are available under the [Open Database License](https://opendatacommons.org/licenses/odbl/)
+- **Streets, places, green space, search and base map** – © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), with search by Nominatim. The OpenStreetMap places listed in `places.bin` are available under the [Open Database License](https://opendatacommons.org/licenses/odbl/)
 - **Driving speeds** – Department for Transport [A road speeds](https://www.gov.uk/government/statistical-data-sets/average-speed-delay-and-reliability-of-travel-times-cgn) and [Journey Time Statistics](https://www.gov.uk/government/statistical-data-sets/journey-time-statistics-data-tables-jts) (OGL)
 - **Postcodes** – [postcodes.io](https://postcodes.io/) and the ONS Postcode Directory (OGL)
 - **Rents and sale prices** – Office for National Statistics and HM Land Registry Price Paid Data (OGL)

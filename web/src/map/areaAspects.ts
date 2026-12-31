@@ -104,6 +104,15 @@ export const ASPECTS = {
       format: (tenths) => `NO\u2082 ${tenths / 10} \u00b5g/m\u00b3`,
     },
   },
+  green: {
+    label: "Green space nearby",
+    find: ({ greenSpacePct: values }) =>
+      values && { values, unknown: 255, moreIsBetter: true },
+    good: { form: "plain", words: "lots of green space", limit: 20 },
+    // Say public, as such an area can still be surrounded by farmland.
+    bad: { form: "little", words: "public green space", limit: 5 },
+    figure: { name: "green space", format: (pct) => `${pct}% green space` },
+  },
   parks: {
     label: "A park nearby",
     find: (figures) => walk(figures.parkWalkMins),

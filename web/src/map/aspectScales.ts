@@ -9,7 +9,7 @@ import { TOO_FAR, type AspectKey } from "./areaAspects";
 export interface AspectScale {
   /** A short name, as it reads in a list of colours. */
   readonly name: string;
-  /** Five figures, as stored and rising from the best, with their labels. */
+  /** Five figures, as stored and from best to worst, with their labels. */
   readonly stops: readonly (readonly [value: number, label: string])[];
   readonly title: (school: SchoolKey) => string;
   readonly note: string;
@@ -83,6 +83,21 @@ export const ASPECT_SCALES: Readonly<Record<AspectKey, AspectScale>> = {
     missing: "Air not known",
     read: (tenths) =>
       `NO\u2082 ${tenths < 0 ? "not known" : `${(tenths / 10).toFixed(1)} \u00b5g/m\u00b3`}`,
+  },
+  green: {
+    name: "Green space",
+    // Half of areas are at 11% or less, and a fifth at 21% or more.
+    stops: [
+      [40, "40%+"],
+      [20, "20%"],
+      [10, "10%"],
+      [5, "5%"],
+      [2, "0\u20132%"],
+    ],
+    title: () => "Share of nearby land that is public green space",
+    note: notes.green,
+    missing: "Green space not known",
+    read: (pct) => `Green space ${pct < 0 ? "not known" : `${pct}% of nearby land`}`,
   },
   parks: walkTo("Parks", "park", notes.amenities),
   schools: walkTo(

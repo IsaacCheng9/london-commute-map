@@ -2917,6 +2917,7 @@ export class LondonDemoEngine {
           gigabitPct,
           no2Ugm3,
           pm25Ugm3,
+          greenSpacePct: 40 - 2 * parkWalkMins,
         };
       }
 
@@ -3022,6 +3023,7 @@ export class LondonDemoEngine {
       supermarketWalkMins: orUnknown((nb) => nb?.supermarketWalkMins),
       gymWalkMins: orUnknown((nb) => nb?.gymWalkMins),
       noiseDb: orUnknown((nb) => nb?.noiseDb),
+      greenSpacePct: orUnknown((nb) => nb?.greenSpacePct),
       schoolWalkMins: Object.fromEntries(
         SCHOOL_KEYS.map((key) => [key, orUnknown((nb) => nb?.schoolWalks?.[key])]),
       ),

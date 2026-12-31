@@ -591,6 +591,8 @@ export interface AreaFigures {
   readonly schoolWalkMins: Readonly<Partial<Record<SchoolKey, Uint8Array>>>;
   /** Tenths of a microgram per cubic metre, or 0 when unknown. */
   readonly no2Ugm3X10?: Uint16Array;
+  /** Share of nearby land that is public green space, or 255 when unknown. */
+  readonly greenSpacePct?: Uint8Array;
   /** Yearly pounds, or 0 when unknown. */
   readonly councilTaxBandDGbp?: Uint16Array;
 }

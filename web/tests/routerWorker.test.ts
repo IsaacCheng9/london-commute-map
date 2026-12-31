@@ -8211,6 +8211,13 @@ describe("routerWorker message handler", () => {
     expect(engineWith({ noiseDb: blank }).getAreaFigures()).not.toHaveProperty(
       "noiseDb",
     );
+    const greenSpacePct = minutes(0);
+    expect(engineWith({ greenSpacePct }).getAreaFigures()).toMatchObject({
+      greenSpacePct,
+    });
+    expect(
+      engineWith({ greenSpacePct: blank }).getAreaFigures(),
+    ).not.toHaveProperty("greenSpacePct");
     const noAir = { no2Ugm3X10: new Uint16Array(ordered.length) };
     expect(engineWith(noAir).getAreaFigures()).not.toHaveProperty("no2Ugm3X10");
     expect(

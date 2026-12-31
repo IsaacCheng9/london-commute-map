@@ -1319,6 +1319,7 @@ export class WasmEngine {
       ...ifKnown("gymWalkMins", nb.gymWalkMins, NEIGHBOURHOOD_NO_DATA_U8),
       ...ifKnown("noiseDb", nb.noiseDb, NEIGHBOURHOOD_NO_DATA_U8),
       ...ifKnown("no2Ugm3X10", nb.no2Ugm3X10, 0),
+      ...ifKnown("greenSpacePct", nb.greenSpacePct, NEIGHBOURHOOD_NO_DATA_U8),
       ...ifKnown("councilTaxBandDGbp", nb.councilTaxBandDGbp, 0),
     };
     if (Object.keys(columns).length === 0 && this.schoolColumns.length === 0) {

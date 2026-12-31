@@ -98,6 +98,7 @@ it("keeps the other colours in one menu, which names the chosen one", () => {
     "Delay risk",
     "Noise",
     "Air quality",
+    "Green space",
     "Parks",
     "Schools",
     "Supermarkets",
@@ -184,6 +185,11 @@ it.each([
   [{ overlayMode: "fragility" }, "Minutes a bad day adds", notes.fragility],
   [{ overlayMode: "quiet" }, "Road and rail noise in decibels (dB)", noiseNote],
   [
+    { overlayMode: "green" },
+    "Share of nearby land that is public green space",
+    notes.green,
+  ],
+  [
     { overlayMode: "parks" },
     "Walk to the nearest park",
     `${notes.amenities} The last colour includes areas with none within 5 km.`,
@@ -230,6 +236,9 @@ it("shows each scale, with only the greys that the map can have", () => {
   expect(keys()).toBe("No route in time");
   show({ overlayMode: "quiet" });
   expect(scale()).toEqual(["45 dB", "50 dB", "55 dB", "60 dB", "65+ dB"]);
+  // More green space is better, so its scale starts from the highest.
+  show({ overlayMode: "green" });
+  expect(scale()).toEqual(["40%+", "20%", "10%", "5%", "0\u20132%"]);
   show({ overlayMode: "supermarket" });
   expect(scale()).toEqual(["5 min", "10 min", "15 min", "20 min", "30+ min"]);
   expect(keys()).toBe("No route in time");
@@ -237,6 +246,7 @@ it("shows each scale, with only the greys that the map can have", () => {
   for (const [overlayMode, missing] of [
     ["quiet", "Noise not known"],
     ["air", "Air not known"],
+    ["green", "Green space not known"],
     ["supermarket", "Walk not known"],
   ] as const) {
     show({ overlayMode }, { lacksFigures: true });

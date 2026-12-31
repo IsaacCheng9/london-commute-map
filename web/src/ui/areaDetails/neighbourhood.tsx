@@ -71,6 +71,15 @@ function getAmenities(area: NeighbourhoodSummary): AreaRow {
   };
 }
 
+function getGreenSpace({ greenSpacePct: pct }: NeighbourhoodSummary): AreaRow {
+  return {
+    key: "green",
+    label: "Green Space",
+    note: notes.green,
+    value: pct === null ? "Unavailable" : `${pct}% of nearby land`,
+  };
+}
+
 function getGoingOut({ goingOut }: NeighbourhoodSummary): AreaRow {
   const count = (places: number, name: string) =>
     `${roundCount(places)} ${name}${places === 1 ? "" : "s"}`;
@@ -176,11 +185,12 @@ function getFlood({ floodPct }: NeighbourhoodSummary): AreaRow {
 function listRows(area: NeighbourhoodSummary, schoolKey: SchoolKey): AreaRow[] {
   return [
     getAmenities(area),
+    // Older data files leave some out. Say so when only this area is unknown.
+    ...(area.greenSpacePct === undefined ? [] : [getGreenSpace(area)]),
     getGoingOut(area),
     getServices(area, schoolKey),
     getBroadband(area),
     getAir(area),
-    // Older data files leave these out. Say so when only this area is unknown.
     ...(area.noiseDb === undefined ? [] : [getNoise(area)]),
     ...(area.floodPct === undefined ? [] : [getFlood(area)]),
   ].filter(({ value }) => value.length > 0);

@@ -748,6 +748,8 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(hoverAspect("quiet", -1)).toBe("Noise not known");
     expect(hoverAspect("air", 142)).toBe("NO\u2082 14.2 \u00b5g/m\u00b3");
     expect(hoverAspect("air", -1)).toBe("NO\u2082 not known");
+    expect(hoverAspect("green", 0)).toBe("Green space 0% of nearby land");
+    expect(hoverAspect("green", -1)).toBe("Green space not known");
     expect(hoverAspect("gym", 12)).toBe("Gym 12m walk");
     expect(hoverAspect("gym", 0)).toBe("Gym <1m walk");
     expect(hoverAspect("gym", 255)).toBe("No gym within 5 km");

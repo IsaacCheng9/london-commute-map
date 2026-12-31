@@ -40,6 +40,7 @@ describe("readAspect", () => {
       schoolWalkMins: { good_any: one(4) },
       supermarketWalkMins: one(5),
       gymWalkMins: one(6),
+      greenSpacePct: one(7),
     };
     const read = ASPECT_KEYS.map((key) => [
       key,
@@ -48,6 +49,7 @@ describe("readAspect", () => {
     expect(Object.fromEntries(read)).toEqual({
       quiet: 51,
       air: 132,
+      green: 7,
       parks: 3,
       schools: 4,
       supermarket: 5,
@@ -89,6 +91,17 @@ describe("rankAspect", () => {
     find.mockRestore();
   });
 
+  it("ranks more green space higher, and none at all lowest", () => {
+    const green: AreaFigures = {
+      ...figures,
+      greenSpacePct: Uint8Array.of(0, 40, 7, 255, 7),
+    };
+    const { ranks } = rankAspect(green, "green", "good_any")!;
+    expect([...ranks]).toEqual([0, 1, 0.5, NaN, 0.5]);
+    const read = readAspect(green, "green", "good_any");
+    expect(["a", "d"].map(read)).toEqual([0, -1]);
+  });
+
   it("uses the chosen kind of school, or the one area details fall back to", () => {
     const best = (school: SchoolKey) =>
       rankAspect(figures, "schools", school)!.ranks.indexOf(1);
@@ -110,5 +123,7 @@ describe("rankAspect", () => {
     for (const key of ASPECT_KEYS) {
       expect(rankAspect(demo, key, "good_any"), key).not.toBeNull();
     }
+    const { ranks } = rankAspect(demo, "green", "good_any")!;
+    expect(ranks.some((rank) => rank > 0)).toBe(true);
   });
 });

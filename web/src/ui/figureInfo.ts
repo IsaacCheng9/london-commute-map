@@ -51,6 +51,8 @@ export const notes = {
     "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Each station appears once.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
+  green:
+    "Green space is the share of land within 900 metres (about a 15-minute walk) that is public parks, woods or commons. Farmland and private gardens aren't counted.",
   shops:
     " Supermarkets are large chains such as Tesco and Lidl. Their small shops, such as Tesco Express, count as convenience stores.",
   goingOut:

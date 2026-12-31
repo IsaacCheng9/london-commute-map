@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ASPECT_KEYS } from "../src/map/areaAspects";
+import { ASPECT_SCALES } from "../src/map/aspectScales";
 import {
   BEYOND_CUTOFF_OPACITY,
   buildHexProperties,
@@ -114,6 +115,7 @@ describe("hexLayer", () => {
     ["quiet", [45, 50, 55, 60, 65]],
     ["air", [100, 140, 180, 220, 260]],
     ["supermarket", [5, 10, 15, 20, 30]],
+    ["green", [40, 20, 10, 5, 2]],
   ] as const)("colours %s from its best figure to its worst", (key, figures) => {
     const draw = (aspect: number, maxCutoffMins = 60) => {
       const cell = { ...isochrone.cells[0]!, p90Mins: 40 };
@@ -129,9 +131,12 @@ describe("hexLayer", () => {
       };
     };
     const colours = ["#2b83ba", "#4ba39a", "#f3a94c", "#d73027", "#7a0177"];
+    expect(ASPECT_SCALES[key].stops.map(([value]) => value)).toEqual(figures);
     expect(figures.map((figure) => draw(figure).color)).toEqual(colours);
-    expect(draw(0).color).toBe(colours[0]);
-    expect(draw(1000).color).toBe(colours.at(-1));
+    const [lowest, highest] =
+      key === "green" ? [colours.at(-1), colours[0]] : [colours[0], colours.at(-1)];
+    expect(draw(0).color).toBe(lowest);
+    expect(draw(1000).color).toBe(highest);
     expect(draw(-1).color).toBe("#796590");
     // Fade areas beyond the time limit, as for the other colours.
     expect(draw(figures[0], 30)).toEqual({
