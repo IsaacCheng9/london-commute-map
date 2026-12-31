@@ -104,6 +104,7 @@ import {
   type ReliabilityMode,
   type RentBedroomBand,
   type SchoolKey,
+  type SnapshotExtras,
   type WeekdayTrip,
 } from "./worker/types";
 import {
@@ -261,6 +262,8 @@ function bootstrap(): void {
   } | null = null;
   const comparedExplanationRevisions = new Map<string, number>();
   const nearestPlaces = new Map<string, NearestPlaces>();
+  // Whether the cycling, crime and neighbourhood files are still on their way.
+  let extrasLoading = false;
   let hasPlaces = false;
   let placesRequest = "";
   let homeRequest = "";
@@ -594,10 +597,7 @@ function bootstrap(): void {
       refreshOpenInspector();
     },
     onOverlayModeChange: (overlayMode: MapOverlayMode) => {
-      setState({ overlayMode });
-      mapController.setOverlayMode(overlayMode);
-      refreshControlPanel();
-      void refreshTotals();
+      changeOverlay(overlayMode);
     },
     onSelectHubA: (hub: OfficeHub) => {
       setState({
@@ -1172,10 +1172,7 @@ function bootstrap(): void {
       if (state.overlayMode === overlayMode) {
         return;
       }
-      setState({ overlayMode });
-      mapController.setOverlayMode(overlayMode);
-      refreshControlPanel();
-      void refreshTotals();
+      changeOverlay(overlayMode);
     });
     mobileOverlayChips.set(overlayMode, chip);
   }
@@ -2038,6 +2035,29 @@ function bootstrap(): void {
   }
 
   /**
+   * Return whether the map waits for figures that are still loading. Cycling
+   * is left out, because the worker keeps those times back itself.
+   */
+  function awaitsExtras(): boolean {
+    return (
+      extrasLoading &&
+      (state.overlayMode === "crime" ||
+        state.overlayMode === "total" ||
+        state.maxCrimePer1k !== null ||
+        Object.values(state.areaLimits).some((limit) => limit !== undefined))
+    );
+  }
+
+  function changeOverlay(overlayMode: MapOverlayMode): void {
+    setState({ overlayMode });
+    mapController.setOverlayMode(overlayMode);
+    // The map may need to clear, or come back, until the figures arrive.
+    if (extrasLoading) refreshVisualLayers();
+    else refreshControlPanel();
+    void refreshTotals();
+  }
+
+  /**
    * Read what decides each area's route, so that its time, details and price
    * all use the same one.
    */
@@ -2111,7 +2131,8 @@ function bootstrap(): void {
   }
 
   function refreshShortlistPanel(): void {
-    const pending = areasPending();
+    // Its rows, ranking and exports all show crime.
+    const pending = extrasLoading || areasPending();
     shortlistPanel.update({
       cells: pending ? [] : state.cells,
       mode: state.mode,
@@ -2214,7 +2235,7 @@ function bootstrap(): void {
       state.hasCrime,
       allowedAreas,
     );
-    const loading = state.loading || areasPending();
+    const loading = state.loading || areasPending() || awaitsExtras();
     controlPanel.update({ ...state, loading }, summary, totalsDrawn);
     controlPanel.flats?.update(flatStore);
   }
@@ -2328,7 +2349,7 @@ function bootstrap(): void {
   function refreshVisualLayers(only?: "totals"): void {
     window.clearTimeout(oldTotalsTimer);
     oldTotalsTimer = undefined;
-    const hexes = buildHexProperties(state.cells, {
+    const hexes = buildHexProperties(awaitsExtras() ? [] : state.cells, {
       mode: state.mode,
       maxCutoffMins: state.maxCutoffMins,
       maxRentGbp: state.maxRentGbp,
@@ -2861,6 +2882,61 @@ function bootstrap(): void {
     void refreshHome();
   });
 
+  /** Use the late files, dropping any setting that they can't support. */
+  function useExtras(extras: SnapshotExtras): void {
+    extrasLoading = false;
+    hasPlaces = Boolean(extras.hasPlaces);
+    const hasCycles = extras.hasCycles ?? state.hasCycles;
+    const hasCrime = extras.hasCrime ?? state.hasCrime;
+    const coercedAccessMode: AccessMode =
+      !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;
+    const areaFigures = extras.areaFigures ?? null;
+    const { overlayMode, shortlistSort } = lacksTotals(areaFigures)
+      ? withoutTotals(state)
+      : state;
+    const coercedOverlayMode: MapOverlayMode =
+      !hasCrime && overlayMode === "crime" ? "commute" : overlayMode;
+    const coercedMaxCrimePer1k: number | null = !hasCrime
+      ? null
+      : state.maxCrimePer1k;
+    const coercedShortlistWeights: ShortlistWeights =
+      !hasCrime &&
+      getShortlistWeightPresetId(state.shortlistWeights) === "safety"
+        ? DEFAULT_SHORTLIST_WEIGHTS
+        : state.shortlistWeights;
+    const overlayChanged = coercedOverlayMode !== state.overlayMode;
+    setState({
+      hasCycles,
+      hasCrime,
+      areaFigures,
+      accessMode: coercedAccessMode,
+      overlayMode: coercedOverlayMode,
+      maxCrimePer1k: coercedMaxCrimePer1k,
+      shortlistSort,
+      shortlistWeights: coercedShortlistWeights,
+    });
+    if (overlayChanged) mapController.setOverlayMode(coercedOverlayMode);
+  }
+
+  workerClient.onExtrasReady((extras, crimeRates) => {
+    const { accessMode } = state;
+    useExtras(extras);
+    if (state.accessMode !== accessMode) {
+      void recomputeIsochrone();
+      return;
+    }
+    // Add crime to the areas already on the map, without a new search.
+    setState({
+      cells: state.cells.map((cell) => {
+        const crimeRatePer1k = crimeRates.get(cell.h3Index);
+        return crimeRatePer1k === undefined ? cell : { ...cell, crimeRatePer1k };
+      }),
+    });
+    refreshVisualLayers();
+    void refreshTotals();
+    void refreshHome();
+  });
+
   async function start(): Promise<void> {
     mapController.setOverlayMode(state.overlayMode);
     mapController.setTransitLinesVisible(state.showTransitLines);
@@ -2871,49 +2947,20 @@ function bootstrap(): void {
         wasmUrl: import.meta.env.VITE_WASM_URL,
       });
       routingReady = true;
-      const hasCycles = ack.hasCycles ?? state.hasCycles;
       const hasBuses = Boolean(ack.hasBuses);
-      hasPlaces = Boolean(ack.hasPlaces);
-      const hasCrime = ack.hasCrime ?? state.hasCrime;
-      const coercedAccessMode: AccessMode =
-        !hasCycles && state.accessMode !== "walk" ? "walk" : state.accessMode;
-      const areaFigures = ack.areaFigures ?? null;
-      const { overlayMode, shortlistSort } = lacksTotals(areaFigures)
-        ? withoutTotals(state)
-        : state;
-      const coercedOverlayMode: MapOverlayMode =
-        !hasCrime && overlayMode === "crime" ? "commute" : overlayMode;
-      const coercedMaxCrimePer1k: number | null = !hasCrime
-        ? null
-        : state.maxCrimePer1k;
-      const coercedShortlistWeights: ShortlistWeights =
-        !hasCrime &&
-        getShortlistWeightPresetId(state.shortlistWeights) === "safety"
-          ? DEFAULT_SHORTLIST_WEIGHTS
-          : state.shortlistWeights;
-      const overlayChanged = coercedOverlayMode !== state.overlayMode;
       setState({
         engineSource: ack.engineSource,
         snapshotNotice: ack.notice,
-        hasCycles,
         hasBuses,
         hasHighSpeed: Boolean(ack.hasHighSpeed),
-        hasCrime,
-        areaFigures,
         busesLoading: hasBuses,
         busesReady: false,
-        accessMode: coercedAccessMode,
-        overlayMode: coercedOverlayMode,
-        maxCrimePer1k: coercedMaxCrimePer1k,
-        shortlistSort,
-        shortlistWeights: coercedShortlistWeights,
       });
+      extrasLoading = Boolean(ack.extrasLoading);
+      if (!extrasLoading) useExtras(ack);
       mapController.setTransitNetwork(ack.transitNetwork ?? null);
       if (ack.engineSource === "wasm") {
         tflStatusPoller.start();
-      }
-      if (overlayChanged) {
-        mapController.setOverlayMode(coercedOverlayMode);
       }
       await recomputeIsochrone();
     } catch (error) {

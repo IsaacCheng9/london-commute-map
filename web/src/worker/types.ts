@@ -678,6 +678,15 @@ export interface HexExplanation {
   readonly reliabilityNotice: string;
 }
 
+/** What the cycling, crime and neighbourhood files let the page offer. */
+export interface SnapshotExtras {
+  readonly hasCycles?: boolean;
+  readonly hasCrime?: boolean;
+  /** Whether the snapshot can name the places behind walking times. */
+  readonly hasPlaces?: boolean;
+  readonly areaFigures?: AreaFigures;
+}
+
 export interface WorkerInitConfig {
   readonly snapshotBaseUrl?: string;
   readonly wasmUrl?: string;
@@ -737,19 +746,22 @@ export type WorkerRequest =
     };
 
 export type WorkerResponse =
-  | {
+  | (SnapshotExtras & {
       readonly type: "INIT_READY";
       readonly requestId: number;
       readonly engineSource: EngineSource;
-      readonly hasCycles?: boolean;
       readonly hasBuses?: boolean;
       readonly hasHighSpeed?: boolean;
-      readonly hasCrime?: boolean;
-      /** Whether the snapshot can name the places behind walking times. */
-      readonly hasPlaces?: boolean;
-      readonly areaFigures?: AreaFigures;
+      /** Set when the extras will follow in EXTRAS_READY. */
+      readonly extrasLoading?: boolean;
       readonly transitNetwork?: TransitNetworkOverlay;
       readonly notice?: string;
+    })
+  | {
+      readonly type: "EXTRAS_READY";
+      readonly extras: SnapshotExtras;
+      /** Yearly crimes per 1,000 residents by area, for cells already sent. */
+      readonly crimeRates: ReadonlyMap<string, number>;
     }
   | {
       readonly type: "BUSES_READY";

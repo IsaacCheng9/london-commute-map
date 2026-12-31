@@ -218,6 +218,8 @@ export interface RemoteSnapshotBundle {
   readonly neighbourhood?: NeighbourhoodSnapshot;
   readonly neighbourhoodBytes?: Uint8Array;
   readonly manifest?: SnapshotManifest;
+  /** This data with the cycling, crime and neighbourhood files, if on their way. */
+  readonly complete?: Promise<RemoteSnapshotBundle>;
 }
 
 function toBytes(buffer: ArrayBuffer | Uint8Array): Uint8Array {
@@ -1248,7 +1250,8 @@ async function fetchOptionalNeighbourhood(
 /**
  * Load and validate the four binary snapshot files (v1 timetable/delays/walks,
  * v1, v2, or v3 rents), optional manifest.json, optional h3_cycles.bin,
- * optional crime.bin, and optional neighbourhood.bin from an R2 base URL.
+ * optional crime.bin, and optional neighbourhood.bin from an R2 base URL. The
+ * last three can follow in `complete`, as the first map doesn't show them.
  */
 export async function loadRemoteSnapshots(
   baseUrl: string,
@@ -1265,49 +1268,15 @@ export async function loadRemoteSnapshots(
     `${trimmed}/manifest.json`,
     fetchImpl,
   );
-  const cyclesPromise = manifestPromise.then((manifest) =>
-    manifest?.hasCycles === true
-      ? fetchOptionalCycles(`${trimmed}/h3_cycles.bin`, manifest, fetchImpl)
-      : undefined,
-  );
-  const crimePromise = manifestPromise.then((manifest) =>
-    manifest?.hasCrime === true
-      ? fetchOptionalCrime(
-          `${trimmed}/crime.bin`,
-          fetchImpl,
-          optionalCrimeTimeoutMs,
-        )
-      : undefined,
-  );
-  const neighbourhoodPromise = manifestPromise.then((manifest) =>
-    manifest?.hasNeighbourhood === true
-      ? fetchOptionalNeighbourhood(
-          `${trimmed}/neighbourhood.bin`,
-          fetchImpl,
-          optionalNeighbourhoodTimeoutMs,
-        )
-      : undefined,
-  );
-  const [
-    timetableBytes,
-    delaysBytes,
-    walksBytes,
-    rentsBytes,
-    manifest,
-    cyclesResult,
-    crime,
-    neighbourhood,
-  ] = await Promise.all([
-    fetchCompactAsset(`${trimmed}/timetable.bin`, manifestPromise, fetchImpl),
-    // Trips refer to delay profiles by position, so check these together.
-    fetchCompactAsset(`${trimmed}/delays.bin`, manifestPromise, fetchImpl),
-    fetchCompactAsset(`${trimmed}/h3_walks.bin`, manifestPromise, fetchImpl),
-    fetchBinaryAsset(`${trimmed}/rents.bin`, fetchImpl),
-    manifestPromise,
-    cyclesPromise,
-    crimePromise,
-    neighbourhoodPromise,
-  ]);
+  const [timetableBytes, delaysBytes, walksBytes, rentsBytes, manifest] =
+    await Promise.all([
+      fetchCompactAsset(`${trimmed}/timetable.bin`, manifestPromise, fetchImpl),
+      // Trips refer to delay profiles by position, so check these together.
+      fetchCompactAsset(`${trimmed}/delays.bin`, manifestPromise, fetchImpl),
+      fetchCompactAsset(`${trimmed}/h3_walks.bin`, manifestPromise, fetchImpl),
+      fetchBinaryAsset(`${trimmed}/rents.bin`, fetchImpl),
+      manifestPromise,
+    ]);
 
   const timetable = parseTimetableHeader(timetableBytes);
   const delays = parseDelaysHeader(delaysBytes);
@@ -1320,26 +1289,57 @@ export async function loadRemoteSnapshots(
       ? manifest.stationAreas
       : undefined;
 
-  return {
+  const core: RemoteSnapshotBundle = {
     timetableBytes,
     delaysBytes,
     walksBytes,
     rentsBytes,
-    ...(cyclesResult ? { cyclesBytes: cyclesResult.bytes } : {}),
     timetable,
     delays,
     walks,
-    ...(cyclesResult ? { cycles: cyclesResult.snapshot } : {}),
     rents,
-    ...(crime ? { crime } : {}),
-    ...(neighbourhood
-      ? {
-          neighbourhood: neighbourhood.snapshot,
-          neighbourhoodBytes: neighbourhood.bytes,
-        }
-      : {}),
     ...(manifest ? { manifest: { ...manifest, stationAreas } } : {}),
   };
+  const loadExtras = async (): Promise<RemoteSnapshotBundle> => {
+    const [cycles, crime, neighbourhood] = await Promise.all([
+      manifest?.hasCycles
+        ? fetchOptionalCycles(`${trimmed}/h3_cycles.bin`, manifest, fetchImpl)
+        : undefined,
+      manifest?.hasCrime
+        ? fetchOptionalCrime(
+            `${trimmed}/crime.bin`,
+            fetchImpl,
+            optionalCrimeTimeoutMs,
+          )
+        : undefined,
+      manifest?.hasNeighbourhood
+        ? fetchOptionalNeighbourhood(
+            `${trimmed}/neighbourhood.bin`,
+            fetchImpl,
+            optionalNeighbourhoodTimeoutMs,
+          )
+        : undefined,
+    ]);
+    return {
+      ...core,
+      ...(cycles
+        ? { cyclesBytes: cycles.bytes, cycles: cycles.snapshot }
+        : {}),
+      ...(crime ? { crime } : {}),
+      ...(neighbourhood
+        ? {
+            neighbourhood: neighbourhood.snapshot,
+            neighbourhoodBytes: neighbourhood.bytes,
+          }
+        : {}),
+    };
+  };
+  // Start these only now, so that they don't slow the files above. Without a
+  // list of station areas, cycling times help to place the stations.
+  return stationAreas &&
+    (manifest?.hasCycles || manifest?.hasCrime || manifest?.hasNeighbourhood)
+    ? { ...core, complete: loadExtras() }
+    : loadExtras();
 }
 
 /**

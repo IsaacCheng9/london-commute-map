@@ -722,12 +722,15 @@ export class WasmEngine {
     }
   }
 
-  /** Return this engine, or replace it with one for another walking speed. */
-  public atWalkSpeed(walkSpeed: WalkSpeed): WasmEngine {
-    if (walkSpeed === this.walkSpeed) return this;
+  /** Return this engine, or replace it for another walking speed or data. */
+  public atWalkSpeed(
+    walkSpeed: WalkSpeed,
+    source: RemoteSnapshotBundle = this.snapshots,
+  ): WasmEngine {
+    if (walkSpeed === this.walkSpeed && source === this.snapshots) return this;
     // Free the old one first, so that the two never share the memory.
     this.router.free?.();
-    return new WasmEngine(this.bindings, this.snapshots, {
+    return new WasmEngine(this.bindings, source, {
       ...this.options,
       walkSpeed,
     });
@@ -1020,6 +1023,18 @@ export class WasmEngine {
     return {
       crimeRatePer1k: residentialRateX10 / 10,
     };
+  }
+
+  /** Collect the crime rates that cells show, for a map drawn without them. */
+  public getCrimeRates(): ReadonlyMap<string, number> {
+    return new Map(
+      [...this.crimeIds.keys()].flatMap((h3) => {
+        const { crimeRatePer1k } = this.crimeCell(h3);
+        return crimeRatePer1k === undefined
+          ? []
+          : [[h3, crimeRatePer1k] as const];
+      }),
+    );
   }
 
   private crimeSummary(h3: string): CrimeSummary | undefined {

@@ -14,6 +14,7 @@ import {
   resolveCommuteTimes,
   type AreaRoutes,
   type EngineSource,
+  type SnapshotExtras,
   type TransitNetworkOverlay,
   type WalkSpeed,
   type WorkerInitConfig,
@@ -91,6 +92,7 @@ export function createRouterWorkerHandler(
   let busEngine: WasmEngine | null = null;
   let initGeneration = 0;
   let walkSpeed: WalkSpeed = "normal";
+  let extras: Promise<void> | undefined;
   let activeSource: EngineSource = "demo";
   let areaRoutes:
     | { readonly engine: unknown; readonly key: string; readonly routes: AreaRoutes }
@@ -231,16 +233,26 @@ export function createRouterWorkerHandler(
     }
   }
 
+  /** Return whether an answer without the late files could be wrong. */
+  function needsExtras(message: WorkerRequest): boolean {
+    if (message.type === "COMPUTE_ISOCHRONE") {
+      return (message.payload.accessMode ?? "walk") !== "walk";
+    }
+    return message.type !== "INIT";
+  }
+
   return async (message: WorkerRequest): Promise<void> => {
     if (message.type === "SET_WALK_SPEED") {
       walkSpeed = message.walkSpeed;
       return;
     }
     try {
+      if (extras && needsExtras(message)) await extras;
       switch (message.type) {
         case "INIT": {
           const generation = ++initGeneration;
           busEngine = null;
+          extras = undefined;
           const initResult = await tryInitWasmEngine(message.config);
           if (generation !== initGeneration) {
             return;
@@ -249,7 +261,9 @@ export function createRouterWorkerHandler(
           activeSource = initResult.source;
           snapshotNotice = initResult.notice;
           snapshotModes = initResult.modes;
-          const { baseUrl, snapshots } = initResult;
+          const { baseUrl, bindings } = initResult;
+          let { snapshots } = initResult;
+          const complete = snapshots?.complete;
           let places: Promise<PlaceLookup> | undefined;
           // Keep the names off the first load. Try again after a failure.
           getPlaces = async () => {
@@ -266,37 +280,58 @@ export function createRouterWorkerHandler(
             railEngine !== null
               ? initResult.transitNetwork
               : demoEngine.getTransitNetwork?.();
-          const areaFigures = (railEngine ?? demoEngine).getAreaFigures?.();
+          const getExtras = (): SnapshotExtras => {
+            const areaFigures = (railEngine ?? demoEngine).getAreaFigures?.();
+            return {
+              hasCycles: railEngine ? railEngine.hasCycles : true,
+              hasCrime: railEngine ? railEngine.hasCrime : true,
+              ...(railEngine &&
+              snapshots?.manifest?.placesSha256 &&
+              snapshots.neighbourhood
+                ? { hasPlaces: true }
+                : {}),
+              ...(areaFigures ? { areaFigures } : {}),
+            };
+          };
           deps.postMessage({
             type: "INIT_READY",
             requestId: message.requestId,
             engineSource: activeSource,
-            hasCycles: railEngine ? railEngine.hasCycles : true,
             hasBuses: initResult.hasBuses,
             ...(railEngine?.hasHighSpeed ? { hasHighSpeed: true } : {}),
-            hasCrime: railEngine ? railEngine.hasCrime : true,
-            ...(initResult.railEngine &&
-            snapshots?.manifest?.placesSha256 &&
-            snapshots.neighbourhood
-              ? { hasPlaces: true }
-              : {}),
-            ...(areaFigures ? { areaFigures } : {}),
+            ...(complete ? { extrasLoading: true } : getExtras()),
             ...(transitNetwork ? { transitNetwork } : {}),
             notice: snapshotNotice,
           });
+          if (complete) {
+            extras = complete.then((loaded) => {
+              if (generation !== initGeneration || !railEngine) return;
+              extras = undefined;
+              snapshots = loaded;
+              railEngine = railEngine.atWalkSpeed(walkSpeed, loaded);
+              deps.postMessage({
+                type: "EXTRAS_READY",
+                extras: getExtras(),
+                crimeRates: railEngine.getCrimeRates(),
+              });
+            });
+            // Buses need the same files, so they can never arrive first.
+            await extras;
+            if (generation !== initGeneration) return;
+          }
           if (
             initResult.hasBuses &&
-            initResult.railEngine &&
-            initResult.baseUrl &&
-            initResult.bindings &&
-            initResult.snapshots
+            railEngine &&
+            baseUrl &&
+            bindings &&
+            snapshots
           ) {
             void loadBusesInBackground(
               generation,
-              initResult.baseUrl,
-              initResult.bindings,
-              initResult.snapshots,
-              initResult.railEngine,
+              baseUrl,
+              bindings,
+              snapshots,
+              railEngine,
             );
           }
           return;
