@@ -1435,6 +1435,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
           num_hexes: () => 2,
           stop_name: (id: number) =>
             ["Canary Wharf", "King's Cross St. Pancras"][id],
+          load_walks: vi.fn(),
           load_cycles: vi.fn(),
           has_cycles: () => false,
           hex_h3_indices_for_access: vi.fn(() =>

@@ -47,6 +47,7 @@ function makeWasmEngine(timetableBytes: Uint8Array) {
     num_stops: () => 1,
     num_hexes: () => 2,
     stop_name: () => "Tottenham Court Road",
+    load_walks: vi.fn(),
     load_cycles: vi.fn(),
     has_cycles: () => false,
     hex_h3_indices_for_access: () =>

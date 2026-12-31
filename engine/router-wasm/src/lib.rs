@@ -241,6 +241,19 @@ impl WasmRouter {
         Ok(table)
     }
 
+    /// Replace the walks, for another walking speed. Keep the searches from
+    /// stops, which don't depend on them, but not those from searched
+    /// workplaces, whose nearby stops do.
+    pub fn load_walks_slice(&mut self, walks_bytes: &[u8]) -> Result<(), String> {
+        self.walks = self.decode_access_table("walks", walks_bytes)?;
+        self.workplaces.get_mut().clear();
+        let num_stops = self.timetable.num_stops();
+        self.searches
+            .get_mut()
+            .retain(|(key, _)| usize::from(key.target_stop_id) < num_stops);
+        Ok(())
+    }
+
     /// Load an optional `h3_cycles.bin` table.
     pub fn load_cycles_slice(&mut self, cycles_bytes: &[u8]) -> Result<(), String> {
         self.cycles = Some(self.decode_access_table("cycles", cycles_bytes)?);
@@ -720,6 +733,13 @@ impl WasmRouter {
             serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);
         serde::Serialize::serialize(&result, &serializer)
             .map_err(|err| JsValue::from_str(&err.to_string()))
+    }
+
+    /// Replace the walks with another `LCMW` v1 table, for a new walking speed.
+    #[wasm_bindgen]
+    pub fn load_walks(&mut self, walks_bytes: &[u8]) -> Result<(), JsValue> {
+        self.load_walks_slice(walks_bytes)
+            .map_err(|err| JsValue::from_str(&err))
     }
 
     /// Decode and load an optional `h3_cycles.bin` (`LCMW` v1) access table.
@@ -2590,15 +2610,20 @@ mod tests {
                 b.add_trip(line, WINDOW_WEEKDAY_AM, 0, times.clone(), times);
             }
         }
-        let mut router = WasmRouter::from_snapshot_slices(
-            &b.build().unwrap().to_bytes().unwrap(),
-            &delays.to_bytes().unwrap(),
-            &walks.to_bytes().unwrap(),
-            &rents.to_bytes().unwrap(),
-        )
-        .unwrap();
-        router.load_cycles_slice(&quicker).unwrap();
-        router.load_drives_slice(&quicker).unwrap();
+        let timetable = b.build().unwrap().to_bytes().unwrap();
+        let load = |walks: &[u8]| {
+            let mut router = WasmRouter::from_snapshot_slices(
+                &timetable,
+                &delays.to_bytes().unwrap(),
+                walks,
+                &rents.to_bytes().unwrap(),
+            )
+            .unwrap();
+            router.load_cycles_slice(&quicker).unwrap();
+            router.load_drives_slice(&quicker).unwrap();
+            router
+        };
+        let mut router = load(&walks.to_bytes().unwrap());
 
         let work = router.workplace_stop(2).unwrap();
         let other = router.workplace_stop(3).unwrap();
@@ -2691,6 +2716,42 @@ mod tests {
             let shown = router.compute_hex_explanation(0, work, mode, 540, window, 5, 42);
             assert_eq!(shown.unwrap().scheduled_mins, 35);
         }
+
+        // For another walking speed, match a new router with the same walks,
+        // which also reach another area. Keep only the search from a stop.
+        let map = |router: &WasmRouter, stop, access| {
+            router
+                .compute_isochrone_with_access(stop, 0, 540, window, 5, 42, access, 20, None)
+                .unwrap()
+        };
+        router.searches.borrow_mut().clear();
+        map(&router, near, 0);
+        let at_work = map(&router, work, 0);
+        let slower = table([&[(0, 15)], &[(1, 5), (3, 9)], &[(2, 3)], &[(1, 40)]]);
+        let slower = slower.to_bytes().unwrap();
+        router.load_walks_slice(&slower).unwrap();
+        let kept: Vec<u16> = (router.searches.borrow().iter())
+            .map(|(key, _)| key.target_stop_id)
+            .collect();
+        assert_eq!(kept, [near]);
+        let fresh = load(&slower);
+        // Search from the areas in another order, so that old numbers would
+        // give the wrong workplace.
+        for hex in [3, 2] {
+            let stop = router.workplace_stop(hex).unwrap();
+            assert_eq!(fresh.workplace_stop(hex), Some(stop));
+            assert_eq!(router.stops_near(stop), fresh.stops_near(stop));
+            for access in 0..7 {
+                for stop in [near, stop] {
+                    assert_eq!(map(&router, stop, access), map(&fresh, stop, access));
+                }
+            }
+            assert_ne!(map(&router, stop, 0), at_work);
+        }
+        // Refuse walks for other stops, and carry on with the ones before.
+        let before = map(&router, near, 0);
+        assert!(router.load_walks_slice(&slower[..20]).is_err());
+        assert_eq!(map(&router, near, 0), before);
     }
 
     #[test]

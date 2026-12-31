@@ -23,7 +23,7 @@ export function scaleWalkMins(mins: number, speed: WalkSpeed): number {
  * longer than the engine accepts, which is also the longest anyone can choose.
  */
 export function scaleWalksBytes(
-  { walks, walksBytes }: RemoteSnapshotBundle,
+  { walks, walksBytes }: Pick<RemoteSnapshotBundle, "walks" | "walksBytes">,
   speed: WalkSpeed,
 ): Uint8Array {
   if (speed === "normal") return walksBytes;

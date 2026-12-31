@@ -210,7 +210,14 @@ export function parsePlaces(
  */
 export async function loadNearestPlaces(
   baseUrl: string,
-  { manifest, neighbourhood, neighbourhoodBytes }: RemoteSnapshotBundle,
+  {
+    manifest,
+    neighbourhood,
+    neighbourhoodBytes,
+  }: Pick<
+    RemoteSnapshotBundle,
+    "manifest" | "neighbourhood" | "neighbourhoodBytes"
+  >,
   fetchImpl: typeof fetch = fetch,
 ): Promise<PlaceLookup> {
   const noPlaces: PlaceLookup = () => ({});
