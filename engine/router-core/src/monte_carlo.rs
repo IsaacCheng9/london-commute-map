@@ -423,13 +423,14 @@ pub struct HexExplanation {
     pub h3_index: u64,
     pub best_station_id: Option<u16>,
     pub best_station_name: Option<String>,
-    /// Station access time in minutes (holds cycling minutes when `access_mode` is `"cycle"`).
+    /// Station access time in minutes, by whichever way `access_mode` says. A
+    /// drive includes the time to park.
     pub walk_mins: Option<u8>,
     /// Minute the scheduled journey leaves home, or the target station on the
     /// way back.
     pub departure_mins: Option<u16>,
-    /// Selected access mode (`"walk"` or `"cycle"`) for access-aware queries,
-    /// or `None` for legacy queries and unreachable hexes.
+    /// Selected access mode (`"walk"`, `"cycle"` or `"drive"`) for access-aware
+    /// queries, or `None` for legacy queries and unreachable hexes.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")

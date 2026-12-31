@@ -119,4 +119,4 @@ node engine/router-wasm/tests/explain_hex.mjs target/pkg
 
 In JavaScript, `explain_hex` and `explain_hex_with_access` return `h3_index` and `hex_index` as `BigInt`. Keep the H3 index as a `BigInt`, or use `h3_index.toString(16)`, because a plain number loses digits. Pass the hexagon's position in as an ordinary number.
 
-`hex_routes_with_access` returns the scheduled legs that `explain_hex_with_access` would give for every hexagon, in one call without simulated delays. Its `routes` hold each home station's legs once, and `hex_routes` gives each hexagon's position in them, or 65535 when no station is in reach.
+`hex_routes_with_access` returns the scheduled legs that `explain_hex_with_access` would give for every hexagon, in one call without simulated delays. Its `routes` hold each home station's legs once, and `hex_routes` gives each hexagon's position in them, or 65535 when no station is in reach. `uses_extra` says whether each hexagon cycles or drives, and is empty for `walk` and `cycle`.
