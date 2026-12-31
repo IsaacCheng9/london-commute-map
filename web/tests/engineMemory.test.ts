@@ -166,10 +166,10 @@ describe("the engine's memory", () => {
       return list.mock.calls.length;
     };
     expect(countLists("cycle", "drive", "walk,cycle")).toBe(3);
-    expect(countLists("walk", "cycle", "drive", "walk", "walk,cycle")).toBe(0);
-    // A fourth takes the place of the one used longest ago.
-    expect(countLists("walk,drive", "drive", "walk,cycle")).toBe(1);
-    expect(countLists("cycle")).toBe(1);
+    expect(countLists("walk", "drive", "walk,cycle", "walk", "cycle")).toBe(0);
+    // A fourth takes the place of the one used longest ago, not the oldest.
+    expect(countLists("walk,drive", "cycle")).toBe(1);
+    expect(countLists("drive")).toBe(1);
   });
 
   it("shares what one file gives between the two engines", async () => {

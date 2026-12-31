@@ -239,8 +239,7 @@ interface Router {
   stops_near?(workplaceStop: number): ArrayLike<number>;
   load_cycles(cyclesBytes: Uint8Array): void;
   has_cycles(): boolean;
-  /** Missing from an engine that the browser cached before it was added. */
-  load_walks?(walksBytes: Uint8Array): void;
+  load_walks(walksBytes: Uint8Array): void;
   /** Missing from an engine that the browser cached before it was added. */
   load_drives?(drivesBytes: Uint8Array): void;
   hex_h3_indices_for_access(
@@ -773,7 +772,7 @@ export class WasmEngine {
     if (previous) {
       this.router = previous.router;
       if (this.walkSpeed !== previous.walkSpeed) {
-        this.router.load_walks!(scaleWalksBytes(snapshots, this.walkSpeed));
+        this.router.load_walks(scaleWalksBytes(snapshots, this.walkSpeed));
       }
     } else {
       this.router = bindings.WasmRouter.from_snapshots(

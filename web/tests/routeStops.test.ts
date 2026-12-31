@@ -8,6 +8,7 @@ import {
   type RoutePattern,
   type RouteStops,
 } from "../src/worker/routeStops";
+import { buildLcmtV1 } from "./buildTimetable";
 import { readGoldenTimetable } from "./goldenTimetable";
 
 const NONE = 65535;
@@ -48,6 +49,22 @@ describe("route stops", () => {
     ]);
 
     expect(findViaStops(routes, "R", 0, 2)).toEqual([1]);
+  });
+
+  it("reads a later route's own times and windows", () => {
+    const route = (name: string, windowMask: number, times: readonly number[]) => ({
+      ...{ name, mode: 0, lineId: 0, stops: [0, 1] },
+      trips: [{ windowMask, arrivals: times, departures: times.map((time) => time + 1) }],
+    });
+    const routes = readRouteStops(
+      buildLcmtV1(
+        ["A", "B"],
+        [route("First", MORNING, [480, 490]), route("Second", EVENING, [1000, 1015])],
+      ),
+    );
+    const [{ readWindows, readTimes }] = routes.get("Second")! as [RoutePattern];
+    expect([readTimes(0, 0), readTimes(0, 1)]).toEqual([[1000, 1001], [1015, 1016]]);
+    expect(readWindows(0)).toBe(EVENING);
   });
 
   it("copies what it needs, so that the file can go", async () => {
