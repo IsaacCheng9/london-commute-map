@@ -2025,14 +2025,22 @@ describe("application routing and map interactions", () => {
 
   it("adds the walk to an office to each preset, and to no other workplace", async () => {
     const walks = () => [
-      ...document.querySelectorAll<HTMLSelectElement>(".office-walk"),
+      ...document.querySelectorAll<HTMLSelectElement>(".office-walk select"),
     ];
     const choose = (index: number, mins: string) => {
       walks()[index]!.value = mins;
       walks()[index]!.dispatchEvent(new Event("change"));
     };
-    expect(walks().map(({ hidden }) => hidden)).toEqual([false, true]);
-    expect(walks()[0]!.selectedOptions[0]!.text).toBe("Office walk: not added");
+    const hidden = () => walks().map((menu) => menu.parentElement!.hidden);
+    expect(hidden()).toEqual([false, true]);
+    // Start each choice with its number, so typing one finds it.
+    expect([...walks()[0]!.options].slice(0, 3).map(({ text }) => text)).toEqual([
+      "Not added",
+      "1 min",
+      "2 min",
+    ]);
+    expect(walks()[0]!.parentElement!.textContent).toMatch(/^Office walk/);
+    expect(walks()[0]!.title).toContain("Times stop at the station");
 
     choose(0, "6");
     expect(requests[0]).toMatchObject({
@@ -2040,6 +2048,7 @@ describe("application routing and map interactions", () => {
     });
     await route();
     expect(window.location.search).toBe("?aw=6");
+    expect(walks()[0]!.title).toBe("");
     expect(el(".snap-caption").textContent).not.toContain("min walk");
     const reset = el(".header-action-btn--reset") as HTMLButtonElement;
     expect(reset.disabled).toBe(false);
@@ -2054,6 +2063,10 @@ describe("application routing and map interactions", () => {
     choose(1, "12");
     await route();
     expect(window.location.search).toBe("?aw=6&couple=1&bw=12");
+    expect(walks().map((menu) => menu.getAttribute("aria-label"))).toEqual([
+      "Office walk from King's Cross",
+      "Office walk from Canary Wharf",
+    ]);
 
     // Another preset starts without one, and leaves the other workplace alone.
     el(".hub-chip:first-child").click();
@@ -2069,7 +2082,7 @@ describe("application routing and map interactions", () => {
     expect(next("COMPUTE_ISOCHRONE").payload.pinA).not.toHaveProperty(
       "officeWalkMins",
     );
-    expect(walks().map(({ hidden }) => hidden)).toEqual([true, false]);
+    expect(hidden()).toEqual([true, false]);
     expect(window.location.search).not.toContain("aw=");
 
     el(".header-action-btn--reset").click();
@@ -9035,6 +9048,8 @@ describe("Best match weights, export, and saved searches integration", () => {
       .mockImplementation(() => {});
 
     try {
+      // Say how far each office is from its preset.
+      window.history.replaceState(null, "", "/?aw=6&couple=1&bw=12");
       await import("../src/main");
       const initReq = next("INIT");
       await reply({
@@ -9061,7 +9076,9 @@ describe("Best match weights, export, and saved searches integration", () => {
       await Promise.resolve();
       expect(writeText).toHaveBeenCalledTimes(1);
       const copiedMd = (writeText.mock.calls[0] as unknown as [string])[0];
-      expect(copiedMd).toContain("### Top areas (King's Cross");
+      expect(copiedMd).toContain(
+        "### Top areas (King's Cross (6 min walk) + Canary Wharf (12 min walk)",
+      );
       expect(copiedMd).toContain(
         "| Rank | Area | Commute (min) | Rent (GBP/mo) | Crime (/1k/yr) |",
       );

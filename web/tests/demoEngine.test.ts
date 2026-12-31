@@ -267,6 +267,37 @@ describe("LondonDemoEngine", () => {
     }
   });
 
+  it("adds the walk to the office, by station and all the way on foot", () => {
+    const office = { ...hubToPinInput(kingsCross), officeWalkMins: 10 };
+    const explain = (stationId: string, pin: PinInput) =>
+      engine.explainHex(
+        engine.getStationHex(stationId)!,
+        ...(["p90", "morning", pin, null, undefined, "walk", 45] as const),
+      );
+    const [train, trainOn] = [hubToPinInput(kingsCross), office].map((pin) =>
+      explain("hatfield", pin),
+    );
+    expect(train!.legs.length).toBeGreaterThan(0);
+    expect(trainOn!.legs).toEqual(train!.legs);
+    for (const mode of RELIABILITY_MODES) {
+      expect(getModeMinutes(trainOn!, mode)).toBe(getModeMinutes(train!, mode)! + 10);
+    }
+
+    const { lat, lng } = kingsCross;
+    const [homeLat, homeLng] = cellToLatLng(engine.getStationHex("farringdon")!);
+    const onFoot = estimateDirectWalkMins(homeLat, homeLng, lat, lng) + 10;
+    const walk = explain("farringdon", office);
+    expect(walk.directWalkMins).toBe(onFoot);
+
+    // Beside the station, only the walk to the office is left.
+    const h3Index = engine.getStationHex("kings_cross")!;
+    for (const pinB of [null, office]) {
+      expect(
+        engine.explainHex(h3Index, "p90", "morning", office, pinB).degradationDriver,
+      ).toContain("directly to your office");
+    }
+  });
+
   it("itemises walks and legs that add up to the door-to-door total", () => {
     const sum = (legs: readonly RouteLeg[], ...walks: number[]) =>
       legs.reduce((total, leg) => total + leg.durationMins, 0) +

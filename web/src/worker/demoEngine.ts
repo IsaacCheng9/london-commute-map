@@ -7,6 +7,7 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
+import { nameOffice } from "../ui/officeWalk";
 import { isAtGatwick, type Gateway } from "./gatwick";
 import {
   HEATHROW_PIN,
@@ -3305,7 +3306,7 @@ export class LondonDemoEngine {
       const driver = this.buildDegradationDriver(
         hex,
         evalA.legs,
-        resolvedA.label,
+        nameOffice(resolvedA),
         aMode,
         evalA.scheduledMins,
         evalA.p90Mins,
@@ -3367,12 +3368,12 @@ export class LondonDemoEngine {
     const bindingIsA = aMode === null || (bMode !== null && aMode >= bMode);
     const bindingEval = bindingIsA ? evalA : evalB;
     const bindingActive = bindingIsA ? aMode : bMode;
-    const bindingTarget = bindingIsA ? resolvedA.label : resolvedB.label;
+    const bindingPin = bindingIsA ? resolvedA : resolvedB;
 
     const baseDriver = this.buildDegradationDriver(
       hex,
       bindingEval.legs,
-      bindingTarget,
+      nameOffice(bindingPin),
       bindingActive,
       bindingEval.scheduledMins,
       bindingEval.p90Mins,
@@ -3383,7 +3384,7 @@ export class LondonDemoEngine {
       maxChanges,
     );
 
-    const coupleDriver = `The longer commute is for ${bindingTarget}: ${baseDriver}`;
+    const coupleDriver = `The longer commute is for ${bindingPin.label}: ${baseDriver}`;
 
     return {
       h3Index: hex.h3Index,

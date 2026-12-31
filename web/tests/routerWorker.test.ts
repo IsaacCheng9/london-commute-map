@@ -1463,6 +1463,19 @@ describe("routerWorker message handler", () => {
       },
     });
 
+    // A walk on from the station ends at the office, not at the preset.
+    await handler({
+      ...{ type: "EXPLAIN_HEX", requestId: 6, h3Index: farringdonHex },
+      ...{ mode: "p90", trip: "morning", maxAccessMins: 45 },
+      ...{ pinA: { ...kingsCrossPin, officeWalkMins: 6 }, pinB: null },
+    });
+    expect(messages.pop()).toMatchObject({
+      explanation: {
+        degradationDriver:
+          "Walking distance directly to your office (about 36 min). No rail reliability penalty applies.",
+      },
+    });
+
     // EXPLAIN_HEX on hex 1 (35-min walk) keeps transit even when p90 is 45, and still exposes directWalkMins = 35.
     await handler({
       type: "EXPLAIN_HEX",
@@ -2844,6 +2857,21 @@ describe("routerWorker message handler", () => {
     const [lat, lng] = cellToLatLng(first);
     await time(5, { lat, lng, label: "Three" });
     expect(query).toHaveBeenCalledTimes(2);
+
+    // Stop too when the speed changes and changes back, which replaces the
+    // engine and frees the one in use.
+    messages.length = 0;
+    const [farLat, farLng] = cellToLatLng(second);
+    const stale = time(6, { lat: farLat, lng: farLng, label: "Four" });
+    for (const walkSpeed of ["slower", "normal"] as const) {
+      await handler({ type: "SET_WALK_SPEED", walkSpeed });
+      await handler(map);
+    }
+    await stale;
+    expect(messages.map(({ type }) => type)).toEqual([
+      "ISOCHRONE_RESULT",
+      "ISOCHRONE_RESULT",
+    ]);
   });
 
   it("passes a limit on changes to every commute query, but not to quick trips", async () => {
@@ -4416,6 +4444,17 @@ describe("routerWorker message handler", () => {
     if (railExplain?.type === "EXPLAIN_RESULT") {
       expect(railExplain.explanation.bestStationName).toBe("Canary Wharf");
       expect(railExplain.explanation.legs[0]?.mode).toBe("tube");
+    }
+
+    // Quick trips finish on whichever engine they started with.
+    const [lat, lng] = cellToLatLng(second);
+    for (const includeBuses of [true, false]) {
+      await handler({
+        ...{ type: "QUICK_TRIPS", requestId: 7, h3Indexes: [second] },
+        ...{ accessMode: "walk", maxAccessMins: 30, includeBuses },
+        places: [{ lat, lng, label: "Gym" }],
+      });
+      expect(messages.pop()?.type).toBe("QUICK_TRIPS_RESULT");
     }
   });
 

@@ -35,7 +35,7 @@ import {
   type SavedSearch,
 } from "./savedSearches";
 import type { CurrentHome } from "../state/currentHome";
-import { buildOfficeWalkSelect, updateOfficeWalkSelect } from "./officeWalk";
+import { buildOfficeWalkRow } from "./officeWalk";
 import { CurrentHomeSection } from "./currentHomeSection";
 import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
 import { QuickTripsSection } from "./quickTripsSection";
@@ -353,7 +353,7 @@ export class ControlPanel {
   private readonly hubAButtons = new Map<string, HTMLButtonElement>();
   private readonly dropPinABtn: HTMLButtonElement;
   private readonly pinASnapEl: HTMLElement;
-  private readonly officeWalkA = buildOfficeWalkSelect((mins) =>
+  private readonly officeWalkA = buildOfficeWalkRow((mins) =>
     this.handlers.onOfficeWalkChange?.("pinA", mins),
   );
 
@@ -362,7 +362,7 @@ export class ControlPanel {
   private readonly hubBButtons = new Map<string, HTMLButtonElement>();
   private readonly dropPinBBtn: HTMLButtonElement;
   private readonly pinBSnapEl: HTMLElement;
-  private readonly officeWalkB = buildOfficeWalkSelect((mins) =>
+  private readonly officeWalkB = buildOfficeWalkRow((mins) =>
     this.handlers.onOfficeWalkChange?.("pinB", mins),
   );
 
@@ -828,9 +828,9 @@ export class ControlPanel {
       hubHeaderRow,
       hubAGrid,
       this.pinASnapEl,
-      this.officeWalkA,
+      this.officeWalkA.root,
       this.pinBSnapEl,
-      this.officeWalkB,
+      this.officeWalkB.root,
     );
 
     this.quickTrips = new QuickTripsSection(
@@ -1544,7 +1544,7 @@ export class ControlPanel {
       state.coupleMode ? "Workplace A" : null,
     );
 
-    updateOfficeWalkSelect(this.officeWalkA, state.pinA);
+    this.officeWalkA.update(state.pinA);
     this.coupleToggle.checked = state.coupleMode;
     this.pinBSection.hidden = !state.coupleMode;
 
@@ -1560,7 +1560,7 @@ export class ControlPanel {
     this.pinBSnapEl.textContent = state.coupleMode
       ? formatWorkplaceCaption(state.pinB, state.resolvedPinB, "Workplace B")
       : "";
-    updateOfficeWalkSelect(this.officeWalkB, state.pinB, state.coupleMode);
+    this.officeWalkB.update(state.pinB, state.coupleMode);
 
     this.cutoffSlider.value = String(state.maxCutoffMins);
     this.cutoffValueEl.textContent = `${state.maxCutoffMins} mins`;

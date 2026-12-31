@@ -4,8 +4,8 @@ import type { PinInput } from "../worker/types";
 const WALK_MINS_RE = /^([1-9]|[12]\d|30)$/;
 
 /**
- * Set the walk from a preset's station, or clear it with 0. Ignore it for other
- * workplaces, which already have a walk to their own address.
+ * Set the walk from a preset's station, or clear it with 0. Ignore it for
+ * other workplaces, which already have a walk to their own address.
  */
 export function withOfficeWalk(pin: PinInput, walk: string | null): PinInput {
   const { officeWalkMins: _, ...station } = pin;
@@ -24,25 +24,30 @@ export function nameOffice(pin: PinInput): string {
   return pin.officeWalkMins ? "your office" : pin.label;
 }
 
-export function buildOfficeWalkSelect(
-  onChange: (mins: string) => void,
-): HTMLSelectElement {
+/** Build the row that adds the walk from a preset's station. */
+export function buildOfficeWalkRow(onChange: (mins: string) => void) {
+  const root = document.createElement("label");
+  root.className = "inline-control-row office-walk";
+  const name = document.createElement("span");
+  name.className = "inline-control-row__label";
+  name.textContent = "Office walk";
   const select = document.createElement("select");
-  select.className = "time-row__select office-walk";
+  select.className = "time-row__select";
   for (let mins = 0; mins <= 30; mins++) {
-    const walk = mins ? `${mins} min` : "not added";
-    select.append(new Option(`Office walk: ${walk}`, String(mins)));
+    select.append(new Option(mins ? `${mins} min` : "Not added", String(mins)));
   }
   select.addEventListener("change", () => onChange(select.value));
-  return select;
-}
-
-export function updateOfficeWalkSelect(
-  select: HTMLSelectElement,
-  pin: PinInput,
-  shown = true,
-): void {
-  select.hidden = !pin.hubId || !shown;
-  select.value = String(pin.officeWalkMins ?? 0);
-  select.title = `Walk from the station to your office (${pin.label}). Times stop at the station until you add it.`;
+  root.append(name, select);
+  return {
+    root,
+    update({ hubId, label, officeWalkMins = 0 }: PinInput, shown = true): void {
+      root.hidden = !hubId || !shown;
+      select.value = String(officeWalkMins);
+      // Tell two workplaces apart, as both rows look the same.
+      select.setAttribute("aria-label", `Office walk from ${label}`);
+      select.title = officeWalkMins
+        ? ""
+        : "Times stop at the station until you add the walk to your office";
+    },
+  };
 }

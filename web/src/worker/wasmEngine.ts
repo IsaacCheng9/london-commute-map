@@ -75,7 +75,7 @@ import {
   type WalkSpeed,
   type WeekdayTrip,
 } from "./types";
-import { WALK_SPEEDS_KMH, withWalkSpeed } from "./walkSpeed";
+import { WALK_SPEEDS_KMH, scaleWalkMins, withWalkSpeed } from "./walkSpeed";
 
 // Match the wasm-bindgen exports and serde field names in router-wasm.
 type QueryArgs = [
@@ -942,7 +942,8 @@ export class WasmEngine {
 
     if (targets.length === 0) {
       // Business parks and countryside have no homes, so the map skips them.
-      if (!walkEdge) {
+      // A slower speed can drop every walk from an area that it does cover.
+      if (!this.walkTable.hexIds.has(cell)) {
         throw new Error(
           `The map doesn't cover ${pin.label}. Choose a supported hub or drop a pin on a mapped area.`,
         );
@@ -968,7 +969,7 @@ export class WasmEngine {
         stop,
         snappedStationId: String(stop),
         snappedStationName: name,
-        snapWalkMins: gateway.allowanceMins,
+        snapWalkMins: scaleWalkMins(gateway.allowanceMins, this.walkSpeed),
       };
     });
     if (targets.length === 0) {

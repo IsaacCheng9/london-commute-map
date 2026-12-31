@@ -1304,8 +1304,8 @@ body {
   text-overflow: ellipsis;
 }
 
-.office-walk {
-  align-self: flex-start;
+.office-walk[hidden] {
+  display: none;
 }
 
 .time-row__time-select {

@@ -350,7 +350,6 @@ export function createRouterWorkerHandler(
           const { requestId, accessMode, maxAccessMins, places } = message;
           const engine = selectEngine(message.includeBuses);
           latestQuickTrips = requestId;
-          const speed = walkSpeed;
           if (engine instanceof WasmEngine) {
             for (const _ of engine.searchQuickTrips(
               accessMode,
@@ -360,8 +359,9 @@ export function createRouterWorkerHandler(
               // Answer any click or new setting between searches.
               await new Promise((resolve) => setTimeout(resolve));
               // The page has already given up on a request it replaced.
-              // A new speed also replaces the engine.
-              if (requestId !== latestQuickTrips || speed !== walkSpeed) return;
+              if (requestId !== latestQuickTrips) return;
+              // A new speed frees the engine, even if it then changes back.
+              if (engine !== railEngine && engine !== busEngine) return;
             }
           }
           const quickTrips = Object.fromEntries(

@@ -13,9 +13,15 @@ export const WALK_SPEEDS_KMH: Readonly<Record<WalkSpeed, number>> = {
   faster: 5.5,
 };
 
+/** Change a walk timed at the normal speed, to the nearest minute. */
+export function scaleWalkMins(mins: number, speed: WalkSpeed): number {
+  return Math.round(mins * (WALK_SPEED_KMH / WALK_SPEEDS_KMH[speed]));
+}
+
 /**
- * Rewrite the station walks for another speed. Leave out any that become longer
- * than the engine accepts, which is also the longest walk anyone can choose.
+ * Rewrite the station walks for another speed. Leave out any that become
+ * longer than the engine accepts, which is also the longest walk anyone can
+ * choose.
  */
 export function withWalkSpeed(
   snapshots: RemoteSnapshotBundle,
@@ -23,13 +29,12 @@ export function withWalkSpeed(
 ): RemoteSnapshotBundle {
   if (speed === "normal") return snapshots;
   const { walks, walksBytes } = snapshots;
-  const scale = WALK_SPEED_KMH / WALK_SPEEDS_KMH[speed];
   const hexIds: number[] = [];
   const mins: number[] = [];
   const stationEdgeOffsets = walks.stationEdgeOffsets.map((end, station) => {
     const start = station === 0 ? end : walks.stationEdgeOffsets[station - 1]!;
     for (let i = start; i < end; i++) {
-      const walk = Math.round(walks.edgeWalkMins[i]! * scale);
+      const walk = scaleWalkMins(walks.edgeWalkMins[i]!, speed);
       if (walk > LCMW_MAX_WALK_MINS) continue;
       hexIds.push(walks.edgeHexIds[i]!);
       mins.push(walk);
