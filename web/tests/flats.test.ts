@@ -19,6 +19,7 @@ import {
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import type { WorkerRequest, WorkerResponse } from "../src/worker/types";
+import { moveSlider } from "./moveSlider";
 
 const mapListeners = new Map<string, (event: unknown) => void>();
 const mapData: string[] = [];
@@ -41,7 +42,9 @@ vi.mock("maplibre-gl", () => ({
       addSource() {}
       getSource = () => ({
         setData: (data: unknown) => mapData.push(JSON.stringify(data)),
+        setTiles() {},
       });
+      isSourceLoaded = () => true;
       setFeatureState() {}
       setFilter() {}
       setPaintProperty() {}
@@ -974,8 +977,7 @@ describe("flats in the app", () => {
     // Any change to the rent limit redraws the map, which counts areas by it.
     const redraw = () => {
       const slider = el<HTMLInputElement>("#rent-slider");
-      slider.value = "1000";
-      slider.dispatchEvent(new Event("input"));
+      moveSlider(slider, 1000);
       return mapData.at(-1);
     };
     const before = [redraw(), list()];

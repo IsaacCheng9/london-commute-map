@@ -64,9 +64,12 @@ WINDOWS = (
     (WINDOW_SATURDAY_AFTERNOON, "saturday", 12 * 60, 14 * 60),
 )
 # Keep the last trains home in a file of their own, as they would slow every
-# evening search. Leave out Saturdays, when engineering work changes too many
-# last trains from one weekend to the next for any one of them to stand for all.
-LATE_WINDOWS = ((WINDOW_WEEKDAY_PM, "weekday", 22 * 60, MAX_STOP_TIME_MINS),)
+# evening search. Websites from before Saturdays were added look only for the
+# weekday mask.
+LATE_WINDOWS = (
+    (WINDOW_WEEKDAY_PM, "weekday", 22 * 60, MAX_STOP_TIME_MINS),
+    (WINDOW_SATURDAY_LATE, "saturday", 22 * 60, MAX_STOP_TIME_MINS),
+)
 
 # These lines share platforms, so changing between them needs no walk.
 _SHARED_PLATFORM_LINES = frozenset(
@@ -787,7 +790,7 @@ def build_timetable(
 
 
 def build_late_timetable(stop_times: pl.DataFrame) -> bytes:
-    """Build the timetable of last trains home on a weeknight.
+    """Build the timetable of last trains home on a weeknight and a Saturday.
 
     Number the station entrances as `build_timetable` does, so that the same
     walking times fit both. Leave out river buses, as nobody would call one the

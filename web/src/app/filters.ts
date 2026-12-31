@@ -3,7 +3,7 @@ import type { AreaLimits } from "../map/areaLimits";
 import { computeReachabilitySummary } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { serializeUrlState, writeUrlState } from "../state/urlState";
-import { ControlPanel } from "../ui/controlPanel";
+import { createControlPanel } from "../ui/controlPanel";
 import { copyTextToClipboard } from "../ui/exportData";
 import type { ControlPanelHandlers } from "../ui/filters/view";
 import type { MapKey } from "../ui/mapKey";
@@ -71,7 +71,7 @@ export interface FiltersNeeds {
   readonly flyTo: MapView["flyTo"];
   readonly savedFlats: Pick<
     SavedFlats,
-    "addFile" | "compare" | "openFlat" | "refreshList" | "showFlats"
+    "addFile" | "compare" | "openFlat" | "showFlats" | "store"
   >;
   readonly totals: Pick<
     MapTotals,
@@ -129,7 +129,7 @@ export function createFilters({
 }: FiltersNeeds) {
   const unsyncedSearches = createUnsyncedSearches();
 
-  const controlPanel = new ControlPanel(panelEl, {
+  const controlPanel = createControlPanel(panelEl, {
     onModeChange: settings.changeMode,
     onTripChange: (trip: WeekdayTrip) => {
       if (trip === state.trip) {
@@ -331,9 +331,7 @@ export function createFilters({
     const loading =
       state.loading || totals.areasPending() || totals.awaitsExtras();
     const view = { ...state, loading };
-    // List the flats first, as the panel counts them.
-    savedFlats.refreshList(controlPanel.flats);
-    controlPanel.update(view, summary);
+    controlPanel.update(view, summary, savedFlats.store);
     updateMapKey(view, summary, totals);
   }
 

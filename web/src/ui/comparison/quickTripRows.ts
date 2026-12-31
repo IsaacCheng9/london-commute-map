@@ -10,7 +10,8 @@ import {
 import type { Figure } from "../figure";
 import { describeTrips, notes, tripsStatusText } from "../figureInfo";
 import type { Column } from "./columns";
-import type { ComparisonPanelViewState } from "./panel";
+import { describeLastTrain } from "./journeyRows";
+import type { ComparisonPanelViewState, TableHandlers } from "./panel";
 import type { Row } from "./rows";
 
 type Trips = ReturnType<typeof describeTrips>;
@@ -67,6 +68,7 @@ function describePlace(
 export function listQuickTripRows(
   view: ComparisonPanelViewState,
   columns: readonly Column[],
+  { getLastTrain }: TableHandlers,
 ): readonly Row[] {
   // Show every row while timing, so that the ones below stay where they are.
   if (!columns.some(({ exp }) => exp?.quickTrips || exp?.quickTripsStatus)) {
@@ -76,6 +78,7 @@ export function listQuickTripRows(
     view.activeMode,
     columns.some(({ exp }) => exp?.weekdayQuickTrips),
   );
+  const lastTrains = columns.map(({ hexId }) => getLastTrain?.(hexId)?.saturday);
   const presets = QUICK_TRIP_PRESETS.map(({ label }) => label).join(" / ");
   return [
     {
@@ -102,5 +105,15 @@ export function listQuickTripRows(
         return { value: formatSaturdayHome(mins), isMuted: mins == null };
       }),
     },
+    ...(lastTrains.some(Boolean)
+      ? [
+          {
+            metric: "last-saturday-train",
+            label: "Last Saturday train from Soho",
+            note: notes.lastSaturdayTrain,
+            figures: lastTrains.map(describeLastTrain),
+          },
+        ]
+      : []),
   ];
 }

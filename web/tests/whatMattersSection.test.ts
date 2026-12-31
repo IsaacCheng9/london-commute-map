@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { createElement } from "react";
 import { expect, it, vi } from "vitest";
 import { ASPECTS, ASPECT_KEYS, type AspectKey } from "../src/map/areaAspects";
 import { createInitialAppState } from "../src/state/appState";
-import { buildWhatMatters } from "../src/ui/whatMattersSection";
+import type { ControlPanelHandlers } from "../src/ui/filters/view";
+import { WhatMatters } from "../src/ui/filters/whatMatters";
 import type { AreaFigures } from "../src/worker/types";
+import { renderElement } from "./renderElement";
 
 const figures: AreaFigures = {
   h3Indexes: ["a"],
@@ -14,17 +17,24 @@ const figures: AreaFigures = {
 
 function build() {
   const onChange = vi.fn<(matters: readonly AspectKey[]) => void>();
-  const section = buildWhatMatters(onChange);
-  // Boxes only report a click while they are on the page.
-  document.body.replaceChildren(section.root);
-  const update = (
-    areaFigures: AreaFigures | null | undefined,
+  const handlers = { onWhatMattersChange: onChange } as Partial<ControlPanelHandlers>;
+  const view = (
+    areaFigures?: AreaFigures | null,
     whatMatters: readonly AspectKey[] = [],
-  ) => section.update({ ...createInitialAppState(), areaFigures, whatMatters });
+  ) =>
+    createElement(WhatMatters, {
+      state: { ...createInitialAppState(), areaFigures, whatMatters },
+      handlers: handlers as ControlPanelHandlers,
+    });
+  const { root: host, draw } = renderElement(view());
+  const root = host.querySelector("section")!;
+  // Boxes only report a click while they are on the page.
+  document.body.replaceChildren(host);
+  const update = (...changes: Parameters<typeof view>) => draw(view(...changes));
   const box = (key: AspectKey) =>
-    section.root.querySelector<HTMLInputElement>(`[value="${key}"]`)!;
+    root.querySelector<HTMLInputElement>(`[value="${key}"]`)!;
   const shown = () => ASPECT_KEYS.filter((key) => !box(key).closest("[hidden]"));
-  return { ...section, onChange, update, box, shown };
+  return { root, onChange, update, box, shown };
 }
 
 it("offers everything that areas are compared on, by the same names", () => {

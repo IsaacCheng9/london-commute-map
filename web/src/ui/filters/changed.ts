@@ -1,30 +1,9 @@
 /** Say whether anything differs from its default, for Reset and the badge. */
 import type { AppState } from "../../state/appState";
-import {
-  defaultMaxAccessMinsFor,
-  hasWay,
-  type PinInput,
-} from "../../worker/types";
+import type { PinInput } from "../../worker/types";
 import { isDefaultShortlistWeights } from "../topAreas/weights";
+import { countMoreOptions } from "./options";
 import { DEFAULTS } from "./words";
-
-/** Count the settings under More options that differ from their defaults. */
-export function countMoreOptions(state: AppState): number {
-  const changed = [
-    state.quickTripPlaces.length > 0,
-    state.accessMode !== DEFAULTS.accessMode,
-    state.maxAccessMins !== defaultMaxAccessMinsFor(state.accessMode),
-    hasWay(state.accessMode, "drive") &&
-      state.parkingGbp !== DEFAULTS.parkingGbp,
-    state.walkSpeed !== DEFAULTS.walkSpeed,
-    state.maxChanges !== DEFAULTS.maxChanges,
-    state.hasBuses && state.includeBuses !== DEFAULTS.includeBuses,
-    state.hasHighSpeed &&
-      state.includeHighSpeed !== DEFAULTS.includeHighSpeed,
-    state.showTransitLines !== DEFAULTS.showTransitLines,
-  ].filter(Boolean);
-  return changed.length + Object.keys(state.areaLimits).length;
-}
 
 function isSamePinInput(a: PinInput, b: PinInput): boolean {
   return (

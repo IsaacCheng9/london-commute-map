@@ -71,6 +71,7 @@ function makeWasmEngine(
     num_stops: () => names.length,
     num_hexes: () => 3,
     stop_name: (stop: number) => names[stop],
+    load_walks: vi.fn(),
     load_cycles: vi.fn(),
     load_drives: vi.fn(),
     has_cycles: () => false,

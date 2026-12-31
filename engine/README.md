@@ -29,8 +29,8 @@ It does three things:
 
 - On each simulated day, people set off for the planned journey, then take whatever gets them there first. A delay counts in full, and a day is never quicker than planned.
 - Trains can be caught up to 30 minutes late. A day counts as out of reach if it arrives over 45 minutes after the chosen time to work, or 90 minutes after the planned time home. A journey with no limit on changes can take more of them on such a day.
-- It simulates 100 days by default, and the map asks for 50 with buses. Each line and trip gets an even spread of good and bad days, and a fixed seed gives the same results each time.
-- Trips that share a delay profile tend to be late together (a one-factor Gaussian copula with `rho = 0.75`). Cancellations are separate for each trip.
+- It simulates 100 days by default, and the map asks for 50 with buses. Each line and trip gets an even spread of good and bad days. With twice as many days as before, that [nearly halved the error from luck](../docs/experiments/simulated-days.md). A fixed seed gives the same results each time.
+- Trips that share a delay profile tend to be late together (a one-factor Gaussian copula with `rho = 0.75`), though this [makes bad days slightly shorter](../docs/experiments/linked-delays.md). Cancellations are separate for each trip.
 - The results are the scheduled, typical (P50) and bad-day (P90) times.
 
 The browser version keeps up to 46 recent searches, so explaining an area or changing how people reach a station needs no new one. When full, it drops the oldest without delays, or the oldest with delays once it has 10 of those.
@@ -85,7 +85,7 @@ The header continues with seven `u32` counts: stops, routes, trips, route stops,
 | `stop_name_offsets`, `stop_names_utf8` | `u32`, `u8` | Stop names |
 | `route_name_offsets`, `route_names_utf8` | `u32`, `u8` | Route names |
 
-An optional `timetable_late.bin` file uses the same `LCMT` v1 layout for [the last trains home](../etl/README.md#tube-and-dlr-timetables), under the mask for weekday evenings. `LateTrains` reads it on its own, so it never slows a map. `journeys_home` lists when to leave a workplace's station and when each journey reaches a home station, from the last to the first.
+An optional `timetable_late.bin` file uses the same `LCMT` v1 layout for [the last trains home](../etl/README.md#tube-and-dlr-timetables), under the masks for weekday evenings and late Saturdays. `LateTrains` reads it on its own, so it never slows a map. `journeys_home` lists when to leave a workplace's station and when each journey reaches a home station, from the last to the first.
 
 ### `delays.bin`
 
@@ -107,7 +107,7 @@ The header continues with three `u32` counts: hexagons (up to 65,535), stations 
 | `edge_hex_ids` | `u16` | Position of the hexagon in `hex_h3_indices`, ascending for each station |
 | `edge_walk_mins` | `u8` | Access minutes, `0` to `45` |
 
-An optional `h3_cycles.bin` file uses the same `LCMW` v1 layout to store cycling times from stations, and can be loaded into `WasmRouter` via `load_cycles`. An optional `h3_drives.bin` does the same for driving via `load_drives`, with parking already in its times. The `access_mode` number says which ways people may use:
+An optional `h3_cycles.bin` file uses the same `LCMW` v1 layout to store cycling times from stations, and can be loaded into `WasmRouter` via `load_cycles`. `load_walks` replaces the walks, for another walking speed. An optional `h3_drives.bin` does the same for driving via `load_drives`, with parking already in its times. The `access_mode` number says which ways people may use:
 
 | `access_mode` | Ways | Longest `max_access_mins` |
 | ---: | --- | ---: |

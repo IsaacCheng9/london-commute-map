@@ -84,12 +84,15 @@ async function startWorker(
       default: async () => undefined,
       WasmRouter: {
         from_snapshots: () => {
-          if (isBroken) throw new Error("Out of memory");
           // Each engine needs its own copy of the drives.
           let hasLoaded = false;
           return {
             num_stops: () => 1,
-            num_hexes: () => 1,
+            num_hexes: () => {
+              if (isBroken) throw new Error("Out of memory");
+              return 1;
+            },
+            load_walks: () => {},
             stop_name: () => "King's Cross St. Pancras",
             load_cycles: () => {},
             has_cycles: () => false,
@@ -207,7 +210,8 @@ describe("downloading the drive times", () => {
     const { messages, handle, ask, cells, loadIntoEngine } = worker;
     expect(cells(await ask(2, "walk,drive"))).toEqual([25, 12]);
 
-    // The late files replace the first engine, and buses bring a second.
+    // The late files and a new speed keep the first router, and its drives.
+    // Buses bring a second.
     worker.arrive();
     await worker.init;
     const bus = { type: "BUSES_READY", available: true };
@@ -216,7 +220,7 @@ describe("downloading the drive times", () => {
     await handle({ type: "SET_WALK_SPEED", walkSpeed: "slower" });
     expect(cells(await ask(4, "walk,drive"))).toEqual([29, 12]);
     expect(load).toHaveBeenCalledTimes(1);
-    expect(loadIntoEngine).toHaveBeenCalledTimes(3);
+    expect(loadIntoEngine).toHaveBeenCalledTimes(2);
   });
 
   it("uses the new engine if the late files arrive before the drives", async () => {

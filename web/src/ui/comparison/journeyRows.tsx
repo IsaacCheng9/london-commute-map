@@ -79,7 +79,7 @@ function ModePills({ pills }: { readonly pills: readonly ComparisonModePill[] })
   );
 }
 
-function describeLastTrain(train: LastTrain | undefined): Figure | null {
+export function describeLastTrain(train: LastTrain | undefined): Figure | null {
   if (!train) return null;
   // The later the better, so rank them backwards.
   if (train.nightGapMins) {
@@ -121,7 +121,7 @@ export function listJourneyRows(
   { getLastTrain, getBackups }: TableHandlers,
 ): readonly (Row | false)[] {
   const isDemo = view.engineSource === "demo";
-  const lastTrains = columns.map(({ hexId }) => getLastTrain?.(hexId));
+  const lastTrains = columns.map(({ hexId }) => getLastTrain?.(hexId)?.weeknight);
   return [
     !isDemo &&
       columns.some(({ exp }) => exp?.ridesRequest) && {

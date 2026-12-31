@@ -88,16 +88,21 @@ The Saturday afternoon window is for quick trips that arrive by 14:00. A journey
 
 The evening runs until 22:30 so that long journeys home from 19:30 can finish on a bad day. Delays aren't measured after 21:00, so later trains and buses use the same ones as the rest of the evening, which may be worse than they really are.
 
-`snapshot build --rail-gtfs` also writes `timetable_late.bin`, which holds the trains between 22:00 and 04:00 on that weeknight (mask `4`), to find [the last train home](../web/README.md#last-train-home).
+`snapshot build --rail-gtfs` also writes `timetable_late.bin`, which holds the trains between 22:00 and 04:00 on that weeknight (mask `4`) and that Saturday night (mask `2`), to find [the last train home](../web/README.md#last-train-home).
 
-- It is a separate file because these trains would add to the first download and slow evening searches. The compact copy is about 110 KB with gzip.
+- It is a separate file because these trains would add to the first download and slow evening searches. The compact copy is about 140 KB with gzip, of which Saturday adds about 30 KB.
 - It has the same stations in the same order as `timetable.bin`, so the walking times fit both. It leaves out buses, river buses and delays.
 - Trains after midnight count towards the night before, so those of an ordinary Tuesday come partly from Wednesday's timetable.
-- It covers one night, so late engineering work on that night shows in it. In a check of seven weeknights, a single night's last train was within 5 minutes of the usual one for about 87% of station pairs, and over 30 minutes out for about 6%, mostly too early.
-- It has no Saturday, because weekend engineering work moves too many last trains. One was over an hour earlier than a week before.
+- It covers one weeknight and one Saturday, so engineering work on those nights shows in it. In a check of seven weeknights, a single night's last train was within 5 minutes of the usual one for about 87% of station pairs, and over 30 minutes out for about 6%, mostly too early.
+- Only an ordinary Saturday will do, as weekend engineering work can move a last train by over an hour. The weekly refresh already [passes over Saturdays with too few trains](#from-the-gb-transit-feed). In a check of 14 that it could choose, from three feeds and 11 dates, the last train from Tottenham Court Road was within 5 minutes of the usual one for 92–98% of stations, and over 5 minutes too late for 3% at most.
+- On any one Saturday, though, the train shown may not run. It was over 5 minutes too late for about 5% of stations on the other Saturdays that the refresh could choose, and for about 12% on those it passes over, which have more engineering work. These checks cover changes to National Rail, the Elizabeth line and the Overground only, as TfL's timetables had no weekend closures.
+- Tube trains that start after about 03:00 are left out, as TfL lists them under Sunday.
+- Fridays aren't like Saturdays: the last train differs by over 15 minutes for about 1 station in 8.
 - It isn't built when the weekday is a Friday, because the Night Tube makes that night unlike the others, or without `--rail-gtfs`, as other inputs may lack weeknight trains after midnight.
 
 To keep the bus download small, Saturday bus times that the website never asks about are blank: those before 12:00 or after 14:00, and those before 23:30 late at night. A bus stop used only on Saturday afternoons is left out.
+
+All the bus stops in a hexagon count as one, at their average position. [Keeping every stop](../docs/experiments/bus-stops.md) made searches 1.4 to 1.8 times as long, and changed few journeys by more than 2 minutes.
 
 Walks to buses follow real streets for up to 15 minutes: from home, between buses, and between a bus and a train. Keeping every one would make searches much slower, so for each place the file keeps one stop of each route and direction: the nearest between buses, and the quickest by the timetable for a train. This makes about 1% of areas slower, or up to 11% near a few searched workplaces, usually by 1–3 minutes, but by up to an hour for the few that then miss an infrequent bus.
 
@@ -670,7 +675,7 @@ Drop `--dry-run` to upload.
 
 ### Compact Copies
 
-Publishing also uploads compact copies of the timetable, walking, cycling, driving and delay files, such as `timetable.compact.bin`, which the website downloads instead of the originals. All but `delays.bin` store each time or hexagon number as its difference from an earlier one, so gzip shrinks them from about 8.4 MB to 3.0 MB. `delays.bin` is copied as it is, so that it can be checked with them: trips refer to its profiles by position, and another snapshot can number them differently.
+Publishing also uploads compact copies of the timetable, walking, cycling, driving and delay files, such as `timetable.compact.bin`, which the website downloads instead of the originals. All but `delays.bin` store each time or hexagon number as its difference from an earlier one, so gzip shrinks these seven files from about 8.7 MB to 3.2 MB. `delays.bin` is copied as it is, so that it can be checked with them: trips refer to its profiles by position, and another snapshot can number them differently. [How this compares with other ways to shrink the files](../docs/experiments/smaller-files.md) shows sizes and loading times for the five that everyone downloads.
 
 - `compactFiles` in the published `manifest.json` lists, for each original, its SHA-256 and the steps that restore it: `[start, end, width, back]` means that each `width`-byte value between two positions is a difference from the value `back` bytes before it. [`compact.py`](src/commute_etl/compact.py) writes the copies, and [`compactFiles.ts`](../web/src/worker/compactFiles.ts) restores them.
 - The originals go up first, then `manifest.json`, then the compact copies. While `latest/` is being replaced, or if publishing stops half-way, the manifest therefore always matches the original or the compact copy of each of these files, and the website uses that one. `rents.bin`, `crime.bin` and `neighbourhood.bin` have no copy and aren't checked against the manifest. They list their figures by area, so a newer one can lack an area but can't give it another area's figure.

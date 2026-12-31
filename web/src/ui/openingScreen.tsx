@@ -1,6 +1,10 @@
 import type { PinInput } from "../worker/types";
 import type { ControlPanel } from "./controlPanel";
 import { focusFirst, showDialog } from "./dialog";
+import { AccessWays } from "./filters/accessWays";
+import { CommuteAndRent } from "./filters/limits";
+import type { FilterProps } from "./filters/view";
+import { WorkplaceCaption, WorkplaceHubs } from "./filters/workplaces";
 import type { LocationSearch } from "./search/locationSearch";
 import { isWithinLondonBounds } from "./search/places";
 import { rememberWelcomeSeen } from "./welcomeSeen";
@@ -8,11 +12,14 @@ import { rememberWelcomeSeen } from "./welcomeSeen";
 export type OpeningScreen = ReturnType<typeof showOpeningScreen>;
 
 interface QuestionsProps {
+  readonly filters: FilterProps;
+  /** Whether the visitor has chosen where they work. */
+  readonly isChosen: boolean;
   readonly onSkip: () => void;
   readonly onShowMap: () => void;
 }
 
-function Questions({ onSkip, onShowMap }: QuestionsProps) {
+function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
   return (
     <>
       <div className="welcome-guide__scroll">
@@ -24,9 +31,19 @@ function Questions({ onSkip, onShowMap }: QuestionsProps) {
           This map shows how long it takes to get to work from areas in and
           around London, allowing for delays, and what homes there cost to rent.
         </p>
-        <div className="opening-screen__chosen" role="status" />
+        <WorkplaceHubs {...filters} />
+        <div className="opening-screen__chosen" role="status">
+          {isChosen && (
+            <>
+              {"Your workplace: "}
+              <WorkplaceCaption {...filters} />
+            </>
+          )}
+        </div>
         <h3 id="opening-access">How would you get to the station?</h3>
+        <AccessWays {...filters} />
         <h3 id="opening-limits">Limits (optional)</h3>
+        <CommuteAndRent {...filters} />
       </div>
       <footer className="welcome-guide__footer">
         <button type="button" className="home-link" onClick={onSkip}>
@@ -46,29 +63,42 @@ function Questions({ onSkip, onShowMap }: QuestionsProps) {
 
 /**
  * Ask a first-time visitor where they work, while the map loads behind. This
- * borrows the panel's own controls, so each choice reaches the map at once and
- * is kept however the screen is closed. React leaves them alone, as it draws
- * the questions around them only once.
+ * shows the filters' own controls, so each choice reaches the map at once and
+ * is kept however the screen is closed. The filters leave them out meanwhile,
+ * as two copies on the page would share their names.
  */
 export function showOpeningScreen(
-  { searchContainer, essentials }: ControlPanel,
+  { searchContainer, lend }: ControlPanel,
   search: LocationSearch,
   onClose: () => void,
 ) {
-  const gaps = essentials.map(() => document.createComment(""));
-  const [caption, presets, access, ...limits] = essentials;
-  const find = <T extends HTMLElement>(selector: string): T =>
-    dialog.querySelector<T>(selector)!;
+  let filters!: FilterProps;
+  let isChosen = false;
+  let screen: ReturnType<typeof showDialog> | undefined;
+
+  const takeBack = lend((newFilters) => {
+    filters = newFilters;
+    screen?.draw(ask());
+  });
 
   function showMap(): void {
     // Look up what was typed but not chosen, rather than ignore it.
-    if (!search.hasText() && caption!.isConnected) dialog.close();
+    if (!search.hasText() && isChosen) dialog.close();
     else if (!search.submit()) {
       search.setFeedback("Choose where you work first.");
     }
   }
 
-  const dialog = showDialog(
+  const ask = () => (
+    <Questions
+      filters={filters}
+      isChosen={isChosen}
+      onSkip={() => dialog.close()}
+      onShowMap={showMap}
+    />
+  );
+
+  screen = showDialog(
     document.body,
     {
       className: "welcome-guide opening-screen",
@@ -78,17 +108,15 @@ export function showOpeningScreen(
       leavesEscape: true,
       onClose() {
         rememberWelcomeSeen();
-        gaps.forEach((gap, index) => gap.replaceWith(essentials[index]!));
+        takeBack();
         search.clear();
         onClose();
       },
     },
-    <Questions onSkip={() => dialog.close()} onShowMap={showMap} />,
+    ask(),
   );
-  essentials.forEach((control, index) => control.replaceWith(gaps[index]!));
-  find(".opening-screen__chosen").before(searchContainer, presets!);
-  find("#opening-access").after(access!);
-  find("#opening-limits").after(...limits);
+  const { dialog, draw } = screen;
+  dialog.querySelector(".hub-grid")!.before(searchContainer);
   search.clear("workplace");
 
   return {
@@ -100,12 +128,12 @@ export function showOpeningScreen(
         search.setFeedback(`${label} is too far from London for this map.`);
         return false;
       }
-      find(".opening-screen__chosen").replaceChildren(
-        "Your workplace: ",
-        caption!,
-      );
+      isChosen = true;
+      draw(ask());
       // Put a phone's keyboard away after a search, and move on to the next question.
-      if (searched) find(".access-ways input").focus();
+      if (searched) {
+        dialog.querySelector<HTMLElement>(".access-ways input")!.focus();
+      }
       return !hubId || hubId !== current.hubId;
     },
   };

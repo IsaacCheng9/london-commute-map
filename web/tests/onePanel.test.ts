@@ -10,6 +10,7 @@ import {
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
+import { moveSlider } from "./moveSlider";
 import { readStylesCss } from "./readStylesCss";
 
 const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
@@ -41,7 +42,8 @@ vi.mock("maplibre-gl", () => {
     once: on,
     getContainer: () => container,
     getCanvas: () => document.createElement("canvas"),
-    getSource: () => ({ setData: vi.fn() }),
+    getSource: () => ({ setData: vi.fn(), setTiles: vi.fn() }),
+    isSourceLoaded: () => true,
     queryRenderedFeatures: () => [{ properties: { h3Index: clicked } }],
   };
   class Marker {
@@ -250,7 +252,7 @@ beforeEach(() => {
         reply({ type: "NEAREST_PLACES_RESULT", requestId, places });
       } else if (message.type === "LAST_TRAINS") {
         const { requestId, h3Indexes } = message;
-        const train = { leaveMins: 1476 };
+        const train = { weeknight: { leaveMins: 1476 } };
         const lastTrains = Object.fromEntries(h3Indexes.map((id) => [id, train]));
         reply({ type: "LAST_TRAINS_RESULT", requestId, lastTrains });
       }
@@ -1670,11 +1672,7 @@ it("clears the expanded Top areas when no area is left, or the workplace changes
   await settle();
   expect(tableNames()).toHaveLength(5);
   const rent = el("#rent-slider") as HTMLInputElement;
-  const setRent = (value: string) => {
-    rent.value = value;
-    for (const type of ["input", "change"])
-      rent.dispatchEvent(new Event(type, { bubbles: true }));
-  };
+  const setRent = (value: string) => moveSlider(rent, Number(value));
   setRent(rent.min);
   await settle();
   expect(tableNames()).toEqual([]);

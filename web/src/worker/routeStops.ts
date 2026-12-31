@@ -31,9 +31,32 @@ export const WEEKDAY_EVENING_MASK = 4;
 const NOT_SERVED = 65535;
 
 /**
+ * Describe a pattern from its arrivals, departures and windows, in that order.
+ * Functions made while reading the file would keep all of it in memory, so
+ * make them here.
+ */
+function makePattern(
+  stops: Uint16Array,
+  numTrips: number,
+  trips: DataView,
+): RoutePattern {
+  const timesSize = 2 * numTrips * stops.length;
+  return {
+    stops,
+    numTrips,
+    readWindows: (trip) => trips.getUint8(2 * timesSize + trip),
+    readTimes: (trip, position) => {
+      const at = 2 * (trip * stops.length + position);
+      return [trips.getUint16(at, true), trips.getUint16(timesSize + at, true)];
+    },
+  };
+}
+
+/**
  * Read the ordered stops of each rail route from an LCMT timetable that the
- * engine has already validated. Leave the times in the file until a route
- * needs them, as there are hundreds of thousands.
+ * engine has already validated. Copy the times without unpacking them, as there
+ * are hundreds of thousands, and hold on to none of the file, which is mostly
+ * buses.
  */
 export function readRouteStops(bytes: Uint8Array): RouteStops {
   const header = parseTimetableHeader(bytes);
@@ -79,15 +102,22 @@ export function readRouteStops(bytes: Uint8Array): RouteStops {
       (_, index) => u16(routeStops, first + index),
     );
     const firstTrip = u32(tripOffsets, route);
-    const pattern: RoutePattern = {
-      stops,
-      numTrips: u32(tripOffsets, route + 1) - firstTrip,
-      readWindows: (trip) => view.getUint8(windowMasks + firstTrip + trip),
-      readTimes: (trip, position) => {
-        const index = u32(timeOffsets, firstTrip + trip) + position;
-        return [u16(arrivals, index), u16(departures, index)];
-      },
-    };
+    const numTrips = u32(tripOffsets, route + 1) - firstTrip;
+    // Every trip has a time for each of the route's stops.
+    const firstTime = 2 * u32(timeOffsets, firstTrip);
+    const timesSize = 2 * numTrips * stops.length;
+    const trips = new Uint8Array(2 * timesSize + numTrips);
+    const columns = [
+      [arrivals + firstTime, timesSize],
+      [departures + firstTime, timesSize],
+      [windowMasks + firstTrip, numTrips],
+    ] as const;
+    let at = 0;
+    for (const [start, size] of columns) {
+      trips.set(bytes.subarray(start, start + size), at);
+      at += size;
+    }
+    const pattern = makePattern(stops, numTrips, new DataView(trips.buffer));
     routes.set(name, [...(routes.get(name) ?? []), pattern]);
   }
   return routes;

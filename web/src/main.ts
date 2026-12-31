@@ -249,7 +249,7 @@ function bootstrap(): void {
     setHome: (place) => home.setHome(place),
     editHome: () => {
       sheets.showFilters();
-      controlPanel.currentHome.focusCost();
+      controlPanel.focusHomeCost();
     },
     onExpandChange: (isExpanded) => {
       if (isExpanded) {

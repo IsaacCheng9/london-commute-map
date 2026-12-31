@@ -58,6 +58,7 @@ async function setupWasm(
     num_stops: () => 2,
     num_hexes: () => 2,
     stop_name: (id: number) => ["Canary Wharf", "King's Cross St. Pancras"][id],
+    load_walks: vi.fn(),
     load_cycles: vi.fn(),
     has_cycles: () => false,
     hex_h3_indices_for_access: vi.fn(() =>
@@ -711,8 +712,10 @@ describe("routerWorker message handler", () => {
       .fn<typeof loadNearestPlaces>()
       .mockRejectedValueOnce(new Error("HTTP 503"))
       .mockResolvedValue((id) => (id === first ? { park } : {}));
+    const neighbourhoodBytes = new Uint8Array(12);
     const { handler, messages } = await setupWasm(
       {
+        neighbourhoodBytes,
         manifest: {
           builtAtUtc: "2026-12-30T00:00:00Z",
           modes: ["Tube"],
@@ -749,6 +752,8 @@ describe("routerWorker message handler", () => {
       });
     }
     expect(loadPlaces).toHaveBeenCalledTimes(2);
+    // Each download is checked against this file, so a failure must keep it.
+    expect(loadPlaces.mock.calls[1]![1].neighbourhoodBytes).toBe(neighbourhoodBytes);
   });
 
   it("falls back gracefully to LondonDemoEngine when R2 snapshot fetch fails", async () => {
@@ -966,6 +971,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 4,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -1088,6 +1094,7 @@ describe("routerWorker message handler", () => {
             num_stops: () => 4,
             num_hexes: () => 2,
             stop_name: (id: number) => stopNames[id],
+            load_walks: vi.fn(),
             load_cycles: vi.fn(),
             has_cycles: () => false,
             hex_h3_indices_for_access: () =>
@@ -1152,11 +1159,11 @@ describe("routerWorker message handler", () => {
       readWindows: () => 1,
       readTimes: (_: number, position: number) => times[position]!,
     };
-    wasmEngine["routeStops"] = new Map([["R", [pattern]]]);
+    wasmEngine["timetable"].routeStops = new Map([["R", [pattern]]]);
     expect(explainStops()).toEqual([viaStops, [491]]);
     // An evening train at the same times is not the one, so the time is unknown.
     const evening = { ...pattern, readWindows: () => 4 };
-    wasmEngine["routeStops"] = new Map([["R", [evening]]]);
+    wasmEngine["timetable"].routeStops = new Map([["R", [evening]]]);
     expect(explainStops()).toEqual([viaStops, undefined]);
   });
 
@@ -1195,6 +1202,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => stopNames.length,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -1392,6 +1400,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 2,
       num_hexes: () => 3,
       stop_name: (id: number) => ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -1954,6 +1963,7 @@ describe("routerWorker message handler", () => {
         num_hexes: () => 2,
         stop_name: (id: number) =>
           ["Canary Wharf", "King's Cross St. Pancras"][id],
+        load_walks: vi.fn(),
         load_cycles: vi.fn(),
         has_cycles: () => false,
         hex_h3_indices_for_access: vi.fn(() =>
@@ -2218,6 +2228,7 @@ describe("routerWorker message handler", () => {
         num_hexes: () => 2,
         stop_name: (id: number) =>
           ["Canary Wharf", "King's Cross St. Pancras"][id],
+        load_walks: vi.fn(),
         load_cycles: vi.fn(),
         has_cycles: () => false,
         hex_h3_indices_for_access: vi.fn(() =>
@@ -2310,6 +2321,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn((bytes: Uint8Array) => {
         expect(bytes).toBe(cyclesBytes);
         cyclesLoaded = true;
@@ -2539,6 +2551,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -2680,6 +2693,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(() => {
         throw new Error("cycles/timetable mismatch");
       }),
@@ -2766,6 +2780,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: vi.fn(() => true),
       hex_h3_indices_for_access: vi.fn(() => hexes),
@@ -2962,6 +2977,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: () =>
@@ -3024,7 +3040,7 @@ describe("routerWorker message handler", () => {
     expect(query).toHaveBeenCalledTimes(2);
 
     // Stop too when the speed changes and changes back, which replaces the
-    // engine and frees the one in use.
+    // engine in use.
     messages.length = 0;
     const [farLat, farLng] = cellToLatLng(second);
     const stale = time(6, { lat: farLat, lng: farLng, label: "Four" });
@@ -3057,12 +3073,16 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: () =>
         BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
       query_isochrone_with_access: query,
-      explain_hex_with_access: vi.fn(),
+      explain_hex_with_access: () => ({
+        ...{ hex_index: 0n, h3_index: BigInt(`0x${first}`), legs: [] },
+        ...{ scheduled_mins: 30, p50_mins: 35, p90_mins: 50 },
+      }),
     };
     const messages: WorkerResponse[] = [];
     const handler = createRouterWorkerHandler({
@@ -3140,7 +3160,7 @@ describe("routerWorker message handler", () => {
     }
   });
 
-  it("stops an unfinished chart for another area or a new map", async () => {
+  it("stops an unfinished chart for another area, a new map or a new speed", async () => {
     const { handler, messages, query } = await setupByTime(() => 30);
     const request = {
       ...({ mode: "p90", trip: "morning", accessMode: "walk" } as const),
@@ -3167,6 +3187,15 @@ describe("routerWorker message handler", () => {
     await old;
     expect(messages.map(({ type }) => type)).toEqual(["ISOCHRONE_RESULT"]);
     expect(query).toHaveBeenCalledTimes(2);
+
+    // Only a map or another chart makes a chart out of date, so an area's
+    // details must stop it by replacing the engine for the new speed.
+    messages.length = 0;
+    const slow = chart(8);
+    await handler({ type: "SET_WALK_SPEED", walkSpeed: "slower" });
+    await handler({ type: "EXPLAIN_HEX", requestId: 9, h3Index: first, ...request });
+    await slow;
+    expect(messages.map(({ type }) => type)).toEqual(["EXPLAIN_RESULT"]);
 
     // Let other work in between two workplaces too, not only between times.
     query.mockClear();
@@ -3206,6 +3235,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: () =>
@@ -3339,6 +3369,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: vi.fn(() => true),
       hex_h3_indices_for_access: vi.fn(() => hexes),
@@ -3523,6 +3554,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 3,
       num_hexes: () => 5,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -3647,6 +3679,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 3,
       num_hexes: () => 1,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -3793,6 +3826,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 3,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(() => {
         loadedCycles = true;
       }),
@@ -3944,6 +3978,7 @@ describe("routerWorker message handler", () => {
         num_stops: () => 2,
         num_hexes: () => walks.hexH3Indices.length,
         stop_name: (id: number) => names[id],
+        load_walks: vi.fn(),
         load_cycles: () => undefined,
         has_cycles: () => cycleHexes.length > 0,
         hex_h3_indices_for_access: (mode: number) =>
@@ -4123,6 +4158,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 2,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -4262,6 +4298,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 4,
       num_hexes: () => 1,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -4380,6 +4417,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 2,
       num_hexes: () => walkHexes.length,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(() => {
         loadedCycles = true;
       }),
@@ -4499,6 +4537,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -4546,6 +4585,7 @@ describe("routerWorker message handler", () => {
           "Dalston Junction (Bus)",
           "Dalston Junction",
         ][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -4793,6 +4833,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -4887,6 +4928,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -4984,6 +5026,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 3,
       num_hexes: () => hexes.length,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -5461,7 +5504,7 @@ describe("routerWorker message handler", () => {
     );
     const cycles = parseH3WalksBinary(cyclesBytes.buffer as ArrayBuffer);
 
-    const runScenario = async (busStopNames: readonly string[]) => {
+    const runScenario = async (busStopNames: readonly string[], isLate = false) => {
       const railBundle: RemoteSnapshotBundle = {
         ...makeMockBundle(),
         cyclesBytes,
@@ -5504,6 +5547,7 @@ describe("routerWorker message handler", () => {
         num_hexes: () => 2,
         stop_name: (id: number) =>
           ["Canary Wharf", "King's Cross St. Pancras"][id],
+        load_walks: vi.fn(),
         load_cycles: vi.fn(() => {
           railCyclesLoaded = true;
         }),
@@ -5525,6 +5569,7 @@ describe("routerWorker message handler", () => {
         num_stops: () => busStopNames.length,
         num_hexes: () => 3,
         stop_name: (id: number) => busStopNames[id],
+        load_walks: vi.fn(),
         load_cycles: vi.fn(() => {
           busCyclesLoaded = true;
         }),
@@ -5570,7 +5615,13 @@ describe("routerWorker message handler", () => {
       const messages: WorkerResponse[] = [];
       const handler = createRouterWorkerHandler({
         postMessage: (msg) => messages.push(msg),
-        loadSnapshots: async () => railBundle,
+        loadSnapshots: async () =>
+          isLate
+            ? {
+                ...{ ...railBundle, cyclesBytes: undefined, cycles: undefined },
+                complete: Promise.resolve(railBundle),
+              }
+            : railBundle,
         loadBusSnapshots: async () => busBundle,
         importWasm: async () => ({
           default: async () => undefined,
@@ -5617,11 +5668,12 @@ describe("routerWorker message handler", () => {
     };
 
     // Aligned rail entrance stop IDs 0..1 load cycles onto busEngine.
-    const aligned = await runScenario([
+    const alignedNames = [
       "Canary Wharf",
       "King's Cross St. Pancras",
       "Dalston Junction (Bus)",
-    ]);
+    ];
+    const aligned = await runScenario(alignedNames);
     expect(aligned.messages[0]).toMatchObject({
       type: "INIT_READY",
       hasCycles: true,
@@ -5639,6 +5691,11 @@ describe("routerWorker message handler", () => {
     expect(aligned.busRouter.query_isochrone_with_access.mock.calls[0]?.[6]).toBe(
       1,
     );
+
+    // Cycling times that arrive after the first map must reach the buses too.
+    const late = await runScenario(alignedNames, true);
+    expect(late.messages[0]).toMatchObject({ extrasLoading: true });
+    expect(late.busRouter.load_cycles).toHaveBeenCalledWith(cyclesBytes);
 
     // Misaligned rail entrance stop IDs 0..1 skip load_cycles on busEngine
     // and safely fall back to walk mode (accessModeCode = 0) on busEngine.
@@ -5755,6 +5812,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => stopNames.length,
       num_hexes: () => hexes.length,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(() => {
         loadedCycles = true;
       }),
@@ -5961,6 +6019,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => stopNames.length,
       num_hexes: () => hexes.length,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(() => {
         loadedCycles = true;
       }),
@@ -6113,6 +6172,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => stopNames.length,
       num_hexes: () => hexes.length,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -6240,6 +6300,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: () =>
@@ -6259,7 +6320,7 @@ describe("routerWorker message handler", () => {
         legs: [],
       }),
     };
-    const fromSnapshots = vi.fn((..._bytes: Uint8Array[]) => router);
+    const fromSnapshots = vi.fn(() => router);
     const loadBusSnapshots = vi.fn(async () => {
       throw new Error("No buses");
     });
@@ -6312,6 +6373,7 @@ describe("routerWorker message handler", () => {
       crime,
       arrive,
       fromSnapshots,
+      router,
       loadBusSnapshots,
       messages,
       handler,
@@ -6326,6 +6388,7 @@ describe("routerWorker message handler", () => {
       crime,
       arrive,
       fromSnapshots,
+      router,
       loadBusSnapshots,
       messages,
       handler,
@@ -6348,7 +6411,7 @@ describe("routerWorker message handler", () => {
         pinB: null,
       }),
     ];
-    // Keep a speed chosen meanwhile when the engine is built again.
+    // Use a speed chosen meanwhile when the late files arrive.
     await handler({ type: "SET_WALK_SPEED", walkSpeed: "slower" });
     await new Promise((resolve) => setTimeout(resolve));
     expect(messages.slice(1)).toEqual([
@@ -6370,8 +6433,9 @@ describe("routerWorker message handler", () => {
     });
     expect(messages.filter((msg) => msg.type === "ISOCHRONE_RESULT")).toHaveLength(2);
     expect(messages.at(-1)).toEqual({ type: "BUSES_READY", available: false });
-    expect(fromSnapshots).toHaveBeenCalledTimes(2);
-    expect(fromSnapshots.mock.calls[1]![2]).not.toBe(core.walksBytes);
+    // The router stays, and only its walks change.
+    expect(fromSnapshots).toHaveBeenCalledTimes(1);
+    expect(router.load_walks).toHaveBeenCalledTimes(1);
   });
 
   it("skips a waiting map that a newer one replaced", async () => {
@@ -6383,11 +6447,12 @@ describe("routerWorker message handler", () => {
     expect(maps.map(({ payload }) => payload.requestId)).toEqual([3]);
   });
 
-  it("switches to the demo if the engine can't be built with the late files", async () => {
+  it("switches to the demo if the engine fails with the late files", async () => {
     const {
       core,
       arrive,
       fromSnapshots,
+      router,
       loadBusSnapshots,
       messages,
       handler,
@@ -6395,7 +6460,7 @@ describe("routerWorker message handler", () => {
       init,
     } = await startEarly();
     const waiting = compute(2, "cycle");
-    fromSnapshots.mockImplementation(() => {
+    vi.spyOn(router, "num_hexes").mockImplementation(() => {
       throw new Error("Out of memory");
     });
     arrive({ ...core });
@@ -6475,6 +6540,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -6634,6 +6700,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -6698,6 +6765,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 2,
       num_hexes: () => 2,
       stop_name: (id: number) => ["Angel", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -6804,6 +6872,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 3,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => true,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -6881,6 +6950,7 @@ describe("routerWorker message handler", () => {
         num_stops: () => 1,
         num_hexes: () => 2,
         stop_name: () => "Whyteleafe",
+        load_walks: vi.fn(),
         load_cycles: vi.fn(),
         has_cycles: () => false,
         hex_h3_indices_for_access: () =>
@@ -6961,6 +7031,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 2,
       num_hexes: () => 2,
       stop_name: (stop: number) => ["Embankment Pier", "Embankment"][stop],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: () =>
@@ -7066,6 +7137,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 2,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => true,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -7480,6 +7552,7 @@ describe("routerWorker message handler", () => {
       num_stops: () => 4,
       num_hexes: () => 2,
       stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -7697,6 +7770,7 @@ describe("routerWorker message handler", () => {
           "King's Cross St. Pancras",
           "Heathrow Terminals 2 & 3",
         ][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>
@@ -8013,6 +8087,7 @@ describe("routerWorker message handler", () => {
       num_hexes: () => 2,
       stop_name: (id: number) =>
         ["King's Cross St. Pancras", "Canary Wharf"][id],
+      load_walks: vi.fn(),
       load_cycles: vi.fn(),
       has_cycles: () => false,
       hex_h3_indices_for_access: vi.fn(() =>

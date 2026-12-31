@@ -954,12 +954,18 @@ export interface Backups {
   readonly edgeMins: number;
 }
 
-/** When to leave work for the last train home on one ordinary weeknight. */
+/** When to leave for the last train home on one ordinary night. */
 export interface LastTrain {
   /** Minutes past midnight, which go over 1440 after the next midnight. */
   readonly leaveMins: number;
   /** Longest gap between trains after midnight, if they run all night. */
   readonly nightGapMins?: number;
+}
+
+/** The last trains home, from work on a weeknight and from Soho on a Saturday. */
+export interface LastTrains {
+  readonly weeknight?: LastTrain;
+  readonly saturday?: LastTrain;
 }
 
 /** The settings that decide which trains someone can take home. */
@@ -1131,7 +1137,7 @@ export type WorkerResponse =
   | {
       readonly type: "LAST_TRAINS_RESULT";
       readonly requestId: number;
-      readonly lastTrains: Readonly<Record<string, LastTrain | undefined>>;
+      readonly lastTrains: Readonly<Record<string, LastTrains | undefined>>;
     }
   | {
       readonly type: "ERROR";

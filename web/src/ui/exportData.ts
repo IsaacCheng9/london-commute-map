@@ -1,5 +1,5 @@
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
-import { formatParkingGbp } from "./parkingRow";
+import { formatParkingGbp } from "./parkingPrice";
 import { DEFAULT_RAILCARD, formatRailcard, type Railcard } from "./railcard";
 import type { WhatMattersRanking } from "../map/whatMatters";
 import { formatMaxChanges, type MaxChanges } from "../worker/types";

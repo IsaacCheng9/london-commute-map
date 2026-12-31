@@ -3206,7 +3206,7 @@ describe("HexInspectorCard last train home", () => {
     card.render(makeExplanation(), "p90", "morning", PIN_A, null, "wasm");
     const line = () => root.querySelector(".last-train");
     expect(line()).toBeNull();
-    card.change({ lastTrain: { leaveMins: 1420 } });
+    card.change({ lastTrain: { weeknight: { leaveMins: 1420 } } });
     expect(line()!.textContent).toBe(
       "Last weeknight train home: leave by about 23:40",
     );

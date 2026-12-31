@@ -1,8 +1,7 @@
-import { useLayoutEffect, useRef } from "react";
+import { useRef } from "react";
 import { parseHousingGbp, type CurrentHome } from "../state/currentHome";
 import { openFoldsAround } from "./fold";
-import type { HomeView } from "./homeComparison";
-import { createIsland } from "./island";
+import { TypedBox } from "./filters/fields";
 
 interface HomeProps {
   readonly home: CurrentHome;
@@ -10,44 +9,21 @@ interface HomeProps {
 }
 
 /** Take a new amount once the reader leaves the box or presses Enter. */
-function HousingCost({ home, onChange }: HomeProps) {
-  const ref = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => {
-    const input = ref.current!;
-    // Keep this out of React's hands, as it would undo a half-typed amount
-    // whenever other settings redraw the panel.
-    const showCost = () => {
-      input.value = home.housingGbp?.toLocaleString("en-GB") ?? "";
-    };
-    // React's own `onChange` runs for every key.
-    const onLeave = () => {
-      const housingGbp = parseHousingGbp(input.value);
-      // Go back to the amount in use, so a rejected one never looks accepted.
-      showCost();
-      if (housingGbp !== undefined) onChange({ ...home, housingGbp });
-    };
-    showCost();
-    input.addEventListener("change", onLeave);
-    return () => input.removeEventListener("change", onLeave);
-  }, [home, onChange]);
-  return (
-    <label className="current-home__row">
-      <span>{"Rent and council tax, \u00a3 a month"}</span>
-      <input
-        ref={ref}
-        type="text"
-        inputMode="decimal"
-        autoComplete="off"
-        maxLength={10}
-        placeholder="Typical"
-        className="saved-searches-form__input"
-        onKeyDown={({ key, currentTarget }) => {
-          if (key === "Enter") currentTarget.blur();
-        }}
-      />
-    </label>
-  );
-}
+const HousingCost = ({ home, onChange }: HomeProps) => (
+  <label className="current-home__row">
+    <span>{"Rent and council tax, \u00a3 a month"}</span>
+    <TypedBox
+      text={home.housingGbp?.toLocaleString("en-GB") ?? ""}
+      inputMode="decimal"
+      maxLength={10}
+      placeholder="Typical"
+      onTyped={(typed) => {
+        const housingGbp = parseHousingGbp(typed);
+        if (housingGbp !== undefined) onChange({ ...home, housingGbp });
+      }}
+    />
+  </label>
+);
 
 const NO_HOME =
   "See how each area compares with where you live now. Kept only in this browser.";
@@ -64,10 +40,11 @@ interface CurrentHomeProps {
   readonly onChange: (home: CurrentHome | null) => void;
 }
 
-function Home({ home, isOffMap, onSearch, onChange }: CurrentHomeProps) {
+/** Set, change or remove the home that every area is compared with. */
+export function CurrentHomeSection({ home, isOffMap, onSearch, onChange }: CurrentHomeProps) {
   const setRef = useRef<HTMLButtonElement>(null);
   return (
-    <>
+    <section className="panel-section current-home">
       <div className="panel-section__row">
         <h4 className="panel-section__title">Current Home</h4>
         <button
@@ -101,38 +78,16 @@ function Home({ home, isOffMap, onSearch, onChange }: CurrentHomeProps) {
       <p className="snap-caption">
         {home ? (isOffMap ? OFF_MAP : "") + KEPT : NO_HOME}
       </p>
-    </>
+    </section>
   );
 }
 
-export type CurrentHomeSection = ReturnType<typeof createCurrentHomeSection>;
-
-/** Set, change or remove the home that every area is compared with. */
-export function createCurrentHomeSection(
-  onSearch: () => void,
-  onChange: (home: CurrentHome | null) => void,
-) {
-  const root = document.createElement("section");
-  root.className = "panel-section current-home";
-  const draw = createIsland(root);
-  let shown: Pick<CurrentHomeProps, "home" | "isOffMap"> | undefined;
-
-  return {
-    root,
-    update({ home, homeDetails }: HomeView): void {
-      const isOffMap = homeDetails === "off-map";
-      // Dragging a limit updates the whole panel, but never changes the home.
-      if (shown?.home === home && shown.isOffMap === isOffMap) return;
-      shown = { home, isOffMap };
-      draw(<Home {...shown} onSearch={onSearch} onChange={onChange} />);
-    },
-    focusCost(): void {
-      const cost = root.querySelector("input")!;
-      openFoldsAround(root);
-      cost.focus();
-      cost.select();
-      // On phones, focusing it while the sheet slides up leaves it out of view.
-      cost.scrollIntoView?.({ block: "center" });
-    },
-  };
+/** Move to the cost of the home that was just set. */
+export function focusHomeCost(panel: HTMLElement): void {
+  const cost = panel.querySelector<HTMLInputElement>(".current-home input")!;
+  openFoldsAround(cost);
+  cost.focus();
+  cost.select();
+  // On phones, focusing it while the sheet slides up leaves it out of view.
+  cost.scrollIntoView?.({ block: "center" });
 }

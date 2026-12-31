@@ -173,7 +173,7 @@ export function createPlaceSearch({
         ...state.quickTripPlaces,
         { lng, lat, label: cleanQuickTripName(label) },
       ]);
-      controlPanel.quickTrips.focusLastName();
+      controlPanel.focusLastTrip();
     },
     onSetHome: ({ lng, lat, label }: SearchPlace) => {
       if (!isWithinLondonBounds(lat, lng)) {
@@ -182,7 +182,7 @@ export function createPlaceSearch({
       }
       showFilters();
       setHome({ lng, lat, label: cleanQuickTripName(label), housingGbp: null });
-      controlPanel.currentHome.focusCost();
+      controlPanel.focusHomeCost();
     },
     onAddFlat: (place: SearchPlace) => {
       const { lat, lng, label } = place;

@@ -14,6 +14,7 @@ import {
   hubToPinInput,
   type AccessMode,
   type HexExplanation,
+  type LastTrain,
   type ReliabilityMode,
 } from "../src/worker/types";
 import { WasmEngine } from "../src/worker/wasmEngine";
@@ -47,6 +48,7 @@ function makeWasmEngine(timetableBytes: Uint8Array) {
     num_stops: () => 1,
     num_hexes: () => 2,
     stop_name: () => "Tottenham Court Road",
+    load_walks: vi.fn(),
     load_cycles: vi.fn(),
     has_cycles: () => false,
     hex_h3_indices_for_access: () =>
@@ -202,9 +204,14 @@ describe("trip home from Soho text", () => {
     quickTrips: { presets, saturdayHomeMins },
   });
 
-  function renderCard(value: HexExplanation, mode: ReliabilityMode = "p90") {
+  function renderCard(
+    value: HexExplanation,
+    mode: ReliabilityMode = "p90",
+    saturday?: LastTrain,
+  ) {
     const host = document.createElement("div");
-    new HexInspectorCard(host, vi.fn()).render(
+    const card = new HexInspectorCard(host, vi.fn());
+    card.render(
       value,
       mode,
       "morning",
@@ -217,16 +224,23 @@ describe("trip home from Soho text", () => {
       null,
       "wasm",
     );
+    if (saturday) card.change({ lastTrain: { saturday } });
     return host.querySelector('[data-section="quick-trips"]');
   }
 
-  function renderRow(value: HexExplanation, mode: ReliabilityMode = "p90") {
+  function renderRow(
+    value: HexExplanation,
+    mode: ReliabilityMode = "p90",
+    saturday?: LastTrain,
+    metric = "saturday-home",
+  ) {
     const root = document.createElement("aside");
     createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
       onToggleOpen: vi.fn(),
+      getLastTrain: () => ({ saturday }),
     }).update({
       comparedHexIds: [value.h3Index],
       comparedExplanations: { [value.h3Index]: value },
@@ -246,7 +260,7 @@ describe("trip home from Soho text", () => {
       loading: false,
       engineSource: "wasm",
     });
-    return root.querySelector('[data-metric="saturday-home"]')!;
+    return root.querySelector(`[data-metric="${metric}"]`)!;
   }
 
   it.each([
@@ -270,6 +284,56 @@ describe("trip home from Soho text", () => {
         ).toContain(notes.saturdayHome);
       }
     }
+  });
+
+  it.each([
+    [{ leaveMins: 1464 }, "Last Saturday train from Soho: leave by about 00:20", "00:20"],
+    [
+      { leaveMins: 1630, nightGapMins: 17 },
+      "Saturday trains from Soho run all night, up to 20 min apart",
+      "All night",
+    ],
+  ])("follows it with the last train %#", (train, line, figure) => {
+    const card = renderCard(explanation(48), "p90", train)!;
+    expect(card.querySelector(".inspector-quick-trips__saturday + *")!.textContent).toBe(line);
+    const row = renderRow(explanation(48), "p90", train, "last-saturday-train");
+    expect([...row.children].map((cell) => cell.textContent)).toEqual([
+      "Last Saturday train from Soho",
+      figure,
+    ]);
+    expect(row.previousElementSibling!.getAttribute("data-metric")).toBe("saturday-home");
+    for (const info of [card, row]) {
+      const note = info.querySelector(".figure-info")!.getAttribute("aria-description");
+      expect(note).toContain(notes.lastSaturdayTrain);
+    }
+    for (const text of [
+      "one ordinary Saturday's timetable",
+      "without night buses",
+      "Engineering work is common at weekends, so check before you travel",
+    ]) {
+      expect(notes.lastSaturdayTrain).toContain(text);
+    }
+  });
+
+  it("says nothing about a last train that isn't known", () => {
+    const card = renderCard(explanation(48))!;
+    expect(card.querySelector(".inspector-quick-trips__last")).toBeNull();
+    expect(
+      card.querySelector(".figure-info")!.getAttribute("aria-description"),
+    ).not.toContain(notes.lastSaturdayTrain);
+    expect(
+      renderRow(explanation(48), "p90", undefined, "last-saturday-train"),
+    ).toBeNull();
+  });
+
+  it("waits for the trip home before giving the last train", () => {
+    const timing = {
+      ...explanation(48),
+      quickTrips: undefined,
+      quickTripsStatus: "timing" as const,
+    };
+    const card = renderCard(timing, "p90", { leaveMins: 1464 })!;
+    expect(card.querySelector(".inspector-quick-trips__last")).toBeNull();
   });
 
   it("keeps the section when only the trip home is known", () => {

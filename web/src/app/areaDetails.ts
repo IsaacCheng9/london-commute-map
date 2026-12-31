@@ -22,7 +22,7 @@ import {
   type CommuteTimes,
   type EngineSource,
   type HexExplanation,
-  type LastTrain,
+  type LastTrains,
   type NearestPlaces,
   type ReliabilityMode,
   type RentBedroomBand,
@@ -83,7 +83,7 @@ export interface AreaDetailsView {
   /** The flats saved in this area, and whether there is room for more. */
   readonly flatsHere: Pick<FlatStore, "flats" | "full">;
   readonly places?: NearestPlaces;
-  readonly lastTrain?: LastTrain;
+  readonly lastTrain?: LastTrains;
   readonly people?: PeopleNearby;
 }
 

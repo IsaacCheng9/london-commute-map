@@ -45,6 +45,7 @@ const makeRouter = (names = ["Victoria", "King's Cross St. Pancras"]) => ({
   num_stops: () => 2,
   num_hexes: () => 3,
   stop_name: (id: number) => names[id],
+  load_walks: (_walks: Uint8Array) => {},
   load_cycles: () => {},
   has_cycles: () => false,
   hex_h3_indices_for_access: () => hexes.map((h3) => BigInt(`0x${h3}`)),
@@ -109,10 +110,10 @@ describe("walking speed", () => {
     },
   );
 
-  it("replaces the engine once, when a search needs another speed", async () => {
+  it("replaces only the walks, once a search needs another speed", async () => {
     const bundle = makeBundle();
-    const free = vi.fn();
-    const load = vi.fn((..._files: Uint8Array[]) => ({ ...makeRouter(), free }));
+    const loadWalks = vi.fn((_walks: Uint8Array) => {});
+    const load = vi.fn(() => ({ ...makeRouter(), load_walks: loadWalks }));
     const messages: WorkerResponse[] = [];
     const handle = createRouterWorkerHandler({
       postMessage: (message) => messages.push(message),
@@ -157,18 +158,14 @@ describe("walking speed", () => {
       [null, 45],
     ]);
     await setSpeed("slower");
-    expect(load).toHaveBeenCalledTimes(1);
+    expect(loadWalks).not.toHaveBeenCalled();
     // The last area's only walk is now longer than anyone can choose.
     expect(await search()).toEqual([
       [31, 0],
       [null, 9],
     ]);
     await search();
-    expect(load).toHaveBeenCalledTimes(2);
-    expect(free).toHaveBeenCalledTimes(1);
-    expect(load.mock.lastCall![2]).toEqual(
-      scaleWalksBytes(bundle, "slower"),
-    );
+    expect(loadWalks.mock.calls).toEqual([[scaleWalksBytes(bundle, "slower")]]);
     // The map does cover that area, so say that its station is too far.
     const [lat, lng] = cellToLatLng(hexes[2]!);
     await expect(search({ label: "Lab", lat, lng })).rejects.toThrow();
@@ -185,6 +182,8 @@ describe("walking speed", () => {
       [null, 8],
       [null, 45],
     ]);
-    expect(load.mock.lastCall![2]).toBe(bundle.walksBytes);
+    expect(loadWalks.mock.lastCall![0]).toBe(bundle.walksBytes);
+    // Reading the timetable again takes seconds on a slow phone.
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });

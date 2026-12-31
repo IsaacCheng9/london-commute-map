@@ -1,15 +1,21 @@
 // @vitest-environment jsdom
+import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { airConditioningNote } from "../src/ui/airConditioning";
 import { crowdingNote } from "../src/ui/crowding";
-import { airReading, costNote, explain, lineNote, notes } from "../src/ui/figureInfo";
+import { Explain } from "../src/ui/explain";
+import { airReading, costNote, lineNote, notes } from "../src/ui/figureInfo";
 import { floodNote, noiseNote } from "../src/ui/noiseFlood";
+import { renderElement } from "./renderElement";
 
 function setup() {
   const panel = document.createElement("aside");
-  panel.textContent = "P90";
+  const { root } = renderElement(
+    createElement(Explain, { name: "P90", note: notes.fragility }),
+  );
+  panel.append(root);
   document.body.append(panel);
-  return explain(panel, notes.fragility);
+  return root.querySelector("button")!;
 }
 
 const tooltip = () => document.querySelector('[role="tooltip"]');
@@ -125,16 +131,6 @@ it.each(["Escape", "outside press", "another explanation"])(
     expect(vi.getTimerCount()).toBe(0);
     pointer(button, "pointerleave");
     expect(vi.getTimerCount()).toBe(0);
-  },
-);
-
-it.each([["h2", "P90"], ["h3", "P90"], ["th", "P90"], ["span", null], ["dt", null], ["div", null]])(
-  "names a %s only where its role allows it",
-  (tag, name) => {
-    const label = document.createElement(tag!);
-    label.textContent = "P90";
-    explain(label, notes.fragility);
-    expect(label.getAttribute("aria-label")).toBe(name);
   },
 );
 
