@@ -469,6 +469,10 @@ describe("flats in the app", () => {
       ({ textContent }) => textContent,
     );
   const dialog = () => el<HTMLDialogElement>(".flat-dialog");
+  const dialogButton = (name: string) =>
+    [...dialog().querySelectorAll("button")].find(
+      ({ textContent }) => textContent === name,
+    )!;
   const field = (name: string) =>
     dialog().querySelector<HTMLInputElement>(`[name="${name}"]`)!;
   const saveHere = () => el(".flats-here .home-link");
@@ -601,7 +605,7 @@ describe("flats in the app", () => {
     expect(field("bedrooms").value).toBe("1");
     expect(field("name").value).not.toBe("");
     fill({ rent: "1,650" });
-    expect(dialog().open).toBe(false);
+    expect(dialog()).toBeNull();
     await answerAll();
     expect(trayOpen()).toBe(true);
     expect(columns()).toEqual([stored()[0]!.name]);
@@ -816,10 +820,10 @@ describe("flats in the app", () => {
 
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     editButton().click();
-    el('[data-action="remove"]').click();
+    dialogButton("Remove").click();
     expect(stored()).toHaveLength(1);
     confirm.mockReturnValue(true);
-    el('[data-action="remove"]').click();
+    dialogButton("Remove").click();
     expect(stored()).toEqual([]);
     expect(trayOpen()).toBe(false);
   });
@@ -864,7 +868,7 @@ describe("flats in the app", () => {
     store([{ ...flat, rentGbp: 1700, savedAt: Date.now() + 1000 }]);
     window.dispatchEvent(new StorageEvent("storage", { key: FLATS_STORAGE_KEY }));
     el(".flat-dialog__save").click();
-    expect(dialog().open).toBe(false);
+    expect(dialog()).toBeNull();
     expect(stored()).toMatchObject([{ rentGbp: 1700, notes: "Typed here" }]);
   });
 
@@ -940,7 +944,7 @@ describe("flats in the app", () => {
     field("rent").dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
-    expect(dialog().open).toBe(false);
+    expect(dialog()).toBeNull();
     expect(trayOpen()).toBe(true);
     expect(el("#inspector-card").hidden).toBe(false);
     expect(stored()).toHaveLength(1);
@@ -1046,9 +1050,11 @@ describe("flats in the app", () => {
     saveHere().click();
     fill({ rent: "1650" });
     expect(dialog().open).toBe(true);
-    expect(text('.flat-dialog [role="status"]')).toContain("couldn't store");
+    await vi.waitFor(() =>
+      expect(text('.flat-dialog [role="status"]')).toContain("couldn't store"),
+    );
     expect(text('.flats-section [role="status"]')).toContain("couldn't store");
-    el('.flat-dialog [data-action="cancel"]').click();
+    dialogButton("Cancel").click();
     await answerAll();
     // It works until the page closes.
     expect(row("rent")[0]).toContain("\u00a31,650");
@@ -1072,6 +1078,29 @@ describe("flats in the app", () => {
     window.dispatchEvent(new StorageEvent("storage", { key: null }));
     expect(trayOpen()).toBe(false);
     expect(text(".flats-here")).toBe("Save a flat here");
+  });
+
+  it("compares the flats that are ticked, keeping the reader's place", async () => {
+    const ids = Array.from({ length: MAX_COMPARED_FLATS + 1 }, (_, i) => `${i}`);
+    store(ids.map((id) => flatIn(hexA, { id, compared: false })));
+    await start();
+    const ticks = () => [
+      ...document.querySelectorAll<HTMLInputElement>(
+        '.flats-section [type="checkbox"]',
+      ),
+    ];
+    ids.forEach((_, index) => {
+      ticks()[index]!.focus();
+      ticks()[index]!.click();
+      expect(document.activeElement).toBe(ticks()[index]);
+    });
+    // One more than fits takes another off, and the ticks say which.
+    const compared = stored().map((flat) => flat.compared);
+    expect(compared.filter(Boolean)).toHaveLength(MAX_COMPARED_FLATS);
+    expect(ticks().map(({ checked }) => checked)).toEqual(compared);
+    ticks().at(-1)!.click();
+    expect(stored().at(-1)!.compared).toBe(false);
+    expect(ticks().at(-1)!.checked).toBe(false);
   });
 
   it("saves flats to a file and loads them again", async () => {
@@ -1105,7 +1134,7 @@ describe("flats in the app", () => {
     expect(line()).toBe("No home set");
     const input = el<HTMLInputElement>('.flats-section [type="file"]');
     Object.defineProperty(input, "files", { value: [file] });
-    input.dispatchEvent(new Event("change"));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
     await vi.waitFor(() =>
       expect(text('.flats-section [role="status"]')).toBe(
         "Loaded 1 flat, 1 of them new.",
@@ -1113,5 +1142,70 @@ describe("flats in the app", () => {
     );
     expect(stored()).toMatchObject([{ name: "Mine", notes: "Kept" }]);
     expect(line()).toBe("No home set, 1 flat");
+    // Say how flats are kept again once they next change.
+    el('.flats-section [type="checkbox"]').click();
+    expect(text('.flats-section [role="status"]')).toContain("Tick up to");
+  });
+
+  it("stops adding flats once the list is full, and says why", async () => {
+    store(
+      Array.from({ length: MAX_FLATS - 1 }, (_, i) =>
+        flatIn(hexA, { id: `${i}`, compared: false }),
+      ),
+    );
+    await start(`?hex=${hexA}`);
+    const add = el<HTMLButtonElement>(".flats-section .pin-drop-btn");
+    expect(add.disabled).toBe(false);
+    expect(add.title).toBe("Search for a flat's postcode");
+    saveHere().click();
+    fill({ rent: "1500" });
+    expect(stored()).toHaveLength(MAX_FLATS);
+    expect(add.disabled).toBe(true);
+    expect(add.title).toBe(
+      "50 flats are saved, which is the most the map keeps. Remove one to add another.",
+    );
+  });
+
+  it("names each tick box by what it does", async () => {
+    store([flatIn(hexA, { name: "Mine" })]);
+    await start();
+    expect(
+      el('.flats-section [type="checkbox"]').getAttribute("aria-label"),
+    ).toBe("Compare Mine");
+  });
+
+  it("picks a file, even the same one twice, and allows for none", async () => {
+    await start();
+    const input = el<HTMLInputElement>('.flats-section [type="file"]');
+    const pick = vi.spyOn(input, "click").mockReturnValue();
+    [...document.querySelectorAll<HTMLElement>(".flats-section .home-link")]
+      .find(({ textContent }) => textContent === "Load from a file")!
+      .click();
+    expect(pick).toHaveBeenCalledOnce();
+
+    const empty = vi.spyOn(input, "value", "set");
+    const note = () => text('.flats-section [role="status"]');
+    const choose = (...files: Blob[]) => {
+      Object.defineProperty(input, "files", {
+        value: files,
+        configurable: true,
+      });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    // Browsers only report a new choice, so forget the last one each time.
+    for (const times of [1, 2]) {
+      choose(new Blob(["Not flats"]));
+      await vi.waitFor(() => expect(empty).toHaveBeenCalledTimes(times));
+      expect(empty).toHaveBeenLastCalledWith("");
+    }
+    await vi.waitFor(() => expect(note()).toContain("No saved flats"));
+
+    const [flat] = [flatIn(hexA, { name: "Mine" })];
+    choose(new Blob([JSON.stringify({ flats: [flat] })]));
+    await vi.waitFor(() => expect(note()).toContain("Loaded 1 flat"));
+    choose();
+    await vi.waitFor(() => expect(empty).toHaveBeenCalledTimes(4));
+    await Promise.resolve();
+    expect(note()).toContain("Loaded 1 flat");
   });
 });

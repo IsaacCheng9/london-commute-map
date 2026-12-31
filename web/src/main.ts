@@ -26,7 +26,8 @@ import { FLATS_STORAGE_KEY } from "./state/flats";
 import { hasUrlState } from "./state/urlState";
 import { MapKey } from "./ui/mapKey";
 import { setRideSource } from "./ui/trainFrequency";
-import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
+import { addWelcomeGuide } from "./ui/welcomeGuide";
+import { hasSeenWelcome } from "./ui/welcomeSeen";
 import { RouterWorkerClient } from "./worker/workerClient";
 
 function requireMountNode(id: string): HTMLElement {
@@ -524,7 +525,7 @@ function bootstrap(): void {
     recomputeIsochrone,
   });
 
-  new WelcomeGuide(bannerHost, (example) => {
+  addWelcomeGuide(bannerHost, (example) => {
     shortlistPanel.collapse();
     applySavedSearch(example);
     if (example.opensTopAreas) {

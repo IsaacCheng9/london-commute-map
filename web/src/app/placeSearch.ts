@@ -4,7 +4,7 @@ import type { CommuteMapController } from "../map/mapController";
 import { MAX_QUICK_TRIP_PLACES, cleanQuickTripName } from "../state/appState";
 import type { Flat } from "../state/flats";
 import type { ControlPanel } from "../ui/controlPanel";
-import { OpeningScreen } from "../ui/openingScreen";
+import { showOpeningScreen, type OpeningScreen } from "../ui/openingScreen";
 import { createLocationSearch } from "../ui/search/locationSearch";
 import {
   isWithinLondonBounds,
@@ -224,7 +224,7 @@ export function createPlaceSearch({
     getSearchedPlace: (): SearchPlace | null => searchedPlace,
     /** Ask for a workplace before showing the map to a new visitor. */
     showOpeningScreen(): void {
-      openingScreen = new OpeningScreen(controlPanel, locationSearch, () => {
+      openingScreen = showOpeningScreen(controlPanel, locationSearch, () => {
         openingScreen = undefined;
         syncSearchPlacement();
       });

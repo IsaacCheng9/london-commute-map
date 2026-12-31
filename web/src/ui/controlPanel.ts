@@ -19,8 +19,15 @@ import {
 } from "./savedSearches";
 import type { CurrentHome } from "../state/currentHome";
 import { buildOfficeWalkRow } from "./officeWalk";
-import { CurrentHomeSection } from "./currentHomeSection";
-import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
+import {
+  createCurrentHomeSection,
+  type CurrentHomeSection,
+} from "./currentHomeSection";
+import {
+  createFlatsSection,
+  type FlatsSection,
+  type FlatsSectionHandlers,
+} from "./flatsSection";
 import { hasLimits } from "./mapKey";
 import { buildParkingRow, formatParkingGbp } from "./parkingRow";
 import { QuickTripsSection } from "./quickTripsSection";
@@ -812,11 +819,11 @@ export class ControlPanel {
       () => this.handlers.onStartAddPlace?.(),
       (places) => this.handlers.onQuickTripsChange?.(places),
     );
-    this.currentHome = new CurrentHomeSection(
+    this.currentHome = createCurrentHomeSection(
       () => this.handlers.onStartSetHome?.(),
       (home) => this.handlers.onHomeChange?.(home),
     );
-    this.flats = handlers.flats && new FlatsSection(handlers.flats);
+    this.flats = handlers.flats && createFlatsSection(handlers.flats);
 
     // Your limits
     const filterSection = document.createElement("section");

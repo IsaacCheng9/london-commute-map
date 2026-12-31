@@ -4,11 +4,10 @@ import { createInitialAppState } from "../src/state/appState";
 import { parseUrlState, serializeUrlState } from "../src/state/urlState";
 import {
   WELCOME_EXAMPLES,
-  WELCOME_SEEN_STORAGE_KEY,
-  WelcomeGuide,
-  hasSeenWelcome,
+  addWelcomeGuide,
   type WelcomeExample,
 } from "../src/ui/welcomeGuide";
+import { WELCOME_SEEN_STORAGE_KEY, hasSeenWelcome } from "../src/ui/welcomeSeen";
 import {
   BUS_WASM_NUM_DRAWS,
   DEFAULT_WASM_NUM_DRAWS,
@@ -24,7 +23,8 @@ vi.mock("../src/map/mapController", () => ({
 
 const el = <T extends HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!;
-const guide = () => el<HTMLDialogElement>(".welcome-guide");
+const guide = () =>
+  el<HTMLDialogElement>(".welcome-guide:not(.opening-screen)");
 const pressEscape = () =>
   document.body.dispatchEvent(
     new KeyboardEvent("keydown", {
@@ -51,6 +51,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  guide()?.close();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
@@ -59,7 +60,8 @@ afterEach(() => {
 
 describe("WelcomeGuide", () => {
   function mount(onExample: (example: WelcomeExample) => void = vi.fn()) {
-    return new WelcomeGuide(document.body, onExample);
+    addWelcomeGuide(document.body, onExample);
+    el(".about-btn").click();
   }
 
   it("credits the developer beside the way back to the map", () => {
@@ -113,8 +115,32 @@ describe("WelcomeGuide", () => {
     const text = guide().textContent!;
     expect(text).toContain("averages, not each train's own record");
     expect(text).toContain(
+      "Buses, trams and River Bus each share one estimate, unless TfL publishes figures for them.",
+    );
+    expect(text).toContain(
       `${BUS_WASM_NUM_DRAWS} or ${DEFAULT_WASM_NUM_DRAWS} times`,
     );
+  });
+
+  it("has a part for each question, starting with what to do", () => {
+    mount();
+    const parts = [...guide().querySelectorAll("section")];
+    expect(parts.map((part) => part.querySelector("h3")!.textContent)).toEqual([
+      "How to use it",
+      "Try an example",
+      "How to read it",
+      "Where the numbers come from",
+    ]);
+    expect(parts[0]!.textContent).toContain(
+      "Compare areas. Put up to three side by side with Compare, or open Top areas for a ranked list.",
+    );
+  });
+
+  it("shows the map's colours in a bar", () => {
+    mount();
+    const { background } = guide().querySelector<HTMLElement>(".legend-bar")!
+      .style;
+    expect(background).toMatch(/^linear-gradient\(90deg, .+, .+\)$/);
   });
 
   it("says that grey areas can be too late to time", () => {
@@ -123,26 +149,31 @@ describe("WelcomeGuide", () => {
   });
 
   it("reopens from About and remembers that it was closed", () => {
-    mount();
-    expect(guide().open).toBe(false);
+    addWelcomeGuide(document.body, vi.fn());
+    expect(guide()).toBeNull();
     el(".about-btn").click();
     expect(guide().open).toBe(true);
     expect(hasSeenWelcome()).toBe(false);
     el(".welcome-guide__open").click();
-    expect(guide().open).toBe(false);
+    expect(guide()).toBeNull();
     expect(hasSeenWelcome()).toBe(true);
   });
 
   it("closes on Escape without passing the key to other panels", () => {
     const otherPanel = vi.fn();
     window.addEventListener("keydown", otherPanel);
-    mount().open();
+    mount();
     pressEscape();
-    expect(guide().open).toBe(false);
+    expect(guide()).toBeNull();
     expect(otherPanel).not.toHaveBeenCalled();
     pressEscape();
     expect(otherPanel).toHaveBeenCalledTimes(1);
     window.removeEventListener("keydown", otherPanel);
+  });
+
+  it("lets a press outside close it", () => {
+    mount();
+    expect(guide().getAttribute("closedby")).toBe("any");
   });
 
   it("still opens and closes when storage throws", () => {
@@ -155,14 +186,14 @@ describe("WelcomeGuide", () => {
       },
     });
     expect(hasSeenWelcome()).toBe(false);
-    mount().open();
+    mount();
     el(".welcome-guide__open").click();
-    expect(guide().open).toBe(false);
+    expect(guide()).toBeNull();
   });
 
   it("closes before running the chosen example", () => {
-    const onExample = vi.fn(() => expect(guide().open).toBe(false));
-    mount(onExample).open();
+    const onExample = vi.fn(() => expect(guide()).toBeNull());
+    mount(onExample);
     document
       .querySelectorAll<HTMLButtonElement>(".welcome-guide__example")[1]!
       .click();
@@ -208,7 +239,7 @@ describe("welcome guide on app start", () => {
 
   it("waits for About, even on a first visit", async () => {
     await startApp("/");
-    expect(guide().open).toBe(false);
+    expect(guide()).toBeNull();
     el(".opening-screen .home-link").click();
     el(".about-btn").click();
     expect(guide().open).toBe(true);
@@ -217,6 +248,7 @@ describe("welcome guide on app start", () => {
 
   it("applies an example and opens Top areas when it asks for them", async () => {
     await startApp("/");
+    el(".about-btn").click();
     el(".welcome-guide__example").click();
     expect(window.location.search).toBe("?cutoff=45&a=bank_monument");
     expect(el(".shortlist-toggle").getAttribute("aria-expanded")).toBe("true");
@@ -227,6 +259,7 @@ describe("welcome guide on app start", () => {
     await startApp("/");
     el(".shortlist-toggle").click();
     expect(el(".shortlist-toggle").getAttribute("aria-expanded")).toBe("true");
+    el(".about-btn").click();
     document
       .querySelectorAll<HTMLButtonElement>(".welcome-guide__example")[1]!
       .click();

@@ -467,9 +467,9 @@ describe("current home in the app", () => {
     el(".search-result__main").click();
   }
 
-  function typeCost(text: string) {
-    cost().value = text;
-    cost().dispatchEvent(new Event("change", { bubbles: true }));
+  function typeCost(text: string, box = cost()) {
+    box.value = text;
+    box.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
   beforeEach(() => {
@@ -607,6 +607,30 @@ describe("current home in the app", () => {
     expect(requests).toEqual([]);
   });
 
+  it("leaves a half-typed amount alone when the section redraws", async () => {
+    // Nowhere near London, which the section says once that is known.
+    store({ ...homeAt(hexB, 1200), lat: 51, lng: -1 });
+    await start(`?hex=${hexA}`);
+    const box = cost();
+    box.focus();
+    box.value = "13";
+    box.setSelectionRange(1, 1);
+    const note = () => el(".current-home .snap-caption").textContent;
+    const isOffMap = () => note()!.includes("doesn't cover this place");
+    expect(isOffMap()).toBe(true);
+    // Asking for new times forgets this until they arrive.
+    el<HTMLElement>(".hub-chip:not(.is-active)").click();
+    expect(isOffMap()).toBe(false);
+    await answerAll();
+    expect(isOffMap()).toBe(true);
+    expect(document.activeElement).toBe(box);
+    expect([box.value, box.selectionStart]).toEqual(["13", 1]);
+    expect(readCurrentHome()?.housingGbp).toBe(1200);
+    // Enter leaves the box, which puts the amount in use.
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(document.activeElement).not.toBe(box);
+  });
+
   it("follows new settings with one request for home and no second map", async () => {
     store(homeAt(hexB));
     await start(`?hex=${hexA}`);
@@ -637,6 +661,8 @@ describe("current home in the app", () => {
     el(".home-link--set").click();
     expect(requests).toHaveLength(1);
     el(".current-home .saved-searches-item__delete").click();
+    // Its button has gone, so move a keyboard to the one that sets a home.
+    expect(document.activeElement).toBe(el(".current-home .pin-drop-btn"));
     await answerAll();
     expect(el(".home-line")).toBeNull();
     expect(el(".home-link--set")).not.toBeNull();
@@ -699,13 +725,37 @@ describe("current home in the app", () => {
     expect(row().querySelector(".is-best")).toBeNull();
   });
 
-  it("opens the cost field from Edit on phones", async () => {
+  it("brings the cost of a new home into view on phones", async () => {
     window.matchMedia = (query) => matchWidth(query, 390);
-    store(homeAt(hexB));
+    // Stand in for the method, which jsdom leaves out.
+    const shown: [Element, unknown][] = [];
+    Element.prototype.scrollIntoView = function (options) {
+      if (this === cost()) shown.push([this, options]);
+    };
+    try {
+      await start();
+      el(".current-home .pin-drop-btn").click();
+      const input = el<HTMLInputElement>(".search-input");
+      input.value = "Victoria";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      el(".search-result__main").click();
+      expect(document.activeElement).toBe(cost());
+      expect(shown).toEqual([[cost(), { block: "center" }]]);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("opens the cost field from Edit on phones, with the amount selected", async () => {
+    window.matchMedia = (query) => matchWidth(query, 390);
+    store(homeAt(hexB, 1200));
     await start(`?hex=${hexA}`);
     el(".home-line .home-link").click();
     expect(el(".control-panel--expanded")).not.toBeNull();
     expect(document.activeElement).toBe(cost());
+    // Select the amount, ready to type over.
+    expect(cost().value).toBe("1,200");
+    expect([cost().selectionStart, cost().selectionEnd]).toEqual([0, 5]);
   });
 
   it("asks for home only while an area or the comparison is open", async () => {
@@ -972,10 +1022,12 @@ describe("current home in the app", () => {
     for (const key of [CURRENT_HOME_STORAGE_KEY, null]) {
       changeElsewhere(homeAt(hexB, 700), CURRENT_HOME_STORAGE_KEY);
       expect(el(".home-line")).not.toBeNull();
+      const box = cost();
       changeElsewhere(null, key);
       expect(el(".home-line")).toBeNull();
+      expect(cost()).toBeNull();
       // Editing the cost here must not bring the removed home back.
-      typeCost("650");
+      typeCost("650", box);
       expect(localStorage.getItem(CURRENT_HOME_STORAGE_KEY)).toBeNull();
     }
   });
