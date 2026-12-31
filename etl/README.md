@@ -82,7 +82,7 @@ Always build both together, because walking times refer to stations by their pos
 | Weekday evening | 16:00 and 22:30 | `4` |
 | Saturday afternoon | 12:00 and 14:00 | `8` |
 
-The Saturday afternoon window is for quick trips that arrive by 14:00, so it gives right answers for journeys of up to 90 minutes, and a longer one may miss a shorter trip that starts before 12:00. Its trips come last in the file. The engine draws random delays in file order, so mixing them in would change the weekday P50 and P90 times. The window has no delay profiles of its own, because Saturday daytime delays aren't known. The website shows only its timetabled times.
+The Saturday afternoon window is for quick trips that arrive by 14:00, so it gives right answers for journeys of up to 90 minutes, and a longer one may miss a shorter trip that starts before 12:00. Its trips come last in the file. A trip's random delays depend on its place in the file, so mixing them in would change the weekday P50 and P90 times. The window has no delay profiles of its own, because Saturday daytime delays aren't known. The website shows only its timetabled times.
 
 The evening runs until 22:30 so that long journeys home from 19:30 can finish on a bad day. Delays aren't measured after 21:00, so later trains and buses use the same ones as the rest of the evening, which may be worse than they really are.
 

@@ -134,8 +134,10 @@ function answerableSchoolColumns(
   });
 }
 
-export const DEFAULT_WASM_NUM_DRAWS = 50;
-export const BUS_WASM_NUM_DRAWS = 25;
+// Simulated days behind P50 and P90. More are steadier but take longer, and
+// a day with buses takes about ten times as long as one without.
+export const DEFAULT_WASM_NUM_DRAWS = 100;
+export const BUS_WASM_NUM_DRAWS = 50;
 
 export interface WasmEngineOptions {
   readonly numDraws?: number;

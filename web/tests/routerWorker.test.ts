@@ -24,7 +24,11 @@ import {
   type WorkerResponse,
   type HexExplanation,
 } from "../src/worker/types";
-import { WasmEngine } from "../src/worker/wasmEngine";
+import {
+  BUS_WASM_NUM_DRAWS,
+  DEFAULT_WASM_NUM_DRAWS,
+  WasmEngine,
+} from "../src/worker/wasmEngine";
 import { GATWICK_PIN } from "../src/worker/gatwick";
 import {
   HEATHROW_PIN,
@@ -278,7 +282,7 @@ describe("routerWorker message handler", () => {
       payload: { ...query, requestId: 2, maxCutoffMins: 90 },
     });
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
-      [1, 0, 540, 1, 50, 42n, 0, 30],
+      [1, 0, 540, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
     expect(router.explain_hex_with_access).not.toHaveBeenCalled();
     expect(messages[1]).toMatchObject({
@@ -323,7 +327,7 @@ describe("routerWorker message handler", () => {
       h3Index: second,
     });
     expect(router.explain_hex_with_access.mock.calls).toEqual([
-      [1, 1, 0, 540, 1, 50, 42n, 0, 30],
+      [1, 1, 0, 540, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
     expect(messages[2]).toMatchObject({
       type: "EXPLAIN_RESULT",
@@ -335,7 +339,7 @@ describe("routerWorker message handler", () => {
         p90Mins: 25,
         degradationDriver: "Risk",
         reliabilityNotice: expect.stringMatching(
-          /^National Rail legs use operator-level estimates.*Tube and DLR legs use line-level data.*50 simulated journeys/,
+          /^National Rail legs use operator-level estimates.*Tube and DLR legs use line-level data.*100 simulated journeys/,
         ),
         legs: [
           {
@@ -368,10 +372,10 @@ describe("routerWorker message handler", () => {
       });
     }
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
-      [1, 0, 540, 1, 50, 42n, 0, 30],
-      [0, 0, 540, 1, 50, 42n, 0, 30],
-      [1, 1, 1050, 4, 50, 42n, 0, 30],
-      [0, 1, 1050, 4, 50, 42n, 0, 30],
+      [1, 0, 540, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
+      [0, 0, 540, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
+      [1, 1, 1050, 4, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
+      [0, 1, 1050, 4, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
     await handler({
       type: "EXPLAIN_HEX",
@@ -382,8 +386,8 @@ describe("routerWorker message handler", () => {
       h3Index: second,
     });
     expect(router.explain_hex_with_access.mock.calls).toEqual([
-      [1, 1, 1, 1050, 4, 50, 42n, 0, 30],
-      [1, 0, 1, 1050, 4, 50, 42n, 0, 30],
+      [1, 1, 1, 1050, 4, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
+      [1, 0, 1, 1050, 4, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
     expect(messages[4]).toMatchObject({
       type: "EXPLAIN_RESULT",
@@ -552,8 +556,8 @@ describe("routerWorker message handler", () => {
       });
     }
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
-      [0, 0, 536, 1, 50, 42n, 0, 30],
-      [0, 1, 1054, 4, 50, 42n, 0, 30],
+      [0, 0, 536, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
+      [0, 1, 1054, 4, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
@@ -591,7 +595,7 @@ describe("routerWorker message handler", () => {
     });
     expect(router.query_isochrone_with_access).toHaveBeenCalledTimes(2);
     expect(router.explain_hex_with_access.mock.calls).toEqual([
-      [1, 0, 1, 1054, 4, 50, 42n, 0, 30],
+      [1, 0, 1, 1054, 4, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
     expect(messages[4]).toMatchObject({ type: "EXPLAIN_RESULT" });
   });
@@ -668,8 +672,8 @@ describe("routerWorker message handler", () => {
     } as const;
     await handler({ type: "COMPUTE_ISOCHRONE", payload });
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
-      [1, 0, 540, 1, 50, 42n, 0, 30],
-      [0, 0, 536, 1, 50, 42n, 0, 30],
+      [1, 0, 540, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
+      [0, 0, 536, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
     expect(messages[1]).toMatchObject({
       type: "ISOCHRONE_RESULT",
@@ -683,8 +687,8 @@ describe("routerWorker message handler", () => {
       payload: { ...payload, trip: "evening", requestId: 3 },
     });
     expect(router.query_isochrone_with_access.mock.calls.slice(2)).toEqual([
-      [1, 1, 1050, 4, 50, 42n, 0, 30],
-      [0, 1, 1054, 4, 50, 42n, 0, 30],
+      [1, 1, 1050, 4, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
+      [0, 1, 1054, 4, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
     await handler({
       type: "COMPUTE_ISOCHRONE",
@@ -1772,7 +1776,7 @@ describe("routerWorker message handler", () => {
       },
     });
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
-      [0, 0, 506, 1, 50, 42n, 0, 30],
+      [0, 0, 506, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
 
     // 2. Changing morning arrival to 08:00 (480 - 4 = 476) re-runs morning.
@@ -1790,8 +1794,8 @@ describe("routerWorker message handler", () => {
       },
     });
     expect(router.query_isochrone_with_access.mock.calls).toEqual([
-      [0, 0, 506, 1, 50, 42n, 0, 30],
-      [0, 0, 476, 1, 50, 42n, 0, 30],
+      [0, 0, 506, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
+      [0, 0, 476, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
 
     // 3. Switching to evening at 18:00 (1080 + 4 = 1084) runs ONLY evening.
@@ -1814,7 +1818,7 @@ describe("routerWorker message handler", () => {
       1,
       1084,
       4,
-      50,
+      DEFAULT_WASM_NUM_DRAWS,
       42n,
       0,
       30,
@@ -1860,8 +1864,8 @@ describe("routerWorker message handler", () => {
       eveningDepartMins: 1080,
     });
     expect(router.explain_hex_with_access.mock.calls).toEqual([
-      [1, 0, 0, 476, 1, 50, 42n, 0, 30],
-      [1, 0, 1, 1084, 4, 50, 42n, 0, 30],
+      [1, 0, 0, 476, 1, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
+      [1, 0, 1, 1084, 4, DEFAULT_WASM_NUM_DRAWS, 42n, 0, 30],
     ]);
     // Both explains hit the existing horizon caches.
     expect(router.query_isochrone_with_access.mock.calls).toHaveLength(3);
@@ -2406,7 +2410,7 @@ describe("routerWorker message handler", () => {
       0,
       540,
       1,
-      50,
+      DEFAULT_WASM_NUM_DRAWS,
       42n,
       1,
       30,
@@ -2444,7 +2448,7 @@ describe("routerWorker message handler", () => {
       0,
       540,
       1,
-      50,
+      DEFAULT_WASM_NUM_DRAWS,
       42n,
       2,
       0,
@@ -2470,7 +2474,7 @@ describe("routerWorker message handler", () => {
       0,
       540,
       1,
-      50,
+      DEFAULT_WASM_NUM_DRAWS,
       42n,
       2,
       15,
@@ -2576,7 +2580,7 @@ describe("routerWorker message handler", () => {
       0,
       540,
       1,
-      50,
+      DEFAULT_WASM_NUM_DRAWS,
       42n,
       0,
       15,
@@ -2712,7 +2716,7 @@ describe("routerWorker message handler", () => {
       0,
       540,
       1,
-      50,
+      DEFAULT_WASM_NUM_DRAWS,
       42n,
       0,
       20,
@@ -2846,7 +2850,7 @@ describe("routerWorker message handler", () => {
       0,
       540,
       1,
-      50,
+      DEFAULT_WASM_NUM_DRAWS,
       42n,
       0,
       15,
@@ -2877,7 +2881,7 @@ describe("routerWorker message handler", () => {
       0,
       540,
       1,
-      50,
+      DEFAULT_WASM_NUM_DRAWS,
       42n,
       1,
       15,
@@ -2908,7 +2912,7 @@ describe("routerWorker message handler", () => {
       0,
       540,
       1,
-      50,
+      DEFAULT_WASM_NUM_DRAWS,
       42n,
       2,
       15,
@@ -4422,7 +4426,7 @@ describe("routerWorker message handler", () => {
     }
   });
 
-  it("boots railEngine immediately, loads busEngine asynchronously with 25 draws, and routes by includeBuses", async () => {
+  it("boots railEngine immediately, loads busEngine asynchronously with fewer draws, and routes by includeBuses", async () => {
     const busOnlyHex = "89194e699d7ffff";
     const railBundle: RemoteSnapshotBundle = {
       ...makeMockBundle(),
@@ -4607,7 +4611,7 @@ describe("routerWorker message handler", () => {
       hasBuses: true,
     });
 
-    // Queries before BUSES_READY use railEngine with 50 draws.
+    // Queries before BUSES_READY use railEngine with its own number of draws.
     const kingsCross = hubToPinInput(getOfficeHub("kings_cross"));
     await handler({
       type: "COMPUTE_ISOCHRONE",
@@ -4622,7 +4626,7 @@ describe("routerWorker message handler", () => {
       },
     });
     expect(railRouter.query_isochrone_with_access).toHaveBeenCalled();
-    expect(railRouter.query_isochrone_with_access.mock.calls[0]?.[4]).toBe(50);
+    expect(railRouter.query_isochrone_with_access.mock.calls[0]?.[4]).toBe(DEFAULT_WASM_NUM_DRAWS);
     expect(busRouter.query_isochrone_with_access).not.toHaveBeenCalled();
 
     // Complete background bus load and wait for microtasks.
@@ -4635,7 +4639,7 @@ describe("routerWorker message handler", () => {
       available: true,
     });
 
-    // With includeBuses: true (or omitted), queries route to busEngine with 25 draws.
+    // With includeBuses: true (or omitted), queries route to busEngine with fewer draws.
     await handler({
       type: "COMPUTE_ISOCHRONE",
       payload: {
@@ -4648,14 +4652,14 @@ describe("routerWorker message handler", () => {
       },
     });
     expect(busRouter.query_isochrone_with_access).toHaveBeenCalled();
-    expect(busRouter.query_isochrone_with_access.mock.calls[0]?.[4]).toBe(25);
+    expect(busRouter.query_isochrone_with_access.mock.calls[0]?.[4]).toBe(BUS_WASM_NUM_DRAWS);
     const busIso = messages.at(-1);
     expect(busIso?.type).toBe("ISOCHRONE_RESULT");
     if (busIso?.type === "ISOCHRONE_RESULT") {
       expect(busIso.payload.cells.map((c) => c.h3Index)).toContain(busOnlyHex);
     }
 
-    // EXPLAIN_HEX uses busEngine with 25 draws, maps Bus -> "bus", and keeps "(Bus)" stop coords/labels.
+    // EXPLAIN_HEX uses busEngine with fewer draws, maps Bus -> "bus", and keeps "(Bus)" stop coords/labels.
     await handler({
       type: "EXPLAIN_HEX",
       requestId: 4,
@@ -4666,7 +4670,7 @@ describe("routerWorker message handler", () => {
       pinB: null,
       includeBuses: true,
     });
-    expect(busRouter.explain_hex_with_access.mock.calls[0]?.[5]).toBe(25);
+    expect(busRouter.explain_hex_with_access.mock.calls[0]?.[5]).toBe(BUS_WASM_NUM_DRAWS);
     const busExplain = messages.at(-1);
     expect(busExplain?.type).toBe("EXPLAIN_RESULT");
     if (busExplain?.type === "EXPLAIN_RESULT") {
@@ -4676,13 +4680,13 @@ describe("routerWorker message handler", () => {
       expect(busExplain.explanation.legs[0]?.mode).toBe("bus");
       expect(busExplain.explanation.legs[0]?.fromCoords).toBeDefined();
       expect(busExplain.explanation.legs[1]?.routeName).toBe("Transfer");
-      expect(busExplain.explanation.reliabilityNotice).toContain("25 simulated journeys");
+      expect(busExplain.explanation.reliabilityNotice).toContain(`${BUS_WASM_NUM_DRAWS} simulated journeys`);
       expect(busExplain.explanation.reliabilityNotice).toContain(
         "network-level congestion profiles",
       );
     }
 
-    // With includeBuses: false, queries continue to use railEngine (50 draws).
+    // With includeBuses: false, queries continue to use railEngine.
     const railCallsBefore = railRouter.query_isochrone_with_access.mock.calls.length;
     const busCallsBefore = busRouter.query_isochrone_with_access.mock.calls.length;
     await handler({
@@ -4728,7 +4732,7 @@ describe("routerWorker message handler", () => {
     expect(railRouter.explain_hex_with_access.mock.calls.length).toBe(
       railExplainCallsBefore + 1,
     );
-    expect(railRouter.explain_hex_with_access.mock.calls[0]?.[5]).toBe(50);
+    expect(railRouter.explain_hex_with_access.mock.calls[0]?.[5]).toBe(DEFAULT_WASM_NUM_DRAWS);
     expect(busRouter.explain_hex_with_access.mock.calls.length).toBe(
       busExplainCallsBefore,
     );
@@ -5610,9 +5614,9 @@ describe("routerWorker message handler", () => {
       available: true,
     });
     expect(aligned.busRouter.load_cycles).toHaveBeenCalledWith(cyclesBytes);
-    // busEngine ran cycle mode (accessModeCode = 1) with 25 draws.
+    // busEngine ran cycle mode (accessModeCode = 1) with fewer draws.
     expect(aligned.busRouter.query_isochrone_with_access.mock.calls[0]?.[4]).toBe(
-      25,
+      BUS_WASM_NUM_DRAWS,
     );
     expect(aligned.busRouter.query_isochrone_with_access.mock.calls[0]?.[6]).toBe(
       1,
@@ -5637,7 +5641,7 @@ describe("routerWorker message handler", () => {
     expect(misaligned.busRouter.load_cycles).not.toHaveBeenCalled();
     expect(
       misaligned.busRouter.query_isochrone_with_access.mock.calls[0]?.[4],
-    ).toBe(25);
+    ).toBe(BUS_WASM_NUM_DRAWS);
     expect(
       misaligned.busRouter.query_isochrone_with_access.mock.calls[0]?.[6],
     ).toBe(0);
