@@ -1975,7 +1975,7 @@ def test_refresh_snapshot_end_to_end_preserves_rents_and_publishes(
     assert "weekday=2026-12-29" in manifest_json["sources"]["tfl_timetable"]
 
     # Binaries must upload before manifest.json for both versioned and latest.
-    uploaded_keys = [key for key, _ in s3_client.upload_log]
+    uploaded_keys = [key for key, _ in s3_client.upload_log if ".compact." not in key]
     assert uploaded_keys == [
         *[f"snapshots/2026-12-27/{f}" for f in SNAPSHOT_FILES],
         *[f"snapshots/latest/{f}" for f in SNAPSHOT_FILES],
@@ -2717,7 +2717,7 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
     assert (out_dir / SNAPSHOT_CYCLES_FILE).is_file()
 
     expected_order = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_CYCLES_FILE, "manifest.json")
-    assert [key for key, _ in s3_client.upload_log] == [
+    assert [key for key, _ in s3_client.upload_log if ".compact." not in key] == [
         *(f"snapshots/2026-12-27/{f}" for f in expected_order),
         *(f"snapshots/latest/{f}" for f in expected_order),
     ]
@@ -2905,7 +2905,7 @@ def test_refresh_snapshot_build_buses_end_to_end_and_summary(
     assert (out_dir / SNAPSHOT_BUSES_WALKS_FILE).is_file()
 
     expected_order = (*SNAPSHOT_BINARY_FILES, *SNAPSHOT_BUSES_FILES, "manifest.json")
-    assert [key for key, _ in s3_client.upload_log] == [
+    assert [key for key, _ in s3_client.upload_log if ".compact." not in key] == [
         *(f"snapshots/2026-12-27/{f}" for f in expected_order),
         *(f"snapshots/latest/{f}" for f in expected_order),
     ]
@@ -3073,7 +3073,7 @@ def test_refresh_snapshot_build_crime_end_to_end_and_cli(
     assert (out_dir / SNAPSHOT_CRIME_FILE).is_file()
 
     expected_order = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_CRIME_FILE, "manifest.json")
-    assert [key for key, _ in s3_client.upload_log] == [
+    assert [key for key, _ in s3_client.upload_log if ".compact." not in key] == [
         *(f"snapshots/2026-12-27/{f}" for f in expected_order),
         *(f"snapshots/latest/{f}" for f in expected_order),
     ]
@@ -4720,7 +4720,7 @@ def test_refresh_snapshot_build_neighbourhood_end_to_end_and_cli(
         SNAPSHOT_PLACES_FILE,
         "manifest.json",
     )
-    assert [key for key, _ in s3_client.upload_log] == [
+    assert [key for key, _ in s3_client.upload_log if ".compact." not in key] == [
         *(f"snapshots/2026-12-27/{f}" for f in expected_order),
         *(f"snapshots/latest/{f}" for f in expected_order),
     ]

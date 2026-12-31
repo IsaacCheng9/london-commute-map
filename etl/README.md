@@ -526,6 +526,13 @@ uv run commute-etl snapshot build \
 
 `snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache). The `.bin` files are stored compressed with gzip (`places.bin` is a gzip file already), which browsers unpack as they download, so the first map appears sooner. `curl` needs `--compressed`. Publishing a snapshot without cycles, buses, crime, neighbourhood or place names also deletes any existing `h3_cycles.bin`, `timetable_buses.bin`, `h3_walks_buses.bin`, `crime.bin`, `neighbourhood.bin` or `places.bin` under the target prefixes.
 
+Publishing also uploads a compact copy of the five largest files, such as `timetable.compact.bin`, which the website downloads instead of the original. It stores each time or hexagon number as its difference from an earlier one, so gzip shrinks the five from about 6.9 MB to 2.4 MB.
+
+- `compactFiles` in the published `manifest.json` lists, for each original, its SHA-256 and the steps that restore it: `[start, end, width, back]` means that each `width`-byte value between two positions is a difference from the value `back` bytes before it. [`compact.py`](src/commute_etl/compact.py) writes the copies, and [`compactFiles.ts`](../web/src/worker/compactFiles.ts) restores them.
+- The originals go up first, then `manifest.json`, then the compact copies. While `latest/` is being replaced, the manifest therefore always matches the original or the compact copy of each file, and the website uses that one.
+- Keep publishing the originals. Pages opened before this change, older versions of the site and anything that reads the files directly need them, and the website uses them when a compact copy is missing or doesn't match.
+- To go back to an older snapshot, copy or publish its whole folder with its own `manifest.json`. The website ignores compact copies that the manifest doesn't list.
+
 ```bash
 uv run commute-etl snapshot publish \
   --snapshot-dir ../build/snapshot \

@@ -20,6 +20,7 @@ import pytest
 
 from commute_etl import cli, hsp, r2, snapshot, walks
 from commute_etl.cif import DEFAULT_BBOX as DEFAULT_CIF_BBOX
+from commute_etl.compact import restore_bytes
 from commute_etl.crime import (
     CrimeSourceData,
     CrimeTable,
@@ -117,6 +118,11 @@ class RecordingS3Client:
             self.objects.pop((Bucket, key), None)
             self.events.append(("delete", key))
         return {}
+
+
+def _original_keys(client: RecordingS3Client) -> list[str]:
+    """List the uploads in order, without the compact copies."""
+    return [key for key, _ in client.upload_log if ".compact." not in key]
 
 
 def _write_sample_stop_times(path: Path) -> Path:
@@ -868,7 +874,7 @@ def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
     )
 
     assert not result.dry_run
-    assert len(result.uploads) == 10
+    assert len(result.uploads) == 14
 
     expected_keys = [
         *(f"snapshots/2026-12-28/{name}" for name in SNAPSHOT_BINARY_FILES),
@@ -876,41 +882,107 @@ def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
         *(f"snapshots/latest/{name}" for name in SNAPSHOT_BINARY_FILES),
         "snapshots/latest/manifest.json",
     ]
-    assert [key for key, _ in client.upload_log] == expected_keys
+    assert _original_keys(client) == expected_keys
 
+    uploads = [item for item in client.upload_log if ".compact." not in item[0]]
     # Verify headers for immutable versioned objects.
-    for key, extra in client.upload_log[:4]:
+    for key, extra in uploads[:4]:
         assert key.endswith(".bin")
         assert extra == {
             "ContentType": BINARY_CONTENT_TYPE,
             "CacheControl": IMMUTABLE_CACHE_CONTROL,
             "ContentEncoding": "gzip",
         }
-    assert client.upload_log[4][1] == {
+    assert uploads[4][1] == {
         "ContentType": MANIFEST_CONTENT_TYPE,
         "CacheControl": IMMUTABLE_CACHE_CONTROL,
     }
 
     # Verify headers for mutable latest/ objects.
-    for key, extra in client.upload_log[5:9]:
+    for key, extra in uploads[5:9]:
         assert key.endswith(".bin")
         assert extra == {
             "ContentType": BINARY_CONTENT_TYPE,
             "CacheControl": LATEST_CACHE_CONTROL,
             "ContentEncoding": "gzip",
         }
-    assert client.upload_log[9][1] == {
+    assert uploads[9][1] == {
         "ContentType": MANIFEST_CONTENT_TYPE,
         "CacheControl": LATEST_CACHE_CONTROL,
     }
 
     # The next refresh reads these files back, so it must get the originals.
-    for name in (*SNAPSHOT_BINARY_FILES, "manifest.json"):
+    for name in SNAPSHOT_BINARY_FILES:
         copy = tmp_path / "copy" / name
         store.download_file(f"snapshots/latest/{name}", copy)
         assert copy.read_bytes() == (snap_dir / name).read_bytes()
     stored = client.objects[("commute-bucket", "snapshots/latest/timetable.bin")]
     assert gzip.decompress(stored) == (snap_dir / "timetable.bin").read_bytes()
+
+
+def test_publish_snapshot_keeps_every_file_readable_while_latest_is_replaced(
+    tmp_path: Path,
+) -> None:
+    """Match each listed file to its original or compact copy at all times."""
+    snap_dir = tmp_path / "snap"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=_write_sample_stop_times(tmp_path / "stop_times.parquet"),
+        osm_path=_write_sample_osm(tmp_path / "mini.osm"),
+        snapshot_id="2026-12-28",
+    )
+    names = ("timetable.bin", "h3_walks.bin")
+    sources: list[list[str]] = []
+
+    def read(client: RecordingS3Client, name: str) -> bytes | None:
+        stored = client.objects.get(("commute-bucket", f"snapshots/latest/{name}"))
+        return stored and gzip.decompress(stored)
+
+    class CheckingS3Client(RecordingS3Client):
+        def upload_file(
+            self,
+            Filename: str,
+            Bucket: str,
+            Key: str,
+            ExtraArgs: Mapping[str, Any] | None = None,
+        ) -> None:
+            """Read the files as the website would after each upload."""
+            super().upload_file(Filename, Bucket, Key, ExtraArgs=ExtraArgs)
+            manifest = self.objects.get((Bucket, "snapshots/latest/manifest.json"))
+            if manifest is None:
+                return
+            found: list[str] = []
+            for name, entry in json.loads(manifest)["compactFiles"].items():
+                original = read(self, name)
+                compact = read(self, name.replace(".bin", ".compact.bin"))
+                assert original is not None
+                if compact is not None:
+                    compact = restore_bytes(compact, entry["steps"])
+                digests = [
+                    data and hashlib.sha256(data).hexdigest()
+                    for data in (compact, original)
+                ]
+                found.append(("compact", "original")[digests.index(entry["sha256"])])
+            sources.append(found)
+
+    client = CheckingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client,
+    )
+    publish_snapshot(snapshot_dir=snap_dir, update_latest=True, store=store)
+    assert client.upload_log[-3][0] == "snapshots/latest/manifest.json"
+    assert sources == [["original"] * 2, ["compact", "original"], ["compact"] * 2]
+
+    # Change a stop name and a walking time, and publish over the first one.
+    sources.clear()
+    for name in names:
+        data = bytearray((snap_dir / name).read_bytes())
+        data[-1] ^= 1
+        (snap_dir / name).write_bytes(data)
+    publish_snapshot(snapshot_dir=snap_dir, update_latest=True, store=store)
+    assert ["original"] * 2 in sources
+    assert sources[-1] == ["compact"] * 2
 
 
 def test_publish_snapshot_verifies_head_size_before_uploading_manifest(
@@ -988,10 +1060,11 @@ def test_publish_snapshot_dry_run_requires_no_r2_credentials(
     )
 
     assert result.dry_run is True
-    assert len(result.uploads) == 10
+    assert len(result.uploads) == 14
     assert result.uploads[0].key == "snapshots/2026-12-28/timetable.bin"
     assert result.uploads[0].cache_control == IMMUTABLE_CACHE_CONTROL
-    assert result.uploads[-1].key == "snapshots/latest/manifest.json"
+    assert result.uploads[-3].key == "snapshots/latest/manifest.json"
+    assert result.uploads[-1].key == "snapshots/latest/h3_walks.compact.bin"
     assert result.uploads[-1].cache_control == LATEST_CACHE_CONTROL
 
 
@@ -1564,7 +1637,7 @@ def test_publish_snapshot_uses_r2_store_from_env_by_default(
     assert seen_configs == [
         R2Config("https://env.r2.test", "env-bucket", "env-id", "env-secret")
     ]
-    assert [key for key, _ in client.upload_log] == [
+    assert _original_keys(client) == [
         *(f"snapshots/env-v1/{name}" for name in SNAPSHOT_BINARY_FILES),
         "snapshots/env-v1/manifest.json",
     ]
@@ -2330,7 +2403,7 @@ def test_build_snapshot_build_cycles_rent_union_and_publish(tmp_path: Path) -> N
         update_latest=True,
         store=store,
     )
-    assert len(pub.uploads) == 12
+    assert len(pub.uploads) == 18
     expected_keys = [
         *(f"snapshots/2026-12-28-cycles/{name}" for name in SNAPSHOT_BINARY_FILES),
         f"snapshots/2026-12-28-cycles/{SNAPSHOT_CYCLES_FILE}",
@@ -2339,7 +2412,7 @@ def test_build_snapshot_build_cycles_rent_union_and_publish(tmp_path: Path) -> N
         f"snapshots/latest/{SNAPSHOT_CYCLES_FILE}",
         "snapshots/latest/manifest.json",
     ]
-    assert [key for key, _ in client.upload_log] == expected_keys
+    assert _original_keys(client) == expected_keys
     assert client.upload_log[4][1] == {
         "ContentType": BINARY_CONTENT_TYPE,
         "CacheControl": IMMUTABLE_CACHE_CONTROL,
@@ -2742,7 +2815,12 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
         f"snapshots/2026-12-28/{SNAPSHOT_PLACES_FILE}",
         f"snapshots/latest/{SNAPSHOT_PLACES_FILE}",
     ]
-    assert client.delete_log == [expected_optional_deletes]
+    compact_bus_deletes = [
+        f"snapshots/{folder}/{name}.compact.bin"
+        for folder in ("2026-12-28", "latest")
+        for name in ("timetable_buses", "h3_walks_buses")
+    ]
+    assert client.delete_log == [expected_optional_deletes + compact_bus_deletes]
     assert (bucket, versioned_cycles) in client.objects
     assert (bucket, latest_cycles) in client.objects
 
@@ -2756,7 +2834,15 @@ def test_publish_snapshot_walk_only_deletes_stale_cycles_after_manifest(
     )
 
     assert client.delete_log == [
-        [versioned_cycles, latest_cycles, *expected_optional_deletes]
+        [
+            versioned_cycles,
+            latest_cycles,
+            *expected_optional_deletes,
+            "snapshots/2026-12-28/h3_cycles.compact.bin",
+            *compact_bus_deletes[:2],
+            "snapshots/latest/h3_cycles.compact.bin",
+            *compact_bus_deletes[2:],
+        ]
     ]
     assert (bucket, versioned_cycles) not in client.objects
     assert (bucket, latest_cycles) not in client.objects
@@ -2831,6 +2917,9 @@ def test_publish_snapshot_walk_only_without_latest_keeps_latest_cycles(
             f"snapshots/2026-12-28/{SNAPSHOT_CRIME_FILE}",
             f"snapshots/2026-12-28/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
             f"snapshots/2026-12-28/{SNAPSHOT_PLACES_FILE}",
+            "snapshots/2026-12-28/h3_cycles.compact.bin",
+            "snapshots/2026-12-28/timetable_buses.compact.bin",
+            "snapshots/2026-12-28/h3_walks_buses.compact.bin",
         ]
     ]
     assert (bucket, versioned_cycles) not in client.objects
@@ -3580,7 +3669,7 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
         *SNAPSHOT_BUSES_FILES,
         "manifest.json",
     )
-    assert [key for key, _ in client.upload_log] == [
+    assert _original_keys(client) == [
         *(f"snapshots/2027-01-19/{f}" for f in expected_order),
         *(f"snapshots/latest/{f}" for f in expected_order),
     ]
@@ -3608,6 +3697,7 @@ def test_publish_snapshot_buses_upload_order_and_stale_deletion(
             f"snapshots/latest/{SNAPSHOT_NEIGHBOURHOOD_FILE}",
             f"snapshots/2027-01-19/{SNAPSHOT_PLACES_FILE}",
             f"snapshots/latest/{SNAPSHOT_PLACES_FILE}",
+            *(key.replace(".bin", ".compact.bin") for key in stale_bus_keys),
         ]
     ]
     for key in stale_bus_keys:
@@ -3708,7 +3798,7 @@ def test_build_snapshot_with_crime_build_prebuilt_and_publish(
         store=store,
     )
     expected_order = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_CRIME_FILE, "manifest.json")
-    assert [key for key, _ in client.upload_log] == [
+    assert _original_keys(client) == [
         *(f"snapshots/2026-12-28/{f}" for f in expected_order),
         *(f"snapshots/latest/{f}" for f in expected_order),
     ]
@@ -4277,7 +4367,7 @@ def test_build_snapshot_with_neighbourhood_build_prebuilt_and_publish(
         SNAPSHOT_PLACES_FILE,
         "manifest.json",
     )
-    assert [key for key, _ in client.upload_log] == [
+    assert _original_keys(client) == [
         *(f"snapshots/2026-12-28/{f}" for f in expected_order),
         *(f"snapshots/latest/{f}" for f in expected_order),
     ]

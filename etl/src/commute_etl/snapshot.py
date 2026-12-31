@@ -30,6 +30,7 @@ from commute_etl.cif import (
     build_rail_stop_times,
     merge_stop_times,
 )
+from commute_etl.compact import compact_bytes, compact_steps, restore_bytes
 from commute_etl.crime import (
     DEFAULT_CRIME_MONTHS,
     DEFAULT_POLICE_URL,
@@ -125,6 +126,16 @@ SNAPSHOT_NEIGHBOURHOOD_FILE = "neighbourhood.bin"
 SNAPSHOT_PLACES_FILE = "places.bin"
 SNAPSHOT_MANIFEST_FILE = "manifest.json"
 SNAPSHOT_FILES: tuple[str, ...] = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_MANIFEST_FILE)
+# Publish a smaller copy of each of these too, for the website to download.
+_COMPACT_NAMES: dict[str, str] = {
+    name: name.replace(".bin", ".compact.bin")
+    for name in (
+        "timetable.bin",
+        "h3_walks.bin",
+        SNAPSHOT_CYCLES_FILE,
+        *SNAPSHOT_BUSES_FILES,
+    )
+}
 
 BINARY_CONTENT_TYPE = "application/octet-stream"
 MANIFEST_CONTENT_TYPE = "application/json; charset=utf-8"
@@ -2602,30 +2613,76 @@ def _target_prefixes(
     return tuple(targets)
 
 
+def _stage_compact_files(
+    validated: ValidatedSnapshot, stage_dir: Path
+) -> dict[str, SnapshotFileInfo]:
+    """Write the compact copies, and a manifest that says how to restore them.
+
+    Args:
+        validated: Snapshot to publish.
+        stage_dir: Existing directory to write to.
+
+    Returns:
+        The new manifest and compact copies by filename, manifest first.
+
+    Raises:
+        RuntimeError: If a copy does not restore to the original.
+    """
+    listed: dict[str, Any] = {}
+    payloads: dict[str, bytes] = {SNAPSHOT_MANIFEST_FILE: b""}
+    for filename, compact_name in _COMPACT_NAMES.items():
+        if filename not in validated.files:
+            continue
+        info = validated.files[filename]
+        original = info.path.read_bytes()
+        steps = compact_steps(original)
+        payloads[compact_name] = compact_bytes(original, steps)
+        if restore_bytes(payloads[compact_name], steps) != original:
+            raise RuntimeError(f"Compact copy of {info.path} does not restore")
+        listed[filename] = {"sha256": info.sha256, "steps": steps}
+    manifest = json.loads(validated.files[SNAPSHOT_MANIFEST_FILE].path.read_bytes())
+    manifest["compactFiles"] = listed
+    payloads[SNAPSHOT_MANIFEST_FILE] = (json.dumps(manifest) + "\n").encode()
+
+    files: dict[str, SnapshotFileInfo] = {}
+    for filename, payload in payloads.items():
+        path = stage_dir / filename
+        path.write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        files[filename] = SnapshotFileInfo(filename, path, len(payload), digest)
+    return files
+
+
 def _build_upload_plan(
     validated: ValidatedSnapshot,
+    staged: Mapping[str, SnapshotFileInfo],
     *,
     prefix: str,
     update_latest: bool,
 ) -> tuple[PlannedUpload, ...]:
-    """Construct the ordered R2 upload plan (binaries before manifest.json)."""
+    """Construct the ordered R2 upload plan.
+
+    Upload the originals, then manifest.json, then the compact copies. While
+    `latest/` is being replaced, the manifest then always matches either the
+    original or the compact copy of each file, and the website uses that one.
+    """
     targets = _target_prefixes(
         prefix=prefix,
         snapshot_id=validated.manifest.snapshot_id,
         update_latest=update_latest,
     )
 
-    ordered_files = _ordered_snapshot_files(
+    originals = _ordered_snapshot_files(
         SNAPSHOT_CYCLES_FILE in validated.files,
         include_buses=SNAPSHOT_BUSES_TIMETABLE_FILE in validated.files,
         include_crime=SNAPSHOT_CRIME_FILE in validated.files,
         include_neighbourhood=SNAPSHOT_NEIGHBOURHOOD_FILE in validated.files,
         include_places=SNAPSHOT_PLACES_FILE in validated.files,
     )
+    files = {name: validated.files[name] for name in originals} | dict(staged)
     plan: list[PlannedUpload] = []
     for base_key, cache_control in targets:
-        for filename in ordered_files:
-            info = validated.files[filename]
+        for filename, info in files.items():
             plan.append(
                 PlannedUpload(
                     filename=filename,
@@ -2657,7 +2714,8 @@ def publish_snapshot(
     buses, crime, neighbourhood, or places, deletes any stale `h3_cycles.bin`,
     `timetable_buses.bin`, `h3_walks_buses.bin`, `crime.bin`,
     `neighbourhood.bin`, and `places.bin` objects under the target prefix(es)
-    after all uploads and size checks complete.
+    after all uploads and size checks complete. Compact copies of the largest
+    files go last, because the manifest works without them.
 
     Args:
         snapshot_dir: Directory containing the snapshot artefacts.
@@ -2677,34 +2735,38 @@ def publish_snapshot(
             file size or stale key deletion fails.
     """
     validated = validate_snapshot_dir(snapshot_dir)
-    plan = _build_upload_plan(
-        validated,
-        prefix=prefix,
-        update_latest=update_latest,
-    )
-    if dry_run:
-        return SnapshotPublishResult(
-            snapshot=validated,
-            uploads=plan,
-            dry_run=True,
+    with tempfile.TemporaryDirectory() as temp_dir:
+        plan = _build_upload_plan(
+            validated,
+            _stage_compact_files(validated, Path(temp_dir)),
+            prefix=prefix,
+            update_latest=update_latest,
         )
-
-    active_store = store if store is not None else R2Store.from_env()
-    for item in plan:
-        expected_size = item.local_path.stat().st_size
-        if expected_size != item.size_bytes:
-            raise RuntimeError(
-                f"Local file changed during publish for {item.local_path}: "
-                f"validated {item.size_bytes} bytes, now {expected_size} bytes"
+        if dry_run:
+            return SnapshotPublishResult(
+                snapshot=validated,
+                uploads=plan,
+                dry_run=True,
             )
-        # R2 does not compress binary files, and browsers unpack gzip as they
-        # download, so compress here to cut the wait for the first map.
-        # places.bin is a gzip file already.
-        compress = item.filename not in (SNAPSHOT_PLACES_FILE, SNAPSHOT_MANIFEST_FILE)
-        with tempfile.TemporaryDirectory() as temp_dir:
+
+        active_store = store if store is not None else R2Store.from_env()
+        for item in plan:
+            expected_size = item.local_path.stat().st_size
+            if expected_size != item.size_bytes:
+                raise RuntimeError(
+                    f"Local file changed during publish for {item.local_path}: "
+                    f"validated {item.size_bytes} bytes, now {expected_size} bytes"
+                )
+            # R2 does not compress binary files, and browsers unpack gzip as
+            # they download, so compress here to cut the wait for the first
+            # map. places.bin is a gzip file already.
+            compress = item.filename not in (
+                SNAPSHOT_PLACES_FILE,
+                SNAPSHOT_MANIFEST_FILE,
+            )
             upload_path = item.local_path
             if compress:
-                upload_path = Path(temp_dir) / item.filename
+                upload_path = Path(temp_dir) / f"{item.filename}.gz"
                 upload_path.write_bytes(
                     gzip.compress(item.local_path.read_bytes(), mtime=0)
                 )
@@ -2716,12 +2778,12 @@ def publish_snapshot(
                 cache_control=item.cache_control,
                 content_encoding="gzip" if compress else None,
             )
-        remote_size = active_store.head_content_length(item.key)
-        if remote_size != expected_size:
-            raise RuntimeError(
-                f"Uploaded size mismatch for {item.key}: "
-                f"expected {expected_size} bytes, got {remote_size} bytes"
-            )
+            remote_size = active_store.head_content_length(item.key)
+            if remote_size != expected_size:
+                raise RuntimeError(
+                    f"Uploaded size mismatch for {item.key}: "
+                    f"expected {expected_size} bytes, got {remote_size} bytes"
+                )
 
     targets = _target_prefixes(
         prefix=prefix,
@@ -2749,6 +2811,12 @@ def publish_snapshot(
         stale_keys.extend(
             f"{base_key}/{SNAPSHOT_PLACES_FILE}" for base_key, _ in targets
         )
+    stale_keys.extend(
+        f"{base_key}/{compact_name}"
+        for base_key, _ in targets
+        for filename, compact_name in _COMPACT_NAMES.items()
+        if filename not in validated.files
+    )
     if stale_keys:
         active_store.delete_keys(stale_keys)
 
