@@ -17,7 +17,7 @@ import { state, type SetState } from "./store";
 export interface HomeNeeds {
   readonly setState: SetState<"home" | "homeDetails">;
   readonly workerClient: Pick<RouterWorkerClient, "explainHome">;
-  readonly controlPanel: Pick<ControlPanel, "currentHome">;
+  readonly controlPanel: Pick<ControlPanel, "updateHome">;
   readonly times: Pick<MapTimes, "isCurrent" | "revision">;
   /** Whether Top areas sets areas side by side, against home. */
   readonly isTableShown: () => boolean;
@@ -53,7 +53,7 @@ export function createHome({
   }
 
   function showHome(): void {
-    controlPanel.currentHome.update(state);
+    controlPanel.updateHome(state);
     showHomeInDetails();
     refreshComparisonPanel();
   }

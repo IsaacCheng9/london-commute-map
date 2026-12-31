@@ -18,13 +18,14 @@ interface DialogOptions {
 /**
  * Show a modal dialog until it closes, then take it off the page. The browser
  * keeps the focus inside and puts it back afterwards, but only if everything
- * closes the dialog with `close()` instead of removing it.
+ * closes the dialog with `close()` instead of removing it. Return a way to draw
+ * new contents too.
  */
 export function showDialog(
   host: HTMLElement,
   options: DialogOptions,
   contents: ReactNode,
-): HTMLDialogElement {
+): { dialog: HTMLDialogElement; draw: (contents: ReactNode) => void } {
   const { labelledBy, describedBy, onClose } = options;
   const dialog = document.createElement("dialog");
   dialog.className = options.className;
@@ -33,8 +34,9 @@ export function showDialog(
   if (options.closesOutside) dialog.setAttribute("closedby", "any");
   host.append(dialog);
   const root = createRoot(dialog);
+  const draw = (contents: ReactNode) => flushSync(() => root.render(contents));
   // Draw it before it opens, as the browser then looks for what to focus.
-  flushSync(() => root.render(contents));
+  draw(contents);
 
   // Capture Escape first so the panels behind do not close as well.
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -52,7 +54,7 @@ export function showDialog(
     dialog.remove();
   });
   dialog.showModal();
-  return dialog;
+  return { dialog, draw };
 }
 
 /**

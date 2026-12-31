@@ -1,4 +1,6 @@
-import type { AppState } from "../state/appState";
+/** Choose the ways to get to the station, and say how they combine. */
+import { useState } from "react";
+import type { AppState } from "../../state/appState";
 import {
   ACCESS_WAYS,
   capAccessMins,
@@ -6,8 +8,10 @@ import {
   MIN_DRIVE_SAVING_MINS,
   nameWays,
   type AccessMode,
-} from "../worker/types";
-import { DEFAULT_PARKING_GBP } from "./monthlyCost";
+} from "../../worker/types";
+import { DEFAULT_PARKING_GBP } from "../monthlyCost";
+import { TickBoxes } from "./fields";
+import type { FilterProps } from "./view";
 
 /** Name the ways in a mix to start a line, such as "Walk or drive". */
 export function formatWays(mode: AccessMode): string {
@@ -42,39 +46,39 @@ function describeWays(state: AppState): [string, string?] {
   return [main.filter(Boolean).join(" "), details.filter(Boolean).join(" ")];
 }
 
-/** Build a tick box for each way to the station, above how they combine. */
-export function buildAccessWays(onChange: (mode: AccessMode) => void) {
-  const root = document.createElement("div");
-  root.className = "access-ways";
-  root.innerHTML = `
-    <div class="access-ways__boxes" role="group" aria-label="Ways to get to the station">
-      ${ACCESS_WAYS.map((way) => `<label class="access-way"><input type="checkbox" value="${way}"><span>${formatWays(way)}</span></label>`).join("")}
+export function AccessWays({ state, handlers }: FilterProps) {
+  const { accessMode, hasCycles, hasDrives } = state;
+  // Hold the settings that were in use, so that any change ends the message.
+  const [refusedIn, setRefusedIn] = useState<AppState>();
+  const hasData = { walk: true, cycle: hasCycles, drive: hasDrives };
+  // Screen readers read this out too, as the box appears to do nothing.
+  const [note, details = ""] =
+    refusedIn === state
+      ? ["Keep at least one way ticked."]
+      : describeWays(state);
+  return (
+    <div className="access-ways">
+      <TickBoxes
+        className="access-ways__boxes"
+        boxClassName="access-way"
+        aria-label="Ways to get to the station"
+        boxes={ACCESS_WAYS.map((way) => ({
+          value: way,
+          label: formatWays(way),
+          isTicked: hasWay(accessMode, way),
+          disabled: !hasData[way],
+        }))}
+        onTick={(ways) => {
+          if (ways.length === 0) setRefusedIn(state);
+          else handlers.onAccessModeChange(ways.join(",") as AccessMode);
+        }}
+      />
+      <p className="snap-caption" role="status">
+        <span>{note}</span>
+        <span className="access-ways__details">
+          {details && ` ${details}`}
+        </span>
+      </p>
     </div>
-    <p class="snap-caption" role="status"><span></span><span class="access-ways__details"></span></p>`;
-  const boxes = [...root.querySelectorAll("input")];
-  const [note, details] = root.querySelectorAll("p span");
-  root.addEventListener("change", ({ target }) => {
-    const ticked = boxes.filter((box) => box.checked).map((box) => box.value);
-    if (ticked.length > 0) {
-      onChange(ticked.join(",") as AccessMode);
-      return;
-    }
-    // Screen readers read this out too, as the box appears to do nothing.
-    (target as HTMLInputElement).checked = true;
-    note!.textContent = "Keep at least one way ticked.";
-    details!.textContent = "";
-  });
-  return {
-    root,
-    update(state: AppState): void {
-      const hasData = { walk: true, cycle: state.hasCycles, drive: state.hasDrives };
-      ACCESS_WAYS.forEach((way, i) => {
-        boxes[i]!.checked = hasWay(state.accessMode, way);
-        boxes[i]!.disabled = !hasData[way];
-      });
-      const [main, more = ""] = describeWays(state);
-      note!.textContent = main;
-      details!.textContent = more && ` ${more}`;
-    },
-  };
+  );
 }

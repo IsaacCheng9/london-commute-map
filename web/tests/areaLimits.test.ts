@@ -32,6 +32,7 @@ import {
   type WorkerResponse,
 } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
+import { moveSlider } from "./moveSlider";
 
 const drawn: (readonly HexFeatureProperties[])[] = [];
 
@@ -579,8 +580,7 @@ describe("area limits in the app", () => {
     expect(el(".area-limits .snap-caption").textContent).toBe(
       "Not available in this map's data",
     );
-    expect(el(".area-limits__fields").hidden).toBe(true);
-    expect(select("maxPark").disabled).toBe(true);
+    expect(document.querySelector(".area-limits select")).toBeNull();
     // Keep the limit in the link, since a later visit may have the data.
     expect(window.location.search).toBe("?maxPark=10");
     expect(el(".legend-keys").textContent).not.toContain("Outside");
@@ -663,8 +663,7 @@ describe("area limits in the app", () => {
     };
     expect(el(".cost-chart__count").textContent).toContain(counts());
     const before = counts();
-    el<HTMLInputElement>("#cutoff-slider").value = "30";
-    el("#cutoff-slider").dispatchEvent(new Event("input"));
+    moveSlider(el<HTMLInputElement>("#cutoff-slider"), 30);
     expect(counts()).not.toBe(before);
     expect(el(".cost-chart__count").textContent).toContain(counts());
 

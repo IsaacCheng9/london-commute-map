@@ -281,7 +281,7 @@ export function addWelcomeGuide(
   aboutBtn.setAttribute("aria-haspopup", "dialog");
   aboutBtn.addEventListener("click", () => {
     const close = () => dialog.close();
-    const dialog = showDialog(
+    const { dialog } = showDialog(
       container,
       {
         className: "welcome-guide",
