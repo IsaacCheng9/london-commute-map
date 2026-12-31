@@ -217,6 +217,7 @@ describe("ComparisonPanel helpers", () => {
         ride("Great Northern to King's Cross"),
         ride("South Western Railway to Waterloo"),
         ride("Southeastern High Speed to St Pancras"),
+        ride("Mildmay to Stratford", "overground"),
       ],
     );
     expect(pills.map(({ label, mode }) => [label, mode])).toEqual([
@@ -224,7 +225,9 @@ describe("ComparisonPanel helpers", () => {
       ["Northern", "tube"],
       ["South Western", "national_rail"],
       ["Southeastern", "national_rail"],
+      ["Mildmay", "overground"],
     ]);
+    expect(pills[4]!.className).toContain("mode-tag--overground-mildmay");
     expect(pills[0]!.className).toBe(
       "mode-tag mode-tag--national_rail mode-tag--national_rail-great-northern",
     );

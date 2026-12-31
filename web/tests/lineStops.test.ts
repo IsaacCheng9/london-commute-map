@@ -241,7 +241,7 @@ describe("the section in the area details", () => {
       details.open = true;
       expect([...details.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
         "Walk to Stockwell4 min",
-        "TubeVictoria line to Walthamstow Central20 minBrixton \u2192 Oxford Circus",
+        "TubeVictoria lineto Walthamstow Central20 minBrixton \u2192 Oxford Circus",
       ]);
       const other = { h3Index: "89194adb463ffff" };
       const next = show(answer(by(26, 4)), { details: other }).stations[0]!;
@@ -280,7 +280,7 @@ describe("the section in the area details", () => {
     );
     expect([...entry!.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
       "Walk to Brixton4 min",
-      "TubeNorthern line to Morden20 minBrixton \u2192 Oxford Circus",
+      "TubeNorthern lineto Morden20 minBrixton \u2192 Oxford Circus",
       "Transfer3 min",
     ]);
     expect(similar!.querySelector("ol")).toBeNull();
@@ -291,7 +291,7 @@ describe("the section in the area details", () => {
     const { fold } = show(answer(workplace(without(38, 11))), { trip: "evening" });
     const steps = [...fold!.querySelectorAll(".backup li")].map((li) => li.textContent);
     expect(steps).toEqual([
-      "TubeNorthern line to Morden20 minBrixton \u2192 Oxford Circus",
+      "TubeNorthern lineto Morden20 minBrixton \u2192 Oxford Circus",
       "Walk home from Brixton4 min",
     ]);
   });

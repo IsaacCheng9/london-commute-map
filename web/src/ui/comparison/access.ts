@@ -34,11 +34,10 @@ const TUBE_SHORT_LABELS: Readonly<Record<TubeLineSlug, string>> = {
 };
 
 const COMPACT_MODE_LABELS: Readonly<
-  Record<Exclude<TransitMode, "national_rail">, string>
+  Record<Exclude<TransitMode, "national_rail" | "overground">, string>
 > = {
   tube: "Tube",
   elizabeth: "Elizabeth",
-  overground: "Overground",
   dlr: "DLR",
   bus: "Bus",
   tram: "Tram",
@@ -61,8 +60,8 @@ export function getComparisonModePills(
     if (!mode) continue;
     const slug = mode === "tube" ? getTubeLineSlug(routeName) : null;
     const label =
-      mode === "national_rail"
-        ? nameService(routeName).replace(/ Railway$/, "")
+      mode === "national_rail" || mode === "overground"
+        ? nameService(routeName).replace(/ (Railway|line)$/, "")
         : slug
           ? TUBE_SHORT_LABELS[slug]
           : COMPACT_MODE_LABELS[mode];

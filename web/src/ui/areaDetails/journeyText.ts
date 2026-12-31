@@ -3,6 +3,7 @@ import type { LineStatuses } from "../../app/statusPills";
 import {
   dropLineName,
   nameService,
+  splitRoute,
   splitStop,
 } from "../../worker/services";
 import type {
@@ -43,13 +44,12 @@ export const describeLegDelays = (leg: RouteLeg): string | null =>
     ? null
     : `${nameDelaySource(leg.mode)}: ${leg.cancelRatePct.toFixed(1)}% cancelled \u00b7 ${Number(leg.p90DelayMins.toFixed(1))} min late on a bad day (P90)`;
 
-/** Name a ride's route, without what the label before it already says. */
-export function nameRoute({ mode, routeName }: RouteLeg): string {
-  const name = dropLineName(routeName);
-  const label = mode && `${MODE_LABELS[mode]} `;
-  if (!label || !name.toLowerCase().startsWith(label.toLowerCase())) return name;
-  const rest = name.slice(label.length);
-  return rest[0]!.toUpperCase() + rest.slice(1);
+/** Name a ride's line and where it ends. A drawing says which are buses. */
+export function nameRoute(
+  routeName: string,
+): readonly [line: string, towards: string | undefined] {
+  const [line, towards] = splitRoute(dropLineName(routeName));
+  return [line.replace(/^Bus /, ""), towards];
 }
 
 /** Name a stop with what runs there, but without a line that it repeats. */
@@ -90,7 +90,7 @@ export function describeRoute(
   if (walkMins === undefined) return "No route available";
   const rides = legs.flatMap(({ mode, routeName }) => {
     if (!mode) return [];
-    return mode === "tube" || mode === "national_rail"
+    return mode === "tube" || mode === "national_rail" || mode === "overground"
       ? nameService(routeName)
       : MODE_LABELS[mode];
   });
