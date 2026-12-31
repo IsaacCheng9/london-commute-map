@@ -9,7 +9,7 @@ import {
 } from "../../worker/types";
 import { getTubeLineSlug, type TubeLineSlug } from "../inspectorCard";
 import { isDirectWalkOnly } from "../journeys";
-import type { ComparisonPanelViewState } from "../comparisonPanel";
+import type { ComparisonPanelViewState } from "./panel";
 
 export interface ComparisonModePill {
   readonly key: string;

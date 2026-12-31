@@ -2,9 +2,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import {
-  ComparisonPanel,
+  createComparisonPanel,
   type ComparisonPanelViewState,
-} from "../src/ui/comparisonPanel";
+} from "../src/ui/comparison/panel";
 import { TestCard as HexInspectorCard } from "./areaCard";
 import { floodReading, noiseReading } from "../src/ui/noiseFlood";
 import {
@@ -68,7 +68,7 @@ function comparisonRow(
   overrides: Partial<ComparisonPanelViewState> = {},
 ) {
   const root = document.createElement("div");
-  new ComparisonPanel(root, {
+  createComparisonPanel(root, {
     onSelectHex: vi.fn(),
     onRemoveHex: vi.fn(),
     onClearAll: vi.fn(),

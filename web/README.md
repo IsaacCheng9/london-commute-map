@@ -19,7 +19,7 @@ To run it, follow [Run It Locally](../README.md#run-it-locally) in the main READ
 | `tests/` | Vitest tests |
 | `bench/` | [Speed checks](#speed-checks) |
 
-Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. Use `redraw` in [`redraw.ts`](src/ui/redraw.ts) to update a panel, as it changes only what differs and so keeps focus and open boxes.
+Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. The comparison, in `src/ui/comparison/`, is drawn with [React](https://react.dev): its components turn the latest settings and results into the page, and keep no copy of them. The other panels are due to move to React too. Until then, use `redraw` in [`redraw.ts`](src/ui/redraw.ts) to update them. Both change only what differs, and so keep focus and open boxes.
 
 ## Demo and Real Data
 

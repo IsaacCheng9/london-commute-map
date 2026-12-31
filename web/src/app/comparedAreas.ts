@@ -4,9 +4,9 @@ import type { CommuteMapController } from "../map/mapController";
 import { MAX_COMPARED_HEXES } from "../state/appState";
 import { getHomeHex } from "../state/currentHome";
 import {
-  ComparisonPanel,
+  createComparisonPanel,
   type ComparisonPanelHandlers,
-} from "../ui/comparisonPanel";
+} from "../ui/comparison/panel";
 import type { ControlPanel } from "../ui/controlPanel";
 import type { ShortlistPanel } from "../ui/shortlistPanel";
 import type { HexExplanation } from "../worker/types";
@@ -110,7 +110,7 @@ export function createComparedAreas({
   let comparisonExplainSeq = 0;
   const comparedExplanationRevisions = new Map<string, number>();
 
-  const comparisonPanel = new ComparisonPanel(comparisonEl, {
+  const comparisonPanel = createComparisonPanel(comparisonEl, {
     onSelectHex: (h3Index: string) => {
       const focusInComparison =
         document.activeElement instanceof Node &&
@@ -381,9 +381,7 @@ export function createComparedAreas({
     }
   }
 
-  function refreshComparisonPanel(
-    only?: "home" | "last-train" | "quickTrips",
-  ): void {
+  function refreshComparisonPanel(): void {
     const mapPickActive = state.interactionMode !== "inspect";
     const visible = countCompared() > 0 && !mapPickActive;
     bannerHost.classList.toggle("app-shell--has-comparison", visible);
@@ -419,7 +417,6 @@ export function createComparedAreas({
       mapPickActive,
       loading: state.loading,
       engineSource: state.engineSource,
-      only,
       quickTripPlaces: state.quickTripPlaces,
       schoolKey: state.schoolKey,
       officeDays: state.officeDays,

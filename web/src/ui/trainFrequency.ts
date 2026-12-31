@@ -90,27 +90,20 @@ const joinParts = (parts: readonly (string | undefined)[]) =>
 export const formatTiming = (timing: RideTiming): string =>
   joinParts(describe(timing));
 
-/** Fill a comparison cell with how often, and the rest in smaller text. */
-export function fillFrequencyCell(
-  cell: HTMLElement,
-  { ridesRequest }: HexExplanation,
-): void {
-  const value = cell.querySelector(".comparison-cell__value")!;
-  if (!ridesRequest) {
-    value.textContent = "No trains";
-    return;
+/**
+ * Give how often a comparison's trains run, and the rest in smaller text. The
+ * timing is undefined until it is known, and null if it can't be.
+ */
+export function describeFrequency(timing: RideTiming | null | undefined): {
+  readonly value: string;
+  readonly sub?: string;
+  readonly isMuted?: boolean;
+} {
+  if (!timing) {
+    return { value: timing === null ? "Not known" : "\u2026", isMuted: true };
   }
-  void getTiming(ridesRequest, () => cell.isConnected).then((timing) => {
-    value.textContent = "Not known";
-    if (!timing) return;
-    const [often, ...rest] = describe(timing);
-    // Keep the bold part short, as columns are narrow on phones.
-    const [rate, upTo] = often.split(", ");
-    value.textContent = rate!;
-    value.classList.remove("is-muted");
-    const sub = document.createElement("span");
-    sub.className = "comparison-cell__sub";
-    sub.textContent = joinParts([upTo, ...rest]);
-    if (sub.textContent) cell.append(sub);
-  });
+  const [often, ...rest] = describe(timing);
+  // Keep the bold part short, as columns are narrow on phones.
+  const [rate, upTo] = often.split(", ");
+  return { value: rate!, sub: joinParts([upTo, ...rest]) };
 }

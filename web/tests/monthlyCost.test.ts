@@ -2,9 +2,9 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ComparisonPanel,
+  createComparisonPanel,
   type ComparisonPanelViewState,
-} from "../src/ui/comparisonPanel";
+} from "../src/ui/comparison/panel";
 import {
   getFareZone,
   isOneFareChange,
@@ -1152,7 +1152,7 @@ describe("monthly cost display", () => {
     overrides: Partial<ComparisonPanelViewState> = {},
   ) {
     const root = document.createElement("aside");
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),

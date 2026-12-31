@@ -4,7 +4,7 @@ import { getHomeHex } from "../../state/currentHome";
 import type { Flat } from "../../state/flats";
 import type { HexCommuteCell, HexExplanation } from "../../worker/types";
 import { tidyAreaName } from "../areaName";
-import type { ComparisonPanelViewState } from "../comparisonPanel";
+import type { ComparisonPanelViewState } from "./panel";
 
 /**
  * Return the minimum value across at least two valid entries when values
@@ -56,17 +56,23 @@ export function formatCompareLabel(areas: number, flats: number): string {
 
 /** One area or saved flat, with what is known about it so far. */
 export interface Column {
+  readonly key: string;
   readonly hexId: string;
   /** The area's details, with a flat's own costs in place of typical ones. */
   readonly exp: HexExplanation | undefined;
   /** The area's figures from the map, which arrive before its details. */
   readonly cell: HexCommuteCell | undefined;
   readonly name: string;
+  /** The name, with which column it is if another has the same one. */
+  readonly label: string;
+  readonly isRepeated: boolean;
   readonly flat: Flat | undefined;
   /** The area that a flat is in. */
   readonly place: string;
   /** The area without the flat's own costs. */
   readonly typical: HexExplanation | HexCommuteCell | undefined;
+  /** What to say for a figure that needs the area's details. */
+  readonly pending: string;
 }
 
 /** List the columns, with flats before areas. */
@@ -76,7 +82,7 @@ export function getColumns(view: ComparisonPanelViewState): readonly Column[] {
     ...(view.flats ?? []).map((flat) => ({ flat, hexId: getHomeHex(flat) })),
     ...view.comparedHexIds.map((hexId) => ({ flat: undefined, hexId })),
   ];
-  return columns.map(({ flat, hexId }) => {
+  const known = columns.map(({ flat, hexId }) => {
     const areaExp = view.comparedExplanations[hexId];
     const areaCell = view.failedHexIds?.includes(hexId)
       ? undefined
@@ -93,6 +99,14 @@ export function getColumns(view: ComparisonPanelViewState): readonly Column[] {
     // Off the map, only what the user typed is known.
     const place = exp || cell || view.loading ? area : "Commute not known";
     const typical = areaExp ?? areaCell;
-    return { hexId, exp, cell, name, flat, place, typical };
+    const pending = cell || view.loading ? "\u2026" : "Unavailable";
+    const key = flat?.id ?? hexId;
+    return { key, hexId, exp, cell, name, flat, place, typical, pending };
+  });
+  return known.map((column, index) => {
+    const { name } = column;
+    const isRepeated = known.filter((other) => other.name === name).length > 1;
+    const label = isRepeated ? `${name} (${index + 1} of ${known.length})` : name;
+    return { ...column, label, isRepeated };
   });
 }

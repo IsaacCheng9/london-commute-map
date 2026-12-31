@@ -48,25 +48,3 @@ export function describeFlatSize({ size, sizeUnit, rentGbp }: Flat) {
 /** Name a link by its site, so that nobody is sent somewhere unexpected. */
 export const getHost = (link: string) =>
   new URL(link).hostname.replace(/^www\./, "");
-
-/** Name the area under a flat's own name, with a button to edit the flat. */
-export function buildFlatLine(
-  flat: Flat,
-  place: string,
-  label: string,
-  onEdit: () => void,
-): HTMLElement {
-  const line = document.createElement("div");
-  line.className = "comparison-col__flat";
-  const area = document.createElement("span");
-  area.textContent = place;
-  const edit = document.createElement("button");
-  edit.type = "button";
-  edit.className = "home-link";
-  edit.id = `column-${flat.id}`;
-  edit.textContent = "Edit";
-  edit.setAttribute("aria-label", `Edit ${label}`);
-  edit.addEventListener("click", onEdit);
-  line.append(area, edit);
-  return line;
-}

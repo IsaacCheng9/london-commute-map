@@ -111,8 +111,7 @@ function bootstrap(): void {
     times,
     refreshShownQuickTrips: () => areaDetails.updateDetails("quickTrips"),
     refreshFilterControls: () => refreshFilterControls(),
-    refreshComparisonPanel: (only) =>
-      comparedAreas.refreshComparisonPanel(only),
+    refreshComparisonPanel: () => comparedAreas.refreshComparisonPanel(),
   });
   const areaFacts = createAreaFacts({
     workerClient,
@@ -123,7 +122,7 @@ function bootstrap(): void {
     },
     showLastTrains: () => {
       areaDetails.updateDetails("last-train");
-      if (state.comparisonOpen) refreshComparisonPanel("last-train");
+      if (state.comparisonOpen) refreshComparisonPanel();
     },
   });
   const { getPlaces, getLastTrain, loadNearestPlaces } = areaFacts;

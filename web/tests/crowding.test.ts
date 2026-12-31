@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildCrowdingLine,
   crowdingNote,
-  fillCrowdingCell,
+  describeCrowding,
   summariseCrowding,
+  withSummary,
 } from "../src/ui/crowding";
 import shipped from "../src/ui/crowding.json";
 import { getHomeZone } from "../src/ui/outerFares";
@@ -213,13 +214,15 @@ describe("crowding in the panels", () => {
   async function loadWith(download: () => object) {
     vi.resetModules();
     vi.doMock("../src/ui/crowding.json", download);
-    const { buildCrowdingLine, fillCrowdingCell } = await import(
+    const { buildCrowdingLine, describeCrowding, withSummary } = await import(
       "../src/ui/crowding"
     );
     return (...legs: RouteLeg[]) => {
-      const cell = document.createElement("td");
-      cell.innerHTML = '<span class="comparison-cell__value">\u2026</span>';
-      fillCrowdingCell(cell, explanation(legs));
+      const cell = { textContent: "\u2026" };
+      withSummary(explanation(legs), (summary) => {
+        const { value, sub = "" } = describeCrowding(summary);
+        cell.textContent = value + sub;
+      });
       const line = buildCrowdingLine(explanation(legs));
       return { cell, line: line as HTMLElement };
     };
@@ -283,19 +286,23 @@ describe("crowding in the panels", () => {
     expect(none.textContent).toBe("How busy: Not known.");
   });
 
-  it("fills a comparison cell", async () => {
-    const cell = document.createElement("td");
-    cell.innerHTML = '<span class="comparison-cell__value is-muted">\u2026</span>';
-    fillCrowdingCell(cell, explanation([morning]));
-    await vi.waitFor(() =>
-      expect(cell.innerHTML).toMatch(
-        /^<span class="comparison-cell__value">Very busy<\/span><span class="comparison-cell__sub">Bethnal Green to Liverpool Street, about \d+0 people, 272 seats<\/span>$/,
+  it("describes a comparison cell", async () => {
+    const describeCell = (legs: RouteLeg[]) =>
+      new Promise((resolve) => {
+        withSummary(explanation(legs), (summary) =>
+          resolve(describeCrowding(summary)),
+        );
+      });
+    expect(await describeCell([morning])).toEqual({
+      value: "Very busy",
+      sub: expect.stringMatching(
+        /^Bethnal Green to Liverpool Street, about \d+0 people, 272 seats$/,
       ),
-    );
-    const walked = document.createElement("td");
-    walked.innerHTML = '<span class="comparison-cell__value">\u2026</span>';
-    fillCrowdingCell(walked, explanation([]));
-    expect(walked.textContent).toBe("No trains");
+    });
+    expect(await describeCell([])).toEqual({
+      value: "No trains",
+      isMuted: true,
+    });
   });
 });
 

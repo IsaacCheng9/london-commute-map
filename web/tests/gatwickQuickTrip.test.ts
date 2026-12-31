@@ -2,7 +2,7 @@
 import { latLngToCell } from "h3-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
-import { ComparisonPanel } from "../src/ui/comparisonPanel";
+import { createComparisonPanel } from "../src/ui/comparison/panel";
 import { TestCard as HexInspectorCard } from "./areaCard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { describeTrips, notes } from "../src/ui/figureInfo";
@@ -504,7 +504,7 @@ describe("Gatwick text", () => {
 
   function renderTable(value: HexExplanation, mode: ReliabilityMode = "p90") {
     const root = document.createElement("aside");
-    new ComparisonPanel(root, {
+    createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),

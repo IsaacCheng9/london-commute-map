@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import { airConditioningNote } from "../src/ui/airConditioning";
 import {
-  ComparisonPanel,
+  createComparisonPanel,
   type ComparisonPanelViewState,
-} from "../src/ui/comparisonPanel";
+} from "../src/ui/comparison/panel";
 import { crowdingNote } from "../src/ui/crowding";
 import { lineNote, notes } from "../src/ui/figureInfo";
 import { TestCard as HexInspectorCard } from "./areaCard";
@@ -685,7 +685,7 @@ describe("figures in the panels", () => {
     setRideSource(async () => answers.shift()!);
     const root = document.createElement("aside");
     document.body.append(root);
-    const panel = new ComparisonPanel(root, {
+    const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),

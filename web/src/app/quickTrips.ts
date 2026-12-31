@@ -44,7 +44,7 @@ export interface QuickTripsNeeds {
   /** Redraw the open area's quick trips. */
   readonly refreshShownQuickTrips: () => void;
   readonly refreshFilterControls: () => void;
-  readonly refreshComparisonPanel: (only: "quickTrips") => void;
+  readonly refreshComparisonPanel: () => void;
 }
 
 export function createQuickTrips({
@@ -60,7 +60,7 @@ export function createQuickTrips({
     setState({ quickTripPlaces });
     refreshShownQuickTrips();
     refreshFilterControls();
-    refreshComparisonPanel("quickTrips");
+    refreshComparisonPanel();
     void refreshQuickTrips();
   }
 
@@ -120,7 +120,7 @@ export function createQuickTrips({
       ),
     });
     refreshShownQuickTrips();
-    refreshComparisonPanel("quickTrips");
+    refreshComparisonPanel();
   }
 
   return { setQuickTripPlaces, refreshQuickTrips };
