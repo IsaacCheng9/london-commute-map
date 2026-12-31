@@ -2130,6 +2130,7 @@ body {
   color: var(--ink-primary);
 }
 
+.inspector-quick-trips__last,
 .inspector-quick-trips__place,
 .inspector-quick-trips__saturday {
   display: flex;

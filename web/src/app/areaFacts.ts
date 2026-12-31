@@ -4,8 +4,8 @@
  */
 import type {
   Backups,
-  LastTrain,
   LastTrainSearch,
+  LastTrains,
   NearestPlaces,
   SnapshotExtras,
 } from "../worker/types";
@@ -50,7 +50,7 @@ export function createAreaFacts({
   const nearestPlaces = new Map<string, NearestPlaces>();
   let hasPlaces = false;
   let placesRequest = "";
-  const lastTrains = new Map<string, LastTrain | undefined>();
+  const lastTrains = new Map<string, LastTrains | undefined>();
   let hasLateTrains = false;
   let lastTrainsRequest = "";
   let people: PeopleLookup | undefined;

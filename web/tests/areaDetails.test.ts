@@ -633,7 +633,7 @@ describe("what the area details say they show", () => {
     facts.places = { park };
     updateDetails("places");
     await same("places");
-    facts.lastTrain = { leaveMins: 1435 };
+    facts.lastTrain = { weeknight: { leaveMins: 1435 } };
     updateDetails("last-train");
     await same("last train");
     facts.lineStatuses = new Map([["Victoria", severe]]);

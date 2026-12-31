@@ -252,7 +252,7 @@ beforeEach(() => {
         reply({ type: "NEAREST_PLACES_RESULT", requestId, places });
       } else if (message.type === "LAST_TRAINS") {
         const { requestId, h3Indexes } = message;
-        const train = { leaveMins: 1476 };
+        const train = { weeknight: { leaveMins: 1476 } };
         const lastTrains = Object.fromEntries(h3Indexes.map((id) => [id, train]));
         reply({ type: "LAST_TRAINS_RESULT", requestId, lastTrains });
       }

@@ -161,6 +161,7 @@ Area details and the comparison say when to leave work for the last train on a w
 - A last train that takes over 30 minutes longer than the usual late one is skipped for the one before.
 - Where trains keep running after 02:15, it says how far apart they are instead. With two workplaces, it covers the first.
 - Nothing shows within walking distance of work or near the same station.
+- Under `Quick Trips`, a line gives the last Saturday train from Soho by the same rules, wherever you work. It comes from one ordinary Saturday, so engineering work, which is common at weekends, can move the real one. Fridays differ too much to share it, and data without a Saturday leaves it out.
 
 ### Other Arrival Times
 

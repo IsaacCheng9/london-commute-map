@@ -13,7 +13,9 @@ import {
 } from "./snapshotClient";
 import { getAreaTravel } from "../ui/monthlyCost";
 import {
+  getOfficeHub,
   hasWay,
+  hubToPinInput,
   isHomebound,
   resolveCommuteTimes,
   type AreaRoutes,
@@ -607,8 +609,14 @@ export function createRouterWorkerHandler(
           const engine = selectEngine({ includeBuses: false });
           // Find the walks before the download, as the walking speed may change
           // while it runs.
+          const fromSoho = { ...search, pin: hubToPinInput(getOfficeHub("soho")) };
           const trips = h3Indexes.map((id) =>
-            engine instanceof WasmEngine ? engine.lateTrip(id, search) : undefined,
+            engine instanceof WasmEngine
+              ? {
+                  weeknight: engine.lateTrip(id, search),
+                  saturday: engine.lateTrip(id, fromSoho),
+                }
+              : undefined,
           );
           const late = await getLate();
           const lastTrains = Object.fromEntries(

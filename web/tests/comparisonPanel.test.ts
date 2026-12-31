@@ -1669,7 +1669,7 @@ describe("ComparisonPanel", () => {
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
       onToggleOpen: vi.fn(),
-      getLastTrain: (id) => trains.get(id),
+      getLastTrain: (id) => ({ weeknight: trains.get(id) }),
     });
     const view = makeViewState({ coupleMode: true, pinALabel: "Bank" });
     const cells = () =>

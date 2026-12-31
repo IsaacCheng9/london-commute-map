@@ -15,7 +15,7 @@ import type {
   EngineSource,
   HexCommuteCell,
   HexExplanation,
-  LastTrain,
+  LastTrains,
   NearestPlaces,
   PinInput,
   ReliabilityMode,
@@ -45,7 +45,7 @@ export interface ComparisonPanelHandlers {
   readonly onSchoolChange?: (key: SchoolKey) => void;
   readonly onTravelChange?: (options: Partial<TravelOptions>) => void;
   readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined;
-  readonly getLastTrain?: (h3Index: string) => LastTrain | undefined;
+  readonly getLastTrain?: (h3Index: string) => LastTrains | undefined;
   readonly getPeople?: (h3Index: string) => PeopleNearby | undefined;
   /** Undefined while they load, and null after a failure. */
   readonly getBackups?: (h3Index: string) => Backups | null | undefined;

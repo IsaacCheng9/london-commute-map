@@ -13,6 +13,7 @@ import type {
 import type {
   IsochroneRequest,
   LastTrainSearch,
+  LastTrains,
   WalkSpeed,
   WorkerResponse,
 } from "../src/worker/types";
@@ -82,7 +83,7 @@ describe("choosing the last train home", () => {
 
 describe("the last train line", () => {
   it("rounds down and writes times after midnight as people say them", () => {
-    const line = formatLastTrain({ leaveMins: at("00:39") }, undefined);
+    const line = formatLastTrain({ leaveMins: at("00:39") }, "weeknight", "home");
     expect(line).toBe("Last weeknight train home: leave by about 00:35");
     const note = notes.lastTrain;
     for (const text of [
@@ -99,12 +100,15 @@ describe("the last train line", () => {
   });
 
   it("names the first of two workplaces, and says when trains run all night", () => {
-    expect(formatLastTrain({ leaveMins: at("23:42") }, "Bank")).toBe(
+    expect(formatLastTrain({ leaveMins: at("23:42") }, "weeknight", "home from Bank")).toBe(
       "Last weeknight train home from Bank: leave by about 23:40",
     );
     const allNight = { leaveMins: at("02:40"), nightGapMins: 57 };
-    expect(formatLastTrain(allNight, undefined)).toBe(
+    expect(formatLastTrain(allNight, "weeknight", "home")).toBe(
       "Weeknight trains home run all night, up to 60 min apart",
+    );
+    expect(formatLastTrain(allNight, "Saturday", "from Soho")).toBe(
+      "Saturday trains from Soho run all night, up to 60 min apart",
     );
   });
 });
@@ -145,20 +149,20 @@ describe("finding last trains in the worker", () => {
     vi.stubGlobal("fetch", fetchFile);
     const messages: WorkerResponse[] = [];
     const walks = {
-      header: { numStations: 3, numHexes: 5 },
+      header: { numStations: 4, numHexes: 5 },
       hexH3Indices: [office, home, remote, sameStation, between],
-      stationEdgeOffsets: Uint32Array.of(0, 2, 6, 7),
+      stationEdgeOffsets: Uint32Array.of(0, 2, 6, 7, 7),
       edgeHexIds: Uint16Array.of(3, 4, 0, 1, 2, 3, 4),
       edgeWalkMins: Uint8Array.of(29, 2, 29, 8, 31, 5, 3),
     };
     // Only King's Cross can be reached by bike, from the area with no trains.
     const cycles = {
       ...walks,
-      stationEdgeOffsets: Uint32Array.of(0, 0, 1, 1),
+      stationEdgeOffsets: Uint32Array.of(0, 0, 1, 1, 1),
       edgeHexIds: Uint16Array.of(2),
       edgeWalkMins: Uint8Array.of(9),
     };
-    const names = ["Victoria", "King's Cross St. Pancras", "Pimlico"];
+    const names = ["Victoria", "King's Cross St. Pancras", "Pimlico", "Tottenham Court Road"];
     const handle = createRouterWorkerHandler({
       postMessage: (message) => messages.push(message),
       loadSnapshots: async () =>
@@ -168,7 +172,7 @@ describe("finding last trains in the worker", () => {
           walksBytes: new Uint8Array(64),
           cycles,
           rents: { header: { numHexes: 0 }, hexH3Indices: [] },
-          manifest: { modes: [], coverageNote: "", stations: 3, hexes: 5, builtAtUtc: "2026-12-30T00:00:00Z", hasBuses, ...(hasLateTrains && { hasLateTrains }) },
+          manifest: { modes: [], coverageNote: "", stations: 4, hexes: 5, builtAtUtc: "2026-12-30T00:00:00Z", hasBuses, ...(hasLateTrains && { hasLateTrains }) },
         }) as unknown as RemoteSnapshotBundle,
       // Buses add a stop near home, which the late trains don't know.
       loadBusSnapshots: async () =>
@@ -176,8 +180,8 @@ describe("finding last trains in the worker", () => {
           timetableBytes: new Uint8Array(36),
           walks: {
             ...walks,
-            header: { numStations: 4, numHexes: 5 },
-            stationEdgeOffsets: Uint32Array.of(0, 2, 6, 7, 8),
+            header: { numStations: 5, numHexes: 5 },
+            stationEdgeOffsets: Uint32Array.of(0, 2, 6, 7, 7, 8),
             edgeHexIds: Uint16Array.of(...walks.edgeHexIds, 1),
             edgeWalkMins: Uint8Array.of(...walks.edgeWalkMins, 1),
           },
@@ -191,13 +195,13 @@ describe("finding last trains in the worker", () => {
           default: async () => undefined,
           WasmRouter: {
             from_snapshots: () => ({
-              num_stops: () => 3,
+              num_stops: () => 4,
               num_hexes: () => 5,
               stop_name: (stop: number) => names[stop],
               load_walks: () => {},
               has_cycles: () => true,
               load_drives: () => undefined,
-              ...(near && { workplace_stop: () => 3, stops_near: () => near }),
+              ...(near && { workplace_stop: () => 4, stops_near: () => near }),
               hex_h3_indices_for_access: () =>
                 walks.hexH3Indices.map((h3) => BigInt(`0x${h3}`)),
             }),
@@ -240,7 +244,7 @@ describe("finding last trains in the worker", () => {
     expect(ready).toMatchObject({ engineSource: "wasm", hasLateTrains: true });
     expect(fetchFile).not.toHaveBeenCalled();
     // Allow five minutes to walk from the office to the station.
-    const lastTrains = { [home]: { leaveMins: at("00:29") } };
+    const lastTrains = { [home]: { weeknight: { leaveMins: at("00:29") } } };
     expect(await ask([home])).toMatchObject({ type: "LAST_TRAINS_RESULT", lastTrains });
     expect(journeys_home).toHaveBeenLastCalledWith(Uint16Array.of(1), 0, 4, 2);
     const downloads = fetchFile.mock.calls.length;
@@ -273,7 +277,7 @@ describe("finding last trains in the worker", () => {
   it("gives no time near work, or too far from any station", async () => {
     const { ask, journeys_home } = await setUp();
     expect(await ask([office, remote, sameStation])).toMatchObject({
-      lastTrains: { [office]: undefined, [remote]: undefined, [sameStation]: undefined },
+      lastTrains: { [office]: {}, [remote]: {}, [sameStation]: {} },
     });
     expect(journeys_home).not.toHaveBeenCalled();
     await ask([remote], { maxAccessMins: 31 });
@@ -286,6 +290,45 @@ describe("finding last trains in the worker", () => {
     expect(journeys_home).toHaveBeenLastCalledWith(Uint16Array.of(1), 0, 64, 2);
     await ask([home], { includeHighSpeed: false });
     expect(journeys_home).toHaveBeenLastCalledWith(Uint16Array.of(1), 0, 4, 2);
+  });
+
+  it("finds the last Saturday train from Soho, wherever people work", async () => {
+    // The mask of a Saturday night, then of one with high-speed trains.
+    for (const [masks, saturday] of [[[4, 2], 2], [[68, 34], 32]] as const) {
+      const { ask, journeys_home } = await setUp({ masks: [...masks], near: [2, 3] });
+      journeys_home.mockImplementation((_home, _from, mask) =>
+        Uint16Array.from(night([mask === saturday ? "00:50" : "00:10", 40])),
+      );
+      const [lat, lng] = cellToLatLng(between);
+      expect(await ask([home], { pin: { label: "Work", lat, lng } })).toMatchObject({
+        lastTrains: {
+          [home]: {
+            weeknight: { leaveMins: at("00:07") },
+            // The trip from Soho starts at Tottenham Court Road.
+            saturday: { leaveMins: at("00:50") },
+          },
+        },
+      });
+      expect(journeys_home.mock.calls.map(([, from, mask]) => [from, mask])).toEqual([
+        [2, 2 * saturday],
+        [3, saturday],
+      ]);
+    }
+  });
+
+  it("gives no Saturday train near Soho, or with data from before them", async () => {
+    // This area is about 95 minutes from Soho on foot, and further from work.
+    for (const [masks, maxAccessMins, hasSaturday] of [
+      [[4, 2], 30, true],
+      [[4, 2], 100, false],
+      [[4, 4], 30, false],
+    ] as const) {
+      const { ask } = await setUp({ masks: [...masks] });
+      const answer = await ask([home], { maxAccessMins });
+      const { lastTrains } = answer as { lastTrains: Record<string, LastTrains> };
+      const { weeknight, saturday } = lastTrains[home]!;
+      expect([Boolean(weeknight), Boolean(saturday)]).toEqual([true, hasSaturday]);
+    }
   });
 
   it("finds stations by bike only if cycling is allowed", async () => {
@@ -327,7 +370,7 @@ describe("finding last trains in the worker", () => {
         Uint16Array.from(night([from === latest ? "00:30" : "00:10", 30])),
       );
       expect(await ask([home], { pin })).toMatchObject({
-        lastTrains: { [home]: { leaveMins: at("00:30") - walk } },
+        lastTrains: { [home]: { weeknight: { leaveMins: at("00:30") - walk } } },
       });
     }
   });
@@ -342,7 +385,7 @@ describe("finding last trains in the worker", () => {
         Uint16Array.from(night(["23:30", 40], from === 0 ? fromVictoria : ["00:10", 40])),
       );
       const answer = await ask([home], { pin });
-      return (answer as { lastTrains: Record<string, unknown> }).lastTrains[home];
+      return (answer as { lastTrains: Record<string, LastTrains> }).lastTrains[home]!.weeknight;
     };
     // Leave at 00:07 for Pimlico, or at 00:10 for the later train.
     expect(await last(["00:27", 40])).toEqual({ leaveMins: at("00:07") });
@@ -374,8 +417,8 @@ describe("finding last trains in the worker", () => {
     // the file downloads, which must not change the answer.
     const slow = ask([remote]);
     await setSpeed("faster");
-    expect(await slow).toMatchObject({ lastTrains: { [remote]: undefined } });
-    const known = { lastTrains: { [remote]: { leaveMins: at("00:29") } } };
+    expect(await slow).toMatchObject({ lastTrains: { [remote]: {} } });
+    const known = { lastTrains: { [remote]: { weeknight: { leaveMins: at("00:29") } } } };
     expect(await ask([remote])).toMatchObject(known);
   });
 
@@ -383,7 +426,7 @@ describe("finding last trains in the worker", () => {
     const { ask } = await setUp({ isDamaged: true });
     expect(await ask([home])).toMatchObject({
       type: "LAST_TRAINS_RESULT",
-      lastTrains: { [home]: undefined },
+      lastTrains: { [home]: {} },
     });
   });
 

@@ -8,6 +8,7 @@ import {
   type QuickTripPlaceTime,
 } from "../../worker/types";
 import { describeTrips, notes, tripsStatusText } from "../figureInfo";
+import { formatLastTrain } from "../lastTrainLine";
 import { loadingSection, type Section } from "./fold";
 
 function Trip({
@@ -30,6 +31,7 @@ function Trip({
 export function getQuickTripsSection({
   details,
   mode: chosen,
+  lastTrain,
 }: AreaDetailsView): Section | null {
   const key = "quick-trips";
   if (details.loading) return loadingSection(key, "Quick Trips");
@@ -69,7 +71,11 @@ export function getQuickTripsSection({
     // Save the short closed line for the places, unless there are none.
     line: line || `${SATURDAY_HOME_LABEL} ${homeTime}`,
     value: trips.hint,
-    note: `${trips.note}\n\n${notes.saturdayHome}`,
+    note: [
+      trips.note,
+      notes.saturdayHome,
+      ...(lastTrain?.saturday ? [notes.lastSaturdayTrain] : []),
+    ].join("\n\n"),
     content: (
       <section className="inspector-section inspector-quick-trips">
         <strong className="inspector-quick-trips__value">
@@ -85,6 +91,11 @@ export function getQuickTripsSection({
         ))}
         {!status && (
           <Trip kind="saturday" label={SATURDAY_HOME_LABEL} time={homeTime} />
+        )}
+        {!status && lastTrain?.saturday && (
+          <div className="inspector-quick-trips__last">
+            {formatLastTrain(lastTrain.saturday, "Saturday", "from Soho")}
+          </div>
         )}
       </section>
     ),

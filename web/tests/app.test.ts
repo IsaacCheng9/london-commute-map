@@ -10095,7 +10095,7 @@ describe("Best match weights, export, and saved searches integration", () => {
   }
 
   async function sendLastTrain(leaveMins: number, asked = lastTrainRequests.at(-1)!) {
-    const lastTrains = Object.fromEntries(asked.h3Indexes.map((id) => [id, { leaveMins }]));
+    const lastTrains = Object.fromEntries(asked.h3Indexes.map((id) => [id, { weeknight: { leaveMins } }]));
     await reply({ type: "LAST_TRAINS_RESULT", requestId: asked.requestId, lastTrains });
     await settle();
   }
