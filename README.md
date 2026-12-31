@@ -141,7 +141,7 @@ flowchart LR
 1. Once a week, the pipeline reads timetables for one ordinary weekday and Saturday, and works out walks, cycle rides and drives to each station along real streets.
 2. Your browser downloads the results and finds the routes itself, so moving a slider needs no server.
 3. For each area, the engine takes the shortest journey from door to door that arrives in the 30 minutes before your chosen time. That includes the walk to the station, reaching the platform and changing trains.
-4. It then replays that commute over 50 or 100 simulated days. Trains on the same line tend to be late together, and any train can be cancelled.
+4. It then replays that commute over 50 or 100 simulated days. It assumes that trains on the same line tend to be late together, and that any train can be cancelled.
 
 | Folder | Contents |
 | --- | --- |
@@ -160,7 +160,7 @@ Every change of workplace or time needs a route from about 38,000 areas, and ask
 
 ### Simulating Bad Days
 
-Published figures give a line's typical delays, not what they do to a journey with two changes. So the engine replays each commute over 100 days, or 50 with buses, missing connections and rerouting as a person would. Trains on a line tend to be late together (a one-factor Gaussian copula with `rho = 0.75`), while each is cancelled on its own. Each line and train gets an even spread of good and bad days instead of purely random ones, and the same seed every time, so the map never changes by itself. A rail map takes about a tenth of a second. With different random numbers, its bad days would move by 1.3 minutes on average.
+Published figures give a line's typical delays, not what they do to a journey with two changes. So the engine replays each commute over 100 days, or 50 with buses, missing connections and rerouting as a person would. It assumes that trains on a line tend to be late together (a one-factor Gaussian copula with `rho = 0.75`), which [live recordings will test](docs/experiments/linked-delays.md), and that each is cancelled on its own. Each line and train gets an even spread of good and bad days instead of purely random ones, and the same seed every time, so the map never changes by itself. A rail map takes about a tenth of a second. With different random numbers, its bad days would move by 1.3 minutes on average.
 
 ### Adding Buses Without Slowing the Trains
 
