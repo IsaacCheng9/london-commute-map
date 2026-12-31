@@ -6,8 +6,10 @@ import { createComparedAreas } from "./app/comparedAreas";
 import { createHome } from "./app/home";
 import { createMapPick } from "./app/mapPick";
 import { createMapView } from "./app/mapView";
+import { withoutMissingFigures, withoutTotals } from "./app/missingFigures";
 import { createPhoneBar, type PhoneChip } from "./app/phoneBar";
 import { createPlaceSearch } from "./app/placeSearch";
+import { createSettings } from "./app/settings";
 import { createStatusPills } from "./app/statusPills";
 import { createSavedFlats } from "./app/savedFlats";
 import { createSheets } from "./app/sheets";
@@ -32,14 +34,12 @@ import {
 import {
   MAX_COMPARED_HEXES,
   cleanQuickTripName,
-  createInitialAppState,
   type AppState,
 } from "./state/appState";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
 import {
   hasUrlState,
-  parseUrlState,
   serializeUrlState,
   writeUrlState,
 } from "./state/urlState";
@@ -58,12 +58,7 @@ import {
   type SavedSearch,
 } from "./ui/savedSearches";
 import { setRideSource } from "./ui/trainFrequency";
-import { createTravelMenus, type TravelOptions } from "./ui/travelMenus";
-import {
-  DEFAULT_SHORTLIST_WEIGHTS,
-  getShortlistWeightPresetId,
-  type ShortlistWeights,
-} from "./ui/shortlistPanel";
+import { createTravelMenus } from "./ui/travelMenus";
 import { buildLocalPlaces } from "./ui/search";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
 import {
@@ -84,9 +79,7 @@ import {
   type PinInput,
   type QuickCheckTrips,
   type QuickTripPlaceTime,
-  type ReliabilityMode,
   type RentBedroomBand,
-  type SchoolKey,
   type SnapshotExtras,
   type WeekdayTrip,
 } from "./worker/types";
@@ -94,17 +87,6 @@ import {
   RouterWorkerClient,
   SupersededRequestError,
 } from "./worker/workerClient";
-
-/** Swap choices that need total costs for the usual ones. */
-function withoutTotals({
-  overlayMode,
-  shortlistSort,
-}: AppState): Pick<AppState, "overlayMode" | "shortlistSort"> {
-  return {
-    overlayMode: overlayMode === "total" ? "commute" : overlayMode,
-    shortlistSort: shortlistSort === "total" ? "rent" : shortlistSort,
-  };
-}
 
 /** Longer than most details take, so that few areas are drawn twice. */
 const EARLY_DETAILS_MS = 50;
@@ -201,93 +183,6 @@ function bootstrap(): void {
     }
   }
 
-  function applySavedSearch(search: Pick<SavedSearch, "query">): void {
-    const parsed = parseUrlState(search.query, createInitialAppState());
-    const target = serializeUrlState(parsed);
-    if (
-      state.interactionMode === "inspect" &&
-      serializeUrlState(state) !== target &&
-      serializeUrlState({ ...state, quickTripPlaces: parsed.quickTripPlaces }) === target
-    ) {
-      locationSearch.clear();
-      setQuickTripPlaces(parsed.quickTripPlaces);
-      return;
-    }
-    const { overlayMode, shortlistSort } = lacksTotals(state.areaFigures)
-      ? withoutTotals(parsed)
-      : parsed;
-    const coercedOverlayMode: MapOverlayMode =
-      !state.hasCrime && overlayMode === "crime" ? "commute" : overlayMode;
-    const coercedMaxCrimePer1k: number | null = !state.hasCrime
-      ? null
-      : parsed.maxCrimePer1k;
-    const coercedShortlistWeights: ShortlistWeights =
-      !state.hasCrime &&
-      getShortlistWeightPresetId(parsed.shortlistWeights) === "safety"
-        ? DEFAULT_SHORTLIST_WEIGHTS
-        : parsed.shortlistWeights;
-    const comparisonOpen =
-      parsed.comparedHexIds.length >= 2 && !isMobileViewport();
-
-    // Close the sheet through its toggle so mobile focus lands on the chip.
-    if (state.mobileSheetExpanded) {
-      toggleMobileFiltersSheet();
-    }
-    // Collapse Top areas because both panels share the same desktop space.
-    if (comparisonOpen) {
-      shortlistPanel.collapse();
-    }
-    comparedAreas.pauseExplaining();
-    comparedAreas.forgetDetails();
-    setState({
-      mode: parsed.mode,
-      trip: parsed.trip,
-      morningArriveMins: parsed.morningArriveMins,
-      eveningDepartMins: parsed.eveningDepartMins,
-      maxCutoffMins: parsed.maxCutoffMins,
-      ...chooseAccess(parsed, state),
-      drivesFailed: false,
-      walkSpeed: parsed.walkSpeed,
-      maxChanges: parsed.maxChanges,
-      includeBuses: parsed.includeBuses,
-      includeHighSpeed: parsed.includeHighSpeed,
-      maxRentGbp: parsed.maxRentGbp,
-      rentBedrooms: parsed.rentBedrooms,
-      maxCrimePer1k: coercedMaxCrimePer1k,
-      areaLimits: parsed.areaLimits,
-      schoolKey: parsed.schoolKey,
-      officeDays: parsed.officeDays,
-      railcard: parsed.railcard,
-      parkingGbp: parsed.parkingGbp,
-      shortlistSort,
-      shortlistWeights: coercedShortlistWeights,
-      overlayMode: coercedOverlayMode,
-      showTransitLines: parsed.showTransitLines,
-      coupleMode: parsed.coupleMode,
-      pinA: parsed.pinA,
-      pinB: parsed.pinB,
-      interactionMode: "inspect",
-      selectedHexId: parsed.selectedHexId,
-      comparedHexIds: parsed.comparedHexIds,
-      quickTripPlaces: parsed.quickTripPlaces,
-      comparedExplanations: {},
-      comparisonOpen,
-      explanation: null,
-    });
-    locationSearch.clear();
-    mapController.setInteractionMode("inspect");
-    mapController.setOverlayMode(coercedOverlayMode);
-    mapController.setTransitLinesVisible(parsed.showTransitLines);
-    mapController.setSelectedHex(parsed.selectedHexId);
-    mapController.setRouteOverlay(null);
-    inspectorCard.hide();
-    if (!routingReady) {
-      refreshVisualLayers();
-      return;
-    }
-    void recomputeIsochrone();
-  }
-
   const mapView = createMapView({
     mapEl,
     panelEl,
@@ -299,6 +194,31 @@ function bootstrap(): void {
     onPinDropped: (...pin) => mapPick.onPinDropped(...pin),
   });
   const { mapController, flyTo, keepPlacesInView } = mapView;
+
+  const settings = createSettings({
+    setState,
+    mapController,
+    clearSearch: () => locationSearch.clear(),
+    collapseTopAreas: () => shortlistPanel.collapse(),
+    resetTopAreas: () => shortlistPanel.reset(),
+    isRoutingReady: () => routingReady,
+    areExtrasLoading: () => extrasLoading,
+    hasValidIsochrone: () => hasValidIsochrone,
+    hasAllowedAreas: () => allowedAreas !== null,
+    pauseExplaining: () => comparedAreas.pauseExplaining(),
+    forgetDetails: () => comparedAreas.forgetDetails(),
+    hideDetails: () => inspectorCard.hide(),
+    updateDetails,
+    setQuickTripPlaces,
+    toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
+    clearOldTotalsSoon,
+    refreshControlPanel,
+    refreshVisualLayers,
+    refreshTotals,
+    recomputeIsochrone,
+  });
+  const { applySavedSearch, changeMode, changeOverlay } = settings;
+  const { getSchoolKey, onSchoolChange, onTravelChange } = settings;
 
   const controlPanel = new ControlPanel(panelEl, {
     onModeChange: changeMode,
@@ -439,67 +359,7 @@ function bootstrap(): void {
       writeUrlState(state);
       return copyTextToClipboard(window.location.href);
     },
-    onReset: () => {
-      const defaults = createInitialAppState();
-      const onlyQuickTrips =
-        state.quickTripPlaces.length > 0 &&
-        !serializeUrlState({ ...state, quickTripPlaces: [] });
-      comparedAreas.pauseExplaining();
-      comparedAreas.forgetDetails();
-      setState({
-        mode: defaults.mode,
-        trip: defaults.trip,
-        morningArriveMins: defaults.morningArriveMins,
-        eveningDepartMins: defaults.eveningDepartMins,
-        maxCutoffMins: defaults.maxCutoffMins,
-        accessMode: defaults.accessMode,
-        maxAccessMins: defaults.maxAccessMins,
-        drivesFailed: false,
-        walkSpeed: defaults.walkSpeed,
-        maxChanges: defaults.maxChanges,
-        includeBuses: defaults.includeBuses,
-        includeHighSpeed: defaults.includeHighSpeed,
-        maxRentGbp: defaults.maxRentGbp,
-        rentBedrooms: defaults.rentBedrooms,
-        maxCrimePer1k: defaults.maxCrimePer1k,
-        areaLimits: defaults.areaLimits,
-        schoolKey: defaults.schoolKey,
-        officeDays: defaults.officeDays,
-        railcard: defaults.railcard,
-        parkingGbp: defaults.parkingGbp,
-        shortlistSort: defaults.shortlistSort,
-        shortlistWeights: defaults.shortlistWeights,
-        overlayMode: defaults.overlayMode,
-        showTransitLines: defaults.showTransitLines,
-        coupleMode: defaults.coupleMode,
-        pinA: defaults.pinA,
-        pinB: defaults.pinB,
-        interactionMode: defaults.interactionMode,
-        selectedHexId: defaults.selectedHexId,
-        comparedHexIds: defaults.comparedHexIds,
-        quickTripPlaces: defaults.quickTripPlaces,
-        comparedExplanations: defaults.comparedExplanations,
-        comparisonOpen: defaults.comparisonOpen,
-        explanation: null,
-      });
-      locationSearch.clear();
-      shortlistPanel.reset();
-      mapController.setInteractionMode(defaults.interactionMode);
-      mapController.setOverlayMode(defaults.overlayMode);
-      mapController.setTransitLinesVisible(defaults.showTransitLines);
-      mapController.setSelectedHex(null);
-      mapController.setRouteOverlay(null);
-      inspectorCard.hide();
-      if (onlyQuickTrips) {
-        refreshControlPanel();
-        return;
-      }
-      if (!routingReady) {
-        refreshVisualLayers();
-        return;
-      }
-      void recomputeIsochrone();
-    },
+    onReset: () => settings.resetSettings(),
     onSaveSearch: (name: string) => {
       const result = saveSavedSearch(
         {
@@ -548,29 +408,6 @@ function bootstrap(): void {
   });
   controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
 
-  const getSchoolKey = () => state.schoolKey;
-  // Every choice is already loaded, so redraw the figures without routing.
-  const onSchoolChange = (schoolKey: SchoolKey) => {
-    setState({ schoolKey });
-    inspectorCard.setSchoolKey(schoolKey);
-    // School limits use the minimum rating, so the map may change too.
-    if (allowedAreas) refreshVisualLayers();
-    else refreshControlPanel();
-  };
-  const onTravelChange = (options: Partial<TravelOptions>) => {
-    setState(options);
-    inspectorCard.setTravelOptions(state);
-    refreshControlPanel();
-    // Keep the old totals on the map for a moment, so it does not flash. Let a
-    // second change share the first one's timer, or they could stay for long.
-    if (totalsDrawn) {
-      oldTotalsTimer ??= window.setTimeout(
-        () => refreshVisualLayers("totals"),
-        OLD_TOTALS_MS,
-      );
-    }
-    void refreshTotals();
-  };
   const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
   const getLastTrain = (h3Index: string) =>
     lastTrains.get(getLastTrainKey(h3Index));
@@ -976,6 +813,19 @@ function bootstrap(): void {
     }
   }
 
+  /**
+   * Keep the old totals on the map for a moment, so it does not flash. Let a
+   * second change share the first one's timer, or they could stay for long.
+   */
+  function clearOldTotalsSoon(): void {
+    if (totalsDrawn) {
+      oldTotalsTimer ??= window.setTimeout(
+        () => refreshVisualLayers("totals"),
+        OLD_TOTALS_MS,
+      );
+    }
+  }
+
   onStateChange((patch, previous) => {
     updateTotals(patch);
     const opened =
@@ -1008,15 +858,6 @@ function bootstrap(): void {
         state.maxCrimePer1k !== null ||
         Object.values(state.areaLimits).some((limit) => limit !== undefined))
     );
-  }
-
-  function changeOverlay(overlayMode: MapOverlayMode): void {
-    setState({ overlayMode });
-    mapController.setOverlayMode(overlayMode);
-    // The map may need to clear, or come back, until the figures arrive.
-    if (extrasLoading) refreshVisualLayers();
-    else refreshControlPanel();
-    void refreshTotals();
   }
 
   /**
@@ -1244,6 +1085,13 @@ function bootstrap(): void {
     inspectorCard.setCommuteByTime(state.engineSource === "demo" ? null : times);
   }
 
+  /** Redraw one thing in the area details, keeping the rest in place. */
+  function updateDetails(only: "mode" | "school" | "travel"): void {
+    if (only === "mode") inspectorCard.setMode(state.mode);
+    else if (only === "school") inspectorCard.setSchoolKey(state.schoolKey);
+    else inspectorCard.setTravelOptions(state);
+  }
+
   /** Return whether the open area's details are for the current settings. */
   function hasCurrentDetails(): boolean {
     return (
@@ -1294,15 +1142,6 @@ function bootstrap(): void {
     );
     void loadNearestPlaces();
     void loadCommuteByTime();
-  }
-
-  /** Switch between Scheduled, P50 and P90, keeping open details in place. */
-  function changeMode(mode: ReliabilityMode): void {
-    if (mode === state.mode) return;
-    setState({ mode });
-    inspectorCard.setMode(mode);
-    // Areas already hold all three times, but the best route can differ.
-    void recomputeIsochrone({ silent: hasValidIsochrone });
   }
 
   async function recomputeIsochrone(options?: {
@@ -1709,31 +1548,16 @@ function bootstrap(): void {
     const hasCycles = extras.hasCycles ?? state.hasCycles;
     const hasCrime = extras.hasCrime ?? state.hasCrime;
     const areaFigures = extras.areaFigures ?? null;
-    const { overlayMode, shortlistSort } = lacksTotals(areaFigures)
-      ? withoutTotals(state)
-      : state;
-    const coercedOverlayMode: MapOverlayMode =
-      !hasCrime && overlayMode === "crime" ? "commute" : overlayMode;
-    const coercedMaxCrimePer1k: number | null = !hasCrime
-      ? null
-      : state.maxCrimePer1k;
-    const coercedShortlistWeights: ShortlistWeights =
-      !hasCrime &&
-      getShortlistWeightPresetId(state.shortlistWeights) === "safety"
-        ? DEFAULT_SHORTLIST_WEIGHTS
-        : state.shortlistWeights;
-    const overlayChanged = coercedOverlayMode !== state.overlayMode;
+    const shown = withoutMissingFigures(state, { hasCrime, areaFigures });
+    const overlayChanged = shown.overlayMode !== state.overlayMode;
     setState({
       hasCycles,
       hasCrime,
       areaFigures,
       ...chooseAccess(state, { hasCycles, hasDrives: state.hasDrives }),
-      overlayMode: coercedOverlayMode,
-      maxCrimePer1k: coercedMaxCrimePer1k,
-      shortlistSort,
-      shortlistWeights: coercedShortlistWeights,
+      ...shown,
     });
-    if (overlayChanged) mapController.setOverlayMode(coercedOverlayMode);
+    if (overlayChanged) mapController.setOverlayMode(shown.overlayMode);
   }
 
   workerClient.onExtrasReady((extras, crimeRates) => {
