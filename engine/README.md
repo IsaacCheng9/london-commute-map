@@ -29,7 +29,7 @@ It does three things:
 
 - On each simulated day, people set off for the planned journey, then take whatever gets them there first. A delay counts in full, and a day is never quicker than planned.
 - Trains can be caught up to 30 minutes late. A day counts as out of reach if it arrives over 45 minutes after the chosen time to work, or 90 minutes after the planned time home. A journey with no limit on changes can take more of them on such a day.
-- It simulates 100 days by default, and the map asks for 50 with buses. Each line and trip gets an even spread of good and bad days, and a fixed seed gives the same results each time.
+- It simulates 100 days by default, and the map asks for 50 with buses. Each line and trip gets an even spread of good and bad days, which [halved the error from luck](../docs/experiments/simulated-days.md) along with more days. A fixed seed gives the same results each time.
 - Trips that share a delay profile tend to be late together (a one-factor Gaussian copula with `rho = 0.75`). Cancellations are separate for each trip.
 - The results are the scheduled, typical (P50) and bad-day (P90) times.
 
