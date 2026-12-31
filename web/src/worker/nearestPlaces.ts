@@ -1,3 +1,4 @@
+import { sha256, sha256Hex } from "./compactFiles";
 import {
   fetchBinaryAssetWithTimeout,
   LCMN_V3_SCHOOL_COLUMNS,
@@ -88,10 +89,6 @@ export function parsePlaces(
   };
 }
 
-async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
-}
-
 /**
  * Download the names behind the walking times. Give none if the snapshot has
  * no usable file, and throw only if the download fails, so it can be retried.
@@ -113,10 +110,7 @@ export async function loadNearestPlaces(
   );
   try {
     // Two builds can have the same neighbourhood.bin but different names.
-    const digest = Array.from(await sha256(packed), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
-    if (digest !== manifest.placesSha256) return noPlaces;
+    if ((await sha256Hex(packed)) !== manifest.placesSha256) return noPlaces;
     // Unpack here, because R2 doesn't mark the file as compressed.
     const unpacked = new Blob([packed as BlobPart])
       .stream()

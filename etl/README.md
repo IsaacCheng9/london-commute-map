@@ -526,6 +526,14 @@ uv run commute-etl snapshot build \
 
 `snapshot publish` validates a built directory and uploads it to Cloudflare R2 under `<prefix>/<snapshotId>/` (immutable cache) and, with `--update-latest`, `<prefix>/latest/` (5-minute cache). The `.bin` files are stored compressed with gzip (`places.bin` is a gzip file already), which browsers unpack as they download, so the first map appears sooner. `curl` needs `--compressed`. Publishing a snapshot without cycles, buses, crime, neighbourhood or place names also deletes any existing `h3_cycles.bin`, `timetable_buses.bin`, `h3_walks_buses.bin`, `crime.bin`, `neighbourhood.bin` or `places.bin` under the target prefixes.
 
+Publishing also uploads compact copies of the timetable, walking, cycling and delay files, such as `timetable.compact.bin`, which the website downloads instead of the originals. The five largest store each time or hexagon number as its difference from an earlier one, so gzip shrinks them from about 6.9 MB to 2.4 MB. `delays.bin` is copied as it is, so that it can be checked with them: trips refer to its profiles by position, and another snapshot can number them differently.
+
+- `compactFiles` in the published `manifest.json` lists, for each original, its SHA-256 and the steps that restore it: `[start, end, width, back]` means that each `width`-byte value between two positions is a difference from the value `back` bytes before it. [`compact.py`](src/commute_etl/compact.py) writes the copies, and [`compactFiles.ts`](../web/src/worker/compactFiles.ts) restores them.
+- The originals go up first, then `manifest.json`, then the compact copies. While `latest/` is being replaced, or if publishing stops half-way, the manifest therefore always matches the original or the compact copy of each of these files, and the website uses that one. `rents.bin`, `crime.bin` and `neighbourhood.bin` have no copy and aren't checked against the manifest. They list their figures by area, so a newer one can lack an area but can't give it another area's figure.
+- If the browser holds an older manifest than the files, the website loads everything once more without its cache. This doesn't cover the bus and cycling files, so those stay off until the page is reloaded once the browser's copy of the manifest expires, at most 5 minutes later.
+- Keep publishing the originals. Pages opened before this change, older versions of the site and anything that reads the files directly need them, and the website uses them when a compact copy is missing or doesn't match.
+- To go back to an older snapshot, publish its whole folder again, which also replaces the compact copies. If you copy the folder over `latest/` instead, delete any `*.compact.bin` files it doesn't have. The website ignores copies that the manifest doesn't list, but still downloads them.
+
 ```bash
 uv run commute-etl snapshot publish \
   --snapshot-dir ../build/snapshot \
