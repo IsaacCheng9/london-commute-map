@@ -2,6 +2,7 @@ import { cellToLatLng, latLngToCell } from "h3-js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
+import { createHome } from "./app/home";
 import { createMapPick } from "./app/mapPick";
 import { createMapView } from "./app/mapView";
 import { createPhoneBar, type PhoneChip } from "./app/phoneBar";
@@ -42,9 +43,6 @@ import {
   CURRENT_HOME_STORAGE_KEY,
   getHomeHex,
   readCurrentHome,
-  saveCurrentHome,
-  type CurrentHome,
-  type HomeDetails,
 } from "./state/currentHome";
 import {
   FLATS_STORAGE_KEY,
@@ -204,7 +202,6 @@ function bootstrap(): void {
   let lastTrainsRequest = "";
   /** The open area's Scheduled times, which are missing while they load. */
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
-  let homeRequest = "";
   const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
   const flatStore = new FlatStore();
@@ -1058,20 +1055,23 @@ function bootstrap(): void {
     return [...new Set([...areas, ...onMap])];
   }
 
-  function setHome(home: CurrentHome | null): void {
-    saveCurrentHome(home);
-    useHome(home);
-  }
-
-  /** Switch home, keeping its details when only the cost changes. */
-  function useHome(home: CurrentHome | null): void {
-    const moved =
-      !home || !state.home || getHomeHex(home) !== getHomeHex(state.home);
-    if (moved) homeRequest = "";
-    setState({ home, ...(moved ? { homeDetails: undefined } : {}) });
-    showHome();
-    void refreshHome();
-  }
+  /** Which settings the areas on the map were worked out for. */
+  const times = {
+    get revision() {
+      return revision;
+    },
+    isCurrent: () => isochroneRevision === revision,
+  };
+  const home = createHome({
+    setState,
+    workerClient,
+    controlPanel,
+    times,
+    getRouteRequest,
+    showHomeInDetails: (view) => inspectorCard.setHome(view),
+    refreshComparisonPanel,
+  });
+  const { setHome, useHome, showHome, refreshHome } = home;
 
   // Follow other tabs, so that editing home here cannot bring back an old one.
   window.addEventListener("storage", ({ key }) => {
@@ -1084,52 +1084,6 @@ function bootstrap(): void {
       showFlats();
     }
   });
-
-  function showHome(): void {
-    controlPanel.currentHome.update(state);
-    inspectorCard.setHome(state);
-    refreshComparisonPanel("home");
-  }
-
-  /**
-   * Explain home with the current settings, unless that is already done or
-   * nothing on screen would show it.
-   */
-  async function refreshHome(): Promise<void> {
-    const { home, homeDetails: known, cells } = state;
-    if (
-      !home ||
-      (known && known !== "failed") ||
-      state.loading ||
-      isochroneRevision !== revision
-    ) {
-      return;
-    }
-    const h3Index = getHomeHex(home);
-    const request = `${revision} ${h3Index}`;
-    let homeDetails: HomeDetails = "off-map";
-    if (cells.some((cell) => cell.h3Index === h3Index)) {
-      const shown = state.explanation !== null || state.comparisonOpen;
-      if (!shown || request === homeRequest) return;
-      homeRequest = request;
-      try {
-        homeDetails = await workerClient.explainHome({
-          h3Index,
-          ...getRouteRequest(),
-        });
-      } catch (error) {
-        if (error instanceof SupersededRequestError) return;
-        homeDetails = "failed";
-      }
-      if (request !== homeRequest) return;
-      homeRequest = "";
-    } else if (state.busesLoading && state.includeBuses) {
-      // Buses can still add areas that have no station.
-      return;
-    }
-    setState({ homeDetails });
-    showHome();
-  }
 
   /** Show new names and removals at once, then time any added places. */
   function setQuickTripPlaces(quickTripPlaces: readonly PinInput[]): void {
@@ -1928,7 +1882,7 @@ function bootstrap(): void {
       pendingSelectionFocus = null;
     }
     const current = ++revision;
-    homeRequest = "";
+    home.forgetRequest();
     // The worker drops an unfinished chart for a new map, so ask again.
     if (byTime?.times === undefined) byTime = undefined;
     isochroneInFlight = true;
