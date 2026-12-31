@@ -5,6 +5,10 @@ import {
   type RouteCostOptions,
 } from "./monthlyCost";
 
+/** Say which end of the trip has the drive. */
+export const describeDrive = (homebound = false): string =>
+  `driving ${homebound ? "from" : "to"} the station`;
+
 /**
  * Compare a route that uses high-speed trains with the best one that doesn't,
  * because the time saved can cost far more. Return null for other routes.
@@ -24,9 +28,14 @@ export function describeNormalRoute(
       : `travel ${formatMonthlyGbp(gbp, upTo).replace("Up", "up")}`;
   // Driving can make this route the quicker one, which looks wrong unless the
   // line says so.
-  const startsDriving = (["pinAAccessMode", "pinBAccessMode"] as const).some(
+  const [drivesA, drivesB] = (["pinAAccessMode", "pinBAccessMode"] as const).map(
     (way) => normalRoute[way] === "drive" && details[way] !== "drive",
   );
-  const drive = startsDriving ? "driving to the station, " : "";
+  const workplace =
+    drivesA && drivesB ? "both workplaces" : `workplace ${drivesB ? "B" : "A"}`;
+  const drive =
+    drivesA || drivesB
+      ? `${describeDrive(options.homebound)}${twoWorkplaces ? ` for ${workplace}` : ""}, `
+      : "";
   return `Without high-speed trains: ${normalRoute.mins} min, ${drive}${price}`;
 }

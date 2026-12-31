@@ -118,6 +118,19 @@ describe("the route without high-speed trains", () => {
     expect(describeRoute()).toBeNull();
   });
 
+  const describeWays = (
+    shown: Partial<HexExplanation>,
+    normal: Partial<HexExplanation>,
+    { two = true, homebound = false } = {},
+  ) => {
+    const { normalRoute } = explain([tube]);
+    const details = {
+      ...shown,
+      normalRoute: { ...normalRoute, pinBLegs: [tube], ...normal },
+    } as HexExplanation;
+    return describeNormalRoute(details, two, { officeDays: 5, homebound });
+  };
+
   it.each([
     ["walk", "drive", true],
     ["drive", "drive", false],
@@ -125,14 +138,22 @@ describe("the route without high-speed trains", () => {
     ["walk", "walk", false],
   ] as const)("says if it drives where the route shown doesn't (%s, then %s)", (shown, normal, says) => {
     for (const pin of ["pinAAccessMode", "pinBAccessMode"] as const) {
-      const { normalRoute } = explain([tube]);
-      const details = {
-        [pin]: shown,
-        normalRoute: { ...normalRoute, pinBLegs: [tube], [pin]: normal },
-      } as unknown as HexExplanation;
-      const line = describeNormalRoute(details, true, { officeDays: 5 });
-      expect(line?.includes("33 min, driving to the station, ")).toBe(says);
+      const line = describeWays({ [pin]: shown }, { [pin]: normal });
+      expect(line?.includes("driving")).toBe(says);
     }
+  });
+
+  it("says which journey drives, and at which end", () => {
+    const [a, b] = [{ pinAAccessMode: "drive" }, { pinBAccessMode: "drive" }] as const;
+    expect(describeWays({}, a, { two: false })).toContain(
+      "33 min, driving to the station, travel",
+    );
+    expect(describeWays({}, a)).toContain("driving to the station for workplace A, ");
+    expect(describeWays({}, b)).toContain("driving to the station for workplace B, ");
+    expect(describeWays(a, { ...a, ...b })).toContain("for workplace B, ");
+    expect(describeWays({}, { ...a, ...b }, { homebound: true })).toContain(
+      "driving from the station for both workplaces, ",
+    );
   });
 });
 
