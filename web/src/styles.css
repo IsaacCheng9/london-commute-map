@@ -1542,6 +1542,8 @@ body {
   overflow-y: auto;
   /* Redrawing would move the content, as Chrome follows a pressed button. */
   overflow-anchor: none;
+  /* Leave room for the focus ring when a control scrolls into view. */
+  scroll-padding-block: 8px;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
