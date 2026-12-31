@@ -6,6 +6,7 @@ import {
   loadRemoteSnapshots,
   type RemoteBusSnapshotBundle,
   type RemoteSnapshotBundle,
+  type SnapshotManifest,
 } from "./snapshotClient";
 import { getAreaTravel } from "../ui/monthlyCost";
 import {
@@ -41,6 +42,7 @@ export interface RouterWorkerDeps {
   readonly loadSnapshots?: (baseUrl: string) => Promise<RemoteSnapshotBundle>;
   readonly loadBusSnapshots?: (
     baseUrl: string,
+    manifest?: SnapshotManifest,
   ) => Promise<RemoteBusSnapshotBundle>;
   readonly importWasm?: (url: string) => Promise<WasmRouterBindings>;
   readonly loadPlaces?: typeof loadNearestPlaces;
@@ -70,7 +72,8 @@ export function createRouterWorkerHandler(
     deps.loadSnapshots ?? ((baseUrl: string) => loadRemoteSnapshots(baseUrl));
   const loadBusSnapshots =
     deps.loadBusSnapshots ??
-    ((baseUrl: string) => loadRemoteBusSnapshots(baseUrl));
+    ((baseUrl: string, manifest?: SnapshotManifest) =>
+      loadRemoteBusSnapshots(baseUrl, fetch, manifest));
   const importWasm =
     deps.importWasm ??
     ((url: string) =>
@@ -166,7 +169,7 @@ export function createRouterWorkerHandler(
     sourceRailEngine: WasmEngine,
   ): Promise<void> {
     try {
-      const bus = await loadBusSnapshots(baseUrl);
+      const bus = await loadBusSnapshots(baseUrl, snapshots.manifest);
       if (generation !== initGeneration) {
         return;
       }

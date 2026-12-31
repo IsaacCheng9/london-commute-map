@@ -2,13 +2,10 @@
 const WINDOW_MASKS_OFFSET = 95;
 
 /**
- * Read the small timetable shared with the engine, which has two weekday
- * trips, or pass window masks to change when they run. Work with and without
- * a browser environment, like `readStylesCss`.
+ * Read a golden file shared with the engine. Work with and without a browser
+ * environment, like `readStylesCss`.
  */
-export async function readGoldenTimetable(
-  windowMasks?: readonly [number, number],
-): Promise<Uint8Array> {
+export async function readGoldenFile(name: string): Promise<Uint8Array> {
   const nodeFsModule = "node:fs";
   const nodePathModule = "node:path";
   const nodeUrlModule = "node:url";
@@ -22,14 +19,25 @@ export async function readGoldenTimetable(
   const { fileURLToPath } = (await import(nodeUrlModule)) as {
     fileURLToPath(url: string): string;
   };
-  const bytes = new Uint8Array(
+  return new Uint8Array(
     readFileSync(
       resolve(
         dirname(fileURLToPath(import.meta.url)),
-        "../../engine/router-core/tests/golden/timetable.bin",
+        "../../engine/router-core/tests/golden",
+        name,
       ),
     ),
   );
+}
+
+/**
+ * Read the small timetable shared with the engine, which has two weekday
+ * trips, or pass window masks to change when they run.
+ */
+export async function readGoldenTimetable(
+  windowMasks?: readonly [number, number],
+): Promise<Uint8Array> {
+  const bytes = await readGoldenFile("timetable.bin");
   if (windowMasks) bytes.set(windowMasks, WINDOW_MASKS_OFFSET);
   return bytes;
 }

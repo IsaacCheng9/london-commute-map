@@ -1729,7 +1729,9 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       },
     );
 
-    expect(requestedUrls.sort()).toEqual([
+    expect(
+      requestedUrls.filter((url) => !url.endsWith(".compact.bin")).sort(),
+    ).toEqual([
       "https://r2.example.test/v1/h3_walks_buses.bin",
       "https://r2.example.test/v1/timetable_buses.bin",
     ]);

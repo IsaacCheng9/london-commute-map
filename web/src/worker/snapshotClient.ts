@@ -1,4 +1,9 @@
 import { getResolution, isValidCell } from "h3-js";
+import {
+  restoreCompactBytes,
+  sha256Hex,
+  type CompactFile,
+} from "./compactFiles";
 import { parseRentTrends, type RentTrend } from "./rentTrends";
 
 export type SnapshotMagic =
@@ -181,6 +186,8 @@ export interface SnapshotManifest {
   readonly rentTrends?: ReadonlyMap<string, RentTrend>;
   /** H3 cell of each rail station, in the order of the walk table. */
   readonly stationAreas?: readonly string[];
+  /** Files that also have a compact copy, by the original's name. */
+  readonly compactFiles?: Readonly<Record<string, CompactFile>>;
   readonly sources?: Readonly<Record<string, string>>;
 }
 
@@ -1040,7 +1047,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
   }
 
   const rentTrends = parseRentTrends(raw.rentTrends);
-  const { stationAreas } = raw;
+  const { compactFiles, stationAreas } = raw;
 
   return {
     schemaVersion: SNAPSHOT_MANIFEST_SCHEMA_VERSION,
@@ -1058,6 +1065,9 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     ...(placesSha256 !== undefined ? { placesSha256 } : {}),
     ...(rentTrends ? { rentTrends } : {}),
     ...(Array.isArray(stationAreas) ? { stationAreas } : {}),
+    ...(isPlainObject(compactFiles)
+      ? { compactFiles: compactFiles as Record<string, CompactFile> }
+      : {}),
     ...(sources ? { sources } : {}),
   };
 }
@@ -1110,6 +1120,41 @@ async function fetchBinaryAsset(
   return new Uint8Array(await response.arrayBuffer());
 }
 
+/**
+ * Fetch a file's compact copy and restore it, or fetch the original if there
+ * is no copy or it isn't from the manifest's snapshot. Throw if neither is.
+ */
+async function fetchCompactAsset(
+  url: string,
+  manifest:
+    | SnapshotManifest
+    | undefined
+    | Promise<SnapshotManifest | undefined>,
+  fetchImpl: typeof fetch,
+): Promise<Uint8Array> {
+  // Don't wait for the manifest to say whether there is a compact copy.
+  const compact = fetchBinaryAsset(
+    url.replace(/\.bin$/, ".compact.bin"),
+    fetchImpl,
+  ).catch(() => undefined);
+  const file =
+    (await manifest)?.compactFiles?.[url.slice(url.lastIndexOf("/") + 1)];
+  // Browsers can't check files on a page served over plain HTTP.
+  if (!file || !globalThis.crypto?.subtle) {
+    return fetchBinaryAsset(url, fetchImpl);
+  }
+  const restored = await compact;
+  if (restored) {
+    restoreCompactBytes(restored, file.steps);
+    if ((await sha256Hex(restored)) === file.sha256) return restored;
+  }
+  const original = await fetchBinaryAsset(url, fetchImpl);
+  if ((await sha256Hex(original)) !== file.sha256) {
+    throw new Error(`Snapshot asset ${url} doesn't match its manifest.`);
+  }
+  return original;
+}
+
 async function fetchOptionalManifest(
   url: string,
   fetchImpl: typeof fetch,
@@ -1129,11 +1174,12 @@ async function fetchOptionalManifest(
 
 async function fetchOptionalCycles(
   url: string,
+  manifest: SnapshotManifest,
   fetchImpl: typeof fetch,
 ): Promise<{ bytes: Uint8Array; snapshot: H3WalkSnapshot } | undefined> {
   // Missing or malformed cycling access tables degrade gracefully to walk-only.
   try {
-    const bytes = await fetchBinaryAsset(url, fetchImpl);
+    const bytes = await fetchCompactAsset(url, manifest, fetchImpl);
     const snapshot = parseH3WalksBinary(bytes);
     return { bytes, snapshot };
   } catch {
@@ -1221,7 +1267,7 @@ export async function loadRemoteSnapshots(
   );
   const cyclesPromise = manifestPromise.then((manifest) =>
     manifest?.hasCycles === true
-      ? fetchOptionalCycles(`${trimmed}/h3_cycles.bin`, fetchImpl)
+      ? fetchOptionalCycles(`${trimmed}/h3_cycles.bin`, manifest, fetchImpl)
       : undefined,
   );
   const crimePromise = manifestPromise.then((manifest) =>
@@ -1252,9 +1298,9 @@ export async function loadRemoteSnapshots(
     crime,
     neighbourhood,
   ] = await Promise.all([
-    fetchBinaryAsset(`${trimmed}/timetable.bin`, fetchImpl),
+    fetchCompactAsset(`${trimmed}/timetable.bin`, manifestPromise, fetchImpl),
     fetchBinaryAsset(`${trimmed}/delays.bin`, fetchImpl),
-    fetchBinaryAsset(`${trimmed}/h3_walks.bin`, fetchImpl),
+    fetchCompactAsset(`${trimmed}/h3_walks.bin`, manifestPromise, fetchImpl),
     fetchBinaryAsset(`${trimmed}/rents.bin`, fetchImpl),
     manifestPromise,
     cyclesPromise,
@@ -1302,11 +1348,12 @@ export async function loadRemoteSnapshots(
 export async function loadRemoteBusSnapshots(
   baseUrl: string,
   fetchImpl: typeof fetch = fetch,
+  manifest?: SnapshotManifest,
 ): Promise<RemoteBusSnapshotBundle> {
   const trimmed = baseUrl.replace(/\/+$/, "");
   const [timetableBytes, walksBytes] = await Promise.all([
-    fetchBinaryAsset(`${trimmed}/timetable_buses.bin`, fetchImpl),
-    fetchBinaryAsset(`${trimmed}/h3_walks_buses.bin`, fetchImpl),
+    fetchCompactAsset(`${trimmed}/timetable_buses.bin`, manifest, fetchImpl),
+    fetchCompactAsset(`${trimmed}/h3_walks_buses.bin`, manifest, fetchImpl),
   ]);
 
   const timetable = parseTimetableHeader(timetableBytes);
