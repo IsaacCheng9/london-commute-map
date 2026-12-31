@@ -18,23 +18,30 @@ NORTH: Box = (0, 1000, -1000, 1000)
 EAST: Box = (-1000, 1000, 0, 1000)
 
 
-def _map(path: Path, *shapes: tuple[str, Box], street: bool = True) -> Path:
+def _map(
+    path: Path,
+    *shapes: tuple[str, Box],
+    street: bool = True,
+    centres: tuple[tuple[float, float], ...] = ((LAT, LON),),
+) -> Path:
     """Write a street map of boxes with tags such as `leisure=park;name=A`.
 
     Draw a highway or coastline as a line from the south-west corner of its box
-    to the north-east one.
+    to the north-east one. Repeat every shape around each centre.
     """
     if street:
         shapes = (*shapes, (STREET, (-10, 10, 0, 0)))
     nodes, ways = [], []
-    for number, (tags, (south, north, west, east)) in enumerate(shapes, start=1):
+    drawn = [(centre, tags, box) for centre in centres for tags, box in shapes]
+    for number, ((mid_lat, mid_lon), tags, box) in enumerate(drawn, start=1):
+        south, north, west, east = box
         corners = [(south, west), (north, east)]
         if not tags.startswith(("highway", "natural=coastline")):
             corners = [(south, west), (south, east), (north, east), (north, west)]
         ids = [number * 10 + index for index in range(len(corners))]
         for node, (up, right) in zip(ids, corners, strict=True):
-            lat = LAT + up / 111_195
-            lon = LON + right / 111_195 / math.cos(math.radians(LAT))
+            lat = mid_lat + up / 111_195
+            lon = mid_lon + right / 111_195 / math.cos(math.radians(mid_lat))
             nodes.append(f'<node id="{node}" lat="{lat}" lon="{lon}"/>')
         if len(ids) == 4:
             ids.append(ids[0])
@@ -132,12 +139,45 @@ def test_sea_is_right_of_the_coastline(
     assert share == pytest.approx(expected, abs=3)
 
 
+def test_park_in_two_parts_with_a_hole(tmp_path: Path) -> None:
+    """Count every part of a park drawn as a relation, but not its holes."""
+    # Leave a small south part, and a large north part with a hole in it.
+    parts = ((-625, -325, -325, 325), (25, 625, -525, 525), (125, 525, -425, 425))
+    path = _map(tmp_path / "map.osm", *(("note=outline", box) for box in parts))
+    members = "".join(
+        f'<member type="way" ref="{way}" role="{role}"/>'
+        for way, role in ((1, "outer"), (2, "outer"), (3, "inner"))
+    )
+    relation = (
+        f'<relation id="1">{members}<tag k="type" v="multipolygon"/>'
+        '<tag k="leisure" v="park"/></relation></osm>'
+    )
+    path.write_text(path.read_text().replace("</osm>", relation))
+    green = 300 * 650 + 600 * 1050 - 400 * 850
+    (share,) = green_space_shares(path, [CELL])
+    assert share == pytest.approx(100 * green / (math.pi * 900**2), abs=1)
+
+
+def test_same_share_at_different_latitudes(tmp_path: Path) -> None:
+    """Allow for lines of longitude being closer together further north."""
+    cells = [h3_int.latlng_to_cell(lat, -0.12, 9) for lat in (45, 50, 55)]
+    centres = tuple(h3_int.cell_to_latlng(cell) for cell in cells)
+    strip = ("leisure=park", (-1000, 1000, -525, 525))
+    shares = green_space_shares(
+        _map(tmp_path / "map.osm", strip, centres=centres), cells
+    )
+    assert shares == pytest.approx([70, 70, 70], abs=2)
+
+
 @pytest.mark.parametrize(
     ("tags", "expected"),
     [
         ("leisure=park", 100),
         ("leisure=nature_reserve", 100),
         ("landuse=recreation_ground", 100),
+        ("landuse=village_green", 100),
+        ("landuse=common", 100),
+        ("leisure=common", 100),
         ("landuse=forest;designation=common", 100),
         ("leisure=garden;access=yes", 100),
         ("leisure=garden", 0),
@@ -169,9 +209,14 @@ def test_closed_land_inside_a_park(tmp_path: Path, tags: str) -> None:
     ("path", "is_open"),
     [
         ("highway=footway", True),
+        ("highway=path", True),
+        ("highway=bridleway", True),
+        ("highway=cycleway", True),
+        ("highway=steps", True),
         ("highway=track;foot=yes", True),
         ("highway=track;designation=public_bridleway", True),
         ("highway=track;designation=restricted_byway", True),
+        ("highway=track;designation=byway_open_to_all_traffic", True),
         ("highway=path;access=private;foot=permissive", True),
         ("highway=residential;foot=yes", False),
         ("highway=track", False),
@@ -186,6 +231,23 @@ def test_woods_count_beside_public_paths(
     share = _share(tmp_path, ("natural=wood", ALL), (path, (-1000, 1000, 0, 0)))
     strip = 100 * 150 * 1800 / (math.pi * 900**2)
     assert share == (pytest.approx(strip, abs=2) if is_open else 0)
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        "landuse=forest",
+        "natural=wood",
+        "natural=heath",
+        "natural=scrub",
+        "natural=grassland",
+    ],
+)
+def test_wild_land_counts_only_beside_a_path(tmp_path: Path, tags: str) -> None:
+    """Treat every kind of wild land like woods."""
+    path = ("highway=footway", (-1000, 1000, 0, 0))
+    assert _share(tmp_path, (tags, ALL)) == 0
+    assert _share(tmp_path, (tags, ALL), path) == pytest.approx(10.6, abs=2)
 
 
 def test_unknown_differs_from_none(tmp_path: Path) -> None:
