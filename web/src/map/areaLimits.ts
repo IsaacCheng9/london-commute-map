@@ -48,6 +48,31 @@ export function findLimitColumn(
   return figures.schoolWalkMins[`${rating}_${type}` as SchoolKey];
 }
 
+/**
+ * Return a way to read the figure that a limit tests, by an area's place in
+ * the data. Infinity marks one that is not known, so that it is over every
+ * limit. Totals can't be read until they are worked out.
+ */
+export function getLimitReader(
+  figures: AreaFigures,
+  key: AreaLimitKey,
+  schoolKey: SchoolKey,
+  totals: ReadonlyMap<string, number> | null,
+): ((area: number) => number) | undefined {
+  if (key === "maxTotal") {
+    return totals
+      ? (area) => totals.get(figures.h3Indexes[area]!) ?? Infinity
+      : undefined;
+  }
+  const column = findLimitColumn(figures, key, schoolKey);
+  if (!column) return undefined;
+  // Air is stored in tenths with 0 for unknown, while a 0-minute walk is real
+  // and 255 means that there is none in range.
+  return key === "maxNo2"
+    ? (area) => (column[area] ?? 0) / 10 || Infinity
+    : (area) => ((column[area] ?? 255) === 255 ? Infinity : column[area]!);
+}
+
 /** Explain why a total cost choice is off in a map without council tax. */
 export const NO_TOTALS_TITLE = "Total cost unavailable in this snapshot";
 
@@ -68,32 +93,20 @@ export function findAllowedAreas(
   totals: ReadonlyMap<string, number> | null = null,
 ): ReadonlySet<string> | null {
   if (!figures) return null;
-  const maxTotal = totals ? limits.maxTotal : undefined;
   const checks = AREA_LIMIT_KEYS.flatMap((key) => {
-    if (key === "maxTotal") return [];
-    const column = findLimitColumn(figures, key, schoolKey);
-    const limit = limits[key];
-    if (!column || limit === undefined) return [];
-    // Air is stored in tenths with 0 for unknown, while a 0-minute walk is
-    // real and an unknown walk (255) is over every limit.
-    return key === "maxNo2"
-      ? [{ column, min: 1, max: limit * 10 }]
-      : [{ column, min: 0, max: limit }];
+    const max = limits[key];
+    const read = getLimitReader(figures, key, schoolKey, totals);
+    return read && max !== undefined ? [{ read, max }] : [];
   });
-  if (checks.length === 0 && maxTotal === undefined) return null;
+  if (checks.length === 0) return null;
   return new Set(
-    figures.h3Indexes.filter(
-      (h3Index, i) =>
-        (maxTotal === undefined ||
-          (totals!.get(h3Index) ?? Infinity) <= maxTotal) &&
-        checks.every(
-          ({ column, min, max }) => column[i]! >= min && column[i]! <= max,
-        ),
+    figures.h3Indexes.filter((_, area) =>
+      checks.every(({ read, max }) => read(area) <= max),
     ),
   );
 }
 
-const LIMIT_NAMES: Readonly<Record<AreaLimitKey, string>> = {
+export const LIMIT_NAMES: Readonly<Record<AreaLimitKey, string>> = {
   maxTotal: "total cost",
   maxPrimary: "primary school",
   maxSecondary: "secondary school",
