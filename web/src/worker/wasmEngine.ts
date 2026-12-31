@@ -12,6 +12,7 @@ import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
 import { nameOffice } from "../ui/officeWalk";
+import type { RideFigures, RidesRequest, RideTimingArgs } from "./rideTiming";
 import {
   findTripStops,
   findViaStops,
@@ -184,6 +185,9 @@ interface HexRoutes {
   routes: JourneyLeg[][];
 }
 
+/** Most changes on any journey, from DEFAULT_MAX_ROUNDS in router-core. */
+const MAX_ENGINE_CHANGES = 3;
+
 /** Marks a hex without a reachable station, as in router-core. */
 const NO_ROUTE = 65535;
 
@@ -216,6 +220,8 @@ interface Router {
     mask: number,
     ...access: AccessArgs
   ): HexRoutes;
+  /** Missing from an older cached engine too. */
+  ride_timing?(...args: RideTimingArgs): RideFigures;
 }
 
 /** The engine's reader for timetable_late.bin. */
@@ -1679,6 +1685,30 @@ export class WasmEngine {
     };
   }
 
+  public get numStops(): number {
+    return this.router.num_stops();
+  }
+
+  /** Time one ride from a request that explainHex made. */
+  public timeRide(args: RideTimingArgs): RideFigures {
+    return this.router.ride_timing!(...args);
+  }
+
+  /** List a journey's rides, naming each station where it changes. */
+  private listRides(
+    legs: readonly JourneyLeg[],
+    getArgs: (leg: JourneyLeg, index: number) => RideTimingArgs,
+  ): RidesRequest["rides"] {
+    if (!this.router.ride_timing) return [];
+    const rides = legs.filter(({ kind }) => kind === "Transit");
+    const name = (stop: string) => stripPlatformSuffix(stop) ?? stop;
+    return rides.map((leg, i) => ({
+      ...(i > 0 ? { from: name(leg.from_stop_name) } : {}),
+      ...(i < rides.length - 1 ? { to: name(leg.to_stop_name) } : {}),
+      args: getArgs(leg, i),
+    }));
+  }
+
   /** Find the route that explainHex would show for every area at once. */
   public areaRoutes(request: AreaRoutesRequest): AreaRoutes {
     const { mode, trip } = request;
@@ -1869,7 +1899,11 @@ export class WasmEngine {
     const [homeLat, homeLng] = table.hexLatLngs[id]!;
     const homebound = isHomebound(trip);
     const maskShift = this.maskShift(includeHighSpeed);
-    const explainTarget = (target: Target, shift: number) => {
+    const explainTarget = (
+      target: Target,
+      targets: readonly Target[],
+      shift: number,
+    ) => {
       const args = queryArgs(
         trip,
         target.snapWalkMins,
@@ -1939,6 +1973,22 @@ export class WasmEngine {
             ? undefined
             : ([leaveMins, leaveMins + scheduledTotal] as const),
         legs: walkOnly ? [] : this.mapLegs(exp.legs, args[2]),
+        rides:
+          leaveMins === undefined
+            ? []
+            : this.listRides(exp.legs, (leg, i) => [
+                leg.from_stop_id!,
+                leg.to_stop_id!,
+                leg.departure_mins!,
+                leaveMins + scheduledTotal,
+                args[2],
+                (maxChanges ?? MAX_ENGINE_CHANGES) - i,
+                Uint16Array.from(targets, ({ stop }) => stop),
+                Uint8Array.from(targets, ({ snapWalkMins }) => snapWalkMins),
+                homebound ? id : undefined,
+                accessModeCode(effectiveAccessMode),
+                resolvedMaxAccessMins,
+              ]),
         driver: walkOnly
           ? formatDirectWalkDriver(nameOffice(target), directWalk, homebound)
           : exp.dominant_risk?.summary.replace(
@@ -1948,7 +1998,9 @@ export class WasmEngine {
       };
     };
     const explainPin = (targets: readonly Target[], shift: number) => {
-      const timings = targets.map((target) => explainTarget(target, shift));
+      const timings = targets.map((target) =>
+        explainTarget(target, targets, shift),
+      );
       const shortest = Math.min(
         ...timings.map(({ scheduledTotal }) => scheduledTotal),
       );
@@ -1994,6 +2046,12 @@ export class WasmEngine {
         ? `For ${otherRouteLabels[0]}, the`
         : "The";
     const useB = right && right.total > left.total;
+    const rides = right
+      ? [
+          ...left.rides.map((ride) => ({ ...ride, workplace: "A" as const })),
+          ...right.rides.map((ride) => ({ ...ride, workplace: "B" as const })),
+        ]
+      : left.rides;
     const primary = useB ? right : left;
     const crime = this.crimeSummary(h3Index);
     const neighbourhood = this.neighbourhoodSummary(h3Index);
@@ -2079,6 +2137,9 @@ export class WasmEngine {
       degradationDriver: primaryB
         ? `The longer commute is for ${useB ? primaryB.label : primaryA.label}. ${primary.driver}`
         : left.driver,
+      ...(rides.length > 0
+        ? { ridesRequest: { numStops: this.numStops, rides } }
+        : {}),
       reliabilityNotice:
         `${RELIABILITY_DATA_NOTICE} ${
           otherRouteLabels.length > 0

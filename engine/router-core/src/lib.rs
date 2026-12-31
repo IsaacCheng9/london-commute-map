@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod fixtures;
+pub mod frequency;
 pub mod monte_carlo;
 pub mod raptor;
 pub mod snapshot;

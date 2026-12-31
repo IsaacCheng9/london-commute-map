@@ -939,7 +939,8 @@ body {
   color: var(--accent-primary);
 }
 
-.fold__line {
+.fold__line,
+.fold__frequency {
   grid-column: 1 / -1;
   overflow: hidden;
   color: var(--ink-secondary);
@@ -962,6 +963,12 @@ body {
 
 .fold[open] > .fold__summary > .fold__line {
   display: none;
+}
+
+/* Show it in full, clear of the info button. */
+.fold[open] > .fold__summary > .fold__frequency {
+  padding-right: 50px;
+  white-space: normal;
 }
 
 /* Say so only when loading takes long enough to notice. */

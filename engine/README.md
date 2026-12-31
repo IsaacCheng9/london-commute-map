@@ -122,3 +122,5 @@ node engine/router-wasm/tests/explain_hex.mjs target/pkg
 In JavaScript, `explain_hex` and `explain_hex_with_access` return `h3_index` and `hex_index` as `BigInt`. Keep the H3 index as a `BigInt`, or use `h3_index.toString(16)`, because a plain number loses digits. Pass the hexagon's position in as an ordinary number.
 
 `hex_routes_with_access` returns the scheduled legs that `explain_hex_with_access` would give for every hexagon, in one call without simulated delays. Its `routes` hold each home station's legs once, and `hex_routes` gives each hexagon's position in them, or 65535 when no station is in reach. `uses_extra` says whether each hexagon cycles or drives, and is empty for `walk` and `cycle`.
+
+`ride_timing` says how often one ride of a scheduled journey leaves, and how much later than `arrival_mins`, when that journey ends, the rider would arrive if they just missed it. It returns the minutes lost, the services in the hour around it, then each gap between them. The minutes are 65535, or the rest is missing, where the timetable data can't tell. The definitions are in [`frequency.rs`](router-core/src/frequency.rs).

@@ -67,6 +67,7 @@ import {
 } from "./ui/savedSearches";
 import { TflStatusPoller, type TflStatusSnapshot } from "./ui/tflStatus";
 import { TflStatusControl } from "./ui/tflStatusControl";
+import { setRideSource } from "./ui/trainFrequency";
 import { createTravelMenus, type TravelOptions } from "./ui/travelMenus";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
@@ -292,6 +293,7 @@ function bootstrap(): void {
   let searchedPlace: SearchPlace | null = null;
   let movingFlat: Flat | undefined;
   let openingScreen: OpeningScreen | undefined;
+  setRideSource((...ride) => workerClient.timeRide(...ride));
 
   function dismissInspectorForMobileSheet(): void {
     if (!isMobileViewport() || state.selectedHexId === null) {
