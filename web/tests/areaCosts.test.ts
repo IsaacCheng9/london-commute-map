@@ -391,10 +391,13 @@ describe("high-speed trains", () => {
     expect(modes).toEqual(["walk", "drive"]);
   });
 
-  it("aren't swapped for a drive that only slower trains make worth it", async () => {
+  it.each([
+    ["as quick", 0],
+    ["slower", 3],
+  ])("aren't swapped for a drive that is only %s", async (_, saved) => {
     const { engine, hexes, drives, router } = makeEngine(
       await readGoldenTimetable([17, 16]),
-      [[], [[0, 0]]],
+      [[], [[saved, saved]]],
     );
     engine.addDrives(drives, engine);
     const explain = router.explain_hex_with_access.getMockImplementation()!;
@@ -411,7 +414,10 @@ describe("high-speed trains", () => {
     const { explanation } = priceDetails(engine, hexes[0]!, request);
     expect(explanation.accessMode).toBe("walk");
     expect(isFast(explanation.legs)).toBe(true);
-    expect(explanation).not.toHaveProperty("normalRoute");
+    // Still give the route without them if it takes longer.
+    expect(explanation.normalRoute?.pinAAccessMode).toBe(
+      saved > 0 ? "drive" : undefined,
+    );
     const { routes, pinA, drives: driven } = engine.areaRoutes(request);
     expect(isFast(routes[pinA[0]!]!.legs)).toBe(true);
     expect(driven.size).toBe(0);

@@ -70,6 +70,7 @@ function makeWasmEngine(
     num_hexes: () => 3,
     stop_name: (stop: number) => names[stop],
     load_cycles: vi.fn(),
+    load_drives: vi.fn(),
     has_cycles: () => false,
     hex_h3_indices_for_access: () =>
       BigUint64Array.from(hexes.map((h3) => BigInt(`0x${h3}`))),
@@ -152,7 +153,7 @@ function makeWasmEngine(
     query.mock.calls
       .map(([stop, , time]) => [names[stop], time])
       .filter(([name]) => name !== "King's Cross St. Pancras");
-  return { gatwick, shoreditch, explain, trips, tripsIn, query, gatwickCalls };
+  return { engine, hexes, walks: bundle.walks, gatwick, shoreditch, explain, trips, tripsIn, query, gatwickCalls };
 }
 
 // Use OpenStreetMap's coordinates for each place.
@@ -278,6 +279,33 @@ describe("Shoreditch with real data", () => {
     const calls = query.mock.calls.length;
     trips(1);
     expect(query).toHaveBeenCalledTimes(calls);
+  });
+
+  it.each([
+    [9, { scheduledMins: 36, p50Mins: 39, p90Mins: 41 }],
+    [10, { scheduledMins: 26, p50Mins: 31, p90Mins: 37 }],
+  ])("drives to one station if that saves %i of 10 minutes over all", (saved, times) => {
+    const { engine, hexes, walks, query } = makeWasmEngine({
+      "King's Cross St. Pancras": [20, 20],
+      "Shoreditch High Street": [45, 45],
+      "Old Street": [32, 32],
+    });
+    const onFoot = query.getMockImplementation()!;
+    // Driving helps only by Shoreditch High Street, where it saves plenty over
+    // a walk. A limit of 0 leaves out drives.
+    query.mockImplementation((stop, ...args) =>
+      stop === 1 && args[6] !== 0
+        ? {
+            num_hexes: 3,
+            scheduled_mins: Array(3).fill(29 - saved),
+            p50_mins: Array(3).fill(24),
+            p90_mins: Array(3).fill(30),
+          }
+        : onFoot(stop, ...args),
+    );
+    engine.addDrives({ bytes: new Uint8Array(), snapshot: walks }, engine);
+    const quickTrips = engine.quickCheckTrips(hexes[0]!, "drive", 20, []);
+    expect(tripTo({ quickTrips }, "Shoreditch")).toEqual(times);
   });
 
   it.each([

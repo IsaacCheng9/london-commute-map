@@ -46,6 +46,7 @@ import {
   DEFAULT_ACCESS_MODE,
   DEFAULT_COMMUTE_TIMES,
   DEFAULT_MAX_ACCESS_MINS,
+  MIN_DRIVE_SAVING_MINS,
   OFFICE_HUBS,
   RELIABILITY_DATA_NOTICE,
   SATURDAY_HOME_DEPART_MINS,
@@ -1536,54 +1537,70 @@ export class WasmEngine {
   ): { lookup: TripLookup; results: readonly TargetTimes[] } {
     const table = this.getCellTable(accessMode);
     const n = table.indices.length;
-    const results = targets.map((target) => {
-      const args = queryArgs(
-        trip,
-        target.snapWalkMins,
-        targetTimeMins,
-        numDraws,
-        maskShift,
-      );
-      const result = this.router.query_isochrone_with_access(
-        target.stop,
-        ...args,
-        ...accessArgs(accessMode, maxAccessMins, maxChanges),
-      );
-      if (
-        result.num_hexes !== n ||
-        result.scheduled_mins.length !== n ||
-        result.p50_mins.length !== n ||
-        result.p90_mins.length !== n
-      ) {
-        throw new Error("Router result does not match the walk table.");
-      }
-      return { target, result };
-    });
+    const search = (accessLimit: number) =>
+      targets.map((target) => {
+        const args = queryArgs(
+          trip,
+          target.snapWalkMins,
+          targetTimeMins,
+          numDraws,
+          maskShift,
+        );
+        const result = this.router.query_isochrone_with_access(
+          target.stop,
+          ...args,
+          ...accessArgs(accessMode, accessLimit, maxChanges),
+        );
+        if (
+          result.num_hexes !== n ||
+          result.scheduled_mins.length !== n ||
+          result.p50_mins.length !== n ||
+          result.p90_mins.length !== n
+        ) {
+          throw new Error("Router result does not match the walk table.");
+        }
+        return { target, result };
+      });
+    const results = search(maxAccessMins);
+    // The router weighs driving against walking for one station near the place,
+    // so weigh them again over several. A limit of 0 leaves out drives, and
+    // reuses the same search.
+    const onFoot =
+      accessMode === "drive" && targets.length > 1 ? search(0) : null;
     const primary = targets[0]!;
     const walkCap = directWalkCapMins(maxAccessMins);
     const lookup: TripLookup = (id) => {
       const directWalk = this.directWalkMinsFor(id, primary, table);
-      let scheduled: number | null = null;
-      let p50: number | null = null;
-      let p90: number | null = null;
-      for (const { target, result } of results) {
-        scheduled = minNullable(
-          scheduled,
-          minutes(result.scheduled_mins[id]!, target.snapWalkMins),
-        );
-        p50 = minNullable(
-          p50,
-          minutes(result.p50_mins[id]!, target.snapWalkMins),
-        );
-        p90 = minNullable(
-          p90,
-          minutes(result.p90_mins[id]!, target.snapWalkMins),
-        );
+      const quickest = (from: typeof results) => {
+        let scheduled: number | null = null;
+        let p50: number | null = null;
+        let p90: number | null = null;
+        for (const { target, result } of from) {
+          scheduled = minNullable(
+            scheduled,
+            minutes(result.scheduled_mins[id]!, target.snapWalkMins),
+          );
+          p50 = minNullable(
+            p50,
+            minutes(result.p50_mins[id]!, target.snapWalkMins),
+          );
+          p90 = minNullable(
+            p90,
+            minutes(result.p90_mins[id]!, target.snapWalkMins),
+          );
+        }
+        return { scheduled, p50, p90 };
+      };
+      let best = quickest(results);
+      if (onFoot && best.scheduled !== null) {
+        const walked = quickest(onFoot);
+        const saved = (walked.scheduled ?? Infinity) - best.scheduled;
+        if (saved < MIN_DRIVE_SAVING_MINS) best = walked;
       }
       return {
-        scheduledMins: capWithDirectWalk(scheduled, directWalk, walkCap),
-        p50Mins: capWithDirectWalk(p50, directWalk, walkCap),
-        p90Mins: capWithDirectWalk(p90, directWalk, walkCap),
+        scheduledMins: capWithDirectWalk(best.scheduled, directWalk, walkCap),
+        p50Mins: capWithDirectWalk(best.p50, directWalk, walkCap),
+        p90Mins: capWithDirectWalk(best.p90, directWalk, walkCap),
       };
     };
     return { lookup, results };
@@ -2090,16 +2107,16 @@ export class WasmEngine {
       const isFast =
         maskShift > 0 && best.legs.some((leg) => isHighSpeed(leg.routeName));
       const other = isFast ? explainPin(targets, 0) : null;
+      const isSlower = other !== null && other.total > best.total;
       // Slower trains can make a drive worth it that isn't with faster ones, so
-      // don't compare the two.
+      // don't swap to them for that.
       const addsDrive = best.accessMode !== "drive" && other?.accessMode === "drive";
-      const normal = addsDrive ? null : other;
-      const avoidsHighSpeed = normal !== null && best.total >= normal.total;
-      const pin = avoidsHighSpeed ? normal : best;
+      const avoidsHighSpeed = other !== null && !isSlower && !addsDrive;
+      const pin = avoidsHighSpeed ? other : best;
       const shownMins = pin.walkOnly ? pin.directWalk : pin.scheduledTotal;
       return {
         pin,
-        normal: avoidsHighSpeed ? null : normal,
+        normal: isSlower ? other : null,
         avoidsHighSpeed,
         // Another station near work, or a high-speed train, can be quicker by
         // the timetable but not in this view.

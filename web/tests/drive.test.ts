@@ -366,6 +366,7 @@ it("drives in the demo only to save 10 minutes or where nobody can walk", () => 
       ...{ pinA: kingsCross, pinB: null, accessMode, maxAccessMins },
     }).cells;
   const walks = minutes("walk", 30);
+  const savings = new Set<number>();
   for (const limit of [5, 20]) {
     const both = minutes("drive", limit);
     for (const [i, walk] of walks.entries()) {
@@ -375,6 +376,7 @@ it("drives in the demo only to save 10 minutes or where nobody can walk", () => 
       const saved = (walk.scheduledMins ?? Infinity) - (shown.scheduledMins ?? Infinity);
       if (shown.accessMode === "drive") {
         expect(saved).toBeGreaterThanOrEqual(10);
+        savings.add(saved);
         continue;
       }
       // Walk on a bad day too if the timetable says to.
@@ -383,4 +385,5 @@ it("drives in the demo only to save 10 minutes or where nobody can walk", () => 
     }
     expect(both.some(({ accessMode }) => accessMode === "drive")).toBe(limit === 20);
   }
+  expect(savings).toContain(10);
 });

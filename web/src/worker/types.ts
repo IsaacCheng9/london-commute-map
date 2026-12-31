@@ -34,7 +34,7 @@ export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
   "evening",
 ] as const;
 
-/** Drive means driving or walking, whichever is quicker. */
+/** Drive means walking, or driving where that saves enough. */
 export type AccessMode = "walk" | "cycle" | "both" | "drive";
 
 /** How fast the user walks, set against the speed behind the walking data. */
