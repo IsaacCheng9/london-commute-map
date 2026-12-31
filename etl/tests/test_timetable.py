@@ -23,6 +23,7 @@ from commute_etl.timetable import (
     NOT_SERVED,
     Route,
     Trip,
+    build_late_timetable,
     build_timetable,
     serialize_timetable,
 )
@@ -130,6 +131,45 @@ def test_build_groups_trips_with_the_same_stops(
         ("Victoria line to A", 0, 1, 1),
     ]
     assert [trip.arrivals for trip in routes[1].trips] == [[480, 490], [500, 510]]
+
+
+def test_late_timetable_keeps_only_late_trains_on_the_same_stations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Match the main file's stations, and take the weeknight's trains."""
+    by_day = [
+        _trip("DAY", "Victoria", [("S1", 480), ("S2", 482), ("S3", 490)]),
+        _trip("BOAT", "RB1", [("S1", 1080), ("S3", 1090)], mode="river_bus"),
+    ]
+    late = [
+        _trip("LATE", "Victoria", [("S3", 1410), ("S1", 1420)]),
+        _trip("NIGHT", "Victoria", [("S3", 1500), ("S1", 1510)]),
+        _trip("SAT", "Victoria", [("S3", 1600), ("S1", 1610)], day="saturday"),
+        # Belongs to the night before this weekday.
+        _trip("BEFORE", "Victoria", [("S3", 30), ("S1", 40)]),
+        _trip("EARLIER", "Victoria", [("S3", 1300), ("S1", 1310)]),
+        _trip("LATE-BOAT", "RB1", [("S1", 1410), ("S3", 1420)], mode="river_bus"),
+        # No other train calls at S4, so the main file doesn't know it.
+        _trip("BRANCH", "DLR", [("S4", 1410), ("S3", 1415), ("S1", 1425)], mode="dlr"),
+    ]
+    names, *_ = _capture(monkeypatch, *by_day, *late)
+    assert names[:3] == ["A", "B", "C"]
+    captured: list[Any] = []
+    monkeypatch.setattr(
+        timetable, "serialize_timetable", lambda *args: captured.append(args) or b""
+    )
+    build_late_timetable(pl.concat([*by_day, *late]))
+    late_names, routes, _ = captured[0]
+    assert late_names[:3] == names[:3]
+    assert [
+        (route.name, trip.window_mask, list(trip.arrivals))
+        for route in routes
+        for trip in route.trips
+    ] == [
+        ("DLR to A", 4, [1415, 1425]),
+        ("Victoria line to A", 4, [1410, 1420]),
+        ("Victoria line to A", 4, [1500, 1510]),
+    ]
 
 
 def test_build_orders_calls_and_keeps_dwell_times(

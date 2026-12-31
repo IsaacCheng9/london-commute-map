@@ -248,8 +248,8 @@ def test_calendar_and_its_changes_decide_which_trains_run(tmp_path: Path) -> Non
     }
 
 
-def test_late_saturday_includes_sunday_trains_before_four(tmp_path: Path) -> None:
-    """Keep times past 24:00 and move early Sunday trains onto Saturday."""
+def test_each_night_includes_the_next_days_trains_before_four(tmp_path: Path) -> None:
+    """Keep times past 24:00 and move early trains onto the night before."""
     feed = _feed(
         tmp_path / "feed.zip",
         {
@@ -258,15 +258,28 @@ def test_late_saturday_includes_sunday_trains_before_four(tmp_path: Path) -> Non
             "EARLY": [("VICTRIC", "03:10"), ("ECROYDN", "03:30")],
             "MORNING": [("VICTRIC", "04:00"), ("ECROYDN", "04:20")],
             "TOOLATE": [("VICTRIC", "27:50"), ("PURLEY", "28:01")],
+            "TUESDAY": [("VICTRIC", "02:10"), ("ECROYDN", "02:30")],
+            "WEDNESDAY": [("VICTRIC", "02:20"), ("ECROYDN", "02:40")],
         },
         services={
             "NIGHT": "0000010",
             "EARLY": "0000001",
             "MORNING": "0000001",
             "TOOLATE": "0000010",
+            "TUESDAY": "0100000",
+            "WEDNESDAY": "0010000",
         },
     )
     assert _build(feed) == {
+        # This one belongs to Monday night, so the late trains leave it out.
+        ("weekday", "nr:TUESDAY"): [
+            ("London Victoria", 130, 130),
+            ("East Croydon", 150, 150),
+        ],
+        ("weekday", "nr:WEDNESDAY:next"): [
+            ("London Victoria", 1580, 1580),
+            ("East Croydon", 1600, 1600),
+        ],
         ("saturday", "nr:NIGHT"): [
             ("London Victoria", 1430, 1430),
             ("East Croydon", 1455, 1455),

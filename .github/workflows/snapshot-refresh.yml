@@ -32,7 +32,7 @@ on:
         type: boolean
         default: true
       build_rail:
-        description: "Add Elizabeth line, Overground and National Rail trains from gb-transit (if off, the published timetables have no trains)"
+        description: "Add Elizabeth line, Overground and National Rail trains from gb-transit (if off, the published timetables have no trains and timetable_late.bin is removed)"
         required: false
         type: boolean
         default: true

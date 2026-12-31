@@ -204,8 +204,8 @@ def _read_feed(archive: Path) -> dict[str, pl.DataFrame]:
 
 
 def _covers(tables: dict[str, pl.DataFrame], day: date) -> bool:
-    """Check that a date, and the day after a Saturday, are in the period."""
-    last = day + timedelta(days=1) if day.weekday() == 5 else day
+    """Check that a date and the day after it are in the period."""
+    last = day + timedelta(days=1)
     period = pl.col("feed_start_date") <= day, pl.col("feed_end_date") >= last
     return not tables["feed_info"].filter(period).is_empty()
 
@@ -590,13 +590,13 @@ def build_gtfs_stop_times(
     saturday: date,
     tfl_stop_times: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
-    """Convert one weekday and one Saturday night into stop times.
+    """Convert one weekday and one Saturday, with their nights, to stop times.
 
     Args:
         archive: The feed's `gtfs-national-rail-only.zip`.
         weekday: Ordinary Monday to Friday date.
-        saturday: Ordinary Saturday date. Trains before 04:00 on the Sunday
-            are included.
+        saturday: Ordinary Saturday date. Trains before 04:00 on the day after
+            each date are included.
         tfl_stop_times: Optional TfL stop times whose stations should be
             shared.
 
@@ -618,8 +618,8 @@ def build_gtfs_stop_times(
     for day in (weekday, saturday):
         if not _covers(tables, day):
             raise ValueError(
-                f"{day} is outside the rail feed's period (a Saturday needs the "
-                "day after too)"
+                f"{day} is outside the rail feed's period (the day after must be "
+                "in it too)"
             )
     stations = _match_stations(tables["stops"], tfl_stop_times)
     parents = dict(tables["stops"].select("stop_id", "parent_station").rows())
@@ -631,9 +631,10 @@ def build_gtfs_stop_times(
     ]
 
     rows: list[tuple[object, ...]] = []
-    # Count Sunday trains as late Saturday ones. Calls after 04:00 drop out.
+    # Count the next day's trains as late ones. Calls after 04:00 drop out.
     for day, service_day, offset in (
         (weekday, "weekday", 0),
+        (weekday + timedelta(days=1), "weekday", _DAY_MINS),
         (saturday, "saturday", 0),
         (saturday + timedelta(days=1), "saturday", _DAY_MINS),
     ):
