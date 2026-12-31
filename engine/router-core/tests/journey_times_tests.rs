@@ -534,8 +534,8 @@ fn equal_journeys_from_two_stations_follow_the_same_rule_as_trains() {
             ..RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM)
         };
         let tables = [
-            (&walks, Some(&union.walk_hex_to_union[..]), 30),
-            (&cycles, Some(&union.cycle_hex_to_union[..]), 30),
+            (&walks, Some(&union.walk_hex_to_union[..]), 30, 0),
+            (&cycles, Some(&union.cycle_hex_to_union[..]), 30, 0),
         ];
         let routes = collect_hex_routes(&tt, &delays, &tables, 3, &query).unwrap();
         for (hex, access) in ["walk", "cycle", "walk"].into_iter().enumerate() {
@@ -943,7 +943,7 @@ fn equal_journeys_name_the_nearer_stop() {
         };
         let shown = explain_hex(0, &tt, &delays, &walks, None, &query, 0, 1).unwrap();
         assert_eq!(shown.best_station_id, Some(near), "{mode:?}");
-        let routes = collect_hex_routes(&tt, &delays, &[(&walks, None, 30)], 1, &query).unwrap();
+        let routes = collect_hex_routes(&tt, &delays, &[(&walks, None, 30, 0)], 1, &query).unwrap();
         assert_eq!(routes.routes, [shown.legs], "{mode:?}");
         // Cycle to Near only if that beats walking to Far. Neither access table
         // reaches the other stop within 30 minutes.
@@ -957,8 +957,8 @@ fn equal_journeys_name_the_nearer_stop() {
             assert_eq!(shown.best_station_id, Some(station), "{mode:?}");
             assert_eq!(shown.access_mode.as_deref(), Some(access));
             let tables = [
-                (&walks, Some(&union.walk_hex_to_union[..]), 30),
-                (&cycles, Some(&union.cycle_hex_to_union[..]), 30),
+                (&walks, Some(&union.walk_hex_to_union[..]), 30, 0),
+                (&cycles, Some(&union.cycle_hex_to_union[..]), 30, 0),
             ];
             let routes = collect_hex_routes(&tt, &delays, &tables, 1, &query).unwrap();
             assert_eq!(routes.routes, [shown.legs], "{mode:?}");

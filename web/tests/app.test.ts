@@ -3689,7 +3689,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(alert()).toBe("");
       expect(note()).toBe("Loading drive times\u2026");
       await route("wasm");
-      expect(note()).toContain("a drive to a station outside London");
+      expect(note()).toContain("Drives to a station outside London");
       expect(window.location.search).toBe("?access=drive&parking=7.5");
       expect(parking().hidden).toBe(false);
       expect(parking().querySelector("input")!.value).toBe("7.50");

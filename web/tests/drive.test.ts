@@ -35,7 +35,7 @@ const makeTable = (hexes: string[], mins: number[]) => ({
 });
 const drives: AccessTable = {
   bytes: Uint8Array.of(1),
-  snapshot: makeTable([near, far], [9, 12]),
+  snapshot: makeTable([near, far], [25, 12]),
 };
 
 /** Start a worker whose station is a 25-minute walk from the nearer area. */
@@ -99,7 +99,7 @@ async function startWorker(
               ),
             query_isochrone_with_access: (...args: unknown[]) => {
               if (args[6] === 3 && !hasLoaded) throw new Error("No drives");
-              const mins = args[6] === 3 ? [9, 12] : [25];
+              const mins = args[6] === 3 ? [25, 12] : [25];
               return {
                 ...{ num_hexes: mins.length, scheduled_mins: mins },
                 ...{ p50_mins: mins, p90_mins: mins },
@@ -151,7 +151,7 @@ describe("downloading the drive times", () => {
     await Promise.all([ask(3, "drive"), ask(4, "drive")]);
     // Skip the first, as the page has already replaced it. The other files
     // still haven't arrived, but driving doesn't need them.
-    expect(messages.slice(2).map(cells)).toEqual([[9, 12]]);
+    expect(messages.slice(2).map(cells)).toEqual([[25, 12]]);
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadIntoEngine).toHaveBeenCalledTimes(1);
     // The limit is for the drive, so a shorter one leaves the longer walk.
@@ -199,16 +199,16 @@ describe("downloading the drive times", () => {
     const load = vi.fn(async () => drives);
     const worker = await startWorker(load, { isEarly: true });
     const { messages, handle, ask, cells, loadIntoEngine } = worker;
-    expect(cells(await ask(2, "drive"))).toEqual([9, 12]);
+    expect(cells(await ask(2, "drive"))).toEqual([25, 12]);
 
     // The late files replace the first engine, and buses bring a second.
     worker.arrive();
     await worker.init;
     const bus = { type: "BUSES_READY", available: true };
     await vi.waitFor(() => expect(messages).toContainEqual(bus));
-    expect(cells(await ask(3, "drive"))).toEqual([9, 12]);
+    expect(cells(await ask(3, "drive"))).toEqual([25, 12]);
     await handle({ type: "SET_WALK_SPEED", walkSpeed: "slower" });
-    expect(cells(await ask(4, "drive"))).toEqual([9, 12]);
+    expect(cells(await ask(4, "drive"))).toEqual([29, 12]);
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadIntoEngine).toHaveBeenCalledTimes(3);
   });
@@ -226,7 +226,7 @@ describe("downloading the drive times", () => {
     finish(drives);
     await drive;
     const maps = worker.messages.filter((m) => m.type === "ISOCHRONE_RESULT");
-    expect(maps.map(worker.cells)).toEqual([[9, 12]]);
+    expect(maps.map(worker.cells)).toEqual([[25, 12]]);
   });
 
   it("never answers a drive with the demo after the engine fails", async () => {
@@ -358,7 +358,7 @@ describe("the cost of parking", () => {
   });
 });
 
-it("never makes a demo commute longer than walking, whatever the drive limit", () => {
+it("drives in the demo only to save 10 minutes or where nobody can walk", () => {
   const demo = new LondonDemoEngine();
   const minutes = (accessMode: AccessMode, maxAccessMins: number) =>
     demo.computeIsochrone({
@@ -366,11 +366,24 @@ it("never makes a demo commute longer than walking, whatever the drive limit", (
       ...{ pinA: kingsCross, pinB: null, accessMode, maxAccessMins },
     }).cells;
   const walks = minutes("walk", 30);
+  const savings = new Set<number>();
   for (const limit of [5, 20]) {
     const both = minutes("drive", limit);
-    for (const [i, { p90Mins }] of walks.entries()) {
-      expect(both[i]!.p90Mins ?? Infinity).toBeLessThanOrEqual(p90Mins ?? Infinity);
+    for (const [i, walk] of walks.entries()) {
+      const shown = both[i]!;
+      // The rule is about walks to a station, not all the way to work.
+      if (walk.scheduledMins !== null && !walk.bestStationId) continue;
+      const saved = (walk.scheduledMins ?? Infinity) - (shown.scheduledMins ?? Infinity);
+      if (shown.accessMode === "drive") {
+        expect(saved).toBeGreaterThanOrEqual(10);
+        savings.add(saved);
+        continue;
+      }
+      // Walk on a bad day too if the timetable says to.
+      const { scheduledMins, p50Mins, p90Mins } = walk;
+      expect(shown).toMatchObject({ scheduledMins, p50Mins, p90Mins });
     }
     expect(both.some(({ accessMode }) => accessMode === "drive")).toBe(limit === 20);
   }
+  expect(savings).toContain(10);
 });

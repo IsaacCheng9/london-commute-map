@@ -87,11 +87,7 @@ function drawCommute(view: AreaDetailsView): HTMLElement {
     line.append(i ? ", " : "", time, i ? ` ${when}` : ` ${where} ${when}`);
   });
   line.append(`${describeAccess(details)}.`);
-  // Only the chosen kind of day is checked for this, on either commute.
-  if (details.needsDrive && details.accessMode !== "drive") {
-    const what = pinB ? "At least one of your commutes" : "This";
-    line.append(` ${what} needs a drive to another station ${DAYS[mode]}.`);
-  } else if (
+  if (
     details.accessMode !== "drive" &&
     [details.pinAAccessMode, details.pinBAccessMode].includes("drive")
   ) {

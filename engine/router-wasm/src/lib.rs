@@ -27,9 +27,14 @@ use wasm_bindgen::prelude::*;
 /// for the drive.
 const DRIVE_MODE_MAX_WALK_MINS: u8 = 30;
 
+/// Fewest minutes that driving must save over walking, as it costs parking.
+/// Match `MIN_DRIVE_SAVING_MINS` in the web app.
+const MIN_DRIVE_SAVING_MINS: u16 = 10;
+
 /// A second way to reach stations, such as cycling, beside walking.
 struct ExtraAccess {
     table: WalkTable,
+    min_saving_mins: u16,
     union_index: AccessUnionIndex,
 }
 
@@ -213,24 +218,34 @@ impl WasmRouter {
 
     /// Decode and validate an access table, and precompute its union with the
     /// walking hexes.
-    fn decode_extra_access(&self, name: &str, bytes: &[u8]) -> Result<ExtraAccess, String> {
+    fn decode_extra_access(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        min_saving_mins: u16,
+    ) -> Result<ExtraAccess, String> {
         let table = WalkTable::from_bytes(bytes).map_err(|e| format!("{name}: {e}"))?;
         table
             .validate_against_timetable(&self.timetable)
             .map_err(|e| format!("{name}/timetable mismatch: {e}"))?;
         let union_index = AccessUnionIndex::build(&self.walks, &table);
-        Ok(ExtraAccess { table, union_index })
+        Ok(ExtraAccess {
+            table,
+            min_saving_mins,
+            union_index,
+        })
     }
 
     /// Load an optional `h3_cycles.bin` table.
     pub fn load_cycles_slice(&mut self, cycles_bytes: &[u8]) -> Result<(), String> {
-        self.cycles = Some(self.decode_extra_access("cycles", cycles_bytes)?);
+        self.cycles = Some(self.decode_extra_access("cycles", cycles_bytes, 0)?);
         Ok(())
     }
 
     /// Load an optional `h3_drives.bin` table.
     pub fn load_drives_slice(&mut self, drives_bytes: &[u8]) -> Result<(), String> {
-        self.drives = Some(self.decode_extra_access("drives", drives_bytes)?);
+        self.drives =
+            Some(self.decode_extra_access("drives", drives_bytes, MIN_DRIVE_SAVING_MINS)?);
         Ok(())
     }
 
@@ -347,6 +362,7 @@ impl WasmRouter {
                 &extra.union_index,
                 max_walk_mins,
                 max_access_mins,
+                extra.min_saving_mins,
             )),
         }
     }
@@ -465,6 +481,7 @@ impl WasmRouter {
                     times,
                     max_walk_mins,
                     max_access_mins,
+                    extra.min_saving_mins,
                 );
                 // The core calls any second table cycling.
                 if mode == AccessMode::WalkOrDrive && exp.access_mode.as_deref() == Some("cycle") {
@@ -492,27 +509,29 @@ impl WasmRouter {
         let query = build_query(&targets, mode, time_mins, window_mask, max_changes)?;
         let (tables, num_hexes) = match access {
             ResolvedAccess::Single { table, .. } => {
-                (vec![(table, None, max_access_mins)], table.num_hexes())
+                (vec![(table, None, max_access_mins, 0)], table.num_hexes())
             }
             ResolvedAccess::Union {
                 walks,
                 max_walk_mins,
-                extra: ExtraAccess { table, union_index },
+                extra,
                 ..
             } => (
                 vec![
                     (
                         walks,
-                        Some(union_index.walk_hex_to_union.as_slice()),
+                        Some(extra.union_index.walk_hex_to_union.as_slice()),
                         max_walk_mins,
+                        0,
                     ),
                     (
-                        table,
-                        Some(union_index.cycle_hex_to_union.as_slice()),
+                        &extra.table,
+                        Some(extra.union_index.cycle_hex_to_union.as_slice()),
                         max_access_mins,
+                        extra.min_saving_mins,
                     ),
                 ],
-                union_index.num_hexes(),
+                extra.union_index.num_hexes(),
             ),
         };
         collect_hex_routes(&self.timetable, &self.delays, &tables, num_hexes, &query)
@@ -2200,16 +2219,11 @@ mod tests {
         assert_eq!(others(&router), before);
 
         // Give the way to the station and its minutes for each area. The limit
-        // is for the drive, so the walks stay when it is shorter than them.
-        for (limit, expected) in [
-            (
-                12,
-                [Some(("drive", 4)), Some(("walk", 3)), Some(("drive", 12))],
-            ),
-            (11, [Some(("drive", 4)), Some(("walk", 3)), None]),
-            (2, [Some(("walk", 5)), Some(("walk", 3)), None]),
-            (0, [Some(("walk", 5)), Some(("walk", 3)), None]),
-        ] {
+        // is for the drive, so the walks stay when it is shorter than them. A
+        // drive that saves a minute isn't worth it.
+        let walks = [Some(("walk", 5)), Some(("walk", 3))];
+        for (limit, last) in [(12, Some(("drive", 12))), (11, None), (2, None), (0, None)] {
+            let expected = [walks[0], walks[1], last];
             let times = map(&router, 3, limit).unwrap();
             let routes = router
                 .compute_hex_routes_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 3, limit, None)
@@ -2239,9 +2253,10 @@ mod tests {
     }
 
     #[test]
-    fn drives_use_the_shortest_journey_within_the_half_hour_both_ways() {
+    fn drives_must_save_ten_minutes_by_the_timetable_both_ways() {
         // Two trains each from a station that people walk to and one that they
         // drive to. The later one is slower, and going home runs the clock back.
+        // The walkers' trains always run 20 minutes late.
         let near = [[486, 524], [489, 540]];
         let far = [[500, 530], [505, 539]];
         let table = |hexes: &[u64], edges: [&[(u16, u8)]; 2]| WalkTable {
@@ -2256,15 +2271,15 @@ mod tests {
             edge_hex_ids: edges.concat().iter().map(|edge| edge.0).collect(),
             edge_walk_mins: edges.concat().iter().map(|edge| edge.1).collect(),
         };
-        let walks = table(&[1, 2, 3], [&[(0, 10), (1, 10), (2, 10)], &[]]);
+        let walks = table(&[1, 2, 3], [&[(0, 14), (1, 13), (2, 10)], &[]]);
         let drives = table(
             &[1, 2, 3, 4],
-            [&[(2, 10)], &[(0, 12), (1, 18), (2, 19), (3, 20)]],
+            [&[(2, 10)], &[(0, 12), (1, 12), (2, 19), (3, 20)]],
         );
         let delays = DelayTable {
             flags: 0,
-            p_cancel_bps: vec![0],
-            delay_quantiles_s: vec![0; 9],
+            p_cancel_bps: vec![0; 2],
+            delay_quantiles_s: [[1200; 9], [0; 9]].concat(),
         };
         let rents = RentTable {
             flags: 0,
@@ -2280,14 +2295,20 @@ mod tests {
         for mode in [0, 1] {
             let mut b = TimetableBuilder::new();
             let stops = ["Near", "Far", "Office"].map(|name| b.add_stop(name));
-            for (stop, trains) in stops.into_iter().zip([near, far]) {
+            for (profile, (stop, trains)) in stops.into_iter().zip([near, far]).enumerate() {
                 for [leave, arrive] in trains {
                     let (ends, times) = match mode {
                         0 => (vec![stop, stops[2]], vec![leave, arrive]),
                         _ => (vec![stops[2], stop], vec![1080 - arrive, 1080 - leave]),
                     };
                     let line = b.add_route("Line", TransitMode::NationalRail, 1, ends);
-                    b.add_trip(line, WINDOW_WEEKDAY_AM, 0, times.clone(), times);
+                    b.add_trip(
+                        line,
+                        WINDOW_WEEKDAY_AM,
+                        profile as u16,
+                        times.clone(),
+                        times,
+                    );
                 }
             }
             let mut router = WasmRouter::from_snapshot_slices(
@@ -2307,11 +2328,14 @@ mod tests {
             let routes = router
                 .compute_hex_routes_with_access(stop, mode, 540, window, 3, 20, None)
                 .unwrap();
-            // Drive if that is quicker. If it takes as long, drive only to a
-            // journey that reaches work later or leaves it sooner.
+            let on_foot = router
+                .compute_isochrone_with_access(stop, mode, 540, window, 5, 42, 0, 30, None)
+                .unwrap();
+            // Drive to save 10 minutes, but not 9, or with no route on foot. Keep
+            // to that on every kind of day, however late the walkers' trains are.
             for (hex, (way, mins, total, leaves)) in [
                 ("drive", 12, 42, [488, 550]),
-                ("drive", 18, 48, [482, 550]),
+                ("walk", 13, 51, [473, 556]),
                 ("walk", 10, 48, [476, 556]),
                 ("drive", 20, 50, [480, 550]),
             ]
@@ -2329,16 +2353,23 @@ mod tests {
                 assert_eq!(exp.departure_mins, Some(leaves[usize::from(mode)]));
                 assert_eq!(routes.uses_extra[hex], way == "drive");
                 assert_eq!(routes.routes[usize::from(routes.hex_routes[hex])], exp.legs);
-                for found in [&times.scheduled_mins, &times.p50_mins, &times.p90_mins] {
-                    assert_eq!(found[hex], total);
-                }
+                let late = match way {
+                    "walk" => [on_foot.p50_mins[hex], on_foot.p90_mins[hex]],
+                    _ => [total; 2],
+                };
+                assert_eq!(late[1] > total + 10, way == "walk");
+                let expected = [total, late[0], late[1]];
+                let map = [&times.scheduled_mins, &times.p50_mins, &times.p90_mins];
+                assert_eq!(map.map(|mins| mins[hex]), expected, "{mode} {hex}");
+                assert_eq!([exp.scheduled_mins, exp.p50_mins, exp.p90_mins], expected);
             }
         }
     }
 
     #[test]
     fn searched_workplaces_use_the_best_stop_nearby_both_ways() {
-        // Work is 4 minutes from Near, 12 from Far, and too far from Express.
+        // Home is a long walk or a short ride or drive from its station. Work is
+        // 4 minutes from Near, 12 from Far, and too far from Express.
         // Trains take 30, 10 and 1 minutes to them. Another area is by Far, and
         // the last one is a short ride or drive from Near.
         let table = |walks: [&[(u16, u8)]; 4]| WalkTable {
@@ -2351,7 +2382,7 @@ mod tests {
             edge_walk_mins: walks.concat().iter().map(|walk| walk.1).collect(),
         };
         let walks = table([
-            &[(0, 9)],
+            &[(0, 13)],
             &[(1, 4)],
             &[(1, 12), (2, 2)],
             &[(1, 31), (3, 31)],
@@ -2405,7 +2436,7 @@ mod tests {
         let window = WINDOW_WEEKDAY_AM;
         for mode in [0, 1] {
             for (access, way, mins) in [
-                (0, "walk", 9_u8),
+                (0, "walk", 13_u8),
                 (1, "cycle", 3),
                 (2, "cycle", 3),
                 (3, "drive", 3),
@@ -2477,9 +2508,9 @@ mod tests {
             }
             // The older calls take the same number.
             let times = router.compute_isochrone(work, mode, 540, window, 5, 42);
-            assert_eq!(times.unwrap().scheduled_mins[0], 31);
+            assert_eq!(times.unwrap().scheduled_mins[0], 35);
             let shown = router.compute_hex_explanation(0, work, mode, 540, window, 5, 42);
-            assert_eq!(shown.unwrap().scheduled_mins, 31);
+            assert_eq!(shown.unwrap().scheduled_mins, 35);
         }
     }
 

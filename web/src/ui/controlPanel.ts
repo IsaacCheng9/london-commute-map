@@ -31,6 +31,7 @@ import {
   EVENING_DEPART_OPTIONS,
   MAX_CHANGES_OPTIONS,
   MIN_ACCESS_MINS,
+  MIN_DRIVE_SAVING_MINS,
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
   RELIABILITY_MODES,
@@ -1479,7 +1480,7 @@ export class ControlPanel {
     this.driveNote.textContent = !isDrive
       ? ""
       : state.drivesReady
-        ? `Uses whichever is quicker: a drive to a station outside London, with 5 min to park and walk in, or a walk of up to 30 min. Parking is often about \u00a3${DEFAULT_PARKING_GBP} a day. Enter your own price, or 0 for a lift.`
+        ? `Drives to a station outside London, with 5 min to park and walk in, if that saves at least ${MIN_DRIVE_SAVING_MINS} min over a walk of up to 30 min or if there is no route on foot. Parking is often about \u00a3${DEFAULT_PARKING_GBP} a day. Enter your own price, or 0 for a lift.`
         : "Loading drive times\u2026";
     this.parkingRow.update(isDrive, state.parkingGbp);
     const [, limitName] = ACCESS_TEXT[state.accessMode];

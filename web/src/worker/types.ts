@@ -34,7 +34,7 @@ export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
   "evening",
 ] as const;
 
-/** Drive means driving or walking, whichever is quicker. */
+/** Drive means walking, or driving where that saves enough. */
 export type AccessMode = "walk" | "cycle" | "both" | "drive";
 
 /** How fast the user walks, set against the speed behind the walking data. */
@@ -108,6 +108,12 @@ export function maxStationWalkMins(
 ): number {
   return mode === "drive" ? DEFAULT_MAX_ACCESS_MINS : maxAccessMins;
 }
+
+/**
+ * Drive only if that saves this many minutes by the timetable, as it costs
+ * parking. Match router-core.
+ */
+export const MIN_DRIVE_SAVING_MINS = 10;
 
 /** Describe the station access limit, to follow "No station within". */
 export function describeAccessLimit(
@@ -666,7 +672,7 @@ export interface AreaRoutes {
   /** Position in routes for each area, in the order of h3Indexes. */
   readonly pinA: Uint32Array;
   readonly pinB: Uint32Array | null;
-  /** Areas where someone drives to the station, if only in this view. */
+  /** Areas where someone drives to the station. */
   readonly drives: ReadonlySet<string>;
 }
 
@@ -715,7 +721,6 @@ export type PricedRoute = Pick<
   | "legs"
   | "walkMins"
   | "accessMode"
-  | "needsDrive"
   | "pinAAccessMode"
   | "pinBAccessMode"
   | "pinAWalkMins"
@@ -730,8 +735,6 @@ export interface HexExplanation {
   readonly bestStationName?: string;
   readonly walkMins?: number;
   readonly accessMode?: ResolvedAccessMode;
-  /** Whether P50 or P90 needs a drive that the route shown doesn't. */
-  readonly needsDrive?: boolean;
   readonly directWalkMins?: number;
   readonly scheduledMins: number | null;
   readonly p50Mins: number | null;

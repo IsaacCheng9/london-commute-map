@@ -30,6 +30,7 @@ import {
   hubToPinInput,
   isHomebound,
   maxStationWalkMins,
+  MIN_DRIVE_SAVING_MINS,
   SCHOOL_KEYS,
   type AccessMode,
   type AreaFigures,
@@ -3948,27 +3949,19 @@ export class LondonDemoEngine {
     directWalkMins?: number;
     legs: readonly RouteLeg[];
   } {
-    const sched = this.extractLegs(
-      hex,
-      pin,
-      tables.scheduled,
-      accessMode,
-      maxAccessMins,
-    );
-    const p50 = this.extractLegs(
-      hex,
-      pin,
-      tables.p50,
-      accessMode,
-      maxAccessMins,
-    );
-    const p90 = this.extractLegs(
-      hex,
-      pin,
-      tables.p90,
-      accessMode,
-      maxAccessMins,
-    );
+    const find = (table: ModeRouteTable, only?: ResolvedAccessMode) =>
+      this.extractLegs(hex, pin, table, accessMode, maxAccessMins, only);
+    // Choose between walking and driving once, by the timetable, as the real
+    // engine does.
+    let only: ResolvedAccessMode | undefined;
+    if (accessMode === "drive") {
+      const onFoot = find(tables.scheduled, "walk").total ?? Infinity;
+      const byCar = find(tables.scheduled, "drive").total ?? Infinity;
+      only = onFoot - byCar >= MIN_DRIVE_SAVING_MINS ? "drive" : "walk";
+    }
+    const sched = find(tables.scheduled, only);
+    const p50 = find(tables.p50, only);
+    const p90 = find(tables.p90, only);
 
     // Preserve strict monotonicity across integer rounding boundaries before capping.
     const rawScheduled = sched.total;
@@ -4039,6 +4032,7 @@ export class LondonDemoEngine {
     table: ModeRouteTable,
     accessMode: AccessMode,
     maxAccessMins: number,
+    only?: ResolvedAccessMode,
   ): {
     total: number | null;
     stationId?: string;
@@ -4075,7 +4069,7 @@ export class LondonDemoEngine {
         continue;
       }
       for (const [way, mins] of getAllowedWays(walk, accessMode, maxAccessMins)) {
-        consider(walk.stationId, way, mins, path);
+        if (!only || way === only) consider(walk.stationId, way, mins, path);
       }
     }
 
