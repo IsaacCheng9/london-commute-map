@@ -42,11 +42,16 @@ export function formatPlaceMins(mins: number | null): string {
 const estimateDrive = (walkMins: number): number =>
   Math.round(6 + 0.21 * walkMins);
 
-/** Write the walking time, or the drive if there's a car and it is quicker. */
+/** A smaller saving is within the error of the two estimates. */
+const MIN_DRIVE_SAVING_MINS = 5;
+
+/** Write the walking time, or the drive if there's a car and it saves enough. */
 export function formatQuickest(walkMins: number | null, drives: boolean): string {
   if (!drives || walkMins === null) return formatPlaceMins(walkMins);
   const driveMins = estimateDrive(walkMins);
-  return driveMins < walkMins ? `${driveMins}m drive` : formatPlaceMins(walkMins);
+  return walkMins - driveMins >= MIN_DRIVE_SAVING_MINS
+    ? `${driveMins}m drive`
+    : formatPlaceMins(walkMins);
 }
 
 /** Write the walking time, and the drive beside it if there's a car. */

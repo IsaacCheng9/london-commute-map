@@ -112,13 +112,12 @@ it("lists three places in order, each with its link and minutes", () => {
 it.each([
   [null, "none within 5\u00a0km"],
   [0, "<1m"],
-  [7, "7m"],
-  // Walk where both take as long.
-  [8, "8m"],
-  [9, "8m drive"],
+  // The drive would take 9 minutes for both of these.
+  [13, "13m"],
+  [14, "9m drive"],
   [34, "13m drive"],
   [83, "23m drive"],
-])("gives the quicker way for a walk of %o", (mins, text) => {
+])("gives a drive that saves 5 minutes for a walk of %o", (mins, text) => {
   expect(formatQuickest(mins, true)).toBe(text);
   expect(formatQuickest(mins, false)).not.toContain("drive");
 });

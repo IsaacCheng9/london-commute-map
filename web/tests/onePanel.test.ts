@@ -871,8 +871,8 @@ it("leaves unfolded filters alone when adding a place", async () => {
 
 const COMPARING = `&cmp=${hatfield},${stratford}`;
 it.each([
-  ["walk", "Gym 6m", "3m / 6m", "9m / 4m / 30m", false],
-  ["walk,drive", "Gym 6m", "3m / 6m", "8m drive / 4m / 12m drive", true],
+  ["walk", "Gym 6m", "3m / 6m", "16m / 4m / 30m", false],
+  ["walk,drive", "Gym 6m", "3m / 6m", "9m drive / 4m / 12m drive", true],
 ] as const)("times places nearby for access by %s", async (access, gym, parks, health, drives) => {
   const explain = engine.explainHex.bind(engine);
   const neighbourhood = {
@@ -880,7 +880,7 @@ it.each([
     gymWalkMins: 6,
     supermarketWalkMins: 2,
     convenienceWalkMins: 1,
-    schoolWalks: { good_any: 9 },
+    schoolWalks: { good_any: 16 },
     gpWalkMins: 4,
     hospitalWalkMins: 30,
   };
