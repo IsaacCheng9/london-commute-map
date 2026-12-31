@@ -2173,6 +2173,99 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     }
   });
 
+  it("gives the first map's files before it asks for the others", async () => {
+    const assets = makeBinaryAssets();
+    const late = ["h3_cycles.bin", "crime.bin", "neighbourhood.bin"];
+    const load = async (stationAreas: string[] | undefined, broken: string) => {
+      const asked: string[] = [];
+      const bundle = await loadRemoteSnapshots(
+        "https://r2.example.test/v1",
+        async (input) => {
+          const url = String(input);
+          const name = url.split("/").pop()!;
+          asked.push(name);
+          if (name === "manifest.json") {
+            return Response.json({
+              ...validManifestInput,
+              hasCycles: true,
+              hasCrime: true,
+              hasNeighbourhood: true,
+              stationAreas,
+            });
+          }
+          const data = name === broken ? undefined : assets[url];
+          return new Response(data?.slice(0) ?? null, {
+            status: data ? 200 : 404,
+          });
+        },
+      );
+      return { bundle, asked };
+    };
+    assets["https://r2.example.test/v1/h3_cycles.bin"] =
+      assets["https://r2.example.test/v1/h3_walks.bin"]!;
+
+    const { bundle, asked } = await load(sortedHexes, "");
+    const files = asked.map((name) => name.replace(".compact", ""));
+    const start = files.findIndex((name) => late.includes(name));
+    expect(files.slice(0, start)).toContain("h3_walks.bin");
+    expect(new Set(files.slice(start))).toEqual(new Set(late));
+    expect(bundle.cycles).toBeUndefined();
+    const { complete, ...core } = bundle;
+    const loaded = await complete!;
+    expect(loaded).toMatchObject(core);
+    expect(loaded.cycles?.header.numStations).toBe(2);
+    expect(loaded.complete).toBeUndefined();
+
+    // A missing file ends the wait like any other.
+    const failed = await load(sortedHexes, "h3_cycles.bin");
+    expect((await failed.bundle.complete)?.cycles).toBeUndefined();
+    // Older data needs cycling times to place its stations.
+    const older = await load(undefined, "");
+    expect(older.bundle.complete).toBeUndefined();
+    expect(older.bundle.cycles).toBeDefined();
+  });
+
+  it("gives up on both copies of a stalled cycling file after 30 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const assets = makeBinaryAssets();
+      const signals: AbortSignal[] = [];
+      const bundle = await loadRemoteSnapshots(
+        "https://r2.example.test/v1",
+        async (input, init) => {
+          const url = String(input);
+          if (url.includes("h3_cycles")) {
+            signals.push(init!.signal!);
+            return new Promise<Response>(() => {});
+          }
+          if (url.endsWith("manifest.json")) {
+            return Response.json({
+              ...validManifestInput,
+              hasCycles: true,
+              hasCrime: true,
+              stationAreas: sortedHexes,
+              compactFiles: { "h3_cycles.bin": { sha256: "", steps: [] } },
+            });
+          }
+          const data = assets[url];
+          return new Response(data?.slice(0) ?? null, {
+            status: data ? 200 : 404,
+          });
+        },
+      );
+      const done = vi.fn();
+      void bundle.complete!.then(done);
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(done).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_010);
+      expect(done).toHaveBeenCalledOnce();
+      expect(done.mock.calls[0]![0].cycles).toBeUndefined();
+      expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("aborts stalled crime.bin fetch and body reads after timeout without blocking loadRemoteSnapshots", async () => {
     const assets = makeBinaryAssets();
 

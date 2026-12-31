@@ -1,7 +1,6 @@
 import type { TravelOptions } from "../ui/travelMenus";
 import type {
   AccessMode,
-  AreaFigures,
   AreaRoutesRequest,
   AreaTravel,
   EngineSource,
@@ -13,6 +12,7 @@ import type {
   PinInput,
   QuickCheckTrips,
   ReliabilityMode,
+  SnapshotExtras,
   TransitNetworkOverlay,
   WalkSpeed,
   WeekdayTrip,
@@ -116,17 +116,19 @@ export interface WorkerPortLike {
   terminate(): void;
 }
 
-export interface InitAck {
+export interface InitAck extends SnapshotExtras {
   readonly engineSource: EngineSource;
-  readonly hasCycles?: boolean;
   readonly hasBuses?: boolean;
   readonly hasHighSpeed?: boolean;
-  readonly hasCrime?: boolean;
-  readonly hasPlaces?: boolean;
-  readonly areaFigures?: AreaFigures;
+  readonly extrasLoading?: boolean;
   readonly transitNetwork?: TransitNetworkOverlay;
   readonly notice?: string;
 }
+
+type ExtrasReadyListener = (
+  extras: SnapshotExtras | undefined,
+  crimeRates: ReadonlyMap<string, number>,
+) => void;
 
 /**
  * Typed Promise wrapper around the routing Web Worker with latest-wins
@@ -151,6 +153,7 @@ export class RouterWorkerClient {
     Readonly<Record<string, NearestPlaces>>
   >();
   private readonly busesReadyListeners = new Set<(available: boolean) => void>();
+  private extrasReadyListener?: ExtrasReadyListener;
 
   constructor(worker?: WorkerPortLike) {
     this.worker =
@@ -286,6 +289,11 @@ export class RouterWorkerClient {
     return promise;
   }
 
+  /** Set what to do once the files left out of the first map are ready. */
+  public onExtrasReady(listener: ExtrasReadyListener): void {
+    this.extrasReadyListener = listener;
+  }
+
   public onBusesReady(listener: (available: boolean) => void): () => void {
     this.busesReadyListeners.add(listener);
     return () => {
@@ -334,6 +342,7 @@ export class RouterWorkerClient {
               : {}),
             ...(message.hasHighSpeed ? { hasHighSpeed: true } : {}),
             ...(message.hasPlaces ? { hasPlaces: true } : {}),
+            ...(message.extrasLoading ? { extrasLoading: true } : {}),
             ...(message.hasCrime !== undefined
               ? { hasCrime: message.hasCrime }
               : {}),
@@ -346,6 +355,11 @@ export class RouterWorkerClient {
             notice: message.notice,
           });
         }
+        return;
+      }
+
+      case "EXTRAS_READY": {
+        this.extrasReadyListener?.(message.extras, message.crimeRates);
         return;
       }
 

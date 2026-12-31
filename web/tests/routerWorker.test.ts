@@ -740,6 +740,46 @@ describe("routerWorker message handler", () => {
     });
   });
 
+  it("loads the engine beside the data, and falls back once either fails", async () => {
+    const stuck = new Promise<never>(() => {});
+    const load = async (data: Promise<never>, engine: Promise<never>) => {
+      const started: string[] = [];
+      const messages: WorkerResponse[] = [];
+      const handler = createRouterWorkerHandler({
+        postMessage: (msg) => messages.push(msg),
+        loadSnapshots: () => {
+          started.push("data");
+          return data;
+        },
+        importWasm: () => {
+          started.push("engine");
+          return engine;
+        },
+      });
+      await handler({
+        type: "INIT",
+        requestId: 31,
+        config: { snapshotBaseUrl: "https://r2.example.test/v1" },
+      });
+      expect(started).toEqual(["data", "engine"]);
+      return messages;
+    };
+
+    // The other one is still loading, so neither can be waiting for it.
+    expect(await load(Promise.reject(new Error("No data")), stuck)).toEqual([
+      expect.objectContaining({
+        engineSource: "demo",
+        notice: expect.stringContaining("(No data)"),
+      }),
+    ]);
+    expect(await load(stuck, Promise.reject(new Error("No engine")))).toEqual([
+      expect.objectContaining({
+        engineSource: "demo",
+        notice: expect.stringContaining("(No engine)"),
+      }),
+    ]);
+  });
+
   it("emits ERROR responses when EXPLAIN_HEX throws", async () => {
     const messages: WorkerResponse[] = [];
     const handler = createRouterWorkerHandler({
@@ -5892,6 +5932,223 @@ describe("routerWorker message handler", () => {
         activeMins: 38,
       },
     ]);
+  });
+
+  /** Start with the late files held back, and return a way to send them. */
+  async function startEarly() {
+    const core = makeMockBundle();
+    const crime = {
+      header: {
+        magic: "LCMC" as const,
+        version: 1,
+        flags: 0,
+        numHexes: 2,
+        monthsCovered: 12,
+        latestYearMonth: 2026 * 12 + 9,
+      },
+      hexH3Indices: [first, second],
+      residentialRateX10: new Uint16Array([0, 1485]),
+      totalRateX10: new Uint16Array(2),
+      violenceRateX10: new Uint16Array(2),
+      asbOrderRateX10: new Uint16Array(2),
+      burglaryRobberyRateX10: new Uint16Array(2),
+      vehicleRateX10: new Uint16Array(2),
+      percentileRank: new Uint8Array(2),
+      hexFlags: new Uint8Array(2),
+    };
+    let arrive!: (bundle: RemoteSnapshotBundle) => void;
+    const complete = new Promise<RemoteSnapshotBundle>((resolve) => {
+      arrive = resolve;
+    });
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: () =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      query_isochrone_with_access: () => ({
+        num_hexes: 2,
+        scheduled_mins: [25, 15],
+        p50_mins: [28, 18],
+        p90_mins: [32, 24],
+      }),
+      explain_hex_with_access: () => ({
+        hex_index: 1n,
+        h3_index: BigInt(`0x${second}`),
+        scheduled_mins: 15,
+        p50_mins: 18,
+        p90_mins: 24,
+        legs: [],
+      }),
+    };
+    const fromSnapshots = vi.fn((..._bytes: Uint8Array[]) => router);
+    const loadBusSnapshots = vi.fn(async () => {
+      throw new Error("No buses");
+    });
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => ({
+        ...core,
+        complete,
+        manifest: {
+          schemaVersion: 1,
+          snapshotId: "2026-12-30",
+          builtAtUtc: "2026-12-30T00:00:00Z",
+          modes: ["tube", "bus"],
+          coverageNote: "Tube and buses",
+          stations: 2,
+          hexes: 2,
+          delayProfiles: 0,
+          hasBuses: true,
+          hasCrime: true,
+        },
+      }),
+      loadBusSnapshots,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: fromSnapshots },
+      }),
+    });
+    const compute = (requestId: number, accessMode: "walk" | "cycle") =>
+      handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: {
+          requestId,
+          mode: "p90",
+          trip: "morning",
+          pinA: kingsCrossPin,
+          pinB: null,
+          maxCutoffMins: 60,
+          accessMode,
+        },
+      });
+    const init = handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1" },
+    });
+    await vi.waitFor(() => expect(messages).toHaveLength(1));
+    return {
+      core,
+      crime,
+      arrive,
+      fromSnapshots,
+      loadBusSnapshots,
+      messages,
+      handler,
+      compute,
+      init,
+    };
+  }
+
+  it("answers a walking map at once, and all else when the late files arrive", async () => {
+    const {
+      core,
+      crime,
+      arrive,
+      fromSnapshots,
+      loadBusSnapshots,
+      messages,
+      handler,
+      compute,
+      init,
+    } = await startEarly();
+    expect(messages[0]).toMatchObject({ extrasLoading: true, hasBuses: true });
+    expect("hasCrime" in messages[0]!).toBe(false);
+
+    await compute(2, "walk");
+    const waiting = [
+      compute(3, "cycle"),
+      handler({
+        type: "EXPLAIN_HEX",
+        requestId: 4,
+        h3Index: second,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+      }),
+    ];
+    // Keep a speed chosen meanwhile when the engine is built again.
+    await handler({ type: "SET_WALK_SPEED", walkSpeed: "slower" });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(messages.slice(1)).toEqual([
+      { type: "ISOCHRONE_RESULT", payload: expect.objectContaining({ requestId: 2 }) },
+    ]);
+    expect(loadBusSnapshots).not.toHaveBeenCalled();
+
+    arrive({ ...core, crime });
+    await Promise.all([init, ...waiting]);
+    await vi.waitFor(() => expect(messages).toHaveLength(6));
+    expect(messages[2]).toEqual({
+      type: "EXTRAS_READY",
+      extras: { hasCycles: false, hasCrime: true },
+      crimeRates: new Map([[second, 148.5]]),
+    });
+    expect(messages.find((msg) => msg.type === "EXPLAIN_RESULT")).toMatchObject({
+      requestId: 4,
+      explanation: { crime: { residentialRatePer1k: 148.5 } },
+    });
+    expect(messages.filter((msg) => msg.type === "ISOCHRONE_RESULT")).toHaveLength(2);
+    expect(messages.at(-1)).toEqual({ type: "BUSES_READY", available: false });
+    expect(fromSnapshots).toHaveBeenCalledTimes(2);
+    expect(fromSnapshots.mock.calls[1]![2]).not.toBe(core.walksBytes);
+  });
+
+  it("skips a waiting map that a newer one replaced", async () => {
+    const { core, arrive, messages, compute, init } = await startEarly();
+    const waiting = [compute(2, "cycle"), compute(3, "cycle")];
+    arrive({ ...core });
+    await Promise.all([init, ...waiting]);
+    const maps = messages.filter((msg) => msg.type === "ISOCHRONE_RESULT");
+    expect(maps.map(({ payload }) => payload.requestId)).toEqual([3]);
+  });
+
+  it("switches to the demo if the engine can't be built with the late files", async () => {
+    const {
+      core,
+      arrive,
+      fromSnapshots,
+      loadBusSnapshots,
+      messages,
+      handler,
+      compute,
+      init,
+    } = await startEarly();
+    const waiting = compute(2, "cycle");
+    fromSnapshots.mockImplementation(() => {
+      throw new Error("Out of memory");
+    });
+    arrive({ ...core });
+    await Promise.all([init, waiting]);
+    // The page asks again, so the waiting map gets no answer from the demo.
+    expect(messages.slice(1)).toEqual([
+      { type: "EXTRAS_READY", crimeRates: new Map() },
+    ]);
+
+    // The page then starts again, and hears why it has the demo. Never try the
+    // engine again, or it could fail and start again for ever.
+    fromSnapshots.mockClear();
+    await handler({
+      type: "INIT",
+      requestId: 3,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1" },
+    });
+    expect(messages[2]).toMatchObject({
+      type: "INIT_READY",
+      requestId: 3,
+      engineSource: "demo",
+      hasBuses: false,
+      notice: expect.stringContaining("Out of memory"),
+    });
+    expect(fromSnapshots).not.toHaveBeenCalled();
+    await compute(4, "walk");
+    expect(messages[3]).toMatchObject({ payload: { engineSource: "demo" } });
+    expect(loadBusSnapshots).not.toHaveBeenCalled();
   });
 
   it("attaches LCMC crime data to both rail and bus WasmEngines and omits zero-rate cells", async () => {

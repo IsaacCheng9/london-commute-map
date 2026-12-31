@@ -823,6 +823,27 @@ describe("current home in the app", () => {
     expect(note()?.includes("doesn't cover")).toBe(!ok);
   });
 
+  it("says that the map doesn't cover home once area details load without buses", async () => {
+    store({ ...hatfield, lat: 51.72, lng: -0.33, label: "Farm" });
+    editReply = (data) =>
+      data.type === "INIT_READY"
+        ? { ...data, extrasLoading: true, hasBuses: true }
+        : data;
+    await start(`?hex=${hexA}&buses=0`);
+    reply({
+      type: "EXTRAS_READY",
+      extras: { hasCycles: true, hasCrime: true },
+      crimeRates: new Map(),
+    });
+    // Buses that are turned off never draw the map again.
+    reply({ type: "BUSES_READY", available: true });
+    expect(await answerAll()).toEqual([]);
+    expect(line()).toBe("Can't compare with home: the map doesn't cover it");
+    expect(el(".current-home .snap-caption").textContent).toContain(
+      "doesn't cover this place",
+    );
+  });
+
   it("keeps the focus in the comparison when home's details arrive", async () => {
     store(homeAt(hexB));
     await start(`?cmp=${hexA},${engine.getStationHex("victoria")!}`);

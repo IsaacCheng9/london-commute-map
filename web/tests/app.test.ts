@@ -3776,6 +3776,198 @@ describe("station access mode and max access time app wiring", () => {
     expect(requests).toHaveLength(0);
   });
 
+  describe("while the cycling, crime and neighbourhood files load", () => {
+    /** Open the page, and return a way to answer its search if it is held. */
+    const start = async (query: string, hold = false) => {
+      vi.resetModules();
+      requests.length = 0;
+      listeners.clear();
+      sourceSetData.clear();
+      port = new TestWorker();
+      document.body.innerHTML =
+        '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
+      vi.stubGlobal(
+        "Worker",
+        class {
+          constructor() {
+            return port;
+          }
+        },
+      );
+      window.history.replaceState(null, "", `/${query}`);
+      await import("../src/main");
+      const { requestId } = next("INIT");
+      await reply({
+        type: "INIT_READY",
+        requestId,
+        engineSource: "wasm",
+        extrasLoading: true,
+      });
+      const { payload } = next("COMPUTE_ISOCHRONE");
+      const answer = () => {
+        const result = engine.computeIsochrone(payload);
+        return reply({
+          type: "ISOCHRONE_RESULT",
+          payload: {
+            ...result,
+            engineSource: "wasm",
+            cells: result.cells
+              .filter((cell) => cell.h3Index === h3Index)
+              .map(({ crimeRatePer1k: _, ...cell }) => cell),
+          },
+        });
+      };
+      if (!hold) await answer();
+      listeners.get("style.load")?.({});
+      return answer;
+    };
+    const figures = engine.getAreaFigures();
+    const arrive = (crime: number | null) =>
+      reply({
+        type: "EXTRAS_READY",
+        extras: {
+          hasCycles: true,
+          hasCrime: crime !== null,
+          areaFigures: figures,
+        },
+        crimeRates: new Map(crime === null ? [] : [[h3Index, crime]]),
+      });
+    const updating = () =>
+      el(".control-panel").textContent!.includes("Updating...");
+    const exportButtons = () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          "[data-shortlist-export]",
+        ),
+      ].map((button) => button.disabled);
+    afterEach(() => window.history.replaceState(null, "", "/"));
+
+    it("draws a map that needs none of them, then adds crime without a new search", async () => {
+      await start("");
+      expect(features()).toHaveLength(1);
+      expect(updating()).toBe(false);
+      expect(exportButtons()).toEqual([true, true]);
+
+      await arrive(42);
+      expect(features()[0]!.crimeRatePer1k).toBe(42);
+      expect(exportButtons()).toEqual([false, false]);
+      expect(requests).toEqual([]);
+    });
+
+    it.each([
+      "?overlay=crime",
+      "?maxCrime=80",
+      "?maxPark=30",
+      "?maxPrimary=30",
+      "?maxNo2=22",
+      "?maxTotal=3500",
+      "?overlay=total",
+    ])("waits before it draws %s", async (query) => {
+      await start(query);
+      expect(features()).toEqual([]);
+      expect(updating()).toBe(true);
+      await arrive(42);
+      expect(features()).toHaveLength(1);
+    });
+
+    it("clears the map for an overlay chosen early, and drops it if its file failed", async () => {
+      await start("");
+      el('[data-overlay-mode="crime"]').click();
+      expect(features()).toEqual([]);
+      expect(updating()).toBe(true);
+      await arrive(null);
+      expect(features()).toHaveLength(1);
+      expect(updating()).toBe(false);
+      expect(window.location.search).toBe("");
+    });
+
+    it("draws walking times once if the cycling file failed", async () => {
+      const answer = await start("?access=cycle", true);
+      await reply({
+        type: "EXTRAS_READY",
+        extras: { hasCycles: false, hasCrime: true, areaFigures: figures },
+        crimeRates: new Map(),
+      });
+      // The worker answers the search it held with walking times.
+      expect(requests).toEqual([]);
+      await answer();
+      expect(features()).toHaveLength(1);
+      expect(updating()).toBe(false);
+      expect(window.location.search).toBe("");
+    });
+
+    it("starts again with the demo if the engine failed", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          Response.json([
+            {
+              id: "victoria",
+              name: "Victoria",
+              modeName: "tube",
+              lineStatuses: [
+                {
+                  statusSeverity: 6,
+                  statusSeverityDescription: "Severe Delays",
+                },
+              ],
+            },
+          ]),
+        ),
+      );
+      await start("");
+      await vi.waitFor(() => expect(el(".tfl-status").hidden).toBe(false));
+      await reply({ type: "EXTRAS_READY", crimeRates: new Map() });
+      expect(el(".tfl-status").hidden).toBe(true);
+      await reply({
+        type: "INIT_READY",
+        requestId: next("INIT").requestId,
+        engineSource: "demo",
+        hasCycles: true,
+        hasCrime: true,
+        areaFigures: figures,
+        notice: "Running the demo.",
+      });
+      const { payload } = next("COMPUTE_ISOCHRONE");
+      await reply({
+        type: "ISOCHRONE_RESULT",
+        payload: engine.computeIsochrone(payload),
+      });
+      expect(features().length).toBeGreaterThan(1);
+      expect(exportButtons()).toEqual([false, false]);
+      expect(document.body.textContent).toContain("Running the demo.");
+    });
+
+    it("keeps an area that was opened early, with the focus inside it", async () => {
+      await start("");
+      clickMap();
+      const request = next("EXPLAIN_HEX");
+      await vi.waitFor(() =>
+        expect(el("#inspector-card").textContent).toContain("Loading"),
+      );
+      expect(el("#inspector-card").textContent).not.toMatch(/not available/i);
+      el(".inspector-card__close").focus();
+
+      await arrive(42);
+      expect(el("#inspector-card").hidden).toBe(false);
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: request.requestId,
+        explanation: engine.explainHex(
+          request.h3Index,
+          request.mode,
+          request.trip,
+          request.pinA,
+          request.pinB,
+        ),
+      });
+      expect(document.activeElement?.className).toBe("inspector-card__close");
+      expect(
+        el('#inspector-card [data-section="crime"]').textContent,
+      ).not.toContain("Loading");
+    });
+  });
+
   it("silently refreshes hexes and an open inspector card when BUSES_READY arrives and supports Include buses toggle + Reset", async () => {
     vi.resetModules();
     requests.length = 0;
