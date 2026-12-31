@@ -10,7 +10,7 @@ A Rust engine that works out door-to-door commute times across London. It runs i
 | --- | --- |
 | `router-core` | The routing library and data file formats. Its optional `parallel` feature uses several threads |
 | `router-cli` | Command-line tools |
-| `router-wasm` | The browser version, `WasmRouter` |
+| `router-wasm` | The browser version: `WasmRouter`, and `LateTrains` for the last trains home |
 
 ## Command-Line Tools
 
@@ -61,6 +61,8 @@ The header continues with seven `u32` counts: stops, routes, trips, route stops,
 | `transfer_offsets`, `transfer_to_stop`, `transfer_walk_mins` | `u32`, `u16`, `u8` | Walks from each stop |
 | `stop_name_offsets`, `stop_names_utf8` | `u32`, `u8` | Stop names |
 | `route_name_offsets`, `route_names_utf8` | `u32`, `u8` | Route names |
+
+An optional `timetable_late.bin` file uses the same `LCMT` v1 layout for [the last trains home](../etl/README.md#tube-and-dlr-timetables), under the mask for weekday evenings. `LateTrains` reads it on its own, so it never slows a map. `journeys_home` lists when to leave a workplace's station and when each journey reaches a home station, from the last to the first.
 
 ### `delays.bin`
 

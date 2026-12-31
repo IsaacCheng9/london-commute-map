@@ -9,7 +9,7 @@ use router_core::monte_carlo::{
 use router_core::raptor::{
     CHOICE_MINS, DEFAULT_MAX_ROUNDS, JourneyLeg, LegKind, QueryMode, RaptorQuery,
     SAME_STOP_BUS_TRANSFER_MINS, SAME_STOP_RAIL_TRANSFER_MINS, TRIP_CANCELLED, UNREACHABLE,
-    run_raptor, run_raptor_first_arrival, time_day,
+    list_journeys, run_raptor, run_raptor_first_arrival, time_day,
 };
 use router_core::snapshot::{
     DelayTable, MAX_STOP_TIME_MINS, NO_DELAY_PROFILE, NOT_SERVED, Timetable, TransitMode,
@@ -727,4 +727,46 @@ fn the_first_arrival_can_beat_a_walk() {
         (first.departures[office], first.durations[office]),
         (543, 4)
     );
+}
+
+#[test]
+fn listed_journeys_match_a_slow_exact_search() {
+    let mut rng = Xoshiro256StarStar::seed_from_u64(11);
+    let mut listed = 0;
+    for _ in 0..NETWORKS {
+        let tt = build_random_network(&mut rng, false);
+        let home = rng.next_bounded_u16(STOPS);
+        let on_time = vec![0; tt.num_trips()];
+        for max_rounds in 1..=DEFAULT_MAX_ROUNDS {
+            let target = [home];
+            let query = RaptorQuery {
+                max_rounds,
+                ..RaptorQuery::arrive_by(&target, TIME, WINDOW_WEEKDAY_AM)
+            };
+            for work in 0..STOPS {
+                // The list leaves out walking all the way, which the slow
+                // search would count at every minute.
+                if work == home || tt.transfers_from(work.into()).0.contains(&home) {
+                    continue;
+                }
+                let found = list_journeys(&tt, &query, work).unwrap();
+                let mut expected: Vec<(u16, u16)> = Vec::new();
+                for leave in (TIME - 90..=TIME).rev() {
+                    let at = all_arrivals(&tt, &on_time, work, leave, max_rounds, false)
+                        .into_iter()
+                        .filter(|&(stop, at)| stop == home && at <= TIME)
+                        .map(|(_, at)| at)
+                        .min();
+                    if let Some(at) = at
+                        && expected.last().is_none_or(|last| at < last.1)
+                    {
+                        expected.push((leave, at));
+                    }
+                }
+                assert_eq!(found, expected, "{work} to {home} with {max_rounds} rides");
+                listed += found.len();
+            }
+        }
+    }
+    assert!(listed > 1_000, "{listed}");
 }

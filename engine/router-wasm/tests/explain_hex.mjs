@@ -5,8 +5,19 @@ import { pathToFileURL } from 'node:url';
 
 const dir = resolve(process.argv[2]);
 const read = name => readFileSync(resolve(dir, name));
-const { default: init, WasmRouter } = await import(pathToFileURL(resolve(dir, 'router_wasm.js')));
+const { default: init, LateTrains, WasmRouter } = await import(pathToFileURL(resolve(dir, 'router_wasm.js')));
 await init({ module_or_path: read('router_wasm_bg.wasm') });
+
+const late = new LateTrains(read('timetable.bin'));
+try {
+    // Leave King's Cross at 00:55, 00:25 or 23:55, 30 minutes from Hatfield.
+    const nights = late.journeys_home(Uint16Array.of(1), 0, 2, undefined);
+    assert.deepEqual(nights, Uint16Array.of(1495, 1525, 1465, 1495, 1435, 1465));
+    assert.throws(() => late.journeys_home(Uint16Array.of(65535), 0, 2, undefined));
+    assert.throws(() => new LateTrains(new Uint8Array(4)), /late timetable/);
+} finally {
+    late.free();
+}
 
 const walks = read('h3_walks.bin');
 const router = WasmRouter.from_snapshots(read('timetable.bin'), read('delays.bin'), walks, read('rents.bin'));
