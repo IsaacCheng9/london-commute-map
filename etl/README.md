@@ -413,12 +413,12 @@ In the one-byte columns, `255` means no data. For schools and hospitals it means
 
 The file lists every place once, with the walking times it counts for, and the website finds the nearest three within 5 km itself, in under a millisecond. Each area's three parks are stored instead, because a walk to a park ends at its edge. Checking a snapshot looks up the nearest place for every tenth area, and refuses the file if any gives other minutes than `neighbourhood.bin`.
 
-- Names of parks, shops and gyms come from the OpenStreetMap `name` tag. If there isn't one, all but parks use `brand`, then `operator`; a park's operator is usually its council, so an unnamed park stays unnamed.
+- Names of parks, shops and gyms come from the OpenStreetMap `name` tag. If there isn't one, all but parks use `brand`, then `operator`; a park's operator is usually its council, so a park with no name stays unnamed unless it is part of a named one.
 - A school also has its phase and the minimum Ofsted rating it meets. Its location is the centre of its postcode unless the Ofsted file gives coordinates.
-- An area inside a park gets that park's name. Where parks overlap, one with a name wins.
+- An area inside a park gets that park's name. Where parks overlap, one with a name of its own wins.
 - A place that is mapped twice is listed once, by these rules, which came from looking at every close pair in December 2026:
   - Two shops, gyms, surgeries or hospitals are one if one's name is the same as or part of the other's, and they are within 150 m, or 50 m for convenience stores, as some chains have two within 80 m. If either has no name, they must be within 25 m, and the unnamed one takes the name of the closest.
-  - Two outlines are one park if they belong to one OpenStreetMap entry, or have the same name and middles within 3 km. A field inside a park is part of it if it has no name, or one that contains the park's.
+  - Two outlines are one park if they belong to one OpenStreetMap entry, or have the same name and middles within 3 km. A field inside a park is part of it if it has no name, or one that contains the park's. An unnamed outline takes the name of the closest park it is one with, but keeps its own location and minutes.
   - Schools are never joined, because Ofsted lists each once and two can share a postcode.
 - Names of GP surgeries and hospitals come from the NHS lists, changed from capitals to normal lettering. A few hospital names are corrected in [`nhs.py`](src/commute_etl/nhs.py). Where several share a postcode, one name stands for all of them.
 

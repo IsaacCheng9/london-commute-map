@@ -238,10 +238,10 @@ def test_park_pin_is_in_the_park(
 @pytest.mark.parametrize("named_first", [True, False])
 def test_named_park_wins_where_parks_overlap(tmp_path: Path, named_first: bool) -> None:
     """Prefer the name, whichever park the map lists first."""
-    names = ["Test Common", ""] if named_first else ["", "Test Common"]
-    osm = _write_parks(
-        tmp_path / "parks.osm", [(name, [_square(0.005)]) for name in names]
-    )
+    named = ("Test Common", [_square(0.005)])
+    field = ("", [_square(0.003, 51.499)])
+    parks = [named, field] if named_first else [field, named]
+    osm = _write_parks(tmp_path / "parks.osm", parks)
     table, _, places = build_neighbourhood_table(
         target_hexes=[_AT_PARK],
         osm_path=osm,
@@ -251,10 +251,14 @@ def test_named_park_wins_where_parks_overlap(tmp_path: Path, named_first: bool) 
         broadband_coverage_source=None,
     )
     # The other one is the same ground, so don't list it as an alternative.
-    assert [[park.name for _, park in area] for area in places.parks] == [
-        ["Test Common"]
-    ]
+    [[(_, park)]] = places.parks
+    # The field takes the name too, so check whose pin it is.
+    assert (park.name, park.lat) == ("Test Common", pytest.approx(51.5))
     assert table.park_walk_mins == (0,)
+    # Neither park has the middle of the other, so these are two parks.
+    beside = ("", [_square(0.0045, 51.4945)])
+    both = _parks(tmp_path, [named, beside] if named_first else [beside, named])
+    assert both == [(0, "Test Common"), (0, "")]
 
 
 def test_each_school_choice_names_its_own_school(tmp_path: Path) -> None:
@@ -356,6 +360,40 @@ def test_one_park_is_listed_once(
 ) -> None:
     """Join the outlines of one park, but not two parks."""
     assert len(_parks(tmp_path, parks)) == expected
+
+
+def test_unnamed_park_takes_the_name_of_its_closest_copy(tmp_path: Path) -> None:
+    """Say which park a nearer field is in, keeping the field's own minutes."""
+    # The field touches the area, but the middle of its common is further.
+    field = ("", [_square(0.002, 51.504)])
+    common = ("Common", [_square(0.004, 51.508)])
+    [(mins, name)] = _parks(tmp_path, [field, common])
+    assert (mins, name) == (_parks(tmp_path, [field])[0][0], "Common")
+    assert mins < _parks(tmp_path, [common])[0][0]
+    # A second field of the common is the same park, so it isn't listed too.
+    second = ("", [_square(0.0015, 51.5055, -0.105)])
+    assert len(_parks(tmp_path, [field, second])) == 2
+    assert _parks(tmp_path, [field, second, common]) == [(mins, "Common")]
+    # The outline with no name has two named parks in it.
+    around = ("", [_square(0.02, 51.525)])
+    inside = [("Far", [_square(0.002, 51.54)]), ("Near", [_square(0.002, 51.53)])]
+    assert _parks(tmp_path, [around, *inside])[0][1] == "Near"
+
+
+def test_unnamed_park_keeps_its_own_pin(tmp_path: Path) -> None:
+    """Borrow only a name, so that the link still leads to the nearest part."""
+    parks = [("", [_square(0.002, 51.504)]), ("Common", [_square(0.004, 51.508)])]
+    _, _, places = build_neighbourhood_table(
+        target_hexes=[_AT_PARK],
+        osm_path=_write_parks(tmp_path / "parks.osm", parks),
+        council_tax_source=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+    )
+    [[(_, park)]] = places.parks
+    assert park.name == "Common"
+    assert park.lat == pytest.approx(51.504)
 
 
 def test_nearest_of_each_agrees_with_the_nearest() -> None:

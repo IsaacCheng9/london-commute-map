@@ -2796,6 +2796,15 @@ def _build_place_grid(places: Iterable[Place]) -> _SpatialPointGrid[Place]:
 SAME_PARK_DIST_M = 3_000.0
 
 
+def _is_in_outline(lat: float, lon: float, park: ParkPolygon) -> bool:
+    """Tell whether a point is in a park or one of its holes."""
+    return (
+        park.min_lat <= lat <= park.max_lat
+        and park.min_lon <= lon <= park.max_lon
+        and _point_in_ring(lat, lon, park.outer_ring)
+    )
+
+
 def _is_same_park(first: ParkPolygon, second: ParkPolygon) -> bool:
     """Tell whether two outlines are of one park, so that it is listed once."""
     if first.osm_id == second.osm_id:
@@ -2812,10 +2821,25 @@ def _is_same_park(first: ParkPolygon, second: ParkPolygon) -> bool:
         or not second.place.name
         or names[0] in names[1]
         or names[1] in names[0]
-    ) and (
-        _point_in_ring(*pins[0], second.outer_ring)
-        or _point_in_ring(*pins[1], first.outer_ring)
-    )
+    ) and (_is_in_outline(*pins[0], second) or _is_in_outline(*pins[1], first))
+
+
+def _index_parks(parks: Sequence[ParkPolygon]) -> dict[Place, ParkPolygon]:
+    """Index parks by pin, naming unnamed ones after their closest named copy.
+
+    Do this before any are joined, so that two unnamed fields of one common
+    aren't both listed under its name.
+    """
+    named = [park for park in parks if park.place.name]
+    index = {park.place: park for park in parks}
+    for pin, park in index.items():
+        if pin.name:
+            continue
+        copies = [other.place for other in named if _is_same_park(park, other)]
+        if copies:
+            closest = min(copies, key=lambda copy: haversine_m(*pin[:2], *copy[:2]))
+            index[pin] = replace(park, place=pin._replace(name=closest.name))
+    return index
 
 
 def _nearest_parks(
@@ -2826,24 +2850,23 @@ def _nearest_parks(
 ) -> list[tuple[int, Place]]:
     """Return walking minutes and pins of the nearest parks, nearest first."""
     parks_here = [
-        park
-        for park in parks.values()
-        if park.min_lat <= lat <= park.max_lat
-        and park.min_lon <= lon <= park.max_lon
-        and _point_in_ring(lat, lon, park.outer_ring)
+        (pin, park)
+        for pin, park in parks.items()
+        if _is_in_outline(lat, lon, park)
         and not any(_point_in_ring(lat, lon, hole) for hole in park.inner_rings)
     ]
-    # Prefer a name when parks overlap, such as a wood in a common.
-    parks_here.sort(key=lambda park: not park.place.name)
-    found = [(park, 0.0) for park in parks_here]
+    # Prefer a park with its own name when they overlap, such as a wood in a
+    # common.
+    parks_here.sort(key=lambda item: not item[0].name)
+    found = [(park, 0.0) for _, park in parks_here]
     found += [(parks[pin], dist) for pin, dist in grid.nearest_each(lat, lon)]
-    chosen: list[tuple[int, Place]] = []
+    chosen: list[tuple[ParkPolygon, float]] = []
     for park, dist in found:
-        if not any(_is_same_park(park, parks[pin]) for _, pin in chosen):
-            chosen.append((_distance_to_walk_mins(dist), park.place))
+        if not any(_is_same_park(park, other) for other, _ in chosen):
+            chosen.append((park, dist))
             if len(chosen) == NUM_NEAREST:
                 break
-    return chosen
+    return [(_distance_to_walk_mins(dist), park.place) for park, dist in chosen]
 
 
 def check_places(table: NeighbourhoodTable, places: PlaceTable) -> None:
@@ -3051,7 +3074,7 @@ def build_neighbourhood_table(
     )
     gp_grid = _build_place_grid(gps)
     hospital_grid = _build_place_grid(hospitals)
-    parks = {park.place: park for park in amenities.park_polygons} if amenities else {}
+    parks = _index_parks(amenities.park_polygons if amenities else ())
 
     schools = (
         load_ofsted_schools(
