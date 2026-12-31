@@ -392,35 +392,37 @@ describe("high-speed trains", () => {
   });
 
   it.each([
-    ["walk", "drive", 0],
-    ["walk", "drive", 3],
-    ["drive", "walk", -3],
-  ])("don't swap a %s for a %s when they save %i min", async (way, otherWay, saved) => {
+    ["walk", "drive", 0, false, undefined],
+    ["walk", "drive", 3, true, "walk"],
+    ["drive", "walk", -3, true, undefined],
+    ["drive", "walk", 3, true, "walk"],
+  ])("start with a %s, though a %s suits other trains, if they save %i min", async (way, otherWay, saved, stays, compared) => {
     const { engine, hexes, drives, router } = makeEngine(
       await readGoldenTimetable([17, 16]),
       [[], [[saved, saved]]],
     );
     engine.addDrives(drives, engine);
+    // Mask 1 avoids high-speed trains, and a limit of 0 leaves out drives.
+    const wayFor = (mask: unknown, limit: unknown) =>
+      limit === 0 ? "walk" : mask === 1 ? otherWay : way;
     const explain = router.explain_hex_with_access.getMockImplementation()!;
     router.explain_hex_with_access.mockImplementation((...args) => ({
       ...explain(...args),
-      access_mode: args[4] === 1 ? otherWay : way,
+      access_mode: wayFor(args[4], args[8]),
     }));
     const listRoutes = router.hex_routes_with_access.getMockImplementation()!;
     router.hex_routes_with_access.mockImplementation((...args) => ({
       ...listRoutes(...args),
-      uses_extra: hexes.map(() => (args[3] === 1 ? otherWay : way) === "drive"),
+      uses_extra: hexes.map(() => wayFor(args[3], args[5]) === "drive"),
     }));
     const request = { ...REQUESTS[0]!, accessMode: "drive" } as const;
     const { explanation } = priceDetails(engine, hexes[0]!, request);
     expect(explanation.accessMode).toBe(way);
-    expect(isFast(explanation.legs)).toBe(true);
-    // Still give the route without them if it takes longer.
-    expect(explanation.normalRoute?.pinAAccessMode).toBe(
-      saved > 0 ? otherWay : undefined,
-    );
+    expect(isFast(explanation.legs)).toBe(stays);
+    // Give the route without them only if it takes longer.
+    expect(explanation.normalRoute?.pinAAccessMode).toBe(compared);
     const { routes, pinA, drives: driven } = engine.areaRoutes(request);
-    expect(isFast(routes[pinA[0]!]!.legs)).toBe(true);
+    expect(isFast(routes[pinA[0]!]!.legs)).toBe(stays);
     expect(driven.size > 0).toBe(way === "drive");
   });
 
