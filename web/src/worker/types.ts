@@ -608,9 +608,13 @@ export interface NearbyPlace {
   readonly phase?: string;
   /** The highest minimum rating that a school meets. */
   readonly rating?: "expected" | "good" | "outstanding";
+  /** Minutes on foot. Left out by data from before there were alternatives. */
+  readonly mins?: number;
+  /** The next nearest places of the same kind, nearest first. */
+  readonly alternatives?: readonly NearbyPlace[];
 }
 
-/** The place behind each of an area's walking times, where known. */
+/** The nearest place behind each of an area's walking times, where known. */
 export type NearestPlaces = Readonly<Partial<Record<PlaceKey, NearbyPlace>>>;
 
 /** Return rounded monthly council tax from an annual GBP figure. */
