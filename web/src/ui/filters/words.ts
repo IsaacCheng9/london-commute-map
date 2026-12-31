@@ -1,3 +1,4 @@
+/** The filters' starting values, and wording that several of them share. */
 import { createInitialAppState, type AppState } from "../../state/appState";
 
 /** What every setting starts as, and goes back to on Reset. */

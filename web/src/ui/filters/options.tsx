@@ -9,7 +9,7 @@ import { trains } from "./trains";
 import type { FilterView, LendingProps } from "./view";
 import { list } from "./words";
 
-/** To add a setting, give its group one of these and a control. */
+/** To show a new setting, give its group one of these and a control. */
 interface OptionSetting {
   /** Say if it differs from its default, or how many of its choices do. */
   readonly countChanged?: (state: AppState) => boolean | number;

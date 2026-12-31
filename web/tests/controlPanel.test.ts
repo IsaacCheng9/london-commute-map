@@ -1945,6 +1945,20 @@ describe("ControlPanel settings", () => {
     return { ...ctx, el, type };
   }
 
+  it("offers every commute, rent and office walk that a link can hold", () => {
+    const { el } = mount({});
+    const range = (selector: string) => {
+      const { min, max, step } = el<HTMLInputElement>(selector);
+      return [min, max, step];
+    };
+    expect(range("#cutoff-slider")).toEqual(["15", "120", "5"]);
+    expect(range("#rent-slider")).toEqual(["1000", "4000", "100"]);
+    const walks = [...el<HTMLSelectElement>(".office-walk select").options];
+    expect(walks.map((walk) => Number(walk.value))).toEqual(
+      Array.from({ length: 31 }, (_, mins) => mins),
+    );
+  });
+
   it("says when no rent is left out, and names the highest one otherwise", () => {
     const { el, panel, state } = mount({ maxRentGbp: 1800 });
     const field = () => el("#rent-slider").closest(".slider-field")!.textContent;
