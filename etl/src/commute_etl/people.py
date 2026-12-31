@@ -13,6 +13,7 @@ import zipfile
 from collections.abc import Collection, Mapping, Sequence
 from itertools import accumulate, pairwise
 from pathlib import Path
+from typing import Any
 
 import httpx
 import polars as pl
@@ -73,8 +74,7 @@ def _read_table(name: str) -> pl.DataFrame:
 def _split(table: pl.DataFrame, total: str, *parts: str) -> pl.DataFrame:
     """Split each output area's households into those that match and the rest."""
     matching = pl.sum_horizontal(parts)
-    # Changes to small counts can leave slightly more matches than households.
-    rest = (pl.col(total) - matching).clip(0)
+    rest = pl.col(total) - matching
     return table.select(pl.col("geography code"), matching=matching, rest=rest)
 
 
@@ -183,7 +183,7 @@ def median_age(bands: Sequence[float]) -> int:
 
 def summarise(
     ages: Counts, children: Counts, renting: Counts, map_areas: Collection[int]
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Work out each area's figures and how the map's areas compare.
 
     Args:
