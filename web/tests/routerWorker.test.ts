@@ -8258,6 +8258,19 @@ describe("routerWorker message handler", () => {
     });
     expect(explain(homeHex, {})).not.toHaveProperty("broadband100Pct");
     expect(explain(homeHex, {})).not.toHaveProperty("broadband30Pct");
+    // And for places to go out, where 255 is a count.
+    const count = (home: number) =>
+      Uint16Array.from(ordered, (h) => (h === homeHex ? home : 65535));
+    const v7 = {
+      goingOut: { pubs: count(0), restaurants: count(255), cafes: count(12) },
+    };
+    expect(explain(homeHex, v7)!.goingOut).toEqual({
+      pubs: 0,
+      restaurants: 255,
+      cafes: 12,
+    });
+    expect(explain(otherHex, v7)!.goingOut).toBeNull();
+    expect(explain(homeHex, {})).not.toHaveProperty("goingOut");
   });
 
   it("gives demo areas consistent school choices, some without a match", () => {

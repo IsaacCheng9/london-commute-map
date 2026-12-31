@@ -1,4 +1,4 @@
-"""Neighbourhood data for London and nearby towns to H3 Res-9 ETL (LCMN v6)."""
+"""Neighbourhood data for London and nearby towns to H3 Res-9 ETL (LCMN v7)."""
 
 from __future__ import annotations
 
@@ -21,11 +21,12 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from functools import partial
+from itertools import accumulate
 from pathlib import Path
 from typing import IO, Any, NamedTuple
 
@@ -87,7 +88,8 @@ NEIGHBOURHOOD_BIN_VERSION_V3 = 3
 NEIGHBOURHOOD_BIN_VERSION_V4 = 4
 NEIGHBOURHOOD_BIN_VERSION_V5 = 5
 NEIGHBOURHOOD_BIN_VERSION_V6 = 6
-NEIGHBOURHOOD_BIN_VERSION = NEIGHBOURHOOD_BIN_VERSION_V6
+NEIGHBOURHOOD_BIN_VERSION_V7 = 7
+NEIGHBOURHOOD_BIN_VERSION = NEIGHBOURHOOD_BIN_VERSION_V7
 NEIGHBOURHOOD_BIN_FLAGS = 0
 NEIGHBOURHOOD_HEADER_STRUCT = struct.Struct("<4sHHII")
 NEIGHBOURHOOD_HEADER_SIZE = NEIGHBOURHOOD_HEADER_STRUCT.size
@@ -97,7 +99,8 @@ NEIGHBOURHOOD_BYTES_PER_HEX_V3 = 35
 NEIGHBOURHOOD_BYTES_PER_HEX_V4 = 37
 NEIGHBOURHOOD_BYTES_PER_HEX_V5 = 38
 NEIGHBOURHOOD_BYTES_PER_HEX_V6 = 40
-NEIGHBOURHOOD_BYTES_PER_HEX = NEIGHBOURHOOD_BYTES_PER_HEX_V6
+NEIGHBOURHOOD_BYTES_PER_HEX_V7 = 46
+NEIGHBOURHOOD_BYTES_PER_HEX = NEIGHBOURHOOD_BYTES_PER_HEX_V7
 _BYTES_PER_HEX_BY_VERSION: dict[int, int] = {
     NEIGHBOURHOOD_BIN_VERSION_V1: NEIGHBOURHOOD_BYTES_PER_HEX_V1,
     NEIGHBOURHOOD_BIN_VERSION_V2: NEIGHBOURHOOD_BYTES_PER_HEX_V2,
@@ -105,11 +108,13 @@ _BYTES_PER_HEX_BY_VERSION: dict[int, int] = {
     NEIGHBOURHOOD_BIN_VERSION_V4: NEIGHBOURHOOD_BYTES_PER_HEX_V4,
     NEIGHBOURHOOD_BIN_VERSION_V5: NEIGHBOURHOOD_BYTES_PER_HEX_V5,
     NEIGHBOURHOOD_BIN_VERSION_V6: NEIGHBOURHOOD_BYTES_PER_HEX_V6,
+    NEIGHBOURHOOD_BIN_VERSION_V7: NEIGHBOURHOOD_BYTES_PER_HEX_V7,
 }
 NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS: frozenset[int] = frozenset(
     _BYTES_PER_HEX_BY_VERSION
 )
 NO_DATA_U8 = 255
+NO_DATA_U16 = 65_535
 MAX_WALK_MINS_U8 = 254
 
 # Published each March, and sometimes corrected in May:
@@ -218,6 +223,8 @@ OSM_MAX_DIST_M, DEFRA_MAX_DIST_M = 5_000.0, 1_500.0
 GP_BRANCH_CONFIRM_DIST_M = 150.0
 POSTCODE_MAX_DIST_M, BROADBAND_FALLBACK_DIST_M = 1_500.0, 500.0
 WALK_DETOUR_FACTOR, WALK_SPEED_MPM = 1.25, 75.0
+# How far away a walk still rounds down to 15 minutes.
+GOING_OUT_MAX_DIST_M = 15.5 * WALK_SPEED_MPM / WALK_DETOUR_FACTOR
 _EARTH_RADIUS_M = 6_371_008.8
 
 NEIGHBOURHOOD_SCHEMA: dict[str, pl.DataType] = {
@@ -248,6 +255,9 @@ NEIGHBOURHOOD_SCHEMA: dict[str, pl.DataType] = {
     "convenience_walk_mins": pl.UInt8(),
     "broadband_100_pct": pl.UInt8(),
     "broadband_30_pct": pl.UInt8(),
+    "pubs_within_15_mins": pl.UInt16(),
+    "restaurants_within_15_mins": pl.UInt16(),
+    "cafes_within_15_mins": pl.UInt16(),
 }
 # Map each v3 column, in file order, to its (minimum rating, school type). The
 # v2 `school_walk_mins` column already covers Good or better of any type.
@@ -269,12 +279,24 @@ _V4_COLUMNS = ("noise_db", "flood_pct")
 _V5_COLUMNS = ("convenience_walk_mins",)
 # Homes and businesses that can get 100 Mbps and 30 Mbps, like `gigabit_pct`.
 _V6_COLUMNS = ("broadband_100_pct", "broadband_30_pct")
+# Counts of places to eat or drink. Soho has more than fit in one byte.
+_V7_COLUMNS = (
+    "pubs_within_15_mins",
+    "restaurants_within_15_mins",
+    "cafes_within_15_mins",
+)
 _AFTER_V2_COLUMNS = (
     *_SCHOOL_V3_COLUMNS,
     *_V4_COLUMNS,
     *_V5_COLUMNS,
     *_V6_COLUMNS,
+    *_V7_COLUMNS,
 )
+# What an area without a figure has in each column that later versions added.
+_NO_DATA_BY_COLUMN: dict[str, int] = {
+    name: NO_DATA_U16 if name in _V7_COLUMNS else NO_DATA_U8
+    for name in (*_V2_WALK_COLUMNS, *_AFTER_V2_COLUMNS)
+}
 
 # Match English councils that set council tax: unitary authorities, districts,
 # metropolitan boroughs and London boroughs.
@@ -322,21 +344,26 @@ _COL_UNPACK_SPECS_V2_EXTRA: tuple[tuple[str, int], ...] = (
 _COL_UNPACK_SPECS: tuple[tuple[str, int], ...] = (
     *_COL_UNPACK_SPECS_V1,
     *_COL_UNPACK_SPECS_V2_EXTRA,
-    *((("B", 1),) * len(_AFTER_V2_COLUMNS)),
+    *(("H", 2) if name in _V7_COLUMNS else ("B", 1) for name in _AFTER_V2_COLUMNS),
 )
 # Later versions only append columns, so each version reads a prefix.
-_NUM_COLS_BY_VERSION: dict[int, int] = {
-    NEIGHBOURHOOD_BIN_VERSION_V1: len(_COL_UNPACK_SPECS_V1),
-    NEIGHBOURHOOD_BIN_VERSION_V2: len(_COL_UNPACK_SPECS_V1) + len(_V2_WALK_COLUMNS),
-    NEIGHBOURHOOD_BIN_VERSION_V3: (
-        len(_COL_UNPACK_SPECS) - len(_V4_COLUMNS) - len(_V5_COLUMNS) - len(_V6_COLUMNS)
-    ),
-    NEIGHBOURHOOD_BIN_VERSION_V4: (
-        len(_COL_UNPACK_SPECS) - len(_V5_COLUMNS) - len(_V6_COLUMNS)
-    ),
-    NEIGHBOURHOOD_BIN_VERSION_V5: len(_COL_UNPACK_SPECS) - len(_V6_COLUMNS),
-    NEIGHBOURHOOD_BIN_VERSION_V6: len(_COL_UNPACK_SPECS),
-}
+_NUM_COLS_BY_VERSION: dict[int, int] = dict(
+    enumerate(
+        accumulate(
+            len(columns)
+            for columns in (
+                _COL_UNPACK_SPECS_V1,
+                _V2_WALK_COLUMNS,
+                _SCHOOL_V3_COLUMNS,
+                _V4_COLUMNS,
+                _V5_COLUMNS,
+                _V6_COLUMNS,
+                _V7_COLUMNS,
+            )
+        ),
+        start=NEIGHBOURHOOD_BIN_VERSION_V1,
+    )
+)
 _OFSTED_GOOD_VALUES: frozenset[str] = frozenset({"1", "2", "outstanding", "good"})
 _OFSTED_QUALITY_GOOD_VALUES: frozenset[str] = frozenset(
     {"1", "2", "outstanding", "good", "exceptional", "strong standard"}
@@ -384,7 +411,7 @@ class _UnsetColumn(tuple[int, ...]):
     """Distinct empty tuple subclass marking an omitted column default."""
 
 
-_UNSET_U8_COLUMN: tuple[int, ...] = _UnsetColumn()
+_UNSET_COLUMN: tuple[int, ...] = _UnsetColumn()
 
 
 class NeighbourhoodSourceError(RuntimeError):
@@ -393,7 +420,7 @@ class NeighbourhoodSourceError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class NeighbourhoodTable:
-    """In-memory LCMN v6 H3 Res-9 neighbourhood snapshot table."""
+    """In-memory LCMN v7 H3 Res-9 neighbourhood snapshot table."""
 
     hex_h3_indices: tuple[int, ...]
     borough_name_idx: tuple[int, ...]
@@ -406,29 +433,32 @@ class NeighbourhoodTable:
     median_download_mbps: tuple[int, ...]
     no2_ugm3_x10: tuple[int, ...]
     pm25_ugm3_x10: tuple[int, ...]
-    school_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    gp_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    hospital_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
+    school_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    gp_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    hospital_walk_mins: tuple[int, ...] = _UNSET_COLUMN
     string_table: tuple[str, ...] = ("",)
-    school_good_primary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    school_good_secondary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    school_outstanding_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    school_outstanding_primary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    school_outstanding_secondary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    school_expected_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    school_expected_primary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    school_expected_secondary_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    noise_db: tuple[int, ...] = _UNSET_U8_COLUMN
-    flood_pct: tuple[int, ...] = _UNSET_U8_COLUMN
-    convenience_walk_mins: tuple[int, ...] = _UNSET_U8_COLUMN
-    broadband_100_pct: tuple[int, ...] = _UNSET_U8_COLUMN
-    broadband_30_pct: tuple[int, ...] = _UNSET_U8_COLUMN
+    school_good_primary_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    school_good_secondary_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    school_outstanding_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    school_outstanding_primary_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    school_outstanding_secondary_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    school_expected_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    school_expected_primary_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    school_expected_secondary_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    noise_db: tuple[int, ...] = _UNSET_COLUMN
+    flood_pct: tuple[int, ...] = _UNSET_COLUMN
+    convenience_walk_mins: tuple[int, ...] = _UNSET_COLUMN
+    broadband_100_pct: tuple[int, ...] = _UNSET_COLUMN
+    broadband_30_pct: tuple[int, ...] = _UNSET_COLUMN
+    pubs_within_15_mins: tuple[int, ...] = _UNSET_COLUMN
+    restaurants_within_15_mins: tuple[int, ...] = _UNSET_COLUMN
+    cafes_within_15_mins: tuple[int, ...] = _UNSET_COLUMN
 
     def __post_init__(self) -> None:
-        """Fill omitted later columns with NO_DATA_U8 (255)."""
-        for name in (*_V2_WALK_COLUMNS, *_AFTER_V2_COLUMNS):
-            if getattr(self, name) is _UNSET_U8_COLUMN:
-                object.__setattr__(self, name, (NO_DATA_U8,) * len(self.hex_h3_indices))
+        """Fill omitted later columns with their no-data value."""
+        for name, no_data in _NO_DATA_BY_COLUMN.items():
+            if getattr(self, name) is _UNSET_COLUMN:
+                object.__setattr__(self, name, (no_data,) * len(self.hex_h3_indices))
 
     @classmethod
     def empty(cls) -> NeighbourhoodTable:
@@ -511,6 +541,8 @@ class OsmAmenities:
     convenience_stores: tuple[Place, ...]
     gyms: tuple[Place, ...]
     gps: tuple[Place, ...] = ()
+    # Where each place to eat or drink is, and the column that counts it.
+    going_out: tuple[tuple[float, float, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -568,6 +600,15 @@ class _SpatialPointGrid[T]:
                         best = (dist, payload)
         return best
 
+    def within_range(self, lat: float, lon: float) -> Iterator[T]:
+        """Yield the payload of every point in range."""
+        gx, gy = math.floor(lat / self._lat_step), math.floor(lon / self._lon_step)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for p_lat, p_lon, payload in self._buckets.get((gx + dx, gy + dy), ()):
+                    if haversine_m(lat, lon, p_lat, p_lon) <= self._max_dist_m:
+                        yield payload
+
 
 def _is_int(value: Any) -> bool:
     """Return True for a non-bool Python int."""
@@ -611,10 +652,10 @@ def _validate_neighbourhood_table(table: NeighbourhoodTable) -> list[bytes]:
         ("median_download_mbps", table.median_download_mbps, U16_MAX),
         ("no2_ugm3_x10", table.no2_ugm3_x10, U16_MAX),
         ("pm25_ugm3_x10", table.pm25_ugm3_x10, U16_MAX),
-        ("school_walk_mins", table.school_walk_mins, NO_DATA_U8),
-        ("gp_walk_mins", table.gp_walk_mins, NO_DATA_U8),
-        ("hospital_walk_mins", table.hospital_walk_mins, NO_DATA_U8),
-        *((name, getattr(table, name), NO_DATA_U8) for name in _AFTER_V2_COLUMNS),
+        *(
+            (name, getattr(table, name), no_data)
+            for name, no_data in _NO_DATA_BY_COLUMN.items()
+        ),
     ):
         if len(col_values) != num_hexes:
             raise ValueError(
@@ -649,7 +690,7 @@ def serialize_neighbourhood_binary(
     *,
     version: int = NEIGHBOURHOOD_BIN_VERSION,
 ) -> bytes:
-    """Serialise and validate a NeighbourhoodTable into LCMN v1-v6 bytes.
+    """Serialise and validate a NeighbourhoodTable into LCMN v1-v7 bytes.
 
     Args:
         table: In-memory NeighbourhoodTable to serialise.
@@ -712,9 +753,9 @@ def serialize_neighbourhood_binary(
 
 
 def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
-    """Parse and strictly validate an LCMN v1-v6 `neighbourhood.bin`.
+    """Parse and strictly validate an LCMN v1-v7 `neighbourhood.bin`.
 
-    Columns that an older version lacks decode as `NO_DATA_U8` (255).
+    Columns that an older version lacks decode as no data.
 
     Args:
         data: Raw bytes of `neighbourhood.bin`.
@@ -758,8 +799,9 @@ def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
             unpacked.append(struct.unpack_from(f"<{num_hexes}{fmt_code}", data, offset))
             offset += num_hexes * item_size
 
-    while len(unpacked) < len(_COL_UNPACK_SPECS):
-        unpacked.append((NO_DATA_U8,) * num_hexes)
+    num_later_cols = len(unpacked) - len(_COL_UNPACK_SPECS_V1)
+    for no_data in tuple(_NO_DATA_BY_COLUMN.values())[num_later_cols:]:
+        unpacked.append((no_data,) * num_hexes)
 
     if str_bytes < 2:
         raise ValueError(f"Truncated LCMN string table: {str_bytes} bytes")
@@ -807,7 +849,7 @@ def parse_neighbourhood_binary(data: bytes) -> NeighbourhoodTable:
 
 
 def read_neighbourhood_bin(path: Path) -> NeighbourhoodTable:
-    """Read and validate an LCMN v1-v6 `neighbourhood.bin` from disk.
+    """Read and validate an LCMN v1-v7 `neighbourhood.bin` from disk.
 
     Args:
         path: Path to an LCMN binary file.
@@ -1629,8 +1671,27 @@ def _is_gp_tags(tags: Any) -> bool:
     return amenity == "doctors" or healthcare == "doctor"
 
 
+_GOING_OUT_COLUMNS: dict[str, str] = {
+    "pub": "pubs_within_15_mins",
+    "bar": "pubs_within_15_mins",
+    "biergarten": "pubs_within_15_mins",
+    "restaurant": "restaurants_within_15_mins",
+    "cafe": "cafes_within_15_mins",
+}
+
+
+def _going_out_column(tags: Any) -> str | None:
+    """Return the column that counts a place to eat or drink, if any does.
+
+    Leave out takeaways and clubs, and places such as staff canteens that the
+    public can't use. OSM tags a closed one `disused:amenity`, not `amenity`.
+    """
+    column = _GOING_OUT_COLUMNS.get(tags.get("amenity"))
+    return None if column and tags.get("access") in {"private", "no"} else column
+
+
 class _OsmAmenityHandler(osmium.SimpleHandler):
-    """Extract OSM parks (>= 2 ha), food shops, gyms, and clinics."""
+    """Extract OSM parks (>= 2 ha), food shops, gyms, clinics and pubs."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -1639,14 +1700,18 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
         self.shops: dict[str, list[Place]] = {"supermarket": [], "convenience": []}
         self.gyms: list[Place] = []
         self.gps: list[Place] = []
+        self.going_out: list[tuple[float, float, str]] = []
 
     def node(self, osm_node: Any) -> None:
-        """Collect food shop, gym, and GP surgery or clinic nodes."""
+        """Collect food shop, gym, clinic, and pub or restaurant nodes."""
         if not osm_node.location.valid():
             return
         shop = shop_kind(osm_node.tags)
         is_gym = _is_gym_tags(osm_node.tags)
         is_gp = _is_gp_tags(osm_node.tags)
+        if going_out := _going_out_column(osm_node.tags):
+            location = osm_node.location
+            self.going_out.append((float(location.lat), float(location.lon), going_out))
         # Skip the slower name tidying for almost every node on the map.
         if not (shop or is_gym or is_gp):
             return
@@ -1660,7 +1725,7 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
             self.gps.append(place)
 
     def area(self, osm_area: Any) -> None:
-        """Collect park polygons and food shop, gym, and GP areas."""
+        """Collect park polygons and areas with the same uses as nodes."""
         access = (osm_area.tags.get("access") or "").strip().lower()
         is_park = (
             osm_area.tags.get("leisure") in {"park", "nature_reserve"}
@@ -1669,7 +1734,8 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
         shop = shop_kind(osm_area.tags)
         is_gym = _is_gym_tags(osm_area.tags)
         is_gp = _is_gp_tags(osm_area.tags)
-        if not (is_park or shop or is_gym or is_gp):
+        going_out = _going_out_column(osm_area.tags)
+        if not (is_park or shop or is_gym or is_gp or going_out):
             return
         ring_groups: list[
             tuple[list[tuple[float, float]], list[list[tuple[float, float]]]]
@@ -1719,7 +1785,7 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                         place=place,
                     )
                 )
-        if shop or is_gym or is_gp:
+        if shop or is_gym or is_gp or going_out:
             first_outer = ring_groups[0][0]
             core = (
                 first_outer[:-1]
@@ -1737,17 +1803,19 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                 self.gyms.append(centroid)
             if is_gp:
                 self.gps.append(centroid)
+            if going_out:
+                self.going_out.append((centroid.lat, centroid.lon, going_out))
 
 
 def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
-    """Extract parks (>= 2 ha), food shops, gyms, and clinics from OSM.
+    """Extract parks (>= 2 ha), food shops, gyms, clinics and pubs from OSM.
 
     Args:
         osm_path: Path to an `.osm.pbf` or `.osm` XML extract.
 
     Returns:
         OsmAmenities with park boundaries/polygons, supermarkets, convenience
-        stores, gyms, and GP surgeries or clinics.
+        stores, gyms, GP surgeries or clinics, and places to eat or drink.
 
     Raises:
         FileNotFoundError: If `osm_path` does not exist.
@@ -1770,6 +1838,7 @@ def extract_osm_amenities(osm_path: Path) -> OsmAmenities:
         tuple(handler.shops["convenience"]),
         tuple(handler.gyms),
         tuple(dict.fromkeys(handler.gps)),
+        tuple(handler.going_out),
     )
 
 
@@ -2865,6 +2934,9 @@ def build_neighbourhood_table(
         amenities.convenience_stores if amenities else ()
     )
     gym_grid = _build_place_grid(amenities.gyms if amenities else ())
+    going_out_grid = _build_point_grid(
+        amenities.going_out if amenities else (), GOING_OUT_MAX_DIST_M
+    )
     # Without postcodes, leave GPs and hospitals unknown, not guessed from OSM.
     gps, hospitals = (
         _locate_nhs_places(
@@ -2977,6 +3049,7 @@ def build_neighbourhood_table(
     gp_mins: list[int] = []
     hospital_mins: list[int] = []
     convenience_mins: list[int] = []
+    going_out_counts: dict[str, list[int]] = {name: [] for name in _V7_COLUMNS}
 
     place_layers: list[tuple[str, _SpatialPointGrid[Place], list[int], str | None]] = [
         ("park_walk_mins", park_grid, park_mins, "park_hexes"),
@@ -3034,6 +3107,11 @@ def build_neighbourhood_table(
             if nearest_place is not None and stat_key is not None:
                 stats[stat_key] += 1
 
+        going_out_here = Counter(going_out_grid.within_range(lat, lon))
+        for name, counts in going_out_counts.items():
+            # Without map data, 0 would wrongly say that nothing is nearby.
+            counts.append(going_out_here[name] if amenities else NO_DATA_U16)
+
         encoded_shares, encoded_speed = _resolve_hex_broadband(
             cell, lat, lon, broadband_index
         )
@@ -3089,6 +3167,7 @@ def build_neighbourhood_table(
             convenience_walk_mins=tuple(convenience_mins),
             broadband_100_pct=tuple(shares[1] for shares in broadband_shares),
             broadband_30_pct=tuple(shares[2] for shares in broadband_shares),
+            **{name: tuple(counts) for name, counts in going_out_counts.items()},
         ),
         stats,
         nearest_places,
@@ -3118,7 +3197,7 @@ def build_neighbourhood_snapshot(
 ) -> NeighbourhoodBuildResult:
     """Build and atomically write an LCMN `neighbourhood.bin` snapshot.
 
-    Defaults to LCMN v6 (40 bytes/hex, adding 100 and 30 Mbps broadband) unless
+    Defaults to LCMN v7 (46 bytes/hex, adding places to eat or drink) unless
     `format_version` requests an older version.
 
     Args:
@@ -3227,6 +3306,8 @@ def build_neighbourhood_snapshot(
     )
     # Mask dropped columns so binary, Parquet, and summary stats match.
     dropped: list[str] = []
+    if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V7:
+        dropped.extend(_V7_COLUMNS)
     if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V6:
         dropped.extend(_V6_COLUMNS)
     if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V5:
@@ -3238,7 +3319,9 @@ def build_neighbourhood_snapshot(
     if resolved_version < NEIGHBOURHOOD_BIN_VERSION_V2:
         dropped.extend(_V2_WALK_COLUMNS)
     if dropped:
-        masked: dict[str, Any] = dict.fromkeys(dropped, (NO_DATA_U8,) * table.num_hexes)
+        masked: dict[str, Any] = {
+            name: (_NO_DATA_BY_COLUMN[name],) * table.num_hexes for name in dropped
+        }
         table = replace(table, **masked)
         for name in places.keys() & set(dropped):
             places[name] = [None] * table.num_hexes
@@ -3367,7 +3450,7 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
     nb_parser.set_defaults(handler=lambda _args: (nb_parser.print_help(), 0)[1])
     build_parser = nb_parser.add_subparsers(dest="neighbourhood_command").add_parser(
         "build",
-        help="Build neighbourhood.bin (LCMN v1-v6) from public datasets.",
+        help="Build neighbourhood.bin (LCMN v1-v7) from public datasets.",
     )
     build_parser.add_argument(
         "--walks-bin", type=Path, required=True, help="Input h3_walks.bin."
@@ -3440,6 +3523,6 @@ def register_neighbourhood_commands(subparsers: Any) -> None:
         type=int,
         choices=sorted(NEIGHBOURHOOD_BIN_SUPPORTED_VERSIONS),
         default=None,
-        help="LCMN binary format version (defaults to 6; pass 1-5 for older files).",
+        help="LCMN binary format version (defaults to 7; pass 1-6 for older files).",
     )
     build_parser.set_defaults(handler=_run_neighbourhood_build)

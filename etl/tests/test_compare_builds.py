@@ -185,6 +185,7 @@ def builds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
         no2_ugm3_x10=(215, 0),
         pm25_ugm3_x10=(95, 0),
         convenience_walk_mins=(3, 255),
+        pubs_within_15_mins=(255, 0),
     )
     (live / "neighbourhood.bin").write_bytes(serialize_neighbourhood_binary(nearby))
     rents = pl.DataFrame({"hex_h3": _AREAS, "median_rent_gbp": [1500, 0]})
@@ -229,6 +230,10 @@ def test_reads_what_people_see(
     assert figures["No2 ugm3"] == {first: 21.5}
     # Nobody there can get gigabit broadband, which isn't the same as a blank.
     assert figures["Gigabit pct"] == {first: 0}
+    # Nor is having no pubs nearby, and 255 of them is a count.
+    assert figures["Pubs within 15 mins"] == {first: 255, second: 0}
+    # The file has no restaurants for any area, so there is nothing to compare.
+    assert figures["Restaurants within 15 mins"] == {}
     # The small timetable has two weekday trains on one line.
     assert figures["Weekday trains on each line"] == {"R, morning": 1, "R, evening": 1}
     assert figures["Buses on each route"] == {

@@ -5,6 +5,7 @@ import {
   type CompactFile,
 } from "./compactFiles";
 import { parseRentTrends, type RentTrend } from "./rentTrends";
+import type { GoingOut } from "./types";
 
 export type SnapshotMagic =
   | "LCMT"
@@ -25,6 +26,7 @@ export const LCMN_VERSION_V3 = 3;
 export const LCMN_VERSION_V4 = 4;
 export const LCMN_VERSION_V5 = 5;
 export const LCMN_VERSION_V6 = 6;
+export const LCMN_VERSION_V7 = 7;
 export const SNAPSHOT_MANIFEST_SCHEMA_VERSION = 1;
 export const LCMT_HEADER_BYTES = 36;
 export const LCMD_HEADER_BYTES = 12;
@@ -43,12 +45,16 @@ const DRIVES_TIMEOUT_MS = 20_000;
 /** Allow longer than for crime, as this file is larger and links can need it. */
 export const OPTIONAL_CYCLES_TIMEOUT_MS = 30_000;
 export const LCMN_HEADER_BYTES = 16;
-export const LCMN_BYTES_PER_HEX = 24;
-export const LCMN_BYTES_PER_HEX_V2 = 27;
-export const LCMN_BYTES_PER_HEX_V3 = 35;
-export const LCMN_BYTES_PER_HEX_V4 = 37;
-export const LCMN_BYTES_PER_HEX_V5 = 38;
-export const LCMN_BYTES_PER_HEX_V6 = 40;
+/** Bytes for each area, by file version. */
+export const LCMN_BYTES_PER_HEX: ReadonlyMap<number, number> = new Map([
+  [LCMN_VERSION_V1, 24],
+  [LCMN_VERSION_V2, 27],
+  [LCMN_VERSION_V3, 35],
+  [LCMN_VERSION_V4, 37],
+  [LCMN_VERSION_V5, 38],
+  [LCMN_VERSION_V6, 40],
+  [LCMN_VERSION_V7, 46],
+]);
 // List the v3 school columns in file order. The v2 `schoolWalkMins` column
 // already covers Good or better schools of any type.
 export const LCMN_V3_SCHOOL_COLUMNS = [
@@ -63,6 +69,7 @@ export const LCMN_V3_SCHOOL_COLUMNS = [
 ] as const;
 export type SchoolColumnV3 = (typeof LCMN_V3_SCHOOL_COLUMNS)[number];
 export const NEIGHBOURHOOD_NO_DATA_U8 = 255;
+export const NEIGHBOURHOOD_NO_DATA_U16 = 65535;
 export const DEFAULT_OPTIONAL_NEIGHBOURHOOD_TIMEOUT_MS = 8000;
 
 export interface TimetableHeader {
@@ -176,6 +183,8 @@ export interface NeighbourhoodSnapshot {
   readonly convenienceWalkMins?: Uint8Array;
   readonly broadband100Pct?: Uint8Array;
   readonly broadband30Pct?: Uint8Array;
+  /** Places within a 15-minute walk, or 65535 when unknown. */
+  readonly goingOut?: Readonly<Record<keyof GoingOut, Uint16Array>>;
   readonly stringTable: readonly string[];
 }
 
@@ -703,7 +712,7 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 }
 
 /**
- * Parse and validate an LCMN (neighbourhood.bin) v1 to v6 columnar binary snapshot.
+ * Parse and validate an LCMN (neighbourhood.bin) v1 to v7 columnar binary snapshot.
  */
 export function parseNeighbourhoodBinary(
   buffer: ArrayBuffer | Uint8Array,
@@ -713,14 +722,7 @@ export function parseNeighbourhoodBinary(
     bytes,
     "LCMN",
     LCMN_HEADER_BYTES,
-    [
-      LCMN_VERSION_V1,
-      LCMN_VERSION_V2,
-      LCMN_VERSION_V3,
-      LCMN_VERSION_V4,
-      LCMN_VERSION_V5,
-      LCMN_VERSION_V6,
-    ],
+    [...LCMN_BYTES_PER_HEX.keys()],
   );
 
   const numHexes = view.getUint32(8, true);
@@ -737,18 +739,7 @@ export function parseNeighbourhoodBinary(
     );
   }
 
-  const bytesPerHex =
-    version === LCMN_VERSION_V6
-      ? LCMN_BYTES_PER_HEX_V6
-      : version === LCMN_VERSION_V5
-        ? LCMN_BYTES_PER_HEX_V5
-        : version === LCMN_VERSION_V4
-          ? LCMN_BYTES_PER_HEX_V4
-          : version === LCMN_VERSION_V3
-            ? LCMN_BYTES_PER_HEX_V3
-            : version === LCMN_VERSION_V2
-              ? LCMN_BYTES_PER_HEX_V2
-              : LCMN_BYTES_PER_HEX;
+  const bytesPerHex = LCMN_BYTES_PER_HEX.get(version)!;
   const expectedLength =
     LCMN_HEADER_BYTES + bytesPerHex * numHexes + stringTableBytes;
   if (bytes.byteLength !== expectedLength) {
@@ -865,6 +856,16 @@ export function parseNeighbourhoodBinary(
     offset += 2 * numHexes;
   }
 
+  let goingOut: NeighbourhoodSnapshot["goingOut"];
+  if (version >= LCMN_VERSION_V7) {
+    goingOut = {
+      pubs: readUint16Column(view, offset, numHexes),
+      restaurants: readUint16Column(view, offset + 2 * numHexes, numHexes),
+      cafes: readUint16Column(view, offset + 4 * numHexes, numHexes),
+    };
+    offset += 6 * numHexes;
+  }
+
   const strCount = view.getUint16(offset, true);
   offset += 2;
   if (strCount < 1) {
@@ -957,6 +958,7 @@ export function parseNeighbourhoodBinary(
     ...(convenienceWalkMins ? { convenienceWalkMins } : {}),
     ...(broadband100Pct ? { broadband100Pct } : {}),
     ...(broadband30Pct ? { broadband30Pct } : {}),
+    ...(goingOut ? { goingOut } : {}),
     stringTable,
   };
 }

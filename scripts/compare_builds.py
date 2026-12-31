@@ -15,7 +15,7 @@ import polars as pl
 from check_times import _ENGINE, _ENGINE_FILES, _collect, _run_engine
 
 from commute_etl.crime import read_crime_bin
-from commute_etl.neighbourhood import read_neighbourhood_bin
+from commute_etl.neighbourhood import NO_DATA_U16, read_neighbourhood_bin
 from commute_etl.rents import read_rents_bin
 from commute_etl.walks import read_walks_bin
 
@@ -99,6 +99,8 @@ def read_build(folder: Path, engine: Path) -> tuple[Build, pl.DataFrame]:
         for column, dtype in table.schema.items():
             if column not in _SKIPPED and dtype.is_numeric():
                 blank = 255 if (kind, dtype) == ("neighbourhood", pl.UInt8) else 0
+                if column.endswith("_within_15_mins"):
+                    blank = NO_DATA_U16  # Having no pubs nearby isn't a blank.
                 known = table.filter(pl.col(column) != blank)
                 name = column.removesuffix("_x10").replace("_", " ").capitalize()
                 scale = 10 if column.endswith("_x10") else 1

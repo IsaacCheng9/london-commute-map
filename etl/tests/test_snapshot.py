@@ -3480,7 +3480,7 @@ def test_build_snapshot_wires_ofsted_schools_and_noise_into_neighbourhood(
         "boroughs": {"Camden": change},
     }
     payload = (tmp_path / "snap" / SNAPSHOT_NEIGHBOURHOOD_FILE).read_bytes()
-    assert struct.unpack_from("<H", payload, 4) == (6,)
+    assert struct.unpack_from("<H", payload, 4) == (7,)
 
 
 def test_build_snapshot_prebuilt_buses_and_stale_cleanup_and_guards(

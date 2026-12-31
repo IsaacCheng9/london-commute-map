@@ -526,6 +526,14 @@ export function findSchoolKey(
   ).find((key) => known?.[key] !== undefined);
 }
 
+/** How many places to eat or drink are within a 15-minute walk. */
+export interface GoingOut {
+  /** Bars and beer gardens count as pubs. */
+  readonly pubs: number;
+  readonly restaurants: number;
+  readonly cafes: number;
+}
+
 export interface NeighbourhoodSummary {
   readonly boroughName?: string;
   readonly outcode?: string;
@@ -550,6 +558,8 @@ export interface NeighbourhoodSummary {
   readonly broadband100Pct?: number | null;
   /** The same for 30 Mbps. */
   readonly broadband30Pct?: number | null;
+  /** Null means unknown for this area; omitted by older data. */
+  readonly goingOut?: GoingOut | null;
   readonly medianDownloadMbps?: number;
   readonly no2Ugm3?: number;
   readonly pm25Ugm3?: number;

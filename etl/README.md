@@ -386,16 +386,16 @@ uv run commute-etl neighbourhood build \
 | `--council-tax-source` | Band D council tax (needs postcodes) | Table 10 from the Ministry of Housing, Communities and Local Government |
 | `--broadband-coverage-source`, `--broadband-performance-source` | Share of homes and businesses that can get gigabit, 100 Mbps and 30 Mbps broadband, and typical speed (needs postcodes) | Ofcom Connected Nations for coverage, and none for speed |
 | None | [GP surgeries and hospitals](#gps-and-hospitals) (needs postcodes) | NHS |
-| `--osm-path` | Parks, [supermarkets, convenience stores](#supermarkets-and-convenience-stores) and gyms | None |
+| `--osm-path` | Parks, [supermarkets, convenience stores](#supermarkets-and-convenience-stores), gyms, and [pubs, restaurants and cafés](#pubs-restaurants-and-cafés) | None |
 | `--ofsted-csv` | [Schools by rating and type](#school-ratings-and-types), from a file or web address | None |
 | `--no2-source`, `--pm25-source` | Air quality | Defra |
 | None | [Noise and flood risk](#noise-and-flood-risk) | A summary in this repository |
 
 - Use the full ONSPD file. `postcodes.parquet` leaves out withdrawn postcodes, and the NHS still lists a few hospitals under one.
 - Without `--onspd-path`, schools need coordinates in the Ofsted file.
-- `--format-version` (default `6`) can write an older file. A website hides the whole Neighbourhood section when it meets a file newer than it knows, so deploy the website first. A newer website reads every older file.
+- `--format-version` (default `7`) can write an older file. A website hides the whole Neighbourhood section when it meets a file newer than it knows, so deploy the website first. A newer website reads every older file.
 
-`LCMN` v6 has a 16-byte header (`<4sHHII`), then 40 bytes for each H3 cell in ascending order, then a UTF-8 string table:
+`LCMN` v7 has a 16-byte header (`<4sHHII`), then 46 bytes for each H3 cell in ascending order, then a UTF-8 string table:
 
 1. **24 bytes from version 1:** borough and outcode (positions in the string table), council tax in pounds, minutes to the nearest large park, supermarket and gym, gigabit coverage in percent, typical download speed in Mbps, and nitrogen dioxide and PM2.5 in tenths of a µg/m³
 2. **3 `u8` from version 2:** minutes to the nearest Good or better school, GP and hospital
@@ -403,8 +403,9 @@ uv run commute-etl neighbourhood build \
 4. **2 `u8` from version 4:** typical noise in decibels and the percentage of land at risk of flooding
 5. **1 `u8` from version 5:** minutes to the nearest convenience store. Before this, the supermarket figure was for the nearest shop tagged `shop=supermarket`, whatever its size
 6. **2 `u8` from version 6:** percentages of homes and businesses that can get broadband of 100 Mbps or faster, and of 30 Mbps or faster
+7. **3 `u16` from version 7:** counts of pubs and bars, restaurants, and cafés within a 15-minute walk. `65535` means no data, and `0` means there are none
 
-`255` means no data. For schools and hospitals it means none within 5 km, unless the whole column is `255`, which means the source couldn't answer. For GPs it can also mean that only an unconfirmed branch surgery is nearby. The website says that no hospital is near only if `sources.neighbourhood` in `manifest.json` lists `NHS`, because older files missed some.
+In the one-byte columns, `255` means no data. For schools and hospitals it means none within 5 km, unless the whole column is `255`, which means the source couldn't answer. For GPs it can also mean that only an unconfirmed branch surgery is nearby. The website says that no hospital is near only if `sources.neighbourhood` in `manifest.json` lists `NHS`, because older files missed some.
 
 ### Place Names
 
@@ -427,11 +428,23 @@ OpenStreetMap tags many small shops as supermarkets, so `shop_kind` in [`neighbo
 
 - **Supermarket:** Tesco, Sainsbury's, Asda, Morrisons, Aldi, Lidl, Waitrose, M&S food shops, Whole Foods Market, Iceland and The Food Warehouse, when tagged `shop=supermarket`. The last two also count as `shop=frozen_food`, and an M&S department store counts if a tag says that it sells food
 - **Convenience store:** everything tagged `shop=convenience`, those chains' small shops (such as Sainsbury's Local, Morrisons Daily and Little Waitrose), and every other `shop=supermarket`, such as Co-op, Budgens and independent shops
-- **Neither:** wholesalers such as Costco, other frozen food shops such as Farmfoods, and closed shops, which are tagged `disused:shop` or `was:shop`
+- **Neither:** wholesalers such as Costco, other frozen food shops such as Farmfoods, and closed shops. A shop is closed if it is tagged `disused:shop=yes`, or has a `disused:shop` or `was:shop` tag but no `shop` tag. Beside a `shop` tag, any other value names what was there before
 
-The chain is read from `brand`, or from `name` and then `operator` if there is no brand. To add a chain or one of its small shops, edit `_MAJOR_SUPERMARKETS`.
+The chain is read from `brand`, or from `name` and then `operator` if there is no brand. The words that mark a small shop or one that sells food can also be in `branch` or `alt_name`. Aldi Local counts as a supermarket on purpose, as it still suits a weekly shop. To add a chain or one of its small shops, edit `_MAJOR_SUPERMARKETS`.
 
 Most M&S department stores have no tag that says whether they sell food, so they are left out. At most 3% of areas would have a nearer supermarket if every one counted, usually by about 2 minutes.
+
+### Pubs, Restaurants and Cafés
+
+These are counts and not walking times, because the nearest one is only a few minutes away almost everywhere in London. A 15-minute walk is estimated from the middle of the area, like every other walking time.
+
+- **Pubs and bars:** `amenity=pub`, `bar` and `biergarten`
+- **Restaurants:** `amenity=restaurant`
+- **Cafés:** `amenity=cafe`
+- **Left out:** takeaways, nightclubs, food courts, places tagged `access=private` or `access=no`, and closed ones, which are usually tagged `disused:amenity`
+- **Mapped twice:** the few places drawn as both a point and a building count twice
+
+OpenStreetMap misses some, and more restaurants and cafés than pubs. In December 2026 it had about three quarters as many restaurants and cafés as the Food Standards Agency's hygiene ratings in Lambeth and two thirds in Guildford, though those also list places such as staff canteens. Both put areas in much the same order, so compare areas by these counts and don't quote them as exact.
 
 ### Areas Outside London
 

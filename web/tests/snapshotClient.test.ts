@@ -10,11 +10,6 @@ import {
   LCMD_HEADER_BYTES,
   LCMD_PROFILE_BYTES,
   LCMN_BYTES_PER_HEX,
-  LCMN_BYTES_PER_HEX_V2,
-  LCMN_BYTES_PER_HEX_V3,
-  LCMN_BYTES_PER_HEX_V4,
-  LCMN_BYTES_PER_HEX_V5,
-  LCMN_BYTES_PER_HEX_V6,
   LCMN_HEADER_BYTES,
   LCMN_VERSION_V1,
   LCMN_VERSION_V2,
@@ -22,12 +17,14 @@ import {
   LCMN_VERSION_V4,
   LCMN_VERSION_V5,
   LCMN_VERSION_V6,
+  LCMN_VERSION_V7,
   LCMR_HEADER_BYTES,
   LCMR_VERSION_V1,
   LCMR_VERSION_V2,
   LCMR_VERSION_V3,
   LCMT_HEADER_BYTES,
   LCMW_HEADER_BYTES,
+  NEIGHBOURHOOD_NO_DATA_U16,
   NEIGHBOURHOOD_NO_DATA_U8,
   loadRemoteBusSnapshots,
   loadRemoteSnapshots,
@@ -327,6 +324,8 @@ function buildRawLcmn(params: {
   columnsV4?: readonly (readonly number[])[];
   convenienceWalkMins?: readonly number[];
   columnsV6?: readonly (readonly number[])[];
+  /** Two bytes each, unlike the columns before them. */
+  columnsV7?: readonly (readonly number[])[];
   stringTable: readonly string[];
   version?: number;
   flags?: number;
@@ -354,18 +353,7 @@ function buildRawLcmn(params: {
     }
   }
 
-  const bytesPerHex =
-    version === LCMN_VERSION_V6
-      ? LCMN_BYTES_PER_HEX_V6
-      : version === LCMN_VERSION_V5
-        ? LCMN_BYTES_PER_HEX_V5
-        : version === LCMN_VERSION_V4
-          ? LCMN_BYTES_PER_HEX_V4
-          : version === LCMN_VERSION_V3
-            ? LCMN_BYTES_PER_HEX_V3
-            : version === LCMN_VERSION_V2
-              ? LCMN_BYTES_PER_HEX_V2
-              : LCMN_BYTES_PER_HEX;
+  const bytesPerHex = LCMN_BYTES_PER_HEX.get(version) ?? 24;
   const totalBytes =
     LCMN_HEADER_BYTES + bytesPerHex * n + strBytes.byteLength;
   const buf = new ArrayBuffer(totalBytes);
@@ -412,7 +400,7 @@ function buildRawLcmn(params: {
     }
     offset += 2 * n;
   }
-  if (version >= LCMN_VERSION_V2 && version <= LCMN_VERSION_V6) {
+  if (version >= LCMN_VERSION_V2 && version <= LCMN_VERSION_V7) {
     for (const col of [
       params.schoolWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
       params.gpWalkMins ?? new Array(n).fill(NEIGHBOURHOOD_NO_DATA_U8),
@@ -426,6 +414,12 @@ function buildRawLcmn(params: {
         view.setUint8(offset + i, col[i]!);
       }
       offset += n;
+    }
+  }
+  if (version === LCMN_VERSION_V7) {
+    for (const value of params.columnsV7!.flat()) {
+      view.setUint16(offset, value, true);
+      offset += 2;
     }
   }
   bytes.set(strBytes, offset);
@@ -2442,7 +2436,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       /mismatch/i,
     );
     expect(() =>
-      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 7 })),
+      parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 8 })),
     ).toThrow(/version/i);
     expect(() =>
       parseNeighbourhoodBinary(buildRawLcmn({ ...oneHexBase, version: 0 })),
@@ -2715,7 +2709,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     );
   });
 
-  it("reads the LCMN v3 to v6 columns in order and rejects damaged files", () => {
+  it("reads the LCMN v3 to v7 columns in order and rejects damaged files", () => {
     const params = {
       version: LCMN_VERSION_V3,
       h3Values: sortedBigInts.slice(0, 2),
@@ -2782,7 +2776,11 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(
       /LCMN v6 byte length mismatch/,
     );
-    relabelled[4] = 7;
+    relabelled[4] = LCMN_VERSION_V7;
+    expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(
+      /LCMN v7 byte length mismatch/,
+    );
+    relabelled[4] = 8;
     expect(() => parseNeighbourhoodBinary(relabelled)).toThrow(/version/i);
 
     // An older file says nothing about noise or flooding.
@@ -2835,7 +2833,8 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     };
     const v6Bytes = buildRawLcmn(v6);
     expect(v6Bytes.byteLength).toBe(LCMN_HEADER_BYTES + 2 * 40 + 3);
-    expect(parseNeighbourhoodBinary(v6Bytes)).toEqual({
+    const parsedV6 = parseNeighbourhoodBinary(v6Bytes);
+    expect(parsedV6).toEqual({
       ...parsedV5,
       header: { ...header, version: 6 },
       broadband100Pct: new Uint8Array([0, 62]),
@@ -2846,6 +2845,29 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         buildRawLcmn({ ...v6, columnsV6: [[0, 62], [101, 100]] }),
       ),
     ).toThrow(/broadband percentages/);
+
+    // Nor how many pubs, restaurants and cafes are nearby. A count of 255 is
+    // not a gap, as these columns have two bytes.
+    expect(parsedV6).not.toHaveProperty("goingOut");
+    const v7Bytes = buildRawLcmn({
+      ...v6,
+      version: LCMN_VERSION_V7,
+      columnsV7: [
+        [0, 323],
+        [255, 896],
+        [NEIGHBOURHOOD_NO_DATA_U16, 1],
+      ],
+    });
+    expect(v7Bytes.byteLength).toBe(LCMN_HEADER_BYTES + 2 * 46 + 3);
+    expect(parseNeighbourhoodBinary(v7Bytes)).toEqual({
+      ...parsedV6,
+      header: { ...header, version: 7 },
+      goingOut: {
+        pubs: new Uint16Array([0, 323]),
+        restaurants: new Uint16Array([255, 896]),
+        cafes: new Uint16Array([NEIGHBOURHOOD_NO_DATA_U16, 1]),
+      },
+    });
   });
 
   it("reads station areas and ignores malformed ones without rejecting the manifest", () => {
