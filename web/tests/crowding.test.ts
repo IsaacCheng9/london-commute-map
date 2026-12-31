@@ -168,7 +168,7 @@ describe("summariseCrowding", () => {
 
   it("never lets a covered part stand for the whole trip", () => {
     expect(summarise([bus, train, morning])?.gaps).toBe(
-      "Bus and National Rail parts not known",
+      "Bus and Greater Anglia parts not known",
     );
     expect(summarise([train])).toEqual({ band: "Not known", gaps: "" });
     // One unknown stretch could be the fullest, so leave out the whole ride.
@@ -189,10 +189,10 @@ describe("summariseCrowding", () => {
     expect(summarise([morning], [quiet])?.band).toBe("A: Very busy");
     expect(summarise([train], [morning])).toMatchObject({
       band: "B: Very busy",
-      gaps: "A: National Rail part not known",
+      gaps: "A: Greater Anglia part not known",
     });
     expect(summarise([train, morning], [train])?.gaps).toBe(
-      "National Rail part not known for A or B",
+      "Greater Anglia part not known for A or B",
     );
     expect(summarise([walk], [morning])).toMatchObject({
       band: "B: Very busy",
@@ -352,7 +352,7 @@ describe("crowding in the panels", () => {
     const { line } = show(train, morning);
     await vi.waitFor(() =>
       expect(line.textContent).toMatch(
-        /^How busy: Very busy between Bethnal Green and Liverpool Street, about \d+0 people on a train with 272 seats\. National Rail part not known\.$/,
+        /^How busy: Very busy between Bethnal Green and Liverpool Street, about \d+0 people on a train with 272 seats\. Greater Anglia part not known\.$/,
       ),
     );
     expect(show(train).line.textContent).toBe("How busy: Not known.");

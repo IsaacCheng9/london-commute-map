@@ -1,5 +1,6 @@
 /** Put a journey, and what can delay it, into words. */
 import type { LineStatuses } from "../../app/statusPills";
+import { nameService } from "../../worker/services";
 import type {
   HexExplanation,
   ResolvedPin,
@@ -47,7 +48,7 @@ export function findDisruption(
   return status && status.severity !== "good" ? status : null;
 }
 
-/** Name the lines or modes ridden, in order, to summarise a route. */
+/** Name the lines, train companies or modes ridden, in order, to summarise a route. */
 export function describeRoute(
   { legs, walkMins, accessMode, officeWalkMins }: Journey,
   homebound: boolean,
@@ -55,7 +56,9 @@ export function describeRoute(
   if (walkMins === undefined) return "No route available";
   const rides = legs.flatMap(({ mode, routeName }) => {
     if (!mode) return [];
-    return mode === "tube" ? routeName.replace(/ to .*/, "") : MODE_LABELS[mode];
+    return mode === "tube" || mode === "national_rail"
+      ? nameService(routeName)
+      : MODE_LABELS[mode];
   });
   if (rides.length > 0) return rides.join(", then ");
   const access = ACCESS_VERBS[accessMode];

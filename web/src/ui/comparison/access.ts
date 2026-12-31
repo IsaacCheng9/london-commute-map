@@ -7,14 +7,16 @@ import {
   type RouteLeg,
   type TransitMode,
 } from "../../worker/types";
+import { nameService } from "../../worker/services";
+import { getModeTagClass } from "../modeTag";
 import { getTubeLineSlug, type TubeLineSlug } from "../tubeLines";
 import { isDirectWalkOnly } from "../journeys";
 import type { ComparisonPanelViewState } from "./panel";
 
 export interface ComparisonModePill {
-  readonly key: string;
   readonly label: string;
   readonly className: string;
+  readonly isNationalRail: boolean;
 }
 
 const TUBE_SHORT_LABELS: Readonly<Record<TubeLineSlug, string>> = {
@@ -31,8 +33,9 @@ const TUBE_SHORT_LABELS: Readonly<Record<TubeLineSlug, string>> = {
   "waterloo-city": "W&C",
 };
 
-const COMPACT_MODE_LABELS: Readonly<Record<TransitMode, string>> = {
-  national_rail: "National Rail",
+const COMPACT_MODE_LABELS: Readonly<
+  Record<Exclude<TransitMode, "national_rail">, string>
+> = {
   tube: "Tube",
   elizabeth: "Elizabeth",
   overground: "Overground",
@@ -46,34 +49,28 @@ function formatCompactMinutes(value: number | null): string {
   return value === null ? "\u2014" : `${value}m`;
 }
 
-/** Extract deduplicated mode and TfL Underground line pills from route legs. */
+/** Name the lines, train companies and other services on a journey, once each. */
 export function getComparisonModePills(
   legs: readonly RouteLeg[],
   pinBLegs?: readonly RouteLeg[],
 ): readonly ComparisonModePill[] {
   const combined = pinBLegs ? [...legs, ...pinBLegs] : legs;
-  const seen = new Set<string>();
   const pills: ComparisonModePill[] = [];
 
-  for (const leg of combined) {
-    if (!leg.mode) {
-      continue;
-    }
-    const tubeSlug =
-      leg.mode === "tube" ? getTubeLineSlug(leg.routeName) : null;
-    const key = tubeSlug ? `tube:${tubeSlug}` : leg.mode;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
+  for (const { mode, routeName } of combined) {
+    if (!mode) continue;
+    const slug = mode === "tube" ? getTubeLineSlug(routeName) : null;
+    const isNationalRail = mode === "national_rail";
+    const label = isNationalRail
+      ? nameService(routeName).replace(/ Railway$/, "")
+      : slug
+        ? TUBE_SHORT_LABELS[slug]
+        : COMPACT_MODE_LABELS[mode];
+    if (pills.some((pill) => pill.label === label)) continue;
     pills.push({
-      key,
-      label: tubeSlug
-        ? TUBE_SHORT_LABELS[tubeSlug]
-        : COMPACT_MODE_LABELS[leg.mode],
-      className: tubeSlug
-        ? `mode-tag mode-tag--tube mode-tag--tube-${tubeSlug}`
-        : `mode-tag mode-tag--${leg.mode}`,
+      label,
+      className: getModeTagClass(mode, routeName),
+      isNationalRail,
     });
   }
 

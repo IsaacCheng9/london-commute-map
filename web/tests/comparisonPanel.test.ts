@@ -18,6 +18,7 @@ import {
   type HexExplanation,
   type LastTrain,
   type RouteLeg,
+  type TransitMode,
 } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
 import { presetTimes } from "./quickTripTimes";
@@ -183,21 +184,52 @@ describe("ComparisonPanel helpers", () => {
 
     expect(pills).toEqual([
       {
-        key: "tube:metropolitan",
         label: "Metropolitan",
         className: "mode-tag mode-tag--tube mode-tag--tube-metropolitan",
+        isNationalRail: false,
       },
       {
-        key: "tube:hammersmith-city",
         label: "H&C",
         className: "mode-tag mode-tag--tube mode-tag--tube-hammersmith-city",
+        isNationalRail: false,
       },
       {
-        key: "bus",
         label: "Bus",
         className: "mode-tag mode-tag--bus",
+        isNationalRail: false,
       },
     ]);
+  });
+
+  it("names each train company once and marks it as National Rail", () => {
+    const ride = (routeName: string, mode: TransitMode = "national_rail") => ({
+      routeName,
+      mode,
+      fromStop: "A",
+      toStop: "B",
+      durationMins: 8,
+      cancelRatePct: 2,
+      p90DelayMins: 8,
+    });
+    const pills = getComparisonModePills(
+      [ride("Great Northern to Moorgate"), ride("Northern line to Bank", "tube")],
+      [
+        ride("Great Northern to King's Cross"),
+        ride("South Western Railway to Waterloo"),
+        ride("Southeastern High Speed to St Pancras"),
+      ],
+    );
+    expect(pills.map(({ label, isNationalRail }) => [label, isNationalRail])).toEqual([
+      ["Great Northern", true],
+      ["Northern", false],
+      ["South Western", true],
+      ["Southeastern", true],
+    ]);
+    expect(pills[0]!.className).toBe(
+      "mode-tag mode-tag--national_rail mode-tag--national_rail-great-northern",
+    );
+    // High-speed trains are the same company, so they share its colour.
+    expect(pills[3]!.className).toContain("mode-tag--national_rail-southeastern");
   });
 });
 
@@ -293,7 +325,9 @@ describe("ComparisonPanel", () => {
     ];
     expect(accessCells[0]?.textContent).toContain("7m walk");
     expect(accessCells[0]?.classList.contains("is-best")).toBe(false);
-    expect(accessCells[0]?.querySelector(".mode-tag--national_rail")).not.toBeNull();
+    const train = accessCells[0]?.querySelector(".mode-tag--national_rail");
+    expect(train?.querySelector("svg")?.getAttribute("aria-label")).toBe("National Rail");
+    expect(accessCells[1]?.querySelector(".mode-tag svg")).toBeNull();
     expect(accessCells[1]?.textContent).toContain("5m cycle");
     expect(accessCells[1]?.classList.contains("is-best")).toBe(true);
     expect(
@@ -1465,14 +1499,14 @@ describe("ComparisonPanel", () => {
       ]),
     ).toEqual([
       {
-        key: "tram",
         label: "Tram",
         className: "mode-tag mode-tag--tram",
+        isNationalRail: false,
       },
       {
-        key: "river_bus",
         label: "River",
         className: "mode-tag mode-tag--river_bus",
+        isNationalRail: false,
       },
     ]);
 

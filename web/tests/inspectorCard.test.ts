@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getModeTagClass } from "../src/ui/modeTag";
 import {
   TUBE_LINE_SLUGS,
   getTubeLineSlug,
@@ -793,12 +794,12 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
       const tag = container.querySelector(".mode-tag");
       expect(tag).not.toBeNull();
       const classes = Array.from(tag!.classList);
-      expect(classes).toEqual(["mode-tag", `mode-tag--${mode}`]);
+      expect(classes.slice(0, 2)).toEqual(["mode-tag", `mode-tag--${mode}`]);
       expect(classes.some((c) => c.startsWith("mode-tag--tube-"))).toBe(false);
     }
   });
 
-  it("defines CSS rules for all 11 .mode-tag--tube-<slug> classes after .mode-tag--tube with >= 4.5:1 WCAG AA contrast", async () => {
+  it("gives every Tube line and train company a readable colour of its own", async () => {
     type Rgb = readonly [number, number, number];
     const relativeLuminance = ([r, g, b]: Rgb): number => {
       const linearise = (channel: number): number => {
@@ -834,19 +835,34 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
     );
     const stylesCss = readFileSync(stylesPath, "utf8");
 
-    const baseTubeIdx = stylesCss.search(/(?:^|\n)\.mode-tag--tube\s*\{/);
-    expect(baseTubeIdx).toBeGreaterThan(-1);
-
-    for (const slug of TUBE_LINE_SLUGS) {
+    // Every company in the timetable or the list of trains with air conditioning.
+    const companies = [
+      ...["c2c", "Chiltern", "CrossCountry", "EMR", "Gatwick Express"],
+      ...["Great Northern", "Great Western Railway", "Greater Anglia"],
+      ...["Heathrow Express", "London Northwestern", "South Western Railway"],
+      ...["Southeastern High Speed", "Southern", "Thameslink"],
+    ];
+    const labels = [
+      ...TUBE_LINE_SLUGS.map((slug) => ["tube", `mode-tag--tube-${slug}`]),
+      ...companies.map((name) => [
+        "national_rail",
+        getModeTagClass("national_rail", `${name} to Bank`).split(" ").at(-1)!,
+      ]),
+    ];
+    for (const [mode, label] of labels) {
+      const baseIdx = stylesCss.search(
+        new RegExp(`(?:^|\\n)\\.mode-tag--${mode}\\s*\\{`),
+      );
+      expect(baseIdx).toBeGreaterThan(-1);
       const rulePattern = new RegExp(
-        `(?:^|\\n)\\.mode-tag--tube-${slug}\\s*\\{([^}]*)\\}`,
+        `(?:^|\\n)\\.${label}\\s*\\{([^}]*)\\}`,
       );
       const match = stylesCss.match(rulePattern);
       expect(
         match,
-        `Missing CSS rule for .mode-tag--tube-${slug}`,
+        `Missing CSS rule for .${label}`,
       ).not.toBeNull();
-      expect(match!.index).toBeGreaterThan(baseTubeIdx);
+      expect(match!.index).toBeGreaterThan(baseIdx);
 
       const declarations = match![1] ?? "";
       const bgMatch = declarations.match(
@@ -854,23 +870,23 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
       );
       expect(
         bgMatch,
-        `Missing rgba() background for .mode-tag--tube-${slug}`,
+        `Missing rgba() background for .${label}`,
       ).not.toBeNull();
       const fgMatch = declarations.match(/\bcolor\s*:\s*#([0-9a-fA-F]{6})\b/);
       expect(
         fgMatch,
-        `Missing #rrggbb color for .mode-tag--tube-${slug}`,
+        `Missing #rrggbb color for .${label}`,
       ).not.toBeNull();
 
       const [, rStr, gStr, bStr, aStr] = bgMatch!;
       const alpha = Number(aStr);
       expect(
         alpha,
-        `Invalid alpha for .mode-tag--tube-${slug}`,
+        `Invalid alpha for .${label}`,
       ).toBeGreaterThanOrEqual(0);
       expect(
         alpha,
-        `Invalid alpha for .mode-tag--tube-${slug}`,
+        `Invalid alpha for .${label}`,
       ).toBeLessThanOrEqual(1);
 
       // Composite translucent tint over the #ffffff .leg-item card surface.
@@ -888,7 +904,7 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
       const ratio = contrastRatio(fg, bg);
       expect(
         ratio,
-        `.mode-tag--tube-${slug} contrast ratio ${ratio.toFixed(2)}:1 is below WCAG AA 4.5:1`,
+        `.${label} contrast ratio ${ratio.toFixed(2)}:1 is below WCAG AA 4.5:1`,
       ).toBeGreaterThanOrEqual(4.5);
     }
   });
@@ -2937,8 +2953,8 @@ describe("HexInspectorCard sections", () => {
         [...node.children].map((child) => child.textContent),
       ),
     ).toEqual([
-      ["Commute", "", "National Rail"],
-      ["Journey to King's Cross", "", "National Rail"],
+      ["Commute", "", "Great Northern"],
+      ["Journey to King's Cross", "", "Great Northern"],
       ["If a line stops", "", "Loading\u2026"],
       ["Delays", "", "A bad day (P90) adds 12 min"],
       [
@@ -2978,7 +2994,7 @@ describe("HexInspectorCard sections", () => {
     );
     const journey = section("journey");
     expect(journey.querySelector("summary")?.textContent).toBe(
-      "JourneysA: National Rail \u00b7 B: Jubilee line",
+      "JourneysA: Great Northern \u00b7 B: Jubilee line",
     );
     expect([...journey.querySelectorAll("h5")].map((h) => h.textContent)).toEqual([
       "Workplace A: King's Cross",
