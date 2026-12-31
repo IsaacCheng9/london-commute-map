@@ -418,7 +418,8 @@ describe("LondonDemoEngine", () => {
         }
       }
     }
-  });
+    // Checking every area can take GitHub longer than the usual 5 seconds.
+  }, 20_000);
 
   it("limits the changes in each commute without hiding slower routes", () => {
     const pinA = hubToPinInput(kingsCross);
