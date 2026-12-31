@@ -19,9 +19,9 @@ To run it, follow [Run It Locally](../README.md#run-it-locally) in the main READ
 | `tests/` | Vitest tests |
 | `bench/` | [Speed checks](#speed-checks) |
 
-Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. The area details, the comparison, the search box and Top areas, in `src/ui/areaDetails/`, `src/ui/comparison/`, `src/ui/search/` and `src/ui/topAreas/`, are drawn with [React](https://react.dev): their components turn the latest settings and results into the page, and keep no copy of them. React changes only what differs, and so keeps focus and open boxes. In windows at least 1,280 pixels wide, `ui/expandButton.tsx` lets a panel grow over most of the map: the area details then open every section in two or three columns, and `Top areas` sets its best five side by side in the comparison's own table, until they shrink again. The other panels are due to move to React too.
+Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. Files that end in `.tsx` are drawn with [React](https://react.dev): the area details, the comparison, Top areas, the search box, the dialogs, and the home and flats in the filters. Their components turn the latest settings and results into the page, and keep no copy of them. React changes only what differs, and so keeps focus and open boxes. In windows at least 1,280 pixels wide, `ui/expandButton.tsx` lets a panel grow over most of the map: the area details then open every section in two or three columns, and `Top areas` sets its best five side by side in the comparison's own table, until they shrink again. The rest of the filters are due to move to React too.
 
-The search keeps its rules away from its drawing: `places.ts` matches and joins places, `lookups.ts` asks other sites for them, and `searcher.ts` decides what the box shows and what each key does.
+The search, in `src/ui/search/`, keeps its rules away from its drawing: `places.ts` matches and joins places, `lookups.ts` asks other sites for them, and `searcher.ts` decides what the box shows and what each key does.
 
 ## Demo and Real Data
 
@@ -273,8 +273,8 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 ### First Visit and Guide
 
-- The opening screen moves the panel's own controls onto itself while it is open, so each choice reaches the map straight away and stays however the screen is closed. A link with any map setting skips it. Its wording is in `src/ui/openingScreen.ts`.
-- The guide behind `About` is in `src/ui/welcomeGuide.ts`. When a feature changes, check both.
+- The opening screen moves the panel's own controls onto itself while it is open, so each choice reaches the map straight away and stays however the screen is closed. A link with any map setting skips it. Its wording is in `src/ui/openingScreen.tsx`.
+- The guide behind `About` is in `src/ui/welcomeGuide.tsx`. When a feature changes, check both.
 
 ### Filters and Limits
 
