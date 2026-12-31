@@ -2872,10 +2872,15 @@ def _nearest_parks(
     found += [(parks[pin], dist) for pin, dist in grid.nearest_each(lat, lon)]
     chosen: list[tuple[ParkPolygon, float]] = []
     for park, dist in found:
+        is_full = len(chosen) == NUM_NEAREST
+        if is_full and not park.place.name:
+            continue
         if not any(_is_same_park(park, other) for other, _ in chosen):
-            chosen.append((park, dist))
-            if len(chosen) == NUM_NEAREST:
-                break
+            # When none of three has a name, put the nearest that has in third
+            # place, so that people can look one up.
+            chosen[NUM_NEAREST - 1 :] = [(park, dist)]
+        if len(chosen) == NUM_NEAREST and any(other.place.name for other, _ in chosen):
+            break
     return [(_distance_to_walk_mins(dist), park.place) for park, dist in chosen]
 
 

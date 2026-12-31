@@ -311,6 +311,23 @@ def test_three_parks_are_nearest_first(tmp_path: Path) -> None:
     assert len(_parks(tmp_path, [parks[2], parks[4]])) == 1
 
 
+def test_one_park_has_a_name_if_any_in_reach_does(tmp_path: Path) -> None:
+    """Swap the third unnamed park for a further one that people can look up."""
+    lats = (51.5, 51.51, 51.515, 51.52)
+    unnamed = [("", [_square(0.002, lat)]) for lat in lats]
+    nearest = _parks(tmp_path, unnamed)
+    assert [name for _, name in nearest] == ["", "", ""]
+    named = [
+        (name, [_square(0.002, lat)]) for name, lat in (("B", 51.53), ("A", 51.525))
+    ]
+    *first, (mins, name) = _parks(tmp_path, [*unnamed, *named])
+    assert (first, name) == (nearest[:2], "A")
+    assert mins > nearest[2][0]
+    # Keep the nearest three when one of them has a name already.
+    second = [unnamed[0], ("Second", unnamed[1][1]), *unnamed[2:], *named]
+    assert [name for _, name in _parks(tmp_path, second)] == ["", "Second", ""]
+
+
 @pytest.mark.parametrize(
     ("parks", "expected"),
     [
