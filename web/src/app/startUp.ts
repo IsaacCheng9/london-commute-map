@@ -136,13 +136,11 @@ export function createStartUp({
     mapController.setTransitLinesVisible(state.showTransitLines);
     refreshControlPanel();
     try {
-      const ack = await workerClient
-        .init({
-          snapshotBaseUrl: import.meta.env.VITE_SNAPSHOT_BASE_URL,
-          wasmUrl: import.meta.env.VITE_WASM_URL,
-        })
-        // Show the streets even if the engine fails.
-        .finally(loadStreetTiles);
+      const ack = await workerClient.init({
+        snapshotBaseUrl: import.meta.env.VITE_SNAPSHOT_BASE_URL,
+        wasmUrl: import.meta.env.VITE_WASM_URL,
+      });
+      loadStreetTiles();
       routingReady = true;
       const hasBuses = Boolean(ack.hasBuses);
       const hasDrives = Boolean(ack.hasDrives);
@@ -173,6 +171,9 @@ export function createStartUp({
         routingError: `Routing engine unavailable: ${detail}`,
       });
       refreshControlPanel();
+    } finally {
+      // Show the streets if the engine fails. Otherwise they already load.
+      loadStreetTiles();
     }
   }
 
