@@ -358,6 +358,41 @@ describe("what the area details say they show", () => {
     expect(details.getView()).toBeNull();
   });
 
+  it("shows the next area's own flats", async () => {
+    const { choose, arrive, fromOtherTab, rents } = await open();
+    fromOtherTab(flatIn(hexA, 1650), flatIn(hexB, 1200));
+    choose(hexA);
+    await arrive();
+    choose(hexB);
+    await arrive();
+    expect(rents()).toEqual([1200]);
+  });
+
+  it("follows a renamed quick trip", async () => {
+    const place = { lat: 51.5, lng: -0.1, label: "Gym" };
+    const { card, choose, arrive, details, store } = await open({
+      quickTrips: { presets: [], places: [{ ...place, times: tripTimes }] },
+    });
+    store.setState({ quickTripPlaces: [place] });
+    choose(hexA);
+    await arrive();
+    store.setState({ quickTripPlaces: [{ ...place, label: "Climbing" }] });
+    details.updateDetails("quickTrips");
+    expect(card.textContent).toContain("Climbing");
+    expect(details.getView()!.details.quickTrips!.places![0]!.label).toBe(
+      "Climbing",
+    );
+  });
+
+  it("focuses Close when no more areas can be compared", async () => {
+    const { choose, arrive, details, store } = await open();
+    store.setState({ comparedHexIds: ["1", "2", "3"] });
+    choose(hexA);
+    await arrive();
+    expect(details.focusCard()).toBe(true);
+    expect(document.activeElement!.className).toBe("inspector-card__close");
+  });
+
   it("leaves out nothing that the card shows", async () => {
     const gym = { lat: 51.5, lng: -0.1, label: "Gym" };
     const {
