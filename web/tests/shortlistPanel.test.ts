@@ -1542,14 +1542,26 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
-  it("keeps the list's place when a redraw removes the focused row", () => {
+  it("keeps the list's place when it loses the focused row, or empties for a moment", () => {
     const { panel, update } = createLivePanel(host);
     update({ cells: sampleCells() });
     panel.expand();
     const list = host.querySelector(".shortlist-list")!;
-    // Copy Chrome, which goes to the top when it loses the focused row.
+    // Copy Chrome, which goes to the top when it loses the focused row, and
+    // can't scroll a hidden list.
+    let top = 0;
+    const isShown = () => !list.closest("[hidden]");
+    Object.defineProperties(list, {
+      clientHeight: { get: () => (isShown() ? 100 : 0) },
+      scrollTop: {
+        get: () => (isShown() ? top : 0),
+        set: (next: number) => {
+          if (isShown()) top = next;
+        },
+      },
+    });
     list.removeChild = (row) => {
-      if (row.contains(document.activeElement)) list.scrollTop = 0;
+      if (row.contains(document.activeElement)) top = 0;
       return Element.prototype.removeChild.call(list, row) as typeof row;
     };
     const row = [
@@ -1564,6 +1576,18 @@ describe("ShortlistPanel", () => {
     });
     expect(row.isConnected).toBe(false);
     expect(list.scrollTop).toBe(37);
+
+    // The list empties while totals load, say, and then comes back.
+    host.querySelector<HTMLElement>(".shortlist-row")!.focus();
+    update({ cells: [], loading: true });
+    update({ cells: sampleCells(), loading: false });
+    expect(list.scrollTop).toBe(37);
+
+    // Going back to the top counts too.
+    list.scrollTop = 0;
+    update({ cells: [] });
+    update({ cells: sampleCells() });
+    expect(list.scrollTop).toBe(0);
     panel.dispose();
   });
 

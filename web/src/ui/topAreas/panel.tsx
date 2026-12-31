@@ -89,6 +89,7 @@ export function createShortlistPanel(
   let isExpanded = false;
   let isChart = false;
   let isTuning = false;
+  let listTop = 0;
   let isDisposed = false;
   container.className = "shortlist-panel";
 
@@ -144,11 +145,12 @@ export function createShortlistPanel(
       />
     );
     const list = container.querySelector(".shortlist-list");
-    const scrollTop = list?.scrollTop;
+    // A hidden list has no height, and can forget where it was.
+    if (list?.clientHeight) listTop = list.scrollTop;
     flushSync(() => root.render(frame));
     // Chrome goes to the top if the focused row goes, or follows a row to its
-    // new rank. A list at 0 may have been hidden, and shows where it was left.
-    if (list && scrollTop) list.scrollTop = scrollTop;
+    // new rank.
+    if (list?.clientHeight) list.scrollTop = listTop;
   }
 
   const hasFocus = () => container.contains(document.activeElement);

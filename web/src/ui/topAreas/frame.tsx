@@ -23,7 +23,7 @@ export interface FrameActions {
   readonly onPickHex: (h3Index: string) => void;
 }
 
-export interface FrameProps {
+interface FrameProps {
   readonly view: ShortlistPanelViewState;
   readonly areas: readonly ShortlistArea[];
   readonly figures: ChartFigures | undefined;
