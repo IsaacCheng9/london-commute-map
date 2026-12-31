@@ -1051,8 +1051,8 @@ impl WasmRouter {
     }
 }
 
-/// The last trains home on a weeknight, which `timetable_late.bin` keeps out of
-/// the first download.
+/// The last trains home on a weeknight or a Saturday, which
+/// `timetable_late.bin` keeps out of the first download.
 #[wasm_bindgen]
 pub struct LateTrains {
     timetable: Timetable,
