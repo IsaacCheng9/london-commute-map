@@ -102,11 +102,13 @@ export function createMapView({
           front === selectedHexId
             ? innerWidth - inspectorEl.getBoundingClientRect().left
             : 0,
-        // The map key has no height in short windows, which hide it.
+        // Open filters already cover the map key's side of the map, and short
+        // windows give it no height, as they hide it.
         bottom: comparing
           ? innerHeight - tray.getBoundingClientRect().top
-          : mapKeyEl.offsetHeight &&
-            innerHeight - mapKeyEl.getBoundingClientRect().top,
+          : folded && mapKeyEl.offsetHeight
+            ? innerHeight - mapKeyEl.getBoundingClientRect().top
+            : 0,
       },
     );
   }
