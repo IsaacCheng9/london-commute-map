@@ -5602,6 +5602,11 @@ select:focus-visible {
   z-index: 1;
 }
 
+/* A message sits below the box, where the list would hide it. */
+.opening-screen .search-results:has(+ .search-feedback:not([hidden])) {
+  position: static;
+}
+
 .opening-screen :is(button:not([class^="search"], .home-link), .search-input) {
   min-height: 44px;
 }
