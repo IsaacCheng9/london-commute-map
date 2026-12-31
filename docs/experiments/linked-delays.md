@@ -13,7 +13,7 @@ The map times each journey on many simulated days, and its 'bad day' is the time
 - Today's engine with the link at five strengths, and the engine from #74 with and without it
 - The live timetables and delay figures of 31 December 2026
 - Trips to Bank, King's Cross, Canary Wharf, Oxford Circus, Waterloo and Stratford by 09:00, and home from 18:00, on a weekday
-- For the first table, 3,000 simulated days by rail, tram and boat, and 1,500 with buses, in three separate runs. For the second, 1,500 to 3,000 days
+- For the first table, 3,000 simulated days by rail, tram and boat, and 1,500 with buses, in three separate runs. For the second, 1,500 to 3,000 days.
 
 In both tables, the averages of separate runs differed by at most 0.15 minutes, so luck doesn't explain the results. All figures below are new, and unless they say otherwise, they are averages over every area within 30 minutes' walk of a station or stop.
 

@@ -22,7 +22,7 @@ The engine plans every journey once from the timetable, then times it again on 1
 - A prototype of range RAPTOR in Rust, run in turn with the engine's own search on the same simulated days
 - The live timetables of 31 December 2026: about 20,000 trips by rail, tram and boat, or 106,000 with buses
 - Journeys to six workplaces (Bank, King's Cross, Canary Wharf, Oxford Circus, Waterloo and Stratford) by 09:00 on a weekday, with any number of changes
-- Native code on one core of an Apple M5 Max, over 100 days by rail and 50 with buses. Each day counts the fastest of three runs, or two with buses, as other work was running
+- Native code on one core of an Apple M5 Max, over 100 days by rail and 50 with buses. Each day counts the fastest of three runs, or two with buses, as other work was running.
 
 The prototype skips the same trains and stops as the engine, never follows a train twice from the same place, and goes back to a line only when there's another train to catch. Those last two matter: the first version did neither fully, and took 3 to 6 times as long.
 
