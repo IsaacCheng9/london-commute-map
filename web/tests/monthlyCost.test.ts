@@ -12,7 +12,7 @@ import {
   ZONE_1_FARE_PAIRS,
 } from "../src/ui/fareZones";
 import { notes } from "../src/ui/figureInfo";
-import { HexInspectorCard } from "../src/ui/inspectorCard";
+import { TestCard as HexInspectorCard } from "./areaCard";
 import {
   BUS_TRAM_DAILY_CAP_GBP,
   BUS_TRAM_FARE_GBP,

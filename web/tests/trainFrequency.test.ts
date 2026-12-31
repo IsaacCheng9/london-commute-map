@@ -8,8 +8,8 @@ import {
 } from "../src/ui/comparisonPanel";
 import { crowdingNote } from "../src/ui/crowding";
 import { lineNote, notes } from "../src/ui/figureInfo";
-import { HexInspectorCard } from "../src/ui/inspectorCard";
-import { formatFrequency, setRideSource } from "../src/ui/trainFrequency";
+import { TestCard as HexInspectorCard } from "./areaCard";
+import { formatFrequency, getTiming, setRideSource } from "../src/ui/trainFrequency";
 import {
   pickRide,
   type RidesRequest,
@@ -501,8 +501,18 @@ describe("figures in the panels", () => {
       snappedStationName: "King's Cross St. Pancras",
       snapWalkMins: 2,
     };
-    const open = (area: HexExplanation) =>
-      card.render(area, "scheduled", "morning", pin, null, "wasm");
+    let shown = explanation;
+    const open = (area: HexExplanation) => {
+      shown = area;
+      const draw = () =>
+        card.render(area, "scheduled", "morning", pin, null, "wasm");
+      draw();
+      const request = area.ridesRequest;
+      if (!request) return;
+      void getTiming(request, () => shown === area).then(() => {
+        if (shown === area) draw();
+      });
+    };
     open(explanation);
     const find = (selector: string) =>
       container.querySelector(`[data-section="journey"] ${selector}`);

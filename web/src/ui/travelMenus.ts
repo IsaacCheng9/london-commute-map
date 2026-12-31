@@ -9,8 +9,15 @@ export interface TravelOptions {
   readonly parkingGbp: number;
 }
 
-/** Turn the choices in a finished row label into menus that change them. */
-export type TravelMenus = (label: HTMLElement, options: TravelOptions) => void;
+/**
+ * Turn the choices in a finished row label into menus that change them. Give a
+ * function to put something else where each menu goes.
+ */
+export type TravelMenus = (
+  label: HTMLElement,
+  options: TravelOptions,
+  place?: (menu: HTMLElement) => Node,
+) => void;
 
 export function formatTravelOptions(options: TravelOptions): string {
   return `${formatOfficeDays(options.officeDays)}, ${formatRailcard(options.railcard)}`;
@@ -30,7 +37,12 @@ function createMenu(
   name: string,
   choices: readonly (readonly [value: string, text: string])[],
   onChange: (value: string) => void,
-): (label: HTMLElement, words: string, value: string) => void {
+): (
+  label: HTMLElement,
+  words: string,
+  value: string,
+  place: (menu: HTMLElement) => Node,
+) => void {
   const root = document.createElement("span");
   root.className = "label-menu";
   const text = document.createElement("span");
@@ -44,13 +56,13 @@ function createMenu(
   select.addEventListener("change", () => onChange(select.value));
   root.append(text, select);
 
-  return (label, words, value) => {
+  return (label, words, value, place) => {
     text.textContent = words;
     select.value = value;
     // An earlier menu may have split the label, so use the text after it.
     const rest = label.lastChild as Text;
     const [before, after] = rest.data.split(words);
-    rest.replaceWith(before!, root, after!);
+    rest.replaceWith(before!, place(root), after!);
   };
 }
 
@@ -71,8 +83,8 @@ export function createTravelMenus(
     Object.entries(RAILCARD_OPTIONS),
     (value) => onChange({ railcard: value as Railcard }),
   );
-  return (label, { officeDays, railcard }) => {
-    showDays(label, formatOfficeDays(officeDays), String(officeDays));
-    showRailcard(label, formatRailcard(railcard), railcard);
+  return (label, { officeDays, railcard }, place = (menu) => menu) => {
+    showDays(label, formatOfficeDays(officeDays), String(officeDays), place);
+    showRailcard(label, formatRailcard(railcard), railcard, place);
   };
 }

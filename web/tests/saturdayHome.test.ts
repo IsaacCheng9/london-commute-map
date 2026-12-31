@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import { ComparisonPanel } from "../src/ui/comparisonPanel";
 import { notes } from "../src/ui/figureInfo";
-import { HexInspectorCard } from "../src/ui/inspectorCard";
+import { TestCard as HexInspectorCard } from "./areaCard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {

@@ -57,14 +57,18 @@ export function showPlaces(root: ParentNode, places: NearestPlaces = {}): void {
     button.textContent = figure.textContent;
     button.dataset.name = name;
     button.setAttribute("aria-label", figure.dataset.label!);
+    button.dataset.detail = detail;
+    button.dataset.at = `${place.lat},${place.lng}`;
     button.setAttribute("aria-description", `${name}, ${detail}`);
     figure.replaceChildren(button);
 
     attachTip(button, (tip) => {
+      // Read these again, as a redraw can give the button another place.
+      const { name = "", detail = "", at } = button.dataset;
       const title = document.createElement("strong");
       title.textContent = name;
       const link = document.createElement("a");
-      link.href = `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}`;
+      link.href = `https://www.google.com/maps/search/?api=1&query=${at}`;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       link.textContent = "Open in Google Maps";

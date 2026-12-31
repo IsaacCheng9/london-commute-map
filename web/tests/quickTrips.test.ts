@@ -1227,7 +1227,8 @@ describe("quick trips in the app", () => {
       expect([card().scrollTop, body.scrollTop]).toEqual([40, 40]);
       el(".inspector-card__close").click();
       await openArea(hexA);
-      expect([card().scrollTop, body.scrollTop]).toEqual([0, 0]);
+      const reopened = el(".inspector-card__body");
+      expect([card().scrollTop, reopened.scrollTop]).toEqual([0, 0]);
     });
 
     describe.each([

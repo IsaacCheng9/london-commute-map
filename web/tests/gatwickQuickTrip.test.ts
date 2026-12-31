@@ -3,7 +3,7 @@ import { latLngToCell } from "h3-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import { ComparisonPanel } from "../src/ui/comparisonPanel";
-import { HexInspectorCard } from "../src/ui/inspectorCard";
+import { TestCard as HexInspectorCard } from "./areaCard";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { describeTrips, notes } from "../src/ui/figureInfo";
 import { GATWICK_PIN, isAtGatwick } from "../src/worker/gatwick";

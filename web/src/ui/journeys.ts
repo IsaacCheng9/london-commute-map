@@ -23,7 +23,7 @@ export function getJourneys(
   exp: HexExplanation,
   pinA: ResolvedPin,
   pinB: ResolvedPin | null,
-): readonly [Journey, Journey?] {
+): readonly [Journey, ...Journey[]] {
   // With two workplaces, the unlettered figures are for the longer commute.
   const first: Journey = {
     pin: pinA,

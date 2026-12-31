@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  HexInspectorCard,
   TUBE_LINE_SLUGS,
   getTubeLineSlug,
   type TubeLineSlug,
@@ -22,6 +21,7 @@ import type {
   RouteLeg,
   TransitMode,
 } from "../src/worker/types";
+import { TestCard as HexInspectorCard } from "./areaCard";
 import { presetTimes, tripLine } from "./quickTripTimes";
 
 const PIN_A: ResolvedPin = {
@@ -1471,7 +1471,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(document.activeElement).toBe(updatedBtn);
     expect(document.activeElement).not.toBe(document.body);
 
-    // New figures keep focus on a section's heading too.
+    // New figures leave a section's heading and its focus alone too.
     const heading = () =>
       container.querySelector<HTMLElement>(
         '[data-section="cost"] > .fold__summary',
@@ -1479,8 +1479,8 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     const before = heading();
     before.focus();
     card.render(exp, "p90", "morning", PIN_A, null, "wasm");
-    expect(heading()).not.toBe(before);
-    expect(document.activeElement).toBe(heading());
+    expect(heading()).toBe(before);
+    expect(document.activeElement).toBe(before);
 
     // So does the bar that resizes the panel on phones.
     const bar = container.querySelector<HTMLElement>(".inspector-card__handle")!;

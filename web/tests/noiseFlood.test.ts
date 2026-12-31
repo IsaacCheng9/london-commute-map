@@ -5,7 +5,7 @@ import {
   ComparisonPanel,
   type ComparisonPanelViewState,
 } from "../src/ui/comparisonPanel";
-import { HexInspectorCard } from "../src/ui/inspectorCard";
+import { TestCard as HexInspectorCard } from "./areaCard";
 import { floodReading, noiseReading } from "../src/ui/noiseFlood";
 import {
   DEFAULT_COMMUTE_TIMES,

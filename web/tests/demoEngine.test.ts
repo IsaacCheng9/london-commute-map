@@ -2,7 +2,7 @@
 import { cellToLatLng } from "h3-js";
 import { describe, expect, it } from "vitest";
 import { createInitialAppState } from "../src/state/appState";
-import { HexInspectorCard } from "../src/ui/inspectorCard";
+import { TestCard as HexInspectorCard } from "./areaCard";
 import {
   LondonDemoEngine,
   combineMaxMinutes,
