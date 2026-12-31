@@ -282,17 +282,16 @@ describe("the best journey by another station", () => {
 
   const TRAIN = "Northern line to Bank";
   it.each<["morning" | "evening", string, OtherWay]>([
-    ["morning", "Angel", ["Euston", [31], "Angel"]],
-    ["evening", "Angel", ["Euston", [31], "Angel"]],
-    // The bus is no help in getting to the train if it comes after it.
-    ["morning", "Angel", ["Euston", [31], "Angel", [TRAIN, "Bus 73"]]],
-    ["morning", "Angel", ["Euston", [31], "Euston", ["Bus 73"]]],
+    ["morning", "another's train", ["Euston", [31], "Angel"]],
+    ["evening", "another's train", ["Euston", [31], "Angel"]],
+    ["morning", "another's train and then a bus", ["Euston", [31], "Angel", [TRAIN, "Bus 73"]]],
+    ["morning", "a bus alone", ["Euston", [31], "Euston", ["Bus 73"]]],
     // The stand-in engine changes from this bus to a train at Euston.
-    ["morning", "Bank", ["Bank", [31], "Bank", ["Bus 73", TRAIN]]],
-    ["evening", "Euston", ["Euston", [31], "Bank", [TRAIN, "Bus 73"]]],
-  ])("names a station only if you board there, in the %s: %s", async (trip, name, first) => {
+    ["morning", "a bus to another's train", ["Bank", [31], "Bank", ["Bus 73", TRAIN]]],
+    ["evening", "a bus from another's train", ["Euston", [31], "Bank", [TRAIN, "Bus 73"]]],
+  ])("looks past a station only used, in the %s, for %s", async (trip, _, first) => {
     const { otherStation } = await find([first, ["Angel", [33]]], { trip });
-    expect(otherStation).toMatchObject({ stationName: name });
+    expect(otherStation).toMatchObject({ stationName: "Angel" });
   });
 
   it("still tries another platform in the same place as one that fails", async () => {

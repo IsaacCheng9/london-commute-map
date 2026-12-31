@@ -1089,7 +1089,7 @@ body {
 .other-station {
   min-height: 18px;
   font-size: 0.72rem;
-  line-height: 18px;
+  line-height: 1.5;
 }
 
 .other-station :is(.backup, summary) {
@@ -4403,7 +4403,8 @@ select:focus-visible {
     min-height: 44px;
   }
 
-  /* Fill the line kept for it and no more, so that nothing moves. */
+  /* Fill the line kept for it and no more, so that nothing moves unless a
+     long name wraps. */
   .other-station,
   .other-station summary {
     min-height: 28px;

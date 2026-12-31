@@ -2149,11 +2149,11 @@ export class WasmEngine {
       const findTrain = ({ legs }: ScheduledJourney) => {
         const rides = legs.filter(({ mode }) => mode);
         if (homebound) rides.reverse();
-        const index = rides.findIndex(({ mode }) => mode !== "bus");
-        const stop = rides[index]?.[homebound ? "toStop" : "fromStop"];
-        return { place: stop && namePlace(stop), isByBus: index > 0 };
+        const train = rides.find(({ mode }) => mode !== "bus");
+        const stop = train?.[homebound ? "toStop" : "fromStop"];
+        return stop && namePlace(stop);
       };
-      const mainPlaces = [namePlace(main.stationName!), findTrain(main).place];
+      const mainPlaces = [namePlace(main.stationName!), findTrain(main)];
       const leftOut = new Set<number>();
       const leaveOut = (isUnwanted: (name: string) => boolean) => {
         for (const [stop, name] of this.stopNames) {
@@ -2165,9 +2165,9 @@ export class WasmEngine {
         const other = planTo(targets, { leftOut: Uint16Array.from(leftOut) });
         if (other.dayMins > main.dayMins + MAX_OTHER_STATION_LOSS_MINS) return;
         const lossMins = getLossMins(main, other, homebound, "dayMins");
-        const { place, isByBus } = findTrain(other);
+        const place = findTrain(other);
         // Look past a station that people only walk through to another's trains.
-        const isBoarded = isByBus || place === namePlace(other.stationName!);
+        const isBoarded = place === namePlace(other.stationName!);
         const isAnother = isBoarded && !mainPlaces.includes(place);
         if (isAnother && lossMins <= MAX_OTHER_STATION_LOSS_MINS) {
           return { ...other, lossMins };
