@@ -1161,6 +1161,17 @@ it("shows the new map's times even while a finger holds the card", async () => {
   expect(answer()).toContain("Victoria");
 });
 
+it("hides an area that was making way for another one", async () => {
+  compact = false;
+  await open(`?hex=${hatfield}`);
+  const old = answer();
+  held = ["ISOCHRONE_RESULT", "EXPLAIN_RESULT"];
+  await clickArea(stratford);
+  expect([card().hidden, answer()]).toEqual([false, old]);
+  chooseWorkplace("Victoria");
+  expect(card().hidden).toBe(true);
+});
+
 it("doesn't keep one area's old details for another area", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
