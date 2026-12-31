@@ -9694,7 +9694,6 @@ describe("Best match weights, export, and saved searches integration", () => {
     cutoffSlider.dispatchEvent(new Event("input"));
 
     el(".shortlist-toggle").click();
-    el('[data-shortlist-sort="best"]').click();
     el('[data-weight-preset="budget"]').click();
     expect(window.location.search).toBe(
       "?cutoff=45&w=budget&a=bank_monument",
@@ -10378,7 +10377,7 @@ describe("Best match weights, export, and saved searches integration", () => {
   });
 
   it("falls back when an applied search needs crime or cycling data that is missing", async () => {
-    storeSearch("?access=cycle&overlay=crime&maxCrime=50&sort=best&w=safety");
+    storeSearch("?access=cycle&overlay=crime&maxCrime=50&sort=commute&w=safety");
     await import("../src/main");
     const { requestId } = next("INIT");
     await reply({
@@ -10391,7 +10390,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     await route("demo", [h3Index, secondH3Index]);
 
     applyStoredSearch();
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?sort=commute");
     expect(requests[0]).toMatchObject({
       type: "COMPUTE_ISOCHRONE",
       payload: { accessMode: "walk" },

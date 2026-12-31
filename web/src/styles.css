@@ -5311,6 +5311,15 @@ select:focus-visible {
   .inspector-card {
     --sheet-low: 70dvh;
   }
+
+  /* Scroll everything, as the controls can leave the list no height. */
+  .shortlist-drawer {
+    overflow-y: auto;
+  }
+
+  .shortlist-list {
+    flex-shrink: 0;
+  }
 }
 
 @media (min-width: 769px) and (max-height: 500px) {
