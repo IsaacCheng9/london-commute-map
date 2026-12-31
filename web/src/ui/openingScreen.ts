@@ -5,6 +5,7 @@ import type { PinInput } from "../worker/types";
 
 const HTML = `
   <div class="welcome-guide__scroll">
+    <p id="opening-name">London Commute Map</p>
     <h2 id="opening-title" tabindex="-1" autofocus>Where do you work?</h2>
     <p id="opening-lead">This map shows how long it takes to get to work from areas in and around London, allowing for delays, and what homes there cost to rent.</p>
     <div class="opening-screen__chosen" role="status"></div>
@@ -30,7 +31,7 @@ export class OpeningScreen {
     onClose: () => void,
   ) {
     this.dialog.className = "welcome-guide opening-screen";
-    this.dialog.setAttribute("aria-labelledby", "opening-title");
+    this.dialog.setAttribute("aria-labelledby", "opening-name opening-title");
     this.dialog.setAttribute("aria-describedby", "opening-lead");
     this.dialog.innerHTML = HTML;
     const gaps = essentials.map(() => document.createComment(""));
@@ -72,7 +73,8 @@ export class OpeningScreen {
       this.search.setFeedback(`${label} is too far from London for this map.`);
       return false;
     }
-    this.find(".opening-screen__chosen").append(this.caption);
+    const chosen = this.find(".opening-screen__chosen");
+    chosen.replaceChildren("Your workplace: ", this.caption);
     // Put a phone's keyboard away after a search, and move on to the limits.
     if (searched) this.find("#cutoff-slider").focus();
     return !hubId || hubId !== current.hubId;

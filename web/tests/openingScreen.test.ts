@@ -8,10 +8,14 @@ import {
 } from "../src/worker/types";
 import { matchWidth } from "./setup";
 
+const flyTo = vi.hoisted(() => vi.fn());
 vi.mock("../src/map/mapController", () => ({
   CommuteMapController: class {
     constructor() {
-      return new Proxy({}, { get: () => () => undefined });
+      return new Proxy(
+        {},
+        { get: (_, key) => (key === "flyTo" ? flyTo : () => undefined) },
+      );
     }
   },
 }));
@@ -78,6 +82,7 @@ async function startApp(url = "/"): Promise<void> {
 beforeEach(() => {
   window.localStorage.removeItem(WELCOME_SEEN_STORAGE_KEY);
   requests = [];
+  flyTo.mockClear();
   vi.stubGlobal(
     "Worker",
     class extends EventTarget {
@@ -112,9 +117,11 @@ afterEach(() => {
 describe("opening screen", () => {
   it("asks one question in plain words, with the panel's own controls", async () => {
     await startApp();
-    expect(el(`#${screen().getAttribute("aria-labelledby")}`).textContent).toBe(
+    const names = screen().getAttribute("aria-labelledby")!.split(" ");
+    expect(names.map((id) => el(`#${id}`).textContent)).toEqual([
+      "London Commute Map",
       "Where do you work?",
-    );
+    ]);
     expect(el("#opening-title").hasAttribute("autofocus")).toBe(true);
     expect(el(`#${screen().getAttribute("aria-describedby")}`)).not.toBeNull();
     expect(
@@ -224,7 +231,9 @@ describe("opening screen", () => {
     await vi.waitFor(() => expect(el(".search-result__main")).not.toBeNull());
     expect(el(".search-result__meta").textContent).toContain("Set as workplace");
     el(".search-result__main").click();
-    expect(chosen()).toContain("SE1 9SG");
+    expect(chosen()).toMatch(/^Your workplace: SE1 9SG/);
+    // Keep the whole map in view behind the screen.
+    expect(flyTo).toHaveBeenCalledExactlyOnceWith(-0.0865, 51.5045, undefined);
     expect(input().value).toBe("");
     expect(document.activeElement).toBe(el("#cutoff-slider"));
     expect(asked()).toEqual(["King's Cross", "SE1 9SG"]);
@@ -260,6 +269,41 @@ describe("opening screen", () => {
     button("Show the map").click();
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     expect(screen().open).toBe(true);
+  });
+
+  it("says again that nothing matched, rather than doing nothing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) })),
+    );
+    await startApp();
+    button("Bank").click();
+    type("E1 1ZZ");
+    const results = el(".search-results");
+    await vi.waitFor(() =>
+      expect(results.textContent).toContain("No matching places found."),
+    );
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(results.hidden).toBe(true);
+    button("Show the map").click();
+    expect(results.hidden).toBe(false);
+    expect(results.textContent).toContain("No matching places found.");
+    expect(screen().open).toBe(true);
+  });
+
+  it("explains a failed search without naming the service", async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await startApp();
+    type("Acme Widgets Ltd");
+    button("Show the map").click();
+    await vi.waitFor(() =>
+      expect(feedback()).toBe(
+        "Search isn't working right now. Try a station or postcode.",
+      ),
+    );
   });
 
   it("closes the results on Escape or Tab, and keeps asking for a workplace", async () => {

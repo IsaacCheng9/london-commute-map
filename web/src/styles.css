@@ -5610,6 +5610,20 @@ select:focus-visible {
   font-size: 0.86rem;
 }
 
+.opening-screen #opening-name {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.opening-screen__chosen {
+  font-size: 0.86rem;
+}
+
+.opening-screen__chosen > * {
+  display: inline;
+  font-size: inherit;
+}
+
 /* Anything smaller makes iPhones zoom in on the field. */
 .opening-screen :is(.search-input, #opening-lead) {
   font-size: 1rem;

@@ -1376,7 +1376,11 @@ export class LocationSearch {
     }
 
     if (kind === "place" && remote === null) {
-      this.setFeedback("OpenStreetMap search is unavailable.");
+      this.setFeedback(
+        this.adding === "workplace"
+          ? "Search isn't working right now. Try a station or postcode."
+          : "OpenStreetMap search is unavailable.",
+      );
     } else if (remote !== null) {
       this.setFeedback(null);
     }
@@ -1479,6 +1483,9 @@ export class LocationSearch {
         this.results[0];
       if (chosen) {
         this.chooseInspect(chosen);
+      } else {
+        // Say again that nothing matched, in case the list was closed.
+        this.openDropdown();
       }
     }
   }
