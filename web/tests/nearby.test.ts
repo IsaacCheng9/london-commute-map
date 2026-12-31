@@ -89,6 +89,10 @@ function compare(...areas: readonly NeighbourhoodSummary[]) {
     engineSource: "wasm",
   });
   return {
+    best: (metric: string) =>
+      [...root.querySelectorAll(`tr[data-metric="${metric}"] td`)].map((cell) =>
+        cell.classList.contains("is-best"),
+      ),
     row: (metric: string) =>
       root.querySelector(`tr[data-metric="${metric}"]`) &&
       [...root.querySelectorAll(`tr[data-metric="${metric}"] > *`)].map(
@@ -261,4 +265,33 @@ it("keeps the comparison's old rows for older data", () => {
   expect(note).toBe(
     [notes.amenities, notes.broadband, notes.no2].join("\n\n"),
   );
+});
+
+it("shows how much nearby land is green space, where the data has it", () => {
+  const now = card({ ...OLD, greenSpacePct: 23 });
+  expect(now.row("green")).toBe("23% of nearby land");
+  expect(now.note).toBe(`${notes.amenities}\n\n${notes.green}`);
+  const rows = [...now.root.querySelectorAll("[data-neighbourhood-row]")];
+  expect(rows.map((row) => row.getAttribute("data-neighbourhood-row"))).toEqual(
+    ["amenities", "green"],
+  );
+  // None at all is a figure, unlike an unknown one.
+  expect(card({ greenSpacePct: 0 }).row("green")).toBe("0% of nearby land");
+  expect(card({ greenSpacePct: null }).row("green")).toBe("Unavailable");
+  expect(card(OLD).row("green")).toBeUndefined();
+});
+
+it("marks the most green space as best in the comparison", () => {
+  const { best, row, note } = compare(
+    { ...OLD, greenSpacePct: 0 },
+    { ...OLD, greenSpacePct: 23 },
+  );
+  expect(row("green")).toEqual(["Green space", "0%", "23%"]);
+  expect(best("green")).toEqual([false, true]);
+  expect(note).toContain(notes.green);
+  const unknown = compare({ greenSpacePct: null }, { greenSpacePct: 7 });
+  expect(unknown.row("green")).toEqual(["Green space", "\u2014", "7%"]);
+  const old = compare(OLD, OLD);
+  expect(old.row("green")).toBeNull();
+  expect(old.note).not.toContain(notes.green);
 });

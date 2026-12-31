@@ -163,6 +163,7 @@ export function getNeighbourhoodNote(columns: readonly Column[]): string {
   const all: NeighbourhoodSummary = Object.assign({}, ...areas);
   return [
     getAmenitiesNote(all),
+    ...(hasFigure(columns, "greenSpacePct") ? [notes.green] : []),
     ...(areas.some(({ goingOut }) => goingOut) ? [notes.goingOut] : []),
     getBroadbandNote(all),
     notes.no2,
@@ -220,6 +221,13 @@ export function listNeighbourhoodRows(
         ["gym", formatWalk(area.gymWalkMins), "Gym"],
       ],
       getPlaces,
+    ),
+    figuresRow(
+      { metric: "green", label: "Green space", hint: "of nearby land" },
+      columns,
+      ({ greenSpacePct: pct }) =>
+        // The lowest rank is best, but more green space is better.
+        pct === null || pct === undefined ? null : { value: `${pct}%`, rank: -pct },
     ),
     // Four times in one cell would be hard to tell apart.
     walksRow(
