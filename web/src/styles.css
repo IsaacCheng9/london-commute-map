@@ -5901,6 +5901,10 @@ select:focus-visible {
   color: var(--ink-secondary);
 }
 
+.welcome-guide__footer a {
+  color: inherit;
+}
+
 .welcome-guide__open {
   flex: none;
   margin-left: auto;
