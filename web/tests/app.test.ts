@@ -3466,12 +3466,20 @@ describe("station access mode and max access time app wiring", () => {
       expect(parking().querySelector("input")!.value).toBe("7.50");
     });
 
-    it.each(["reset", "cycle"])("clears the failure on %s", async (next) => {
+    it.each(["reset", "cycle", "saved search"])("clears the failure on %s", async (next) => {
       await ready("?access=drive");
       await fail();
       await route("wasm");
       expect(alert()).toBe(failed);
-      if (next === "cycle") button("cycle").click();
+      if (next === "saved search") {
+        const input = el(".saved-searches-form__input") as HTMLInputElement;
+        input.value = "On foot";
+        el(".saved-searches-form").dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+        expect(alert()).toBe(failed);
+        el(".saved-searches-item__apply").click();
+      } else if (next === "cycle") button("cycle").click();
       else el(".header-action-btn--reset").click();
       expect(alert()).toBe("");
     });

@@ -2643,10 +2643,6 @@ interface ModeRouteTable {
   readonly pathByStation: ReadonlyMap<string, TransitPathResult>;
 }
 
-/**
- * Built-in deterministic London commuter-belt H3 routing engine.
- * Used out of the box when remote WASM/R2 snapshots are not configured.
- */
 /** List the ways to a station within the limit, with walking first for ties. */
 function getAllowedWays(
   { walkMins, cycleMins, driveMins }: CandidateWalk,
@@ -2667,6 +2663,10 @@ function getAllowedWays(
   ];
 }
 
+/**
+ * Built-in deterministic London commuter-belt H3 routing engine.
+ * Used out of the box when remote WASM/R2 snapshots are not configured.
+ */
 export class LondonDemoEngine {
   private readonly stationMap: ReadonlyMap<string, StationDef>;
   private readonly canonicalStationsByHex: ReadonlyMap<string, StationDef>;
