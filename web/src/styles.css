@@ -1751,7 +1751,7 @@ body {
 /* Line the link up with the menu beside it. */
 .flat-dialog a {
   place-self: end start;
-  margin-bottom: 14px;
+  margin-bottom: 6px;
 }
 
 .flat-dialog p {
@@ -3451,7 +3451,7 @@ select:focus-visible {
 
 /* Show one panel at a time, so the map keeps at least half of the window. From
    1640px, the filters and area details fit beside it in the other half. Matches
-   COMPACT_QUERY in main.ts. */
+   COMPACT_QUERY in app/viewport.ts. */
 @media (min-width: 769px) and (max-width: 1639px) {
   .app-shell--panel-open .control-panel__mobile-toggle {
     display: block;
