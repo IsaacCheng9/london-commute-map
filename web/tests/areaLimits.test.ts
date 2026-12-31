@@ -990,6 +990,61 @@ describe("area limits in the app", () => {
     );
   });
 
+  it("keeps the reader's place in the expanded table while prices update", async () => {
+    await start("?sort=total");
+    el(".shortlist-toggle").click();
+    el("#shortlist-panel .expand-button").click();
+    await settle();
+    await settle();
+    const wrap = el("#shortlist-panel .comparison-table-wrap");
+    const names = () =>
+      [...wrap.querySelectorAll(".comparison-col__select")].map(
+        (name) => name.textContent,
+      );
+    const totals = () =>
+      [...wrap.querySelectorAll('[data-metric="est-total"] > td')].map((total) =>
+        Number(total.textContent!.replace(/\D/g, "")),
+      );
+    const before = { names: names(), totals: totals() };
+    expect(before.names).toHaveLength(5);
+    wrap.scrollTop = 345;
+    wrap.querySelector<HTMLElement>(".comparison-group__toggle")!.click();
+    const days = wrap.querySelector<HTMLSelectElement>(
+      '[aria-label="Days in the office"]',
+    )!;
+    days.focus();
+    held = [];
+    days.value = "1";
+    days.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+
+    // The table prices its own areas, so only which are best is out of date.
+    expect(held).toHaveLength(1);
+    const isKept = () => [
+      wrap.isConnected,
+      wrap.scrollTop,
+      wrap.querySelectorAll("tbody.is-closed").length,
+      document.activeElement === days,
+    ];
+    expect(isKept()).toEqual([true, 345, 1, true]);
+    expect(names()).toEqual(before.names);
+    expect(wrap.getAttribute("aria-busy")).toBe("true");
+    const priced = new Map(names().map((name, i) => [name, totals()[i]]));
+    totals().forEach((total, i) => expect(total).toBeLessThan(before.totals[i]!));
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(0);
+
+    held.splice(0).forEach(receive);
+    held = null;
+    await settle();
+    await settle();
+    expect(isKept()).toEqual([true, 345, 1, true]);
+    expect(wrap.getAttribute("aria-busy")).toBe("false");
+    expect(totals()).toEqual([...totals()].sort((a, b) => a - b));
+    names().forEach((name, i) => {
+      if (priced.has(name)) expect(totals()[i]).toBe(priced.get(name));
+    });
+  });
+
   it("lists no area that a new total cost limit may still remove", async () => {
     await start("");
     el(".shortlist-toggle").click();

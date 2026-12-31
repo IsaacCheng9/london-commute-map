@@ -11,14 +11,14 @@ import type { ShortlistPanelHandlers, ShortlistPanelViewState } from "./panel";
 import type { ShortlistArea } from "./ranking";
 
 export function AreaTable({
-  view: { pinnedHexIds },
+  view: { onlyTotalsPending, pinnedHexIds },
   areas,
   table,
   handlers,
   onPick,
 }: {
   readonly view: ShortlistPanelViewState;
-  /** The best areas, of which the table has the first few. */
+  /** The areas in the table, in the same order. */
   readonly areas: readonly ShortlistArea[];
   readonly table: ComparisonPanelViewState;
   readonly handlers: ShortlistPanelHandlers;
@@ -31,7 +31,11 @@ export function AreaTable({
     return { ...column, name, label: name, isRepeated: false };
   });
   return (
-    <div ref={scrollerRef} className="comparison-table-wrap">
+    <div
+      ref={scrollerRef}
+      className="comparison-table-wrap"
+      aria-busy={onlyTotalsPending}
+    >
       <KeepNote
         scroller={scrollerRef}
         isLoaded={columns.every(({ exp }) => exp)}

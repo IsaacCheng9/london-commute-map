@@ -6399,8 +6399,14 @@ select:focus-visible {
   }
 }
 
-.shortlist-drawer[data-view="table"] > .shortlist-list {
+.shortlist-drawer[data-view="table"] > :is(.shortlist-list, .shortlist-empty) {
   display: none;
+}
+
+/* Fade areas that may no longer be the best, unless the wait is short. */
+.shortlist-drawer > .comparison-table-wrap[aria-busy="true"] {
+  opacity: 0.5;
+  transition: opacity 0s 0.25s;
 }
 
 /* Top areas floats above its button, so make its drawer the panel instead. */

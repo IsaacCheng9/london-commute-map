@@ -88,6 +88,8 @@ export interface ShortlistPanelViewState
   /** Left out with one workplace. */
   readonly secondWorkplaceLabel?: string;
   readonly loading: boolean;
+  /** Whether only the total costs that choose the areas are on their way. */
+  readonly onlyTotalsPending?: boolean;
   readonly selectedHexId: string | null;
   /** The areas in the reader's own comparison. */
   readonly pinnedHexIds: readonly string[];
@@ -105,6 +107,7 @@ export function createShortlistPanel(
   const toggleRef = createRef<HTMLButtonElement>();
   let view: ShortlistPanelViewState | undefined;
   let areas: readonly ShortlistArea[] = [];
+  let tableAreas: readonly ShortlistArea[] = [];
   let chartView: ChartView | undefined;
   let figures: ChartFigures | undefined;
   let isExpanded = false;
@@ -162,6 +165,7 @@ export function createShortlistPanel(
       <Frame
         view={view}
         areas={areas}
+        tableAreas={tableAreas}
         figures={figures}
         table={tableIds.length > 0 ? handlers.getTable(tableIds) : undefined}
         isExpanded={isExpanded}
@@ -187,9 +191,7 @@ export function createShortlistPanel(
 
   /** List the areas in the table, or none while it isn't on screen. */
   const getTableIds = (): readonly string[] =>
-    isLarge && !isChart
-      ? areas.slice(0, MAX_TABLE_AREAS).map(({ hexId }) => hexId)
-      : [];
+    isLarge && !isChart ? tableAreas.map(({ hexId }) => hexId) : [];
 
   /** Cover most of the map, or go back to the list beside it. */
   function setLarge(isOn: boolean): void {
@@ -265,6 +267,9 @@ export function createShortlistPanel(
     update(next: ShortlistPanelViewState): void {
       view = next;
       areas = buildTopAreasShortlist(next.cells, next);
+      // Totals take a moment after a change in the table's own menus, so keep
+      // it, and with it the reader's place, until the new ranking is known.
+      if (!next.onlyTotalsPending) tableAreas = areas.slice(0, MAX_TABLE_AREAS);
       const isPicking = Boolean(next.mapPickActive);
       if (isPicking) collapse();
       container.hidden = isPicking;

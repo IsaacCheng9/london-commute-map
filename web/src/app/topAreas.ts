@@ -154,7 +154,8 @@ export function createTopAreas({
 
   function refreshShortlistPanel(): void {
     // Its rows, ranking and exports all show crime.
-    const pending = areExtrasLoading() || totals.areasPending();
+    const extrasLoading = areExtrasLoading();
+    const pending = extrasLoading || totals.areasPending();
     shortlistPanel.update({
       cells: pending ? [] : state.cells,
       mode: state.mode,
@@ -194,6 +195,7 @@ export function createTopAreas({
         ? formatWorkplaceWithWalk(state.pinB)
         : undefined,
       loading: state.loading || pending,
+      onlyTotalsPending: pending && !extrasLoading && !state.loading,
       selectedHexId: state.selectedHexId,
       pinnedHexIds: state.comparedHexIds,
       inspectorOpen: isDetailsOpen(),

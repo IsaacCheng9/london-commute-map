@@ -1603,7 +1603,7 @@ it("lays the expanded Top areas over the area details", async () => {
   );
   // The list keeps its place in the page behind the table.
   expect(css).toContain(
-    '} .shortlist-drawer[data-view="table"] > .shortlist-list { display: none; }',
+    '} .shortlist-drawer[data-view="table"] > :is(.shortlist-list, .shortlist-empty) { display: none; }',
   );
   const print = css.slice(css.indexOf("@media print"));
   expect(print).toContain(

@@ -30,6 +30,8 @@ export interface FrameActions {
 interface FrameProps {
   readonly view: ShortlistPanelViewState;
   readonly areas: readonly ShortlistArea[];
+  /** The areas to set side by side, which outlast a wait for new totals. */
+  readonly tableAreas: readonly ShortlistArea[];
   readonly figures: ChartFigures | undefined;
   /** What to set side by side, while there is room for it. */
   readonly table: ComparisonPanelViewState | undefined;
@@ -47,6 +49,7 @@ interface FrameProps {
 export function Frame({
   view,
   areas,
+  tableAreas,
   figures,
   table,
   isExpanded,
@@ -132,7 +135,7 @@ export function Frame({
         {table && (
           <AreaTable
             view={view}
-            areas={areas}
+            areas={tableAreas}
             table={table}
             handlers={handlers}
             onPick={actions.onPickArea}
