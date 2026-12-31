@@ -10,7 +10,7 @@ import {
   writeUrlState,
 } from "../src/state/urlState";
 import { describeTrips } from "../src/ui/figureInfo";
-import { LocationSearch } from "../src/ui/search/locationSearch";
+import { createLocationSearch } from "../src/ui/search/locationSearch";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
@@ -232,11 +232,11 @@ describe("adding a place from the search", () => {
       onSetWorkplace: vi.fn(),
       onAddPlace: vi.fn(),
     };
-    const search = new LocationSearch(host, handlers, { fetchImpl });
+    const search = createLocationSearch(host, handlers, { fetchImpl });
     const input = host.querySelector("input")!;
     const type = (value: string) => {
       input.value = value;
-      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     };
     return { host, search, handlers, input, type, fetchImpl };
   }
@@ -408,7 +408,7 @@ describe("quick trips in the app", () => {
     addButton().click();
     const input = el<HTMLInputElement>(".search-input");
     input.value = query;
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     el<HTMLButtonElement>(".search-result__main").click();
   }
 
@@ -771,7 +771,7 @@ describe("quick trips in the app", () => {
     addButton().click();
     const input = el<HTMLInputElement>(".search-input");
     input.value = "M1 1AE";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.waitFor(() => el(".search-result__main").click());
     expect(names()).toEqual([]);
     expect(el(".search-feedback").textContent).toBe(

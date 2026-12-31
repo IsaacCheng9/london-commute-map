@@ -462,7 +462,7 @@ describe("current home in the app", () => {
     el(".current-home .pin-drop-btn").click();
     const input = el<HTMLInputElement>(".search-input");
     input.value = text;
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.waitFor(() => expect(el(".search-result__main")).not.toBeNull());
     el(".search-result__main").click();
   }
@@ -538,7 +538,7 @@ describe("current home in the app", () => {
     const input = el<HTMLInputElement>(".search-input");
     expect(input.placeholder).toBe("Search for your current home...");
     input.value = "Victoria";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(el(".search-result__meta").textContent).toContain(
       "Set as current home",
     );
@@ -946,11 +946,11 @@ describe("current home in the app", () => {
     el(".current-home .pin-drop-btn").click();
     const input = el<HTMLInputElement>(".search-input");
     input.value = "Strat";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     el(".search-clear").click();
     expect(input.placeholder).toBe("Search for your current home...");
     input.value = "Victoria";
-    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     el(".search-result__main").click();
     expect(readCurrentHome()?.label).toBe("Victoria");
     expect(window.location.search).toBe("");

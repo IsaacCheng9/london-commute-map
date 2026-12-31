@@ -16,7 +16,7 @@ const OUTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?$/i;
 
 const DEFAULT_NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 
-// Share the Nominatim 1 req/s rate limit across all LocationSearch instances.
+// Share the Nominatim 1 req/s rate limit across all search boxes.
 let sharedLastNominatimRequestAt: number | null = null;
 
 /** Reset the shared Nominatim rate-limit timestamp between unit tests. */
