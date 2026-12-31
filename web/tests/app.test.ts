@@ -5,7 +5,7 @@ import {
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   UNREACHABLE_FILL,
-  type HexFeatureCollection,
+  type HexFeatureProperties,
 } from "../src/map/hexLayer";
 import {
   CommuteMapController,
@@ -47,11 +47,31 @@ const getSourceSetData = (id: string) => {
   }
   return fn;
 };
+/** Every set of areas sent to the map, with the newest last. */
+const drawn: (readonly HexFeatureProperties[])[] = [];
+/** Figures for an area that replace its own, for the hover text. */
+const invented = new Map<unknown, HexFeatureProperties>();
 const setFilter = vi.fn();
 const setPaintProperty = vi.fn();
 const setLayoutProperty = vi.fn();
 const addLayer = vi.fn();
 const easeTo = vi.fn();
+
+vi.mock("../src/map/hexShapes", async (load) => {
+  const { HexShapes } =
+    await load<typeof import("../src/map/hexShapes")>();
+  return {
+    HexShapes: class extends HexShapes {
+      override update(hexes: readonly HexFeatureProperties[]) {
+        drawn.push(hexes);
+        super.update(hexes);
+      }
+      override get(h3Index: unknown) {
+        return invented.get(h3Index) ?? super.get(h3Index);
+      }
+    },
+  };
+});
 
 vi.mock("maplibre-gl", () => ({
   default: {
@@ -82,6 +102,7 @@ vi.mock("maplibre-gl", () => ({
       getSource(id: string) {
         return { setData: getSourceSetData(id) };
       }
+      setFeatureState() {}
       setFilter = setFilter;
       setPaintProperty = setPaintProperty;
       setLayoutProperty = setLayoutProperty;
@@ -168,12 +189,22 @@ const clickMap = () =>
     point: { x: 10, y: 10 },
     lngLat: { lat: 51.47, lng: -0.454 },
   });
-const features = () =>
-  (
-    sourceSetData.get("commute-hexes")?.mock.calls.at(-1)?.[0] as
-      | HexFeatureCollection
-      | undefined
-  )?.features ?? [];
+const features = () => drawn.at(-1) ?? [];
+/** Hover at a point over an area that has these figures. */
+const hover = (
+  point: { x: number; y: number },
+  figures: Partial<HexFeatureProperties> & { readonly h3Index: string },
+) => {
+  invented.set(figures.h3Index, {
+    ...features()[0]!,
+    bestStationName: undefined,
+    ...figures,
+  });
+  listeners.get("mousemove")!({
+    point,
+    features: [{ properties: { h3Index: figures.h3Index } }],
+  });
+};
 const routeLineCalls = () =>
   (sourceSetData.get("route-overlay-lines")?.mock.calls ?? []).map(
     ([data]) => data as RouteLineFeatureCollection,
@@ -191,9 +222,11 @@ describe("application routing and map interactions", () => {
     requests.length = 0;
     listeners.clear();
     onceListeners.clear();
+    invented.clear();
     clickedH3Index = h3Index;
     addLayer.mockClear();
     sourceSetData.clear();
+    drawn.length = 0;
     setFilter.mockClear();
     setPaintProperty.mockClear();
     setLayoutProperty.mockClear();
@@ -238,7 +271,7 @@ describe("application routing and map interactions", () => {
 
   it("draws the hexes once when the basemap never finishes loading", () => {
     expect(addLayer).toHaveBeenCalledTimes(11);
-    expect(features()[0]?.properties.h3Index).toBe(h3Index);
+    expect(features()[0]?.h3Index).toBe(h3Index);
     listeners.get("load")?.({});
     expect(addLayer).toHaveBeenCalledTimes(11);
   });
@@ -274,7 +307,7 @@ describe("application routing and map interactions", () => {
       h3Index,
       bestStationName: "Hatfield",
       walkMins: 6,
-      accessMode: "walk",
+      accessMode: "walk" as const,
       activeMins: 28,
       medianRentGbp: 1850,
       medianPriceKGbp: 450,
@@ -283,16 +316,13 @@ describe("application routing and map interactions", () => {
       h3Index: secondH3Index,
       bestStationName: "Stratford",
       walkMins: 4,
-      accessMode: "walk",
+      accessMode: "walk" as const,
       activeMins: 19,
       medianRentGbp: 2200,
       medianPriceKGbp: 520,
     };
 
-    listeners.get("mousemove")!({
-      point: { x: 100, y: 200 },
-      features: [{ properties: firstProps }],
-    });
+    hover({ x: 100, y: 200 }, firstProps);
     expect(tooltip.hidden).toBe(false);
     expect(document.body.style.cursor).toBe("pointer");
     expect(tooltip.textContent).toBe(
@@ -303,25 +333,20 @@ describe("application routing and map interactions", () => {
     expect(offsetHeightSpy).toHaveBeenCalledTimes(1);
 
     // Moving within the same hex updates position without re-measuring layout.
-    listeners.get("mousemove")!({
-      point: { x: 112, y: 215 },
-      features: [{ properties: firstProps }],
-    });
+    hover({ x: 112, y: 215 }, firstProps);
     expect(tooltip.style.transform).toMatch(/^translate3d\(126px, 179px, 0(px)?\)$/);
     expect(offsetWidthSpy).toHaveBeenCalledTimes(1);
     expect(offsetHeightSpy).toHaveBeenCalledTimes(1);
 
     // Moving onto a different hex updates the tooltip text and refreshes cached size.
-    listeners.get("mousemove")!({
-      point: { x: 140, y: 240 },
-      features: [{ properties: secondProps }],
-    });
+    hover({ x: 140, y: 240 }, secondProps);
     expect(tooltip.hidden).toBe(false);
     expect(tooltip.textContent).toBe(
       "Stratford (4m walk) \u00b7 19 min \u00b7 Rent (1-bed) \u00a32,200/mo \u00b7 Sale \u00a3520k",
     );
     expect(offsetWidthSpy).toHaveBeenCalledTimes(2);
     expect(offsetHeightSpy).toHaveBeenCalledTimes(2);
+    expect(setFilter).not.toHaveBeenCalled();
 
     // Leaving the hex layer hides the tooltip and resets cached text.
     listeners.get("mouseleave")!({});
@@ -329,10 +354,7 @@ describe("application routing and map interactions", () => {
     expect(document.body.style.cursor).toBe("");
 
     // Re-entering the last hovered hex re-displays and re-measures cleanly.
-    listeners.get("mousemove")!({
-      point: { x: 150, y: 250 },
-      features: [{ properties: secondProps }],
-    });
+    hover({ x: 150, y: 250 }, secondProps);
     expect(tooltip.hidden).toBe(false);
     expect(document.body.style.cursor).toBe("pointer");
     expect(offsetWidthSpy).toHaveBeenCalledTimes(3);
@@ -346,10 +368,7 @@ describe("application routing and map interactions", () => {
     expect(document.body.style.cursor).toBe("");
 
     // Hovering again then entering pin-drop mode hides the tooltip and shows crosshair.
-    listeners.get("mousemove")!({
-      point: { x: 150, y: 250 },
-      features: [{ properties: secondProps }],
-    });
+    hover({ x: 150, y: 250 }, secondProps);
     expect(tooltip.hidden).toBe(false);
     expect(document.body.style.cursor).toBe("pointer");
     el(".pin-drop-btn").click();
@@ -359,7 +378,6 @@ describe("application routing and map interactions", () => {
     // Exit pin-drop mode so click selection runs in inspect mode and cursor resets.
     el(".pin-drop-btn").click();
     expect(document.body.style.cursor).toBe("");
-    expect(setFilter).not.toHaveBeenCalled();
 
     // Clicking a hex still filters the selected outline layer.
     clickMap();
@@ -377,7 +395,7 @@ describe("application routing and map interactions", () => {
         source: "commute-hexes",
       }),
     );
-    expect(features()[0]?.properties.h3Index).toBe(h3Index);
+    expect(features()[0]?.h3Index).toBe(h3Index);
     expect(el(".control-panel__subtitle").textContent).toContain(
       "reliability, housing and crime figures are illustrative",
     );
@@ -583,10 +601,7 @@ describe("application routing and map interactions", () => {
       medianRent3BedGbp: 0,
       medianPriceKGbp: 0,
     };
-    listeners.get("mousemove")!({
-      point: { x: 200, y: 300 },
-      features: [{ properties: { h3Index, activeMins: 25, ...housing } }],
-    });
+    hover({ x: 200, y: 300 }, { h3Index, activeMins: 25, ...housing });
     expect(el(".map-tooltip").textContent).toBe(
       "25 min \u00b7 Rent (1-bed) No data \u00b7 Sale No data",
     );
@@ -614,10 +629,7 @@ describe("application routing and map interactions", () => {
       medianRent3BedGbp: 4200,
       medianPriceKGbp: 1050,
     };
-    listeners.get("mousemove")!({
-      point: { x: 200, y: 300 },
-      features: [{ properties: { h3Index, activeMins: 25, ...housing } }],
-    });
+    hover({ x: 200, y: 300 }, { h3Index, activeMins: 25, ...housing });
     expect(el(".map-tooltip").textContent).toBe(
       "25 min \u00b7 Rent (1-bed) \u00a32,400/mo \u00b7 Sale \u00a31.05M",
     );
@@ -663,7 +675,7 @@ describe("application routing and map interactions", () => {
       expect(el(".pin-b-section").hidden).toBe(!enabled);
       expect(Boolean(el(".map-pin--b"))).toBe(enabled);
       await route();
-      expect(features()[0]?.properties.pinBMins === -1).toBe(!enabled);
+      expect(features()[0]?.pinBMins === -1).toBe(!enabled);
     }
   });
 
@@ -691,7 +703,7 @@ describe("application routing and map interactions", () => {
     // EXPLAIN_RESULT populates both route sources independently of commute-hexes.
     await inspectActiveHex();
     expect(features()).toHaveLength(1);
-    expect(features()[0]?.properties.h3Index).toBe(h3Index);
+    expect(features()[0]?.h3Index).toBe(h3Index);
 
     // Inspector close clears both route sources.
     let lineCount = routeLineCalls().length;
@@ -973,7 +985,7 @@ describe("application routing and map interactions", () => {
       requestId: payload.requestId,
       message: "Routing failed",
     });
-    const { activeMins, scheduledMins, p90Mins } = features()[0]!.properties;
+    const { activeMins, scheduledMins, p90Mins } = features()[0]!;
     expect(scheduledMins).not.toBe(p90Mins);
     expect(activeMins).toBe(scheduledMins);
 
@@ -1561,7 +1573,7 @@ describe("application routing and map interactions", () => {
       expect(rentSliderLabel()).toBe(step.sliderLabel);
       expect(legendTitle()).toBe(step.legend);
 
-      const featureProps = features()[0]!.properties;
+      const featureProps = features()[0]!;
       expect(featureProps.medianRentGbp).toBe(step.rent);
       expect(featureProps.rentBedrooms).toBe(step.band);
 
@@ -1575,10 +1587,7 @@ describe("application routing and map interactions", () => {
         "Illustrative Sold Price (all types)",
       );
 
-      listeners.get("mousemove")!({
-        point: { x: 200, y: 300 },
-        features: [{ properties: featureProps }],
-      });
+      hover({ x: 200, y: 300 }, featureProps);
       expect(el(".map-tooltip").textContent).toContain(
         `Rent (${step.tooltipBand}) \u00a3${step.rent.toLocaleString("en-GB")}/mo`,
       );
@@ -1626,7 +1635,7 @@ describe("application routing and map interactions", () => {
     expect(
       el(".panel-section--legend .panel-section__title").textContent,
     ).toBe("2-Bed Monthly Rent Band (GBP/mo)");
-    expect(features()[0]!.properties.rentBedrooms).toBe("2bed");
+    expect(features()[0]!.rentBedrooms).toBe("2bed");
 
     // Switching band canonicalizes the URL param without re-querying the worker.
     bedButtons[2]!.click();
@@ -2959,6 +2968,7 @@ describe("CommuteMapController route overlay queuing", () => {
     listeners.clear();
     addLayer.mockClear();
     sourceSetData.clear();
+    drawn.length = 0;
     setFilter.mockClear();
     setPaintProperty.mockClear();
     document.body.innerHTML = '<div id="map"></div>';
@@ -3162,6 +3172,7 @@ describe("station access mode and max access time app wiring", () => {
     clickedH3Index = h3Index;
     addLayer.mockClear();
     sourceSetData.clear();
+    drawn.length = 0;
     setFilter.mockClear();
     setPaintProperty.mockClear();
     setLayoutProperty.mockClear();
@@ -3233,12 +3244,9 @@ describe("station access mode and max access time app wiring", () => {
     listeners.get("style.load")?.({});
 
     // Default Walk mode tooltip labels station access in walk minutes.
-    const walkFeatureProps = features()[0]!.properties;
+    const walkFeatureProps = features()[0]!;
     expect(walkFeatureProps.accessMode).toBe("walk");
-    listeners.get("mousemove")!({
-      point: { x: 200, y: 300 },
-      features: [{ properties: walkFeatureProps }],
-    });
+    hover({ x: 200, y: 300 }, walkFeatureProps);
     expect(el(".map-tooltip").textContent).toContain(
       `(${walkFeatureProps.walkMins}m walk)`,
     );
@@ -3268,12 +3276,9 @@ describe("station access mode and max access time app wiring", () => {
         cells: cycleResult.cells.filter((cell) => cell.h3Index === h3Index),
       },
     });
-    const cycleFeatureProps = features()[0]!.properties;
+    const cycleFeatureProps = features()[0]!;
     expect(cycleFeatureProps.accessMode).toBe("cycle");
-    listeners.get("mousemove")!({
-      point: { x: 200, y: 300 },
-      features: [{ properties: cycleFeatureProps }],
-    });
+    hover({ x: 200, y: 300 }, cycleFeatureProps);
     expect(el(".map-tooltip").textContent).toContain(
       `(${cycleFeatureProps.walkMins}m cycle)`,
     );
@@ -3776,6 +3781,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     sourceSetData.clear();
+    drawn.length = 0;
     port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
@@ -3970,6 +3976,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     sourceSetData.clear();
+    drawn.length = 0;
     window.history.replaceState(null, "", "/?buses=0");
     port = new TestWorker();
     document.body.innerHTML =
@@ -4019,6 +4026,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     sourceSetData.clear();
+    drawn.length = 0;
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
@@ -4098,6 +4106,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     sourceSetData.clear();
+    drawn.length = 0;
     window.history.replaceState(null, "", `/?hex=${h3Index}`);
     port = new TestWorker();
     document.body.innerHTML =
@@ -4163,6 +4172,7 @@ describe("station access mode and max access time app wiring", () => {
       requests.length = 0;
       listeners.clear();
       sourceSetData.clear();
+      drawn.length = 0;
       setFilter.mockClear();
       window.history.replaceState(null, "", "/");
       port = new TestWorker();
@@ -4265,6 +4275,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     sourceSetData.clear();
+    drawn.length = 0;
     setFilter.mockClear();
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
@@ -4322,6 +4333,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     sourceSetData.clear();
+    drawn.length = 0;
     setFilter.mockClear();
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
@@ -4375,6 +4387,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     sourceSetData.clear();
+    drawn.length = 0;
     setFilter.mockClear();
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
@@ -4436,7 +4449,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el('[role="alert"]').hidden).toBe(true);
     expect(el('[role="alert"]').textContent).toBe("");
     expect(el(".pill--status").hidden).toBe(true);
-    expect(features().map((f) => f.properties.h3Index)).toEqual(
+    expect(features().map((f) => f.h3Index)).toEqual(
       expect.arrayContaining([h3Index, secondH3Index]),
     );
     expect(window.location.search).toBe(`?hex=${secondH3Index}`);
@@ -4471,6 +4484,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     sourceSetData.clear();
+    drawn.length = 0;
     setFilter.mockClear();
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
     port = new TestWorker();
@@ -4565,43 +4579,29 @@ describe("station access mode and max access time app wiring", () => {
     expect(el(".legend-keys").textContent).toBe("UnreachableNo Crime Data");
 
     const tooltip = el(".map-tooltip");
-    listeners.get("mousemove")!({
-      point: { x: 100, y: 200 },
-      features: [
-        {
-          properties: {
-            h3Index,
-            bestStationName: "Hatfield",
-            walkMins: 6,
-            accessMode: "walk",
-            activeMins: 28,
-            medianRentGbp: 1850,
-            medianPriceKGbp: 450,
-            crimeRatePer1k: 54.2,
-          },
-        },
-      ],
+    hover({ x: 100, y: 200 }, {
+      h3Index,
+      bestStationName: "Hatfield",
+      walkMins: 6,
+      accessMode: "walk" as const,
+      activeMins: 28,
+      medianRentGbp: 1850,
+      medianPriceKGbp: 450,
+      crimeRatePer1k: 54.2,
     });
     expect(tooltip.textContent).toBe(
       "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k \u00b7 Crime 54.2/1k",
     );
 
-    listeners.get("mousemove")!({
-      point: { x: 120, y: 210 },
-      features: [
-        {
-          properties: {
-            h3Index,
-            bestStationName: "Hatfield",
-            walkMins: 6,
-            accessMode: "walk",
-            activeMins: 28,
-            medianRentGbp: 1850,
-            medianPriceKGbp: 450,
-            crimeRatePer1k: 0,
-          },
-        },
-      ],
+    hover({ x: 120, y: 210 }, {
+      h3Index,
+      bestStationName: "Hatfield",
+      walkMins: 6,
+      accessMode: "walk" as const,
+      activeMins: 28,
+      medianRentGbp: 1850,
+      medianPriceKGbp: 450,
+      crimeRatePer1k: 0,
     });
     expect(tooltip.textContent).toBe(
       "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k \u00b7 Crime No data",
@@ -7528,6 +7528,7 @@ describe("station access mode and max access time app wiring", () => {
     onceListeners.clear();
     addLayer.mockClear();
     sourceSetData.clear();
+    drawn.length = 0;
     setPaintProperty.mockClear();
     setLayoutProperty.mockClear();
     window.history.replaceState(null, "", "/?overlay=fragility&lines=1");
@@ -7789,14 +7790,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el(".reach-stat__value").textContent).toBe("1");
 
     // Map GeoJSON marks the high-crime hex as withinBudget=false and low-crime hex as true.
-    const hexSetData = getSourceSetData("commute-hexes");
-    const latestGeoJson = () => {
-      const call = hexSetData.mock.calls.at(-1)?.[0] as {
-        features: Array<{ properties: { h3Index: string; withinBudget: boolean } }>;
-      };
-      return call.features;
-    };
-    expect(latestGeoJson().map((f) => f.properties.withinBudget)).toEqual([
+    expect(features().map((f) => f.withinBudget)).toEqual([
       true,
       false,
     ]);
@@ -7807,7 +7801,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(filtersDot.hidden).toBe(true);
     expect(shortlistChip.textContent).toBe("Top areas (2)");
     expect(el(".reach-stat__value").textContent).toBe("2");
-    expect(latestGeoJson().map((f) => f.properties.withinBudget)).toEqual([
+    expect(features().map((f) => f.withinBudget)).toEqual([
       true,
       true,
     ]);
@@ -8078,6 +8072,7 @@ describe("live TfL disruption status integration", () => {
     clickedH3Index = h3Index;
     addLayer.mockClear();
     sourceSetData.clear();
+    drawn.length = 0;
     setFilter.mockClear();
     setPaintProperty.mockClear();
     setLayoutProperty.mockClear();
@@ -8898,6 +8893,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     clickedH3Index = h3Index;
     addLayer.mockClear();
     sourceSetData.clear();
+    drawn.length = 0;
     setFilter.mockClear();
     setPaintProperty.mockClear();
     setLayoutProperty.mockClear();

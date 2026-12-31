@@ -11,7 +11,7 @@ import {
 } from "./map/areaLimits";
 import {
   MAX_RENT_UNCAPPED_GBP,
-  buildHexGeoJson,
+  buildHexProperties,
   computeReachabilitySummary,
   type MapOverlayMode,
 } from "./map/hexLayer";
@@ -2328,7 +2328,7 @@ function bootstrap(): void {
   function refreshVisualLayers(only?: "totals"): void {
     window.clearTimeout(oldTotalsTimer);
     oldTotalsTimer = undefined;
-    const geojson = buildHexGeoJson(state.cells, {
+    const hexes = buildHexProperties(state.cells, {
       mode: state.mode,
       maxCutoffMins: state.maxCutoffMins,
       maxRentGbp: state.maxRentGbp,
@@ -2340,7 +2340,7 @@ function bootstrap(): void {
       upTo: state.areaTravel?.upTo,
     });
     totalsDrawn = areaTotals !== null;
-    mapController.setHexData(geojson);
+    mapController.setHexData(hexes);
     refreshControlPanel(only);
   }
 

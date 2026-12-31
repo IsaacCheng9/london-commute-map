@@ -1,4 +1,3 @@
-import { cellToBoundary } from "h3-js";
 import type { ExpressionSpecification } from "maplibre-gl";
 import {
   DEFAULT_RENT_BEDROOM_BAND,
@@ -82,20 +81,22 @@ export interface HexFeatureProperties {
   readonly pinBMins?: number;
 }
 
-export interface HexPolygonFeature {
-  readonly type: "Feature";
-  readonly id: string;
-  readonly properties: HexFeatureProperties;
-  readonly geometry: {
-    readonly type: "Polygon";
-    readonly coordinates: readonly (readonly (readonly [number, number])[])[];
-  };
-}
+/** Figures that decide a hexagon's colours, which the map keeps for each one. */
+export const HEX_COLOUR_KEYS = [
+  "activeMins",
+  "reachable",
+  "withinBudget",
+  "withinAreaLimits",
+  "fragilityMins",
+  "medianRentGbp",
+  "totalGbp",
+  "crimeRatePer1k",
+] as const satisfies readonly (keyof HexFeatureProperties)[];
 
-export interface HexFeatureCollection {
-  readonly type: "FeatureCollection";
-  readonly features: readonly HexPolygonFeature[];
-}
+/** Read one of those figures in a colour rule. */
+const figure = (
+  key: (typeof HEX_COLOUR_KEYS)[number],
+): ExpressionSpecification => ["feature-state", key];
 
 export interface ReachabilitySummary {
   readonly totalHexes: number;
@@ -107,7 +108,7 @@ export interface ReachabilitySummary {
   readonly affordableHexes: number;
 }
 
-export interface BuildHexGeoJsonOptions {
+export interface BuildHexPropertiesOptions {
   readonly mode: ReliabilityMode;
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number;
@@ -122,43 +123,16 @@ export interface BuildHexGeoJsonOptions {
   readonly upTo?: ReadonlySet<string>;
 }
 
-const boundaryCache = new Map<string, readonly (readonly [number, number])[]>();
-
-function getCachedGeoJsonRing(
-  h3Index: string,
-): readonly (readonly [number, number])[] {
-  const cached = boundaryCache.get(h3Index);
-  if (cached) {
-    return cached;
-  }
-
-  // Pass formatAsGeoJson=true so h3-js returns closed [lng, lat] rings.
-  const coords = cellToBoundary(h3Index, true) as [number, number][];
-  const first = coords[0];
-  const last = coords[coords.length - 1];
-  if (
-    first &&
-    last &&
-    (first[0] !== last[0] || first[1] !== last[1])
-  ) {
-    coords.push([first[0], first[1]]);
-  }
-
-  boundaryCache.set(h3Index, coords);
-  return coords;
-}
-
 /**
- * Convert H3 commute cells into a MapLibre-ready GeoJSON FeatureCollection.
+ * Work out what the map shows for each H3 commute cell.
  */
-export function buildHexGeoJson(
+export function buildHexProperties(
   cells: readonly HexCommuteCell[],
-  options: BuildHexGeoJsonOptions,
-): HexFeatureCollection {
-  const features: HexPolygonFeature[] = [];
+  options: BuildHexPropertiesOptions,
+): HexFeatureProperties[] {
   const rentBedrooms = options.rentBedrooms ?? DEFAULT_RENT_BEDROOM_BAND;
 
-  for (const cell of cells) {
+  return cells.map((cell) => {
     const active = getModeMinutes(cell, options.mode);
     const reachable = active !== null && active <= options.maxCutoffMins;
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
@@ -175,44 +149,31 @@ export function buildHexGeoJson(
         ? Math.max(0, cell.p90Mins - cell.scheduledMins)
         : -1;
 
-    features.push({
-      type: "Feature",
-      id: cell.h3Index,
-      properties: {
-        h3Index: cell.h3Index,
-        activeMins: active ?? -1,
-        reachable,
-        withinBudget,
-        withinAreaLimits,
-        scheduledMins: cell.scheduledMins ?? -1,
-        p50Mins: cell.p50Mins ?? -1,
-        p90Mins: cell.p90Mins ?? -1,
-        fragilityMins,
-        medianRentGbp: activeRentGbp,
-        rentBedrooms,
-        totalGbp: options.areaTotals
-          ? (options.areaTotals.get(cell.h3Index) ?? 0)
-          : -1,
-        totalUpTo: options.upTo?.has(cell.h3Index) ?? false,
-        medianPriceKGbp: cell.medianPriceKGbp,
-        crimeRatePer1k: cell.crimeRatePer1k ?? 0,
-        bestStationName: cell.bestStationName,
-        walkMins: cell.walkMins,
-        ...(cell.accessMode ? { accessMode: cell.accessMode } : {}),
-        pinAMins: cell.pinAMins ?? -1,
-        pinBMins: cell.pinBMins ?? -1,
-      },
-      geometry: {
-        type: "Polygon",
-        coordinates: [getCachedGeoJsonRing(cell.h3Index)],
-      },
-    });
-  }
-
-  return {
-    type: "FeatureCollection",
-    features,
-  };
+    return {
+      h3Index: cell.h3Index,
+      activeMins: active ?? -1,
+      reachable,
+      withinBudget,
+      withinAreaLimits,
+      scheduledMins: cell.scheduledMins ?? -1,
+      p50Mins: cell.p50Mins ?? -1,
+      p90Mins: cell.p90Mins ?? -1,
+      fragilityMins,
+      medianRentGbp: activeRentGbp,
+      rentBedrooms,
+      totalGbp: options.areaTotals
+        ? (options.areaTotals.get(cell.h3Index) ?? 0)
+        : -1,
+      totalUpTo: options.upTo?.has(cell.h3Index) ?? false,
+      medianPriceKGbp: cell.medianPriceKGbp,
+      crimeRatePer1k: cell.crimeRatePer1k ?? 0,
+      bestStationName: cell.bestStationName,
+      walkMins: cell.walkMins,
+      ...(cell.accessMode ? { accessMode: cell.accessMode } : {}),
+      pinAMins: cell.pinAMins ?? -1,
+      pinBMins: cell.pinBMins ?? -1,
+    };
+  });
 }
 
 /**
@@ -448,8 +409,19 @@ export const FRAGILITY_LEGEND_STOPS: readonly {
 
 const IS_UNREACHABLE: ExpressionSpecification = [
   "<",
-  ["get", "activeMins"],
+  figure("activeMins"),
   0,
+];
+
+/** Draw nothing for a shape without figures, which the map keeps for later. */
+const unlessHidden = (
+  nothing: string | number,
+  value: ExpressionSpecification,
+): ExpressionSpecification => [
+  "case",
+  ["==", figure("activeMins"), null],
+  nothing,
+  value,
 ];
 
 interface HexStateValues {
@@ -472,11 +444,11 @@ function matchHexState(
       "case",
       IS_UNREACHABLE,
       values.unreachable,
-      ["!", ["get", "withinAreaLimits"]],
+      ["!", figure("withinAreaLimits")],
       values.rentExcluded,
-      ["==", ["get", "medianRentGbp"], 0],
+      ["==", figure("medianRentGbp"), 0],
       values.noData,
-      ["!", ["get", "withinBudget"]],
+      ["!", figure("withinBudget")],
       values.rentExcluded,
       values.routable,
     ] as ExpressionSpecification;
@@ -486,9 +458,9 @@ function matchHexState(
       "case",
       IS_UNREACHABLE,
       values.unreachable,
-      ["!", ["get", "withinBudget"]],
+      ["!", figure("withinBudget")],
       values.rentExcluded,
-      ["==", ["get", "crimeRatePer1k"], 0],
+      ["==", figure("crimeRatePer1k"), 0],
       values.noData,
       values.routable,
     ] as ExpressionSpecification;
@@ -498,9 +470,9 @@ function matchHexState(
       "case",
       IS_UNREACHABLE,
       values.unreachable,
-      ["!", ["get", "withinBudget"]],
+      ["!", figure("withinBudget")],
       values.rentExcluded,
-      ["==", ["get", "totalGbp"], 0],
+      ["==", figure("totalGbp"), 0],
       values.noData,
       values.routable,
     ] as ExpressionSpecification;
@@ -510,9 +482,9 @@ function matchHexState(
       "case",
       IS_UNREACHABLE,
       values.unreachable,
-      ["!", ["get", "withinBudget"]],
+      ["!", figure("withinBudget")],
       values.rentExcluded,
-      ["<", ["get", "fragilityMins"], 0],
+      ["<", figure("fragilityMins"), 0],
       values.noData,
       values.routable,
     ] as ExpressionSpecification;
@@ -521,7 +493,7 @@ function matchHexState(
     "case",
     IS_UNREACHABLE,
     values.unreachable,
-    ["!", ["get", "withinBudget"]],
+    ["!", figure("withinBudget")],
     values.rentExcluded,
     values.routable,
   ] as ExpressionSpecification;
@@ -537,7 +509,7 @@ export function getHexFillColorExpression(
   const commuteRamp = [
     "interpolate",
     ["linear"],
-    ["get", "activeMins"],
+    figure("activeMins"),
     ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
   ] as ExpressionSpecification;
   const ramp: ExpressionSpecification =
@@ -545,7 +517,7 @@ export function getHexFillColorExpression(
       ? [
           "interpolate",
           ["linear"],
-          ["get", "medianRentGbp"],
+          figure("medianRentGbp"),
           1250,
           "#1d7874",
           1750,
@@ -561,14 +533,14 @@ export function getHexFillColorExpression(
         ? ([
             "interpolate",
             ["linear"],
-            ["get", "crimeRatePer1k"],
+            figure("crimeRatePer1k"),
             ...CRIME_RAMP_STOPS.flatMap((stop) => [stop.ratePer1k, stop.color]),
           ] as ExpressionSpecification)
         : overlayMode === "fragility"
           ? ([
               "interpolate",
               ["linear"],
-              ["get", "fragilityMins"],
+              figure("fragilityMins"),
               ...FRAGILITY_RAMP_STOPS.flatMap((stop) => [
                 stop.mins,
                 stop.color,
@@ -578,17 +550,17 @@ export function getHexFillColorExpression(
             ? ([
                 "case",
                 // Keep showing commutes until the totals are worked out.
-                ["<", ["get", "totalGbp"], 0],
+                ["<", figure("totalGbp"), 0],
                 commuteRamp,
                 [
                   "interpolate",
                   ["linear"],
-                  ["get", "totalGbp"],
+                  figure("totalGbp"),
                   ...TOTAL_RAMP_STOPS.flatMap((stop) => [stop.gbp, stop.color]),
                 ],
               ] as ExpressionSpecification)
             : commuteRamp;
-  return matchHexState(overlayMode, {
+  const color = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.color,
     noData:
       overlayMode === "crime"
@@ -601,6 +573,7 @@ export function getHexFillColorExpression(
     rentExcluded: RENT_EXCLUDED_FILL.color,
     routable: ramp,
   });
+  return unlessHidden("transparent", color);
 }
 
 /**
@@ -613,16 +586,17 @@ export function getHexFillOpacityExpression(
 ): ExpressionSpecification {
   const routableOpacity: ExpressionSpecification = [
     "case",
-    ["get", "reachable"],
+    figure("reachable"),
     REACHABLE_OPACITY[overlayMode],
     BEYOND_CUTOFF_OPACITY[overlayMode],
   ];
-  return matchHexState(overlayMode, {
+  const opacity = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.opacity,
     noData: routableOpacity,
     rentExcluded: RENT_EXCLUDED_FILL.opacity,
     routable: routableOpacity,
   });
+  return unlessHidden(0, opacity);
 }
 
 /**
@@ -630,10 +604,10 @@ export function getHexFillOpacityExpression(
  * Reserve the dark outline for genuinely unreachable cells.
  */
 export function getHexOutlineColorExpression(): ExpressionSpecification {
-  return [
+  return unlessHidden("transparent", [
     "case",
     IS_UNREACHABLE,
     UNREACHABLE_FILL.outline,
     LIGHT_OUTLINE,
-  ] as ExpressionSpecification;
+  ]);
 }

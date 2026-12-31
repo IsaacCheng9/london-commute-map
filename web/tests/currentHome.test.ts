@@ -45,6 +45,7 @@ vi.mock("maplibre-gl", () => ({
       removeControl() {}
       addSource() {}
       getSource = () => ({ setData() {} });
+      setFeatureState() {}
       setFilter() {}
       setPaintProperty() {}
       setLayoutProperty() {}
