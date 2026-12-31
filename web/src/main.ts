@@ -3,6 +3,20 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
 import {
+  changesTravelPrices,
+  onStateChange,
+  setState,
+  state,
+} from "./app/store";
+import {
+  COMPACT_QUERY,
+  getLayout,
+  isCompactViewport,
+  isMobileViewport,
+  isOnePanelViewport,
+  isShown,
+} from "./app/viewport";
+import {
   NO_TOTALS_TITLE,
   describeAreaLimits,
   findAllowedAreas,
@@ -120,38 +134,6 @@ import {
   SupersededRequestError,
 } from "./worker/workerClient";
 
-const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
-  "mode",
-  "trip",
-  "morningArriveMins",
-  "eveningDepartMins",
-  "maxCutoffMins",
-  "accessMode",
-  "maxAccessMins",
-  "walkSpeed",
-  "maxChanges",
-  "includeBuses",
-  "includeHighSpeed",
-  "maxRentGbp",
-  "rentBedrooms",
-  "maxCrimePer1k",
-  "areaLimits",
-  "schoolKey",
-  "officeDays",
-  "railcard",
-  "parkingGbp",
-  "shortlistSort",
-  "shortlistWeights",
-  "overlayMode",
-  "showTransitLines",
-  "coupleMode",
-  "pinA",
-  "pinB",
-  "selectedHexId",
-  "comparedHexIds",
-  "quickTripPlaces",
-];
-
 const MOBILE_HORIZON_CYCLE: readonly ReliabilityMode[] = [
   "p90",
   "p50",
@@ -174,47 +156,10 @@ function withoutTotals({
   };
 }
 
-function isMobileViewport(): boolean {
-  if (typeof window === "undefined") {
-    return false;
-  }
-  if (typeof window.matchMedia === "function") {
-    return window.matchMedia("(max-width: 768px)").matches;
-  }
-  return window.innerWidth <= 768;
-}
-
-/**
- * Match windows that show one panel at a time. The filters and area details
- * take 818px with their margins, which is over half of any window narrower
- * than 1636px. Matches styles.css.
- */
-const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
 /** Longer than most details take, so that few areas are drawn twice. */
 const EARLY_DETAILS_MS = 50;
 /** Long enough for most new prices to arrive, as they take about 0.1 s. */
 const OLD_TOTALS_MS = 250;
-
-function isCompactViewport(): boolean {
-  return window.matchMedia?.(COMPACT_QUERY).matches ?? false;
-}
-
-function isOnePanelViewport(): boolean {
-  return isMobileViewport() || isCompactViewport();
-}
-
-function getLayout(): "phone" | "compact" | "wide" {
-  if (isMobileViewport()) return "phone";
-  return isCompactViewport() ? "compact" : "wide";
-}
-
-/** Return whether a control is on screen, assuming so in older browsers. */
-function isShown(el: Element): boolean {
-  return (
-    el.isConnected &&
-    (el.checkVisibility?.({ visibilityProperty: true }) ?? true)
-  );
-}
 
 function requireMountNode(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -231,16 +176,6 @@ function bootstrap(): void {
   const shortlistEl = requireMountNode("shortlist-panel");
   const comparisonEl = requireMountNode("comparison-panel");
 
-  const initialParsed = parseUrlState(
-    window.location.search,
-    createInitialAppState(),
-  );
-  let state: AppState = {
-    ...initialParsed,
-    home: readCurrentHome(),
-    comparisonOpen:
-      initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
-  };
   let allowedAreas: ReadonlySet<string> | null = null;
   // Areas with a known monthly total, or null until something needs them.
   let areaTotals: ReadonlyMap<string, number> | null = null;
@@ -1889,10 +1824,7 @@ function bootstrap(): void {
     const nextExplanations: Record<string, HexExplanation> = {
       ...state.comparedExplanations,
     };
-    const reuseActive =
-      state.selectedHexId === h3Index &&
-      state.explanation !== null &&
-      selectedExplanationRevision === revision;
+    const reuseActive = state.selectedHexId === h3Index && hasCurrentDetails();
     if (reuseActive && state.explanation) {
       nextExplanations[h3Index] = state.explanation;
       comparedExplanationRevisions.set(h3Index, revision);
@@ -1959,7 +1891,7 @@ function bootstrap(): void {
       if (
         state.selectedHexId === h3Index &&
         state.explanation !== null &&
-        selectedExplanationRevision === currentRevision
+        hasCurrentDetails()
       ) {
         comparedExplanationRevisions.set(h3Index, currentRevision);
         setState({
@@ -2010,26 +1942,9 @@ function bootstrap(): void {
     }
   }
 
-  function setState(patch: Partial<AppState>): void {
-    if (patch.explanation === null) {
-      selectedExplanationRevision = null;
-    }
-    const opened =
-      (patch.explanation &&
-        patch.explanation.h3Index !== state.explanation?.h3Index) ||
-      (patch.comparisonOpen && !state.comparisonOpen);
-    state = { ...state, ...patch };
-    // Compare home and each area only when both use the same settings.
-    if ("cells" in patch) state = { ...state, homeDetails: undefined };
-    // Never show a price for settings or a map that have since changed.
-    if (
-      ["cells", "officeDays", "railcard", "parkingGbp"].some(
-        (key) => key in patch,
-      )
-    ) {
-      travelSeq += 1;
-      state = { ...state, areaTravel: patch.areaTravel };
-    }
+  /** Work out the totals and allowed areas again, only when they can change. */
+  function updateTotals(patch: Partial<AppState>): void {
+    if (changesTravelPrices(patch)) travelSeq += 1;
     // Work these out only when they can change, to keep dragging smooth.
     const { areaFigures, areaTravel } = state;
     const oldTotals = areaTotals;
@@ -2056,11 +1971,16 @@ function bootstrap(): void {
         areaTotals,
       );
     }
-    if (URL_SYNCED_KEYS.some((key) => key in patch)) {
-      writeUrlState(state);
-    }
-    if (opened) void refreshHome();
   }
+
+  onStateChange((patch, previous) => {
+    updateTotals(patch);
+    const opened =
+      (patch.explanation &&
+        patch.explanation.h3Index !== previous.explanation?.h3Index) ||
+      (patch.comparisonOpen && !previous.comparisonOpen);
+    if (opened) void refreshHome();
+  });
 
   /** Return whether a limit or ranking still waits for the totals. */
   function areasPending(): boolean {
@@ -2483,7 +2403,7 @@ function bootstrap(): void {
   /** Chart the open area's commute at other times, once its details show. */
   async function loadCommuteByTime(): Promise<void> {
     const key = getByTimeKey();
-    const isOld = selectedExplanationRevision !== revision;
+    const isOld = !hasCurrentDetails();
     if (state.engineSource === "demo" || isOld || key === byTime?.key) return;
     byTime = { key };
     // After a failure, leave the chart out, as the details work without it.
@@ -2498,6 +2418,13 @@ function bootstrap(): void {
   function showCommuteByTime(): void {
     const times = byTime?.key === getByTimeKey() ? byTime.times : undefined;
     inspectorCard.setCommuteByTime(state.engineSource === "demo" ? null : times);
+  }
+
+  /** Return whether the open area's details are for the current settings. */
+  function hasCurrentDetails(): boolean {
+    return (
+      state.explanation !== null && selectedExplanationRevision === revision
+    );
   }
 
   /** Return an open area's details, or what the map knows until they arrive. */
@@ -2620,7 +2547,7 @@ function bootstrap(): void {
       if (accessMode === "drive") setState({ drivesReady: true });
       comparedExplanationRevisions.clear();
       const explanationStale =
-        state.explanation !== null && selectedExplanationRevision !== current;
+        state.explanation !== null && !hasCurrentDetails();
       setState({
         cells: result.cells,
         areaTravel,
