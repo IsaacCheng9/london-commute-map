@@ -32,12 +32,15 @@ import {
   type WeekdayTrip,
 } from "../worker/types";
 import { getHomeHex } from "../state/currentHome";
+import { getCouncilTaxGbp } from "../state/councilTax";
 import type { Flat } from "../state/flats";
 import {
   buildFlatLine,
   describeFlatRent,
   describeFlatSize,
+  describeTaxBand,
   getHost,
+  nameTaxBand,
 } from "./flatColumn";
 import { describeHome, type HomeView } from "./homeComparison";
 import { formatHousing, formatRentTrend } from "./housing";
@@ -796,8 +799,11 @@ export class ComparisonPanel {
       const areaCell = view.failedHexIds?.includes(hexId)
         ? undefined
         : cellMap.get(hexId);
-      // Give a flat everything known about its area, with its own rent.
-      const own = flat && { flatRentGbp: flat.rentGbp };
+      // Give a flat all that is known about its area, with its own costs.
+      const own = flat && {
+        flatRentGbp: flat.rentGbp,
+        flatTaxBand: flat.councilTaxBand,
+      };
       const exp = areaExp && { ...areaExp, ...own };
       const cell = areaCell && { ...areaCell, ...own };
       const area = getAreaDisplayName(hexId, exp, cell, view.loading);
@@ -1136,7 +1142,7 @@ export class ComparisonPanel {
     }
 
     const monthlyTaxes = entries.map(({ exp }) =>
-      getMonthlyCouncilTaxGbp(exp?.neighbourhood?.councilTaxBandDGbp),
+      getMonthlyCouncilTaxGbp(getCouncilTaxGbp(exp)),
     );
     const travelCosts = entries.map(({ exp }) =>
       exp ? getTravelCost(exp, view.coupleMode, routeOptions) : null,
@@ -1144,7 +1150,7 @@ export class ComparisonPanel {
     const monthlyTotals = entries.map(({ exp }, index) =>
       getMonthlyTotal(
         rents[index] ?? 0,
-        exp?.neighbourhood?.councilTaxBandDGbp,
+        getCouncilTaxGbp(exp),
         travelCosts[index]?.gbp ?? null,
       ),
     );
@@ -1194,7 +1200,7 @@ export class ComparisonPanel {
           (total, index) =>
             total && {
               text: formatMonthlyGbp(total.gbp, travelCosts[index]?.upTo),
-              sub: total.parts,
+              sub: nameTaxBand(total.parts, entries[index]!.flat),
               rank: comparable ? total.gbp : null,
             },
         ),
@@ -1238,11 +1244,19 @@ export class ComparisonPanel {
       );
     }
     if (monthlyTaxes.some((tax) => tax !== null)) {
+      const hasFlat = entries.some(({ flat }) => flat);
       appendRow(
         "council-tax",
-        "Council tax (Band D)",
-        monthlyTaxes.map((tax) =>
-          tax === null ? null : { text: formatMonthlyGbp(tax), rank: tax },
+        // Each column names its own band once a flat may have another.
+        hasFlat ? "Council tax" : "Council tax (Band D)",
+        monthlyTaxes.map((tax, index) =>
+          tax === null
+            ? null
+            : {
+                text: formatMonthlyGbp(tax),
+                sub: hasFlat ? describeTaxBand(entries[index]!.flat) : undefined,
+                rank: tax,
+              },
         ),
         "No data",
       );

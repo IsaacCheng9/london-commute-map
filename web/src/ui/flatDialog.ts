@@ -1,3 +1,4 @@
+import { COUNCIL_TAX_BANDS, parseCouncilTaxBand } from "../state/councilTax";
 import {
   LINK_RULE,
   MAX_FLAT_NAME_LENGTH,
@@ -47,6 +48,8 @@ export class FlatDialog {
         <label class="flat-dialog__wide">Link to the listing (optional)<input name="link" type="text" inputmode="url" maxlength="2000"></label>
         <label>Size (optional)<input name="size" type="text" inputmode="decimal" maxlength="8"></label>
         <label>Size in<select name="unit"><option value="sqm">Square metres</option><option value="sqft">Square feet</option></select></label>
+        <label>Council tax band<select name="band"><option value="">Not set</option>${COUNCIL_TAX_BANDS.map((band) => `<option>${band}</option>`).join("")}</select></label>
+        <a class="home-link" href="https://www.gov.uk/council-tax-bands" target="_blank" rel="noopener noreferrer">Look it up on GOV.UK</a>
         <label class="flat-dialog__wide">Notes (optional)<textarea name="notes" rows="3" maxlength="${MAX_FLAT_NOTES_LENGTH}"></textarea></label>
         <p class="flat-dialog__wide" role="status"></p>
         <div class="flat-dialog__wide flat-dialog__buttons">
@@ -105,6 +108,7 @@ export class FlatDialog {
       link: flat.link,
       size: flat.size,
       unit: flat.sizeUnit,
+      band: flat.councilTaxBand,
       notes: flat.notes,
     };
     for (const [name, value] of Object.entries(values)) {
@@ -134,6 +138,7 @@ export class FlatDialog {
       link: parseLink(text("link")),
       size: parseSize(text("size"), sizeUnit),
       sizeUnit,
+      councilTaxBand: parseCouncilTaxBand(text("band")),
       notes: cleanFlatNotes(text("notes")),
     };
   }

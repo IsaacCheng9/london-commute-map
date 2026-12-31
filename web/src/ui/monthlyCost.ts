@@ -565,10 +565,10 @@ function addTravelGbp(a: number | null, b: number | null): number | null {
  */
 export function getMonthlyTotal(
   rentGbp: number,
-  councilTaxBandDGbp: number | undefined,
+  councilTaxGbp: number | undefined,
   travelGbp: number | null,
 ): MonthlyTotal | null {
-  const taxGbp = getMonthlyCouncilTaxGbp(councilTaxBandDGbp);
+  const taxGbp = getMonthlyCouncilTaxGbp(councilTaxGbp);
   if (!(rentGbp > 0) || (taxGbp === null && travelGbp === null)) return null;
   return {
     gbp: Math.round(rentGbp + (taxGbp ?? 0) + (travelGbp ?? 0)),

@@ -1,4 +1,5 @@
 import { cellToLatLng, isValidCell } from "h3-js";
+import { parseCouncilTaxBand, type CouncilTaxBand } from "./councilTax";
 import {
   MAX_HOUSING_GBP,
   parseHousingGbp,
@@ -24,6 +25,8 @@ export interface Flat {
   /** Size as the listing gives it, so that editing shows the same number. */
   readonly size: number | null;
   readonly sizeUnit: SizeUnit;
+  /** Null when not known. Never guess it, such as from the bedrooms. */
+  readonly councilTaxBand: CouncilTaxBand | null;
   readonly notes: string;
   /** Whether the flat has a column in the comparison. */
   readonly compared: boolean;
@@ -32,6 +35,11 @@ export interface Flat {
 }
 
 export const FLATS_STORAGE_KEY = "lcm.flats.v1";
+/**
+ * Each flat's council tax band again, as pages opened before bands were added
+ * drop them from the flats whenever they save.
+ */
+export const FLAT_BANDS_STORAGE_KEY = "lcm.flatBands.v1";
 /** One rent for each area, from before flats could be saved. */
 export const OLD_RENTS_STORAGE_KEY = "lcm.listingRents.v1";
 /** Years of viewings, while the list is still short enough to scan. */
@@ -121,14 +129,18 @@ export function createFlat(
     link: null,
     size: null,
     sizeUnit: "sqm",
+    councilTaxBand: null,
     notes: "",
     compared: true,
     savedAt: 0,
   };
 }
 
-/** Check a stored flat, dropping any optional part that is malformed. */
-function parseFlat(value: any): Flat | null {
+/**
+ * Check a stored flat, dropping any optional part that is malformed. Look for
+ * its band in the known ones if the page that wrote it had no bands.
+ */
+function parseFlat(value: any, bands: any = {}): Flat | null {
   const { id, lat, lng, rentGbp, bedrooms, link, size, savedAt } = value ?? {};
   const name = cleanFlatName(value?.name);
   const isNumber = (item: unknown) => typeof item === "number";
@@ -153,6 +165,9 @@ function parseFlat(value: any): Flat | null {
     link: (typeof link === "string" && parseLink(link)) || null,
     size: (isNumber(size) && parseSize(String(size), sizeUnit)) || null,
     sizeUnit,
+    councilTaxBand: parseCouncilTaxBand(
+      value.councilTaxBand === undefined ? bands[id] : value.councilTaxBand,
+    ),
     notes: cleanFlatNotes(value.notes),
     compared: value.compared === true,
     savedAt: isNumber(savedAt) ? savedAt : 0,
@@ -173,9 +188,9 @@ function mergeFlats(
 }
 
 /** Read flats from storage or a file, counting any that are malformed. */
-function parseFlats(value: any) {
+function parseFlats(value: any, bands: any = {}) {
   const list: unknown[] = Array.isArray(value?.flats) ? value.flats : [];
-  const read = list.flatMap((item) => parseFlat(item) ?? []);
+  const read = list.flatMap((item) => parseFlat(item, bands) ?? []);
   return { flats: mergeFlats([], read), unread: list.length - read.length };
 }
 
@@ -233,13 +248,23 @@ export class FlatStore {
 
   /** Read what other tabs saved, without dropping what this one couldn't. */
   public refresh(): void {
-    const stored = parseFlats(readPrivate(FLATS_STORAGE_KEY)).flats;
+    const bands = readPrivate(FLAT_BANDS_STORAGE_KEY) ?? {};
+    const stored = parseFlats(readPrivate(FLATS_STORAGE_KEY), bands).flats;
     this.flats = this.saved ? stored : mergeFlats(stored, this.flats);
+  }
+
+  private get bands() {
+    return Object.fromEntries(
+      this.flats.map(({ id, councilTaxBand }) => [id, councilTaxBand]),
+    );
   }
 
   private save(flats: readonly Flat[]): boolean {
     this.flats = flats;
-    this.saved = savePrivate(FLATS_STORAGE_KEY, flats.length ? { flats } : null);
+    // Other tabs read both when the flats change, so store those last.
+    this.saved =
+      savePrivate(FLAT_BANDS_STORAGE_KEY, flats.length ? this.bands : null) &&
+      savePrivate(FLATS_STORAGE_KEY, flats.length ? { flats } : null);
     // Keep the old rents until the flats that replace them are safely stored.
     if (this.saved && this.oldRents.splice(0).length > 0) {
       savePrivate(OLD_RENTS_STORAGE_KEY, null);
@@ -293,15 +318,15 @@ export class FlatStore {
 
   /** Add the flats from a file, and say what happened. */
   public addFile(text: string): string {
+    this.refresh();
     let file = parseFlats(null);
     try {
-      file = parseFlats(JSON.parse(text));
+      file = parseFlats(JSON.parse(text), this.bands);
     } catch {
       // Say the same for any file that isn't one of these.
     }
     const { flats: found, unread } = file;
     if (found.length === 0) return "No saved flats were found in that file.";
-    this.refresh();
     const flats = mergeFlats(this.flats, found);
     const added = flats.length - this.flats.length;
     // Take back a full copy, even one from two tabs that went over the limit.
