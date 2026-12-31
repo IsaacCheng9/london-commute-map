@@ -92,13 +92,34 @@ it("leaves controls that do nothing on paper off the printed page", async () => 
   );
 });
 
-it("clips long names beside a cross that is easy to tap on phones", async () => {
+it("hides the rows of a closed group on screens, but not on paper", async () => {
+  const screen = (await readStylesCss())
+    .split("@media screen {")
+    .find((css) => css.includes(".is-closed > .comparison-row--extra"))!;
+  expect(screen.split("\n}")[0]).toMatch(
+    /\.is-closed > \.comparison-row--extra \{\s*display: none;/,
+  );
+});
+
+it("shows the demo badge over the map only on phones", async () => {
+  const css = await readStylesCss();
+  expect(css).toMatch(/\n\.map-top-pills > \.pill--demo \{\s*display: none;/);
+  const phone = css
+    .split("@media (max-width: 768px) {")
+    .find((part) => part.includes(".map-top-pills > .pill--demo:not([hidden])"))!;
+  expect(phone.split("\n}")[0]).toMatch(
+    /\.pill--demo:not\(\[hidden\]\) \{\s*display: inline-flex;/,
+  );
+});
+
+it("wraps whole names beside a cross that is easy to tap on phones", async () => {
   const css = await readStylesCss();
   const phone = css.split("  .comparison-col__remove {")[1];
   expect(phone).toMatch(/^\s*width: 24px;\s*height: 32px;/);
   expect(css).toMatch(
-    /\.comparison-col__select > span \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*-webkit-line-clamp: 3;/,
+    /\n {2}\.comparison-col__select \{\s*white-space: normal;\s*overflow-wrap: anywhere;/,
   );
+  expect(css).not.toMatch(/\.comparison-col__select > span \{/);
 });
 
 it("keeps the comparison where it was after printing", async () => {

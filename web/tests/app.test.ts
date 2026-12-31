@@ -280,6 +280,11 @@ describe("application routing and map interactions", () => {
     const pill = el(".map-top-pills > .pill--demo");
     expect(pill.hidden).toBe(false);
     expect(pill.textContent).toBe("Demo mode: made-up figures");
+    // The engine may still turn out to be real until the areas are drawn.
+    chooseTrip("evening");
+    expect(pill.hidden).toBe(true);
+    await route();
+    expect(pill.hidden).toBe(false);
     el(".horizon-pill[data-mode=\"p50\"], .mobile-chip--horizon").click();
     await route("wasm");
     expect(pill.hidden).toBe(true);

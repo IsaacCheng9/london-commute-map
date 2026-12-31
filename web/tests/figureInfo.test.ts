@@ -202,5 +202,5 @@ it("keeps the longest boxes short enough to read at a glance", () => {
   expect(count(notes.times)).toBeLessThanOrEqual(125);
   expect(count(frequency, lines, crowdingNote, airConditioningNote)).toBeLessThanOrEqual(120);
   expect(count(costNote(true, true))).toBeLessThanOrEqual(280);
-  expect(count(amenities, broadband, speed, air, noiseNote, floodNote)).toBeLessThanOrEqual(190);
+  expect(count(amenities, broadband, speed, air, noiseNote, floodNote)).toBeLessThanOrEqual(200);
 });

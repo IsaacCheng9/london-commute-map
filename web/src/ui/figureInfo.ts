@@ -18,7 +18,7 @@ const gigabit =
 
 export const notes = {
   times:
-    "Door to door. To work, it is the shortest journey that arrives in the 30 minutes up to your chosen time. Home, it is the shortest that leaves in the 30 minutes after it. Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. They have no time if such a day gets you to work over 45 minutes after your chosen time, or home over 90 minutes later than planned. The map leaves out trains that start late in the evening, so a later one may get you home. Delays on the road aren't included if you drive to the station.",
+    "Door to door. To work, it is the shortest journey that arrives in the 30 minutes up to your chosen time, or sooner if that is quicker. Home, it leaves in the 30 minutes after it, or later if that is quicker. Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. They have no time if such a day gets you to work over 45 minutes after your chosen time, or home over 90 minutes later than planned. The map leaves out trains that start late in the evening, so a later one may get you home. Driving leaves out delays on the road.",
   reach:
     "How many areas (map hexagons) meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
   commute:
@@ -28,7 +28,7 @@ export const notes = {
   fragility:
     "Fragility is how many minutes a bad day (P90) adds to the timetable.",
   rent:
-    "Rent is estimated from Office for National Statistics figures, which can cover a wider area. Actual rents vary from home to home.",
+    "Rent is estimated from Office for National Statistics figures, which can cover a wider area. Actual rents vary.",
   rentTrend:
     "Borough rents show how private rents have changed across the whole borough or district. They include existing tenancies, so advertised rents can move faster. The five-year figure is the better guide.",
   price:
@@ -40,7 +40,7 @@ export const notes = {
   areaTotal:
     "Typical rent for the chosen bedrooms, council tax (Band D) and travel for a month, without bills. An area has no total if any part isn't known. 'Up to' leaves out a season ticket or weekly cap, so it will often be less. Change the office days and railcard under Monthly cost in an area's details.",
   travel:
-    "Travel is the cheapest way for an adult to pay on the days shown. Trains cost more if you touch in from 06:30 to 09:29 or 16:00 to 18:59. A season ticket between two National Rail stations can be cheaper, but isn't included. 'Up to' means that a season ticket, and sometimes a weekly cap, is left out, so you will often pay less. Driving adds parking, but not petrol. Two workplaces add both people's costs.",
+    "Travel is the cheapest way for an adult to pay on the days shown. Trains cost more if you touch in from 06:30 to 09:29 or 16:00 to 18:59, except on evening trips into Zone 1. A season ticket between two National Rail stations can be cheaper, but isn't included. 'Up to' means that a season ticket, and sometimes a weekly cap, is left out, so you will often pay less. Driving adds parking, but not petrol. Two workplaces add both people's costs.",
   railcard:
     "Most railcards only cut Oyster train fares outside those peak times, so they often save nothing on a commute. The Disabled Persons Railcard covers peak times too. Add yours to your Oyster card first, as contactless gives no discount.",
   zone:
@@ -59,7 +59,7 @@ export const notes = {
   broadband: gigabit,
   speed: " Mbps is the typical local download speed.",
   air:
-    "Yearly averages, where lower is better. NO\u2082 is a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
+    "Estimated yearly averages, where lower is better. NO\u2082 is a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
   no2:
     "NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
   lastTrain:

@@ -36,7 +36,9 @@ export function startGroup(
 /** Close each group unless it was left open, and list what it hides. */
 export function foldGroups(table: HTMLTableElement): void {
   const openFolds = readOpenFolds();
-  for (const button of table.querySelectorAll(".comparison-group__toggle")) {
+  for (const button of table.querySelectorAll<HTMLButtonElement>(
+    ".comparison-group__toggle",
+  )) {
     const tbody = button.closest("tbody")!;
     const names: string[] = [];
     for (const row of [...tbody.rows].slice(1)) {
@@ -49,5 +51,7 @@ export function foldGroups(table: HTMLTableElement): void {
     const open = openFolds.has(button.id);
     tbody.classList.toggle("is-closed", !open);
     button.setAttribute("aria-expanded", String(open));
+    // Leave a plain heading if every row shows anyway.
+    button.disabled = names.length === 0;
   }
 }

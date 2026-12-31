@@ -41,8 +41,12 @@ export function setFoldSummary(
   info?.setAttribute("aria-label", `Explain ${texts[0]}`);
 }
 
-/** Read which sections were left open, or none if storage fails. */
+/** Hold the choices here if the browser cannot store them. */
+let unsavedFolds: ReadonlySet<string> | undefined;
+
+/** Read which sections were left open. */
 export function readOpenFolds(): Set<string> {
+  if (unsavedFolds) return new Set(unsavedFolds);
   try {
     const saved: unknown = JSON.parse(
       window.localStorage.getItem(OPEN_FOLDS_STORAGE_KEY) ?? "[]",
@@ -78,7 +82,9 @@ export function saveFold(key: string, open: boolean): void {
   try {
     const saved = JSON.stringify([...openFolds]);
     window.localStorage.setItem(OPEN_FOLDS_STORAGE_KEY, saved);
+    unsavedFolds = undefined;
   } catch {
-    // Ignore blocked or full storage: the choice lasts until a reload.
+    // With storage blocked or full, the choice lasts until a reload.
+    unsavedFolds = openFolds;
   }
 }

@@ -1374,6 +1374,7 @@ describe("ComparisonPanel", () => {
       parkWalkMins: 3,
       supermarketWalkMins: 2,
       schoolWalks: { good_any: 6 },
+      councilTaxBandDGbp: 1200,
     };
     const view = makeViewState({
       comparedExplanations: { [HEX_A]: makeExplanation(HEX_A, { neighbourhood }) },
@@ -1389,6 +1390,43 @@ describe("ComparisonPanel", () => {
       '[data-metric="travel"] .label-menu select',
     )!;
     expect(menu.selectedOptions[0]!.textContent).toBe("1 day a week");
+    expect(
+      root.querySelector<HTMLElement>('[data-metric="est-total"] th')!.dataset.hint,
+    ).toBe("rent + council tax + travel, 1 day a week");
+  });
+
+  it("adds, drops and marks quick trip rows when only they change", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    const quickTrips = { presets: presetTimes({ Soho: 24 }) };
+    const place = { label: "Gym", lat: 51.5, lng: -0.1 };
+    const without = makeViewState({
+      comparedExplanations: { [HEX_A]: makeExplanation(HEX_A) },
+    });
+    const timed = makeViewState({
+      comparedExplanations: { [HEX_A]: makeExplanation(HEX_A, { quickTrips }) },
+    });
+    const rows = () =>
+      [...root.querySelectorAll<HTMLElement>('[data-metric*="quick-trip"], [data-metric="saturday-home"]')].map(
+        (row) => row.dataset.metric + (row.matches(".comparison-row--extra") ? "" : " (shown)"),
+      );
+    panel.update(without);
+    expect(rows()).toEqual([]);
+    panel.update({ ...timed, only: "quickTrips" });
+    expect(rows()).toEqual(["quick-trips", "saturday-home"]);
+    panel.update({ ...timed, quickTripPlaces: [place], only: "quickTrips" });
+    expect(rows()).toEqual(["quick-trips", "quick-trip-place", "saturday-home"]);
+    expect(
+      root.querySelector('[id="compare-group-Quick trips"]')!.textContent,
+    ).toContain("Gym");
+    panel.update({ ...without, only: "quickTrips" });
+    expect(rows()).toEqual([]);
+    panel.dispose();
   });
 
   it("names each area's own places beside its walking times", () => {
@@ -1466,6 +1504,9 @@ describe("ComparisonPanel", () => {
     );
 
     const access = root.querySelector('[data-metric="access"]');
+    expect(
+      root.querySelector('[data-metric="last-train"]')!.closest("tbody"),
+    ).toBe(access!.closest("tbody"));
     trains.set(HEX_B, { leaveMins: 26 * 60 + 40, nightGapMins: 60 });
     panel.update({ ...view, only: "last-train" });
     expect(cells()).toEqual(["23:40", "All night (best)"]);
@@ -1760,9 +1801,34 @@ describe("ComparisonPanel explanations", () => {
     expect(localStorage.getItem("lcm.openSections.v1")).toBe(
       '["journey","compare-group-Journey"]',
     );
+    // Keep the choices through a redraw if they cannot be stored.
+    localStorage.setItem("lcm.openSections.v1", '["compare-group-Journey"]');
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    group("Journey").click();
+    panel.update({ ...view });
+    expect(shown()).toEqual(closed);
+    group("Journey").click();
+    panel.update({ ...view });
+    expect(shown()).toContain("crowding");
+    full.mockRestore();
     group("Journey").click();
     expect(shown()).toEqual(closed);
+    expect(localStorage.getItem("lcm.openSections.v1")).toBe("[]");
     localStorage.clear();
+    panel.dispose();
+  });
+
+  it("leaves a plain heading over a group whose rows all show", () => {
+    const { root, panel, view } = mount();
+    const heading = () =>
+      root.querySelector<HTMLButtonElement>("[id='compare-group-Neighbourhood']")!;
+    expect(heading().disabled).toBe(false);
+    const comparedExplanations = { [HEX_A]: makeExplanation(HEX_A, { crime }) };
+    panel.update({ ...view, comparedExplanations });
+    expect(heading().disabled).toBe(true);
+    expect(root.querySelector('[data-metric="crime"]')).not.toBeNull();
     panel.dispose();
   });
 

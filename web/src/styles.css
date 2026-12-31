@@ -3310,7 +3310,15 @@ span:has(+ .school-options-btn) {
   content: "\25be" / "";
 }
 
-.comparison-group__toggle:hover .inspector-section__title {
+.comparison-group__toggle:disabled {
+  cursor: auto;
+}
+
+.comparison-group__toggle:disabled::before {
+  content: none;
+}
+
+.comparison-group__toggle:enabled:hover .inspector-section__title {
   color: var(--accent-primary);
 }
 
@@ -4394,20 +4402,12 @@ select:focus-visible {
     padding: 5px 3px;
   }
 
+  /* Wrap names, even mid-word, as phones have no tooltip for a clipped one. */
   .comparison-col__select {
     white-space: normal;
-    overflow-wrap: normal;
+    overflow-wrap: anywhere;
     margin: 0;
     padding: 0;
-  }
-
-  /* Clip a long word or name, as the cross beside it needs room to tap. */
-  .comparison-col__select > span {
-    display: -webkit-box;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
   }
 
   .comparison-col__remove {
@@ -4468,7 +4468,7 @@ select:focus-visible {
   }
 }
 
-/* Too narrow to fit three names beside their crosses without clipping them. */
+/* Too narrow to fit three names beside their crosses without breaking most of them. */
 @media (max-width: 359px) {
   tr:has(.comparison-col ~ .comparison-col ~ .comparison-col)
     .comparison-col__head {
