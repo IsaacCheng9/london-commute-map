@@ -1,143 +1,64 @@
-import { cellToLatLng, latLngToCell } from "h3-js";
+import { cellToLatLng } from "h3-js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
+import { createComparedAreas } from "./app/comparedAreas";
+import { createFilters } from "./app/filters";
+import { createHome } from "./app/home";
 import { createMapPick } from "./app/mapPick";
 import { createMapView } from "./app/mapView";
+import { withoutMissingFigures, withoutTotals } from "./app/missingFigures";
 import { createPhoneBar, type PhoneChip } from "./app/phoneBar";
+import { createPlaceSearch } from "./app/placeSearch";
+import { createSettings } from "./app/settings";
 import { createStatusPills } from "./app/statusPills";
+import { createSavedFlats } from "./app/savedFlats";
 import { createSheets } from "./app/sheets";
+import { createTopAreas } from "./app/topAreas";
 import {
   changesTravelPrices,
   onStateChange,
   setState,
   state,
 } from "./app/store";
-import {
-  isCompactViewport,
-  isMobileViewport,
-  isOnePanelViewport,
-  isShown,
-} from "./app/viewport";
-import {
-  describeAreaLimits,
-  findAllowedAreas,
-  lacksTotals,
-  type AreaLimits,
-} from "./map/areaLimits";
-import {
-  MAX_RENT_UNCAPPED_GBP,
-  buildHexProperties,
-  computeReachabilitySummary,
-  type MapOverlayMode,
-} from "./map/hexLayer";
+import { isCompactViewport, isMobileViewport, isShown } from "./app/viewport";
+import { findAllowedAreas, lacksTotals } from "./map/areaLimits";
+import { buildHexProperties } from "./map/hexLayer";
 import {
   MAX_COMPARED_HEXES,
-  MAX_QUICK_TRIP_PLACES,
   cleanQuickTripName,
-  createInitialAppState,
   type AppState,
 } from "./state/appState";
-import {
-  CURRENT_HOME_STORAGE_KEY,
-  getHomeHex,
-  readCurrentHome,
-  saveCurrentHome,
-  type CurrentHome,
-  type HomeDetails,
-} from "./state/currentHome";
-import {
-  FLATS_STORAGE_KEY,
-  FlatStore,
-  createFlat,
-  type Flat,
-} from "./state/flats";
-import {
-  hasUrlState,
-  parseUrlState,
-  serializeUrlState,
-  writeUrlState,
-} from "./state/urlState";
-import { ComparisonPanel } from "./ui/comparisonPanel";
-import { FlatDialog } from "./ui/flatDialog";
-import { FlatsHere } from "./ui/flatsSection";
-import { ControlPanel } from "./ui/controlPanel";
-import { CostChart } from "./ui/costChart";
-import { copyTextToClipboard } from "./ui/exportData";
+import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
+import { FLATS_STORAGE_KEY } from "./state/flats";
+import { hasUrlState } from "./state/urlState";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import { getAreaTotals } from "./ui/monthlyCost";
-import { formatWorkplaceWithWalk, withOfficeWalk } from "./ui/officeWalk";
 import { createSchoolOptions } from "./ui/schoolOptions";
-import {
-  createUnsyncedSearches,
-  deleteSavedSearch,
-  formatDefaultSavedSearchName,
-  readSavedSearches,
-  saveSavedSearch,
-  type SavedSearch,
-} from "./ui/savedSearches";
 import { setRideSource } from "./ui/trainFrequency";
-import { createTravelMenus, type TravelOptions } from "./ui/travelMenus";
-import {
-  DEFAULT_SHORTLIST_WEIGHTS,
-  ShortlistPanel,
-  areShortlistWeightsEqual,
-  getShortlistWeightPresetId,
-  sanitizeShortlistWeights,
-  type ShortlistArea,
-  type ShortlistSortBy,
-  type ShortlistWeights,
-} from "./ui/shortlistPanel";
-import {
-  LocationSearch,
-  buildLocalPlaces,
-  isWithinLondonBounds,
-  type AddedPlace,
-  type SearchPlace,
-} from "./ui/search";
-import { OpeningScreen } from "./ui/openingScreen";
+import { createTravelMenus } from "./ui/travelMenus";
+import { buildLocalPlaces } from "./ui/search";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
 import {
   DEFAULT_MAX_ACCESS_MINS,
   chooseAccess,
-  describeAccessLimit,
-  describeAllowedRoute,
-  hubToPinInput,
   type AccessChoice,
-  type AccessMode,
   type AreaRoutesRequest,
   type AreaTravel,
   type CommuteByTime,
   type HexExplanation,
   type LastTrain,
   type LastTrainSearch,
-  type MaxChanges,
   type NearestPlaces,
-  type OfficeHub,
   type PinInput,
   type QuickCheckTrips,
   type QuickTripPlaceTime,
-  type ReliabilityMode,
-  type RentBedroomBand,
-  type SchoolKey,
   type SnapshotExtras,
-  type WeekdayTrip,
 } from "./worker/types";
 import {
   RouterWorkerClient,
   SupersededRequestError,
 } from "./worker/workerClient";
-
-/** Swap choices that need total costs for the usual ones. */
-function withoutTotals({
-  overlayMode,
-  shortlistSort,
-}: AppState): Pick<AppState, "overlayMode" | "shortlistSort"> {
-  return {
-    overlayMode: overlayMode === "total" ? "commute" : overlayMode,
-    shortlistSort: shortlistSort === "total" ? "rent" : shortlistSort,
-  };
-}
 
 /** Longer than most details take, so that few areas are drawn twice. */
 const EARLY_DETAILS_MS = 50;
@@ -181,7 +102,6 @@ function bootstrap(): void {
     accessMode: "walk",
     maxAccessMins: DEFAULT_MAX_ACCESS_MINS,
   };
-  let comparisonExplainSeq = 0;
   let selectedExplainSeq = 0;
   let activeSelectedExplainSeq: number | null = null;
   let selectedExplanationRevision: number | null = null;
@@ -193,7 +113,6 @@ function bootstrap(): void {
     readonly hexId: string;
     readonly options: SelectHexOptions;
   } | null = null;
-  const comparedExplanationRevisions = new Map<string, number>();
   const nearestPlaces = new Map<string, NearestPlaces>();
   // Whether the cycling, crime and neighbourhood files are still on their way.
   let extrasLoading = false;
@@ -204,13 +123,7 @@ function bootstrap(): void {
   let lastTrainsRequest = "";
   /** The open area's Scheduled times, which are missing while they load. */
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
-  let homeRequest = "";
-  const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
-  const flatStore = new FlatStore();
-  let searchedPlace: SearchPlace | null = null;
-  let movingFlat: Flat | undefined;
-  let openingScreen: OpeningScreen | undefined;
   setRideSource((...ride) => workerClient.timeRide(...ride));
 
   function dismissInspectorForMobileSheet(): void {
@@ -241,110 +154,6 @@ function bootstrap(): void {
     }
   }
 
-  function setComparisonOpen(open: boolean): void {
-    if (open) {
-      controlPanel.closeSavedPopover(false);
-      shortlistPanel.collapse();
-      closePopovers();
-      dismissInspectorForMobileSheet();
-      setState({
-        comparisonOpen: true,
-        ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
-      });
-    } else {
-      setState({ comparisonOpen: false });
-    }
-    refreshControlPanel();
-    if (open) void refreshComparedExplanations();
-  }
-
-  function applySavedSearch(search: Pick<SavedSearch, "query">): void {
-    const parsed = parseUrlState(search.query, createInitialAppState());
-    const target = serializeUrlState(parsed);
-    if (
-      state.interactionMode === "inspect" &&
-      serializeUrlState(state) !== target &&
-      serializeUrlState({ ...state, quickTripPlaces: parsed.quickTripPlaces }) === target
-    ) {
-      locationSearch.clear();
-      setQuickTripPlaces(parsed.quickTripPlaces);
-      return;
-    }
-    const { overlayMode, shortlistSort } = lacksTotals(state.areaFigures)
-      ? withoutTotals(parsed)
-      : parsed;
-    const coercedOverlayMode: MapOverlayMode =
-      !state.hasCrime && overlayMode === "crime" ? "commute" : overlayMode;
-    const coercedMaxCrimePer1k: number | null = !state.hasCrime
-      ? null
-      : parsed.maxCrimePer1k;
-    const coercedShortlistWeights: ShortlistWeights =
-      !state.hasCrime &&
-      getShortlistWeightPresetId(parsed.shortlistWeights) === "safety"
-        ? DEFAULT_SHORTLIST_WEIGHTS
-        : parsed.shortlistWeights;
-    const comparisonOpen =
-      parsed.comparedHexIds.length >= 2 && !isMobileViewport();
-
-    // Close the sheet through its toggle so mobile focus lands on the chip.
-    if (state.mobileSheetExpanded) {
-      toggleMobileFiltersSheet();
-    }
-    // Collapse Top areas because both panels share the same desktop space.
-    if (comparisonOpen) {
-      shortlistPanel.collapse();
-    }
-    comparisonExplainSeq += 1;
-    comparedExplanationRevisions.clear();
-    setState({
-      mode: parsed.mode,
-      trip: parsed.trip,
-      morningArriveMins: parsed.morningArriveMins,
-      eveningDepartMins: parsed.eveningDepartMins,
-      maxCutoffMins: parsed.maxCutoffMins,
-      ...chooseAccess(parsed, state),
-      drivesFailed: false,
-      walkSpeed: parsed.walkSpeed,
-      maxChanges: parsed.maxChanges,
-      includeBuses: parsed.includeBuses,
-      includeHighSpeed: parsed.includeHighSpeed,
-      maxRentGbp: parsed.maxRentGbp,
-      rentBedrooms: parsed.rentBedrooms,
-      maxCrimePer1k: coercedMaxCrimePer1k,
-      areaLimits: parsed.areaLimits,
-      schoolKey: parsed.schoolKey,
-      officeDays: parsed.officeDays,
-      railcard: parsed.railcard,
-      parkingGbp: parsed.parkingGbp,
-      shortlistSort,
-      shortlistWeights: coercedShortlistWeights,
-      overlayMode: coercedOverlayMode,
-      showTransitLines: parsed.showTransitLines,
-      coupleMode: parsed.coupleMode,
-      pinA: parsed.pinA,
-      pinB: parsed.pinB,
-      interactionMode: "inspect",
-      selectedHexId: parsed.selectedHexId,
-      comparedHexIds: parsed.comparedHexIds,
-      quickTripPlaces: parsed.quickTripPlaces,
-      comparedExplanations: {},
-      comparisonOpen,
-      explanation: null,
-    });
-    locationSearch.clear();
-    mapController.setInteractionMode("inspect");
-    mapController.setOverlayMode(coercedOverlayMode);
-    mapController.setTransitLinesVisible(parsed.showTransitLines);
-    mapController.setSelectedHex(parsed.selectedHexId);
-    mapController.setRouteOverlay(null);
-    inspectorCard.hide();
-    if (!routingReady) {
-      refreshVisualLayers();
-      return;
-    }
-    void recomputeIsochrone();
-  }
-
   const mapView = createMapView({
     mapEl,
     panelEl,
@@ -357,324 +166,88 @@ function bootstrap(): void {
   });
   const { mapController, flyTo, keepPlacesInView } = mapView;
 
-  const controlPanel = new ControlPanel(panelEl, {
-    onModeChange: changeMode,
-    onTripChange: (trip: WeekdayTrip) => {
-      if (trip === state.trip) {
-        return;
-      }
-      setState({ trip });
-      void recomputeIsochrone();
-    },
-    onMorningArriveChange: (morningArriveMins: number) => {
-      if (morningArriveMins === state.morningArriveMins) {
-        return;
-      }
-      setState({ morningArriveMins });
-      void recomputeIsochrone();
-    },
-    onEveningDepartChange: (eveningDepartMins: number) => {
-      if (eveningDepartMins === state.eveningDepartMins) {
-        return;
-      }
-      setState({ eveningDepartMins });
-      void recomputeIsochrone();
-    },
-    onCutoffChange: (maxCutoffMins: number) => {
-      setState({ maxCutoffMins });
-      refreshVisualLayers();
-    },
-    onAccessModeChange: (accessMode: AccessMode) => {
-      const access = chooseAccess(state, state, accessMode);
-      if (access.accessMode === state.accessMode) {
-        return;
-      }
-      setState({ ...access, drivesFailed: false });
-      void recomputeIsochrone();
-    },
-    onParkingChange: (parkingGbp) => onTravelChange({ parkingGbp }),
-    onMaxAccessMinsChange: (maxAccessMins: number) => {
-      if (maxAccessMins === state.maxAccessMins) {
-        return;
-      }
-      setState({ maxAccessMins });
-      void recomputeIsochrone();
-    },
-    onWalkSpeedChange: (walkSpeed) => {
-      setState({ walkSpeed });
-      void recomputeIsochrone();
-    },
-    onMaxChangesChange: (maxChanges: MaxChanges) => {
-      setState({ maxChanges });
-      void recomputeIsochrone();
-    },
-    onToggleIncludeBuses: (includeBuses: boolean) => {
-      if (includeBuses === state.includeBuses) {
-        return;
-      }
-      setState({ includeBuses });
-      if (state.busesReady) {
-        void recomputeIsochrone();
-      } else {
-        if (!includeBuses) {
-          clearUnmatchedSelectedHex();
-          pruneUnmatchedComparedHexes();
-        } else if (state.homeDetails === "off-map") {
-          // Buses may still reach home once they have loaded.
-          setState({ homeDetails: undefined });
-          showHome();
-        }
-        void refreshHome();
-        refreshControlPanel();
-      }
-    },
-    onToggleIncludeHighSpeed: (includeHighSpeed: boolean) => {
-      setState({ includeHighSpeed });
-      void recomputeIsochrone();
-    },
-    onToggleTransitLines: (showTransitLines: boolean) => {
-      if (showTransitLines === state.showTransitLines) {
-        return;
-      }
-      setState({ showTransitLines });
-      mapController.setTransitLinesVisible(showTransitLines);
-      refreshControlPanel();
-    },
-    onMaxRentChange: (maxRentGbp: number) => {
-      setState({ maxRentGbp });
-      refreshVisualLayers();
-      refreshOpenInspector();
-    },
-    onRentBedroomsChange: (rentBedrooms: RentBedroomBand) => {
-      if (rentBedrooms === state.rentBedrooms) {
-        return;
-      }
-      setState({ rentBedrooms });
-      refreshVisualLayers();
-      refreshOpenInspector();
-    },
-    onOverlayModeChange: (overlayMode: MapOverlayMode) => {
-      changeOverlay(overlayMode);
-    },
-    onSelectHubA: (hub: OfficeHub) => {
-      if (openingScreen?.accept(hubToPinInput(hub), state.pinA) === false) return;
-      setState({
-        // Choosing the same preset again keeps its walk.
-        pinA: state.pinA.hubId === hub.id ? state.pinA : hubToPinInput(hub),
-        interactionMode: "inspect",
-      });
-      mapController.setInteractionMode("inspect");
-      flyTo(hub.lng, hub.lat);
-      void recomputeIsochrone();
-    },
-    onSelectHubB: (hub: OfficeHub) => {
-      setState({
-        pinB: state.pinB.hubId === hub.id ? state.pinB : hubToPinInput(hub),
-        interactionMode: "inspect",
-      });
-      mapController.setInteractionMode("inspect");
-      flyTo(hub.lng, hub.lat);
-      void recomputeIsochrone();
-    },
-    onOfficeWalkChange: (pin, mins) => {
-      setState({ [pin]: withOfficeWalk(state[pin], mins) });
-      void recomputeIsochrone();
-    },
-    onToggleCoupleMode: (coupleMode: boolean) => {
-      setState({
-        coupleMode,
-        interactionMode: "inspect",
-      });
-      mapController.setInteractionMode("inspect");
-      void recomputeIsochrone();
-    },
-    onToggleDropPin: (targetMode) => mapPick.onToggleDropPin(targetMode),
-    onToggleMobileSheet: () => {
-      toggleMobileFiltersSheet();
-    },
-    onShareLink: async () => {
-      writeUrlState(state);
-      return copyTextToClipboard(window.location.href);
-    },
-    onReset: () => {
-      const defaults = createInitialAppState();
-      const onlyQuickTrips =
-        state.quickTripPlaces.length > 0 &&
-        !serializeUrlState({ ...state, quickTripPlaces: [] });
-      comparisonExplainSeq += 1;
-      comparedExplanationRevisions.clear();
-      setState({
-        mode: defaults.mode,
-        trip: defaults.trip,
-        morningArriveMins: defaults.morningArriveMins,
-        eveningDepartMins: defaults.eveningDepartMins,
-        maxCutoffMins: defaults.maxCutoffMins,
-        accessMode: defaults.accessMode,
-        maxAccessMins: defaults.maxAccessMins,
-        drivesFailed: false,
-        walkSpeed: defaults.walkSpeed,
-        maxChanges: defaults.maxChanges,
-        includeBuses: defaults.includeBuses,
-        includeHighSpeed: defaults.includeHighSpeed,
-        maxRentGbp: defaults.maxRentGbp,
-        rentBedrooms: defaults.rentBedrooms,
-        maxCrimePer1k: defaults.maxCrimePer1k,
-        areaLimits: defaults.areaLimits,
-        schoolKey: defaults.schoolKey,
-        officeDays: defaults.officeDays,
-        railcard: defaults.railcard,
-        parkingGbp: defaults.parkingGbp,
-        shortlistSort: defaults.shortlistSort,
-        shortlistWeights: defaults.shortlistWeights,
-        overlayMode: defaults.overlayMode,
-        showTransitLines: defaults.showTransitLines,
-        coupleMode: defaults.coupleMode,
-        pinA: defaults.pinA,
-        pinB: defaults.pinB,
-        interactionMode: defaults.interactionMode,
-        selectedHexId: defaults.selectedHexId,
-        comparedHexIds: defaults.comparedHexIds,
-        quickTripPlaces: defaults.quickTripPlaces,
-        comparedExplanations: defaults.comparedExplanations,
-        comparisonOpen: defaults.comparisonOpen,
-        explanation: null,
-      });
-      locationSearch.clear();
-      shortlistPanel.reset();
-      mapController.setInteractionMode(defaults.interactionMode);
-      mapController.setOverlayMode(defaults.overlayMode);
-      mapController.setTransitLinesVisible(defaults.showTransitLines);
-      mapController.setSelectedHex(null);
-      mapController.setRouteOverlay(null);
-      inspectorCard.hide();
-      if (onlyQuickTrips) {
-        refreshControlPanel();
-        return;
-      }
-      if (!routingReady) {
-        refreshVisualLayers();
-        return;
-      }
-      void recomputeIsochrone();
-    },
-    onSaveSearch: (name: string) => {
-      const result = saveSavedSearch(
-        {
-          name,
-          fallbackName: formatDefaultSavedSearchName(state),
-          query: serializeUrlState(state),
-        },
-        unsyncedSearches,
-      );
-      controlPanel.setSavedSearches(result.searches);
-      return result.persisted;
-    },
-    onApplySavedSearch: (search: SavedSearch) => {
-      applySavedSearch(search);
-    },
-    onDeleteSavedSearch: (id: string) => {
-      const result = deleteSavedSearch(id, unsyncedSearches);
-      controlPanel.setSavedSearches(result.searches);
-      return result.persisted;
-    },
-    onSavedPopoverOpenChange: (open: boolean) => {
-      if (open) {
-        // Pick up searches saved or deleted in another tab.
-        controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
-        closePopovers();
-      }
-    },
-    onStartAddPlace: () => searchForPlace("trip"),
-    onStartSetHome: () => searchForPlace("home"),
-    onHomeChange: (home) => setHome(home),
-    onAreaLimitsChange: (areaLimits: AreaLimits) => {
-      setState({ areaLimits });
-      refreshVisualLayers();
-      void refreshTotals();
-    },
-    onQuickTripsChange: (places) => setQuickTripPlaces(places),
-    flats: {
-      onAdd: () => searchForPlace("flat"),
-      onEdit: (flat) => flatDialog.open(flat),
-      onCompare: ({ id }, compared) => {
-        flatStore.compare([id], compared);
-        showFlats();
-      },
-      onLoad: (text) => {
-        const result = flatStore.addFile(text);
-        showFlats();
-        return result;
-      },
-    },
+  const settings = createSettings({
+    setState,
+    mapController,
+    clearSearch: () => locationSearch.clear(),
+    collapseTopAreas: () => shortlistPanel.collapse(),
+    resetTopAreas: () => shortlistPanel.reset(),
+    isRoutingReady: () => routingReady,
+    areExtrasLoading: () => extrasLoading,
+    hasValidIsochrone: () => hasValidIsochrone,
+    hasAllowedAreas: () => allowedAreas !== null,
+    pauseExplaining: () => comparedAreas.pauseExplaining(),
+    forgetDetails: () => comparedAreas.forgetDetails(),
+    hideDetails: () => inspectorCard.hide(),
+    updateDetails,
+    setQuickTripPlaces,
+    toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
+    clearOldTotalsSoon,
+    refreshControlPanel,
+    refreshVisualLayers,
+    refreshTotals,
+    recomputeIsochrone,
   });
-  controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
+  const { applySavedSearch, changeMode, changeOverlay } = settings;
+  const { getSchoolKey, onSchoolChange, onTravelChange } = settings;
 
-  const getSchoolKey = () => state.schoolKey;
-  // Every choice is already loaded, so redraw the figures without routing.
-  const onSchoolChange = (schoolKey: SchoolKey) => {
-    setState({ schoolKey });
-    inspectorCard.setSchoolKey(schoolKey);
-    // School limits use the minimum rating, so the map may change too.
-    if (allowedAreas) refreshVisualLayers();
-    else refreshControlPanel();
+  const savedFlats = createSavedFlats({
+    setState,
+    searchForPlace: (...place) => placeSearch.searchForPlace(...place),
+    getSearchedPlace: () => placeSearch.getSearchedPlace(),
+    getShownDetails,
+    countCompared: () => comparedAreas.countCompared(),
+    setComparisonOpen: (open) => comparedAreas.setComparisonOpen(open),
+    refreshComparedExplanations: () =>
+      comparedAreas.refreshComparedExplanations(),
+    focusShownPanel: () => sheets.focusShownPanel(),
+    refreshControlPanel,
+  });
+
+  /** Which areas the limits allow, and what they cost in total. */
+  const totals = {
+    get allowedAreas() {
+      return allowedAreas;
+    },
+    get areaTotals() {
+      return areaTotals;
+    },
+    get totalsDrawn() {
+      return totalsDrawn;
+    },
+    areasPending,
+    awaitsExtras,
   };
-  const onTravelChange = (options: Partial<TravelOptions>) => {
-    setState(options);
-    inspectorCard.setTravelOptions(state);
-    refreshControlPanel();
-    // Keep the old totals on the map for a moment, so it does not flash. Let a
-    // second change share the first one's timer, or they could stay for long.
-    if (totalsDrawn) {
-      oldTotalsTimer ??= window.setTimeout(
-        () => refreshVisualLayers("totals"),
-        OLD_TOTALS_MS,
-      );
-    }
-    void refreshTotals();
-  };
+  const { controlPanel, refreshFilterControls } = createFilters({
+    panelEl,
+    setState,
+    settings,
+    mapController,
+    flyTo,
+    savedFlats,
+    totals,
+    acceptWorkplace: (pin) => placeSearch.acceptWorkplace(pin),
+    searchForPlace: (kind) => placeSearch.searchForPlace(kind),
+    onToggleDropPin: (mode) => mapPick.onToggleDropPin(mode),
+    setHome: (place) => home.setHome(place),
+    showHome: () => home.showHome(),
+    refreshHome: () => home.refreshHome(),
+    setQuickTripPlaces,
+    clearUnmatchedSelectedHex,
+    pruneUnmatchedComparedHexes: () =>
+      comparedAreas.pruneUnmatchedComparedHexes(),
+    toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
+    closePopovers: () => statusPills.closePopovers(),
+    refreshControlPanel,
+    refreshOpenInspector,
+    refreshVisualLayers,
+    refreshTotals,
+    recomputeIsochrone,
+  });
+
   const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
   const getLastTrain = (h3Index: string) =>
     lastTrains.get(getLastTrainKey(h3Index));
-  let newPlace = false;
-  const flatDialog = new FlatDialog({
-    onSave: (flat, opened) => {
-      newPlace =
-        !flatStore.flats.some(({ id }) => id === flat.id) ||
-        opened.lat !== flat.lat ||
-        opened.lng !== flat.lng;
-      return flatStore.put(flat, opened);
-    },
-    onSaved: (flat) => {
-      // Show a flat in a new place beside the others straight away.
-      flatsHere.update(flatStore);
-      const isCompared = flatStore.compared.some(({ id }) => id === flat.id);
-      if (newPlace && isCompared) setComparisonOpen(true);
-      else showFlats();
-    },
-    onRemove: ({ id }) => {
-      flatStore.remove(id);
-      showFlats();
-    },
-    onMove: (moved) =>
-      searchForPlace("flat", flatStore.flats.find(({ id }) => id === moved.id)),
-    onClose: () => {
-      // The button that opened it may have gone, or be covered by now.
-      const active = document.activeElement;
-      if (!active || active === document.body || !isShown(active)) {
-        focusShownPanel();
-      }
-    },
-  });
-  const flatsHere = new FlatsHere(
-    (h3Index) => {
-      const [lat, lng] = cellToLatLng(h3Index);
-      const isSearched =
-        searchedPlace !== null && getHomeHex(searchedPlace) === h3Index;
-      const label = getShownDetails()?.bestStationName ?? "Flat";
-      openNewFlat(isSearched ? searchedPlace! : { lat, lng, label });
-    },
-    (flat) => flatDialog.open(flat),
-  );
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
     () => {
@@ -702,141 +275,84 @@ function bootstrap(): void {
       },
     },
     changeMode,
-    flatsHere.root,
+    savedFlats.root,
     getLastTrain,
   );
 
-  const shortlistPanel = new ShortlistPanel(shortlistEl, {
-    onSelectArea: (area: ShortlistArea) => {
-      setState({ interactionMode: "inspect", mobileSheetExpanded: false });
-      mapController.setInteractionMode("inspect");
-      flyTo(area.lon, area.lat, 12);
-      void selectHex(area.hexId, { focusInspectorOnNarrow: true });
-    },
-    onSortChange: (shortlistSort: ShortlistSortBy) => {
-      if (shortlistSort === state.shortlistSort) {
-        return;
-      }
-      setState({ shortlistSort });
-      refreshControlPanel();
-      void refreshTotals();
-    },
-    onWeightsChange: (nextWeights: ShortlistWeights) => {
-      const sanitized = sanitizeShortlistWeights(nextWeights);
-      if (areShortlistWeightsEqual(sanitized, state.shortlistWeights)) {
-        return;
-      }
-      setState({ shortlistWeights: sanitized });
-      refreshControlPanel();
-    },
-    onMaxCrimeChange: (maxCrimePer1k: number | null) => {
-      const effectiveCap = state.hasCrime ? maxCrimePer1k : null;
-      if (effectiveCap === state.maxCrimePer1k) {
-        return;
-      }
-      setState({ maxCrimePer1k: effectiveCap });
-      refreshVisualLayers();
-    },
-    onExpandChange: (expanded: boolean) => {
-      if (expanded) {
-        controlPanel.closeSavedPopover(false);
-        closePopovers();
-        dismissInspectorForMobileSheet();
-        sheets.closeSheets();
-      }
-      refreshMobileChrome();
-      if (expanded) {
-        refreshControlPanel();
-        costChart.show();
-      }
-    },
-    onRestoreFocus: () => {
-      if (!isMobileViewport()) {
-        return false;
-      }
-      phoneBar.focusChip("shortlist");
-      return true;
-    },
+  const { shortlistPanel, costChart, refreshShortlistPanel } = createTopAreas({
+    shortlistEl,
+    inspectorEl,
+    setState,
+    mapController,
+    flyTo,
+    controlPanel,
+    focusChip: (chip) => phoneBar.focusChip(chip),
+    totals,
+    areExtrasLoading: () => extrasLoading,
+    selectHex,
+    dismissInspectorForMobileSheet,
+    closePopovers: () => statusPills.closePopovers(),
+    closeSheets: () => sheets.closeSheets(),
+    refreshMobileChrome: () => phoneBar.refreshMobileChrome(),
+    refreshControlPanel,
+    refreshVisualLayers,
+    refreshTotals,
   });
-  const costChart = new CostChart(
-    shortlistEl.querySelector<HTMLElement>(".shortlist-drawer")!,
-    () => void refreshTotals(),
-    (hexId) => {
-      shortlistPanel.collapse(true);
-      const [lat, lng] = cellToLatLng(hexId);
-      flyTo(lng, lat, 12);
-      void selectHex(hexId, { focusInspectorOnNarrow: true });
-    },
-  );
 
-  const comparisonPanel = new ComparisonPanel(comparisonEl, {
-    onSelectHex: (h3Index: string) => {
-      const focusInComparison =
-        document.activeElement instanceof Node &&
-        comparisonEl.contains(document.activeElement);
-      shortlistPanel.collapse();
-      closePopovers();
-      setState({
-        interactionMode: "inspect",
-        mobileSheetExpanded: false,
-        ...(isOnePanelViewport() ? { comparisonOpen: false } : {}),
-      });
-      mapController.setInteractionMode("inspect");
-      const [lat, lon] = cellToLatLng(h3Index);
-      flyTo(lon, lat, 12);
-      void selectHex(h3Index, { focusInspectorClose: focusInComparison });
+  /** Which settings the areas on the map were worked out for. */
+  const times = {
+    get revision() {
+      return revision;
     },
-    onRemoveHex: (h3Index: string) => {
-      const focusInComparison =
-        document.activeElement instanceof Node &&
-        comparisonEl.contains(document.activeElement);
-      removeComparedHex(h3Index);
-      if (focusInComparison && comparisonEl.hidden) {
-        restoreFocusAfterComparisonHidden();
-      }
+    get shownRevision() {
+      return isochroneRevision;
     },
-    onEditFlat: (flat) => flatDialog.open(flat),
-    onRemoveFlat: ({ id }) => {
-      flatStore.compare([id], false);
-      showFlats();
+    isCurrent: () => isochroneRevision === revision,
+    hasValidIsochrone: () => hasValidIsochrone,
+  };
+  const comparedAreas = createComparedAreas({
+    bannerHost,
+    panelEl,
+    inspectorEl,
+    shortlistEl,
+    comparisonEl,
+    setState,
+    workerClient,
+    mapController,
+    flyTo,
+    keepPlacesInView,
+    controlPanel,
+    shortlistPanel,
+    focusChip: (chip) => phoneBar.focusChip(chip),
+    savedFlats,
+    shared: {
+      schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
+      travelMenus: createTravelMenus(onTravelChange),
+      getPlaces,
+      getLastTrain,
     },
-    onClearAll: () => {
-      const focusInComparison =
-        document.activeElement instanceof Node &&
-        comparisonEl.contains(document.activeElement);
-      comparisonExplainSeq += 1;
-      comparedExplanationRevisions.clear();
-      setState({
-        comparedHexIds: [],
-        comparedExplanations: {},
-        comparisonOpen: false,
-      });
-      flatStore.compare(
-        flatStore.compared.map(({ id }) => id),
-        false,
-      );
-      refreshOpenInspector();
-      showFlats();
-      if (focusInComparison && comparisonEl.hidden) {
-        restoreFocusAfterComparisonHidden();
-      }
-    },
-    onToggleOpen: (open: boolean) => {
-      setComparisonOpen(open);
-    },
-    onExitFullScreen: () => keepPlacesInView(),
-    schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
-    travelMenus: createTravelMenus(onTravelChange),
-    getPlaces,
-    getLastTrain,
-    onRestoreFocus: () => {
-      if (!isMobileViewport()) {
-        return false;
-      }
-      phoneBar.focusChip("compare");
-      return true;
-    },
+    times,
+    getRouteRequest,
+    selectHex,
+    isOpeningArea: () => activeSelectedExplainSeq !== null,
+    hasCurrentDetails,
+    dismissInspectorForMobileSheet,
+    refreshOpenInspector,
+    withCurrentPlaces,
+    refreshQuickTrips,
+    loadNearestPlaces,
+    closePopovers: () => statusPills.closePopovers(),
+    refreshControlPanel,
   });
+  const {
+    countCompared,
+    getComparedHexIds,
+    setComparisonOpen,
+    toggleComparedHex,
+    pruneUnmatchedComparedHexes,
+    refreshComparedExplanations,
+    refreshComparisonPanel,
+  } = comparedAreas;
 
   const mapPick = createMapPick({
     bannerHost,
@@ -866,7 +382,7 @@ function bootstrap(): void {
     window.removeEventListener("pagehide", handlePageHide);
     controlPanel.dispose();
     shortlistPanel.dispose();
-    comparisonPanel.dispose();
+    comparedAreas.dispose();
     statusPills.dispose();
   };
   window.addEventListener("pagehide", handlePageHide);
@@ -883,195 +399,42 @@ function bootstrap(): void {
     setComparisonOpen,
     changeMode,
     changeOverlay,
-    syncSearchPlacement,
+    syncSearchPlacement: () => placeSearch.syncSearchPlacement(),
     keepPlacesInView,
     refreshControlPanel,
   });
   const { refreshMobileChrome } = phoneBar;
 
-  const locationSearch = new LocationSearch(controlPanel.searchContainer, {
-    onInspectPlace: (place: SearchPlace) => {
-      searchedPlace = place;
-      setState({
-        interactionMode: "inspect",
-        mobileSheetExpanded: false,
-        ...(isOnePanelViewport() && state.comparisonOpen
-          ? { comparisonOpen: false }
-          : {}),
-      });
-      mapController.setInteractionMode("inspect");
-      flyTo(place.lng, place.lat, 12);
-      if (
-        isMobileViewport() &&
-        document.activeElement instanceof HTMLElement &&
-        controlPanel.searchContainer.contains(document.activeElement)
-      ) {
-        document.activeElement.blur();
-      }
-      if (state.loading) {
-        locationSearch.setFeedback(
-          "Still updating commute times. Try again in a moment.",
-        );
-        refreshControlPanel();
-        return;
-      }
-      const h3Index = latLngToCell(place.lat, place.lng, 9);
-      const cell = state.cells.find(
-        (candidate) => candidate.h3Index === h3Index,
-      );
-      const excludedByAccessLimit =
-        cell !== undefined &&
-        cell.scheduledMins === null &&
-        cell.p50Mins === null &&
-        cell.p90Mins === null &&
-        state.maxAccessMins < DEFAULT_MAX_ACCESS_MINS;
-      if (!cell || excludedByAccessLimit) {
-        if (!cell && state.engineSource === "demo") {
-          locationSearch.setFeedback(
-            `${place.label} is outside the demo's mapped areas.`,
-          );
-        } else {
-          const accessPhrase =
-            state.accessMode === "both"
-              ? `${state.maxAccessMins} minutes (walk or cycle)`
-              : state.accessMode === "drive"
-                ? describeAccessLimit("drive", state.maxAccessMins)
-                : `a ${state.maxAccessMins}-minute ${state.accessMode}`;
-          const stationQualifier = excludedByAccessLimit
-            ? "reachable"
-            : "mapped";
-          locationSearch.setFeedback(
-            excludedByAccessLimit && state.maxChanges !== null
-              ? `No station within ${accessPhrase} of ${place.label} has ${describeAllowedRoute(state.maxChanges)}${state.coupleMode ? " to both workplaces" : ""}.`
-              : `No ${stationQualifier} station within ${accessPhrase} of ${place.label}.`,
-          );
-        }
-        refreshControlPanel();
-        return;
-      }
-      locationSearch.setFeedback(null);
-      shortlistPanel.collapse();
-      // Set this again, as collapsing refreshes the old area's details.
-      mapView.setDestination(place.lat, place.lng);
-      void selectHex(h3Index);
-    },
-    onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => {
-      if (openingScreen?.accept(place, state.pinA) === false) return;
-      const pin: PinInput = {
-        lng: place.lng,
-        lat: place.lat,
-        label: place.label,
-        ...(place.hubId ? { hubId: place.hubId } : {}),
-      };
-      if (slot === "A") {
-        setState({
-          pinA: pin,
-          interactionMode: "inspect",
-          mobileSheetExpanded: false,
-        });
-      } else {
-        setState({
-          pinB: pin,
-          coupleMode: true,
-          interactionMode: "inspect",
-          mobileSheetExpanded: false,
-        });
-      }
-      mapController.setInteractionMode("inspect");
-      flyTo(place.lng, place.lat, openingScreen ? undefined : 12);
-      void recomputeIsochrone();
-    },
-    onAddPlace: ({ lng, lat, label }: SearchPlace) => {
-      if (state.quickTripPlaces.length >= MAX_QUICK_TRIP_PLACES) {
-        return;
-      }
-      if (!isWithinLondonBounds(lat, lng)) {
-        locationSearch.setFeedback(`${label} is too far from London to add.`);
-        return;
-      }
-      showFilters();
-      setQuickTripPlaces([
-        ...state.quickTripPlaces,
-        { lng, lat, label: cleanQuickTripName(label) },
-      ]);
-      controlPanel.quickTrips.focusLastName();
-    },
-    onSetHome: ({ lng, lat, label }: SearchPlace) => {
-      if (!isWithinLondonBounds(lat, lng)) {
-        locationSearch.setFeedback(`${label} is too far from London to compare.`);
-        return;
-      }
-      showFilters();
-      setHome({ lng, lat, label: cleanQuickTripName(label), housingGbp: null });
-      controlPanel.currentHome.focusCost();
-    },
-    onAddFlat: (place: SearchPlace) => {
-      const { lat, lng, label } = place;
-      if (!isWithinLondonBounds(lat, lng)) {
-        locationSearch.setFeedback(`${label} is too far from London to compare.`);
-        return;
-      }
-      if (movingFlat) flatDialog.open(movingFlat, { lat, lng });
-      else openNewFlat(place);
-    },
+  const placeSearch = createPlaceSearch({
+    searchSlot: phoneBar.searchSlot,
+    setState,
+    mapController,
+    flyTo,
+    setDestination: mapView.setDestination,
+    controlPanel,
+    shortlistPanel,
+    selectHex,
+    setHome: (view) => setHome(view),
+    savedFlats,
+    setQuickTripPlaces,
+    setComparisonOpen,
+    toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
+    showFilters: () => sheets.showFilters(),
+    recomputeIsochrone,
+    refreshControlPanel,
   });
+  const { locationSearch, syncSearchPlacement } = placeSearch;
 
-  /** Move to the search box to choose a quick trip, a home or a flat. */
-  function searchForPlace(kind: AddedPlace, flat?: Flat): void {
-    // The comparison covers the search box on phones and in full screen.
-    if (flat && state.comparisonOpen) setComparisonOpen(false);
-    if (state.mobileSheetExpanded) {
-      toggleMobileFiltersSheet();
-    }
-    movingFlat = flat;
-    locationSearch.startAddingPlace(kind);
-  }
-
-  function openNewFlat(place: Pick<SearchPlace, "lat" | "lng" | "label">): void {
-    const bedrooms = parseInt(state.rentBedrooms) || null;
-    flatDialog.open(createFlat(place, bedrooms));
-  }
-
-  /** Show saved flats in every list, and explain any new column's area. */
-  function showFlats(): void {
-    if (state.comparisonOpen && countCompared() === 0) {
-      setState({ comparisonOpen: false });
-    }
-    flatsHere.update(flatStore);
-    refreshControlPanel();
-    void refreshComparedExplanations();
-  }
-
-  function countCompared(): number {
-    return state.comparedHexIds.length + flatStore.compared.length;
-  }
-
-  /**
-   * List the areas that the comparison needs. Flats stay in it for months, so
-   * leave theirs until it opens, to keep every other visit quick.
-   */
-  function getComparedHexIds(areas = state.comparedHexIds): readonly string[] {
-    const flats = state.comparisonOpen ? flatStore.compared.map(getHomeHex) : [];
-    const onMap = flats.filter((id) =>
-      state.cells.some((cell) => cell.h3Index === id),
-    );
-    return [...new Set([...areas, ...onMap])];
-  }
-
-  function setHome(home: CurrentHome | null): void {
-    saveCurrentHome(home);
-    useHome(home);
-  }
-
-  /** Switch home, keeping its details when only the cost changes. */
-  function useHome(home: CurrentHome | null): void {
-    const moved =
-      !home || !state.home || getHomeHex(home) !== getHomeHex(state.home);
-    if (moved) homeRequest = "";
-    setState({ home, ...(moved ? { homeDetails: undefined } : {}) });
-    showHome();
-    void refreshHome();
-  }
+  const home = createHome({
+    setState,
+    workerClient,
+    controlPanel,
+    times,
+    getRouteRequest,
+    showHomeInDetails: (view) => inspectorCard.setHome(view),
+    refreshComparisonPanel,
+  });
+  const { setHome, useHome, refreshHome } = home;
 
   // Follow other tabs, so that editing home here cannot bring back an old one.
   window.addEventListener("storage", ({ key }) => {
@@ -1080,56 +443,9 @@ function bootstrap(): void {
       useHome(readCurrentHome());
     }
     if (key === FLATS_STORAGE_KEY || key === null) {
-      flatStore.refresh();
-      showFlats();
+      savedFlats.readAgain();
     }
   });
-
-  function showHome(): void {
-    controlPanel.currentHome.update(state);
-    inspectorCard.setHome(state);
-    refreshComparisonPanel("home");
-  }
-
-  /**
-   * Explain home with the current settings, unless that is already done or
-   * nothing on screen would show it.
-   */
-  async function refreshHome(): Promise<void> {
-    const { home, homeDetails: known, cells } = state;
-    if (
-      !home ||
-      (known && known !== "failed") ||
-      state.loading ||
-      isochroneRevision !== revision
-    ) {
-      return;
-    }
-    const h3Index = getHomeHex(home);
-    const request = `${revision} ${h3Index}`;
-    let homeDetails: HomeDetails = "off-map";
-    if (cells.some((cell) => cell.h3Index === h3Index)) {
-      const shown = state.explanation !== null || state.comparisonOpen;
-      if (!shown || request === homeRequest) return;
-      homeRequest = request;
-      try {
-        homeDetails = await workerClient.explainHome({
-          h3Index,
-          ...getRouteRequest(),
-        });
-      } catch (error) {
-        if (error instanceof SupersededRequestError) return;
-        homeDetails = "failed";
-      }
-      if (request !== homeRequest) return;
-      homeRequest = "";
-    } else if (state.busesLoading && state.includeBuses) {
-      // Buses can still add areas that have no station.
-      return;
-    }
-    setState({ homeDetails });
-    showHome();
-  }
 
   /** Show new names and removals at once, then time any added places. */
   function setQuickTripPlaces(quickTripPlaces: readonly PinInput[]): void {
@@ -1231,17 +547,6 @@ function bootstrap(): void {
     refreshComparisonPanel("quickTrips");
   }
 
-  function syncSearchPlacement(): void {
-    if (openingScreen) return;
-    if (isMobileViewport()) {
-      if (controlPanel.searchContainer.parentElement !== phoneBar.searchSlot) {
-        phoneBar.searchSlot.appendChild(controlPanel.searchContainer);
-      }
-    } else {
-      controlPanel.attachSearchContainer();
-    }
-  }
-
   const sheets = createSheets({
     bannerHost,
     panelEl,
@@ -1289,176 +594,6 @@ function bootstrap(): void {
     inspectorCard.hide();
   }
 
-  function pruneUnmatchedComparedHexes(): void {
-    if (
-      state.loading ||
-      !hasValidIsochrone ||
-      isochroneRevision !== revision ||
-      state.routingError !== undefined ||
-      state.comparedHexIds.length === 0
-    ) {
-      return;
-    }
-    const available = new Set(state.cells.map((cell) => cell.h3Index));
-    const retained = state.comparedHexIds.filter((id) => available.has(id));
-    if (retained.length === state.comparedHexIds.length) {
-      return;
-    }
-    keepComparedHexes(retained);
-  }
-
-  /** Drop details nothing shows now, so that they are asked for again later. */
-  function keepComparedHexes(comparedHexIds: readonly string[]): void {
-    const needed = getComparedHexIds(comparedHexIds);
-    for (const id of comparedExplanationRevisions.keys()) {
-      if (!needed.includes(id)) comparedExplanationRevisions.delete(id);
-    }
-    const kept = Object.entries(state.comparedExplanations).filter(([id]) =>
-      needed.includes(id),
-    );
-    setState({ comparedHexIds, comparedExplanations: Object.fromEntries(kept) });
-    if (countCompared() === 0) setState({ comparisonOpen: false });
-    refreshOpenInspector();
-  }
-
-  function removeComparedHex(h3Index: string): void {
-    if (!state.comparedHexIds.includes(h3Index)) {
-      return;
-    }
-    keepComparedHexes(state.comparedHexIds.filter((id) => id !== h3Index));
-    refreshControlPanel();
-  }
-
-  function toggleComparedHex(h3Index: string): void {
-    if (state.comparedHexIds.includes(h3Index)) {
-      removeComparedHex(h3Index);
-      return;
-    }
-    if (state.comparedHexIds.length >= MAX_COMPARED_HEXES) {
-      return;
-    }
-    const prevCount = state.comparedHexIds.length;
-    const nextIds = [...state.comparedHexIds, h3Index];
-    const nextExplanations: Record<string, HexExplanation> = {
-      ...state.comparedExplanations,
-    };
-    const reuseActive = state.selectedHexId === h3Index && hasCurrentDetails();
-    if (reuseActive && state.explanation) {
-      nextExplanations[h3Index] = state.explanation;
-      comparedExplanationRevisions.set(h3Index, revision);
-    }
-    const shouldAutoOpen =
-      prevCount === 1 && nextIds.length === 2 && !isMobileViewport();
-    if (shouldAutoOpen) {
-      shortlistPanel.collapse();
-      closePopovers();
-    }
-    setState({
-      comparedHexIds: nextIds,
-      comparedExplanations: nextExplanations,
-      ...(shouldAutoOpen
-        ? { comparisonOpen: true, mobileSheetExpanded: false }
-        : {}),
-    });
-    refreshOpenInspector();
-    refreshControlPanel();
-    if (!reuseActive || shouldAutoOpen) {
-      void refreshComparedExplanations();
-    }
-  }
-
-  /** Explain every compared area before the slower quick trip searches. */
-  async function refreshComparedExplanations(): Promise<void> {
-    await explainComparedAreas();
-    void refreshQuickTrips();
-  }
-
-  async function explainComparedAreas(): Promise<void> {
-    if (
-      state.loading ||
-      isochroneRevision !== revision ||
-      activeSelectedExplainSeq !== null ||
-      getComparedHexIds().length === 0 ||
-      !state.resolvedPinA
-    ) {
-      return;
-    }
-    const seq = ++comparisonExplainSeq;
-    const currentRevision = revision;
-    const routeRequest = getRouteRequest();
-
-    const hexIds = getComparedHexIds();
-    for (const h3Index of hexIds) {
-      if (seq !== comparisonExplainSeq || currentRevision !== revision) {
-        return;
-      }
-      if (!getComparedHexIds().includes(h3Index)) {
-        continue;
-      }
-      if (comparedExplanationRevisions.get(h3Index) === currentRevision) {
-        continue;
-      }
-      // Defer bus-only pins until background bus loading completes.
-      if (
-        state.busesLoading &&
-        !state.cells.some((cell) => cell.h3Index === h3Index)
-      ) {
-        continue;
-      }
-      if (
-        state.selectedHexId === h3Index &&
-        state.explanation !== null &&
-        hasCurrentDetails()
-      ) {
-        comparedExplanationRevisions.set(h3Index, currentRevision);
-        setState({
-          comparedExplanations: {
-            ...state.comparedExplanations,
-            [h3Index]: state.explanation,
-          },
-        });
-        refreshComparisonPanel();
-        continue;
-      }
-      try {
-        const explanation = await workerClient.explainHex({
-          h3Index,
-          ...routeRequest,
-          quickTripPlaces: state.quickTripPlaces,
-        });
-        if (seq !== comparisonExplainSeq || currentRevision !== revision) {
-          return;
-        }
-        if (!getComparedHexIds().includes(h3Index)) {
-          continue;
-        }
-        comparedExplanationRevisions.set(h3Index, currentRevision);
-        setState({
-          comparedExplanations: {
-            ...state.comparedExplanations,
-            [h3Index]: explanation,
-          },
-        });
-        refreshComparisonPanel();
-      } catch (error) {
-        if (
-          seq !== comparisonExplainSeq ||
-          currentRevision !== revision ||
-          error instanceof SupersededRequestError
-        ) {
-          return;
-        }
-        // Remove invalid or unexplorable hexes cleanly without disrupting valid pins.
-        removeComparedHex(h3Index);
-        // Keep a flat there, but stop it waiting for details.
-        if (getComparedHexIds().includes(h3Index)) {
-          comparedExplanationRevisions.set(h3Index, currentRevision);
-          refreshComparisonPanel();
-        }
-      }
-    }
-  }
-
   /** Work out the totals and allowed areas again, only when they can change. */
   function updateTotals(patch: Partial<AppState>): void {
     if (changesTravelPrices(patch)) travelSeq += 1;
@@ -1486,6 +621,19 @@ function bootstrap(): void {
         state.areaLimits,
         state.schoolKey,
         areaTotals,
+      );
+    }
+  }
+
+  /**
+   * Keep the old totals on the map for a moment, so it does not flash. Let a
+   * second change share the first one's timer, or they could stay for long.
+   */
+  function clearOldTotalsSoon(): void {
+    if (totalsDrawn) {
+      oldTotalsTimer ??= window.setTimeout(
+        () => refreshVisualLayers("totals"),
+        OLD_TOTALS_MS,
       );
     }
   }
@@ -1522,15 +670,6 @@ function bootstrap(): void {
         state.maxCrimePer1k !== null ||
         Object.values(state.areaLimits).some((limit) => limit !== undefined))
     );
-  }
-
-  function changeOverlay(overlayMode: MapOverlayMode): void {
-    setState({ overlayMode });
-    mapController.setOverlayMode(overlayMode);
-    // The map may need to clear, or come back, until the figures arrive.
-    if (extrasLoading) refreshVisualLayers();
-    else refreshControlPanel();
-    void refreshTotals();
   }
 
   /**
@@ -1595,118 +734,6 @@ function bootstrap(): void {
     if (!areaTravel) return;
     setState({ areaTravel });
     refreshVisualLayers("totals");
-  }
-
-  function refreshShortlistPanel(): void {
-    // Its rows, ranking and exports all show crime.
-    const pending = extrasLoading || areasPending();
-    shortlistPanel.update({
-      cells: pending ? [] : state.cells,
-      mode: state.mode,
-      maxCutoffMins: state.maxCutoffMins,
-      maxChanges: state.maxChanges,
-      maxRentGbp:
-        state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP ? null : state.maxRentGbp,
-      rentBedrooms: state.rentBedrooms,
-      maxCrimePer1k: state.hasCrime ? state.maxCrimePer1k : null,
-      hasCrime: state.hasCrime,
-      allowedAreas,
-      areaTotals,
-      upTo: state.areaTravel?.upTo,
-      findAreasIgnoringTotal: () =>
-        findAllowedAreas(
-          state.areaFigures,
-          { ...state.areaLimits, maxTotal: undefined },
-          state.schoolKey,
-        ),
-      totalsUnavailable: lacksTotals(state.areaFigures),
-      parkingGbp: state.accessMode === "drive" ? state.parkingGbp : undefined,
-      areaLimitsLabel: allowedAreas
-        ? describeAreaLimits(
-            state.areaFigures,
-            state.areaLimits,
-            state.schoolKey,
-          )
-        : undefined,
-      sortBy: state.shortlistSort,
-      weights: state.shortlistWeights,
-      officeDays: state.officeDays,
-      railcard: state.railcard,
-      coupleMode: state.coupleMode,
-      workplaceLabel: formatWorkplaceWithWalk(state.pinA),
-      secondWorkplaceLabel: state.coupleMode
-        ? formatWorkplaceWithWalk(state.pinB)
-        : undefined,
-      loading: state.loading || pending,
-      selectedHexId: state.selectedHexId,
-      inspectorOpen: !inspectorEl.hidden,
-      mapPickActive: state.interactionMode !== "inspect",
-    });
-  }
-
-  function refreshComparisonPanel(
-    only?: "home" | "last-train" | "quickTrips",
-  ): void {
-    const mapPickActive = state.interactionMode !== "inspect";
-    const visible = countCompared() > 0 && !mapPickActive;
-    bannerHost.classList.toggle("app-shell--has-comparison", visible);
-    const activeComparedExplanations: Record<string, HexExplanation> = {};
-    const failedHexIds: string[] = [];
-    for (const id of getComparedHexIds()) {
-      const existing = state.comparedExplanations[id];
-      if (comparedExplanationRevisions.get(id) !== isochroneRevision) continue;
-      if (existing) activeComparedExplanations[id] = withCurrentPlaces(existing);
-      else failedHexIds.push(id);
-    }
-    comparisonPanel.update({
-      comparedHexIds: state.comparedHexIds,
-      comparedExplanations: activeComparedExplanations,
-      cells: state.cells,
-      open: state.comparisonOpen && !mapPickActive,
-      activeMode: state.mode,
-      trip: state.trip,
-      times: {
-        morningArriveMins: state.morningArriveMins,
-        eveningDepartMins: state.eveningDepartMins,
-      },
-      rentBedrooms: state.rentBedrooms,
-      maxRentGbp: state.maxRentGbp,
-      coupleMode: state.coupleMode,
-      pinALabel: state.pinA.label,
-      pinBLabel: state.pinB.label,
-      selectedHexId: state.selectedHexId,
-      inspectorOpen: !inspectorEl.hidden,
-      detailsBehind: !inspectorEl.hidden && isCompactViewport(),
-      mapPickActive,
-      loading: state.loading,
-      engineSource: state.engineSource,
-      only,
-      quickTripPlaces: state.quickTripPlaces,
-      schoolKey: state.schoolKey,
-      officeDays: state.officeDays,
-      railcard: state.railcard,
-      parkingGbp: state.parkingGbp,
-      homeView: state,
-      flats: flatStore.compared,
-      failedHexIds,
-    });
-    void loadNearestPlaces();
-  }
-
-  function refreshFilterControls(): void {
-    const summary = computeReachabilitySummary(
-      state.cells,
-      state.mode,
-      state.maxCutoffMins,
-      state.maxRentGbp,
-      state.rentBedrooms,
-      state.maxCrimePer1k,
-      state.hasCrime,
-      allowedAreas,
-    );
-    const loading = state.loading || areasPending() || awaitsExtras();
-    controlPanel.update({ ...state, loading }, summary, totalsDrawn);
-    controlPanel.flats?.update(flatStore);
   }
 
   /**
@@ -1823,7 +850,7 @@ function bootstrap(): void {
       return;
     }
     inspectorCard.showPlaces();
-    comparisonPanel.showPlaces();
+    comparedAreas.showPlaces();
   }
 
   /** Name what the open area's times depend on, whichever time is chosen. */
@@ -1854,6 +881,13 @@ function bootstrap(): void {
     inspectorCard.setCommuteByTime(state.engineSource === "demo" ? null : times);
   }
 
+  /** Redraw one thing in the area details, keeping the rest in place. */
+  function updateDetails(only: "mode" | "school" | "travel"): void {
+    if (only === "mode") inspectorCard.setMode(state.mode);
+    else if (only === "school") inspectorCard.setSchoolKey(state.schoolKey);
+    else inspectorCard.setTravelOptions(state);
+  }
+
   /** Return whether the open area's details are for the current settings. */
   function hasCurrentDetails(): boolean {
     return (
@@ -1881,7 +915,7 @@ function bootstrap(): void {
     inspectorCard.setTravelOptions(state);
     inspectorCard.setHome(state);
     showCommuteByTime();
-    flatsHere.update(flatStore, details.h3Index);
+    savedFlats.showFlatsIn(details.h3Index);
     inspectorCard.render(
       details,
       state.mode,
@@ -1906,15 +940,6 @@ function bootstrap(): void {
     void loadCommuteByTime();
   }
 
-  /** Switch between Scheduled, P50 and P90, keeping open details in place. */
-  function changeMode(mode: ReliabilityMode): void {
-    if (mode === state.mode) return;
-    setState({ mode });
-    inspectorCard.setMode(mode);
-    // Areas already hold all three times, but the best route can differ.
-    void recomputeIsochrone({ silent: hasValidIsochrone });
-  }
-
   async function recomputeIsochrone(options?: {
     readonly silent?: boolean;
     readonly preservePendingFocus?: boolean;
@@ -1928,11 +953,11 @@ function bootstrap(): void {
       pendingSelectionFocus = null;
     }
     const current = ++revision;
-    homeRequest = "";
+    home.forgetRequest();
     // The worker drops an unfinished chart for a new map, so ask again.
     if (byTime?.times === undefined) byTime = undefined;
     isochroneInFlight = true;
-    comparisonExplainSeq += 1;
+    comparedAreas.pauseExplaining();
     // Keep the selected area open, so that someone can go on typing in it, but
     // not another area that was about to make way for it.
     if (silent && !inspectorCard.shows(state.selectedHexId)) {
@@ -1943,7 +968,7 @@ function bootstrap(): void {
       refreshControlPanel();
     } else {
       hasValidIsochrone = false;
-      comparedExplanationRevisions.clear();
+      comparedAreas.forgetDetails();
       setState({
         loading: true,
         routingError: undefined,
@@ -1979,7 +1004,7 @@ function bootstrap(): void {
       const { accessMode, maxAccessMins } = state;
       lastAccess = { accessMode, maxAccessMins };
       if (accessMode === "drive") setState({ drivesReady: true });
-      comparedExplanationRevisions.clear();
+      comparedAreas.forgetDetails();
       const explanationStale =
         state.explanation !== null && !hasCurrentDetails();
       setState({
@@ -2094,42 +1119,6 @@ function bootstrap(): void {
     );
   }
 
-  function restoreFocusAfterComparisonHidden(): void {
-    if (!inspectorEl.hidden) {
-      const compareBtn = inspectorEl.querySelector<HTMLButtonElement>(
-        ".inspector-card__compare",
-      );
-      if (compareBtn && !compareBtn.disabled) {
-        compareBtn.focus();
-        return;
-      }
-      const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
-        ".inspector-card__close",
-      );
-      if (closeBtn) {
-        closeBtn.focus();
-        return;
-      }
-    }
-    if (isMobileViewport()) {
-      phoneBar.focusChip("compare");
-      return;
-    }
-    if (!shortlistEl.hidden) {
-      const shortlistToggle = shortlistEl.querySelector<HTMLButtonElement>(
-        ".shortlist-toggle",
-      );
-      if (shortlistToggle) {
-        shortlistToggle.focus();
-        return;
-      }
-    }
-    const panelButton = panelEl.querySelector<HTMLButtonElement>(
-      "button:not([disabled])",
-    );
-    panelButton?.focus();
-  }
-
   function focusInspectorCloseIfEligible(
     options: SelectHexOptions | undefined,
     shortlistFocusEligible: boolean,
@@ -2198,10 +1187,7 @@ function bootstrap(): void {
       return;
     }
 
-    const cachedCompared =
-      comparedExplanationRevisions.get(h3Index) === current
-        ? state.comparedExplanations[h3Index]
-        : undefined;
+    const cachedCompared = comparedAreas.getCurrentDetails(h3Index);
     if (cachedCompared) {
       pendingSelectionFocus = null;
       selectedExplainSeq += 1;
@@ -2227,7 +1213,7 @@ function bootstrap(): void {
       return;
     }
 
-    comparisonExplainSeq += 1;
+    comparedAreas.pauseExplaining();
     const explainSeq = ++selectedExplainSeq;
     activeSelectedExplainSeq = explainSeq;
     mapController.setSelectedHex(h3Index);
@@ -2278,7 +1264,7 @@ function bootstrap(): void {
       selectedExplanationRevision = current;
       const inCompared = getComparedHexIds().includes(h3Index);
       if (inCompared) {
-        comparedExplanationRevisions.set(h3Index, current);
+        comparedAreas.markCurrent(h3Index);
       }
       setState({
         explanation,
@@ -2358,31 +1344,16 @@ function bootstrap(): void {
     const hasCycles = extras.hasCycles ?? state.hasCycles;
     const hasCrime = extras.hasCrime ?? state.hasCrime;
     const areaFigures = extras.areaFigures ?? null;
-    const { overlayMode, shortlistSort } = lacksTotals(areaFigures)
-      ? withoutTotals(state)
-      : state;
-    const coercedOverlayMode: MapOverlayMode =
-      !hasCrime && overlayMode === "crime" ? "commute" : overlayMode;
-    const coercedMaxCrimePer1k: number | null = !hasCrime
-      ? null
-      : state.maxCrimePer1k;
-    const coercedShortlistWeights: ShortlistWeights =
-      !hasCrime &&
-      getShortlistWeightPresetId(state.shortlistWeights) === "safety"
-        ? DEFAULT_SHORTLIST_WEIGHTS
-        : state.shortlistWeights;
-    const overlayChanged = coercedOverlayMode !== state.overlayMode;
+    const shown = withoutMissingFigures(state, { hasCrime, areaFigures });
+    const overlayChanged = shown.overlayMode !== state.overlayMode;
     setState({
       hasCycles,
       hasCrime,
       areaFigures,
       ...chooseAccess(state, { hasCycles, hasDrives: state.hasDrives }),
-      overlayMode: coercedOverlayMode,
-      maxCrimePer1k: coercedMaxCrimePer1k,
-      shortlistSort,
-      shortlistWeights: coercedShortlistWeights,
+      ...shown,
     });
-    if (overlayChanged) mapController.setOverlayMode(coercedOverlayMode);
+    if (overlayChanged) mapController.setOverlayMode(shown.overlayMode);
   }
 
   workerClient.onExtrasReady((extras, crimeRates) => {
@@ -2460,10 +1431,7 @@ function bootstrap(): void {
   });
   // Open shared links straight on the map they describe.
   if (!hasUrlState(window.location.search) && !hasSeenWelcome()) {
-    openingScreen = new OpeningScreen(controlPanel, locationSearch, () => {
-      openingScreen = undefined;
-      syncSearchPlacement();
-    });
+    placeSearch.showOpeningScreen();
   }
 
   void start();

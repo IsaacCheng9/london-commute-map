@@ -1,0 +1,193 @@
+/** Rank the best areas, and chart what a longer commute would save. */
+import { cellToLatLng } from "h3-js";
+import {
+  describeAreaLimits,
+  findAllowedAreas,
+  lacksTotals,
+} from "../map/areaLimits";
+import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
+import type { CommuteMapController } from "../map/mapController";
+import type { ControlPanel } from "../ui/controlPanel";
+import { CostChart } from "../ui/costChart";
+import { formatWorkplaceWithWalk } from "../ui/officeWalk";
+import {
+  ShortlistPanel,
+  areShortlistWeightsEqual,
+  sanitizeShortlistWeights,
+  type ShortlistArea,
+  type ShortlistSortBy,
+  type ShortlistWeights,
+} from "../ui/shortlistPanel";
+import type { MapView } from "./mapView";
+import type { PhoneBar } from "./phoneBar";
+import { state, type SetState } from "./store";
+import { isMobileViewport } from "./viewport";
+
+export interface TopAreasNeeds {
+  readonly shortlistEl: HTMLElement;
+  readonly inspectorEl: HTMLElement;
+  readonly setState: SetState<
+    | "interactionMode"
+    | "mobileSheetExpanded"
+    | "shortlistSort"
+    | "shortlistWeights"
+    | "maxCrimePer1k"
+  >;
+  readonly mapController: Pick<CommuteMapController, "setInteractionMode">;
+  readonly flyTo: MapView["flyTo"];
+  readonly controlPanel: Pick<ControlPanel, "closeSavedPopover">;
+  readonly focusChip: PhoneBar["focusChip"];
+  readonly totals: {
+    readonly allowedAreas: ReadonlySet<string> | null;
+    readonly areaTotals: ReadonlyMap<string, number> | null;
+    readonly areasPending: () => boolean;
+  };
+  readonly areExtrasLoading: () => boolean;
+  readonly selectHex: (
+    h3Index: string,
+    options: { readonly focusInspectorOnNarrow: boolean },
+  ) => Promise<void>;
+  readonly dismissInspectorForMobileSheet: () => void;
+  readonly closePopovers: () => void;
+  readonly closeSheets: () => boolean;
+  readonly refreshMobileChrome: () => void;
+  readonly refreshControlPanel: () => void;
+  readonly refreshVisualLayers: () => void;
+  readonly refreshTotals: () => Promise<void>;
+}
+
+export function createTopAreas({
+  shortlistEl,
+  inspectorEl,
+  setState,
+  mapController,
+  flyTo,
+  controlPanel,
+  focusChip,
+  totals,
+  areExtrasLoading,
+  selectHex,
+  dismissInspectorForMobileSheet,
+  closePopovers,
+  closeSheets,
+  refreshMobileChrome,
+  refreshControlPanel,
+  refreshVisualLayers,
+  refreshTotals,
+}: TopAreasNeeds) {
+  const shortlistPanel = new ShortlistPanel(shortlistEl, {
+    onSelectArea: (area: ShortlistArea) => {
+      setState({ interactionMode: "inspect", mobileSheetExpanded: false });
+      mapController.setInteractionMode("inspect");
+      flyTo(area.lon, area.lat, 12);
+      void selectHex(area.hexId, { focusInspectorOnNarrow: true });
+    },
+    onSortChange: (shortlistSort: ShortlistSortBy) => {
+      if (shortlistSort === state.shortlistSort) {
+        return;
+      }
+      setState({ shortlistSort });
+      refreshControlPanel();
+      void refreshTotals();
+    },
+    onWeightsChange: (nextWeights: ShortlistWeights) => {
+      const sanitized = sanitizeShortlistWeights(nextWeights);
+      if (areShortlistWeightsEqual(sanitized, state.shortlistWeights)) {
+        return;
+      }
+      setState({ shortlistWeights: sanitized });
+      refreshControlPanel();
+    },
+    onMaxCrimeChange: (maxCrimePer1k: number | null) => {
+      const effectiveCap = state.hasCrime ? maxCrimePer1k : null;
+      if (effectiveCap === state.maxCrimePer1k) {
+        return;
+      }
+      setState({ maxCrimePer1k: effectiveCap });
+      refreshVisualLayers();
+    },
+    onExpandChange: (expanded: boolean) => {
+      if (expanded) {
+        controlPanel.closeSavedPopover(false);
+        closePopovers();
+        dismissInspectorForMobileSheet();
+        closeSheets();
+      }
+      refreshMobileChrome();
+      if (expanded) {
+        refreshControlPanel();
+        costChart.show();
+      }
+    },
+    onRestoreFocus: () => {
+      if (!isMobileViewport()) {
+        return false;
+      }
+      focusChip("shortlist");
+      return true;
+    },
+  });
+  const costChart = new CostChart(
+    shortlistEl.querySelector<HTMLElement>(".shortlist-drawer")!,
+    () => void refreshTotals(),
+    (hexId) => {
+      shortlistPanel.collapse(true);
+      const [lat, lng] = cellToLatLng(hexId);
+      flyTo(lng, lat, 12);
+      void selectHex(hexId, { focusInspectorOnNarrow: true });
+    },
+  );
+
+  function refreshShortlistPanel(): void {
+    // Its rows, ranking and exports all show crime.
+    const pending = areExtrasLoading() || totals.areasPending();
+    shortlistPanel.update({
+      cells: pending ? [] : state.cells,
+      mode: state.mode,
+      maxCutoffMins: state.maxCutoffMins,
+      maxChanges: state.maxChanges,
+      maxRentGbp:
+        state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP ? null : state.maxRentGbp,
+      rentBedrooms: state.rentBedrooms,
+      maxCrimePer1k: state.hasCrime ? state.maxCrimePer1k : null,
+      hasCrime: state.hasCrime,
+      allowedAreas: totals.allowedAreas,
+      areaTotals: totals.areaTotals,
+      upTo: state.areaTravel?.upTo,
+      findAreasIgnoringTotal: () =>
+        findAllowedAreas(
+          state.areaFigures,
+          { ...state.areaLimits, maxTotal: undefined },
+          state.schoolKey,
+        ),
+      totalsUnavailable: lacksTotals(state.areaFigures),
+      parkingGbp: state.accessMode === "drive" ? state.parkingGbp : undefined,
+      areaLimitsLabel: totals.allowedAreas
+        ? describeAreaLimits(
+            state.areaFigures,
+            state.areaLimits,
+            state.schoolKey,
+          )
+        : undefined,
+      sortBy: state.shortlistSort,
+      weights: state.shortlistWeights,
+      officeDays: state.officeDays,
+      railcard: state.railcard,
+      coupleMode: state.coupleMode,
+      workplaceLabel: formatWorkplaceWithWalk(state.pinA),
+      secondWorkplaceLabel: state.coupleMode
+        ? formatWorkplaceWithWalk(state.pinB)
+        : undefined,
+      loading: state.loading || pending,
+      selectedHexId: state.selectedHexId,
+      inspectorOpen: !inspectorEl.hidden,
+      mapPickActive: state.interactionMode !== "inspect",
+    });
+  }
+
+  return {
+    shortlistPanel,
+    costChart,
+    refreshShortlistPanel,
+  };
+}
