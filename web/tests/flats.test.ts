@@ -41,7 +41,9 @@ vi.mock("maplibre-gl", () => ({
       addSource() {}
       getSource = () => ({
         setData: (data: unknown) => mapData.push(JSON.stringify(data)),
+        setTiles() {},
       });
+      isSourceLoaded = () => true;
       setFeatureState() {}
       setFilter() {}
       setPaintProperty() {}

@@ -1,13 +1,26 @@
 import { cellToBoundary } from "h3-js";
-import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
+import maplibregl, {
+  type Map as MapLibreMap,
+  type VectorTileSource,
+} from "maplibre-gl";
 import { HEX_COLOUR_KEYS, type HexFeatureProperties } from "./hexLayer";
+import {
+  HEX_TILE_LAYER,
+  HEX_TILES_PROTOCOL,
+  HEX_TILES_URL,
+  RING_LENGTH,
+} from "./hexTiles";
+import type { HexTileRequest } from "./hexTileWorker";
+// Build this small worker into the page's own script, to save a download that
+// the first map would wait for.
+import HexTileWorker from "./hexTileWorker?worker&inline";
 
 /**
  * Keep every hexagon's shape on the map, and send only the values that change.
  *
- * Sending shapes again freezes the page, because MapLibre copies them all to
- * its worker and cuts them into tiles. Areas without a commute stay on the map
- * without values, which the colour rules draw as clear.
+ * A worker makes the shapes into tiles as the map asks for them, so the page
+ * does not freeze. Areas without a commute stay on the map without values,
+ * which the colour rules draw as clear.
  */
 export class HexShapes {
   /** Number each area for good, as MapLibre needs numbers to set values. */
@@ -15,11 +28,14 @@ export class HexShapes {
   /** Count the areas whose shapes the map has, as a load can fail. */
   private loaded = 0;
   private shown: ReadonlyMap<string, HexFeatureProperties> = new Map();
+  private readonly worker = new HexTileWorker();
 
   constructor(
     private readonly map: MapLibreMap,
     private readonly sourceId: string,
-  ) {}
+  ) {
+    maplibregl.addProtocol(HEX_TILES_PROTOCOL, ({ url }) => this.getTile(url));
+  }
 
   /** Return an area's figures, or undefined if the map does not show it. */
   get(h3Index: unknown): HexFeatureProperties | undefined {
@@ -48,25 +64,38 @@ export class HexShapes {
   }
 
   private loadShapes(): void {
-    const source = this.map.getSource<GeoJSONSource>(this.sourceId);
+    const source = this.map.getSource<VectorTileSource>(this.sourceId);
     if (!source || this.loaded === this.ids.size) return;
-    const areas = [...this.ids];
-    // Outlines overlap, so draw in the order of the map data, which is sorted.
-    if (this.loaded > 0) areas.sort(([a], [b]) => (a < b ? -1 : 1));
-    source.setData({
-      type: "FeatureCollection",
-      features: areas.map(([h3Index, id]) => ({
-        type: "Feature",
-        id,
-        properties: { h3Index },
-        geometry: {
-          type: "Polygon",
-          // Ask for closed [lng, lat] rings, as GeoJSON needs.
-          coordinates: [cellToBoundary(h3Index, true)],
-        },
-      })),
-    });
+    // A tile still on its way would keep its old shapes for good, so wait.
+    if (!this.map.isSourceLoaded(this.sourceId)) {
+      this.map.once("render", () => this.loadShapes());
+      return;
+    }
+    const h3Indexes = [...this.ids.keys()].slice(this.loaded);
+    const corners = new Float64Array(h3Indexes.length * RING_LENGTH);
+    h3Indexes.forEach((h3Index, i) =>
+      // Ask for closed [lng, lat] rings, as tiles need.
+      corners.set(cellToBoundary(h3Index, true).flat(), i * RING_LENGTH),
+    );
+    this.ask({ h3Indexes, corners }, [corners.buffer]);
     this.loaded = this.ids.size;
+    source.setTiles([HEX_TILES_URL]);
+  }
+
+  private getTile(url: string): Promise<{ data: Uint8Array }> {
+    const [z, x, y] = url.split("/").slice(-3).map(Number);
+    const { port1, port2 } = new MessageChannel();
+    this.ask({ z: z!, x: x!, y: y! }, [port2]);
+    return new Promise((resolve) => {
+      port1.onmessage = ({ data }: MessageEvent<Uint8Array>) => {
+        port1.close();
+        resolve({ data });
+      };
+    });
+  }
+
+  private ask(request: HexTileRequest, transfer: Transferable[]): void {
+    this.worker.postMessage(request, transfer);
   }
 
   private sendChanges(before: ReadonlyMap<string, HexFeatureProperties>): void {
@@ -83,7 +112,7 @@ export class HexShapes {
       // Blank old values instead of removing them, because MapLibre drops a
       // zero or false that is set soon after a removal.
       this.map.setFeatureState(
-        { source: this.sourceId, id },
+        { source: this.sourceId, sourceLayer: HEX_TILE_LAYER, id },
         Object.fromEntries(changed.map((key) => [key, is?.[key] ?? null])),
       );
     }

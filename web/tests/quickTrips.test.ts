@@ -44,7 +44,11 @@ vi.mock("maplibre-gl", () => ({
       addControl() {}
       removeControl() {}
       addSource() {}
-      getSource = (id: string) => ({ setData: () => sourceUpdates.push(id) });
+      getSource = (id: string) => ({
+        setData: () => sourceUpdates.push(id),
+        setTiles: () => sourceUpdates.push(id),
+      });
+      isSourceLoaded = () => true;
       setFeatureState() {}
       setFilter() {}
       setPaintProperty() {}
