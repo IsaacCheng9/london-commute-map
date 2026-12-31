@@ -22,8 +22,11 @@ async function download(name, tries = 3) {
     if (!response.ok) throw new Error(`status ${response.status}`);
     return Buffer.from(await response.arrayBuffer());
   } catch (error) {
-    if (tries > 1) return download(name, tries - 1);
-    console.error(`Could not download ${name}: ${error.message}`);
+    if (tries > 1) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      return download(name, tries - 1);
+    }
+    console.log(`Could not download ${name}: ${error.message}`);
     return process.exit(1);
   }
 }
@@ -78,18 +81,19 @@ async function takeTurns() {
 const [before, after] = commits.map((sha) => sha.slice(0, 8));
 console.log(`## Speed of ${after} against ${before}\n`);
 // Warm up, and find out which versions can read today's data.
+const explain = ({ message }) => console.log(`${message}\n`);
 const readable = [
-  await use(0, { warmUp: true }).catch(console.error),
-  await use(1, { warmUp: true }).catch(console.error),
+  await use(0, { warmUp: true }).catch(explain),
+  await use(1, { warmUp: true }).catch(explain),
 ];
 if (!readable[1]) {
-  console.log("**The newer version cannot read today's map data.**");
+  console.log("**The newer version did not load today's map data.**");
   process.exitCode = 1;
 } else if (!readable[0]) {
   console.log(
-    "**The older version cannot read today's map data, so nothing was " +
-      "measured.** If this is the daily check, web/bench/starting-commit.txt " +
-      "needs moving to a newer commit.",
+    "**The older version did not load today's map data, so nothing was " +
+      "measured.** If this is the daily check and it happens again, move " +
+      "web/bench/starting-commit.txt to a newer commit.",
   );
   // Fail, as nobody hears about a check that quietly stops measuring.
   process.exitCode = 1;
