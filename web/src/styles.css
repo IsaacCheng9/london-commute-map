@@ -6251,6 +6251,12 @@ select:focus-visible {
       gap: 10px;
     }
 
+    /* Wrap large text, rather than let it widen the column. */
+    .inspector-card__column,
+    .fold--group > .fold__body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
     .home-line {
       grid-template-columns: fit-content(80%) max-content;
     }
@@ -6286,8 +6292,19 @@ select:focus-visible {
       column-rule: 1px solid var(--border-hairline);
     }
 
-    [data-section="commute"] .fold {
+    /* Keep each section whole, but let two journeys part between them. */
+    [data-section="commute"]
+      :is(.fold:not(:has(section + section)), .inspector-section) {
       break-inside: avoid;
+    }
+
+    /* Safari splits the second journey from its heading inside a grid. */
+    [data-section="commute"] .fold:has(section + section) > .fold__body {
+      display: block;
+
+      > :not(.fold__info) + * {
+        margin-top: 8px;
+      }
     }
   }
 }

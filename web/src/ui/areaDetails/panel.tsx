@@ -7,6 +7,7 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { AreaDetailsView } from "../../app/areaDetails";
+import { isShown } from "../../app/viewport";
 import type { Flat } from "../../state/flats";
 import type { ReliabilityMode, SchoolKey } from "../../worker/types";
 import { closeTip } from "../figureInfo";
@@ -92,10 +93,17 @@ export function createAreaPanel(
   }
 
   function setExpanded(isOn: boolean): void {
+    const { activeElement } = document;
     isExpanded = isOn;
     // Dragging adds classes here too, so leave the others alone.
     container.classList.toggle(EXPANDED_CLASS, isOn);
     render();
+    // Shrinking can close the section around the focus, and a narrow window
+    // hides the button.
+    if (container.contains(activeElement) && !isShown(activeElement!)) {
+      const button = container.querySelector(".expand-button")!;
+      focus(isShown(button) ? ".expand-button" : ".inspector-card__close");
+    }
     appActions.onExpandChange(isOn);
   }
 

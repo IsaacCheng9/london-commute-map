@@ -63,6 +63,7 @@ vi.mock("maplibre-gl", () => {
 let compact = true;
 let phone = false;
 let printing = false;
+let hasRoom = true;
 let onLayoutChange: Map<string, () => void>;
 let port: EventTarget & { postMessage: (message: WorkerRequest) => void };
 const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
@@ -78,6 +79,10 @@ const press = (key: string) =>
 function isVisible(this: Element): boolean {
   if (!this.isConnected || this.closest("[hidden]")) return false;
   if (this.closest(".mobile-top-chrome")) return phone;
+  if (this.closest("#inspector-card details:not([open]) > .fold__body")) {
+    return false;
+  }
+  if (this.matches(".expand-button")) return hasRoom;
   if (phone && this.closest("#control-panel")) {
     return el("#control-panel").classList.contains("control-panel--expanded");
   }
@@ -160,6 +165,7 @@ beforeEach(() => {
   compact = true;
   phone = false;
   printing = false;
+  hasRoom = true;
   onLayoutChange = new Map();
   map.easeTo.mockClear();
   map.fitBounds.mockReset();
@@ -864,8 +870,10 @@ const openSections = () =>
     (fold) => fold.dataset.section,
   );
 /** Report the window crossing the width that the expanded details need. */
-const changeRoom = (matches: boolean) =>
+function changeRoom(matches: boolean): void {
+  hasRoom = matches;
   (onLayoutChange.get(EXPAND_QUERY) as (event: object) => void)({ matches });
+}
 
 it("expands the area details with every section open, and folds them again", async () => {
   const saved = '["cost"]';
@@ -918,6 +926,29 @@ it("shrinks the area details on Escape before closing them", async () => {
   expect(el("#inspector-card").hidden).toBe(false);
   press("Escape");
   expect(el("#inspector-card").hidden).toBe(true);
+});
+
+it.each([
+  ["Escape", () => press("Escape"), ".expand-button"],
+  ["a narrower window", () => changeRoom(false), ".inspector-card__close"],
+])("keeps the focus in the details when %s shrinks them", async (_, shrink, next) => {
+  await open(`?hex=${hatfield}`);
+  const inside = () => el('[data-section="cost"] select');
+  // This stays on screen, so the focus stays on it.
+  expandButton().click();
+  el(".inspector-card__compare").focus();
+  shrink();
+  expect(isExpanded()).toBe(false);
+  expect(document.activeElement).toBe(el(".inspector-card__compare"));
+
+  changeRoom(true);
+  expandButton().click();
+  inside().focus();
+  expect(document.activeElement).toBe(inside());
+  shrink();
+  expect(isExpanded()).toBe(false);
+  expect(openSections()).not.toContain("cost");
+  expect(document.activeElement).toBe(el(next));
 });
 
 it("stays expanded for another area, but not once closed", async () => {
@@ -1008,7 +1039,17 @@ it("offers to expand at the width that the stylesheet has room for", async () =>
   expect(start).toBeGreaterThan(-1);
   const block = css.slice(start, css.indexOf("@media", start + 1));
   expect(block).toContain(".expand-button { display: inline-flex; }");
-  expect(block).toContain(".expanded-panel { right:");
+  // It is hidden before that, after the rule that shows every round button.
+  const hidden = css.lastIndexOf(".expand-button { display: none; }", start);
+  expect(hidden).toBeGreaterThan(css.indexOf(".expand-button, .inspector-card"));
+  // Leave 388px for the filters and legend, a strip of map, and 54px for the
+  // zoom buttons.
+  expect(block).toMatch(
+    /\.expanded-panel \{ right: calc\(54px \+ [^;]+; width: min\( 1400px, 100vw - 442px - clamp\(120px, 8vw, 200px\) - env\(safe-area-inset-left, 0px\) - env\(safe-area-inset-right, 0px\) \);/,
+  );
+  expect(block).toContain(
+    ".app-shell:has(> .expanded-panel) .map-top-pills { display: none; }",
+  );
   const source = await import("../src/ui/expandButton");
   expect(source.EXPAND_QUERY).toBe(EXPAND_QUERY);
 });
