@@ -656,6 +656,29 @@ fn a_late_journey_can_use_a_stop_that_nobody_could_start_from() {
     assert_eq!(late[usize::from(home)], 65);
 }
 
+#[test]
+fn a_late_train_home_can_lead_to_a_stop_that_people_planned_to_walk_from() {
+    let mut builder = TimetableBuilder::new();
+    let [office, change, platform, home] =
+        ["Office", "Change", "Platform", "Home"].map(|name| builder.add_stop(name));
+    builder.add_transfer(change, platform, 4);
+    // The first train leaves before 09:00, so nobody plans to take it.
+    for (from, to, times) in [
+        (office, platform, vec![535, 545]),
+        (office, change, vec![545, 550]),
+        (platform, home, vec![560, 570]),
+    ] {
+        let line = builder.add_route("Line", TransitMode::Tube, 1, vec![from, to]);
+        let profile = NO_DELAY_PROFILE;
+        builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+    }
+    let tt = builder.build().unwrap();
+    let target = [office];
+    let query = RaptorQuery::depart_after(&target, 540, WINDOW_WEEKDAY_AM);
+    let day = time_day(&tt, &query, &[10, TRIP_CANCELLED, 0]).unwrap();
+    assert_eq!(day[usize::from(home)], 25);
+}
+
 /// Return when the legs of a journey leave its first stop and reach its last,
 /// after checking that each ride leaves once people can be there.
 fn leg_times(legs: &[JourneyLeg]) -> (u16, u16) {

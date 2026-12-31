@@ -786,6 +786,14 @@ impl<'a> Search<'a> {
         }
         result.rides.shrink_to_fit();
         if has_days {
+            // Count walks from a stop too, or late trains to it are left out.
+            for (stop, at) in latest.clone().into_iter().enumerate() {
+                let (peers, walks) = search.walks_to(stop as u16);
+                for (&peer, &walk) in peers.iter().zip(walks) {
+                    let latest = &mut latest[usize::from(peer)];
+                    *latest = at.saturating_sub(walk.into()).max(*latest);
+                }
+            }
             search.open = if N == RIDES {
                 Open::AnyRides(search.keep_useful_calls(&steps, &pass, &latest))
             } else {
