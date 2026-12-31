@@ -1835,7 +1835,7 @@ export class WasmEngine {
             direction,
             time,
             mask,
-            ...accessArgs(allowed, clampMaxAccessMins(maxAccessMins, allowed), maxChanges),
+            ...accessArgs(allowed, maxAccessMins, maxChanges),
           );
         if (hexRoutes.length !== own.indices.length) {
           throw new Error("Router routes do not match the walk table.");
@@ -1923,7 +1923,7 @@ export class WasmEngine {
           trip,
           timeForTrip(trip, times),
           allowed,
-          clampMaxAccessMins(maxAccessMins, allowed),
+          maxAccessMins,
           maxChanges,
           0,
           // Only P50 and P90 need the simulated delays, which take the longest.
@@ -2037,11 +2037,7 @@ export class WasmEngine {
         ownId,
         target.stop,
         ...args,
-        ...accessArgs(
-          allowed,
-          clampMaxAccessMins(resolvedMaxAccessMins, allowed),
-          maxChanges,
-        ),
+        ...accessArgs(allowed, resolvedMaxAccessMins, maxChanges),
       );
       if (
         Number(exp.hex_index) !== ownId ||
@@ -2109,7 +2105,7 @@ export class WasmEngine {
                   ? this.getCellTable(rideAccessMode).hexIds.get(h3Index)
                   : undefined,
                 accessModeCode(rideAccessMode),
-                clampMaxAccessMins(resolvedMaxAccessMins, rideAccessMode),
+                resolvedMaxAccessMins,
               ]),
         driver: walkOnly
           ? formatDirectWalkDriver(nameOffice(target), directWalk, homebound)

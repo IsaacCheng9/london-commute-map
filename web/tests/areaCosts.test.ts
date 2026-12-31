@@ -393,6 +393,24 @@ describe("high-speed trains", () => {
   });
 
   it.each([
+    [canaryWharf, kingsCross, ["drive", "walk"]],
+    [kingsCross, canaryWharf, ["walk", "drive"]],
+  ])("keep the drive to a workplace that never used them (%#)", async (pinA, pinB, ways) => {
+    // Only trips to King's Cross use them, and only Canary Wharf is a drive.
+    const { engine, hexes, drives } = makeEngine(
+      await readGoldenTimetable([17, 16]),
+      [[], [[3, 3]]],
+    );
+    engine.addDrives(drives, engine);
+    const { explanation } = priceDetails(engine, hexes[0]!, {
+      ...{ mode: "p90", trip: "morning", accessMode: "walk,drive" },
+      ...{ pinA, pinB },
+    });
+    const route = explanation.normalRoute!;
+    expect([route.pinAAccessMode, route.pinBAccessMode]).toEqual(ways);
+  });
+
+  it.each([
     ["walk", "drive", 0, false, undefined],
     ["walk", "drive", 3, true, "drive"],
     ["drive", "walk", -3, true, undefined],

@@ -297,8 +297,15 @@ describe("rides that area details ask about", () => {
       const withDrives = {
         ...router,
         load_drives: () => undefined,
-        explain_hex_with_access: (...args: Parameters<typeof explained>) => ({
-          ...explained(...args),
+        // Number areas the other way round with drives, as each mix has its own
+        // numbers.
+        hex_h3_indices_for_access: (code: number) => {
+          const ids = router.hex_h3_indices_for_access();
+          return code === 3 ? ids.reverse() : ids;
+        },
+        explain_hex_with_access: (hex: number, stop: number) => ({
+          ...explained(1 - hex, stop),
+          hex_index: BigInt(hex),
           access_mode: way,
         }),
       };
@@ -318,10 +325,10 @@ describe("rides that area details ask about", () => {
         ...([far, "scheduled", "evening", kingsCross, null] as const),
         ...([undefined, "walk,drive", 20] as const),
       );
-      return ridesRequest!.rides[0]!.args.slice(-2);
+      return ridesRequest!.rides[0]!.args.slice(-3);
     });
-    // Go home on foot (0), or by either way (3).
-    expect(limits).toEqual([[0, 20], [3, 20]]);
+    // Go home on foot (0), or by either way (3), to that mix's own area number.
+    expect(limits).toEqual([[0, 0, 20], [1, 3, 20]]);
   });
 
   it("marks whose commute a ride belongs to", () => {
