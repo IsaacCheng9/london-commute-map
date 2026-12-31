@@ -1,0 +1,14 @@
+{
+  "earth": ["==", "$type", "Polygon"],
+  "water": ["==", "$type", "Polygon"],
+  "landuse": [
+    "all",
+    ["==", "$type", "Polygon"],
+    ["in", "kind", "park", "wood", "forest", "grass", "grassland", "meadow", "nature_reserve"]
+  ],
+  "roads": [
+    "any",
+    ["in", "kind", "highway", "major_road", "rail"],
+    ["all", ["==", "kind", "minor_road"], [">=", "$zoom", 11]]
+  ]
+}

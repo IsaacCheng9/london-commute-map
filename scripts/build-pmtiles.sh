@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Extract a Protomaps PMTiles basemap for London and its commuter towns, and
-# optionally upload it to Cloudflare R2.
+# Extract a Protomaps PMTiles basemap for London and its commuter towns, keep
+# only what the map draws, and optionally upload it to Cloudflare R2.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,6 +10,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DEFAULT_BBOX="-1.05,50.92,0.80,52.10"
 DEFAULT_OUT="${REPO_ROOT}/data/basemap/london.pmtiles"
 DEFAULT_R2_KEY="basemap/london.pmtiles"
+FILTER_PATH="${SCRIPT_DIR}/basemap-filter.json"
 DEFAULT_CACHE_CONTROL="public, max-age=604800, stale-while-revalidate=86400"
 PROTOMAPS_BUILDS_URL="https://build-metadata.protomaps.dev/builds.json"
 PROTOMAPS_BASE_URL="https://build.protomaps.com"
@@ -28,7 +29,8 @@ usage() {
 Usage: scripts/build-pmtiles.sh [OPTIONS]
 
 Extract a Greater London and commuter-belt Protomaps v4 PMTiles basemap using
-the official pmtiles CLI, and optionally upload it to Cloudflare R2.
+the official pmtiles CLI, keep only what the map draws using tile-join, and
+optionally upload it to Cloudflare R2.
 
 Options:
   --source URL_OR_PATH    Protomaps .pmtiles URL or local file path. Defaults
@@ -278,6 +280,8 @@ On macOS with Homebrew: brew install pmtiles
 EOF
   exit 1
 fi
+command -v tile-join >/dev/null 2>&1 \
+  || die "tile-join not found on PATH. It comes with tippecanoe (brew install tippecanoe)."
 
 SELECTED_UPLOADER=""
 if [ "${UPLOAD_R2}" -eq 1 ]; then
@@ -295,8 +299,11 @@ mkdir -p "$(dirname "${OUT_PATH}")"
 # Write to a temporary .pmtiles file first so failed extractions never leave a
 # corrupt archive at the destination path.
 TMP_OUT="${OUT_PATH%.pmtiles}.tmp.$$.pmtiles"
+SLIM_OUT="${OUT_PATH%.pmtiles}.slim.$$.pmtiles"
+HEADER="${SLIM_OUT}.header.json"
+METADATA="${SLIM_OUT}.metadata.json"
 cleanup() {
-  rm -f "${TMP_OUT}"
+  rm -f "${TMP_OUT}" "${SLIM_OUT}" "${SLIM_OUT}.tmp" "${SLIM_OUT}-journal" "${HEADER}" "${METADATA}"
 }
 trap cleanup EXIT
 
@@ -312,7 +319,23 @@ fi
 
 printf 'Extracting %s (bbox=%s) -> %s\n' "${SOURCE}" "${BBOX}" "${OUT_PATH}"
 pmtiles "${extract_args[@]}"
-mv -f "${TMP_OUT}" "${OUT_PATH}"
+
+# Buildings, shops and most land uses take over half of each tile, but the map
+# never draws them. A web test checks that the filter keeps all that it draws.
+printf 'Keeping only what the map draws...\n'
+tile-join --quiet --force --no-tile-size-limit --output="${SLIM_OUT}" \
+  --layer=earth --layer=water --layer=landuse --layer=roads \
+  --layer=boundaries --layer=places \
+  --include=kind --include=kind_detail --include=name --include=population \
+  --feature-filter-file="${FILTER_PATH}" "${TMP_OUT}"
+
+# tile-join says that the map covers the whole world, so browsers would ask for
+# tiles that don't exist, and it records the paths on this computer. Put back
+# what the extract said.
+pmtiles show --header-json "${TMP_OUT}" >"${HEADER}"
+pmtiles show --metadata "${TMP_OUT}" >"${METADATA}"
+pmtiles edit "${SLIM_OUT}" --header-json="${HEADER}" --metadata="${METADATA}"
+mv -f "${SLIM_OUT}" "${OUT_PATH}"
 
 printf 'Wrote %s\n' "${OUT_PATH}"
 

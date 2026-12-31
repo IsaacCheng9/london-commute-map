@@ -36,13 +36,15 @@ Notes on CORS rules:
 
 ## 2. Build and upload the `.pmtiles` basemap
 
-Install the `pmtiles` CLI from [protomaps/go-pmtiles releases](https://github.com/protomaps/go-pmtiles/releases) (on macOS: `brew install pmtiles`).
+Install the `pmtiles` CLI from [protomaps/go-pmtiles releases](https://github.com/protomaps/go-pmtiles/releases) (on macOS: `brew install pmtiles`), and `tile-join`, which comes with [tippecanoe](https://github.com/felt/tippecanoe) (`brew install tippecanoe`).
 
 Extract London and its commuter towns (the box `-1.05,50.92,0.80,52.10`) from the latest Protomaps v4 daily planet build and write `data/basemap/london.pmtiles`:
 
 ```bash
 ./scripts/build-pmtiles.sh
 ```
+
+The script then drops what the map never draws, such as buildings and shops, which cuts the file from 367 MB to 127 MB. If you draw something new in [`web/src/map/style.ts`](../web/src/map/style.ts), add it to [`scripts/basemap-filter.json`](../scripts/basemap-filter.json) and upload the map again first.
 
 To extract and upload directly to R2 with `Content-Type: application/vnd.pmtiles` and `Cache-Control: public, max-age=604800, stale-while-revalidate=86400`:
 
@@ -58,7 +60,7 @@ export R2_SECRET_ACCESS_KEY="<SECRET_ACCESS_KEY>"
 Useful overrides:
 
 - Pin a specific daily build or local planet file with `--source https://build.protomaps.com/YYYYMMDD.pmtiles` (or a local path).
-- Version the object key for immutable long-term caching:
+- The command above suits a first upload. When the file changes, upload it under a new key, then point `VITE_PMTILES_URL` at it and deploy again. Browsers can then keep it for good, and the old file stays in case you need to switch back:
 
 ```bash
 ./scripts/build-pmtiles.sh \
