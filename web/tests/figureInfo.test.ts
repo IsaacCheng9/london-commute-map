@@ -152,6 +152,19 @@ it.each(["scroll", "resize"])("follows its button on %s", (type) => {
   expect([box.style.left, box.style.top]).toEqual(["310px", "75px"]);
 });
 
+it("stays beside its button when a redraw moves it", async () => {
+  const button = setup();
+  let top = 100;
+  button.getBoundingClientRect = () => new DOMRect(200, top, 20, 20);
+  button.click();
+  expect(document.querySelector<HTMLElement>(".figure-tip")!.style.top).toBe("125px");
+  top = 160;
+  document.body.prepend("A row that was not there before");
+  await vi.waitFor(() =>
+    expect(document.querySelector<HTMLElement>(".figure-tip")!.style.top).toBe("185px"),
+  );
+});
+
 it("closes when a redraw removes its button", async () => {
   const button = setup();
   button.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));

@@ -245,11 +245,17 @@ export function attachTip(
     }
     const events = new AbortController();
     const options = { capture: true, signal: events.signal };
-    // Close detached triggers when the panel redraws without a blur event.
+    // Stay beside the button when a redraw moves it, and close if it has gone,
+    // as removing it doesn't always call blur.
     const observer = new MutationObserver(() => {
-      if (!button.isConnected) close?.();
+      if (button.isConnected) position();
+      else close?.();
     });
-    observer.observe(button.getRootNode(), { childList: true, subtree: true });
+    observer.observe(button.getRootNode(), {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
     close = dismiss = () => {
       clearTimeout(closing);
       observer.disconnect();
