@@ -26,3 +26,13 @@
 .cost-chart__x {
   text-align: center;
 }
+@media screen and (max-width: 768px) {
+  .sheet--tall .cost-chart canvas {
+    height: clamp(190px, 100dvh - 520px, 420px);
+  }
+}
+@media (max-width: 768px), (hover: none) and (pointer: coarse) {
+  .cost-chart-toggle {
+    min-height: 32px;
+  }
+}

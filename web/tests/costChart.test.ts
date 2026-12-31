@@ -95,7 +95,7 @@ describe("describeDeals", () => {
 
   it("says so when a longer commute isn't worth it, or areas are too few", () => {
     expect(describeDeals([hackney])).toBe(
-      "A longer commute doesn't save much here. The best deal is 22 min, near Hackney.",
+      "No longer commute within your limits saves much. The best deal is 22 min, near Hackney.",
     );
     expect(describeDeals([])).toContain("too few areas");
   });
@@ -129,6 +129,7 @@ describe("CostChart", () => {
   const areaFigures = { councilTaxBandDGbp: Uint16Array.of(1) } as unknown as AreaFigures;
   const onShow = vi.fn();
   const onPick = vi.fn();
+  let resize: () => void;
   let drawer: HTMLElement;
   let chart: CostChart;
 
@@ -144,7 +145,16 @@ describe("CostChart", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    document.body.innerHTML = `<section class="shortlist-drawer"><button class="shortlist-drawer__close"></button></section>`;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+      },
+    );
+    document.body.innerHTML = `<section class="shortlist-drawer"><button class="sheet-handle" aria-pressed="false"></button><button class="shortlist-drawer__close"></button></section>`;
     drawer = document.querySelector("section")!;
     chart = new CostChart(drawer, onShow, onPick);
   });
@@ -173,7 +183,7 @@ describe("CostChart", () => {
     update({ maxCutoffMins: 90 });
     expect(text("count")).toMatch(/^7 areas/);
     update({ maxCutoffMins: 30 });
-    expect(text("summary")).toContain("doesn't save much here");
+    expect(text("summary")).toContain("within your limits");
     expect(drawer.querySelectorAll("li")).toHaveLength(1);
   });
 
@@ -185,10 +195,45 @@ describe("CostChart", () => {
     expect(text("summary")).toContain("Working out");
     update({ cells: [], loading: true });
     expect(text("summary")).toContain("Working out");
+    chart.update({ ...createInitialAppState(), cells, areaFigures, loading: false, hexes: [] });
+    expect(text("summary")).toContain("Working out");
     update({ maxCutoffMins: 15 });
     expect(text("summary")).toContain("No area with a known total cost");
     update({ areaFigures: null }, null);
     expect(text("summary")).toContain("unavailable");
+  });
+
+  it("fills a phone's panel while it is open, and names its button", () => {
+    const handle = drawer.querySelector<HTMLElement>(".sheet-handle")!;
+    handle.addEventListener("click", () => {
+      const tall = handle.getAttribute("aria-pressed") === "true";
+      handle.setAttribute("aria-pressed", String(!tall));
+    });
+    const isTall = () => handle.getAttribute("aria-pressed") === "true";
+    const button = drawer.querySelector(".cost-chart-toggle")!;
+    toggle();
+    expect([isTall(), button.textContent]).toEqual([true, "Show list"]);
+    // Closing the panel makes it short again, so opening it must not.
+    handle.click();
+    chart.show();
+    expect(isTall()).toBe(true);
+    toggle();
+    expect([isTall(), button.textContent]).toEqual([false, "Show chart"]);
+  });
+
+  it("describes the chart in words, and draws it again at a new size", () => {
+    toggle();
+    update();
+    const canvas = drawer.querySelector("canvas")!;
+    expect(canvas.getAttribute("aria-label")).toBe(
+      `Commute against cost. ${text("summary")}`,
+    );
+    const fillRect = vi.fn();
+    const context = new Proxy({ fillRect }, { get: (t, key) => (key === "fillRect" ? t.fillRect : () => {}), set: () => true });
+    canvas.getContext = (() => context) as never;
+    vi.spyOn(canvas, "clientWidth", "get").mockReturnValue(354);
+    resize();
+    expect(fillRect).toHaveBeenCalled();
   });
 
   it("opens a deal's own area from the list", () => {

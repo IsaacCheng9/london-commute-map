@@ -67,7 +67,7 @@ export function describeDeals(deals: readonly ChartDot[]): string {
   });
   const [best] = steps.sort((a, b) => b.rate - a.rate);
   if (!best) {
-    return `A longer commute doesn't save much here. The best deal is ${first.mins} min, near ${first.station}.`;
+    return `No longer commute within your limits saves much. The best deal is ${first.mins} min, near ${first.station}.`;
   }
   const { from, to } = best;
   return `${to.mins - from.mins} more minutes saves about ${formatSaving(from, to)} a month: ${to.mins} min near ${to.station}, against ${from.mins} min near ${from.station}.`;
@@ -95,12 +95,13 @@ export class CostChart {
     toggle.addEventListener("click", () => {
       const open = drawer.classList.toggle("shortlist-drawer--chart");
       toggle.textContent = open ? "Show list" : "Show chart";
+      this.setTall(open);
       this.show();
     });
     drawer.querySelector(".shortlist-drawer__close")!.before(toggle);
 
     this.root.className = "cost-chart";
-    this.root.innerHTML = `<p class="cost-chart__summary"></p><div><p class="cost-chart__y">Total Monthly Cost</p><canvas role="img"></canvas><p class="cost-chart__x"></p><p class="cost-chart__count"></p><ol class="shortlist-list" aria-label="Best deals"></ol></div>`;
+    this.root.innerHTML = `<p class="cost-chart__summary" role="status"></p><div><p class="cost-chart__y">Total Monthly Cost</p><canvas role="img"></canvas><p class="cost-chart__x"></p><p class="cost-chart__count"></p><ol class="shortlist-list" aria-label="Best deals"></ol></div>`;
     drawer.append(this.root);
     explain(this.find(".cost-chart__y"), NOTE, "this chart");
     this.canvas = this.root.querySelector("canvas")!;
@@ -118,8 +119,15 @@ export class CostChart {
 
   public show(): void {
     if (!this.shown) return;
+    this.setTall(true);
     this.update(this.view);
     this.onShow();
+  }
+
+  /** Cover a phone's map, which the chart doesn't need. */
+  private setTall(tall: boolean): void {
+    const handle = this.drawer.querySelector<HTMLElement>(".sheet-handle");
+    if (handle?.getAttribute("aria-pressed") === String(!tall)) handle.click();
   }
 
   /** Show the same areas and figures as the map, given what it last drew. */
@@ -221,7 +229,7 @@ export class CostChart {
       context.fillText(String(mins), toX(mins), height - 7);
     }
     // Let dots build up, so that crowded parts look darker.
-    context.globalAlpha = 0.35;
+    context.globalAlpha = 0.5;
     for (const dot of this.dots) {
       const [x, y] = this.toXY(dot);
       context.fillRect(x - 1.25, y - 1.25, 2.5, 2.5);
