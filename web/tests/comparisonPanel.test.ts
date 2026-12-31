@@ -3,10 +3,10 @@ import { cellToLatLng } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
 import { createFlat } from "../src/state/flats";
+import { getComparisonModePills } from "../src/ui/comparison/access";
+import { findBestMin } from "../src/ui/comparison/columns";
 import {
   ComparisonPanel,
-  findBestMin,
-  getComparisonModePills,
   type ComparisonPanelViewState,
 } from "../src/ui/comparisonPanel";
 import { crowdingNote } from "../src/ui/crowding";

@@ -1,8 +1,9 @@
-import { tidyAreaName } from "./areaName";
 import { crowdingNote, fillCrowdingCell } from "./crowding";
 import { describeTrips, explain, hints, notes, costNote, airReading, tripsStatusText } from "./figureInfo";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_COMPARED_HEXES } from "../state/appState";
+import { describeWorkplaces, resolveColumnAccess } from "./comparison/access";
+import { findBestMin, formatCompareLabel, getColumns } from "./comparison/columns";
 import { QUICK_TRIP_PRESETS } from "../worker/quickTripPresets";
 import { foldGroups, startGroup } from "./comparisonGroups";
 import { fillFrequencyCell } from "./trainFrequency";
@@ -31,13 +32,9 @@ import {
   type QuickTripPlaceTime,
   type ReliabilityMode,
   type RentBedroomBand,
-  type ResolvedAccessMode,
-  type RouteLeg,
   type SchoolKey,
-  type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
-import { getHomeHex } from "../state/currentHome";
 import { getCouncilTaxGbp } from "../state/councilTax";
 import type { Flat } from "../state/flats";
 import {
@@ -50,12 +47,7 @@ import {
 } from "./flatColumn";
 import { describeHome, type HomeView } from "./homeComparison";
 import { formatHousing, formatRentTrend } from "./housing";
-import {
-  formatCrimeRank,
-  getTubeLineSlug,
-  type TubeLineSlug,
-} from "./inspectorCard";
-import { isDirectWalkOnly } from "./journeys";
+import { formatCrimeRank } from "./inspectorCard";
 import {
   DEFAULT_PARKING_GBP,
   formatHomeZone,
@@ -133,12 +125,6 @@ export interface ComparisonPanelViewState {
   readonly failedHexIds?: readonly string[];
 }
 
-export interface ComparisonModePill {
-  readonly key: string;
-  readonly label: string;
-  readonly className: string;
-}
-
 interface CostCell {
   readonly text: string;
   readonly sub?: string;
@@ -150,269 +136,8 @@ const MAX_VISIBLE_MODE_PILLS = 3;
 /** The most columns that fit without scrolling sideways. */
 const MAX_FITTED_COLUMNS = 3;
 
-const TUBE_SHORT_LABELS: Readonly<Record<TubeLineSlug, string>> = {
-  bakerloo: "Bakerloo",
-  central: "Central",
-  circle: "Circle",
-  district: "District",
-  "hammersmith-city": "H&C",
-  jubilee: "Jubilee",
-  metropolitan: "Metropolitan",
-  northern: "Northern",
-  piccadilly: "Piccadilly",
-  victoria: "Victoria",
-  "waterloo-city": "W&C",
-};
-
-const COMPACT_MODE_LABELS: Readonly<Record<TransitMode, string>> = {
-  national_rail: "National Rail",
-  tube: "Tube",
-  elizabeth: "Elizabeth",
-  overground: "Overground",
-  dlr: "DLR",
-  bus: "Bus",
-  tram: "Tram",
-  river_bus: "River",
-};
-
-function formatCompactMinutes(value: number | null): string {
-  return value === null ? "\u2014" : `${value}m`;
-}
-
 function formatAmenitySlot(value: number | null | undefined): string {
   return value === undefined ? "\u2014" : formatPlaceMins(value);
-}
-
-/**
- * Return the minimum value across at least two valid entries when values
- * differ, so identical ties are not highlighted as a winner.
- */
-export function findBestMin(values: readonly (number | null)[]): number | null {
-  let count = 0;
-  let min = Number.POSITIVE_INFINITY;
-  let max = Number.NEGATIVE_INFINITY;
-  for (const value of values) {
-    if (value === null || !Number.isFinite(value)) {
-      continue;
-    }
-    count += 1;
-    if (value < min) min = value;
-    if (value > max) max = value;
-  }
-  if (count < 2 || min >= max) {
-    return null;
-  }
-  return min;
-}
-
-/** Extract deduplicated mode and TfL Underground line pills from route legs. */
-export function getComparisonModePills(
-  legs: readonly RouteLeg[],
-  pinBLegs?: readonly RouteLeg[],
-): readonly ComparisonModePill[] {
-  const combined = pinBLegs ? [...legs, ...pinBLegs] : legs;
-  const seen = new Set<string>();
-  const pills: ComparisonModePill[] = [];
-
-  for (const leg of combined) {
-    if (!leg.mode) {
-      continue;
-    }
-    const tubeSlug =
-      leg.mode === "tube" ? getTubeLineSlug(leg.routeName) : null;
-    const key = tubeSlug ? `tube:${tubeSlug}` : leg.mode;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    pills.push({
-      key,
-      label: tubeSlug
-        ? TUBE_SHORT_LABELS[tubeSlug]
-        : COMPACT_MODE_LABELS[leg.mode],
-      className: tubeSlug
-        ? `mode-tag mode-tag--tube mode-tag--tube-${tubeSlug}`
-        : `mode-tag mode-tag--${leg.mode}`,
-    });
-  }
-
-  return pills;
-}
-
-interface ColumnAccessDisplay {
-  readonly text: string;
-  readonly muted: boolean;
-  readonly comparableMins: number | null;
-  readonly pills: readonly ComparisonModePill[];
-}
-
-function hasCouplePinBData(exp: HexExplanation): boolean {
-  return (
-    exp.pinBLegs !== undefined ||
-    exp.pinBWalkMins !== undefined ||
-    exp.pinBDirectWalkMins !== undefined ||
-    exp.pinBStationName !== undefined
-  );
-}
-
-function formatAccessDuration(
-  walkMins: number | undefined,
-  accessMode: ResolvedAccessMode | undefined,
-  directWalkOnly: boolean,
-): string | null {
-  if (walkMins === undefined || !Number.isFinite(walkMins) || walkMins < 0) {
-    return null;
-  }
-  if (directWalkOnly) {
-    return `${walkMins}m direct walk`;
-  }
-  return `${walkMins}m ${accessMode ?? "walk"}`;
-}
-
-function resolveColumnAccess(
-  exp: HexExplanation | undefined,
-  cell: HexCommuteCell | undefined,
-  coupleMode: boolean,
-  loading: boolean,
-): ColumnAccessDisplay {
-  if (!exp) {
-    if (
-      cell?.walkMins !== undefined &&
-      Number.isFinite(cell.walkMins) &&
-      cell.walkMins >= 0
-    ) {
-      return {
-        text: `${cell.walkMins}m ${cell.accessMode ?? "walk"}`,
-        muted: false,
-        comparableMins: coupleMode ? null : cell.walkMins,
-        pills: [],
-      };
-    }
-    return {
-      text: cell !== undefined || loading ? "\u2026" : "Unavailable",
-      muted: true,
-      comparableMins: null,
-      pills: [],
-    };
-  }
-
-  if (coupleMode && hasCouplePinBData(exp)) {
-    const pinAWalk = exp.pinAWalkMins;
-    const pinAAccessMode = exp.pinAAccessMode ?? "walk";
-    const pinADirectWalk = isDirectWalkOnly(
-      exp.legs,
-      pinAWalk,
-      exp.directWalkMins,
-    );
-    const aLabel = formatAccessDuration(
-      pinAWalk,
-      pinAAccessMode,
-      pinADirectWalk,
-    );
-
-    const pinBWalk = exp.pinBWalkMins;
-    const pinBAccessMode = exp.pinBAccessMode ?? "walk";
-    const pinBDirectWalk =
-      exp.pinBLegs !== undefined &&
-      isDirectWalkOnly(exp.pinBLegs, pinBWalk, exp.pinBDirectWalkMins);
-    const bLabel = formatAccessDuration(
-      pinBWalk,
-      pinBAccessMode,
-      pinBDirectWalk,
-    );
-
-    const pills = getComparisonModePills(
-      pinADirectWalk ? [] : exp.legs,
-      pinBDirectWalk ? [] : exp.pinBLegs,
-    );
-
-    if (aLabel === null && bLabel === null) {
-      return {
-        text: "\u2014",
-        muted: true,
-        comparableMins: null,
-        pills,
-      };
-    }
-    if (aLabel !== null && aLabel === bLabel) {
-      const comparableMins =
-        !pinADirectWalk && !pinBDirectWalk && pinAWalk !== undefined
-          ? pinAWalk
-          : null;
-      return {
-        text: aLabel,
-        muted: false,
-        comparableMins,
-        pills,
-      };
-    }
-    return {
-      text: `A: ${aLabel ?? "\u2014"} \u00b7 B: ${bLabel ?? "\u2014"}`,
-      muted: false,
-      comparableMins: null,
-      pills,
-    };
-  }
-
-  if (
-    exp.walkMins === undefined ||
-    !Number.isFinite(exp.walkMins) ||
-    exp.walkMins < 0
-  ) {
-    return {
-      text: "\u2014",
-      muted: true,
-      comparableMins: null,
-      pills: getComparisonModePills(exp.legs),
-    };
-  }
-
-  const directWalkOnly = isDirectWalkOnly(
-    exp.legs,
-    exp.walkMins,
-    exp.directWalkMins,
-  );
-  if (directWalkOnly) {
-    return {
-      text: `${exp.walkMins}m direct walk`,
-      muted: false,
-      comparableMins: null,
-      pills: [],
-    };
-  }
-
-  return {
-    text: `${exp.walkMins}m ${exp.accessMode ?? "walk"}`,
-    muted: false,
-    comparableMins: exp.walkMins,
-    pills: getComparisonModePills(exp.legs),
-  };
-}
-
-function getAreaDisplayName(
-  hexId: string,
-  exp: HexExplanation | undefined,
-  cell: HexCommuteCell | undefined,
-  loading: boolean,
-): string {
-  const name =
-    exp?.bestStationName?.trim() ||
-    cell?.bestStationName?.trim() ||
-    cell?.nearestStationName?.trim();
-  if (name) {
-    return tidyAreaName(name);
-  }
-  if (exp) {
-    return "No route";
-  }
-  return loading ? "Loading..." : hexId.slice(0, 9);
-}
-
-/** Count the columns, with their limit while they are only areas. */
-export function formatCompareLabel(areas: number, flats: number): string {
-  return flats === 0
-    ? `Compare (${areas}/${MAX_COMPARED_HEXES})`
-    : `Compare (${areas + flats})`;
 }
 
 /**
@@ -787,34 +512,7 @@ export class ComparisonPanel {
     const swaps = view.only && view.only !== "quickTrips" ? [view.only] : [];
     const keepRows = access !== null || swaps.length > 0;
     let focusedButton: HTMLElement | undefined;
-    const cellMap = new Map<string, HexCommuteCell>();
-    for (const cell of view.cells) {
-      cellMap.set(cell.h3Index, cell);
-    }
-
-    const columns = [
-      ...(view.flats ?? []).map((flat) => ({ flat, hexId: getHomeHex(flat) })),
-      ...view.comparedHexIds.map((hexId) => ({ flat: undefined, hexId })),
-    ];
-    const entries = columns.map(({ flat, hexId }) => {
-      const areaExp = view.comparedExplanations[hexId];
-      const areaCell = view.failedHexIds?.includes(hexId)
-        ? undefined
-        : cellMap.get(hexId);
-      // Give a flat all that is known about its area, with its own costs.
-      const own = flat && {
-        flatRentGbp: flat.rentGbp,
-        flatTaxBand: flat.councilTaxBand,
-      };
-      const exp = areaExp && { ...areaExp, ...own };
-      const cell = areaCell && { ...areaCell, ...own };
-      const area = getAreaDisplayName(hexId, exp, cell, view.loading);
-      const name = flat?.name ?? area;
-      // Off the map, only what the user typed is known.
-      const place = exp || cell || view.loading ? area : "Commute not known";
-      const typical = areaExp ?? areaCell;
-      return { hexId, exp, cell, name, flat, place, typical };
-    });
+    const entries = getColumns(view);
 
     const table = document.createElement("table");
     table.className = "comparison-table";
@@ -956,59 +654,14 @@ export class ComparisonPanel {
         }
         td.append(main);
 
-        if (view.coupleMode && mode === view.activeMode) {
-          const hasCellPins =
-            cell !== undefined &&
-            (cell.pinAMins !== undefined || cell.pinBMins !== undefined);
-          if (hasCellPins) {
-            const sub = document.createElement("span");
-            sub.className = "comparison-cell__sub comparison-cell__couple";
-            sub.textContent = `Pin A ${formatCompactMinutes(cell.pinAMins ?? null)} / Pin B ${formatCompactMinutes(cell.pinBMins ?? null)}`;
-            sub.title = `${view.pinALabel}: ${formatCommuteMins(cell.pinAMins)} / ${view.pinBLabel}: ${formatCommuteMins(cell.pinBMins)}`;
-            td.append(sub);
-          } else if (exp && (exp.pinAStationName || exp.pinBStationName)) {
-            const sub = document.createElement("span");
-            sub.className = "comparison-cell__sub comparison-cell__couple";
-            const pinADirectWalk = isDirectWalkOnly(
-              exp.legs,
-              exp.pinAWalkMins,
-              exp.directWalkMins,
-            );
-            const pinBDirectWalk =
-              exp.pinBLegs !== undefined &&
-              isDirectWalkOnly(
-                exp.pinBLegs,
-                exp.pinBWalkMins,
-                exp.pinBDirectWalkMins,
-              );
-            if (pinADirectWalk || pinBDirectWalk) {
-              const aPart =
-                exp.pinAWalkMins === undefined
-                  ? "\u2014"
-                  : pinADirectWalk
-                    ? `${exp.pinAWalkMins}m direct walk`
-                    : `${exp.pinAWalkMins}m access`;
-              const bPart =
-                exp.pinBWalkMins === undefined
-                  ? "\u2014"
-                  : pinBDirectWalk
-                    ? `${exp.pinBWalkMins}m direct walk`
-                    : `${exp.pinBWalkMins}m access`;
-              sub.textContent = `Pin A ${aPart} / Pin B ${bPart}`;
-            } else {
-              const aWalk =
-                exp.pinAWalkMins !== undefined
-                  ? `${exp.pinAWalkMins}m`
-                  : "\u2014";
-              const bWalk =
-                exp.pinBWalkMins !== undefined
-                  ? `${exp.pinBWalkMins}m`
-                  : "\u2014";
-              sub.textContent = `Pin A ${aWalk} / Pin B ${bWalk} access`;
-            }
-            sub.title = `Pin A (${view.pinALabel}): ${exp.pinAStationName ?? "No route"} / Pin B (${view.pinBLabel}): ${exp.pinBStationName ?? "No route"}`;
-            td.append(sub);
-          }
+        const access =
+          mode === view.activeMode ? describeWorkplaces(view, exp, cell) : null;
+        if (access) {
+          const sub = document.createElement("span");
+          sub.className = "comparison-cell__sub comparison-cell__couple";
+          sub.textContent = access.text;
+          sub.title = access.title;
+          td.append(sub);
         }
 
         tr.append(td);

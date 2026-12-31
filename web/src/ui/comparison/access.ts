@@ -1,0 +1,272 @@
+/** Work out how each column gets to the station, and what it rides. */
+import {
+  formatCommuteMins,
+  type HexCommuteCell,
+  type HexExplanation,
+  type ResolvedAccessMode,
+  type RouteLeg,
+  type TransitMode,
+} from "../../worker/types";
+import { getTubeLineSlug, type TubeLineSlug } from "../inspectorCard";
+import { isDirectWalkOnly } from "../journeys";
+import type { ComparisonPanelViewState } from "../comparisonPanel";
+
+export interface ComparisonModePill {
+  readonly key: string;
+  readonly label: string;
+  readonly className: string;
+}
+
+const TUBE_SHORT_LABELS: Readonly<Record<TubeLineSlug, string>> = {
+  bakerloo: "Bakerloo",
+  central: "Central",
+  circle: "Circle",
+  district: "District",
+  "hammersmith-city": "H&C",
+  jubilee: "Jubilee",
+  metropolitan: "Metropolitan",
+  northern: "Northern",
+  piccadilly: "Piccadilly",
+  victoria: "Victoria",
+  "waterloo-city": "W&C",
+};
+
+const COMPACT_MODE_LABELS: Readonly<Record<TransitMode, string>> = {
+  national_rail: "National Rail",
+  tube: "Tube",
+  elizabeth: "Elizabeth",
+  overground: "Overground",
+  dlr: "DLR",
+  bus: "Bus",
+  tram: "Tram",
+  river_bus: "River",
+};
+
+function formatCompactMinutes(value: number | null): string {
+  return value === null ? "\u2014" : `${value}m`;
+}
+
+/** Extract deduplicated mode and TfL Underground line pills from route legs. */
+export function getComparisonModePills(
+  legs: readonly RouteLeg[],
+  pinBLegs?: readonly RouteLeg[],
+): readonly ComparisonModePill[] {
+  const combined = pinBLegs ? [...legs, ...pinBLegs] : legs;
+  const seen = new Set<string>();
+  const pills: ComparisonModePill[] = [];
+
+  for (const leg of combined) {
+    if (!leg.mode) {
+      continue;
+    }
+    const tubeSlug =
+      leg.mode === "tube" ? getTubeLineSlug(leg.routeName) : null;
+    const key = tubeSlug ? `tube:${tubeSlug}` : leg.mode;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    pills.push({
+      key,
+      label: tubeSlug
+        ? TUBE_SHORT_LABELS[tubeSlug]
+        : COMPACT_MODE_LABELS[leg.mode],
+      className: tubeSlug
+        ? `mode-tag mode-tag--tube mode-tag--tube-${tubeSlug}`
+        : `mode-tag mode-tag--${leg.mode}`,
+    });
+  }
+
+  return pills;
+}
+
+export interface ColumnAccessDisplay {
+  readonly text: string;
+  readonly muted: boolean;
+  readonly comparableMins: number | null;
+  readonly pills: readonly ComparisonModePill[];
+}
+
+function hasCouplePinBData(exp: HexExplanation): boolean {
+  return (
+    exp.pinBLegs !== undefined ||
+    exp.pinBWalkMins !== undefined ||
+    exp.pinBDirectWalkMins !== undefined ||
+    exp.pinBStationName !== undefined
+  );
+}
+
+function formatAccessDuration(
+  walkMins: number | undefined,
+  accessMode: ResolvedAccessMode | undefined,
+  directWalkOnly: boolean,
+): string | null {
+  if (walkMins === undefined || !Number.isFinite(walkMins) || walkMins < 0) {
+    return null;
+  }
+  if (directWalkOnly) {
+    return `${walkMins}m direct walk`;
+  }
+  return `${walkMins}m ${accessMode ?? "walk"}`;
+}
+
+/** Say how long the way to the station takes, and which modes follow it. */
+export function resolveColumnAccess(
+  exp: HexExplanation | undefined,
+  cell: HexCommuteCell | undefined,
+  coupleMode: boolean,
+  loading: boolean,
+): ColumnAccessDisplay {
+  if (!exp) {
+    if (
+      cell?.walkMins !== undefined &&
+      Number.isFinite(cell.walkMins) &&
+      cell.walkMins >= 0
+    ) {
+      return {
+        text: `${cell.walkMins}m ${cell.accessMode ?? "walk"}`,
+        muted: false,
+        comparableMins: coupleMode ? null : cell.walkMins,
+        pills: [],
+      };
+    }
+    return {
+      text: cell !== undefined || loading ? "\u2026" : "Unavailable",
+      muted: true,
+      comparableMins: null,
+      pills: [],
+    };
+  }
+
+  if (coupleMode && hasCouplePinBData(exp)) {
+    const pinAWalk = exp.pinAWalkMins;
+    const pinAAccessMode = exp.pinAAccessMode ?? "walk";
+    const pinADirectWalk = isDirectWalkOnly(
+      exp.legs,
+      pinAWalk,
+      exp.directWalkMins,
+    );
+    const aLabel = formatAccessDuration(
+      pinAWalk,
+      pinAAccessMode,
+      pinADirectWalk,
+    );
+
+    const pinBWalk = exp.pinBWalkMins;
+    const pinBAccessMode = exp.pinBAccessMode ?? "walk";
+    const pinBDirectWalk =
+      exp.pinBLegs !== undefined &&
+      isDirectWalkOnly(exp.pinBLegs, pinBWalk, exp.pinBDirectWalkMins);
+    const bLabel = formatAccessDuration(
+      pinBWalk,
+      pinBAccessMode,
+      pinBDirectWalk,
+    );
+
+    const pills = getComparisonModePills(
+      pinADirectWalk ? [] : exp.legs,
+      pinBDirectWalk ? [] : exp.pinBLegs,
+    );
+
+    if (aLabel === null && bLabel === null) {
+      return {
+        text: "\u2014",
+        muted: true,
+        comparableMins: null,
+        pills,
+      };
+    }
+    if (aLabel !== null && aLabel === bLabel) {
+      const comparableMins =
+        !pinADirectWalk && !pinBDirectWalk && pinAWalk !== undefined
+          ? pinAWalk
+          : null;
+      return {
+        text: aLabel,
+        muted: false,
+        comparableMins,
+        pills,
+      };
+    }
+    return {
+      text: `A: ${aLabel ?? "\u2014"} \u00b7 B: ${bLabel ?? "\u2014"}`,
+      muted: false,
+      comparableMins: null,
+      pills,
+    };
+  }
+
+  if (
+    exp.walkMins === undefined ||
+    !Number.isFinite(exp.walkMins) ||
+    exp.walkMins < 0
+  ) {
+    return {
+      text: "\u2014",
+      muted: true,
+      comparableMins: null,
+      pills: getComparisonModePills(exp.legs),
+    };
+  }
+
+  const directWalkOnly = isDirectWalkOnly(
+    exp.legs,
+    exp.walkMins,
+    exp.directWalkMins,
+  );
+  if (directWalkOnly) {
+    return {
+      text: `${exp.walkMins}m direct walk`,
+      muted: false,
+      comparableMins: null,
+      pills: [],
+    };
+  }
+
+  return {
+    text: `${exp.walkMins}m ${exp.accessMode ?? "walk"}`,
+    muted: false,
+    comparableMins: exp.walkMins,
+    pills: getComparisonModePills(exp.legs),
+  };
+}
+
+/**
+ * Give each workplace's own part under the longer of the two commutes, or null
+ * with one workplace or before those are known.
+ */
+export function describeWorkplaces(
+  { coupleMode, pinALabel, pinBLabel }: ComparisonPanelViewState,
+  exp: HexExplanation | undefined,
+  cell: HexCommuteCell | undefined,
+): { readonly text: string; readonly title: string } | null {
+  if (!coupleMode) return null;
+  if (cell && (cell.pinAMins !== undefined || cell.pinBMins !== undefined)) {
+    return {
+      text: `Pin A ${formatCompactMinutes(cell.pinAMins ?? null)} / Pin B ${formatCompactMinutes(cell.pinBMins ?? null)}`,
+      title: `${pinALabel}: ${formatCommuteMins(cell.pinAMins)} / ${pinBLabel}: ${formatCommuteMins(cell.pinBMins)}`,
+    };
+  }
+  if (!exp || !(exp.pinAStationName || exp.pinBStationName)) return null;
+  const pinADirectWalk = isDirectWalkOnly(
+    exp.legs,
+    exp.pinAWalkMins,
+    exp.directWalkMins,
+  );
+  const pinBDirectWalk =
+    exp.pinBLegs !== undefined &&
+    isDirectWalkOnly(exp.pinBLegs, exp.pinBWalkMins, exp.pinBDirectWalkMins);
+  const title = `Pin A (${pinALabel}): ${exp.pinAStationName ?? "No route"} / Pin B (${pinBLabel}): ${exp.pinBStationName ?? "No route"}`;
+  if (!pinADirectWalk && !pinBDirectWalk) {
+    const aWalk = formatCompactMinutes(exp.pinAWalkMins ?? null);
+    const bWalk = formatCompactMinutes(exp.pinBWalkMins ?? null);
+    return { text: `Pin A ${aWalk} / Pin B ${bWalk} access`, title };
+  }
+  const describe = (mins: number | undefined, isDirect: boolean) =>
+    mins === undefined
+      ? "\u2014"
+      : `${mins}m ${isDirect ? "direct walk" : "access"}`;
+  const aPart = describe(exp.pinAWalkMins, pinADirectWalk);
+  const bPart = describe(exp.pinBWalkMins, pinBDirectWalk);
+  return { text: `Pin A ${aPart} / Pin B ${bPart}`, title };
+}
