@@ -2,15 +2,38 @@
 
 A Rust engine that works out door-to-door commute times across London. It runs in the browser as WebAssembly, or natively from the command line, and contains no `unsafe` code.
 
-- **Finding routes** – goes through every train in the timetable once, from the last to the first (a profile connection scan). To arrive by 09:00, it takes the shortest of the journeys that arrive from 08:30, or the last to arrive if two are equal. It takes one that arrives before 08:30 if leaving then and waiting until 08:30 would still be quicker, or as quick as a journey that arrives at exactly 08:30, but doesn't count the wait: leaving at 08:00 and arriving at 08:10 beats a journey of 31 minutes. This way no journey rides past work and back, and few wait at a change, just to arrive after 08:30. Trips home mirror this. The search looks for journeys up to 30 minutes outside the half hour to work, and 15 minutes going home, so a few areas can still show an avoidable wait. If no journey ends in the half hour or close to it, it takes the last to leave. `run_raptor_first_arrival` runs the same search without that choice, to find the first arrival after a given minute. It can limit how many changes a journey has. Same-stop transit-to-transit changes require a minimum buffer (1 minute between rail services, 3 minutes when either service is a bus); walks between stops and target stops need no extra time. Nobody walks to a stop with services only to walk on to another, or gets off and walks through one on the way home, so a limit on the walk from home holds for buses. Walking from the entrance of one station to the platforms of another nearby can still add to it
-- **Allowing for delays** – on each simulated day, people set off for the planned journey, then take whatever gets them there first, so a delay counts in full and a day is never quicker than planned. Missed trains can be caught up to 30 minutes late, and journeys that arrive more than 45 minutes after the chosen time to work, or 90 minutes after the planned time home, count as out of reach that day. A journey with no limit on changes can take more of them on such a day. Delays and cancellations are random (100 days by default; the map asks for 50 when Greater London buses are active), but each line and trip gets an even spread of good and bad days, with delays correlated across trips that share a delay profile via a one-factor Gaussian copula (`rho = 0.75`) while cancellations stay independent per trip. The results are the scheduled, typical (P50) and bad-day (P90) times. A fixed seed makes results repeatable. The browser version keeps up to 46 recent searches, so explaining an area, or changing how people reach a station, needs no new one. To make room, it drops the oldest without delays, or the oldest with delays once it has 10 of those
-- **Covering the map** – combines train and walking times for each hexagon of the [H3 grid](https://h3geo.org) (resolution 9, about 350 m across)
+It does three things:
+
+1. **Finds routes** by going through every train in the timetable once, which is called a connection scan
+2. **Allows for delays** by simulating many days with random delays and cancellations
+3. **Covers the map** by adding the walk, cycle or drive from each hexagon of the [H3 grid](https://h3geo.org) (resolution 9, about 350 m across)
 
 | Folder | Contents |
 | --- | --- |
 | `router-core` | The routing library and data file formats. Its optional `parallel` feature uses several threads |
 | `router-cli` | Command-line tools |
 | `router-wasm` | The browser version: `WasmRouter`, and `LateTrains` for the last trains home |
+
+## How It Works
+
+### Finding Routes
+
+- To arrive by 09:00, it takes the shortest journey that arrives from 08:30, or the last to arrive if two are equal. Trips home mirror this.
+- It takes one that arrives before 08:30 if leaving then and waiting until 08:30 would still be as quick, but doesn't count the wait. So no journey rides past work and back, and few wait at a change, just to arrive after 08:30.
+- It looks up to 30 minutes outside the half hour to work, and 15 going home, so a few areas can still show an avoidable wait. If nothing ends close to the half hour, it takes the last journey to leave.
+- Changing at one stop needs at least 1 minute between trains, or 3 if either service is a bus. Walks between stops need no extra time.
+- Nobody walks to a stop only to walk on to another, so a limit on the walk from home holds for buses too.
+- A search can limit the number of changes. `run_raptor_first_arrival` runs the same search to find the first arrival after a given minute.
+
+### Allowing for Delays
+
+- On each simulated day, people set off for the planned journey, then take whatever gets them there first. A delay counts in full, and a day is never quicker than planned.
+- Trains can be caught up to 30 minutes late. A day counts as out of reach if it arrives over 45 minutes after the chosen time to work, or 90 minutes after the planned time home. A journey with no limit on changes can take more of them on such a day.
+- It simulates 100 days by default, and the map asks for 50 with buses. Each line and trip gets an even spread of good and bad days, and a fixed seed gives the same results each time.
+- Trips that share a delay profile tend to be late together (a one-factor Gaussian copula with `rho = 0.75`). Cancellations are separate for each trip.
+- The results are the scheduled, typical (P50) and bad-day (P90) times.
+
+The browser version keeps up to 46 recent searches, so explaining an area or changing how people reach a station needs no new one. When full, it drops the oldest without delays, or the oldest with delays once it has 10 of those.
 
 ## Command-Line Tools
 
@@ -31,7 +54,7 @@ The [Benchmarks workflow](../.github/workflows/benchmarks.yml) runs `bench` ever
 
 ## Data File Formats
 
-The engine reads four core binary formats. This section is the reference for all of them. (Three additional optional snapshot files – `crime.bin` (`LCMC` v1), `neighbourhood.bin` (`LCMN` v4) and `places.bin` (`LCMP` v1) – are read directly by the web worker rather than the Rust router and are documented in the [data pipeline guide](../etl/README.md).) Every file is little-endian and tightly packed, and starts with a 4-byte name, a `u16` version (`1`, or `3` for `rents.bin`) and a `u16` flags field (`0`). The engine rejects a file with the wrong length, inconsistent offsets or out-of-range values.
+The engine reads four formats, described here. The website reads three more itself, which the pipeline guide describes: [`crime.bin`](../etl/README.md#street-crime), [`neighbourhood.bin`](../etl/README.md#neighbourhood-data) and [`places.bin`](../etl/README.md#place-names). Every file is little-endian and tightly packed, and starts with a 4-byte name, a `u16` version (`1`, or `3` for `rents.bin`) and a `u16` flags field (`0`). The engine rejects a file with the wrong length, inconsistent offsets or out-of-range values.
 
 | File | Name | Header | Contents | Built by |
 | --- | --- | --- | --- | --- |
@@ -40,7 +63,7 @@ The engine reads four core binary formats. This section is the reference for all
 | [`h3_walks.bin`](#h3_walksbin) | `LCMW` | 20 bytes | Walking times from stations | [`walks build`](../etl/README.md#walking-times) |
 | [`rents.bin`](#rentsbin) | `LCMR` | 12 bytes | Median rents and sale prices | [`rents build`](../etl/README.md#rents-and-sale-prices) |
 
-All four formats have shared cross-language golden fixtures – [`timetable.bin`](router-core/tests/golden/timetable.bin), [`delays_v1.bin`](router-core/tests/golden/delays_v1.bin), [`walks_v1.bin`](router-core/tests/golden/walks_v1.bin) and [`rents_v2.bin`](router-core/tests/golden/rents_v2.bin) – tested across Rust (`router-core`), Python (`etl`) and TypeScript (`web`). [`compact.json`](router-core/tests/golden/compact.json) does the same for the [compact copies](../etl/README.md#packaging-and-publishing-snapshots) that the website downloads and restores before the engine reads them. The first three keep writers and decoders on the same binary layout, while `rents_v2.bin` tests legacy v2 decoding compatibility as `router-core` writes v3.
+Rust, Python and TypeScript are all tested against the same example files: [`timetable.bin`](router-core/tests/golden/timetable.bin), [`delays_v1.bin`](router-core/tests/golden/delays_v1.bin), [`walks_v1.bin`](router-core/tests/golden/walks_v1.bin) and [`rents_v2.bin`](router-core/tests/golden/rents_v2.bin). [`compact.json`](router-core/tests/golden/compact.json) does the same for the [compact copies](../etl/README.md#compact-copies) that the website downloads and restores before the engine reads them. `rents_v2.bin` checks that version 2 can still be read, as version 3 is written now.
 
 Fields are listed below in file order. An `offsets` array has one more entry than the items it describes: item `i` owns the values from `offsets[i]` up to `offsets[i + 1]`.
 
@@ -101,11 +124,11 @@ The header continues with a `u32` count of hexagons. Writers emit `version = 3` 
 | `price_sales_count` | `u16` | Number of sales in the median price sample, or `0` if unknown |
 | `last_sold_days` | `u16` | Most recent sale date in days since 1970-01-01 UTC, or `0` if unknown |
 
-Decoders also accept legacy `version = 2` files (18 bytes per hexagon, omitting `price_sales_count` and `last_sold_days`) and legacy `version = 1` files (12 bytes per hexagon, containing only `hex_h3_indices`, `median_rent_gbp` and `median_price_k_gbp`), filling omitted arrays with `0`.
+Two older versions can still be read, with `0` for what they lack: `version = 2` (18 bytes per hexagon) has no `price_sales_count` or `last_sold_days`, and `version = 1` (12 bytes) has only `hex_h3_indices`, `median_rent_gbp` and `median_price_k_gbp`.
 
 ## Development
 
-[`rust-toolchain.toml`](../rust-toolchain.toml) sets the Rust version, which `rustup` installs on first use. The main checks are in the [main README](../README.md#4-tests-and-checks). [`.github/workflows/rust-ci.yml`](../.github/workflows/rust-ci.yml) also checks the browser build, runs the Node binding test below, and enforces a 150 KiB (`153,600` bytes with `gzip -9`) size budget on the release `router_wasm_bg.wasm` binary:
+[`rust-toolchain.toml`](../rust-toolchain.toml) sets the Rust version, which `rustup` installs on first use. The main checks are in the [main README](../README.md#4-tests-and-checks). [`.github/workflows/rust-ci.yml`](../.github/workflows/rust-ci.yml) also runs the browser test below, fails if `router_wasm_bg.wasm` is over 153,600 bytes with `gzip -9`, and checks the browser build:
 
 ```bash
 cargo clippy -p router-wasm --target wasm32-unknown-unknown -- -D warnings

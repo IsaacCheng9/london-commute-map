@@ -1,17 +1,26 @@
-# Hosting Guide (Cloudflare Pages + R2 + PMTiles)
+# Hosting Guide
 
-This repository runs at £0/month on Cloudflare's free tiers:
+How to put your own copy of the map online for £0 a month on Cloudflare's free plan, and what to do when an automatic job emails you.
 
-- **Cloudflare Pages** serves the static Vite bundle from `web/dist` alongside the compiled `router-wasm` assets (`router_wasm.js`, `router_wasm_bg.wasm`) under `/wasm/` (built and bundled automatically by [.github/workflows/pages-deploy.yml](../.github/workflows/pages-deploy.yml)) and the caching and security rules in [web/public/_headers](../web/public/_headers).
-- **Cloudflare R2** hosts the precomputed binary snapshots (`timetable.bin`, `delays.bin`, `h3_walks.bin`, `rents.bin`) and the Protomaps `.pmtiles` basemap. You only need to upload `router-wasm` to R2 if you explicitly override `VITE_WASM_URL`.
+- **Cloudflare Pages** serves the site and the compiled engine, with the caching and security rules in [web/public/_headers](../web/public/_headers).
+- **Cloudflare R2** holds the map's data and the base map.
+- **GitHub Actions** deploys the site, rebuilds the data every Sunday, and runs the checks below.
 
-Everything below assumes you already have a Cloudflare account and an R2 bucket (the same bucket used by `etl/` works, or you can use a dedicated public assets bucket).
+| If this fails | Read |
+| --- | --- |
+| Snapshot Refresh | [Trains in the weekly refresh](#5-trains-in-the-weekly-refresh), or [when a new map isn't published](#8-when-a-new-map-isnt-published) |
+| The weekly check of dates | [Figures that need checking](#6-figures-that-need-checking) |
+| The monthly check against TfL | [Journey times against TfL](#7-journey-times-against-tfl) |
+| The nightly merge of live trains | [If the nightly job fails](#if-the-nightly-job-fails) |
+| Benchmarks | [Speed checks](../web/README.md#speed-checks) in the web guide |
+
+Everything below assumes you already have a Cloudflare account and an R2 bucket (the one that `etl/` publishes to works).
 
 ## 1. Enable public access and CORS on R2
 
 1. In the Cloudflare dashboard, open **R2 Object Storage**, select your bucket, and open **Settings**.
 2. Under **Public Access**, connect a **Custom Domain** (for example `assets.example.com`) rather than relying on the `r2.dev` development URL. Custom domains enable Cloudflare edge caching and avoid `r2.dev` rate limits.
-3. Apply [infra/r2-cors.json](../infra/r2-cors.json) with Wrangler so browsers can issue cross-origin `Range` requests for PMTiles and fetch binary snapshots (plus WASM modules if you override `VITE_WASM_URL`):
+3. Apply [infra/r2-cors.json](../infra/r2-cors.json) with Wrangler so that browsers can load the base map and data from it:
 
 ```bash
 npx wrangler r2 bucket cors set <BUCKET_NAME> --file infra/r2-cors.json
@@ -84,14 +93,14 @@ npx wrangler pages project create london-commute-map --production-branch=main
 | --- | --- | --- |
 | `CLOUDFLARE_PAGES_PROJECT` | Yes | `london-commute-map` |
 | `VITE_PMTILES_URL` | Optional | `https://assets.example.com/basemap/london.pmtiles` |
-| `VITE_SNAPSHOT_BASE_URL` | Optional | `https://assets.example.com/v1/latest` |
+| `VITE_SNAPSHOT_BASE_URL` | Optional | `https://assets.example.com/snapshots/latest` |
 | `VITE_WASM_URL` | Optional | Defaults to `/wasm/router_wasm.js` in Pages deploys (override to load WASM from R2 or another URL) |
 
 See [web/.env.example](../web/.env.example) for local development equivalents.
 
-During deployment, [.github/workflows/pages-deploy.yml](../.github/workflows/pages-deploy.yml) compiles `router-wasm` for `wasm32-unknown-unknown`, runs `wasm-bindgen --target web`, and bundles `router_wasm.js` and `router_wasm_bg.wasm` into `web/dist/wasm/`. Because `VITE_WASM_URL` defaults to `/wasm/router_wasm.js`, R2 only needs binary snapshots and `.pmtiles` unless you explicitly override `VITE_WASM_URL`. If the engine's code hasn't changed, it reuses the last build instead.
+[pages-deploy.yml](../.github/workflows/pages-deploy.yml) builds the engine and puts it in `web/dist/wasm/`, so R2 needs only the data and the base map. If the engine's code hasn't changed, it reuses the last build.
 
-Pushes to `main` touching `web/**`, `engine/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, or `.github/workflows/pages-deploy.yml` stay skipped until `CLOUDFLARE_PAGES_PROJECT` is set, so CI stays green before hosting is activated. Once configured, trigger the first deployment from the **Actions** tab (**Deploy Web to Cloudflare Pages -> Run workflow**, choosing `production` or `preview`) or push a change under `web/` or `engine/`.
+Pushes to `main` touching `web/**`, `engine/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, or `.github/workflows/pages-deploy.yml` are skipped until `CLOUDFLARE_PAGES_PROJECT` is set. Once configured, trigger the first deployment from the **Actions** tab (**Deploy Web to Cloudflare Pages -> Run workflow**, choosing `production` or `preview`) or push a change under `web/` or `engine/`.
 
 ## 4. Verify Range requests, CORS, and WASM loading
 
@@ -234,7 +243,7 @@ It uses the live site's engine on both maps to work out scheduled and slow-day j
 
 To accept the changes, run **Snapshot Refresh** from the **Actions** tab with `accept_changes` and `update_latest` on and `dry_run` off, or add `--accept-changes` to `refresh_snapshot.py`. The summary still shows the comparison. With the R2 keys and `update_latest` on, a dry run shows it too and is never stopped, so try one first. The build is made again each time, so check that the summary shows the same changes. The next refresh compares with the map you accepted.
 
-To compare two folders of map data, run this from `etl/`:
+To compare any two folders of map data yourself, run this from `etl/`:
 
 ```bash
 uv run python ../scripts/compare_builds.py <new folder> <live folder>
@@ -283,7 +292,7 @@ The limits rest on one National Rail timetable change and no real weekly pairs o
 
 ## 9. Recording live trains
 
-A small Cloudflare Worker, [`recorder/`](../recorder/worker.mjs), saves TfL's live trains to R2 every minute from 07:00 to 10:00 and 16:00 to 20:00 on weekdays, London time. A nightly GitHub job turns them into one file a day, which will be used to check the map's P90 times. [Live TfL Data](../etl/README.md#live-tfl-data) describes the files. Cloudflare runs the timer because GitHub delays or drops frequent scheduled jobs.
+A small Cloudflare Worker, [`recorder/`](../recorder/README.md), saves TfL's live trains to R2 every minute from 07:00 to 10:00 and 16:00 to 20:00 on weekdays, London time. A nightly GitHub job turns them into one file a day, which will be used to check the map's bad days (`P90`) against real trains. [Live TfL Data](../etl/README.md#live-tfl-data) describes the files. Cloudflare runs the timer because GitHub delays or drops frequent scheduled jobs.
 
 The Worker has no public address, and fits Cloudflare's free plan:
 
