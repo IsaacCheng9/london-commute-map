@@ -10,10 +10,11 @@ import {
  * because the time saved can cost far more. Return null for other routes.
  */
 export function describeNormalRoute(
-  { normalRoute }: HexExplanation,
+  details: HexExplanation,
   twoWorkplaces: boolean,
   options: Omit<RouteCostOptions, "officeWalkMins">,
 ): string | null {
+  const { normalRoute } = details;
   if (!normalRoute) return null;
   const { gbp, upTo } = getTravelCost(normalRoute, twoWorkplaces, options);
   // Say that the price is for travel, as the total cost is shown just below.
@@ -21,5 +22,11 @@ export function describeNormalRoute(
     gbp === null
       ? "no travel price"
       : `travel ${formatMonthlyGbp(gbp, upTo).replace("Up", "up")}`;
-  return `Without high-speed trains: ${normalRoute.mins} min, ${price}`;
+  // Driving can make this route the quicker one, which looks wrong unless the
+  // line says so.
+  const startsDriving = (["pinAAccessMode", "pinBAccessMode"] as const).some(
+    (way) => normalRoute[way] === "drive" && details[way] !== "drive",
+  );
+  const drive = startsDriving ? "driving to the station, " : "";
+  return `Without high-speed trains: ${normalRoute.mins} min, ${drive}${price}`;
 }
