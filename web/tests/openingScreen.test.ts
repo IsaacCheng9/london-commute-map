@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hasSeenWelcome, WELCOME_SEEN_STORAGE_KEY } from "../src/ui/welcomeGuide";
+import { hasSeenWelcome, WELCOME_SEEN_STORAGE_KEY } from "../src/ui/welcomeSeen";
 import {
   OFFICE_HUBS,
   type WorkerRequest,
@@ -123,6 +123,8 @@ describe("opening screen", () => {
       "Where do you work?",
     ]);
     expect(el("#opening-title").hasAttribute("autofocus")).toBe(true);
+    // A stray press beside the screen would lose the questions.
+    expect(screen().hasAttribute("closedby")).toBe(false);
     expect(el(`#${screen().getAttribute("aria-describedby")}`)).not.toBeNull();
     expect(
       [...screen().querySelectorAll(".hub-chip")].map((b) => b.textContent),

@@ -1,5 +1,5 @@
 import { afterAll, beforeEach } from "vitest";
-import { WELCOME_SEEN_STORAGE_KEY } from "../src/ui/welcomeGuide";
+import { WELCOME_SEEN_STORAGE_KEY } from "../src/ui/welcomeSeen";
 
 // Start every DOM test as a returning visitor so the map is not covered.
 beforeEach(() => {

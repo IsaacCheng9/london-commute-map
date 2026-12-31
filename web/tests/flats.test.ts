@@ -469,6 +469,10 @@ describe("flats in the app", () => {
       ({ textContent }) => textContent,
     );
   const dialog = () => el<HTMLDialogElement>(".flat-dialog");
+  const dialogButton = (name: string) =>
+    [...dialog().querySelectorAll("button")].find(
+      ({ textContent }) => textContent === name,
+    )!;
   const field = (name: string) =>
     dialog().querySelector<HTMLInputElement>(`[name="${name}"]`)!;
   const saveHere = () => el(".flats-here .home-link");
@@ -601,7 +605,7 @@ describe("flats in the app", () => {
     expect(field("bedrooms").value).toBe("1");
     expect(field("name").value).not.toBe("");
     fill({ rent: "1,650" });
-    expect(dialog().open).toBe(false);
+    expect(dialog()).toBeNull();
     await answerAll();
     expect(trayOpen()).toBe(true);
     expect(columns()).toEqual([stored()[0]!.name]);
@@ -816,10 +820,10 @@ describe("flats in the app", () => {
 
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     editButton().click();
-    el('[data-action="remove"]').click();
+    dialogButton("Remove").click();
     expect(stored()).toHaveLength(1);
     confirm.mockReturnValue(true);
-    el('[data-action="remove"]').click();
+    dialogButton("Remove").click();
     expect(stored()).toEqual([]);
     expect(trayOpen()).toBe(false);
   });
@@ -864,7 +868,7 @@ describe("flats in the app", () => {
     store([{ ...flat, rentGbp: 1700, savedAt: Date.now() + 1000 }]);
     window.dispatchEvent(new StorageEvent("storage", { key: FLATS_STORAGE_KEY }));
     el(".flat-dialog__save").click();
-    expect(dialog().open).toBe(false);
+    expect(dialog()).toBeNull();
     expect(stored()).toMatchObject([{ rentGbp: 1700, notes: "Typed here" }]);
   });
 
@@ -940,7 +944,7 @@ describe("flats in the app", () => {
     field("rent").dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
-    expect(dialog().open).toBe(false);
+    expect(dialog()).toBeNull();
     expect(trayOpen()).toBe(true);
     expect(el("#inspector-card").hidden).toBe(false);
     expect(stored()).toHaveLength(1);
@@ -1046,9 +1050,11 @@ describe("flats in the app", () => {
     saveHere().click();
     fill({ rent: "1650" });
     expect(dialog().open).toBe(true);
-    expect(text('.flat-dialog [role="status"]')).toContain("couldn't store");
+    await vi.waitFor(() =>
+      expect(text('.flat-dialog [role="status"]')).toContain("couldn't store"),
+    );
     expect(text('.flats-section [role="status"]')).toContain("couldn't store");
-    el('.flat-dialog [data-action="cancel"]').click();
+    dialogButton("Cancel").click();
     await answerAll();
     // It works until the page closes.
     expect(row("rent")[0]).toContain("\u00a31,650");

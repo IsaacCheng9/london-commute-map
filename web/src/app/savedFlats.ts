@@ -3,7 +3,7 @@ import { cellToLatLng } from "h3-js";
 import { getHomeHex } from "../state/currentHome";
 import { FlatStore, createFlat, type Flat } from "../state/flats";
 import { tidyAreaName } from "../ui/areaName";
-import { FlatDialog } from "../ui/flatDialog";
+import { openFlatDialog, type FlatDialogHandlers } from "../ui/flatDialog";
 import type { FlatsSection } from "../ui/flatsSection";
 import type { SearchPlace } from "../ui/search/places";
 import type { HexExplanation } from "../worker/types";
@@ -42,7 +42,7 @@ export function createSavedFlats({
   let newPlace = false;
   /** Kept until the flats change, so that a redraw leaves their buttons. */
   let here = { h3Index: "", all: flatStore.flats, flats: flatStore.flats };
-  const flatDialog = new FlatDialog({
+  const formHandlers: FlatDialogHandlers = {
     onSave: (flat, opened) => {
       newPlace =
         !flatStore.flats.some(({ id }) => id === flat.id) ||
@@ -70,7 +70,7 @@ export function createSavedFlats({
         focusShownPanel();
       }
     },
-  });
+  };
 
   /** Fill in the form for a flat in this area, or at the place searched for. */
   function addFlatIn(h3Index: string): void {
@@ -93,7 +93,7 @@ export function createSavedFlats({
 
   function openNewFlat(place: Pick<SearchPlace, "lat" | "lng" | "label">): void {
     const bedrooms = parseInt(state.rentBedrooms) || null;
-    flatDialog.open(createFlat(place, bedrooms));
+    openFlatDialog(createFlat(place, bedrooms), undefined, formHandlers);
   }
 
   /** Show saved flats in every list, and explain any new column's area. */
@@ -113,7 +113,7 @@ export function createSavedFlats({
       return flatStore.compared;
     },
     openFlat: (flat: Flat, place?: Pick<Flat, "lat" | "lng">): void =>
-      flatDialog.open(flat, place),
+      openFlatDialog(flat, place, formHandlers),
     openNewFlat,
     showFlats,
     /** Add flats to the comparison or take them out, without a redraw. */
