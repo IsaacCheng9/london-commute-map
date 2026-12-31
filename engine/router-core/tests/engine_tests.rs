@@ -1982,7 +1982,8 @@ fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
     assert_eq!(AccessMode::from_u8(0), Some(AccessMode::Walk));
     assert_eq!(AccessMode::from_u8(1), Some(AccessMode::Cycle));
     assert_eq!(AccessMode::from_u8(2), Some(AccessMode::WalkOrCycle));
-    assert_eq!(AccessMode::from_u8(3), None);
+    assert_eq!(AccessMode::from_u8(3), Some(AccessMode::WalkOrDrive));
+    assert_eq!(AccessMode::from_u8(4), None);
     assert_eq!(AccessMode::Walk.as_str(), "walk");
     assert_eq!(AccessMode::Cycle.as_str(), "cycle");
     assert_eq!(AccessMode::WalkOrCycle.as_str(), "walk_or_cycle");

@@ -114,32 +114,32 @@ try {
 
     // Cycle modes throw cleanly before load_cycles is called.
     for (const badMode of [1, 2]) {
-        assert.throws(() => router.num_hexes_for_access(badMode), /cycling table not loaded/);
-        assert.throws(() => router.hex_h3_indices_for_access(badMode), /cycling table not loaded/);
+        assert.throws(() => router.num_hexes_for_access(badMode), /cycles table not loaded/);
+        assert.throws(() => router.hex_h3_indices_for_access(badMode), /cycles table not loaded/);
         assert.throws(
             () => router.query_isochrone_with_access(...query, badMode, 15),
-            /cycling table not loaded/,
+            /cycles table not loaded/,
         );
         assert.throws(
             () => router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, badMode, 15),
-            /cycling table not loaded/,
+            /cycles table not loaded/,
         );
         assert.throws(
             () => router.explain_hex_with_access(index, ...query, badMode, 15),
-            /cycling table not loaded/,
+            /cycles table not loaded/,
         );
     }
 
     // Invalid access_mode and walks over 45 minutes throw cleanly.
-    assert.throws(() => router.num_hexes_for_access(3), /invalid access_mode/);
-    assert.throws(() => router.hex_h3_indices_for_access(3), /invalid access_mode/);
-    assert.throws(() => router.query_isochrone_with_access(...query, 3, 15), /invalid access_mode/);
+    assert.throws(() => router.num_hexes_for_access(4), /invalid access_mode/);
+    assert.throws(() => router.hex_h3_indices_for_access(4), /invalid access_mode/);
+    assert.throws(() => router.query_isochrone_with_access(...query, 4, 15), /invalid access_mode/);
     assert.throws(
-        () => router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, 3, 15),
+        () => router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, 4, 15),
         /invalid access_mode/,
     );
     assert.throws(
-        () => router.explain_hex_with_access(index, ...query, 3, 15),
+        () => router.explain_hex_with_access(index, ...query, 4, 15),
         /invalid access_mode/,
     );
     assert.throws(() => router.query_isochrone_with_access(...query, 0, 46), /max_access_mins/);
@@ -180,17 +180,20 @@ try {
         cycles[edgeWalkMinsOffset + i] = Math.floor(walks[edgeWalkMinsOffset + i] / 2);
     }
 
+    assert.throws(() => router.num_hexes_for_access(3), /drives table not loaded/);
+    router.load_drives(cycles);
     router.load_cycles(cycles);
     assert.equal(router.has_cycles(), true);
     for (const mode of [1, 2]) {
         assert.throws(() => router.query_isochrone_with_access(...query, mode, 31), /max_access_mins/);
     }
 
-    // Verify all three access modes return consistent indices, isochrones, dual overlaps, and explanations.
+    // Verify all four access modes return consistent indices, isochrones, dual overlaps, and explanations.
     const expectedModes = [
         [0, 'walk', 5],
         [1, 'cycle', 2],
         [2, 'cycle', 2],
+        [3, 'drive', 2],
     ];
     for (const [accessMode, expectedModeName, expectedAccessMins] of expectedModes) {
         assert.equal(router.num_hexes_for_access(accessMode), numHexes);

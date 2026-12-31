@@ -495,10 +495,10 @@ fn equal_journeys_from_two_stations_follow_the_same_rule_as_trains() {
             ..RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM)
         };
         let tables = [
-            (&walks, Some(&union.walk_hex_to_union[..])),
-            (&cycles, Some(&union.cycle_hex_to_union[..])),
+            (&walks, Some(&union.walk_hex_to_union[..]), 30),
+            (&cycles, Some(&union.cycle_hex_to_union[..]), 30),
         ];
-        let routes = collect_hex_routes(&tt, &delays, &tables, 3, &query, 30).unwrap();
+        let routes = collect_hex_routes(&tt, &delays, &tables, 3, &query).unwrap();
         for (hex, access) in ["walk", "cycle", "walk"].into_iter().enumerate() {
             let shown = explain_union_hex(
                 hex, &tt, &delays, &walks, &cycles, &union, None, &query, 0, 1, 30, 30,
@@ -506,6 +506,7 @@ fn equal_journeys_from_two_stations_follow_the_same_rule_as_trains() {
             .unwrap();
             assert_eq!(shown.best_station_id, Some(best), "{mode:?} area {hex}");
             assert_eq!(shown.access_mode.as_deref(), Some(access));
+            assert_eq!(routes.uses_extra[hex], access == "cycle");
             let route = usize::from(routes.hex_routes[hex]);
             assert_eq!(routes.routes[route], shown.legs);
         }

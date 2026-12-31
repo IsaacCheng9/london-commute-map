@@ -16,7 +16,12 @@ use router_core::raptor::{DEFAULT_MAX_ROUNDS, QueryError, QueryMode, RaptorQuery
 use router_core::snapshot::{DelayTable, MAX_WALK_MINS, RentTable, Timetable, WalkTable};
 use wasm_bindgen::prelude::*;
 
-struct CycleAccess {
+/// Longest walk to a station when driving is allowed, as the chosen limit is
+/// for the drive.
+const DRIVE_MODE_MAX_WALK_MINS: u8 = 30;
+
+/// A second way to reach stations, such as cycling, beside walking.
+struct ExtraAccess {
     table: WalkTable,
     union_index: AccessUnionIndex,
 }
@@ -28,8 +33,9 @@ enum ResolvedAccess<'a> {
     },
     Union {
         walks: &'a WalkTable,
-        cycles: &'a WalkTable,
-        union_index: &'a AccessUnionIndex,
+        max_walk_mins: u8,
+        extra: &'a ExtraAccess,
+        mode: AccessMode,
     },
 }
 
@@ -103,7 +109,8 @@ pub struct WasmRouter {
     delays: DelayTable,
     walks: WalkTable,
     rents: RentTable,
-    cycles: Option<CycleAccess>,
+    cycles: Option<ExtraAccess>,
+    drives: Option<ExtraAccess>,
     /// Recent searches, with the latest used last.
     searches: RefCell<Vec<(SearchKey, Rc<SearchResult>)>>,
 }
@@ -134,6 +141,7 @@ impl WasmRouter {
             walks,
             rents,
             cycles: None,
+            drives: None,
             searches: RefCell::default(),
         })
     }
@@ -165,47 +173,62 @@ impl WasmRouter {
         Ok(result)
     }
 
-    /// Decode and validate an optional `h3_cycles.bin` table and precompute the
-    /// walk-and-cycle H3 union index.
-    pub fn load_cycles_slice(&mut self, cycles_bytes: &[u8]) -> Result<(), String> {
-        let table = WalkTable::from_bytes(cycles_bytes).map_err(|e| format!("cycles: {e}"))?;
+    /// Decode and validate an access table, and precompute its union with the
+    /// walking hexes.
+    fn decode_extra_access(&self, name: &str, bytes: &[u8]) -> Result<ExtraAccess, String> {
+        let table = WalkTable::from_bytes(bytes).map_err(|e| format!("{name}: {e}"))?;
         table
             .validate_against_timetable(&self.timetable)
-            .map_err(|e| format!("cycles/timetable mismatch: {e}"))?;
+            .map_err(|e| format!("{name}/timetable mismatch: {e}"))?;
         let union_index = AccessUnionIndex::build(&self.walks, &table);
-        self.cycles = Some(CycleAccess { table, union_index });
+        Ok(ExtraAccess { table, union_index })
+    }
+
+    /// Load an optional `h3_cycles.bin` table.
+    pub fn load_cycles_slice(&mut self, cycles_bytes: &[u8]) -> Result<(), String> {
+        self.cycles = Some(self.decode_extra_access("cycles", cycles_bytes)?);
         Ok(())
     }
 
-    fn resolve_access(&self, access_mode: u8) -> Result<ResolvedAccess<'_>, String> {
-        let parsed = AccessMode::from_u8(access_mode).ok_or_else(|| {
-            format!("invalid access_mode {access_mode} (expected 0=Walk, 1=Cycle, 2=WalkOrCycle)")
+    /// Load an optional `h3_drives.bin` table.
+    pub fn load_drives_slice(&mut self, drives_bytes: &[u8]) -> Result<(), String> {
+        self.drives = Some(self.decode_extra_access("drives", drives_bytes)?);
+        Ok(())
+    }
+
+    fn resolve_access(
+        &self,
+        access_mode: u8,
+        max_access_mins: u8,
+    ) -> Result<ResolvedAccess<'_>, String> {
+        let mode = AccessMode::from_u8(access_mode).ok_or_else(|| {
+            format!(
+                "invalid access_mode {access_mode} \
+                 (expected 0=Walk, 1=Cycle, 2=WalkOrCycle, 3=WalkOrDrive)"
+            )
         })?;
-        match parsed {
-            AccessMode::Walk => Ok(ResolvedAccess::Single {
-                mode: AccessMode::Walk,
-                table: &self.walks,
-            }),
-            AccessMode::Cycle => {
-                let cycles = self.cycles.as_ref().ok_or_else(|| {
-                    "cycling table not loaded; call load_cycles() first".to_owned()
-                })?;
-                Ok(ResolvedAccess::Single {
-                    mode: AccessMode::Cycle,
-                    table: &cycles.table,
-                })
+        let walks = &self.walks;
+        let (extra, name, max_walk_mins) = match mode {
+            AccessMode::Walk => return Ok(ResolvedAccess::Single { mode, table: walks }),
+            AccessMode::WalkOrDrive => (&self.drives, "drives", DRIVE_MODE_MAX_WALK_MINS),
+            _ => (&self.cycles, "cycles", max_access_mins),
+        };
+        let extra = extra
+            .as_ref()
+            .ok_or_else(|| format!("{name} table not loaded; call load_{name}() first"))?;
+        Ok(if mode == AccessMode::Cycle {
+            ResolvedAccess::Single {
+                mode,
+                table: &extra.table,
             }
-            AccessMode::WalkOrCycle => {
-                let cycles = self.cycles.as_ref().ok_or_else(|| {
-                    "cycling table not loaded; call load_cycles() first".to_owned()
-                })?;
-                Ok(ResolvedAccess::Union {
-                    walks: &self.walks,
-                    cycles: &cycles.table,
-                    union_index: &cycles.union_index,
-                })
+        } else {
+            ResolvedAccess::Union {
+                walks,
+                max_walk_mins,
+                extra,
+                mode,
             }
-        }
+        })
     }
 
     fn resolve_access_and_max(
@@ -223,22 +246,22 @@ impl WasmRouter {
                 "max_access_mins {max_access_mins} exceeds maximum {limit}"
             ));
         }
-        self.resolve_access(access_mode)
+        self.resolve_access(access_mode, max_access_mins)
     }
 
     /// Return the number of H3 hexes for the requested access mode.
     pub fn compute_num_hexes_for_access(&self, access_mode: u8) -> Result<usize, String> {
-        match self.resolve_access(access_mode)? {
+        match self.resolve_access(access_mode, 0)? {
             ResolvedAccess::Single { table, .. } => Ok(table.num_hexes()),
-            ResolvedAccess::Union { union_index, .. } => Ok(union_index.num_hexes()),
+            ResolvedAccess::Union { extra, .. } => Ok(extra.union_index.num_hexes()),
         }
     }
 
     /// Return the sorted H3 cell indices for the requested access mode.
     pub fn compute_hex_h3_indices_for_access(&self, access_mode: u8) -> Result<Vec<u64>, String> {
-        match self.resolve_access(access_mode)? {
+        match self.resolve_access(access_mode, 0)? {
             ResolvedAccess::Single { table, .. } => Ok(table.hex_h3_indices.clone()),
-            ResolvedAccess::Union { union_index, .. } => Ok(union_index.hex_h3_indices.clone()),
+            ResolvedAccess::Union { extra, .. } => Ok(extra.union_index.hex_h3_indices.clone()),
         }
     }
 
@@ -276,14 +299,15 @@ impl WasmRouter {
             )),
             ResolvedAccess::Union {
                 walks,
-                cycles,
-                union_index,
+                max_walk_mins,
+                extra,
+                ..
             } => Ok(project_monte_carlo_to_union_hexes(
                 times,
                 walks,
-                cycles,
-                union_index,
-                max_access_mins,
+                &extra.table,
+                &extra.union_index,
+                max_walk_mins,
                 max_access_mins,
             )),
         }
@@ -387,21 +411,29 @@ impl WasmRouter {
             }
             ResolvedAccess::Union {
                 walks,
-                cycles,
-                union_index,
-            } => explain_union_hex_from_results(
-                hex_index,
-                &self.timetable,
-                &self.delays,
-                walks,
-                cycles,
-                union_index,
-                Some(&self.rents),
-                plan,
-                times,
-                max_access_mins,
-                max_access_mins,
-            ),
+                max_walk_mins,
+                extra,
+                mode,
+            } => {
+                let mut exp = explain_union_hex_from_results(
+                    hex_index,
+                    &self.timetable,
+                    &self.delays,
+                    walks,
+                    &extra.table,
+                    &extra.union_index,
+                    Some(&self.rents),
+                    plan,
+                    times,
+                    max_walk_mins,
+                    max_access_mins,
+                );
+                // The core calls any second table cycling.
+                if mode == AccessMode::WalkOrDrive && exp.access_mode.as_deref() == Some("cycle") {
+                    exp.access_mode = Some("drive".to_owned());
+                }
+                exp
+            }
         })
     }
 
@@ -421,28 +453,32 @@ impl WasmRouter {
         let target_stops = [target_stop_id];
         let query = build_query(&target_stops, mode, time_mins, window_mask, max_changes)?;
         let (tables, num_hexes) = match access {
-            ResolvedAccess::Single { table, .. } => (vec![(table, None)], table.num_hexes()),
+            ResolvedAccess::Single { table, .. } => {
+                (vec![(table, None, max_access_mins)], table.num_hexes())
+            }
             ResolvedAccess::Union {
                 walks,
-                cycles,
-                union_index,
+                max_walk_mins,
+                extra: ExtraAccess { table, union_index },
+                ..
             } => (
                 vec![
-                    (walks, Some(union_index.walk_hex_to_union.as_slice())),
-                    (cycles, Some(union_index.cycle_hex_to_union.as_slice())),
+                    (
+                        walks,
+                        Some(union_index.walk_hex_to_union.as_slice()),
+                        max_walk_mins,
+                    ),
+                    (
+                        table,
+                        Some(union_index.cycle_hex_to_union.as_slice()),
+                        max_access_mins,
+                    ),
                 ],
                 union_index.num_hexes(),
             ),
         };
-        collect_hex_routes(
-            &self.timetable,
-            &self.delays,
-            &tables,
-            num_hexes,
-            &query,
-            max_access_mins,
-        )
-        .map_err(|e| e.to_string())
+        collect_hex_routes(&self.timetable, &self.delays, &tables, num_hexes, &query)
+            .map_err(|e| e.to_string())
     }
 
     /// Runs a single-pin Monte Carlo isochrone query and projects results to H3 hexes.
@@ -632,13 +668,22 @@ impl WasmRouter {
             .map_err(|err| JsValue::from_str(&err))
     }
 
+    /// Decode and load an optional `h3_drives.bin` (`LCMW` v1) access table,
+    /// whose times include parking.
+    #[wasm_bindgen]
+    pub fn load_drives(&mut self, drives_bytes: &[u8]) -> Result<(), JsValue> {
+        self.load_drives_slice(drives_bytes)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
     /// Return `true` when an optional cycling access table has been loaded.
     #[wasm_bindgen]
     pub fn has_cycles(&self) -> bool {
         self.cycles.is_some()
     }
 
-    /// Return the H3 hex count for `access_mode` (`0 = Walk`, `1 = Cycle`, `2 = WalkOrCycle`).
+    /// Return the H3 hex count for `access_mode` (`0 = Walk`, `1 = Cycle`,
+    /// `2 = WalkOrCycle`, `3 = WalkOrDrive`).
     #[wasm_bindgen]
     pub fn num_hexes_for_access(&self, access_mode: u8) -> Result<usize, JsValue> {
         self.compute_num_hexes_for_access(access_mode)
@@ -971,13 +1016,13 @@ mod tests {
                 router
                     .compute_num_hexes_for_access(bad_mode)
                     .unwrap_err()
-                    .contains("cycling table not loaded")
+                    .contains("cycles table not loaded")
             );
             assert!(
                 router
                     .compute_hex_h3_indices_for_access(bad_mode)
                     .unwrap_err()
-                    .contains("cycling table not loaded")
+                    .contains("cycles table not loaded")
             );
             assert!(
                 router
@@ -993,7 +1038,7 @@ mod tests {
                         None
                     )
                     .unwrap_err()
-                    .contains("cycling table not loaded")
+                    .contains("cycles table not loaded")
             );
             assert!(
                 router
@@ -1010,7 +1055,7 @@ mod tests {
                         None
                     )
                     .unwrap_err()
-                    .contains("cycling table not loaded")
+                    .contains("cycles table not loaded")
             );
         }
 
@@ -1024,19 +1069,19 @@ mod tests {
         // Reject invalid modes and walks longer than 45 minutes.
         assert!(
             router
-                .compute_num_hexes_for_access(3)
+                .compute_num_hexes_for_access(4)
                 .unwrap_err()
                 .contains("invalid access_mode")
         );
         assert!(
             router
-                .compute_hex_h3_indices_for_access(3)
+                .compute_hex_h3_indices_for_access(4)
                 .unwrap_err()
                 .contains("invalid access_mode")
         );
         assert!(
             router
-                .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 3, 15, None)
+                .compute_isochrone_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 10, 42, 4, 15, None)
                 .unwrap_err()
                 .contains("invalid access_mode")
         );
@@ -1056,7 +1101,7 @@ mod tests {
                     WINDOW_WEEKDAY_AM,
                     10,
                     42,
-                    3,
+                    4,
                     15,
                     None
                 )
@@ -1754,6 +1799,177 @@ mod tests {
         assert_eq!(union_exp.access_mode.as_deref(), Some("walk"));
         assert_eq!(union_exp.legs.len(), 1);
         assert_eq!(union_exp.legs[0].mode, Some(TransitMode::Bus));
+
+        // Add driving beside cycling: 4 minutes where walking takes 5, and 12
+        // minutes to an area that nobody can walk or cycle from.
+        let map = |router: &WasmRouter, access, limit| {
+            router.compute_isochrone_with_access(
+                hub,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                20,
+                42,
+                access,
+                limit,
+                None,
+            )
+        };
+        let others = |router: &WasmRouter| [0, 1, 2].map(|access| map(router, access, 15));
+        let before = others(&router);
+        assert!(
+            map(&router, 3, 15)
+                .unwrap_err()
+                .contains("drives table not loaded")
+        );
+        let drives = WalkTable {
+            flags: 0,
+            hex_h3_indices: vec![rail_hex, rail_hex + 2],
+            station_edge_offsets: vec![0, 0, 2],
+            edge_hex_ids: vec![0, 1],
+            edge_walk_mins: vec![4, 12],
+        };
+        assert!(router.load_drives_slice(b"BAD").is_err());
+        router
+            .load_drives_slice(&drives.to_bytes().unwrap())
+            .expect("load drives");
+        assert_eq!(others(&router), before);
+
+        // Give the way to the station and its minutes for each area. The limit
+        // is for the drive, so the walks stay when it is shorter than them.
+        for (limit, expected) in [
+            (
+                12,
+                [Some(("drive", 4)), Some(("walk", 3)), Some(("drive", 12))],
+            ),
+            (11, [Some(("drive", 4)), Some(("walk", 3)), None]),
+            (2, [Some(("walk", 5)), Some(("walk", 3)), None]),
+            (0, [Some(("walk", 5)), Some(("walk", 3)), None]),
+        ] {
+            let times = map(&router, 3, limit).unwrap();
+            let routes = router
+                .compute_hex_routes_with_access(hub, 0, 540, WINDOW_WEEKDAY_AM, 3, limit, None)
+                .unwrap();
+            for (hex, access) in expected.into_iter().enumerate() {
+                let exp = router
+                    .compute_hex_explanation_with_access(
+                        hex as u32,
+                        hub,
+                        0,
+                        540,
+                        WINDOW_WEEKDAY_AM,
+                        20,
+                        42,
+                        3,
+                        limit,
+                        None,
+                    )
+                    .unwrap();
+                assert_eq!(exp.access_mode.as_deref().zip(exp.walk_mins), access);
+                assert_eq!(exp.scheduled_mins, times.scheduled_mins[hex]);
+                assert_eq!(routes.hex_routes[hex] == NO_ROUTE, access.is_none());
+                let is_drive = access.is_some_and(|(mode, _)| mode == "drive");
+                assert_eq!(routes.uses_extra[hex], is_drive);
+            }
+        }
+    }
+
+    #[test]
+    fn drives_use_the_shortest_journey_within_the_half_hour_both_ways() {
+        // Two trains each from a station that people walk to and one that they
+        // drive to. The later one is slower, and going home runs the clock back.
+        let near = [[486, 524], [489, 540]];
+        let far = [[500, 530], [505, 539]];
+        let table = |hexes: &[u64], edges: [&[(u16, u8)]; 2]| WalkTable {
+            flags: 0,
+            hex_h3_indices: hexes.to_vec(),
+            station_edge_offsets: vec![
+                0,
+                edges[0].len() as u32,
+                edges.concat().len() as u32,
+                edges.concat().len() as u32,
+            ],
+            edge_hex_ids: edges.concat().iter().map(|edge| edge.0).collect(),
+            edge_walk_mins: edges.concat().iter().map(|edge| edge.1).collect(),
+        };
+        let walks = table(&[1, 2, 3], [&[(0, 10), (1, 10), (2, 10)], &[]]);
+        let drives = table(
+            &[1, 2, 3, 4],
+            [&[(2, 10)], &[(0, 12), (1, 18), (2, 19), (3, 20)]],
+        );
+        let delays = DelayTable {
+            flags: 0,
+            p_cancel_bps: vec![0],
+            delay_quantiles_s: vec![0; 9],
+        };
+        let rents = RentTable {
+            flags: 0,
+            hex_h3_indices: vec![],
+            median_rent_gbp: vec![],
+            median_rent_1bed_gbp: vec![],
+            median_rent_2bed_gbp: vec![],
+            median_rent_3bed_gbp: vec![],
+            median_price_k_gbp: vec![],
+            price_sales_count: vec![],
+            last_sold_days: vec![],
+        };
+        for mode in [0, 1] {
+            let mut b = TimetableBuilder::new();
+            let stops = ["Near", "Far", "Office"].map(|name| b.add_stop(name));
+            for (stop, trains) in stops.into_iter().zip([near, far]) {
+                for [leave, arrive] in trains {
+                    let (ends, times) = match mode {
+                        0 => (vec![stop, stops[2]], vec![leave, arrive]),
+                        _ => (vec![stops[2], stop], vec![1080 - arrive, 1080 - leave]),
+                    };
+                    let line = b.add_route("Line", TransitMode::NationalRail, 1, ends);
+                    b.add_trip(line, WINDOW_WEEKDAY_AM, 0, times.clone(), times);
+                }
+            }
+            let mut router = WasmRouter::from_snapshot_slices(
+                &b.build().unwrap().to_bytes().unwrap(),
+                &delays.to_bytes().unwrap(),
+                &walks.to_bytes().unwrap(),
+                &rents.to_bytes().unwrap(),
+            )
+            .unwrap();
+            router
+                .load_drives_slice(&drives.to_bytes().unwrap())
+                .unwrap();
+            let (stop, window) = (stops[2], WINDOW_WEEKDAY_AM);
+            let times = router
+                .compute_isochrone_with_access(stop, mode, 540, window, 5, 42, 3, 20, None)
+                .unwrap();
+            let routes = router
+                .compute_hex_routes_with_access(stop, mode, 540, window, 3, 20, None)
+                .unwrap();
+            // Drive if that is quicker. If it takes as long, drive only to a
+            // journey that reaches work later or leaves it sooner.
+            for (hex, (way, mins, total, leaves)) in [
+                ("drive", 12, 42, [488, 550]),
+                ("drive", 18, 48, [482, 550]),
+                ("walk", 10, 48, [476, 556]),
+                ("drive", 20, 50, [480, 550]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let id = hex as u32;
+                let exp = router
+                    .compute_hex_explanation_with_access(
+                        id, stop, mode, 540, window, 5, 42, 3, 20, None,
+                    )
+                    .unwrap();
+                let shown = (exp.access_mode.as_deref(), exp.walk_mins);
+                assert_eq!(shown, (Some(way), Some(mins)), "{mode} {hex}");
+                assert_eq!(exp.departure_mins, Some(leaves[usize::from(mode)]));
+                assert_eq!(routes.uses_extra[hex], way == "drive");
+                assert_eq!(routes.routes[usize::from(routes.hex_routes[hex])], exp.legs);
+                for found in [&times.scheduled_mins, &times.p50_mins, &times.p90_mins] {
+                    assert_eq!(found[hex], total);
+                }
+            }
+        }
     }
 
     #[test]
