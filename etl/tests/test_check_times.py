@@ -188,7 +188,7 @@ def test_accept_refuses_what_looks_wrong(
     assert json.loads(check.journeys.read_text()) == [_journey(time)]
 
 
-def test_a_refusal_is_not_a_wrong_time(
+def test_a_missing_answer_is_not_a_wrong_time(
     check: _Check, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Give up within the job's time limit, without showing the key."""
@@ -212,7 +212,7 @@ def test_an_engine_that_fails_is_not_a_wrong_time(check: _Check) -> None:
         assert "again later" not in summary and not check.asked
 
 
-def test_a_cut_off_answer_counts_as_a_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_cut_off_answer_counts_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """Turn it into the error that both kinds of download expect."""
 
     def cut_off(*_: Any, **__: Any) -> None:

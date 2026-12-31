@@ -349,7 +349,7 @@ uv run commute-etl crime build \
   --out ../data/crime.bin
 ```
 
-- By default, the command reads only the parts it needs of the 1.7 GB national archive, about 155 MB: three months from every force, and the latest `--months` (default `12`) from forces on the map. `--cache-dir` keeps them. `--police-source` also takes a local `.zip`, `.csv` or folder of CSVs.
+- By default, the command reads only the parts it needs of the 1.7 GB national archive, about 150 MB: three months from every force, and the latest `--months` (default `12`) from forces on the map. `--cache-dir` keeps them. `--police-source` also takes a local `.zip`, `.csv` or folder of CSVs.
 - `--population-source` downloads Census table TS001, or reads a local `.zip`, `.csv` or `.parquet` file.
 - An area with no recorded street crime uses the nearest census area (LSOA) within 1 km.
 

@@ -49,7 +49,7 @@ This map answers both at once: every area on one page, on an ordinary day and on
 - Add up rent, council tax and travel for the days you go to the office, with your railcard or station parking, and see typical sold prices
 - Open homes to rent there on Rightmove, Zoopla or OpenRent
 - See what stands out in a sentence, and check crime, green space, pubs, restaurants, cafés, broadband, air quality, noise and flood risk
-- Find the three nearest parks, supermarkets, gyms, schools, GPs and hospitals by name, on foot or, if you drive, by car where that's quicker
+- Find the three nearest parks, supermarkets, convenience stores, gyms, schools, GPs and hospitals by name, on foot or, if you drive, by car where that's quicker
 - See who lives nearby, by age, families and private renting
 - Time Saturday trips to Soho, Shoreditch, Heathrow, Gatwick and up to three places of your own, plus the late trip and last train home from Soho
 - Expand the details over most of the map on a computer. They stay open while you change the settings
@@ -170,7 +170,7 @@ Buses add about 85,000 trips to those 20,000, and take the timetable from 440,00
 - About 20,000 bus stops are merged into 8,300, one for each hexagon of a grid about 350 m across
 - From each place, you can walk to only one stop of each route and direction, because more walks would slow every search
 
-A map with buses takes about 20 ms by the timetable, or a third of a second with 50 simulated days.
+A map with buses takes about 20 ms by the timetable, or a third to half a second with 50 simulated days.
 
 ### Shrinking 24 MB of Timetables and Walks to 3.2 MB
 
@@ -182,7 +182,7 @@ Police forces publish street crime as one zip of 1.7 GB, but the map needs only 
 
 ### Not Publishing a Broken Map
 
-The data updates itself every week, and a source can lose a whole line without any error. Before a new map goes live, the engine works out journeys to three workplaces with the old data and the new. If over 30% of areas move by more than 4 minutes for any of them, or over 2% lose their route, the old map stays. So it does if any line loses nearly all of its weekday trains. A separate check compares 30 journeys with TfL's planner every month.
+The data updates itself every week, and a source can lose a whole line without any error. Before a new map goes live, the engine works out journeys to three workplaces with the old data and the new. If over 30% of areas move by more than 4 minutes for any of them, or over 2% lose their route, the old map stays. It also stays if any line loses nearly all of its weekday trains. A separate check compares 30 journeys with TfL's planner every month.
 
 ## Run It Locally
 
