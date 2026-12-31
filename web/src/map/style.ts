@@ -3,6 +3,7 @@ import maplibregl, {
   type StyleSpecification,
 } from "maplibre-gl";
 import { Protocol } from "pmtiles";
+import { loadStreetTiles, streetTilesAllowed } from "./streetTiles";
 
 /** The names of towns and districts, which the map's colours go under. */
 export const PLACE_NAMES_LAYER_ID = "places-labels";
@@ -15,6 +16,14 @@ const IS_CITY_OR_TOWN: ExpressionSpecification = [
   false,
 ];
 
+/**
+ * The list of tiles takes about 100 ms on home broadband, 410 at 50 Mbit/s with
+ * long delays, and 690 on slow 4G.
+ */
+const SLOW_LIST_MS = 500;
+/** Longer than the first map's data takes on slow 4G, in milliseconds. */
+const LONGEST_TILE_WAIT_MS = 10_000;
+
 let pmtilesProtocolRegistered = false;
 
 /**
@@ -25,7 +34,26 @@ export function registerPmtilesProtocol(): void {
     return;
   }
   const protocol = new Protocol();
-  maplibregl.addProtocol("pmtiles", protocol.tile);
+  maplibregl.addProtocol("pmtiles", async (request, controller) => {
+    // The list of tiles is small and comes first, so time the connection by it.
+    if (request.type === "json") {
+      const list = await protocol.tile(request, controller);
+      // Ask the browser, as a timer here would count time when the page is busy.
+      const [download] = performance.getEntriesByName(
+        request.url.replace("pmtiles://", ""),
+      );
+      // When it is quick or saved from last time, waiting would only put the
+      // streets behind the work of colouring the areas.
+      if (download && download.duration < SLOW_LIST_MS) loadStreetTiles();
+      return list;
+    }
+    await streetTilesAllowed;
+    // Skip any tile that the map moved away from in the meantime.
+    controller.signal.throwIfAborted();
+    return protocol.tile(request, controller);
+  });
+  // Show the streets even if the data stalls.
+  setTimeout(loadStreetTiles, LONGEST_TILE_WAIT_MS);
   pmtilesProtocolRegistered = true;
 }
 
