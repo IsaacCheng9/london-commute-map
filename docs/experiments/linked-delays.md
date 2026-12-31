@@ -6,7 +6,7 @@
 
 The map times each journey on many simulated days, and its 'bad day' is the time that 9 days in 10 beat or match. If every train were late separately, one in a busy service would nearly always be on time, and bad days could look too easy.
 
-[#74](https://github.com/IsaacCheng9/london-commute-map/pull/74) set out to fix that by linking the trains on a line, so that they tend to be late on the same days. It gave the example of a busy bus road, where a bad day added 4 minutes although a single bus would be 7 late. The strength of the link runs from 0 (separate) to 1 (all equally unlucky). It was set to 0.75, and the pull request doesn't say why.
+[#74](https://github.com/IsaacCheng9/london-commute-map/pull/74) set out to fix that by linking trains that share the same delay figures, such as those on a Tube line, so that they tend to be late on the same days. It gave the example of a busy bus road, where a bad day added 4 minutes although a single bus would be 7 late. The strength of the link runs from 0 (separate) to 1 (all equally unlucky). It was set to 0.75, and the pull request doesn't say why.
 
 ## The Test
 
@@ -43,11 +43,11 @@ To check, one more version stopped people catching any train that was due before
 | **All journeys by rail** | | |
 | #74's engine | 7.8 | 8.2 |
 | Today's engine | 8.7 | 8.2 |
-| Today's engine, without late earlier trains | 9.3 | 10.3 |
+| Today's engine, if nobody can catch an earlier train running late | 9.3 | 10.3 |
 | **347 journeys on one bus, the case behind #74** | | |
 | #74's engine | 3.5 | 4.5 |
 | Today's engine | 5.3 | 4.9 |
-| Today's engine, without late earlier buses | 6.3 | 7.2 |
+| Today's engine, if nobody can catch an earlier bus running late | 6.3 | 7.2 |
 
 So #74 was right about trips to work at the time. For trips home, the link already shortened bad days in its own engine, from 7.6 minutes to 6.5 by rail. Its test missed that, as no bus on its made-up road ran before the person set off.
 
@@ -55,13 +55,13 @@ Two other explanations didn't hold up. Journeys with changes have more ways to g
 
 ## Is It Worth Keeping?
 
-Not as it is. It does the opposite of its job, and nothing shows how strong it should be. But nothing shows that real delays are separate either, and switching would move the average by under a minute, so nothing has changed yet. The sensible order is to check bad days against real trains first. If they look too short, a bad day should have longer gaps or slower trains, not just later ones. If they look right without the link, remove it.
+Not as it is. It does the opposite of its job, and nothing shows how strong it should be. But nothing shows that real delays are separate either, and switching would move the average by under a minute, so nothing has changed yet. The sensible order is to check bad days against real trains first, with the [script that already exists](../../etl/README.md#checking-the-maps-bad-days). It can show that they are badly wrong, and if they are too short, a bad day should have longer gaps or slower trains, not just later ones. It can't choose between linked and separate delays, which are too close together. For that, we need to see whether a line's trains really are late on the same days. If they aren't, remove the link.
 
 ## What This Doesn't Show
 
 - **Whether real trains are late together.** The delay figures can't say. Most Tube ones turn a whole line's status into minutes, National Rail ones are averages for each company, and bus ones were set by hand. Only one day of live trains at every station had been recorded, which is far too little.
-- **That the version without late earlier trains is right.** It was only a test. Real people do catch a late train that is standing there.
-- **A single line of buses.** All of London's buses share one set of delays, so the link makes them all late together. Linking each route separately gave the same average for trips to work, 9.0 minutes.
+- **That people can't catch an earlier train running late.** That version was only a test. Real people do catch a late train that is standing there.
+- **Links within one route only.** All of London's buses share one set of delays, and so do most of a National Rail company's trains, so the link makes all of them late together. Linking each bus route separately gave the same average for trips to work, 9.0 minutes. We didn't test that for National Rail.
 
 It would be worth another look after about three months of [recorded weekdays](../../recorder/README.md). With one bad day in ten, that gives each line about six, enough to see whether its trains are late on the same days and whether the gaps between them grow. The recordings leave out buses and National Rail, which need their own daily figures.
 
