@@ -14,11 +14,11 @@ const DRAWINGS: Readonly<Record<TransitMode, ReactNode>> = {
       <path d="M3 7h10M5.5 9.5h.01M10.5 9.5h.01M5 12l-1.5 2.5M11 12l1.5 2.5" />
     </>
   ),
-  // A train in a tunnel.
+  // The domed front of a Tube train, with its middle door.
   tube: (
     <>
-      <path d="M1.5 14.5V8a6.5 6.5 0 0 1 13 0v6.5" />
-      <Solid d="M4.5 14V8.5a3.5 3.5 0 0 1 7 0V14zM6 10.5h4V8.3H6z" />
+      <Solid d="M2 13V7.5a6 6 0 0 1 12 0V13zM3.6 9h2.7V3.5a4.4 4.4 0 0 0-2.7 3.9zM12.4 9H9.7V3.5a4.4 4.4 0 0 1 2.7 3.9zM7.3 3.6h1.4v5.4h-1.4zM3.7 11a.9.9 0 1 0 1.8 0 .9.9 0 1 0-1.8 0zM10.5 11a.9.9 0 1 0 1.8 0 .9.9 0 1 0-1.8 0z" />
+      <path d="M1.5 15h13" strokeWidth="1.4" />
     </>
   ),
   // The sloping nose of a long train, from the side.
@@ -28,18 +28,19 @@ const DRAWINGS: Readonly<Record<TransitMode, ReactNode>> = {
       <path d="M1 14.2h14" />
     </>
   ),
-  // A train with its power arms up.
+  // The square front of a full-size train, with its power arm up.
   overground: (
     <>
-      <path d="M5 1l3 2.5L11 1M3 8.5h10M1.5 15.2h13" />
-      <path d="M5.5 4h5A2.5 2.5 0 0 1 13 6.5v4a2.5 2.5 0 0 1-2.5 2.5h-5A2.5 2.5 0 0 1 3 10.5v-4A2.5 2.5 0 0 1 5.5 4z" />
+      <Solid d="M4 3.4h8a1.8 1.8 0 0 1 1.8 1.8V13H2.2V5.2A1.8 1.8 0 0 1 4 3.4zM3.8 5.1v3.5h8.4V5.1zM3.7 10.9a.9.9 0 1 0 1.8 0 .9.9 0 1 0-1.8 0zM10.5 10.9a.9.9 0 1 0 1.8 0 .9.9 0 1 0-1.8 0z" />
+      <path d="M5.2.8L8 2.8 10.8.8" strokeWidth="1.3" />
+      <path d="M1.5 15h13" strokeWidth="1.4" />
     </>
   ),
-  // A train on a raised track.
+  // A train crossing a bridge, as much of the DLR is above the street.
   dlr: (
     <>
-      <Solid d="M4.5 1h7A1.5 1.5 0 0 1 13 2.5v6H3v-6A1.5 1.5 0 0 1 4.5 1zM4.8 3v2.5h6.4V3z" />
-      <path d="M1 10.8h14M8 11v4" />
+      <Solid d="M2.2.6h11.6a1.8 1.8 0 0 1 1.8 1.8v5H.4v-5A1.8 1.8 0 0 1 2.2.6zM2.2 2.4h3v2.6h-3zM6.5 2.4h3v2.6h-3zM10.8 2.4h3v2.6h-3z" />
+      <Solid d="M.2 8.9h15.6v6.6h-2.6a5.2 4.6 0 0 0-10.4 0H.2z" />
     </>
   ),
   // The front of a double-decker, with its mirrors out.
