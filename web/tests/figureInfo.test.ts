@@ -40,6 +40,10 @@ it("describes the figure on focus and consumes only the first Escape", () => {
   }
 });
 
+it("says which journeys home the times leave out", () => {
+  expect(notes.times).toContain("the map's timetable ends at 21:00");
+});
+
 it("toggles by click and dismisses on blur or outside press", () => {
   const button = setup();
   button.click();

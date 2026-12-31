@@ -1256,8 +1256,9 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "P90 has no time because a bad day means reaching work over 45 minutes after your chosen time, or not at all.",
     );
     expect(text({ p50Mins: null, p90Mins: null }, "evening")).toContain(
-      "P50 and P90 have no time because even a typical day means getting home over 90 minutes later than planned, or not at all.",
+      "P50 and P90 have no time because even a typical day means getting home over 90 minutes later than planned, or not at all. The map's timetable ends at 21:00, so later trains aren't counted.",
     );
+    expect(late).not.toContain("21:00");
     // An area that no train serves has no late journey to explain.
     const none = { scheduledMins: null, p50Mins: null, p90Mins: null };
     for (const times of [{}, none]) {

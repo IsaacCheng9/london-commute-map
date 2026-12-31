@@ -726,6 +726,17 @@ describe("CommuteMapController attribution and scale controls", () => {
     );
     expect(hover(0)).toBe(`${usual} \u00b7 Total not known`);
     expect(hover(-1)).toBe(usual);
+
+    // Say why a time is missing, as the card does.
+    const hoverMissing = (scheduledMins: number) => {
+      mockState.onListeners.get("mousemove")?.({
+        point: { x: 100, y: 120 },
+        features: [showHex(controller, { activeMins: -1, scheduledMins })],
+      });
+      return container.querySelector(".map-tooltip")!.textContent;
+    };
+    expect(hoverMissing(48)).toMatch(/^Too late to time/);
+    expect(hoverMissing(-1)).toMatch(/^Unreachable/);
     controller.dispose();
   });
 

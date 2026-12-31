@@ -470,6 +470,18 @@ export function formatQuickTripLabel(
   return `${name} (${formatReliabilityLabel(mode)})`;
 }
 
+/**
+ * Format a commute time. Where one is missing but the Scheduled time is known,
+ * delays make the journey too late rather than impossible.
+ */
+export function formatCommuteMins(
+  mins: number | null | undefined,
+  scheduledMins: number | null = null,
+): string {
+  if (typeof mins === "number") return `${mins} min`;
+  return scheduledMins === null ? "Unreachable" : "Too late to time";
+}
+
 /** Format a quick trip time, stating plainly when no route exists. */
 export function formatQuickTripMins(mins: number | null): string {
   return mins === null ? "No route" : `${mins}m`;

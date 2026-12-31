@@ -14,6 +14,7 @@ import {
   RELIABILITY_MODES,
   SATURDAY_HOME_LABEL,
   formatClockMins,
+  formatCommuteMins,
   formatQuickTripLabel,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
@@ -203,10 +204,6 @@ function describeRoute(legs: readonly RouteLeg[], walkMins?: number): string {
 }
 
 const LOADING = "Loading\u2026";
-
-function formatMinutes(value: number | null): string {
-  return value === null ? "Unreachable" : `${value} min`;
-}
 
 function getExplanationMinutes(
   exp: HexExplanation,
@@ -610,7 +607,7 @@ export class HexInspectorCard {
 
     for (const { mode, mins, delta } of this.timeButtons) {
       const value = getExplanationMinutes(explanation, mode);
-      mins.textContent = formatMinutes(value);
+      mins.textContent = formatCommuteMins(value);
       if (
         mode !== "scheduled" &&
         value !== null &&
