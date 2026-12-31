@@ -47,7 +47,7 @@ The first map waits only for the engine, `manifest.json` and the [four core file
 | `crime.bin` | `hasCrime` | After the first map | No crime figures |
 | `neighbourhood.bin` | `hasNeighbourhood` | After the first map | No neighbourhood figures, council tax or listing links |
 | `timetable_buses.bin`, `h3_walks_buses.bin` | `hasBuses` | After those three | Trains only |
-| `h3_drives.bin` | `hasDrives` | When someone chooses `Drive` | Goes back to the previous choice and says so. Choosing `Drive` again retries |
+| `h3_drives.bin` | `hasDrives` | When someone ticks `Drive` | Clears `Drive`, keeps the other ways and says so. Ticking `Drive` again retries |
 | `places.bin` | `placesSha256` | When an area is opened or compared | Walking times without place names. It tries again at the next drawing |
 | `timetable_late.bin` | `hasLateTrains` | When an area is opened or compared | No last train home |
 
@@ -72,7 +72,7 @@ Times run from door to door: the walk, cycle or drive to a station, getting to t
 - **To work:** `Arrive by` runs from 07:30 to 10:00 (09:00 by default). Of the journeys that arrive in the 30 minutes up to that time, the map takes the shortest, so a slow train that leaves a few minutes later doesn't win.
 - **Home:** `Leave at` runs from 16:30 to 19:30 (17:30 by default), and the map takes the shortest journey that leaves in the 30 minutes after it.
 - **Avoiding waits:** it takes a journey that arrives sooner, or leaves work later, if that saves time. It therefore rarely counts a wait at a change just to fit the 30 minutes.
-- **On foot:** walking all the way is estimated at 4.8 km/h over 1.3 times the straight line. If that takes 30 minutes or less, no commute shows as longer. Walks of up to 35 minutes also appear as an alternative. Raising `Max Walk` past either number raises it too.
+- **On foot:** walking all the way is estimated at 4.8 km/h over 1.3 times the straight line. If that takes 30 minutes or less, no commute shows as longer. Walks of up to 35 minutes also appear as an alternative. Raising `Max Time to Station` past either number raises it too.
 - **Two workplaces:** each area shows the longer of the two commutes.
 
 ### Typical and Bad Days
@@ -87,9 +87,10 @@ The page calls the three kinds of day `Scheduled`, `Typical day` and `Bad day`. 
 
 ### Getting to the Station
 
-- **`Walk`** allows 5 to 45 minutes (30 by default). `Cycle` and `Both` stop at 30.
-- **`Drive`** takes you to a station outside London that has a car park if that saves at least 10 minutes over walking up to 30 minutes to any station, or if there is no route on foot. The timetable decides, and the `Typical day` and `Bad day` times then go the same way, as you can't tell in the morning what kind of day it will be. Each of two workplaces has its own choice. The limit of up to 20 minutes covers the drive and 5 minutes to park and walk in. Drive times leave out traffic on the day, even on a `Bad day`, and whether the car park is full.
-- **Parking** starts at a typical £8 for each office day, and is added to the travel cost of areas whose route uses the car. Enter your own price under `Drive` (`parking=7.5` in the URL), or 0 if someone drops you off. Two workplaces pay once a day, as if you share the car. Petrol isn't included.
+- **`Walk`, `Cycle` and `Drive`** can be ticked in any mix, and the map uses the quickest for each area. At least one stays ticked. The opening screen borrows the same boxes. Links say `access=walk,drive`, or `access=drive-only` for driving alone, because `access=drive` in older links also allowed walking.
+- **`Max Time to Station`** covers whichever way an area uses, from 5 minutes to 45 for walking, 30 for cycling or 20 for driving, where the data stops. In a mix, the shorter ones stop at their own end. It starts at 30, or 20 for `Drive` alone.
+- **`Drive`** takes you to a station outside London that has a car park. With another way ticked, it is used only if it saves at least 10 minutes, or if the other ways have no route. On its own, it leaves out most of London. The timetable decides, and the `Typical day` and `Bad day` times then go the same way, as you can't tell in the morning what kind of day it will be. Each of two workplaces has its own choice. Its time includes 5 minutes to park and walk in. Drive times leave out traffic on the day, even on a `Bad day`, and whether the car park is full.
+- **Parking** starts at a typical £8 for each office day, and is added to the travel cost of areas whose route uses the car. Enter your own price while `Drive` is ticked (`parking=7.5` in the URL), or 0 if someone drops you off. Two workplaces pay once a day, as if you share the car. Petrol isn't included.
 - **`Walking`** offers `Slower` (4.2 km/h, the average in TfL's answers), `Normal` (4.8 km/h) and `Faster` (5.5 km/h). It changes the walks from home to a station, from a station to a searched or dropped workplace, and all the way on foot. Changes, platform times, a `Walk from station to office` and walks to parks or shops keep their usual times.
 - The data holds whole minutes and stops at 45 minutes, or 15 for buses, at normal speed. So a changed speed can be a minute out, and with `Faster` and a limit over 39 minutes, some areas you could reach are missing.
 
@@ -97,7 +98,7 @@ The page calls the three kinds of day `Scheduled`, `Typical day` and `Bad day`. 
 
 - **`Changes`** can be limited to none, one or two. The engine finds the best route within the limit, and an area without one turns grey. Any bus, tram or boat counts as boarding again, a walk between stations is part of a change, and with two workplaces the limit applies to each. Up to three changes are possible.
 - **`Include buses`** turns off the buses in TfL's timetables. Walks to and from a bus stop can take up to 15 minutes.
-- **`High-speed trains`** turns off Southeastern's trains to and from St Pancras, which are quicker but cost more. An area uses one only if it saves time in the chosen view, and its details then also give the quickest route without them. With `Drive`, areas that walk to the station are compared with other walks, and an area that drives to one never swaps to a walk instead. The map, limits and ranking use the route shown.
+- **`High-speed trains`** turns off Southeastern's trains to and from St Pancras, which are quicker but cost more. An area uses one only if it saves time in the chosen view, and its details then also give the quickest route without them. With `Drive` ticked, areas that walk or cycle to the station are compared with routes that don't drive, and an area that drives to one never swaps to another way instead. The map, limits and ranking use the route shown.
 - **`Train & tube lines`** draws the lines and stations in the timetable. National Rail companies share one thin line. Where a fast train skips stations, the map draws the stopping trains' route if it is at most 1.3 times as long.
 
 ### Workplaces
@@ -150,7 +151,7 @@ Area details say which trains in the journey have it. `Some trains` means that t
 Area details and the comparison say when to leave work for the last train on a weeknight, rounded down to 5 minutes and allowing for your walks and changes.
 
 - It comes from one night's timetable, Monday to Thursday, so engineering work can move the real one. Buses don't count.
-- From a searched or dropped workplace, any station within a 30-minute walk counts. With `Drive`, only stations you can walk home from do, as your car may be parked at another one.
+- From a searched or dropped workplace, any station within a 30-minute walk counts. With `Drive`, only stations you can walk or, if ticked, cycle home from do, as your car may be parked at another one.
 - A last train that takes over 30 minutes longer than the usual late one is skipped for the one before.
 - Where trains keep running after 02:15, it says how far apart they are instead. With two workplaces, it covers the first.
 - Nothing shows within walking distance of work or near the same station.

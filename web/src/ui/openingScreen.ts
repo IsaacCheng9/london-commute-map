@@ -9,7 +9,8 @@ const HTML = `
     <h2 id="opening-title" tabindex="-1" autofocus>Where do you work?</h2>
     <p id="opening-lead">This map shows how long it takes to get to work from areas in and around London, allowing for delays, and what homes there cost to rent.</p>
     <div class="opening-screen__chosen" role="status"></div>
-    <h3>Limits (optional)</h3>
+    <h3 id="opening-access">How would you get to the station?</h3>
+    <h3 id="opening-limits">Limits (optional)</h3>
   </div>
   <footer class="welcome-guide__footer">
     <button type="button" class="home-link">Just show me the map</button>
@@ -36,10 +37,11 @@ export class OpeningScreen {
     this.dialog.innerHTML = HTML;
     const gaps = essentials.map(() => document.createComment(""));
     essentials.forEach((control, index) => control.replaceWith(gaps[index]!));
-    const [caption, presets, ...limits] = essentials;
+    const [caption, presets, access, ...limits] = essentials;
     this.caption = caption!;
     this.find(".opening-screen__chosen").before(searchContainer, presets!);
-    this.find("h3").after(...limits);
+    this.find("#opening-access").after(access!);
+    this.find("#opening-limits").after(...limits);
     search.clear("workplace");
 
     this.find(".home-link").addEventListener("click", () => this.dialog.close());
@@ -75,8 +77,8 @@ export class OpeningScreen {
     }
     const chosen = this.find(".opening-screen__chosen");
     chosen.replaceChildren("Your workplace: ", this.caption);
-    // Put a phone's keyboard away after a search, and move on to the limits.
-    if (searched) this.find("#cutoff-slider").focus();
+    // Put a phone's keyboard away after a search, and move on to the next question.
+    if (searched) this.find(".access-ways input").focus();
     return !hubId || hubId !== current.hubId;
   }
 

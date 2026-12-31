@@ -208,7 +208,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(count.textContent).toBe("");
     for (const selector of [
       ".quick-trips",
-      ".segmented-control--access",
+      ".access-ways",
       "#max-access-slider",
       ".bus-toggle",
       ".transit-lines-toggle",
@@ -279,7 +279,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(count.textContent).toBe("");
-    const drive = { accessMode: "drive", maxAccessMins: 20 } as const;
+    const drive = { accessMode: "walk,drive" } as const;
     panel.update({ ...state, ...drive, parkingGbp: 5 }, EMPTY_SUMMARY);
     expect(count.textContent).toBe("2 changed");
     // Another setting that changes must not replace a half-typed price.
@@ -1008,30 +1008,20 @@ describe("ControlPanel mobile bottom sheet", () => {
     });
   });
 
-  it("renders Station Access toggle, disables cycle options when hasCycles is false, and updates max access slider and labels", () => {
+  it("ticks any mix of ways to the station, and says how they combine", () => {
     const { container, handlers, panel, state, summaryEl } = createPanel();
-
-    const accessGroup = container.querySelector<HTMLElement>(
-      '.segmented-control--access[aria-label="Station Access"]',
-    )!;
-    expect(accessGroup).not.toBeNull();
-    const walkBtn = accessGroup.querySelector<HTMLButtonElement>(
-      'button[data-access-mode="walk"]',
-    )!;
-    const cycleBtn = accessGroup.querySelector<HTMLButtonElement>(
-      'button[data-access-mode="cycle"]',
-    )!;
-    const bothBtn = accessGroup.querySelector<HTMLButtonElement>(
-      'button[data-access-mode="both"]',
-    )!;
-
-    expect(walkBtn.textContent).toBe("Walk");
-    expect(cycleBtn.textContent).toBe("Cycle");
-    expect(bothBtn.textContent).toBe("Both");
-    expect(bothBtn.title).toBe("Walk or cycle to station");
-    expect(walkBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(cycleBtn.disabled).toBe(false);
-    expect(bothBtn.disabled).toBe(false);
+    const boxes = [...container.querySelectorAll<HTMLInputElement>(".access-ways input")];
+    const [walk, cycle, drive] = boxes as [HTMLInputElement, HTMLInputElement, HTMLInputElement];
+    const note = () => container.querySelector(".access-ways p")!.textContent;
+    const ticked = () => boxes.map((box) => box.checked);
+    expect(boxes.map((box) => box.labels![0]!.textContent)).toEqual([
+      "Walk",
+      "Cycle",
+      "Drive",
+    ]);
+    expect(ticked()).toEqual([true, false, false]);
+    expect(boxes.some((box) => box.disabled)).toBe(false);
+    expect(note()).toBe("The map uses the quickest way you tick.");
 
     const slider = container.querySelector<HTMLInputElement>(
       "#max-access-slider",
@@ -1043,13 +1033,13 @@ describe("ControlPanel mobile bottom sheet", () => {
     const resetBtn = container.querySelector<HTMLButtonElement>(
       ".header-action-btn--reset",
     )!;
-
-    expect(slider.min).toBe("5");
-    expect(slider.max).toBe("45");
-    expect(slider.step).toBe("5");
-    expect(slider.value).toBe("30");
-    expect(sliderLabel.textContent).toBe("Max Walk");
-    expect(sliderLabel.title).toBe("Max Walk to Station");
+    expect([slider.min, slider.max, slider.step, slider.value]).toEqual([
+      "5",
+      "45",
+      "5",
+      "30",
+    ]);
+    expect(sliderLabel.textContent).toBe("Max Time to Station");
     expect(sliderValue.textContent).toBe("30 mins");
     expect(resetBtn.disabled).toBe(true);
 
@@ -1062,71 +1052,52 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(slider.value).toBe("30");
     expect(resetBtn.disabled).toBe(true);
 
-    // Clicking access buttons invokes onAccessModeChange.
-    cycleBtn.click();
-    expect(handlers.onAccessModeChange).toHaveBeenCalledWith("cycle");
-    bothBtn.click();
-    expect(handlers.onAccessModeChange).toHaveBeenCalledWith("both");
+    // Keep the last one ticked, and tell screen readers why.
+    walk.click();
+    expect(handlers.onAccessModeChange).not.toHaveBeenCalled();
+    expect(walk.checked).toBe(true);
+    expect(note()).toBe("Keep at least one way ticked.");
+    expect(container.querySelector(".access-ways p")!.getAttribute("role")).toBe("status");
+    drive.click();
+    expect(handlers.onAccessModeChange).toHaveBeenLastCalledWith("walk,drive");
+    cycle.click();
+    expect(handlers.onAccessModeChange).toHaveBeenLastCalledWith("walk,cycle,drive");
 
-    // Scrubbing max access slider invokes onMaxAccessMinsChange.
     slider.value = "15";
     slider.dispatchEvent(new Event("input"));
     expect(handlers.onMaxAccessMinsChange).toHaveBeenCalledWith(15);
 
-    // Updating state updates dynamic label, slider value, reset button, and mobile summary.
-    panel.update(
-      { ...state, accessMode: "cycle", maxAccessMins: 30 },
-      EMPTY_SUMMARY,
-    );
-    expect(cycleBtn.getAttribute("aria-pressed")).toBe("true");
+    const show = (more: Partial<AppState>) => {
+      panel.update({ ...state, drivesReady: true, ...more }, EMPTY_SUMMARY);
+      return summaryEl.textContent.replace("King's Cross \u00b7 Bad day \u00b7 60m", "");
+    };
+    expect(show({ accessMode: "cycle" })).toBe(" \u00b7 Cycle");
+    expect(ticked()).toEqual([false, true, false]);
     expect(slider.max).toBe("30");
-    expect(sliderLabel.textContent).toBe("Max Cycle");
-    expect(sliderLabel.title).toBe("Max Cycle to Station");
-    expect(sliderValue.textContent).toBe("30 mins");
     expect(resetBtn.disabled).toBe(false);
-    expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 Bad day \u00b7 60m \u00b7 Cycle",
+    expect(show({ accessMode: "walk", maxAccessMins: 15 })).toBe(" \u00b7 \u226415m walk");
+    expect(show({ accessMode: "walk,cycle", maxAccessMins: 10 })).toBe(
+      " \u00b7 \u226410m walk or cycle",
+    );
+    expect(show({ accessMode: "walk,cycle", maxAccessMins: 45 })).toContain("45m");
+    expect(note()).toBe(
+      "The map uses the quickest way you tick. Cycle rides take up to 30 min.",
     );
 
-    panel.update(
-      { ...state, accessMode: "both", maxAccessMins: 30 },
-      EMPTY_SUMMARY,
+    expect(show({ accessMode: "walk,cycle,drive" })).toBe(" \u00b7 Walk, cycle or drive");
+    expect(ticked()).toEqual([true, true, true]);
+    expect(slider.max).toBe("45");
+    expect(note()).toBe(
+      "The map uses the quickest way you tick, but drives only if that saves at least 10 min. Only stations outside London have driving times. Drives take up to 20 min, including 5 min to park and walk in. Parking is often about \u00a38 a day.",
     );
-    expect(bothBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(slider.max).toBe("30");
-    expect(sliderLabel.textContent).toBe("Max Access");
-    expect(sliderLabel.title).toBe("Max Access to Station");
-    expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 Bad day \u00b7 60m \u00b7 Walk/Cycle",
-    );
+    show({ accessMode: "drive", maxAccessMins: 15 });
+    expect(slider.max).toBe("20");
+    expect(note()).toMatch(/leaves out most of London. To see it, tick Walk or Cycle too. Drives take up to 15 min/);
 
-    panel.update(
-      { ...state, accessMode: "walk", maxAccessMins: 15 },
-      EMPTY_SUMMARY,
-    );
-    expect(sliderLabel.textContent).toBe("Max Walk");
-    expect(sliderLabel.title).toBe("Max Walk to Station");
-    expect(sliderValue.textContent).toBe("15 mins");
-    expect(resetBtn.disabled).toBe(false);
-    expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 Bad day \u00b7 60m \u00b7 \u226415m walk",
-    );
-
-    panel.update(
-      { ...state, accessMode: "cycle", maxAccessMins: 20 },
-      EMPTY_SUMMARY,
-    );
-    expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 Bad day \u00b7 60m \u00b7 \u226420m cycle",
-    );
-
-    panel.update(
-      { ...state, accessMode: "both", maxAccessMins: 10 },
-      EMPTY_SUMMARY,
-    );
-    expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 Bad day \u00b7 60m \u00b7 \u226410m walk/cycle",
-    );
+    // Leave the boxes in place without the data, and say why they are off.
+    show({ hasCycles: false, hasDrives: false });
+    expect(boxes.map((box) => box.disabled)).toEqual([false, true, true]);
+    expect(note()).toContain("This map has no cycling or driving times.");
 
     // Offer a labelled menu for changes, and name the choice in the summary.
     const changes = container.querySelector<HTMLSelectElement>(
@@ -1160,19 +1131,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     ]);
     panel.update(state, EMPTY_SUMMARY);
     expect(changes.selectedOptions[0]!.text).toBe("Any");
-
-    // When hasCycles is false, Cycle and Walk or Cycle are disabled with tooltip, while Walk remains enabled.
-    panel.update(
-      { ...state, hasCycles: false, accessMode: "walk", maxAccessMins: 30 },
-      EMPTY_SUMMARY,
-    );
-    expect(walkBtn.disabled).toBe(false);
-    expect(walkBtn.title).toBe("");
-    expect(cycleBtn.disabled).toBe(true);
-    expect(cycleBtn.title).toBe("Cycling data unavailable in this snapshot");
-    expect(bothBtn.disabled).toBe(true);
-    expect(bothBtn.title).toBe("Cycling data unavailable in this snapshot");
-    expect(resetBtn.disabled).toBe(true);
   });
 
   it("hides header status pills in live loaded state and removes WASM and ms badges", () => {
@@ -1410,7 +1368,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     ]);
     expect(
       lines({
-        accessMode: "both",
+        accessMode: "walk,cycle",
         maxAccessMins: 20,
         walkSpeed: "slower",
         maxChanges: 1,
@@ -1429,11 +1387,11 @@ describe("ControlPanel mobile bottom sheet", () => {
       expect.stringMatching(/within 10 min$/),
       "Home set, 2 quick trips",
     ]);
-    const drive = { accessMode: "drive", maxAccessMins: 20 } as const;
+    const drive = { accessMode: "walk,drive", maxAccessMins: 20 } as const;
     expect(lines({ parkingGbp: 12 })[0]).toBe("Walk, up to 30 min");
-    expect(lines(drive)[0]).toBe("Drive, up to 20 min");
+    expect(lines(drive)[0]).toBe("Walk or drive, up to 20 min");
     expect(lines({ ...drive, parkingGbp: 12 })[0]).toBe(
-      "Drive, up to 20 min, \u00a312 a day parking",
+      "Walk or drive, up to 20 min, \u00a312 a day parking",
     );
     // The map has no buses on it until their file arrives.
     expect(lines({ hasBuses: true, busesLoading: true })[1]).toBe(
@@ -1688,7 +1646,7 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     const stylesCss = await readStylesCss();
     const togglesRowBlock = stylesCss.match(
-      /(?:^|\n)\.panel-toggles-row\s*\{([^}]*)\}/,
+      /(?:^|\n)\.panel-toggles-row,\s*\.access-ways__boxes\s*\{([^}]*)\}/,
     );
     expect(togglesRowBlock?.[1]).toMatch(/\bdisplay\s*:\s*flex\b/);
     expect(togglesRowBlock?.[1]).toMatch(/\bflex-wrap\s*:\s*wrap\b/);

@@ -13,7 +13,7 @@ export const formatParkingGbp = (gbp: number) =>
 export function buildParkingRow(onChange: (gbp: number) => void) {
   const root = document.createElement("label");
   root.className = "current-home__row";
-  root.innerHTML = `<span>Station parking, \u00a3 a day</span><input type="text" inputmode="decimal" autocomplete="off" maxlength="10" class="saved-searches-form__input">`;
+  root.innerHTML = `<span>Station parking, \u00a3 a day (0 for a lift)</span><input type="text" inputmode="decimal" autocomplete="off" maxlength="10" class="saved-searches-form__input">`;
   const input = root.querySelector("input")!;
   let shown = DEFAULT_PARKING_GBP;
   const show = () => {

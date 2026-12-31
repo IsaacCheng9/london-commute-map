@@ -220,7 +220,7 @@ describe("opening screen", () => {
     expect(asked()).toEqual(["King's Cross", "Bank", "King's Cross"]);
   });
 
-  it("takes a searched place, then moves on to the limits", async () => {
+  it("takes a searched place, then moves on to the station", async () => {
     const fetchMock = answer({
       result: { postcode: "SE1 9SG", longitude: -0.0865, latitude: 51.5045 },
     });
@@ -235,7 +235,7 @@ describe("opening screen", () => {
     // Keep the whole map in view behind the screen.
     expect(flyTo).toHaveBeenCalledExactlyOnceWith(-0.0865, 51.5045, undefined);
     expect(input().value).toBe("");
-    expect(document.activeElement).toBe(el("#cutoff-slider"));
+    expect(document.activeElement).toBe(el(".access-ways input"));
     expect(asked()).toEqual(["King's Cross", "SE1 9SG"]);
     expect(fetchMock).toHaveBeenCalledOnce();
   });

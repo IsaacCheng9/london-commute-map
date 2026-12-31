@@ -14,8 +14,8 @@ import {
 import type { ShortlistPanel } from "../ui/shortlistPanel";
 import {
   DEFAULT_MAX_ACCESS_MINS,
-  describeAccessLimit,
   describeAllowedRoute,
+  nameAccessTimes,
   type PinInput,
 } from "../worker/types";
 import type { createHome } from "./home";
@@ -115,12 +115,7 @@ export function createPlaceSearch({
             `${place.label} is outside the demo's mapped areas.`,
           );
         } else {
-          const accessPhrase =
-            state.accessMode === "both"
-              ? `${state.maxAccessMins} minutes (walk or cycle)`
-              : state.accessMode === "drive"
-                ? describeAccessLimit("drive", state.maxAccessMins)
-                : `a ${state.maxAccessMins}-minute ${state.accessMode}`;
+          const accessPhrase = `a ${nameAccessTimes(state.accessMode, state.maxAccessMins)}`;
           const stationQualifier = excludedByAccessLimit
             ? "reachable"
             : "mapped";

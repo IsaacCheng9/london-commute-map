@@ -3366,8 +3366,11 @@ describe("station access mode and max access time app wiring", () => {
       "No mapped station within a 30-minute walk of SE15 4QN.",
     );
 
-    // Select Cycle mode.
-    el('button[data-access-mode="cycle"]').click();
+    // Tick Cycle, then clear Walk.
+    el('.access-ways [value="cycle"]').click();
+    expect(next("COMPUTE_ISOCHRONE").payload.accessMode).toBe("walk,cycle");
+    requests.length = 0;
+    el('.access-ways [value="walk"]').click();
     const cycleIso = next("COMPUTE_ISOCHRONE");
     expect(cycleIso.payload.accessMode).toBe("cycle");
     expect(cycleIso.payload.maxAccessMins).toBe(30);
@@ -3437,12 +3440,12 @@ describe("station access mode and max access time app wiring", () => {
       "No mapped station within a 15-minute cycle of SE15 4QN.",
     );
 
-    // Switch to Walk or Cycle and verify combined search feedback phrasing.
-    el('button[data-access-mode="both"]').click();
+    // Tick Walk again and verify combined search feedback phrasing.
+    el('.access-ways [value="walk"]').click();
     const bothIso = next("COMPUTE_ISOCHRONE");
-    expect(bothIso.payload.accessMode).toBe("both");
+    expect(bothIso.payload.accessMode).toBe("walk,cycle");
     expect(window.location.search).toBe(
-      `?access=both&walk=15&hex=${h3Index}`,
+      `?access=walk,cycle&walk=15&hex=${h3Index}`,
     );
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -3455,14 +3458,14 @@ describe("station access mode and max access time app wiring", () => {
       },
     });
     const reExplain = next("EXPLAIN_HEX");
-    expect(reExplain.accessMode).toBe("both");
+    expect(reExplain.accessMode).toBe("walk,cycle");
 
     searchInput.value = "SE15 4QN";
     searchInput.dispatchEvent(new Event("input"));
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
     expect(el(".search-feedback").textContent).toBe(
-      "No mapped station within 15 minutes (walk or cycle) of SE15 4QN.",
+      "No mapped station within a 15-minute walk or cycle of SE15 4QN.",
     );
 
     // Clicking Reset restores walk mode and 30 min max access.
@@ -3597,7 +3600,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(byTimeRequests).toHaveLength(0);
   });
 
-  it("walks up to 45 minutes from a link and drops to 30 when switching to cycling", async () => {
+  it("walks up to 45 minutes from a link and drops to 30 once only cycling", async () => {
     window.history.replaceState(null, "", "/?walk=60");
 
     await import("../src/main");
@@ -3613,7 +3616,10 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe("?walk=45");
     expect(slider.value).toBe("45");
 
-    el('button[data-access-mode="cycle"]').click();
+    el('.access-ways [value="cycle"]').click();
+    expect(next("COMPUTE_ISOCHRONE").payload.maxAccessMins).toBe(45);
+    requests.length = 0;
+    el('.access-ways [value="walk"]').click();
     expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
       accessMode: "cycle",
       maxAccessMins: 30,
@@ -3631,16 +3637,14 @@ describe("station access mode and max access time app wiring", () => {
         ...{ engineSource: "wasm", hasCycles: true, hasDrives, ...more },
       });
     };
-    const button = (mode: string) => el(`[data-access-mode="${mode}"]`);
+    const box = (way: string) => el(`.access-ways [value="${way}"]`) as HTMLInputElement;
     const parking = () =>
       [...document.querySelectorAll<HTMLElement>(".current-home__row")].find(
         (row) => row.textContent.startsWith("Station parking"),
       )!;
-    const note = () =>
-      el(".segmented-control--access").parentElement!.nextElementSibling!
-        .textContent;
+    const note = () => el(".access-ways p").textContent;
     const failed =
-      "Drive times didn't load. To try again, choose Drive in More options, under Getting to the station.";
+      "Drive times didn't load. To try again, tick Drive in More options, under Getting to the station.";
     /**
      * Return the alert if it is in view. Phones also show it while the filters
      * are closed, but only as a direct part of the panel's header.
@@ -3654,7 +3658,7 @@ describe("station access mode and max access time app wiring", () => {
     /** Fail the map's request, as when the drive times don't load. */
     const fail = () => {
       const { payload } = next("COMPUTE_ISOCHRONE");
-      expect(payload).toMatchObject({ accessMode: "drive", maxAccessMins: 20 });
+      expect(payload).toMatchObject({ accessMode: "walk,drive", maxAccessMins: 30 });
       return reply({
         ...{ type: "ERROR", requestId: payload.requestId },
         message: "HTTP 503",
@@ -3670,7 +3674,7 @@ describe("station access mode and max access time app wiring", () => {
         removeEventListener: vi.fn(),
       }));
       await ready("?access=drive&parking=7.5");
-      expect(window.location.search).toBe("?access=drive&parking=7.5");
+      expect(window.location.search).toBe("?access=walk,drive&parking=7.5");
       expect(note()).toBe("Loading drive times\u2026");
       await fail();
       expect(requests[0]).toMatchObject({
@@ -3678,19 +3682,19 @@ describe("station access mode and max access time app wiring", () => {
       });
       await route("wasm");
       expect(alert()).toBe(failed);
-      expect(note()).toBe("");
+      expect(note()).toBe("Drive times didn't load. To try again, tick Drive.");
       expect(parking().hidden).toBe(true);
-      expect(button("walk").getAttribute("aria-pressed")).toBe("true");
+      expect([box("walk").checked, box("drive").checked]).toEqual([true, false]);
       expect(window.location.search).toBe("");
 
       // Trying again works, and still has the price from the link.
       requests.length = 0;
-      button("drive").click();
+      box("drive").click();
       expect(alert()).toBe("");
       expect(note()).toBe("Loading drive times\u2026");
       await route("wasm");
-      expect(note()).toContain("Drives to a station outside London");
-      expect(window.location.search).toBe("?access=drive&parking=7.5");
+      expect(note()).toContain("drives only if that saves at least 10 min");
+      expect(window.location.search).toBe("?access=walk,drive&parking=7.5");
       expect(parking().hidden).toBe(false);
       expect(parking().querySelector("input")!.value).toBe("7.50");
     });
@@ -3708,18 +3712,18 @@ describe("station access mode and max access time app wiring", () => {
         );
         expect(alert()).toBe(failed);
         el(".saved-searches-item__apply").click();
-      } else if (next === "cycle") button("cycle").click();
+      } else if (next === "cycle") box("cycle").click();
       else el(".header-action-btn--reset").click();
       expect(alert()).toBe("");
     });
 
-    it("goes back to the choice and limit before", async () => {
+    it("keeps the other ways and the limit if the drives fail", async () => {
       await ready("?access=cycle&walk=15");
       await route("wasm");
       requests.length = 0;
-      button("drive").click();
+      box("drive").click();
       const { payload } = next("COMPUTE_ISOCHRONE");
-      expect(payload).toMatchObject({ accessMode: "drive", maxAccessMins: 15 });
+      expect(payload).toMatchObject({ accessMode: "cycle,drive", maxAccessMins: 15 });
       const { requestId } = payload;
       await reply({ type: "ERROR", requestId, message: "Timed out" });
       expect(window.location.search).toBe("?access=cycle&walk=15");
@@ -3728,29 +3732,43 @@ describe("station access mode and max access time app wiring", () => {
       });
     });
 
-    it("restores the usual limit, and hides Drive without the data", async () => {
+    it("keeps the last box ticked, and uses the usual limit for each mix", async () => {
       await ready("");
       await route("wasm");
-      for (const [mode, search] of [
-        ["drive", "?access=drive"],
-        ["walk", ""],
+      const limit = el("#max-access-slider") as HTMLInputElement;
+      for (const [way, search, max, mins] of [
+        ["walk", "", "45", "30"],
+        ["drive", "?access=walk,drive", "45", "30"],
+        ["walk", "?access=drive-only", "20", "20"],
+        ["drive", "?access=drive-only", "20", "20"],
+        ["cycle", "?access=cycle,drive", "30", "30"],
+        ["walk", "?access=walk,cycle,drive", "45", "30"],
       ] as const) {
-        button(mode).click();
-        expect(window.location.search).toBe(search);
+        requests.length = 0;
+        const before = window.location.search;
+        box(way).click();
+        expect([window.location.search, limit.max, limit.value]).toEqual([
+          ...[search, max, mins],
+        ]);
+        // Clearing the last one does nothing, and says why.
+        const isKept = search === before;
+        expect(box(way).checked).toBe(isKept || search.includes(way));
+        expect(note() === "Keep at least one way ticked.").toBe(isKept);
+        expect(requests).toHaveLength(isKept ? 0 : 1);
       }
     });
 
     it("draws only the drive from a link, and keeps it when more loads", async () => {
       await ready("?access=drive", true, { extrasLoading: true });
       const sent = requests.filter(({ type }) => type === "COMPUTE_ISOCHRONE");
-      expect(sent).toMatchObject([{ payload: { accessMode: "drive" } }]);
+      expect(sent).toMatchObject([{ payload: { accessMode: "walk,drive" } }]);
       await reply({
         type: "EXTRAS_READY",
         extras: { hasCycles: false, hasCrime: false },
         crimeRates: new Map(),
       });
-      expect(window.location.search).toBe("?access=drive");
-      expect(button("drive").getAttribute("aria-pressed")).toBe("true");
+      expect(window.location.search).toBe("?access=walk,drive");
+      expect(box("drive").checked).toBe(true);
       await route("wasm");
 
       // The real drives go with the engine if it fails.
@@ -3771,11 +3789,12 @@ describe("station access mode and max access time app wiring", () => {
       expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
         ...{ accessMode: "walk", maxAccessMins: 30 },
       });
-      expect(button("drive").hidden).toBe(true);
+      expect(box("drive").disabled).toBe(true);
+      expect(note()).toContain("This map has no driving times.");
     });
   });
 
-  it("coerces accessMode to walk and disables cycle buttons when INIT_READY reports hasCycles: false", async () => {
+  it("coerces accessMode to walk and disables Cycle when INIT_READY reports hasCycles: false", async () => {
     window.history.replaceState(null, "", "/?access=cycle&walk=20");
 
     await import("../src/main");
@@ -3792,11 +3811,9 @@ describe("station access mode and max access time app wiring", () => {
     expect(isoReq.payload.maxAccessMins).toBe(20);
     expect(window.location.search).toBe("?walk=20");
 
-    const cycleBtn = el('button[data-access-mode="cycle"]') as HTMLButtonElement;
-    const bothBtn = el('button[data-access-mode="both"]') as HTMLButtonElement;
-    expect(cycleBtn.disabled).toBe(true);
-    expect(bothBtn.disabled).toBe(true);
-    expect(cycleBtn.title).toBe("Cycling data unavailable in this snapshot");
+    const box = el('.access-ways [value="cycle"]') as HTMLInputElement;
+    expect([box.disabled, box.checked]).toEqual([true, false]);
+    expect(el(".access-ways p").textContent).toContain("no cycling or driving times");
   });
 
   it("shows access-limit search feedback instead of opening the inspector when a cell is present with null durations under maxAccessMins < 30", async () => {
@@ -4112,7 +4129,7 @@ describe("station access mode and max access time app wiring", () => {
     listeners.get("style.load")?.({});
 
     // Switch to Cycle mode and lower maxAccessMins to 15.
-    el('button[data-access-mode="cycle"]').click();
+    el('.access-ways [value="cycle"]').click();
     const cycleIso = next("COMPUTE_ISOCHRONE");
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -4153,7 +4170,7 @@ describe("station access mode and max access time app wiring", () => {
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
     expect(el(".search-feedback").textContent).toBe(
-      "No reachable station within a 15-minute cycle of SE14 5AA.",
+      "No reachable station within a 15-minute walk or cycle of SE14 5AA.",
     );
     expect(requests).toHaveLength(0);
   });

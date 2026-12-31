@@ -34,21 +34,55 @@ export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
   "evening",
 ] as const;
 
-/** Drive means walking, or driving where that saves enough. */
-export type AccessMode = "walk" | "cycle" | "both" | "drive";
-
 /** How fast the user walks, set against the speed behind the walking data. */
 export const WALK_SPEED_OPTIONS = ["slower", "normal", "faster"] as const;
 export type WalkSpeed = (typeof WALK_SPEED_OPTIONS)[number];
 
-export type ResolvedAccessMode = "walk" | "cycle" | "drive";
+/** Ways to get to the station, in the order that names and ties go by. */
+export const ACCESS_WAYS = ["walk", "cycle", "drive"] as const;
+export type ResolvedAccessMode = (typeof ACCESS_WAYS)[number];
 
-export const ACCESS_MODES: readonly AccessMode[] = [
+/** Every mix of them, in the order that router-wasm numbers them. */
+export const ACCESS_MODES = [
   "walk",
   "cycle",
-  "both",
+  "walk,cycle",
+  "walk,drive",
   "drive",
+  "cycle,drive",
+  "walk,cycle,drive",
 ] as const;
+export type AccessMode = (typeof ACCESS_MODES)[number];
+
+/** List the ways in a mix. */
+export function waysIn(mode: AccessMode): readonly ResolvedAccessMode[] {
+  return ACCESS_WAYS.filter((way) => mode.includes(way));
+}
+
+/** Return whether a mix includes this way. */
+export function hasWay(mode: AccessMode, way: ResolvedAccessMode): boolean {
+  return mode.includes(way);
+}
+
+/** Keep the ways in a mix that pass a check, or walk if none do. */
+export function filterWays(
+  mode: AccessMode,
+  keep: (way: ResolvedAccessMode) => boolean,
+): AccessMode {
+  return (waysIn(mode).filter(keep).join(",") || "walk") as AccessMode;
+}
+
+/** Leave out driving, for a trip where nobody has their car. */
+export function withoutDriving(mode: AccessMode): AccessMode {
+  return filterWays(mode, (way) => way !== "drive");
+}
+
+const OR_LIST = new Intl.ListFormat("en-GB", { type: "disjunction" });
+
+/** Name the ways in a mix, such as "walk, cycle or drive". */
+export function nameWays(mode: AccessMode): string {
+  return OR_LIST.format(waysIn(mode));
+}
 
 export const DEFAULT_ACCESS_MODE: AccessMode = "walk";
 
@@ -58,12 +92,20 @@ export const MAX_ACCESS_MINS = 45;
 
 export const DEFAULT_MAX_ACCESS_MINS = 30;
 
-/**
- * Return the longest station access limit on offer. Cycling data stops at 30
- * minutes, and driving data at 20 with parking.
- */
+/** Longest time to a station by each way, where its data stops. */
+const MAX_MINS_BY_WAY = { walk: MAX_ACCESS_MINS, cycle: 30, drive: 20 } as const;
+
+/** Return the longest time to a station this way, within the chosen limit. */
+export function capAccessMins(
+  way: ResolvedAccessMode,
+  maxAccessMins: number,
+): number {
+  return Math.min(maxAccessMins, MAX_MINS_BY_WAY[way]);
+}
+
+/** Return the longest station access limit on offer. */
 export function maxAccessMinsFor(mode: AccessMode): number {
-  return { walk: MAX_ACCESS_MINS, cycle: 30, both: 30, drive: 20 }[mode];
+  return Math.max(...waysIn(mode).map((way) => MAX_MINS_BY_WAY[way]));
 }
 
 /** Return the limit used until someone chooses another. */
@@ -71,23 +113,23 @@ export function defaultMaxAccessMinsFor(mode: AccessMode): number {
   return Math.min(DEFAULT_MAX_ACCESS_MINS, maxAccessMinsFor(mode));
 }
 
-/** A way to get to the station, with its longest time. */
+/** Ways to get to the station, with their longest time. */
 export interface AccessChoice {
   readonly accessMode: AccessMode;
   readonly maxAccessMins: number;
 }
 
 /**
- * Choose a way to get to the station, or walk if the data lacks it. Keep the
- * limit only if someone chose it, as driving has a shorter one to start with.
+ * Choose ways to get to the station, leaving out any that the data lacks. Keep
+ * the limit only if someone chose it, as driving alone starts with a shorter one.
  */
 export function chooseAccess(
   from: AccessChoice,
   data: { readonly hasCycles: boolean; readonly hasDrives: boolean },
   wanted = from.accessMode,
 ): AccessChoice {
-  const hasData = wanted === "drive" ? data.hasDrives : data.hasCycles;
-  const accessMode = hasData ? wanted : "walk";
+  const hasData = { walk: true, cycle: data.hasCycles, drive: data.hasDrives };
+  const accessMode = filterWays(wanted, (way) => hasData[way]);
   const isUsual =
     from.maxAccessMins === defaultMaxAccessMinsFor(from.accessMode);
   return {
@@ -99,31 +141,38 @@ export function chooseAccess(
 }
 
 /**
- * Return the longest walk to a station. With driving the limit is for the
- * drive, and walks are capped at 30 minutes. Match router-wasm.
- */
-export function maxStationWalkMins(
-  mode: AccessMode,
-  maxAccessMins: number,
-): number {
-  return mode === "drive" ? DEFAULT_MAX_ACCESS_MINS : maxAccessMins;
-}
-
-/**
  * Drive only if that saves this many minutes by the timetable, as it costs
  * parking. Match router-core.
  */
 export const MIN_DRIVE_SAVING_MINS = 10;
 
+/** Choose whether to drive or go another way, for every kind of day at once. */
+export function isWorthDriving(
+  byCar: number | null | undefined,
+  others: number | null | undefined,
+): boolean {
+  return (others ?? Infinity) - (byCar ?? Infinity) >= MIN_DRIVE_SAVING_MINS;
+}
+
+/** Return whether every way in a mix has data as far as the chosen limit. */
+function sharesLimit(mode: AccessMode, maxAccessMins: number): boolean {
+  return waysIn(mode).every(
+    (way) => capAccessMins(way, maxAccessMins) === maxAccessMins,
+  );
+}
+
+/** Name the longest trip by each way, such as "30-minute walk or 20-minute drive". */
+export function nameAccessTimes(mode: AccessMode, maxAccessMins: number): string {
+  if (sharesLimit(mode, maxAccessMins)) return `${maxAccessMins}-minute ${nameWays(mode)}`;
+  return OR_LIST.format(
+    waysIn(mode).map((way) => `${capAccessMins(way, maxAccessMins)}-minute ${way}`),
+  );
+}
+
 /** Describe the station access limit, to follow "No station within". */
-export function describeAccessLimit(
-  mode: AccessMode,
-  maxAccessMins: number,
-): string {
-  if (mode === "drive") {
-    return `a ${maxAccessMins}-minute drive or ${DEFAULT_MAX_ACCESS_MINS}-minute walk`;
-  }
-  return `your ${maxAccessMins}-minute ${mode === "both" ? "walk or cycle" : mode} limit`;
+export function describeAccessLimit(mode: AccessMode, maxAccessMins: number): string {
+  const times = nameAccessTimes(mode, maxAccessMins);
+  return sharesLimit(mode, maxAccessMins) ? `your ${times} limit` : `a ${times}`;
 }
 
 /** Clamp a requested station access limit to the range supported by the access mode. */

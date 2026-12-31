@@ -29,8 +29,11 @@ import {
   getOfficeHub,
   hubToPinInput,
   isHomebound,
-  maxStationWalkMins,
-  MIN_DRIVE_SAVING_MINS,
+  capAccessMins,
+  hasWay,
+  waysIn,
+  isWorthDriving,
+  withoutDriving,
   SCHOOL_KEYS,
   type AccessMode,
   type AreaFigures,
@@ -2648,24 +2651,16 @@ interface ModeRouteTable {
   readonly pathByStation: ReadonlyMap<string, TransitPathResult>;
 }
 
-/** List the ways to a station within the limit, with walking first for ties. */
+/** List the ways to a station within the limit, in the order that settles ties. */
 function getAllowedWays(
   { walkMins, cycleMins, driveMins }: CandidateWalk,
   mode: AccessMode,
   maxMins: number,
 ): (readonly [ResolvedAccessMode, number])[] {
-  const maxWalkMins = maxStationWalkMins(mode, maxMins);
-  return [
-    ...(mode !== "cycle" && walkMins <= maxWalkMins
-      ? [["walk", walkMins] as const]
-      : []),
-    ...((mode === "cycle" || mode === "both") && cycleMins <= maxMins
-      ? [["cycle", cycleMins] as const]
-      : []),
-    ...(mode === "drive" && driveMins <= maxMins
-      ? [["drive", driveMins] as const]
-      : []),
-  ];
+  const mins = { walk: walkMins, cycle: cycleMins, drive: driveMins };
+  return waysIn(mode).flatMap((way) =>
+    mins[way] <= capAccessMins(way, maxMins) ? [[way, mins[way]] as const] : [],
+  );
 }
 
 /**
@@ -3487,13 +3482,12 @@ export class LondonDemoEngine {
     maxAccessMins: number,
   ): number | null {
     const soho = this.resolvePin(hubToPinInput(getOfficeHub("soho")));
-    const { total } = this.extractLegs(
-      hex,
-      soho,
-      this.getModeTable(soho.snappedStationId, "sat_late", "evening", null),
-      accessMode,
-      maxAccessMins,
+    const table = this.getModeTable(soho.snappedStationId, "sat_late", "evening", null);
+    const [drive, others] = [true, false].map(
+      (drives) =>
+        this.extractLegs(hex, soho, table, accessMode, maxAccessMins, drives).total,
     );
+    const total = isWorthDriving(drive, others) ? drive! : others!;
     return capWithDirectWalk(
       total,
       estimateDirectWalkMins(hex.lat, hex.lng, soho.lat, soho.lng),
@@ -3510,13 +3504,13 @@ export class LondonDemoEngine {
   ): QuickCheckTrips {
     const hex = this.hexById.get(h3Index);
     if (!hex) throw new Error(`Unknown H3 cell: ${h3Index}`);
-    const timesTo = (pin: ResolvedPin): QuickTripTimes => {
+    const timesTo = (pin: ResolvedPin, mode = accessMode): QuickTripTimes => {
       const { scheduledMins, p50Mins, p90Mins } = this.evaluateHexForPin(
         hex,
         pin,
         this.getTablesForTarget(pin.snappedStationId, "morning"),
         "p90",
-        accessMode,
+        mode,
         maxAccessMins,
       );
       return { scheduledMins, p50Mins, p90Mins };
@@ -3524,7 +3518,14 @@ export class LondonDemoEngine {
 
     const viaGateways = (
       gateways: readonly Omit<Gateway, "stopNames">[],
+      mode = accessMode,
     ): QuickTripTimes => {
+      if (mode !== "drive" && hasWay(mode, "drive")) {
+        // Compare the ways over every station at once, as the real engine does.
+        const drive = viaGateways(gateways, "drive");
+        const others = viaGateways(gateways, withoutDriving(mode));
+        return isWorthDriving(drive.scheduledMins, others.scheduledMins) ? drive : others;
+      }
       const best = {
         scheduledMins: null as number | null,
         p50Mins: null as number | null,
@@ -3541,7 +3542,7 @@ export class LondonDemoEngine {
           snappedStationName: station.name,
           snapWalkMins: 0,
         };
-        const toGateway = timesTo(gatewayPin);
+        const toGateway = timesTo(gatewayPin, mode);
         for (const key of ["scheduledMins", "p50Mins", "p90Mins"] as const) {
           const mins = toGateway[key];
           if (mins === null) continue;
@@ -3949,19 +3950,15 @@ export class LondonDemoEngine {
     directWalkMins?: number;
     legs: readonly RouteLeg[];
   } {
-    const find = (table: ModeRouteTable, only?: ResolvedAccessMode) =>
-      this.extractLegs(hex, pin, table, accessMode, maxAccessMins, only);
-    // Choose between walking and driving once, by the timetable, as the real
-    // engine does.
-    let only: ResolvedAccessMode | undefined;
-    if (accessMode === "drive") {
-      const onFoot = find(tables.scheduled, "walk").total ?? Infinity;
-      const byCar = find(tables.scheduled, "drive").total ?? Infinity;
-      only = onFoot - byCar >= MIN_DRIVE_SAVING_MINS ? "drive" : "walk";
-    }
-    const sched = find(tables.scheduled, only);
-    const p50 = find(tables.p50, only);
-    const p90 = find(tables.p90, only);
+    const find = (table: ModeRouteTable, drives: boolean) =>
+      this.extractLegs(hex, pin, table, accessMode, maxAccessMins, drives);
+    const drives = isWorthDriving(
+      find(tables.scheduled, true).total,
+      find(tables.scheduled, false).total,
+    );
+    const sched = find(tables.scheduled, drives);
+    const p50 = find(tables.p50, drives);
+    const p90 = find(tables.p90, drives);
 
     // Preserve strict monotonicity across integer rounding boundaries before capping.
     const rawScheduled = sched.total;
@@ -4032,7 +4029,7 @@ export class LondonDemoEngine {
     table: ModeRouteTable,
     accessMode: AccessMode,
     maxAccessMins: number,
-    only?: ResolvedAccessMode,
+    drives: boolean,
   ): {
     total: number | null;
     stationId?: string;
@@ -4069,7 +4066,7 @@ export class LondonDemoEngine {
         continue;
       }
       for (const [way, mins] of getAllowedWays(walk, accessMode, maxAccessMins)) {
-        if (!only || way === only) consider(walk.stationId, way, mins, path);
+        if (drives === (way === "drive")) consider(walk.stationId, way, mins, path);
       }
     }
 

@@ -1080,7 +1080,7 @@ describe("LondonDemoEngine", () => {
       pinA: pin,
       pinB: null,
       maxCutoffMins: 60,
-      accessMode: "both",
+      accessMode: "walk,cycle",
       maxAccessMins: 10,
     });
 
@@ -1131,7 +1131,7 @@ describe("LondonDemoEngine", () => {
       pin,
       null,
       undefined,
-      "both",
+      "walk,cycle",
       30,
     );
     expect(bothAtStation.accessMode).toBe("walk");
@@ -1166,7 +1166,7 @@ describe("LondonDemoEngine", () => {
       pin,
       null,
       undefined,
-      "both",
+      "walk,cycle",
       10,
     );
     expect(bothOuter.accessMode).toBe("cycle");
@@ -1230,7 +1230,7 @@ describe("LondonDemoEngine", () => {
       pin,
       null,
       undefined,
-      "both",
+      "walk,cycle",
       0,
     );
     expect(bothLimitExp.p90Mins).toBeNull();

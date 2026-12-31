@@ -316,12 +316,12 @@ describe("rides that area details ask about", () => {
       engine.addDrives({ bytes: new Uint8Array(), snapshot: bundle.walks }, engine);
       const { ridesRequest } = engine.explainHex(
         ...([far, "scheduled", "evening", kingsCross, null] as const),
-        ...([undefined, "drive", 20] as const),
+        ...([undefined, "walk,drive", 20] as const),
       );
       return ridesRequest!.rides[0]!.args.slice(-2);
     });
-    // A limit of 0 leaves out drives.
-    expect(limits).toEqual([[3, 0], [3, 20]]);
+    // Go home on foot (0), or by either way (3).
+    expect(limits).toEqual([[0, 20], [3, 20]]);
   });
 
   it("marks whose commute a ride belongs to", () => {

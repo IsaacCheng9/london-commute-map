@@ -9,10 +9,12 @@ import { describeTrips, notes } from "../src/ui/figureInfo";
 import { GATWICK_PIN, isAtGatwick } from "../src/worker/gatwick";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
+  ACCESS_MODES,
   DEFAULT_COMMUTE_TIMES,
   RELIABILITY_MODES,
   getOfficeHub,
   hubToPinInput,
+  type AccessMode,
   type HexExplanation,
   type PinInput,
   type ReliabilityMode,
@@ -153,7 +155,10 @@ function makeWasmEngine(
     query.mock.calls
       .map(([stop, , time]) => [names[stop], time])
       .filter(([name]) => name !== "King's Cross St. Pancras");
-  return { engine, hexes, walks: bundle.walks, gatwick, shoreditch, explain, trips, tripsIn, query, gatwickCalls };
+  return {
+    ...{ gatwick, shoreditch, explain, trips, tripsIn, query, gatwickCalls },
+    ...{ engine, router, hexes, walks: bundle.walks },
+  };
 }
 
 // Use OpenStreetMap's coordinates for each place.
@@ -282,30 +287,45 @@ describe("Shoreditch with real data", () => {
   });
 
   it.each([
-    [9, { scheduledMins: 36, p50Mins: 39, p90Mins: 41 }],
-    [10, { scheduledMins: 26, p50Mins: 31, p90Mins: 37 }],
-  ])("drives to one station if that saves %i of 10 minutes over all", (saved, times) => {
-    const { engine, hexes, walks, query } = makeWasmEngine({
+    [9, 30, { scheduledMins: 36, p50Mins: 39, p90Mins: 41 }],
+    [10, 30, { scheduledMins: 26, p50Mins: 31, p90Mins: 37 }],
+    // Drive on a bad day too, although a walk to Old Street is quicker then.
+    [10, 45, { scheduledMins: 26, p50Mins: 31, p90Mins: 52 }],
+  ])("drives to one station if that saves %i of 10 minutes over all, with %i on a bad day", (saved, badDay, times) => {
+    const { engine, router, hexes, walks, query } = makeWasmEngine({
       "King's Cross St. Pancras": [20, 20],
       "Shoreditch High Street": [45, 45],
       "Old Street": [32, 32],
     });
+    // Number areas differently for driving, as the router does.
+    router.hex_h3_indices_for_access = (code?: number) =>
+      BigUint64Array.from(
+        ACCESS_MODES[code!] === "drive" ? hexes.slice(1) : hexes,
+        (h3) => BigInt(`0x${h3}`),
+      );
     const onFoot = query.getMockImplementation()!;
     // Driving helps only by Shoreditch High Street, where it saves plenty over
-    // a walk. A limit of 0 leaves out drives.
-    query.mockImplementation((stop, ...args) =>
-      stop === 1 && args[6] !== 0
-        ? {
-            num_hexes: 3,
-            scheduled_mins: Array(3).fill(29 - saved),
-            p50_mins: Array(3).fill(24),
-            p90_mins: Array(3).fill(30),
-          }
-        : onFoot(stop, ...args),
-    );
+    // a walk.
+    query.mockImplementation((stop, ...args) => {
+      const mode = ACCESS_MODES[args[5] as number]!;
+      if (mode === "walk" || (mode === "walk,drive" && stop !== 1)) {
+        return onFoot(stop, ...args);
+      }
+      const count = mode === "drive" ? 2 : 3;
+      const fill = (mins: number) =>
+        Array<number>(count).fill(stop === 1 ? mins : NO_ROUTE);
+      return {
+        ...{ num_hexes: count, scheduled_mins: fill(29 - saved) },
+        ...{ p50_mins: fill(24), p90_mins: fill(badDay) },
+      };
+    });
     engine.addDrives({ bytes: new Uint8Array(), snapshot: walks }, engine);
-    const quickTrips = engine.quickCheckTrips(hexes[0]!, "drive", 20, []);
+    const quickTrips = engine.quickCheckTrips(hexes[1]!, "walk,drive", 30, []);
     expect(tripTo({ quickTrips }, "Shoreditch")).toEqual(times);
+    // The router turns down limits past the end of a table.
+    for (const args of query.mock.calls) {
+      if (ACCESS_MODES[args[6] as number] === "drive") expect(args[7]).toBe(20);
+    }
   });
 
   it.each([
@@ -341,6 +361,32 @@ describe("Shoreditch with real data", () => {
     expect(shoreditch(0).scheduledMins).toBe(20 - 5 + 9);
     expect(gatwickCalls()).toEqual([["Old Street", 840 - 9]]);
   });
+});
+
+it("goes to Shoreditch one way on every kind of day in the demo", () => {
+  const engine = new LondonDemoEngine();
+  const { cells } = engine.computeIsochrone({
+    ...{ requestId: 1, mode: "p90", trip: "morning", maxCutoffMins: 120 },
+    ...{ pinA: kingsCross, pinB: null, accessMode: "walk,drive", maxAccessMins: 30 },
+  });
+  let numDriven = 0;
+  for (const { h3Index } of cells) {
+    const timesBy = (mode: AccessMode, mins: number) =>
+      tripTo(
+        { quickTrips: engine.quickCheckTrips(h3Index, mode, mins, []) },
+        "Shoreditch",
+      );
+    const walked = timesBy("walk", 30);
+    // The rule compares ways to a station, not a walk of up to 30 minutes all
+    // the way there.
+    if ((walked.scheduledMins ?? Infinity) <= 30) continue;
+    const driven = timesBy("drive", 20);
+    const isDriven =
+      (walked.scheduledMins ?? Infinity) - (driven.scheduledMins ?? Infinity) >= 10;
+    if (isDriven) numDriven++;
+    expect(timesBy("walk,drive", 30), h3Index).toEqual(isDriven ? driven : walked);
+  }
+  expect(numDriven).toBeGreaterThan(0);
 });
 
 describe("Gatwick in the demo", () => {

@@ -239,7 +239,7 @@ describe("finding last trains in the worker", () => {
     };
     const setSpeed = (walkSpeed: WalkSpeed) => handle({ type: "SET_WALK_SPEED", walkSpeed });
     const drawDrives = () => {
-      const payload = { requestId: 3, accessMode: "drive" } as IsochroneRequest;
+      const payload = { requestId: 3, accessMode: "walk,drive" } as IsochroneRequest;
       return handle({ type: "COMPUTE_ISOCHRONE", payload });
     };
     const ready = messages[0];
@@ -304,7 +304,7 @@ describe("finding last trains in the worker", () => {
     await ask([remote]);
     await ask([home], { accessMode: "cycle" });
     expect(journeys_home).not.toHaveBeenCalled();
-    for (const accessMode of ["cycle", "both"] as const) {
+    for (const accessMode of ["cycle", "walk,cycle"] as const) {
       await ask([remote], { accessMode });
       expect(journeys_home).toHaveBeenLastCalledWith(Uint16Array.of(1), 0, 4, 2);
     }
@@ -316,12 +316,17 @@ describe("finding last trains in the worker", () => {
     await drawDrives();
     await ask([home]);
     const [walk] = journeys_home.mock.calls;
-    // The limit is for the drive, so it doesn't shorten the walk.
-    await ask([home], { accessMode: "drive", maxAccessMins: 5 });
-    expect(journeys_home.mock.calls).toEqual([walk, walk]);
+    for (const accessMode of ["walk,drive", "drive"] as const) {
+      await ask([home], { accessMode });
+      expect(journeys_home.mock.lastCall).toEqual(walk);
+    }
+    expect(journeys_home).toHaveBeenCalledTimes(3);
+    await ask([home], { accessMode: "walk,drive", maxAccessMins: 5 });
     // Only a drive or a bike reaches a station from here.
-    await ask([remote], { accessMode: "drive" });
-    expect(journeys_home).toHaveBeenCalledTimes(2);
+    await ask([remote], { accessMode: "walk,drive" });
+    expect(journeys_home).toHaveBeenCalledTimes(3);
+    await ask([remote], { accessMode: "cycle,drive" });
+    expect(journeys_home).toHaveBeenCalledTimes(4);
   });
 
   it("takes the latest train from any station near a dropped pin", async () => {

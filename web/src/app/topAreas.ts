@@ -18,6 +18,7 @@ import {
   type ShortlistSortBy,
   type ShortlistWeights,
 } from "../ui/shortlistPanel";
+import { hasWay } from "../worker/types";
 import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
@@ -161,7 +162,7 @@ export function createTopAreas({
           state.schoolKey,
         ),
       totalsUnavailable: lacksTotals(state.areaFigures),
-      parkingGbp: state.accessMode === "drive" ? state.parkingGbp : undefined,
+      parkingGbp: hasWay(state.accessMode, "drive") ? state.parkingGbp : undefined,
       areaLimitsLabel: totals.allowedAreas
         ? describeAreaLimits(
             state.areaFigures,
