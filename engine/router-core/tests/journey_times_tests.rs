@@ -18,8 +18,8 @@ const NETWORKS: u16 = 60;
 const DELAY_FREE_NETWORKS: u16 = 2_500;
 const STOPS: u16 = 8;
 /// Time by which to arrive, or from which to leave. Every trip in the made-up
-/// timetables runs within an hour of it, so that no limit of the engine's
-/// changes an answer.
+/// timetables runs close enough to it that no limit of the engine's changes an
+/// answer.
 const TIME: u16 = 500;
 
 /// Build a small network with loops, skipped stops, and walks of 1 to 6 minutes.
@@ -54,7 +54,7 @@ fn build_random_network(rng: &mut Xoshiro256StarStar) -> Timetable {
         let mode = modes[usize::from(rng.next_bounded_u16(4))];
         let id = builder.add_route(format!("Route {route}"), mode, route, stops.clone());
         for _ in 0..=rng.next_bounded_u16(5) {
-            let mut at = TIME - 45 + rng.next_bounded_u16(70);
+            let mut at = TIME - 45 + rng.next_bounded_u16(58);
             let (mut arrivals, mut departures) = (Vec::new(), Vec::new());
             for i in 0..stops.len() {
                 if i > 0 && i + 1 < stops.len() && rng.next_bounded_u16(6) == 0 {
@@ -176,22 +176,26 @@ fn plan_slowly(
         }
     }
     let to_work = mode == QueryMode::ArriveBy;
-    let near = journeys.iter().copied().filter(|&(leave, at)| {
+    // Take the shortest, then the latest to work or the first one home. Count
+    // the wait for the half hour to start when comparing one that is outside.
+    let shortest = journeys.iter().copied().min_by_key(|&(leave, at)| {
         if to_work {
-            at >= TIME - CHOICE_MINS
+            let start = TIME - CHOICE_MINS;
+            let tie = if at < start { at } else { !at };
+            (at.max(start) - leave, at < start, tie)
         } else {
-            leave <= TIME + CHOICE_MINS
+            let end = TIME + CHOICE_MINS;
+            let tie = if leave > end { !leave } else { leave };
+            (at - leave.min(end), leave > end, tie)
         }
     });
-    // Take the shortest, then the latest to work or the first one home.
-    let shortest = near.min_by_key(|&(leave, at)| (at - leave, if to_work { !at } else { leave }));
     let first =
         journeys.iter().copied().min_by_key(
             |&(leave, at)| {
                 if to_work { (!leave, at) } else { (at, !leave) }
             },
         );
-    [shortest.or(first), first]
+    [shortest, first]
 }
 
 #[test]
@@ -305,22 +309,72 @@ fn people_take_the_shortest_journey_within_half_an_hour() {
     let to_work = |times: &[[u16; 2]]| plan_line(times, QueryMode::ArriveBy);
     // The 08:06 from Hatfield takes 38 minutes and the 08:09 takes 51.
     assert_eq!(to_work(&[[486, 524], [489, 540]]), (486, 38));
-    // Arriving at 08:30 is early enough, and 08:29 is too early.
-    assert_eq!(to_work(&[[500, 510], [489, 540]]), (500, 10));
-    assert_eq!(to_work(&[[499, 509], [489, 540]]), (489, 51));
+    // Arriving before 08:30 counts as a journey until then, so 08:00 to 08:10
+    // beats a train that takes 31 minutes and loses to one that takes 30.
+    assert_eq!(to_work(&[[480, 490], [509, 540]]), (480, 10));
+    assert_eq!(to_work(&[[480, 490], [510, 540]]), (510, 30));
     // Of two equal journeys, take the one that arrives last.
     assert_eq!(to_work(&[[480, 520], [490, 530]]), (490, 40));
     // When all arrive too early, take the last to leave.
     assert_eq!(to_work(&[[440, 460], [450, 500]]), (450, 50));
 
     let to_home = |times: &[[u16; 2]]| plan_line(times, QueryMode::DepartAfter);
-    // Leaving at 09:30 is soon enough, and 09:31 is too late.
-    assert_eq!(to_home(&[[540, 600], [570, 610]]), (570, 40));
-    assert_eq!(to_home(&[[540, 600], [571, 611]]), (540, 60));
+    // Leaving after 09:30 counts as a journey from then on.
+    assert_eq!(to_home(&[[540, 601], [580, 630]]), (580, 50));
+    assert_eq!(to_home(&[[540, 600], [580, 630]]), (540, 60));
     // Of two equal journeys, take the one that leaves first.
     assert_eq!(to_home(&[[545, 585], [560, 600]]), (545, 40));
     // When all leave too late, take the first one home.
     assert_eq!(to_home(&[[580, 640], [600, 630]]), (600, 30));
+}
+
+/// Plan with `lines` of one train each, in the order they run to work, then
+/// swap every line and its clock for the trip home. Return the times and rides
+/// from (or to) the first stop.
+fn plan_both_ways(lines: &[(u16, u16, [u16; 2])]) -> [(u16, u16, usize); 2] {
+    [QueryMode::ArriveBy, QueryMode::DepartAfter].map(|mode| {
+        let mut builder = TimetableBuilder::new();
+        let stops = ["Home", "Office", "Beyond"].map(|name| builder.add_stop(name));
+        for &(from, to, [leave, arrive]) in lines {
+            let (ends, times) = match mode {
+                QueryMode::ArriveBy => (vec![from, to], vec![leave, arrive]),
+                QueryMode::DepartAfter => (vec![to, from], vec![1080 - arrive, 1080 - leave]),
+            };
+            let line = builder.add_route("Line", TransitMode::Tube, 1, ends);
+            let profile = NO_DELAY_PROFILE;
+            builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+        }
+        let tt = builder.build().unwrap();
+        let target = [stops[1]];
+        let query = RaptorQuery {
+            mode,
+            ..RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM)
+        };
+        let planned = run_raptor(&tt, &query).unwrap();
+        let delays = DelayTable {
+            flags: 0,
+            p_cancel_bps: vec![],
+            delay_quantiles_s: vec![],
+        };
+        let rides = planned.reconstruct_legs(stops[0], &tt, &delays).len();
+        (planned.departures[0], planned.durations[0], rides)
+    })
+}
+
+#[test]
+fn nobody_waits_or_rides_on_to_arrive_within_the_half_hour() {
+    // Reach the office at 08:20, or stay on until 08:35 by riding away and
+    // back.
+    let away = [(1, 2, [502, 505]), (2, 1, [507, 515])];
+    let mut lines = vec![(0, 1, [480, 500])];
+    lines.extend(away);
+    assert_eq!(plan_both_ways(&lines), [(480, 20, 1), (580, 20, 1)]);
+    // Do the same however early the office is within reach.
+    lines[0] = (0, 1, [440, 460]);
+    assert_eq!(plan_both_ways(&lines), [(440, 20, 1), (620, 20, 1)]);
+    // Change for the 08:15 at Beyond, not the 08:25.
+    let lines = [(0, 2, [480, 490]), (2, 1, [495, 500]), (2, 1, [505, 515])];
+    assert_eq!(plan_both_ways(&lines), [(480, 20, 2), (580, 20, 2)]);
 }
 
 #[test]

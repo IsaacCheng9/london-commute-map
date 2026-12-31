@@ -2,11 +2,13 @@
 //!
 //! Of the journeys that reach work in the 30 minutes up to the chosen time,
 //! people take the shortest, or the one that arrives last if two are equal.
-//! With none in those minutes, they take the last one to leave. Trips home
-//! mirror this: the shortest that leaves work in the 30 minutes from the chosen
-//! time, or else the first one home. On a simulated day people set off when
-//! they planned to, then take whatever gets them there first, so a delay counts
-//! in full.
+//! They also take one that arrives sooner if it still saves time after waiting
+//! at work for those minutes to start, though that wait counts for nothing.
+//! With none of either, they take the last one to leave. Trips home mirror
+//! this: the shortest that leaves work in the 30 minutes from the chosen time,
+//! or later if it saves time, or else the first one home. On a simulated day
+//! people set off when they planned to, then take whatever gets them there
+//! first, so a delay counts in full.
 //!
 //! The time counts from leaving to arriving, which a search that keeps only the
 //! latest departure from each stop cannot tell. So go through every train from
@@ -215,6 +217,10 @@ const RIDES: usize = DEFAULT_MAX_ROUNDS as usize;
 /// minutes up to the chosen time, or leave it in this many minutes after. Half
 /// an hour always holds a train on a line with two an hour.
 pub const CHOICE_MINS: u16 = 30;
+/// Look this much further for a journey without an avoidable wait. Trips home
+/// look less far, as each minute that people leave work slows simulated days.
+const EXTRA_TO_WORK_MINS: u16 = 30;
+const EXTRA_HOME_MINS: u16 = 15;
 /// Longest journey considered in the timetable.
 const MAX_JOURNEY_MINS: u16 = 240;
 /// Latest arrival considered on a simulated day, in minutes after the chosen
@@ -229,7 +235,7 @@ const MAX_CATCH_UP_MINS: u16 = 30;
 /// Subtract a time from this to run the clock backwards.
 const MIRROR: u16 = 1 << 13;
 
-/// Add this to arrivals before the minutes that people choose from. Every
+/// Add this to arrivals before the minutes that the search looks at. Every
 /// minute on the clock is smaller.
 const EARLY: u16 = 1 << 13;
 /// Stands for every arrival after the chosen time while planning.
@@ -265,8 +271,9 @@ struct Run {
 /// left. The last entry allows the most.
 trait Labels: Copy + PartialEq {
     const NEVER: Self;
-    /// Alight at `stop` and finish at minute `at` without another ride.
-    fn finish(at: u16, stop: u16) -> Self;
+    /// Alight at `stop` and finish at minute `at`, which ranks as `end`, unless
+    /// these labels arrive before that.
+    fn finish(&mut self, at: u16, end: u16, stop: u16);
     /// Alight at `stop` to follow these labels from there, which takes a ride.
     fn alight(self, stop: u16) -> Self;
     /// The arrival with the most rides allowed.
@@ -317,8 +324,8 @@ macro_rules! day_labels {
         impl Labels for $type {
             const NEVER: Self = <$type>::MAX / 0xffff * NEVER as $type;
             #[inline]
-            fn finish(at: u16, _: u16) -> Self {
-                Self::all(at)
+            fn finish(&mut self, _: u16, end: u16, _: u16) {
+                self.lower(Self::all(end));
             }
             #[inline]
             fn alight(self, _: u16) -> Self {
@@ -435,8 +442,13 @@ impl Planned {
 impl<const N: usize> Labels for [Planned; N] {
     const NEVER: Self = [Planned::NEVER; N];
     #[inline]
-    fn finish(at: u16, stop: u16) -> Self {
-        [Planned::new(at, stop, NO_RIDE); N]
+    fn finish(&mut self, at: u16, end: u16, stop: u16) {
+        for label in self {
+            // Nobody rides on just to arrive in the minutes that rank higher.
+            if label.arrive() >= end || (at..EARLY).contains(&label.arrive()) {
+                *label = Planned::new(end, stop, NO_RIDE);
+            }
+        }
     }
     #[inline]
     fn alight(self, stop: u16) -> Self {
@@ -664,21 +676,27 @@ impl<'a> Search<'a> {
         search.sort_calls(None, &mut steps);
         let mut pass = Pass::<[Planned; N]>::new(timetable);
         let mut rides = Vec::new();
-        // Put the shortest journey first, or the last one to leave among those
-        // that arrive too early.
-        let rank = |c: &Choice| {
-            if c.arrive < EARLY {
-                (0, c.arrive - c.leave, !c.arrive, c.rides)
-            } else {
-                (1, !c.leave, c.arrive, c.rides)
-            }
-        };
         let earliest = choice_mins.map_or(goal + 1, |mins| goal.saturating_sub(mins));
-        // Rank every early arrival behind the others, as nobody needs one where
-        // a later arrival is possible. Rank those after the chosen time last,
-        // which only show the trips that matter on simulated days.
+        // Put the shortest journey first. One that arrives before `earliest`
+        // must save time even after a wait until then, or people who could
+        // leave later would set off for the quickest train of the day.
+        let rank = |c: &Choice| {
+            let arrive = c.arrive % EARLY;
+            let is_early = arrive < earliest;
+            let tie = if is_early { arrive } else { !arrive };
+            (arrive.max(earliest) - c.leave, is_early, tie, c.rides)
+        };
+        let extra = if to_work {
+            EXTRA_TO_WORK_MINS
+        } else {
+            EXTRA_HOME_MINS
+        };
+        let soonest = choice_mins.map_or(0, |_| earliest.saturating_sub(extra));
+        // Rank arrivals before `soonest` behind the others, as nobody needs one
+        // where a later arrival is possible. Rank those after the chosen time
+        // last, which only show the trips that matter on simulated days.
         let rank_end = |at: u16| match at {
-            _ if at < earliest => at + EARLY,
+            _ if at < soonest => at + EARLY,
             _ if at > goal => LATE,
             _ => at,
         };
@@ -1270,13 +1288,13 @@ impl<'a> Search<'a> {
                 }
             }
             if step.run & RUN_ALIGHT != 0 {
+                riding.lower(here.onward[kind].alight(step.stop));
                 if step.run & RUN_FINISH != 0 {
                     let done = now + self.finish[usize::from(step.stop)];
                     if let Some(&end) = ends.get(usize::from(done)) {
-                        riding.lower(L::finish(end, step.stop));
+                        riding.finish(done, end, step.stop);
                     }
                 }
-                riding.lower(here.onward[kind].alight(step.stop));
             }
         }
         while now > last {

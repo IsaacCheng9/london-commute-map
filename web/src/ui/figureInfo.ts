@@ -18,7 +18,7 @@ const gigabit =
 
 export const notes = {
   times:
-    "Counted door to door, from leaving to arriving. To work, it is the shortest journey that arrives in the 30 minutes up to your chosen time. Home, it is the shortest that leaves work in the 30 minutes after it. If there is none, it is the closest journey before or after. Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. They have no time if such a day gets you to work over 45 minutes after your chosen time, or home over 90 minutes later than planned.",
+    "Counted door to door, from leaving to arriving. To work, it is the shortest journey that arrives in the 30 minutes up to your chosen time. Home, it is the shortest that leaves work in the 30 minutes after it. It can be one that arrives earlier, or leaves work later, if that saves time. Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. They have no time if such a day gets you to work over 45 minutes after your chosen time, or home over 90 minutes later than planned.",
   reach:
     "How many areas (map hexagons) meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
   commute:
