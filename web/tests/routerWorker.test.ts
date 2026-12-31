@@ -806,6 +806,31 @@ describe("routerWorker message handler", () => {
     });
   });
 
+  it.each([
+    ["/wasm/router_wasm.js?v=abc", "/wasm/router_wasm_bg.wasm?v=abc"],
+    ["https://a.test/x/router_wasm.js?v=a/b", "https://a.test/x/router_wasm_bg.wasm?v=a/b"],
+    // Leave wasm-bindgen to find the engine beside its script.
+    ["/wasm/router_wasm.js", undefined],
+    [undefined, undefined],
+  ])("loads both engine files for %s by the same version", async (wasmUrl, engine) => {
+    const load = vi.fn(async () => undefined);
+    const importWasm = vi.fn(async () => ({
+      default: load,
+      WasmRouter: { from_snapshots: vi.fn() },
+    }));
+    const handler = createRouterWorkerHandler({
+      postMessage: () => {},
+      loadSnapshots: async () => makeMockBundle(),
+      importWasm,
+    });
+    const config = { snapshotBaseUrl: "https://r2.example.test/v1/", wasmUrl };
+    await handler({ type: "INIT", requestId: 1, config });
+    expect(importWasm).toHaveBeenCalledWith(
+      wasmUrl ?? "https://r2.example.test/v1/router_wasm.js",
+    );
+    expect(load).toHaveBeenCalledWith(engine && { module_or_path: engine });
+  });
+
   it("falls back gracefully to LondonDemoEngine when WASM import fails", async () => {
     const messages: WorkerResponse[] = [];
     const handler = createRouterWorkerHandler({
@@ -2427,7 +2452,7 @@ describe("routerWorker message handler", () => {
       );
     }
 
-    // Query with combined "both" mode and negative maxAccessMins -> clamped to 0.
+    // Query with combined "walk,cycle" mode and negative maxAccessMins -> clamped to 0.
     const canaryWharfPin = hubToPinInput(getOfficeHub("canary_wharf"));
     await handler({
       type: "COMPUTE_ISOCHRONE",
@@ -2438,7 +2463,7 @@ describe("routerWorker message handler", () => {
         pinA: kingsCrossPin,
         pinB: canaryWharfPin,
         maxCutoffMins: 60,
-        accessMode: "both",
+        accessMode: "walk,cycle",
         maxAccessMins: -5,
       },
     });
@@ -2465,7 +2490,7 @@ describe("routerWorker message handler", () => {
       trip: "morning",
       pinA: kingsCrossPin,
       pinB: canaryWharfPin,
-      accessMode: "both",
+      accessMode: "walk,cycle",
       maxAccessMins: 15,
     });
     expect(router.explain_hex_with_access).toHaveBeenCalledWith(
@@ -2896,13 +2921,13 @@ describe("routerWorker message handler", () => {
       },
     });
 
-    // 5. Changing accessMode to "both" for the same pins invalidates cache again.
+    // 5. Changing accessMode to "walk,cycle" for the same pins invalidates cache again.
     await handler({
       type: "COMPUTE_ISOCHRONE",
       payload: {
         ...basePayload,
         requestId: 6,
-        accessMode: "both",
+        accessMode: "walk,cycle",
         maxAccessMins: 15,
       },
     });
@@ -3383,7 +3408,7 @@ describe("routerWorker message handler", () => {
         expected: "No reachable station within your 15-minute cycle limit.",
       },
       {
-        accessMode: "both" as const,
+        accessMode: "walk,cycle" as const,
         maxAccessMins: 12,
         expected:
           "No reachable station within your 12-minute walk or cycle limit.",
@@ -3853,7 +3878,7 @@ describe("routerWorker message handler", () => {
       pinA: kingsCrossPin,
       pinB: null,
       maxCutoffMins: 60,
-      accessMode: "both",
+      accessMode: "walk,cycle",
       maxAccessMins: 10,
     });
     const bothByH3 = new Map(bothResp.cells.map((c) => [c.h3Index, c]));
@@ -3972,7 +3997,7 @@ describe("routerWorker message handler", () => {
       engine: WasmEngine,
       pinA: typeof kingsCrossPin | ReturnType<typeof pinNear>,
       maxAccessMins?: number,
-      accessMode: "walk" | "cycle" | "both" = "walk",
+      accessMode: "walk" | "cycle" | "walk,cycle" = "walk",
     ) => {
       const { computeMs: _, ...response } = engine.computeIsochrone({
         requestId: 1,
@@ -4010,7 +4035,7 @@ describe("routerWorker message handler", () => {
         const longer = makeEngine(45, cycleHexes);
         for (const pin of pins) {
           for (const mode of cycleHexes.length
-            ? (["walk", "cycle", "both"] as const)
+            ? (["walk", "cycle", "walk,cycle"] as const)
             : (["walk"] as const)) {
             for (const mins of [undefined, 30, 10]) {
               expect(query(longer, pin, mins, mode)).toEqual(query(today, pin, mins, mode));
@@ -4397,7 +4422,7 @@ describe("routerWorker message handler", () => {
       bundle,
     );
 
-    for (const accessMode of ["cycle", "both"] as const) {
+    for (const accessMode of ["cycle", "walk,cycle"] as const) {
       const response = wasmEngine.computeIsochrone({
         requestId: accessMode === "cycle" ? 1 : 2,
         mode: "p90",
@@ -5809,7 +5834,7 @@ describe("routerWorker message handler", () => {
       pinA: kingsCrossPin,
       pinB: null,
       maxCutoffMins: 60,
-      accessMode: "both",
+      accessMode: "walk,cycle",
       maxAccessMins: 15,
     });
     const bothByH3 = new Map(bothResp.cells.map((c) => [c.h3Index, c]));
@@ -6809,7 +6834,7 @@ describe("routerWorker message handler", () => {
     );
 
     const [firstLat, firstLng] = cellToLatLng(first);
-    for (const accessMode of ["walk", "cycle", "both"] as const) {
+    for (const accessMode of ["walk", "cycle", "walk,cycle"] as const) {
       const response = wasmEngine.computeIsochrone({
         requestId: 1,
         mode: "p90",
@@ -7071,7 +7096,7 @@ describe("routerWorker message handler", () => {
     );
 
     const [secondLat, secondLng] = cellToLatLng(second);
-    for (const accessMode of ["walk", "cycle", "both"] as const) {
+    for (const accessMode of ["walk", "cycle", "walk,cycle"] as const) {
       const response = wasmEngine.computeIsochrone({
         requestId: 1,
         mode: "p90",
@@ -7146,7 +7171,7 @@ describe("routerWorker message handler", () => {
 
     // London Bridge resolves to the exact same station hex whether the
     // workplace is London Bridge (direct walk) or Whitechapel (routed), across
-    // both "both" and "cycle" access modes.
+    // both "walk,cycle" and "cycle" access modes.
     const [lbLat, lbLng] = cellToLatLng(londonBridgeHex!);
     const expectedLondonBridge = {
       id: "station:london_bridge",
@@ -7167,7 +7192,7 @@ describe("routerWorker message handler", () => {
       lng: -0.0612,
     };
 
-    for (const accessMode of ["both", "cycle"] as const) {
+    for (const accessMode of ["walk,cycle", "cycle"] as const) {
       const fromLondonBridge = demoEngine.computeIsochrone({
         requestId: 2,
         mode: "p90",
@@ -7208,7 +7233,7 @@ describe("routerWorker message handler", () => {
       pinA: kingsCrossPin,
       pinB: hubToPinInput(getOfficeHub("canary_wharf")),
       maxCutoffMins: 60,
-      accessMode: "both",
+      accessMode: "walk,cycle",
     });
     expect(coupleResponse.cells.length).toBeGreaterThan(500);
     for (const cell of coupleResponse.cells) {
@@ -7245,7 +7270,7 @@ describe("routerWorker message handler", () => {
     ];
 
     for (const pinA of workplaces) {
-      for (const accessMode of ["walk", "cycle", "both"] as const) {
+      for (const accessMode of ["walk", "cycle", "walk,cycle"] as const) {
         const response = demoEngine.computeIsochrone({
           requestId: 1,
           mode: "p90",

@@ -126,7 +126,7 @@ export function createInitialAppState(): AppState {
     walkSpeed: "normal",
     maxChanges: null,
     hasCycles: true,
-    hasDrives: false,
+    hasDrives: true,
     hasBuses: false,
     hasHighSpeed: false,
     hasCrime: true,

@@ -1,7 +1,7 @@
 /** Work out the times on the map, and keep track of which are out of date. */
 import type { CommuteMapController } from "../map/mapController";
 import { buildLocalPlaces, type LocationSearch } from "../ui/search";
-import { DEFAULT_MAX_ACCESS_MINS, type AccessChoice } from "../worker/types";
+import { chooseAccess, hasWay } from "../worker/types";
 import {
   SupersededRequestError,
   type RouterWorkerClient,
@@ -88,11 +88,6 @@ export function createMapTimes({
   let isochroneRevision = 0;
   let isochroneInFlight = false;
   let hasValidIsochrone = false;
-  /** Go back to this if the drive times don't load. */
-  let lastAccess: AccessChoice = {
-    accessMode: "walk",
-    maxAccessMins: DEFAULT_MAX_ACCESS_MINS,
-  };
 
   async function recomputeIsochrone(options?: RecomputeOptions): Promise<void> {
     if (!isRoutingReady()) {
@@ -142,9 +137,7 @@ export function createMapTimes({
       isochroneInFlight = false;
       isochroneRevision = current;
       hasValidIsochrone = true;
-      const { accessMode, maxAccessMins } = state;
-      lastAccess = { accessMode, maxAccessMins };
-      if (accessMode === "drive") setState({ drivesReady: true });
+      if (hasWay(state.accessMode, "drive")) setState({ drivesReady: true });
       comparedAreas.forgetDetails();
       const explanationStale =
         state.explanation !== null && !areaDetails.hasCurrentDetails();
@@ -185,8 +178,13 @@ export function createMapTimes({
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)
         return;
-      if (state.accessMode === "drive" && !state.drivesReady) {
-        setState({ ...lastAccess, drivesFailed: true });
+      if (hasWay(state.accessMode, "drive") && !state.drivesReady) {
+        // Carry on with any other ways, so that people still get a map.
+        const { hasCycles } = state;
+        setState({
+          ...chooseAccess(state, { hasCycles, hasDrives: false }),
+          drivesFailed: true,
+        });
         return recomputeIsochrone({ preservePendingFocus: true });
       }
       isochroneInFlight = false;

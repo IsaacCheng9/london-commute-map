@@ -34,6 +34,7 @@ import {
   hubToPinInput,
   clampMaxAccessMins,
   defaultMaxAccessMinsFor,
+  hasWay,
   maxAccessMinsFor,
   type AccessMode,
   type OfficeHub,
@@ -128,14 +129,28 @@ function parseWeekdayTrip(raw: string | null): WeekdayTrip | null {
     : null;
 }
 
+/**
+ * Links from before people could tick any mix, when Drive also allowed walking,
+ * and a name for driving alone that can't be mistaken for those.
+ */
+const ACCESS_NAMES = new Map<string, AccessMode>([
+  ["both", "walk,cycle"],
+  ["drive", "walk,drive"],
+  ["drive-only", "drive"],
+]);
+
 function parseAccessMode(raw: string | null): AccessMode | null {
   if (raw === null) {
     return null;
   }
   const trimmed = raw.trim();
-  return ACCESS_MODES.includes(trimmed as AccessMode)
-    ? (trimmed as AccessMode)
-    : null;
+  // People may type the ways in any order.
+  const sort = (mode: string) => mode.split(",").sort().join();
+  return (
+    ACCESS_NAMES.get(trimmed) ??
+    ACCESS_MODES.find((mode) => sort(mode) === sort(trimmed)) ??
+    null
+  );
 }
 
 function parseClockOption(
@@ -698,7 +713,8 @@ export function serializeUrlState(state: AppState): string {
     state.accessMode !== DEFAULT_STATE.accessMode &&
     ACCESS_MODES.includes(state.accessMode)
   ) {
-    parts.push(`access=${state.accessMode}`);
+    const { accessMode } = state;
+    parts.push(`access=${accessMode === "drive" ? "drive-only" : accessMode}`);
   }
 
   const maxAccess = clamp(
@@ -769,7 +785,7 @@ export function serializeUrlState(state: AppState): string {
 
   // The price has no effect, and no box to change it, without driving.
   if (
-    state.accessMode === "drive" &&
+    hasWay(state.accessMode, "drive") &&
     state.parkingGbp !== DEFAULT_STATE.parkingGbp
   ) {
     parts.push(`parking=${state.parkingGbp}`);

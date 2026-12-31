@@ -1,3 +1,4 @@
+import { buildAccessWays, formatWays } from "./accessWays";
 import { explain, hints, notes } from "./figureInfo";
 import { buildFold } from "./fold";
 import { describeAreaLimits, type AreaLimits } from "../map/areaLimits";
@@ -20,18 +21,15 @@ import { buildOfficeWalkRow } from "./officeWalk";
 import { CurrentHomeSection } from "./currentHomeSection";
 import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
 import { findLimits } from "./mapKey";
-import { DEFAULT_PARKING_GBP } from "./monthlyCost";
 import { buildParkingRow, formatParkingGbp } from "./parkingRow";
 import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
 import { buildWalkSpeedRow } from "./walkSpeedRow";
 import {
-  ACCESS_MODES,
   DEFAULT_COMMUTE_TIMES,
   EVENING_DEPART_OPTIONS,
   MAX_CHANGES_OPTIONS,
   MIN_ACCESS_MINS,
-  MIN_DRIVE_SAVING_MINS,
   MORNING_ARRIVE_OPTIONS,
   OFFICE_HUBS,
   RELIABILITY_MODES,
@@ -41,7 +39,9 @@ import {
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
   defaultMaxAccessMinsFor,
+  hasWay,
   maxAccessMinsFor,
+  nameWays,
   type AccessMode,
   type MaxChanges,
   type OfficeHub,
@@ -81,14 +81,6 @@ interface SheetDragState {
   horizontalAborted: boolean;
 }
 
-/** Each way to a station: its button, the name of its limit, and a hint. */
-const ACCESS_TEXT: Record<AccessMode, readonly [string, string, string]> = {
-  walk: ["Walk", "Max Walk", ""],
-  cycle: ["Cycle", "Max Cycle", ""],
-  both: ["Both", "Max Access", "Walk or cycle to station"],
-  drive: ["Drive", "Max Drive and Parking", "Drive or walk to station"],
-};
-
 const TRIP_OPTIONS: readonly (readonly [WeekdayTrip, string])[] = [
   ["morning", "To work (arrive)"],
   ["evening", "Home (leave)"],
@@ -106,21 +98,14 @@ function formatMobileSummary(state: AppState): [string, string] {
   const limit =
     state.maxChanges === null ? "" : `${changes[state.maxChanges]} \u00b7 `;
   const base = ` ${limit}${horizon} \u00b7 ${state.maxCutoffMins}m`;
-  const accessChanged = state.accessMode !== DEFAULT_APP_STATE.accessMode;
-  const maxAccessChanged =
-    state.maxAccessMins !== defaultMaxAccessMinsFor(state.accessMode);
-  if (!accessChanged && !maxAccessChanged) {
-    return [workplace, base];
+  if (state.maxAccessMins !== defaultMaxAccessMinsFor(state.accessMode)) {
+    const limit = `\u2264${state.maxAccessMins}m ${nameWays(state.accessMode)}`;
+    return [workplace, `${base} \u00b7 ${limit}`];
   }
-  if (maxAccessChanged) {
-    const unit = state.accessMode === "both" ? "walk/cycle" : state.accessMode;
-    return [workplace, `${base} \u00b7 \u2264${state.maxAccessMins}m ${unit}`];
+  if (state.accessMode !== DEFAULT_APP_STATE.accessMode) {
+    return [workplace, `${base} \u00b7 ${formatWays(state.accessMode)}`];
   }
-  const modeLabel =
-    state.accessMode === "both"
-      ? "Walk/Cycle"
-      : ACCESS_TEXT[state.accessMode][0];
-  return [workplace, `${base} \u00b7 ${modeLabel}`];
+  return [workplace, base];
 }
 
 function findTouchById(
@@ -150,7 +135,7 @@ function countMoreOptions(state: AppState): number {
     state.quickTripPlaces.length > 0,
     state.accessMode !== DEFAULT_APP_STATE.accessMode,
     state.maxAccessMins !== defaultMaxAccessMinsFor(state.accessMode),
-    state.accessMode === "drive" &&
+    hasWay(state.accessMode, "drive") &&
       state.parkingGbp !== DEFAULT_APP_STATE.parkingGbp,
     state.walkSpeed !== DEFAULT_APP_STATE.walkSpeed,
     state.maxChanges !== DEFAULT_APP_STATE.maxChanges,
@@ -172,10 +157,10 @@ function describeGroups(state: AppState, flats: number): string[] {
     n > 0 && `${n} ${name}${n === 1 ? "" : "s"}`;
   return [
     list(
-      accessMode === "both" ? "Walk or cycle" : ACCESS_TEXT[accessMode][0],
+      formatWays(accessMode),
       `up to ${state.maxAccessMins} min`,
       walkSpeed !== "normal" && `${walkSpeed} walking`,
-      accessMode === "drive" &&
+      hasWay(accessMode, "drive") &&
         parkingGbp !== DEFAULT_APP_STATE.parkingGbp &&
         `\u00a3${formatParkingGbp(parkingGbp)} a day parking`,
     ),
@@ -378,12 +363,12 @@ export class ControlPanel {
     this.handlers.onWalkSpeedChange?.(walkSpeed),
   );
   private readonly maxChangesSelect: HTMLSelectElement;
-  private readonly accessModeButtons = new Map<AccessMode, HTMLButtonElement>();
-  private readonly driveNote = document.createElement("p");
+  private readonly accessWays = buildAccessWays((mode) =>
+    this.handlers.onAccessModeChange(mode),
+  );
   private readonly parkingRow = buildParkingRow((gbp) =>
     this.handlers.onParkingChange?.(gbp),
   );
-  private readonly maxAccessLabelEl: HTMLLabelElement;
   private readonly maxAccessSlider: HTMLInputElement;
   private readonly maxAccessValueEl: HTMLElement;
   private readonly busToggleRow: HTMLLabelElement;
@@ -867,11 +852,12 @@ export class ControlPanel {
     maxAccessField.className = "slider-field";
     const maxAccessRow = document.createElement("div");
     maxAccessRow.className = "slider-row";
-    this.maxAccessLabelEl = document.createElement("label");
-    this.maxAccessLabelEl.htmlFor = "max-access-slider";
+    const maxAccessLabel = document.createElement("label");
+    maxAccessLabel.htmlFor = "max-access-slider";
+    maxAccessLabel.textContent = "Max Time to Station";
     this.maxAccessValueEl = document.createElement("span");
     this.maxAccessValueEl.className = "slider-value";
-    maxAccessRow.append(this.maxAccessLabelEl, this.maxAccessValueEl);
+    maxAccessRow.append(maxAccessLabel, this.maxAccessValueEl);
 
     this.maxAccessSlider = document.createElement("input");
     this.maxAccessSlider.id = "max-access-slider";
@@ -883,32 +869,6 @@ export class ControlPanel {
       this.handlers.onMaxAccessMinsChange(Number(this.maxAccessSlider.value));
     });
     maxAccessField.append(maxAccessRow, this.maxAccessSlider);
-
-    const accessRow = document.createElement("div");
-    accessRow.className = "inline-control-row";
-    const accessModeLabel = document.createElement("span");
-    accessModeLabel.className = "inline-control-row__label";
-    accessModeLabel.textContent = "Access";
-
-    const accessModeGroup = document.createElement("div");
-    accessModeGroup.className = "segmented-control segmented-control--access";
-    accessModeGroup.setAttribute("role", "group");
-    accessModeGroup.setAttribute("aria-label", "Station Access");
-    for (const mode of ACCESS_MODES) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "segmented-control__btn";
-      btn.dataset.accessMode = mode;
-      btn.textContent = ACCESS_TEXT[mode][0];
-      btn.addEventListener("click", () =>
-        this.handlers.onAccessModeChange(mode),
-      );
-      this.accessModeButtons.set(mode, btn);
-      accessModeGroup.appendChild(btn);
-    }
-    accessRow.append(accessModeLabel, accessModeGroup);
-    this.driveNote.className = "snap-caption";
-    this.driveNote.setAttribute("role", "status");
 
     const changesRow = document.createElement("div");
     changesRow.className = "inline-control-row";
@@ -1050,7 +1010,14 @@ export class ControlPanel {
       rentField,
     );
 
-    this.essentials = [this.pinASnapEl, hubAGrid, cutoffField, rentBedroomsGroup, rentField];
+    this.essentials = [
+      this.pinASnapEl,
+      hubAGrid,
+      this.accessWays.root,
+      cutoffField,
+      rentBedroomsGroup,
+      rentField,
+    ];
     // Add less common settings here, count them in countMoreOptions, and say
     // what they are set to in describeGroups.
     const group = (title: string, ...content: (Node | string)[]) =>
@@ -1058,8 +1025,7 @@ export class ControlPanel {
     this.optionGroups = [
       group(
         "Getting to the station",
-        accessRow,
-        this.driveNote,
+        this.accessWays.root,
         maxAccessField,
         this.parkingRow.root,
         this.walkSpeedRow.root,
@@ -1328,7 +1294,7 @@ export class ControlPanel {
     const error =
       state.routingError ??
       (state.drivesFailed
-        ? "Drive times didn't load. To try again, choose Drive in More options, under Getting to the station."
+        ? "Drive times didn't load. To try again, tick Drive in More options, under Getting to the station."
         : "");
     this.errorEl.hidden = !error;
     this.errorEl.textContent = error;
@@ -1464,28 +1430,8 @@ export class ControlPanel {
     this.cutoffSlider.value = String(state.maxCutoffMins);
     this.cutoffValueEl.textContent = `${state.maxCutoffMins} mins`;
 
-    for (const [mode, btn] of this.accessModeButtons.entries()) {
-      const active = mode === state.accessMode;
-      const disabled =
-        (mode === "cycle" || mode === "both") && !state.hasCycles;
-      if (mode === "drive") btn.hidden = !state.hasDrives;
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", String(active));
-      btn.disabled = disabled;
-      btn.title = disabled
-        ? "Cycling data unavailable in this snapshot"
-        : ACCESS_TEXT[mode][2];
-    }
-    const isDrive = state.accessMode === "drive";
-    this.driveNote.textContent = !isDrive
-      ? ""
-      : state.drivesReady
-        ? `Drives to a station outside London, with 5 min to park and walk in, if that saves at least ${MIN_DRIVE_SAVING_MINS} min over a walk of up to 30 min or if there is no route on foot. Parking is often about \u00a3${DEFAULT_PARKING_GBP} a day. Enter your own price, or 0 for a lift.`
-        : "Loading drive times\u2026";
-    this.parkingRow.update(isDrive, state.parkingGbp);
-    const [, limitName] = ACCESS_TEXT[state.accessMode];
-    this.maxAccessLabelEl.textContent = limitName;
-    this.maxAccessLabelEl.title = `${limitName} to Station`;
+    this.accessWays.update(state);
+    this.parkingRow.update(hasWay(state.accessMode, "drive"), state.parkingGbp);
     this.maxAccessSlider.max = String(maxAccessMinsFor(state.accessMode));
     this.maxAccessSlider.value = String(state.maxAccessMins);
     this.maxAccessValueEl.textContent = `${state.maxAccessMins} mins`;

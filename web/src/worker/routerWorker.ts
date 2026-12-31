@@ -13,12 +13,13 @@ import {
 } from "./snapshotClient";
 import { getAreaTravel } from "../ui/monthlyCost";
 import {
+  hasWay,
   isHomebound,
   resolveCommuteTimes,
-  type AccessMode,
   type AreaRoutes,
   type AreaRoutesRequest,
   type EngineSource,
+  type ResolvedAccessMode,
   type SnapshotExtras,
   type TransitNetworkOverlay,
   type WalkSpeed,
@@ -137,7 +138,7 @@ export function createRouterWorkerHandler(
       engine = railEngine &&= railEngine.atWalkSpeed(walkSpeed);
     }
     // Take up no time or memory for people who never drive.
-    if (accessMode === "drive" && drives) {
+    if (drives && accessMode && hasWay(accessMode, "drive")) {
       engine?.addDrives(drives, railEngine!);
     }
     return engine ?? demoEngine;
@@ -148,7 +149,9 @@ export function createRouterWorkerHandler(
     if (!bindings.WasmRouter?.from_snapshots) {
       throw new Error("Loaded module lacks WasmRouter.from_snapshots.");
     }
-    await bindings.default();
+    // wasm-bindgen looks beside its script but drops the version after the "?".
+    const engine = url.replace(/[^/]*\?/, "router_wasm_bg.wasm?");
+    await bindings.default(engine === url ? undefined : { module_or_path: engine });
     return bindings;
   }
 
@@ -266,20 +269,21 @@ export function createRouterWorkerHandler(
     }
   }
 
-  function getAccessMode(message: WorkerRequest): AccessMode | undefined {
+  function usesWay(message: WorkerRequest, way: ResolvedAccessMode): boolean {
     const request =
       message.type === "COMPUTE_ISOCHRONE"
         ? message.payload
         : "request" in message
           ? message.request
           : message;
-    return "accessMode" in request ? request.accessMode : undefined;
+    const mode = "accessMode" in request ? request.accessMode : undefined;
+    return mode !== undefined && hasWay(mode, way);
   }
 
   /** Return whether an answer without the late files could be wrong. */
   function needsExtras(message: WorkerRequest): boolean {
     if (message.type === "COMPUTE_ISOCHRONE") {
-      return ["cycle", "both"].includes(getAccessMode(message) ?? "walk");
+      return usesWay(message, "cycle");
     }
     return message.type !== "INIT";
   }
@@ -296,7 +300,7 @@ export function createRouterWorkerHandler(
       if (isochroneId) latestByTime = 0;
       const awaitsExtras = extras && needsExtras(message);
       const awaitsDrives =
-        railEngine && !drives && getAccessMode(message) === "drive";
+        railEngine && !drives && usesWay(message, "drive");
       if (awaitsExtras || awaitsDrives) {
         if (awaitsExtras) await extras;
         if (awaitsDrives && !engineError) await getDrives();

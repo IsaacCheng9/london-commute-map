@@ -4,8 +4,8 @@
 
 use router_core::fixtures::TimetableBuilder;
 use router_core::monte_carlo::{
-    AccessUnionIndex, Xoshiro256StarStar, collect_hex_routes, explain_hex, explain_union_hex,
-    plan_and_simulate,
+    AccessWay, HexExplanation, SharedHexes, Xoshiro256StarStar, collect_hex_routes, explain_hex,
+    explain_hex_by_ways, plan_and_simulate,
 };
 use router_core::raptor::{
     CHOICE_MINS, DEFAULT_MAX_ROUNDS, JourneyLeg, LegKind, QueryMode, RaptorQuery,
@@ -486,6 +486,31 @@ fn journeys_can_start_at_the_first_and_last_minutes() {
     assert_eq!(mins, UNREACHABLE);
 }
 
+/// Allow walking and cycling to stations for up to 30 minutes.
+fn walk_or_cycle<'a>(tables: [&'a WalkTable; 2], shared: &'a SharedHexes) -> [AccessWay<'a>; 2] {
+    [0, 1].map(|way| AccessWay {
+        name: ["walk", "cycle"][way],
+        table: tables[way],
+        hex_remap: Some(&shared.remaps[way]),
+        max_mins: 30,
+        min_saving_mins: 0,
+    })
+}
+
+/// Explain the scheduled journey from one hex.
+fn explain_by_ways(
+    hex: usize,
+    shared: &SharedHexes,
+    tt: &Timetable,
+    delays: &DelayTable,
+    ways: &[AccessWay<'_>],
+    query: &RaptorQuery<'_>,
+) -> HexExplanation {
+    let (run, times) = plan_and_simulate(tt, delays, query, 0, 1).unwrap();
+    let h3 = shared.hex_h3_indices[hex];
+    explain_hex_by_ways(hex, h3, tt, delays, ways, None, &run, &times)
+}
+
 #[test]
 fn equal_journeys_from_two_stations_follow_the_same_rule_as_trains() {
     let table = |edges: [&[(u16, u8)]; 3]| WalkTable {
@@ -505,7 +530,7 @@ fn equal_journeys_from_two_stations_follow_the_same_rule_as_trains() {
     // one or by bike from the other, and the last both ways from one station.
     let walks = table([&[(0, 5), (1, 5)], &[(0, 5), (2, 5)], &[]]);
     let cycles = table([&[], &[(1, 5), (2, 5)], &[]]);
-    let union = AccessUnionIndex::build(&walks, &cycles);
+    let shared = SharedHexes::build(&[&walks, &cycles]);
     let delays = DelayTable {
         flags: 0,
         p_cancel_bps: vec![],
@@ -533,19 +558,13 @@ fn equal_journeys_from_two_stations_follow_the_same_rule_as_trains() {
             mode,
             ..RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM)
         };
-        let tables = [
-            (&walks, Some(&union.walk_hex_to_union[..]), 30, 0),
-            (&cycles, Some(&union.cycle_hex_to_union[..]), 30, 0),
-        ];
-        let routes = collect_hex_routes(&tt, &delays, &tables, 3, &query).unwrap();
+        let ways = walk_or_cycle([&walks, &cycles], &shared);
+        let routes = collect_hex_routes(&tt, &delays, &ways, 3, &query).unwrap();
         for (hex, access) in ["walk", "cycle", "walk"].into_iter().enumerate() {
-            let shown = explain_union_hex(
-                hex, &tt, &delays, &walks, &cycles, &union, None, &query, 0, 1, 30, 30,
-            )
-            .unwrap();
+            let shown = explain_by_ways(hex, &shared, &tt, &delays, &ways, &query);
             assert_eq!(shown.best_station_id, Some(best), "{mode:?} area {hex}");
             assert_eq!(shown.access_mode.as_deref(), Some(access));
-            assert_eq!(routes.uses_extra[hex], access == "cycle");
+            assert_eq!(ways[usize::from(routes.hex_ways[hex])].name, access);
             let route = usize::from(routes.hex_routes[hex]);
             assert_eq!(routes.routes[route], shown.legs);
         }
@@ -943,26 +962,27 @@ fn equal_journeys_name_the_nearer_stop() {
         };
         let shown = explain_hex(0, &tt, &delays, &walks, None, &query, 0, 1).unwrap();
         assert_eq!(shown.best_station_id, Some(near), "{mode:?}");
-        let routes = collect_hex_routes(&tt, &delays, &[(&walks, None, 30, 0)], 1, &query).unwrap();
+        let on_foot = AccessWay {
+            name: "walk",
+            table: &walks,
+            hex_remap: None,
+            max_mins: 30,
+            min_saving_mins: 0,
+        };
+        let routes = collect_hex_routes(&tt, &delays, &[on_foot], 1, &query).unwrap();
         assert_eq!(routes.routes, [shown.legs], "{mode:?}");
         // Cycle to Near only if that beats walking to Far. Neither access table
         // reaches the other stop within 30 minutes.
         for (ride, station, access) in [(4, far, "walk"), (3, near, "cycle")] {
             let (walks, cycles) = (table([5, 99]), table([99, ride]));
-            let union = AccessUnionIndex::build(&walks, &cycles);
-            let shown = explain_union_hex(
-                0, &tt, &delays, &walks, &cycles, &union, None, &query, 0, 1, 30, 30,
-            )
-            .unwrap();
+            let shared = SharedHexes::build(&[&walks, &cycles]);
+            let ways = walk_or_cycle([&walks, &cycles], &shared);
+            let shown = explain_by_ways(0, &shared, &tt, &delays, &ways, &query);
             assert_eq!(shown.best_station_id, Some(station), "{mode:?}");
             assert_eq!(shown.access_mode.as_deref(), Some(access));
-            let tables = [
-                (&walks, Some(&union.walk_hex_to_union[..]), 30, 0),
-                (&cycles, Some(&union.cycle_hex_to_union[..]), 30, 0),
-            ];
-            let routes = collect_hex_routes(&tt, &delays, &tables, 1, &query).unwrap();
+            let routes = collect_hex_routes(&tt, &delays, &ways, 1, &query).unwrap();
             assert_eq!(routes.routes, [shown.legs], "{mode:?}");
-            assert_eq!(routes.uses_extra, [access == "cycle"]);
+            assert_eq!(ways[usize::from(routes.hex_ways[0])].name, access);
         }
     }
 }

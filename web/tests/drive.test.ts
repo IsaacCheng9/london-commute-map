@@ -11,10 +11,15 @@ import {
   type RemoteSnapshotBundle,
 } from "../src/worker/snapshotClient";
 import {
+  capAccessMins,
   chooseAccess,
+  describeAccessLimit,
   getOfficeHub,
+  hasWay,
   hubToPinInput,
+  waysIn,
   type AccessMode,
+  type HexCommuteCell,
   type HexExplanation,
   type WorkerResponse,
 } from "../src/worker/types";
@@ -115,7 +120,7 @@ async function startWorker(
   const init = handle({ type: "INIT", requestId: 1, config });
   if (isEarly) await vi.waitFor(() => expect(messages).toHaveLength(1));
   else await init;
-  const ask = async (requestId: number, accessMode: AccessMode, limit = 20) => {
+  const ask = async (requestId: number, accessMode: AccessMode, limit = 30) => {
     await handle({
       type: "COMPUTE_ISOCHRONE",
       payload: {
@@ -148,14 +153,15 @@ describe("downloading the drive times", () => {
     expect(load).not.toHaveBeenCalled();
     expect(loadIntoEngine).not.toHaveBeenCalled();
 
-    await Promise.all([ask(3, "drive"), ask(4, "drive")]);
+    await Promise.all([ask(3, "walk,drive"), ask(4, "walk,drive")]);
     // Skip the first, as the page has already replaced it. The other files
     // still haven't arrived, but driving doesn't need them.
     expect(messages.slice(2).map(cells)).toEqual([[25, 12]]);
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadIntoEngine).toHaveBeenCalledTimes(1);
-    // The limit is for the drive, so a shorter one leaves the longer walk.
-    expect(cells(await ask(5, "drive", 5))).toEqual([25, undefined]);
+    // The limit is for either way, and drives stop at 20 minutes anyway.
+    expect(cells(await ask(5, "walk,drive", 12))).toEqual([undefined, 12]);
+    expect(cells(await ask(6, "walk,drive", 5))).toEqual([undefined, undefined]);
   });
 
   it("waits for the drives to chart other times too", async () => {
@@ -164,7 +170,7 @@ describe("downloading the drive times", () => {
       ...{ type: "COMMUTE_BY_TIME", requestId: 2, h3Index: far },
       request: {
         ...{ mode: "p90", trip: "morning", pinA: kingsCross, pinB: null },
-        ...{ accessMode: "drive", maxAccessMins: 20 },
+        ...{ accessMode: "walk,drive", maxAccessMins: 20 },
       },
     });
     // Only a drive reaches this area.
@@ -182,9 +188,9 @@ describe("downloading the drive times", () => {
     loadIntoEngine.mockImplementationOnce(() => {
       throw new Error("drives/timetable mismatch");
     });
-    expect(await ask(2, "drive")).toMatchObject({ message: "HTTP 503" });
-    expect(await ask(3, "drive")).toMatchObject({ type: "ERROR" });
-    expect((await ask(4, "drive")).type).toBe("ISOCHRONE_RESULT");
+    expect(await ask(2, "walk,drive")).toMatchObject({ message: "HTTP 503" });
+    expect(await ask(3, "walk,drive")).toMatchObject({ type: "ERROR" });
+    expect((await ask(4, "walk,drive")).type).toBe("ISOCHRONE_RESULT");
     expect(load).toHaveBeenCalledTimes(3);
   });
 
@@ -199,16 +205,16 @@ describe("downloading the drive times", () => {
     const load = vi.fn(async () => drives);
     const worker = await startWorker(load, { isEarly: true });
     const { messages, handle, ask, cells, loadIntoEngine } = worker;
-    expect(cells(await ask(2, "drive"))).toEqual([25, 12]);
+    expect(cells(await ask(2, "walk,drive"))).toEqual([25, 12]);
 
     // The late files replace the first engine, and buses bring a second.
     worker.arrive();
     await worker.init;
     const bus = { type: "BUSES_READY", available: true };
     await vi.waitFor(() => expect(messages).toContainEqual(bus));
-    expect(cells(await ask(3, "drive"))).toEqual([25, 12]);
+    expect(cells(await ask(3, "walk,drive"))).toEqual([25, 12]);
     await handle({ type: "SET_WALK_SPEED", walkSpeed: "slower" });
-    expect(cells(await ask(4, "drive"))).toEqual([29, 12]);
+    expect(cells(await ask(4, "walk,drive"))).toEqual([29, 12]);
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadIntoEngine).toHaveBeenCalledTimes(3);
   });
@@ -217,7 +223,7 @@ describe("downloading the drive times", () => {
     let finish = (_: AccessTable) => {};
     const load = () => new Promise<AccessTable>((done) => (finish = done));
     const worker = await startWorker(load, { isEarly: true });
-    const drive = worker.ask(2, "drive");
+    const drive = worker.ask(2, "walk,drive");
     worker.arrive();
     await worker.init;
     expect(worker.messages.map(({ type }) => type)).not.toContain(
@@ -233,7 +239,7 @@ describe("downloading the drive times", () => {
     let finish = (_: AccessTable) => {};
     const load = () => new Promise<AccessTable>((done) => (finish = done));
     const worker = await startWorker(load, { isEarly: true });
-    const drive = worker.ask(2, "drive");
+    const drive = worker.ask(2, "walk,drive");
     worker.breakEngine();
     worker.arrive();
     await worker.init;
@@ -270,6 +276,16 @@ describe("downloading the drive times", () => {
   });
 });
 
+it.each([
+  ["walk", 45, "your 45-minute walk limit"],
+  ["walk,cycle", 30, "your 30-minute walk or cycle limit"],
+  ["walk,cycle", 45, "a 45-minute walk or 30-minute cycle"],
+  ["walk,cycle,drive", 15, "your 15-minute walk, cycle or drive limit"],
+  ["cycle,drive", 30, "a 30-minute cycle or 20-minute drive"],
+] as const)("describes the limit for %s up to %i minutes", (mode, mins, text) => {
+  expect(describeAccessLimit(mode, mins)).toBe(text);
+});
+
 describe("driving in links", () => {
   const base = createInitialAppState();
   const parse = (search: string) => {
@@ -278,19 +294,41 @@ describe("driving in links", () => {
   };
 
   it.each([
-    ["?access=drive", ["drive", 20, 8]],
-    ["?access=drive&walk=10&parking=7.5", ["drive", 10, 7.5]],
-    ["?access=drive&parking=0", ["drive", 20, 0]],
+    ["?access=walk,drive", ["walk,drive", 30, 8]],
+    ["?access=walk,drive&walk=10&parking=7.5", ["walk,drive", 10, 7.5]],
+    ["?access=walk,cycle,drive&walk=45", ["walk,cycle,drive", 45, 8]],
+    ["?access=cycle,drive&parking=0", ["cycle,drive", 30, 0]],
+    ["?access=drive-only", ["drive", 20, 8]],
   ])("round-trips %s", (search, expected) => {
     expect(parse(search)).toEqual(expected);
     expect(serializeUrlState(parseUrlState(search, base))).toBe(search);
   });
 
+  it("reads links from when Drive also meant walking", () => {
+    expect(parse("?access=drive")).toEqual(["walk,drive", 30, 8]);
+    expect(parse("?access=drive&walk=10")).toEqual(["walk,drive", 10, 8]);
+    expect(parse("?access=both&walk=20")).toEqual(["walk,cycle", 20, 8]);
+    const shared = serializeUrlState(parseUrlState("?access=drive", base));
+    expect(shared).toBe("?access=walk,drive");
+  });
+
+  it.each([
+    ["drive,walk", "walk,drive"],
+    ["cycle,walk", "walk,cycle"],
+    ["drive,cycle,walk", "walk,cycle,drive"],
+    // Walk if a link names no known mix, or something every object has.
+    ...["constructor", "toString", "__proto__", "walk,walk", "drive,bus", ","].map(
+      (odd) => [odd, "walk"] as const,
+    ),
+  ] as const)("reads %s in a link as %s", (raw, mode) => {
+    expect(parse(`?access=${raw}`)).toEqual([mode, 30, 8]);
+  });
+
   it("ignores odd prices, limits drives and leaves out unused prices", () => {
     for (const bad of ["", "-1", "101", "1e1", "abc", "%C2%A35", "1,0"]) {
-      expect(parse(`?access=drive&parking=${bad}`), bad).toEqual(["drive", 20, 8]);
+      expect(parse(`?access=drive-only&parking=${bad}`), bad).toEqual(["drive", 20, 8]);
     }
-    expect(parse("?access=drive&walk=45")).toEqual(["drive", 20, 8]);
+    expect(parse("?access=drive-only&walk=45")).toEqual(["drive", 20, 8]);
     expect(serializeUrlState(parseUrlState("?parking=5", base))).toBe("");
   });
 
@@ -302,6 +340,15 @@ describe("driving in links", () => {
     expect(change("drive", 20, "walk")).toBe(30);
     expect(change("walk", 15, "drive")).toBe(15);
     expect(change("walk", 45, "drive")).toBe(20);
+    expect(change("walk", 45, "walk,drive")).toBe(45);
+    expect(change("drive", 20, "cycle,drive")).toBe(30);
+    // Leave out only what the data lacks, and walk if that is everything.
+    const choose = (to: AccessMode) =>
+      chooseAccess(base, { hasCycles: true, hasDrives: false }, to).accessMode;
+    expect(["cycle,drive", "drive"].map((to) => choose(to as AccessMode))).toEqual([
+      "cycle",
+      "walk",
+    ]);
   });
 });
 
@@ -358,32 +405,37 @@ describe("the cost of parking", () => {
   });
 });
 
-it("drives in the demo only to save 10 minutes or where nobody can walk", () => {
+it("takes the best of the ways ticked in the demo, by the same rule as the engine", () => {
   const demo = new LondonDemoEngine();
-  const minutes = (accessMode: AccessMode, maxAccessMins: number) =>
+  const map = (accessMode: AccessMode, maxAccessMins: number) =>
     demo.computeIsochrone({
       ...{ requestId: 1, mode: "p90", trip: "morning", maxCutoffMins: 60 },
       ...{ pinA: kingsCross, pinB: null, accessMode, maxAccessMins },
     }).cells;
-  const walks = minutes("walk", 30);
+  const times = ({ scheduledMins, p50Mins, p90Mins }: HexCommuteCell) =>
+    [scheduledMins, p50Mins, p90Mins].map((mins) => mins ?? Infinity);
   const savings = new Set<number>();
-  for (const limit of [5, 20]) {
-    const both = minutes("drive", limit);
-    for (const [i, walk] of walks.entries()) {
-      const shown = both[i]!;
-      // The rule is about walks to a station, not all the way to work.
-      if (walk.scheduledMins !== null && !walk.bestStationId) continue;
-      const saved = (walk.scheduledMins ?? Infinity) - (shown.scheduledMins ?? Infinity);
-      if (shown.accessMode === "drive") {
-        expect(saved).toBeGreaterThanOrEqual(10);
-        savings.add(saved);
-        continue;
-      }
-      // Walk on a bad day too if the timetable says to.
-      const { scheduledMins, p50Mins, p90Mins } = walk;
-      expect(shown).toMatchObject({ scheduledMins, p50Mins, p90Mins });
+  for (const mode of ["walk,cycle", "walk,drive", "cycle,drive", "walk,cycle,drive"] as const) {
+    for (const limit of [5, 20, 30]) {
+      const ways = waysIn(mode).map((way) => map(way, capAccessMins(way, limit)));
+      const ridden = new Set<string | undefined>();
+      map(mode, limit).forEach((cell, i) => {
+        const alone = ways.map((cells) => cells[i]!);
+        // The rule is about the way to a station, not walking to work.
+        if (alone.some((way) => way.scheduledMins !== null && !way.bestStationId)) return;
+        const byCar = hasWay(mode, "drive") ? times(alone.pop()!) : [Infinity];
+        const others = [0, 1, 2].map((day) =>
+          Math.min(...alone.map((way) => times(way)[day]!)),
+        );
+        const drives = others[0]! - byCar[0]! >= 10;
+        expect(times(cell)).toEqual(drives ? byCar : others);
+        expect(cell.accessMode === "drive").toBe(drives);
+        if (drives) savings.add(others[0]! - byCar[0]!);
+        ridden.add(cell.accessMode);
+      });
+      // The demo is so small that a bike is as good as a car everywhere.
+      if (limit === 20) expect(ridden.has("drive")).toBe(mode === "walk,drive");
     }
-    expect(both.some(({ accessMode }) => accessMode === "drive")).toBe(limit === 20);
   }
   expect(savings).toContain(10);
 });

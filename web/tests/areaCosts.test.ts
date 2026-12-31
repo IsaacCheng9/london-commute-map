@@ -10,6 +10,7 @@ import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
 import {
+  ACCESS_MODES,
   getOfficeHub,
   getRentForBand,
   hubToPinInput,
@@ -52,11 +53,11 @@ const REQUESTS: readonly AreaRoutesRequest[] = [
     maxChanges: 0,
   },
   {
-    ...{ mode: "p90", trip: "morning", accessMode: "drive" },
+    ...{ mode: "p90", trip: "morning", accessMode: "walk,drive" },
     ...{ pinA: kingsCross, pinB: null },
   },
   {
-    ...{ mode: "scheduled", trip: "evening", accessMode: "drive" },
+    ...{ mode: "scheduled", trip: "evening", accessMode: "walk,drive" },
     ...{ pinA: kingsCross, pinB: canaryWharf },
   },
 ];
@@ -138,7 +139,7 @@ describe("travel for every area", () => {
     const [lat, lng] = cellToLatLng(hexes[1]!);
     for (const pinA of [request.pinA, { lat, lng, label: "Pin" }]) {
       const moved = { ...request, pinA };
-      if (request.accessMode === "drive") {
+      if (request.accessMode === "walk,drive") {
         engine.addDrives(drives, engine);
       }
       const travel = priceAreas(engine, moved);
@@ -183,7 +184,7 @@ describe("travel for every area", () => {
     };
     for (const mode of ["scheduled", "p50", "p90"] as const) {
       const request = { ...REQUESTS[0]!, mode, maxAccessMins: 20 };
-      expect(parking({ ...request, accessMode: "drive" })).toEqual([
+      expect(parking({ ...request, accessMode: "walk,drive" })).toEqual([
         ["walk", false],
         ["drive", true],
         ["walk", false],
@@ -204,7 +205,7 @@ describe("travel for every area", () => {
     engine.addDrives({ ...drives, snapshot }, engine);
     const { cells } = engine.computeIsochrone({
       ...REQUESTS[0]!,
-      ...{ requestId: 1, maxCutoffMins: 90, accessMode: "drive" },
+      ...{ requestId: 1, maxCutoffMins: 90, accessMode: "walk,drive" },
     });
     const names = [0, 2].map(
       (i) => cells.find((cell) => cell.h3Index === hexes[i])!.nearestStationName,
@@ -384,7 +385,7 @@ describe("high-speed trains", () => {
     );
     engine.addDrives(drives, engine);
     const modes = hexes.slice(0, 2).map((hex) => {
-      const request = { ...REQUESTS[0]!, accessMode: "drive" } as const;
+      const request = { ...REQUESTS[0]!, accessMode: "walk,drive" } as const;
       const route = priceDetails(engine, hex, request).explanation.normalRoute!;
       return route.pinAAccessMode;
     });
@@ -392,30 +393,76 @@ describe("high-speed trains", () => {
   });
 
   it.each([
+    [canaryWharf, kingsCross, ["drive", "walk"]],
+    [kingsCross, canaryWharf, ["walk", "drive"]],
+  ])("keep the drive to a workplace that never used them (%#)", async (pinA, pinB, ways) => {
+    // Only trips to King's Cross use them, and only Canary Wharf is a drive.
+    const { engine, hexes, drives } = makeEngine(
+      await readGoldenTimetable([17, 16]),
+      [[], [[3, 3]]],
+    );
+    engine.addDrives(drives, engine);
+    const { explanation } = priceDetails(engine, hexes[0]!, {
+      ...{ mode: "p90", trip: "morning", accessMode: "walk,drive" },
+      ...{ pinA, pinB },
+    });
+    const route = explanation.normalRoute!;
+    expect([route.pinAAccessMode, route.pinBAccessMode]).toEqual(ways);
+  });
+
+  it.each([
     ["walk", "drive", 0, false, undefined],
     ["walk", "drive", 3, true, "drive"],
     ["drive", "walk", -3, true, undefined],
     ["drive", "walk", 3, true, "walk"],
-  ])("start with a %s, though a %s suits other trains, if they save %i min", async (way, otherWay, saved, stays, compared) => {
+    ["cycle", "drive", 0, false, undefined],
+    ["cycle", "drive", 3, true, "drive"],
+    ["drive", "cycle", -3, true, undefined],
+    ["drive", "cycle", 3, true, "cycle"],
+  ] as const)("start with a %s, though a %s suits other trains, if they save %i min", async (way, otherWay, saved, stays, compared) => {
     const { engine, hexes, drives, router } = makeEngine(
       await readGoldenTimetable([17, 16]),
       [[], [[saved, saved]]],
     );
     engine.addDrives(drives, engine);
-    // Mask 1 avoids high-speed trains, and a limit of 0 leaves out drives.
-    const wayFor = (mask: unknown, limit: unknown) =>
-      limit === 0 ? "walk" : mask === 1 ? otherWay : way;
+    Object.assign(engine, { hasCycles: true });
+    // Mask 1 avoids high-speed trains, and other mixes leave out drives.
+    const accessMode = [way, otherWay].includes("cycle") ? "cycle,drive" : "walk,drive";
+    const isMix = (code: unknown) => ACCESS_MODES[code as number] === accessMode;
+    const wayFor = (mask: unknown, code: unknown) =>
+      !isMix(code) ? (way === "drive" ? otherWay : way) : mask === 1 ? otherWay : way;
+    // Number areas differently for each mix, as the router does. The engine has
+    // already read the walks.
+    const order = <T,>(items: T[], code: unknown) =>
+      ACCESS_MODES[code as number] === "cycle" ? [...items].reverse() : items;
+    router.hex_h3_indices_for_access = (code?: number) =>
+      BigUint64Array.from(order(hexes, code), (hex) => BigInt(`0x${hex}`));
+    const query = router.query_isochrone_with_access.getMockImplementation()!;
+    router.query_isochrone_with_access.mockImplementation((...args) => {
+      const { num_hexes, ...times } = query(...args);
+      return {
+        num_hexes,
+        scheduled_mins: order(times.scheduled_mins, args[6]),
+        p50_mins: order(times.p50_mins, args[6]),
+        p90_mins: order(times.p90_mins, args[6]),
+      };
+    });
     const explain = router.explain_hex_with_access.getMockImplementation()!;
-    router.explain_hex_with_access.mockImplementation((...args) => ({
-      ...explain(...args),
-      access_mode: wayFor(args[4], args[8]),
+    router.explain_hex_with_access.mockImplementation((id, ...args) => ({
+      ...explain(order([...hexes.keys()], args[6])[id]!, ...args),
+      hex_index: BigInt(id),
+      access_mode: wayFor(args[3], args[6]),
     }));
     const listRoutes = router.hex_routes_with_access.getMockImplementation()!;
-    router.hex_routes_with_access.mockImplementation((...args) => ({
-      ...listRoutes(...args),
-      uses_extra: hexes.map(() => wayFor(args[3], args[5]) === "drive"),
-    }));
-    const request = { ...REQUESTS[0]!, accessMode: "drive" } as const;
+    router.hex_routes_with_access.mockImplementation((...args) => {
+      const listed = listRoutes(...args);
+      return {
+        ...listed,
+        hex_routes: order(listed.hex_routes, args[4]),
+        hex_ways: hexes.map(() => (wayFor(args[3], args[4]) === "drive" ? 1 : 0)),
+      };
+    });
+    const request = { ...REQUESTS[0]!, accessMode } as const;
     const { explanation } = priceDetails(engine, hexes[0]!, request);
     expect(explanation.accessMode).toBe(way);
     expect(isFast(explanation.legs)).toBe(stays);
@@ -939,9 +986,7 @@ function makeEngine(timetableBytes?: Uint8Array, saved?: Savings) {
           ...(route === NONE
             ? {}
             : { best_station_name: "Home", walk_mins: 5 }),
-          ...(rest[2] === 3
-            ? { access_mode: isDriven(hex, stop) ? "drive" : "walk" }
-            : {}),
+          access_mode: rest[2] === 3 && isDriven(hex, stop) ? "drive" : "walk",
           ...timesOf(hex, stop, direction, mask),
           legs: route === NONE ? [] : legsOf(route),
         };
@@ -956,7 +1001,7 @@ function makeEngine(timetableBytes?: Uint8Array, saved?: Savings) {
         ..._rest: unknown[]
       ) => ({
         hex_routes: hexes.map((_, hex) => routeOf(hex, stop, direction, mask)),
-        uses_extra: hexes.map((_, hex) => isDriven(hex, stop)),
+        hex_ways: hexes.map((_, hex) => (isDriven(hex, stop) ? 1 : 0)),
         routes: rides.map((_, route) => legsOf(route)),
       }),
     ),

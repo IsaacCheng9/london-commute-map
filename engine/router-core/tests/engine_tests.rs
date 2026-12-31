@@ -4,10 +4,10 @@ use router_core::fixtures::{
     TimetableBuilder, build_benchmark_fixture, build_london_validation_fixture,
 };
 use router_core::monte_carlo::{
-    AccessMode, AccessUnionIndex, DEFAULT_NUM_DRAWS, combine_dual_pins, explain_hex,
-    explain_hex_with_max_walk, explain_union_hex, project_monte_carlo_to_hexes,
-    project_monte_carlo_to_hexes_with_max_walk, project_monte_carlo_to_union_hexes,
-    project_to_hexes, project_to_hexes_with_max_walk, run_monte_carlo, run_monte_carlo_sequential,
+    AccessWay, DEFAULT_NUM_DRAWS, SharedHexes, combine_dual_pins, explain_hex, explain_hex_by_ways,
+    explain_hex_with_max_walk, plan_and_simulate, project_monte_carlo_by_ways,
+    project_monte_carlo_to_hexes, project_monte_carlo_to_hexes_with_max_walk, project_to_hexes,
+    project_to_hexes_with_max_walk, run_monte_carlo, run_monte_carlo_sequential,
 };
 use router_core::raptor::{
     DEFAULT_MAX_ROUNDS, JourneyLeg, LegKind, QueryError, QueryMode, RaptorQuery, RaptorResult,
@@ -1973,16 +1973,7 @@ fn max_walk_filtering_matches_projection_and_explanation_1_to_1() {
 }
 
 #[test]
-fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
-    assert_eq!(AccessMode::from_u8(0), Some(AccessMode::Walk));
-    assert_eq!(AccessMode::from_u8(1), Some(AccessMode::Cycle));
-    assert_eq!(AccessMode::from_u8(2), Some(AccessMode::WalkOrCycle));
-    assert_eq!(AccessMode::from_u8(3), Some(AccessMode::WalkOrDrive));
-    assert_eq!(AccessMode::from_u8(4), None);
-    assert_eq!(AccessMode::Walk.as_str(), "walk");
-    assert_eq!(AccessMode::Cycle.as_str(), "cycle");
-    assert_eq!(AccessMode::WalkOrCycle.as_str(), "walk_or_cycle");
-
+fn walking_or_cycling_takes_the_quicker_on_every_kind_of_day() {
     // Three trips on st -> dst so scheduled (20m), P50 (30m), and P90 (40m)
     // all differ under the non-empty delay profile.
     let mut b = TimetableBuilder::new();
@@ -2014,11 +2005,9 @@ fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
     let h2 = 0x0891_94ad_3000_ffffu64;
     let h3 = 0x0891_94ad_4000_ffffu64;
     let h4 = 0x0891_94ad_5000_ffffu64;
-    // Strictly greater than every H3 index in cycles so AccessUnionIndex::build
-    // exercises its trailing walk-hex loop.
     let h5 = 0x0891_94ad_6000_ffffu64;
 
-    // Walks covers H0 (4m), H1 (15m), H3 (8m), H5 (12m -> trailing walk-only).
+    // Walks covers H0 (4m), H1 (15m), H3 (8m), H5 (12m -> walk-only).
     let walks = WalkTable {
         flags: 0,
         hex_h3_indices: vec![h0, h1, h3, h5],
@@ -2037,22 +2026,15 @@ fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
     walks.validate().unwrap();
     cycles.validate().unwrap();
 
-    let union = AccessUnionIndex::build(&walks, &cycles);
-    assert_eq!(union.hex_h3_indices, vec![h0, h1, h2, h3, h4, h5]);
-    assert_eq!(union.walk_hex_to_union, vec![0, 1, 3, 5]);
-    assert_eq!(union.cycle_hex_to_union, vec![1, 2, 3, 4]);
-
-    // Also verify the swapped order exercises the trailing cycle-hex loop.
-    let swapped_union = AccessUnionIndex::build(&cycles, &walks);
-    assert_eq!(swapped_union.hex_h3_indices, vec![h0, h1, h2, h3, h4, h5]);
-    assert_eq!(swapped_union.walk_hex_to_union, vec![1, 2, 3, 4]);
-    assert_eq!(swapped_union.cycle_hex_to_union, vec![0, 1, 3, 5]);
+    let shared = SharedHexes::build(&[&walks, &cycles]);
+    assert_eq!(shared.hex_h3_indices, vec![h0, h1, h2, h3, h4, h5]);
+    assert_eq!(shared.remaps, [vec![0, 1, 3, 5], vec![1, 2, 3, 4]]);
 
     let target = [dst];
     let query = RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM);
     let num_draws = DEFAULT_NUM_DRAWS;
     let seed = 99;
-    let mc = run_monte_carlo_sequential(&tt, &delays, &query, num_draws, seed).unwrap();
+    let (run, mc) = plan_and_simulate(&tt, &delays, &query, num_draws, seed).unwrap();
 
     let st_idx = usize::from(st);
     assert_eq!(mc.scheduled_mins[st_idx], 20);
@@ -2070,10 +2052,10 @@ fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
         |max_walk: u8, max_cycle: u8, expected_modes: [(usize, Option<&str>, Option<u8>); 6]| {
             let walk_proj = project_monte_carlo_to_hexes_with_max_walk(&mc, &walks, max_walk);
             let cycle_proj = project_monte_carlo_to_hexes_with_max_walk(&mc, &cycles, max_cycle);
-            let mut expected_sched = vec![UNREACHABLE; union.num_hexes()];
-            let mut expected_p50 = vec![UNREACHABLE; union.num_hexes()];
-            let mut expected_p90 = vec![UNREACHABLE; union.num_hexes()];
-            for (idx, &h3) in union.hex_h3_indices.iter().enumerate() {
+            let mut expected_sched = vec![UNREACHABLE; shared.hex_h3_indices.len()];
+            let mut expected_p50 = vec![UNREACHABLE; shared.hex_h3_indices.len()];
+            let mut expected_p90 = vec![UNREACHABLE; shared.hex_h3_indices.len()];
+            for (idx, &h3) in shared.hex_h3_indices.iter().enumerate() {
                 let (ws, w50, w90) = walks.find_hex_index(h3).map_or(
                     (UNREACHABLE, UNREACHABLE, UNREACHABLE),
                     |w_idx| {
@@ -2099,21 +2081,27 @@ fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
                 expected_p90[idx] = w90.min(c90);
             }
 
-            let proj = project_monte_carlo_to_union_hexes(
-                &mc, &walks, &cycles, &union, max_walk, max_cycle, 0,
-            );
+            let way = |index: usize, name, table, max_mins| AccessWay {
+                name,
+                table,
+                hex_remap: Some(&shared.remaps[index][..]),
+                max_mins,
+                min_saving_mins: 0,
+            };
+            let ways = [
+                way(0, "walk", &walks, max_walk),
+                way(1, "cycle", &cycles, max_cycle),
+            ];
+            let proj = project_monte_carlo_by_ways(&mc, &ways, 6);
             assert_eq!(proj.num_hexes, 6);
             assert_eq!(proj.scheduled_mins, expected_sched);
             assert_eq!(proj.p50_mins, expected_p50);
             assert_eq!(proj.p90_mins, expected_p90);
 
             for (idx, expected_mode, expected_access_mins) in expected_modes {
-                let exp = explain_union_hex(
-                    idx, &tt, &delays, &walks, &cycles, &union, None, &query, num_draws, seed,
-                    max_walk, max_cycle,
-                )
-                .unwrap();
-                assert_eq!(exp.h3_index, union.hex_h3_indices[idx]);
+                let h3 = shared.hex_h3_indices[idx];
+                let exp = explain_hex_by_ways(idx, h3, &tt, &delays, &ways, None, &run, &mc);
+                assert_eq!(exp.h3_index, shared.hex_h3_indices[idx]);
                 assert_eq!(exp.access_mode.as_deref(), expected_mode);
                 assert_eq!(exp.walk_mins, expected_access_mins);
                 assert_eq!(exp.scheduled_mins, expected_sched[idx]);
@@ -2126,7 +2114,7 @@ fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
         };
 
     // Equal 15m cutoffs: prunes H4 (20m cycle), breaks H3 tie in favour of walk,
-    // and keeps trailing walk-only H5 (12m).
+    // and keeps walk-only H5 (12m).
     check_cutoffs(
         15,
         15,
@@ -2168,17 +2156,6 @@ fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
             (5, Some("walk"), Some(12)),
         ],
     );
-
-    // Out-of-bounds union hex index returns HexOutOfBounds.
-    assert!(matches!(
-        explain_union_hex(
-            6, &tt, &delays, &walks, &cycles, &union, None, &query, num_draws, seed, 15, 15,
-        ),
-        Err(QueryError::HexOutOfBounds {
-            hex_index: 6,
-            num_hexes: 6,
-        })
-    ));
 }
 
 #[test]

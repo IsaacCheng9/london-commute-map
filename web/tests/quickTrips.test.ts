@@ -748,7 +748,7 @@ describe("quick trips in the app", () => {
   it("times a place added while a compared area was loading", async () => {
     await start(`?cmp=${hexA}`);
     el(".comparison-toggle").click();
-    el('[data-access-mode="cycle"]').click();
+    el('.access-ways [value="cycle"]').click();
     await answerAll("EXPLAIN_HEX");
     addPlace("Victoria");
     expect(await answerAll()).toEqual(["EXPLAIN_HEX", "QUICK_TRIPS"]);
@@ -821,7 +821,7 @@ describe("quick trips in the app", () => {
     await start(`?hex=${hexA}`);
     addPlace("Victoria");
     const [stale] = requests.splice(0);
-    el('[data-access-mode="cycle"]').click();
+    el('.access-ways [value="cycle"]').click();
     await answerAll();
     const row = () => el(".inspector-quick-trips__place").textContent;
     const shown = row();
@@ -905,7 +905,7 @@ describe("quick trips in the app", () => {
     it("explains every compared area before timing any trips", async () => {
       const search = serializeUrlState(withPlaces(mum));
       await start(`${search}&cmp=${hexA},${hexB}`);
-      el('[data-access-mode="cycle"]').click();
+      el('.access-ways [value="cycle"]').click();
       expect(await answerAll("QUICK_TRIPS")).toEqual([
         "COMPUTE_ISOCHRONE",
         "EXPLAIN_HEX",
@@ -988,7 +988,7 @@ describe("quick trips in the app", () => {
     });
 
     it.each([
-      ["station access", '[data-access-mode="cycle"]', true],
+      ["station access", '.access-ways [value="cycle"]', true],
       ["view", ".horizon-pill:not(.is-active)", false],
     ])("drops trips timed before a change of %s", async (_name, change, hides) => {
       await start();
@@ -1041,7 +1041,7 @@ describe("quick trips in the app", () => {
     it("stops pinned areas waiting when buses load but the refresh fails", async () => {
       await start(`?cmp=${hexA}`);
       el(".comparison-toggle").click();
-      el('[data-access-mode="cycle"]').click();
+      el('.access-ways [value="cycle"]').click();
       await answerAll("QUICK_TRIPS");
       const stale = requests.splice(0);
       await reply({ type: "BUSES_READY", available: true });
@@ -1051,7 +1051,7 @@ describe("quick trips in the app", () => {
       await failNext();
       expect(cells("quick-trips")).toEqual(["Could not time trips"]);
 
-      el('[data-access-mode="walk"]').click();
+      el('.access-ways [value="walk"]').click();
       await answerAll();
       expect(cells("saturday-home")).toEqual([minutes]);
     });
@@ -1065,7 +1065,7 @@ describe("quick trips in the app", () => {
       });
       await start(`?cmp=${hexA}`);
       el(".comparison-toggle").click();
-      el('[data-access-mode="cycle"]').click();
+      el('.access-ways [value="cycle"]').click();
       await answerAll("QUICK_TRIPS");
       const info = el('tr[data-metric="quick-trips"] .figure-info');
       info.focus();
@@ -1111,7 +1111,7 @@ describe("quick trips in the app", () => {
     it("says when timing failed, and tries again with the next area", async () => {
       await start(`${serializeUrlState(withPlaces(mum))}&cmp=${hexA}`);
       el(".comparison-toggle").click();
-      el('[data-access-mode="cycle"]').click();
+      el('.access-ways [value="cycle"]').click();
       await answerAll("EXPLAIN_HEX");
       press(hexA);
       await answerAll("QUICK_TRIPS");

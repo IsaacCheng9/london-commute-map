@@ -282,7 +282,7 @@ describe("total cost in Top areas and exports", () => {
       "| 3 | Cheap Travel | 20 | 1,500 | 1,850 |",
     ]);
     const drive = { hasCrime: false, parkingGbp: 7.5 };
-    const parking = "### Top areas (Drive, parking \u00a37.50 a day)";
+    const parking = "### Top areas (Station parking \u00a37.50 a day)";
     expect(formatShortlistMarkdown(listed, drive).split("\n")[0]).toBe(parking);
     const without = build("rent", null);
     expect(formatShortlistMarkdown(without, drive)).not.toContain("parking");
@@ -875,8 +875,7 @@ describe("area limits in the app", () => {
     await settle();
     const [heading, , columns] = writeText.mock.lastCall![0].split("\n");
     expect(columns).toContain("Total cost");
-    expect(heading!.includes("Drive, parking \u00a37.50 a day")).toBe(isNamed);
-    expect(heading!.includes("parking")).toBe(isNamed);
+    expect(heading!.includes("Station parking \u00a37.50 a day")).toBe(isNamed);
   });
 
   it("prices travel again for a new parking price", async () => {
@@ -897,7 +896,7 @@ describe("area limits in the app", () => {
     expect(new Set(saved.map((gbp) => Math.round(gbp / 10)))).toEqual(
       new Set([0, 17]),
     );
-    expect(window.location.search).toBe("?access=drive&parking=0&overlay=total");
+    expect(window.location.search).toBe("?access=walk,drive&parking=0&overlay=total");
   });
 
   it("uses the entered price in details and the comparison until Reset", async () => {
@@ -905,7 +904,7 @@ describe("area limits in the app", () => {
     const driven = engine
       .computeIsochrone({
         ...{ requestId: 1, mode, trip, maxCutoffMins: 60 },
-        ...{ pinA, pinB: null, accessMode: "drive", maxAccessMins: 20 },
+        ...{ pinA, pinB: null, accessMode: "walk,drive", maxAccessMins: 20 },
       })
       .cells.find((cell) => cell.accessMode === "drive")!.h3Index;
     await start(`?access=drive&hex=${driven}&cmp=${driven}`);
@@ -925,10 +924,10 @@ describe("area limits in the app", () => {
     expect(shown()).toEqual(["\u00a3130", "\u00a3130"]);
 
     el(".header-action-btn--reset").click();
-    el('[data-access-mode="drive"]').click();
+    el('.access-ways [value="drive"]').click();
     await settle();
     expect(box.value).toBe("8");
-    expect(window.location.search).toBe("?access=drive");
+    expect(window.location.search).toBe("?access=walk,drive");
   });
 
   it("prices the routes that the limit on changes allows", async () => {

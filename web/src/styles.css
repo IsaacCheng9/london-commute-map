@@ -1120,18 +1120,13 @@ body {
   white-space: nowrap;
 }
 
-/* Put the buttons below their label once large text needs the space. */
-.inline-control-row:has(.segmented-control) {
-  flex-wrap: wrap;
+.access-ways {
+  display: grid;
+  gap: 6px;
 }
 
-.inline-control-row .segmented-control {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin-top: 0;
-}
-
-.panel-toggles-row {
+.panel-toggles-row,
+.access-ways__boxes {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1139,6 +1134,7 @@ body {
 }
 
 .bus-toggle,
+.access-way,
 .transit-lines-toggle {
   flex: 1 1 auto;
   display: flex;
@@ -1159,6 +1155,7 @@ body {
   display: none;
 }
 
+.access-way input,
 .bus-toggle input {
   accent-color: var(--accent-primary);
   width: 14px;
@@ -1252,32 +1249,6 @@ body {
 }
 
 .segmented-control--bedrooms .segmented-control__btn.is-active {
-  background: var(--accent-primary);
-  color: #ffffff;
-  box-shadow: 0 1px 2px rgba(11, 110, 110, 0.25);
-}
-
-.segmented-control--access {
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(min-content, 1fr);
-  grid-template-columns: none;
-  gap: 3px;
-  border: 1px solid var(--border-hairline);
-  margin-top: 0;
-}
-
-.segmented-control--access .segmented-control__btn {
-  padding: 4px 1px;
-  white-space: nowrap;
-  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
-}
-
-.segmented-control--access
-  .segmented-control__btn:hover:not(.is-active):not(:disabled) {
-  color: var(--ink-primary);
-}
-
-.segmented-control--access .segmented-control__btn.is-active {
   background: var(--accent-primary);
   color: #ffffff;
   box-shadow: 0 1px 2px rgba(11, 110, 110, 0.25);
@@ -4641,9 +4612,8 @@ select:focus-visible {
     font-size: 0.74rem;
   }
 
-  .segmented-control--access .segmented-control__btn {
+  .access-way {
     min-height: 32px;
-    font-size: 0.73rem;
   }
 
   .header-action-btn {
@@ -5983,12 +5953,30 @@ select:focus-visible {
   z-index: 1;
 }
 
-.opening-screen :is(button:not([class^="search"], .home-link), .search-input) {
+.opening-screen
+  :is(button:not([class^="search"], .home-link), .search-input, .access-way) {
   min-height: 44px;
 }
 
-.opening-screen :is(.hub-chip, .segmented-control__btn, .slider-row, p) {
+.opening-screen :is(.hub-chip, .segmented-control__btn, .slider-row, .access-way, p) {
   font-size: 0.86rem;
+}
+
+/* Leave room for the longer note about driving, so that ticking Drive moves
+   nothing at the usual text size. Much larger text still moves what is below,
+   as room for it would leave a big gap. */
+.opening-screen .access-ways .snap-caption {
+  min-height: 3lh;
+}
+
+@media (max-width: 350px) {
+  .opening-screen .access-ways .snap-caption {
+    min-height: 4lh;
+  }
+}
+
+.opening-screen .access-ways__details {
+  display: none;
 }
 
 .opening-screen #opening-name {

@@ -217,7 +217,7 @@ export function formatShortlistMarkdown(
   }
   if (includeTotal && context?.parkingGbp !== undefined) {
     metaParts.push(
-      `Drive, parking \u00a3${formatParkingGbp(context.parkingGbp)} a day`,
+      `Station parking \u00a3${formatParkingGbp(context.parkingGbp)} a day`,
     );
   }
   if (context?.sortLabel) {

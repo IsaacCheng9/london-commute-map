@@ -586,9 +586,9 @@ describe("urlState", () => {
     expect(serializeUrlState(cycleState)).toBe("?access=cycle&walk=15");
     expect(parseUrlState("?access=cycle&walk=15", base)).toEqual(cycleState);
 
-    const bothState = withPatch({ accessMode: "both", maxAccessMins: 20 });
-    expect(serializeUrlState(bothState)).toBe("?access=both&walk=20");
-    expect(parseUrlState("?access=both&walk=20", base)).toEqual(bothState);
+    const bothState = withPatch({ accessMode: "walk,cycle", maxAccessMins: 20 });
+    expect(serializeUrlState(bothState)).toBe("?access=walk,cycle&walk=20");
+    expect(parseUrlState("?access=walk,cycle&walk=20", base)).toEqual(bothState);
 
     expect(
       serializeUrlState(withPatch({ accessMode: "walk", maxAccessMins: 10 })),
@@ -609,7 +609,7 @@ describe("urlState", () => {
     expect(parseUrlState("?walk=45", base).maxAccessMins).toBe(45);
     expect(parseUrlState("?walk=99", base).maxAccessMins).toBe(45);
     expect(parseUrlState("?access=cycle&walk=45", base).maxAccessMins).toBe(30);
-    expect(parseUrlState("?access=both&walk=45", base).maxAccessMins).toBe(30);
+    expect(parseUrlState("?access=both&walk=45", base).maxAccessMins).toBe(45);
 
     // Out-of-range values clamp on serialization too.
     expect(serializeUrlState(withPatch({ maxAccessMins: 2 }))).toBe("?walk=5");

@@ -94,11 +94,11 @@ npx wrangler pages project create london-commute-map --production-branch=main
 | `CLOUDFLARE_PAGES_PROJECT` | Yes | `london-commute-map` |
 | `VITE_PMTILES_URL` | Optional | `https://assets.example.com/basemap/london.pmtiles` |
 | `VITE_SNAPSHOT_BASE_URL` | Optional | `https://assets.example.com/snapshots/latest` |
-| `VITE_WASM_URL` | Optional | Defaults to `/wasm/router_wasm.js` in Pages deploys (override to load WASM from R2 or another URL) |
+| `VITE_WASM_URL` | Optional | Defaults to `/wasm/router_wasm.js?v=<version>` in Pages deploys (override to load WASM from R2 or another URL) |
 
 See [web/.env.example](../web/.env.example) for local development equivalents.
 
-[pages-deploy.yml](../.github/workflows/pages-deploy.yml) builds the engine and puts it in `web/dist/wasm/`, so R2 needs only the data and the base map. If the engine's code hasn't changed, it reuses the last build.
+[pages-deploy.yml](../.github/workflows/pages-deploy.yml) builds the engine and puts it in `web/dist/wasm/`, so R2 needs only the data and the base map. If the engine's code hasn't changed, it reuses the last build. The site asks for both engine files with `?v=` and a hash of that code, so a new page never runs an old engine that the browser kept. The plain addresses still work, and `scripts/check_times.py` uses them.
 
 Pushes to `main` touching `web/**`, `engine/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, or `.github/workflows/pages-deploy.yml` are skipped until `CLOUDFLARE_PAGES_PROJECT` is set. Once configured, trigger the first deployment from the **Actions** tab (**Deploy Web to Cloudflare Pages -> Run workflow**, choosing `production` or `preview`) or push a change under `web/` or `engine/`.
 

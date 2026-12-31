@@ -107,7 +107,19 @@ The header continues with three `u32` counts: hexagons (up to 65,535), stations 
 | `edge_hex_ids` | `u16` | Position of the hexagon in `hex_h3_indices`, ascending for each station |
 | `edge_walk_mins` | `u8` | Access minutes, `0` to `45` |
 
-An optional `h3_cycles.bin` file uses the same `LCMW` v1 layout to store cycling times from stations, and can be loaded into `WasmRouter` via `load_cycles`. An optional `h3_drives.bin` does the same for driving via `load_drives`, with parking already in its times. Access mode `3` then drives from a hexagon if that saves at least 10 scheduled minutes over walking, or if there is no route on foot, and its typical and bad days go the same way. Its `max_access_mins` limits the drive only, and walks can take up to 30 minutes, so `0` gives the times without driving.
+An optional `h3_cycles.bin` file uses the same `LCMW` v1 layout to store cycling times from stations, and can be loaded into `WasmRouter` via `load_cycles`. An optional `h3_drives.bin` does the same for driving via `load_drives`, with parking already in its times. The `access_mode` number says which ways people may use:
+
+| `access_mode` | Ways | Longest `max_access_mins` |
+| ---: | --- | ---: |
+| `0` | Walk | 45 |
+| `1` | Cycle | 30 |
+| `2` | Walk or cycle | 45 |
+| `3` | Walk or drive | 45 |
+| `4` | Drive | 20 |
+| `5` | Cycle or drive | 30 |
+| `6` | Walk, cycle or drive | 45 |
+
+`max_access_mins` applies to every way, and each also stops where its own data ends: 45 minutes for walking, 30 for cycling and 20 for driving. A hexagon takes the quickest way, but drives only if that saves at least 10 scheduled minutes over the others allowed, or if they have no route. Its typical and bad days then go by car too.
 
 ### `rents.bin`
 
@@ -146,6 +158,6 @@ In JavaScript, `explain_hex` and `explain_hex_with_access` return `h3_index` and
 
 `workplace_stop` takes an area's H3 index as a `BigInt`, and returns a number to pass as the target stop for a workplace there. The search then ends at the best stop within 30 minutes' walk and counts that walk, which is the leg with an empty stop name at the workplace's end. Someone who cycles or drives to one of those stops can also just walk from there, which is then the only leg. It returns `undefined` if there is no such stop. `stops_near` lists the stops behind that number, each followed by its walk, for calls that need real ones.
 
-`hex_routes_with_access` returns the scheduled legs that `explain_hex_with_access` would give for every hexagon, in one call without simulated delays. Its `routes` hold each home station's legs once, and `hex_routes` gives each hexagon's position in them, or 65535 when no station is in reach. `uses_extra` says whether each hexagon cycles or drives, and is empty for `walk` and `cycle`.
+`hex_routes_with_access` returns the scheduled legs that `explain_hex_with_access` would give for every hexagon, in one call without simulated delays. Its `routes` hold each home station's legs once, and `hex_routes` gives each hexagon's position in them, or 65535 when no station is in reach. `hex_ways` gives the way each hexagon uses, as its position among the ways that `access_mode` allows. With `6`, for example, `2` means driving.
 
 `ride_timing` says how often one ride of a scheduled journey leaves, and how much later than `arrival_mins`, when that journey ends, the rider would arrive if they just missed it. It returns the minutes lost, the services in the hour around it, then each gap between them. The minutes are 65535, or the rest is missing, where the timetable data can't tell. The definitions are in [`frequency.rs`](router-core/src/frequency.rs).

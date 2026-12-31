@@ -154,15 +154,15 @@ try {
     }
 
     // Invalid access_mode and walks over 45 minutes throw cleanly.
-    assert.throws(() => router.num_hexes_for_access(4), /invalid access_mode/);
-    assert.throws(() => router.hex_h3_indices_for_access(4), /invalid access_mode/);
-    assert.throws(() => router.query_isochrone_with_access(...query, 4, 15), /invalid access_mode/);
+    assert.throws(() => router.num_hexes_for_access(7), /invalid access_mode/);
+    assert.throws(() => router.hex_h3_indices_for_access(7), /invalid access_mode/);
+    assert.throws(() => router.query_isochrone_with_access(...query, 7, 15), /invalid access_mode/);
     assert.throws(
-        () => router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, 4, 15),
+        () => router.query_dual_isochrone_with_access(...pins, 0, 540, 1, 10, 42n, 7, 15),
         /invalid access_mode/,
     );
     assert.throws(
-        () => router.explain_hex_with_access(index, ...query, 4, 15),
+        () => router.explain_hex_with_access(index, ...query, 7, 15),
         /invalid access_mode/,
     );
     assert.throws(() => router.query_isochrone_with_access(...query, 0, 46), /max_access_mins/);
@@ -207,17 +207,20 @@ try {
     router.load_drives(cycles);
     router.load_cycles(cycles);
     assert.equal(router.has_cycles(), true);
-    for (const mode of [1, 2]) {
-        assert.throws(() => router.query_isochrone_with_access(...query, mode, 31), /max_access_mins/);
+    for (const [mode, mins] of [[1, 31], [2, 46], [4, 21]]) {
+        assert.throws(() => router.query_isochrone_with_access(...query, mode, mins), /max_access_mins/);
     }
 
-    // Verify all four access modes return consistent indices, isochrones, dual overlaps, and explanations.
+    // Verify all the access modes return consistent indices, isochrones, dual overlaps, and explanations.
     const expectedModes = [
         [0, 'walk', 5],
         [1, 'cycle', 2],
         [2, 'cycle', 2],
         // Driving saves only 3 minutes here, which isn't worth the parking.
         [3, 'walk', 5],
+        [4, 'drive', 2],
+        [5, 'cycle', 2],
+        [6, 'cycle', 2],
     ];
     for (const [accessMode, expectedModeName, expectedAccessMins] of expectedModes) {
         assert.equal(router.num_hexes_for_access(accessMode), numHexes);
