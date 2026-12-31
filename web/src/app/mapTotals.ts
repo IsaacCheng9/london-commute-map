@@ -1,11 +1,16 @@
 /** Work out each area's total cost and which areas to draw, and draw them. */
+import { isAspect, readAspect } from "../map/areaAspects";
 import { findAllowedAreas, lacksTotals } from "../map/areaLimits";
 import { buildHexProperties } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import type { AppState } from "../state/appState";
 import type { CostChart } from "../ui/costChart";
 import { getAreaTotals } from "../ui/monthlyCost";
-import type { AreaTravel, ReliabilityMode } from "../worker/types";
+import {
+  findSchoolKey,
+  type AreaTravel,
+  type ReliabilityMode,
+} from "../worker/types";
 import {
   SupersededRequestError,
   type RouterWorkerClient,
@@ -51,6 +56,7 @@ export function createMapTotals({
   let areaTotals: ReadonlyMap<string, number> | null = null;
   let totalsDrawn = false;
   let drawnMode = state.mode;
+  let lacksFigures = false;
   let oldTotalsTimer: number | undefined;
   let travelSeq = 0;
 
@@ -115,6 +121,7 @@ export function createMapTotals({
       areExtrasLoading() &&
       (state.overlayMode === "crime" ||
         state.overlayMode === "total" ||
+        isAspect(state.overlayMode) ||
         state.maxCrimePer1k !== null ||
         Object.values(state.areaLimits).some((limit) => limit !== undefined))
     );
@@ -167,6 +174,7 @@ export function createMapTotals({
   function refreshVisualLayers(): void {
     window.clearTimeout(oldTotalsTimer);
     oldTotalsTimer = undefined;
+    const { areaFigures, overlayMode, schoolKey } = state;
     const hexes = buildHexProperties(awaitsExtras() ? [] : state.cells, {
       mode: state.mode,
       maxCutoffMins: state.maxCutoffMins,
@@ -177,7 +185,17 @@ export function createMapTotals({
       allowedAreas,
       areaTotals,
       upTo: state.areaTravel?.upTo,
+      readAspect:
+        areaFigures && isAspect(overlayMode)
+          ? readAspect(areaFigures, overlayMode, schoolKey)
+          : undefined,
+      // Name the kind that the figures are for, which can be the closest one.
+      schoolKey: findSchoolKey(areaFigures?.schoolWalkMins, schoolKey),
     });
+    lacksFigures = hexes.some(
+      ({ aspect, activeMins, withinBudget }) =>
+        aspect === -1 && activeMins >= 0 && withinBudget,
+    );
     totalsDrawn = areaTotals !== null;
     drawnMode = state.mode;
     mapController.setHexData(hexes);
@@ -200,6 +218,10 @@ export function createMapTotals({
     /** The kind of day on the map, which can lag behind the chosen one. */
     get drawnMode(): ReliabilityMode {
       return drawnMode;
+    },
+    /** Whether the map colours an area whose aspect is not known. */
+    get lacksFigures(): boolean {
+      return lacksFigures;
     },
     update,
     areasPending,

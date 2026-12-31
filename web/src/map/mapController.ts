@@ -14,6 +14,7 @@ import {
   type TransitNetworkOverlay,
 } from "../worker/transitNetwork";
 import {
+  DEFAULT_SCHOOL_KEY,
   formatCommuteMins,
   formatRentBedroomShortLabel,
   type HexExplanation,
@@ -21,6 +22,8 @@ import {
   type RouteLeg,
   type TransitMode,
 } from "../worker/types";
+import { isAspect } from "./areaAspects";
+import { ASPECT_SCALES } from "./aspectScales";
 import {
   getHexFillColorExpression,
   getHexFillOpacityExpression,
@@ -1505,6 +1508,9 @@ export class CommuteMapController {
           ? `+${hex.fragilityMins}m on a bad day`
           : "No data";
       overlaySuffix = ` \u00b7 Delay risk: ${fragilityText}`;
+    } else if (isAspect(this.overlayMode)) {
+      const { read } = ASPECT_SCALES[this.overlayMode];
+      overlaySuffix = ` \u00b7 ${read(hex.aspect ?? -1, hex.schoolKey ?? DEFAULT_SCHOOL_KEY)}`;
     }
     const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}${overlaySuffix}${lineStatusSuffix}`;
     this.showTooltipText(x, y, nextText);

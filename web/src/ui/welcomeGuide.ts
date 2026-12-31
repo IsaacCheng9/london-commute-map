@@ -98,7 +98,7 @@ function guideHtml(): string {
               <dt>Bad day <small>P90</small></dt>
               <dd>About 1 journey in 10 takes longer. The map shows this first.${journeyDots(9)}</dd>
             </dl>
-            <p>You can also colour the map by rent, by delay risk (how many minutes a bad day adds to the timetable) or, where available, by crime. In the rent view, purple areas have no rent figure.</p>
+            <p>You can also colour the map by rent, by delay risk (how many minutes a bad day adds to the timetable) or, where available, by crime, noise, air quality and the walk to parks, schools, supermarkets and gyms. In the rent view, purple areas have no rent figure.</p>
           </section>
           <section>
             <h3>Where the numbers come from</h3>

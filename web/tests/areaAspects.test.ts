@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { ASPECTS, ASPECT_KEYS, rankAspect } from "../src/map/areaAspects";
+import {
+  ASPECTS,
+  ASPECT_KEYS,
+  rankAspect,
+  readAspect,
+} from "../src/map/areaAspects";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import type { AreaFigures, SchoolKey } from "../src/worker/types";
 
@@ -16,6 +21,47 @@ const figures: AreaFigures = {
 const ranksOf = (key: (typeof ASPECT_KEYS)[number]) => [
   ...rankAspect(figures, key, "good_any")!.ranks,
 ];
+
+describe("readAspect", () => {
+  it("looks up one area's figure, apart from one that is not known", () => {
+    const noise = readAspect(figures, "quiet", "good_any");
+    expect(["a", "b", "d", "elsewhere"].map(noise)).toEqual([60, 0, -1, -1]);
+    const air = readAspect(figures, "air", "good_any");
+    expect(["a", "b"].map(air)).toEqual([300, -1]);
+  });
+
+  it("reads each aspect from its own column", () => {
+    const one = (value: number) => Uint8Array.of(value);
+    const area: AreaFigures = {
+      h3Indexes: ["a"],
+      noiseDb: one(51),
+      no2Ugm3X10: Uint16Array.of(132),
+      parkWalkMins: one(3),
+      schoolWalkMins: { good_any: one(4) },
+      supermarketWalkMins: one(5),
+      gymWalkMins: one(6),
+    };
+    const read = ASPECT_KEYS.map((key) => [
+      key,
+      readAspect(area, key, "good_any")("a"),
+    ]);
+    expect(Object.fromEntries(read)).toEqual({
+      quiet: 51,
+      air: 132,
+      parks: 3,
+      schools: 4,
+      supermarket: 5,
+      gym: 6,
+    });
+  });
+
+  it("keeps a walk that is too far, and follows the kind of school", () => {
+    const read = (school: SchoolKey) =>
+      ["a", "c"].map(readAspect(figures, "schools", school));
+    expect(read("good_any")).toEqual([5, 255]);
+    expect(read("good_secondary")).toEqual([30, 20]);
+  });
+});
 
 describe("rankAspect", () => {
   it("puts the lowest figure first, with ties sharing a rank", () => {

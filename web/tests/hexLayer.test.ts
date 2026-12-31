@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ASPECT_KEYS } from "../src/map/areaAspects";
 import {
   BEYOND_CUTOFF_OPACITY,
   buildHexProperties,
@@ -91,7 +92,7 @@ function contrast(a: readonly number[], b: readonly number[]): number {
 describe("hexLayer", () => {
   it("draws nothing for a shape that has no figures", () => {
     const hidden = {} as HexFeatureProperties;
-    for (const mode of ["commute", "rent", "total", "crime", "fragility"] as const) {
+    for (const mode of ["commute", "rent", "total", "crime", "fragility", ...ASPECT_KEYS] as const) {
       expect(evaluate(getHexFillColorExpression(mode), hidden)).toBe("transparent");
       expect(evaluate(getHexFillOpacityExpression(mode), hidden)).toBe(0);
     }
@@ -107,6 +108,36 @@ describe("hexLayer", () => {
     pinA: hubToPinInput(kingsCross),
     pinB: null,
     maxCutoffMins: 60,
+  });
+
+  it.each([
+    ["quiet", [45, 50, 55, 60, 65]],
+    ["air", [100, 140, 180, 220, 260]],
+    ["supermarket", [5, 10, 15, 20, 30]],
+  ] as const)("colours %s from its best figure to its worst", (key, figures) => {
+    const draw = (aspect: number, maxCutoffMins = 60) => {
+      const cell = { ...isochrone.cells[0]!, p90Mins: 40 };
+      const [hex] = buildHexProperties([cell], {
+        mode: "p90",
+        maxCutoffMins,
+        maxRentGbp: 4000,
+        readAspect: () => aspect,
+      });
+      return {
+        color: evaluate(getHexFillColorExpression(key), hex!),
+        opacity: evaluate(getHexFillOpacityExpression(key), hex!),
+      };
+    };
+    const colours = ["#2b83ba", "#4ba39a", "#f3a94c", "#d73027", "#7a0177"];
+    expect(figures.map((figure) => draw(figure).color)).toEqual(colours);
+    expect(draw(0).color).toBe(colours[0]);
+    expect(draw(1000).color).toBe(colours.at(-1));
+    expect(draw(-1).color).toBe("#796590");
+    // Fade areas beyond the time limit, as for the other colours.
+    expect(draw(figures[0], 30)).toEqual({
+      color: colours[0],
+      opacity: BEYOND_CUTOFF_OPACITY.crime,
+    });
   });
 
   it("counts fewer areas on a bad day, or with a rent limit", () => {

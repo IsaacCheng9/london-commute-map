@@ -20,7 +20,7 @@ import type { CurrentHome } from "../state/currentHome";
 import { buildOfficeWalkRow } from "./officeWalk";
 import { CurrentHomeSection } from "./currentHomeSection";
 import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
-import { findLimits } from "./mapKey";
+import { hasLimits } from "./mapKey";
 import { buildParkingRow, formatParkingGbp } from "./parkingRow";
 import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
@@ -1270,7 +1270,7 @@ export class ControlPanel {
     }`;
     // Explain missing areas while the limits that hide them are out of sight.
     this.limitsMarkerEl.textContent =
-      findLimits(state).any ? "Limits on" : "";
+      hasLimits(state) ? "Limits on" : "";
     const routingFailed = Boolean(state.routingError && !state.cells.length);
     this.mobileCountEl.classList.toggle("is-loading", state.loading);
     if (state.loading) {

@@ -37,6 +37,12 @@ export function describeRating(rating: string): string {
   return GROUPS[0].choices.find(([value]) => value === rating)![1];
 }
 
+/** Name a kind of school, such as "School (Good+, primary)". */
+export function nameSchool(key: SchoolKey): string {
+  const [rating, type] = key.split("_");
+  return `School (${RATING_LABELS[rating!]}${type === "any" ? "" : `, ${type}`})`;
+}
+
 export type SchoolTrigger = (walks: SchoolWalks) => HTMLElement | null;
 
 /** Check that the data can answer more than one of a group's choices. */
@@ -71,12 +77,11 @@ export function describeSchool(
 } | null {
   const choice = resolveChoice(walks, wanted);
   if (!choice) return null;
-  const [rating, type] = choice;
   const key = choice.join("_") as SchoolKey;
   const mins = walks![key]!;
   return {
     key,
-    label: `School (${RATING_LABELS[rating]}${type === "any" ? "" : `, ${type}`})`,
+    label: nameSchool(key),
     value: formatPlaceMins(mins),
   };
 }

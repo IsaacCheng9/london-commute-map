@@ -73,7 +73,12 @@ export class HexShapes {
     for (const [h3Index, id] of this.ids) {
       const was = before.get(h3Index);
       const is = this.shown.get(h3Index);
-      const changed = HEX_COLOUR_KEYS.filter((key) => was?.[key] !== is?.[key]);
+      // Leave a figure that no colour reads any more, as blanking them all
+      // would slow the next change. It is sent again before it is next read.
+      const changed = HEX_COLOUR_KEYS.filter(
+        (key) =>
+          was?.[key] !== is?.[key] && !(is && is[key] === undefined),
+      );
       if (changed.length === 0) continue;
       // Blank old values instead of removing them, because MapLibre drops a
       // zero or false that is set soon after a removal.

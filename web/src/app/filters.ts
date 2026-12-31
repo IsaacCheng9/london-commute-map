@@ -76,6 +76,7 @@ export interface FiltersNeeds {
     | "areasPending"
     | "awaitsExtras"
     | "drawnMode"
+    | "lacksFigures"
     | "totalsDrawn"
   >;
   readonly updateMapKey: MapKey["update"];

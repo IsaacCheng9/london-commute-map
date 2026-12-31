@@ -1,4 +1,5 @@
 /** Change settings that several panels offer, or all of them at once. */
+import { isAspect } from "../map/areaAspects";
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { createInitialAppState, type AppState } from "../state/appState";
@@ -213,8 +214,9 @@ export function createSettings({
     setState({ schoolKey });
     updateDetails("school");
     // School limits use the minimum rating, so the map may change too.
-    if (hasAllowedAreas()) refreshVisualLayers();
-    else refreshControlPanel();
+    if (hasAllowedAreas() || state.overlayMode === "schools") {
+      refreshVisualLayers();
+    } else refreshControlPanel();
   };
   const onTravelChange = (options: Partial<TravelOptions>) => {
     setState(options);
@@ -236,8 +238,9 @@ export function createSettings({
   function changeOverlay(overlayMode: MapOverlayMode): void {
     setState({ overlayMode });
     mapController.setOverlayMode(overlayMode);
-    // The map may need to clear, or come back, until the figures arrive.
-    if (areExtrasLoading()) refreshVisualLayers();
+    // The map may need to clear, or come back, until the figures arrive. It
+    // only holds one aspect at a time, so send each when it is chosen.
+    if (areExtrasLoading() || isAspect(overlayMode)) refreshVisualLayers();
     else refreshControlPanel();
     void refreshTotals();
   }

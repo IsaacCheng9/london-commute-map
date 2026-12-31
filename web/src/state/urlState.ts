@@ -1,4 +1,5 @@
 import { getResolution, isValidCell } from "h3-js";
+import { ASPECT_KEYS } from "../map/areaAspects";
 import {
   AREA_LIMIT_CHOICES,
   AREA_LIMIT_KEYS,
@@ -77,6 +78,7 @@ const OVERLAY_MODES: readonly MapOverlayMode[] = [
   "total",
   "crime",
   "fragility",
+  ...ASPECT_KEYS,
 ];
 const SHORTLIST_SORTS: readonly ShortlistSortBy[] = [
   "best",

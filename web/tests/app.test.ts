@@ -4167,7 +4167,7 @@ describe("station access mode and max access time app wiring", () => {
 
   describe("while the cycling, crime and neighbourhood files load", () => {
     /** Open the page, and return a way to answer its search if it is held. */
-    const start = async (query: string, hold = false) => {
+    const start = async (query: string, hold = false, change = {}) => {
       vi.resetModules();
       requests.length = 0;
       listeners.clear();
@@ -4202,7 +4202,7 @@ describe("station access mode and max access time app wiring", () => {
             engineSource: "wasm",
             cells: result.cells
               .filter((cell) => cell.h3Index === h3Index)
-              .map(({ crimeRatePer1k: _, ...cell }) => cell),
+              .map(({ crimeRatePer1k: _, ...cell }) => ({ ...cell, ...change })),
           },
         });
       };
@@ -4245,6 +4245,7 @@ describe("station access mode and max access time app wiring", () => {
 
     it.each([
       "?overlay=crime",
+      "?overlay=parks",
       "?maxCrime=80",
       "?maxPark=30",
       "?maxPrimary=30",
@@ -4273,6 +4274,72 @@ describe("station access mode and max access time app wiring", () => {
       expect(features()).toHaveLength(1);
       expect(updating()).toBe(false);
       expect(window.location.search).toBe("");
+    });
+
+    it("draws one aspect at a time, each when it is chosen", async () => {
+      await start("");
+      await arrive(42);
+      expect(features()[0]!.aspect).toBeUndefined();
+      const menu = el(".map-key__more select") as HTMLSelectElement;
+      const row = figures.h3Indexes.indexOf(h3Index);
+      for (const [key, values] of [
+        ["air", figures.no2Ugm3X10],
+        ["parks", figures.parkWalkMins],
+        ["schools", figures.schoolWalkMins.good_any],
+      ] as const) {
+        menu.value = key;
+        menu.dispatchEvent(new Event("change"));
+        expect(features()[0]!.aspect).toBe(values![row]);
+        expect(window.location.search).toBe(`?overlay=${key}`);
+      }
+      expect(requests).toEqual([]);
+    });
+
+    it.each([
+      ["outstanding_secondary", "outstanding_secondary"],
+      ["expected_primary", "good_any"],
+    ])("draws schools for %s as %s, the kind its figures have", async (wanted, kind) => {
+      const { good_any, outstanding_secondary } = figures.schoolWalkMins;
+      await start(`?overlay=schools&school=${wanted}`);
+      await reply({
+        type: "EXTRAS_READY",
+        extras: {
+          areaFigures: {
+            ...figures,
+            schoolWalkMins: { good_any, outstanding_secondary },
+          },
+        },
+        crimeRates: new Map(),
+      });
+      expect(features()[0]!.schoolKey).toBe(kind);
+    });
+
+    it("names areas without a figure only while the map shows one", async () => {
+      const row = figures.h3Indexes.indexOf(h3Index);
+      expect(figures.noiseDb![row]).toBe(255);
+      await start("?overlay=quiet");
+      const keys = () => el(".legend-keys").textContent;
+      expect(keys()).not.toContain("not known");
+      await arrive(42);
+      expect(keys()).toContain("Noise not known");
+      const menu = el(".map-key__more select") as HTMLSelectElement;
+      menu.value = "parks";
+      menu.dispatchEvent(new Event("change"));
+      expect(keys()).not.toContain("not known");
+    });
+
+    it.each([
+      ["is outside a limit", "&rent=800", {}],
+      [
+        "has no route",
+        "",
+        { scheduledMins: null, p50Mins: null, p90Mins: null },
+      ],
+    ])("leaves out 'not known' if the only area without a figure %s", async (_, limit, change) => {
+      await start(`?overlay=quiet${limit}`, false, change);
+      await arrive(42);
+      expect(features()[0]!.aspect).toBe(-1);
+      expect(el(".legend-keys").textContent).not.toContain("not known");
     });
 
     it("draws walking times once if the cycling file failed", async () => {
@@ -8159,9 +8226,7 @@ describe("station access mode and max access time app wiring", () => {
     ).toEqual(demoOverlay.stations);
 
     const linesInput = el(".transit-lines-toggle__input") as HTMLInputElement;
-    const fragilityBtn = el(
-      '.map-key__colours button[data-overlay-mode="fragility"]',
-    ) as HTMLButtonElement;
+    const moreColours = el(".map-key__more");
     const mobileLinesChip = el(
       '[data-mobile-chip="transit-lines"]',
     ) as HTMLButtonElement;
@@ -8170,7 +8235,7 @@ describe("station access mode and max access time app wiring", () => {
     );
 
     expect(linesInput.checked).toBe(true);
-    expect(fragilityBtn.classList.contains("is-active")).toBe(true);
+    expect(moreColours.classList.contains("is-active")).toBe(true);
     expect(mobileLinesChip.classList.contains("is-active")).toBe(true);
     expect(filtersDot.hidden).toBe(false);
     expect(el(".map-key__title").textContent).toBe(
@@ -8209,7 +8274,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe("");
     expect(linesInput.checked).toBe(false);
     expect(mobileLinesChip.classList.contains("is-active")).toBe(false);
-    expect(fragilityBtn.classList.contains("is-active")).toBe(false);
+    expect(moreColours.classList.contains("is-active")).toBe(false);
     expect(filtersDot.hidden).toBe(true);
     expect(setLayoutProperty).toHaveBeenCalledWith(
       "transit-network-lines",

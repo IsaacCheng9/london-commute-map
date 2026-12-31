@@ -4,7 +4,8 @@ import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import { notes } from "../src/ui/figureInfo";
 import { MapKey } from "../src/ui/mapKey";
-import type { HexCommuteCell } from "../src/worker/types";
+import { noiseNote } from "../src/ui/noiseFlood";
+import type { HexCommuteCell, SchoolKey } from "../src/worker/types";
 import { readStylesCss } from "./readStylesCss";
 
 const HINT = "Choose any area on the map to see its details.";
@@ -26,13 +27,14 @@ function mount() {
     {
       count = summary.reachableHexes,
       totalsDrawn = true,
+      lacksFigures = false,
       drawnMode = change.mode ?? loaded.mode,
     } = {},
   ) =>
     key.update(
       { ...loaded, ...change },
       { ...summary, reachableHexes: count },
-      { totalsDrawn, drawnMode },
+      { totalsDrawn, drawnMode, lacksFigures },
     );
   show();
   const el = <T extends HTMLElement>(selector: string) =>
@@ -64,12 +66,12 @@ it("offers each colour, and marks the one that shows", () => {
   const group = root.querySelector('[role="group"]')!;
   expect(root.getAttribute("aria-label")).toBe("Map colours");
   expect(group.getAttribute("aria-label")).toBe("Colour the map by");
-  expect([...group.children].map((choice) => choice.textContent)).toEqual([
+  const buttons = [...group.querySelectorAll("button")];
+  expect(buttons.map((choice) => choice.textContent)).toEqual([
     "Commute",
     "Rent",
     "Total cost",
     "Crime",
-    "Delay risk",
   ]);
   expect(button("commute").getAttribute("aria-pressed")).toBe("true");
   button("crime").click();
@@ -85,6 +87,73 @@ it("offers each colour, and marks the one that shows", () => {
   expect(button("crime").disabled).toBe(true);
   expect(button("crime").title).toBe("Crime data unavailable in this snapshot");
   expect(button("rent").disabled).toBe(false);
+});
+
+it("keeps the other colours in one menu, which names the chosen one", () => {
+  const { onColour, show, el, text, button } = mount();
+  const menu = el<HTMLSelectElement>(".map-key__more select");
+  const choices = () => [...menu.options].filter((option) => !option.hidden);
+  expect(menu.getAttribute("aria-label")).toBe("More colours");
+  expect(choices().map((option) => option.text)).toEqual([
+    "Delay risk",
+    "Noise",
+    "Air quality",
+    "Parks",
+    "Schools",
+    "Supermarkets",
+    "Gyms",
+  ]);
+  expect(text(".map-key__more span")).toBe("More");
+  expect(menu.selectedOptions[0]!.text).toBe("More");
+
+  menu.value = "quiet";
+  menu.dispatchEvent(new Event("change"));
+  expect(onColour).toHaveBeenCalledWith("quiet");
+  show({ overlayMode: "quiet" });
+  expect(text(".map-key__more span")).toBe("Noise");
+  expect(menu.value).toBe("quiet");
+  expect(el(".map-key__more").classList).toContain("is-active");
+  expect(button("commute").getAttribute("aria-pressed")).toBe("false");
+
+  show({ overlayMode: "rent" });
+  expect(text(".map-key__more span")).toBe("More");
+  expect(menu.value).toBe("");
+  expect(el(".map-key__more").classList).not.toContain("is-active");
+});
+
+it("turns off a colour that the data cannot answer, and says why", () => {
+  const { show, el } = mount();
+  const option = (value: string) =>
+    el<HTMLOptionElement>(`.map-key__more option[value="${value}"]`);
+  // Figures load after the map, so offer every colour until they have.
+  expect(option("gym").disabled).toBe(false);
+  const areaFigures = {
+    h3Indexes: ["a"],
+    schoolWalkMins: {},
+    parkWalkMins: Uint8Array.of(4),
+  };
+  show({ areaFigures });
+  expect(option("parks").disabled).toBe(false);
+  expect(option("fragility").disabled).toBe(false);
+  expect(option("gym").disabled).toBe(true);
+  expect(option("gym").text).toBe("Gyms unavailable in this snapshot");
+  expect(option("schools").disabled).toBe(true);
+});
+
+it("names the kind of school that the map shows", () => {
+  const { show, text } = mount();
+  const title = (schoolWalkMins: object, schoolKey: SchoolKey) => {
+    const areaFigures = { h3Indexes: ["a"], schoolWalkMins };
+    show({ overlayMode: "schools", schoolKey, areaFigures });
+    return text("h2");
+  };
+  const good_any = Uint8Array.of(4);
+  expect(title({ good_any, outstanding_primary: good_any }, "outstanding_primary")).toBe(
+    "Walk to the nearest school (Outstanding, primary)",
+  );
+  expect(title({ good_any }, "outstanding_primary")).toBe(
+    "Walk to the nearest school (Good+)",
+  );
 });
 
 it.each([
@@ -113,6 +182,17 @@ it.each([
     notes.crime,
   ],
   [{ overlayMode: "fragility" }, "Minutes a bad day adds", notes.fragility],
+  [{ overlayMode: "quiet" }, "Road and rail noise in decibels (dB)", noiseNote],
+  [
+    { overlayMode: "parks" },
+    "Walk to the nearest park",
+    `${notes.amenities} The last colour includes areas with none within 5 km.`,
+  ],
+  [
+    { overlayMode: "supermarket" },
+    "Walk to the nearest supermarket",
+    `${notes.amenities} The last colour includes areas with none within 5 km.`,
+  ],
 ] satisfies [Partial<AppState>, string, string][])(
   "titles and explains %o",
   (change, title, note) => {
@@ -145,6 +225,23 @@ it("shows each scale, with only the greys that the map can have", () => {
   show({ overlayMode: "fragility", maxRentGbp: 2000 });
   expect(scale()).toEqual(["0 min", "5 min", "10 min", "15 min", "25+ min"]);
   expect(keys()).toBe("No route in timeNot knownOutside your limits");
+  show({ overlayMode: "air" });
+  expect(scale()).toEqual(["10", "14", "18", "22", "26+"]);
+  expect(keys()).toBe("No route in time");
+  show({ overlayMode: "quiet" });
+  expect(scale()).toEqual(["45 dB", "50 dB", "55 dB", "60 dB", "65+ dB"]);
+  show({ overlayMode: "supermarket" });
+  expect(scale()).toEqual(["5 min", "10 min", "15 min", "20 min", "30+ min"]);
+  expect(keys()).toBe("No route in time");
+  // Name a gap in the figures only while the map shows one.
+  for (const [overlayMode, missing] of [
+    ["quiet", "Noise not known"],
+    ["air", "Air not known"],
+    ["supermarket", "Walk not known"],
+  ] as const) {
+    show({ overlayMode }, { lacksFigures: true });
+    expect(keys()).toBe(`No route in time${missing}`);
+  }
 });
 
 it("matches the map, which shows commutes until the totals are ready", () => {

@@ -1416,6 +1416,36 @@ body {
   color: #ffffff;
 }
 
+/* Lay the menu, unseen, over its name, so that it is as wide as the name. */
+.map-key__more {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.map-key__more::after {
+  content: "\25be";
+  content: "\25be" / "";
+  font-size: 1.2em;
+  line-height: 0.8;
+}
+
+.map-key__more select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  font-size: 1rem;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.map-key__more:has(:focus-visible) {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
 .map-key__row {
   display: flex;
   flex-wrap: wrap;
@@ -4582,10 +4612,21 @@ select:focus-visible {
   }
 }
 
-@media (max-width: 350px) {
+@media (max-width: 375px) {
   .map-key__colours .segmented-control__btn {
     padding-inline: 2px;
     font-size: 0.71rem;
+  }
+}
+
+/* Keep the longest name in the menu on the same row. */
+@media (max-width: 350px) {
+  .map-key__colours {
+    gap: 0;
+  }
+
+  .map-key__colours .segmented-control__btn {
+    padding-inline: 1px;
   }
 }
 

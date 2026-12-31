@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AspectKey } from "../src/map/areaAspects";
 import { CommuteMapController } from "../src/map/mapController";
 import { MADE_BY_HTML } from "../src/ui/madeBy";
 import {
@@ -7,7 +8,7 @@ import {
   parseTflStatusResponse,
 } from "../src/ui/tflStatus";
 import type { HexFeatureProperties } from "../src/map/hexLayer";
-import type { TransitMode } from "../src/worker/types";
+import type { SchoolKey, TransitMode } from "../src/worker/types";
 
 const mockState = vi.hoisted(() => {
   const attributionCalls: unknown[] = [];
@@ -729,6 +730,41 @@ describe("CommuteMapController attribution and scale controls", () => {
       onPinDropped: vi.fn(),
     });
     fireOnce("style.load");
+    const hoverAspect = (
+      key: AspectKey,
+      aspect: number,
+      schoolKey?: SchoolKey,
+    ) => {
+      controller.setOverlayMode(key);
+      mockState.onListeners.get("mousemove")?.({
+        point: { x: 100, y: 120 },
+        features: [showHex(controller, { activeMins: 42, aspect, schoolKey })],
+      });
+      const { textContent } = container.querySelector(".map-tooltip")!;
+      return textContent!.split(" \u00b7 ").at(-1);
+    };
+    expect(hoverAspect("quiet", 56)).toBe("Noise 56 dB");
+    expect(hoverAspect("quiet", 0)).toBe("Noise <40 dB");
+    expect(hoverAspect("quiet", -1)).toBe("Noise not known");
+    expect(hoverAspect("air", 142)).toBe("NO\u2082 14.2 \u00b5g/m\u00b3");
+    expect(hoverAspect("air", -1)).toBe("NO\u2082 not known");
+    expect(hoverAspect("gym", 12)).toBe("Gym 12m walk");
+    expect(hoverAspect("gym", 0)).toBe("Gym <1m walk");
+    expect(hoverAspect("gym", 255)).toBe("No gym within 5 km");
+    expect(hoverAspect("gym", -1)).toBe("Gym not known");
+    expect(hoverAspect("parks", -1)).toBe("Park not known");
+    expect(hoverAspect("supermarket", -1)).toBe("Supermarket not known");
+    // Another kind of school can be nearer, so name the one that is meant.
+    expect(hoverAspect("schools", 43, "outstanding_secondary")).toBe(
+      "School (Outstanding, secondary) 43m walk",
+    );
+    expect(hoverAspect("schools", 255, "outstanding_secondary")).toBe(
+      "No school (Outstanding, secondary) within 5 km",
+    );
+    expect(hoverAspect("schools", -1, "good_any")).toBe(
+      "School (Good+) not known",
+    );
+
     controller.setOverlayMode("total");
     const hover = (totalGbp: number, totalUpTo = false) => {
       mockState.onListeners.get("mousemove")?.({
