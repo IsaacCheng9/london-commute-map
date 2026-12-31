@@ -12,7 +12,16 @@ Say where you work, and it colours every area by the journey from door to door. 
 
 ![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Blackheath are on the right: 42 minutes on a typical day, 49 on a bad day and £1,857 a month.](https://github.com/user-attachments/assets/f902971d-c364-4a91-881c-ffbc85553d60)
 
-**Contents:** [Motivation](#motivation) · [What You Can Do](#what-you-can-do) · [What It Doesn't Know](#what-it-doesnt-know) · [How It Works](#how-it-works) · [Engineering Challenges](#engineering-challenges) · [Run It Locally](#run-it-locally) · [Automatic Checks](#automatic-checks) · [Data Sources](#data-sources)
+**Contents:**
+
+- [Motivation](#motivation)
+- [What You Can Do](#what-you-can-do)
+- [What It Doesn't Know](#what-it-doesnt-know)
+- [How It Works](#how-it-works)
+- [Engineering Challenges](#engineering-challenges)
+- [Run It Locally](#run-it-locally)
+- [Automatic Checks](#automatic-checks)
+- [Data Sources](#data-sources)
 
 ## Motivation
 
@@ -37,8 +46,8 @@ This map answers both at once: every area on one page, on an ordinary day and on
   | `Typical day` (P50) | Half of journeys are quicker |
   | `Bad day` (P90) | 9 in 10 journeys are quicker |
 
-- Set the longest commute and highest rent you'd accept. You can also limit total cost, crime, air pollution, and the walk to schools and parks
-- Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, green space, or the walk to parks, schools, supermarkets and gyms. You can also draw the train and tube lines on top
+- Set the longest commute and highest rent you'd accept. You can also limit total cost, crime, air pollution, and the walk to schools and parks.
+- Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, green space, or the walk to parks, schools, supermarkets and gyms. You can also draw the train and tube lines on top.
 - Walk, cycle or drive to the station, change your walking speed, limit changes, or avoid buses and dearer high-speed trains
 
 ### Look Closer at One
@@ -48,16 +57,16 @@ This map answers both at once: every area on one page, on an ordinary day and on
 - See how the commute changes with the time you travel, or check the journey on TfL's website
 - Add up rent, council tax and travel for the days you go to the office, with your railcard or station parking, and see typical sold prices
 - Open homes to rent there on Rightmove, Zoopla or OpenRent
-- See what stands out in a sentence, and check crime, green space, pubs, restaurants, cafés, broadband, air quality, noise and flood risk
+- See what stands out in a sentence, and check crime, green space, pubs, restaurants, cafés, broadband, air quality, noise and flood risk. Coloured dots show how most of them compare with the rest of the map.
 - Find the three nearest parks, supermarkets, convenience stores, gyms, schools, GPs and hospitals by name, on foot or, if you drive, by car where that's quicker
 - See who lives nearby, by age, families and private renting
 - Time Saturday trips to Soho, Shoreditch, Heathrow, Gatwick and up to three places of your own, plus the late trip and last train home from Soho
-- Expand the details over most of the map on a computer. They stay open while you change the settings
+- Expand the details over most of the map on a computer. They stay open while you change the settings.
 
 ### Compare and Decide
 
-- Rank areas under `Top areas` by best match, rent, commute or total cost, or chart what a longer commute would save. Tick what matters to you, such as quiet streets, clean air or a park nearby, and best match counts it too. On a computer, expand it to set the best five side by side
-- Put up to three areas and five flats you've found side by side. Flats use their own rent, size and council tax band
+- Rank areas under `Top areas` by best match, rent, commute or total cost, or chart what a longer commute would save. Tick what matters to you, such as quiet streets, clean air or a park nearby, and best match counts it too. On a computer, expand it to set the best five side by side.
+- Put up to three areas and five flats you've found side by side. Flats use their own rent, size and council tax band.
 - Compare every area with where you live now
 - Save searches, share a link, print the details or export the list
 
@@ -75,7 +84,7 @@ Your home and saved flats stay in your browser, and are never part of a shared l
 <details>
 <summary>Everything about one area, expanded</summary>
 
-![Details of Blackheath over most of the map: each step of the journey, the quickest ways without Southeastern or the Northern line, times for other arrivals, monthly cost, neighbourhood, crime, who lives nearby and Saturday trips](https://github.com/user-attachments/assets/0010f105-3286-4131-b281-5056e315f210)
+![Details of Blackheath over most of the map: each step of the journey, the quickest ways without Southeastern or the Northern line, times for other arrivals, monthly cost, neighbourhood, crime, who lives nearby and Saturday trips](https://github.com/user-attachments/assets/51a25d2b-476f-4e4b-97b3-85f94d8cc310)
 
 </details>
 
@@ -120,13 +129,13 @@ Your home and saved flats stay in your browser, and are never part of a shared l
 
 Use the map to narrow down where to look, then check the details yourself.
 
-- **Bad days are simulated.** They come mostly from published averages for each line or train company, not from a record of what each train did
+- **Bad days are simulated.** They come mostly from published averages for each line or train company, not from a record of what each train did.
 - **Today's problems and planned engineering works** don't change the times, though live Tube and DLR disruption is shown beside them
 - **Some buses are missing**, mainly ones outside London that TfL doesn't run
-- **Travel costs are for adults, without National Rail season tickets.** `Up to` marks a price that a season ticket, or sometimes a weekly cap, could beat. Some routes have no price, so their total says what is missing
+- **Travel costs are for adults, without National Rail season tickets.** `Up to` marks a price that a season ticket, or sometimes a weekly cap, could beat. Some routes have no price, so their total says what is missing.
 - **Rents are estimates** for a borough or district, not adverts, and the monthly total leaves out bills
 - **Noise** covers roads and railways, but not aircraft
-- **Times are usually shorter than TfL's**, partly because TfL walks more slowly and carries on to the office door. You can [change both](web/README.md#how-close-to-tfls-planner)
+- **Times are usually shorter than TfL's**, partly because TfL walks more slowly and carries on to the office door. You can [change both](web/README.md#how-close-to-tfls-planner).
 
 ## How It Works
 
@@ -138,8 +147,8 @@ flowchart LR
   D --> E[Map<br>TypeScript]
 ```
 
-1. Once a week, the pipeline reads timetables for one ordinary weekday and Saturday, and works out walks, cycle rides and drives to each station along real streets.
-2. Your browser downloads the results and finds the routes itself, so moving a slider needs no server.
+1. Once a week, the pipeline reads timetables for one ordinary weekday and Saturday, and works out walks, cycle rides and drives to each station along real streets
+2. Your browser downloads the results and finds the routes itself, so moving a slider needs no server
 3. For each area, the engine takes the shortest journey from door to door that arrives in the 30 minutes before your chosen time. That includes the walk to the station, reaching the platform and changing trains.
 4. It then replays that commute over 50 or 100 simulated days. It assumes that trains on the same line tend to be late together, and that any train can be cancelled.
 
@@ -160,7 +169,7 @@ Every change of workplace or time needs a route from about 38,000 areas, and ask
 
 ### Simulating Bad Days
 
-Published figures give a line's typical delays, not what they do to a journey with two changes. So the engine replays each commute over 100 days, or 50 with buses, missing connections and rerouting as a person would. It assumes that trains on a line tend to be late together (a one-factor Gaussian copula with `rho = 0.75`), which [live recordings will test](docs/experiments/linked-delays.md), and that each is cancelled on its own. Each line and train gets an even spread of good and bad days instead of purely random ones, and the same seed every time, so the map never changes by itself. A rail map takes about a tenth of a second. With different random numbers, its bad days would move by 1.3 minutes on average.
+Published figures give a line's typical delays, not what they do to a journey with two changes. So the engine replays each commute over 100 days, or 50 with buses, missing connections and rerouting as a person would. It assumes that trains on a line tend to be late together (a one-factor Gaussian copula with `rho = 0.75`), which [live recordings will test](docs/experiments/linked-delays.md) for TfL's trains, and that each is cancelled on its own. Each line and train gets an even spread of good and bad days instead of purely random ones, and the same seed every time, so the map never changes by itself. A rail map takes about a tenth of a second. With different random numbers, its bad days would move by 1.3 minutes on average.
 
 ### Adding Buses Without Slowing the Trains
 
@@ -283,10 +292,10 @@ GitHub emails the maintainer when one of these fails:
 
 Sources marked OGL are under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 
-- **Tube, DLR, tram, river and bus timetables, fare zones, crowding and live status** – [Powered by TfL Open Data](https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service). Contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights [2019]
+- **Tube, DLR, tram, river and bus timetables, fare zones, crowding and live status** – [Powered by TfL Open Data](https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service). Contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights [2019].
 - **National Rail, Elizabeth line and Overground timetables** – Rail Delivery Group, under the Rail Settlement Plan data licence, converted by [gb-transit](https://github.com/planarnetwork/gb-transit), with station locations from the Department for Transport's NaPTAN (OGL)
 - **Reliability of those trains** – Office of Rail and Road [performance statistics](https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/), where TfL has no figures for the line
-- **Streets, places, green space, search and base map** – © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), with search by Nominatim. The OpenStreetMap places listed in `places.bin` are available under the [Open Database License](https://opendatacommons.org/licenses/odbl/)
+- **Streets, places, green space, search and base map** – © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), with search by Nominatim. The OpenStreetMap places listed in `places.bin` are available under the [Open Database License](https://opendatacommons.org/licenses/odbl/).
 - **Driving speeds** – Department for Transport [A road speeds](https://www.gov.uk/government/statistical-data-sets/average-speed-delay-and-reliability-of-travel-times-cgn) and [Journey Time Statistics](https://www.gov.uk/government/statistical-data-sets/journey-time-statistics-data-tables-jts) (OGL)
 - **Postcodes** – [postcodes.io](https://postcodes.io/) and the ONS Postcode Directory (OGL)
 - **Rents and sale prices** – Office for National Statistics and HM Land Registry Price Paid Data (OGL)
