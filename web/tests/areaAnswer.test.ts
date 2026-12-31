@@ -188,12 +188,13 @@ describe("the answer above an area's figures", () => {
     }
   });
 
-  it("gives the total that the heading below shows, and what it covers", () => {
+  it("gives the total once, and what it covers", () => {
     const { root, cost } = answer();
-    const total = root.querySelector('[data-section="cost"] .fold__value')!;
-    const text = total.textContent!.replace("/mo", " a month");
-    expect(text).toMatch(/^(Up to )?\u00a3[\d,]+ a month$/);
-    expect(cost).toBe(`${text} for a 1-bed, council tax and travel.`);
+    expect(cost).toMatch(
+      /^(Up to )?\u00a3[\d,]+ a month for a 1-bed, council tax and travel\.$/,
+    );
+    const heading = root.querySelector('[data-section="cost"] > summary')!;
+    expect(heading.textContent).toMatch(/^Monthly costRent /);
   });
 
   it.each<[string, RegExp, Partial<HexExplanation>, Partial<AreaDetailsView>]>([

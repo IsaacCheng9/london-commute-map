@@ -703,8 +703,8 @@ describe("area limits in the app", () => {
       drawn.at(-1)!.find((f) => f.h3Index === hex)!.totalGbp;
     const shownTotal = () =>
       Number(
-        el(".inspector-card")
-          .textContent!.match(/monthly cost\D*\u00a3([\d,]+)/i)![1]!
+        el(".area-answer__cost")
+          .textContent!.match(/\u00a3([\d,]+) a month/)![1]!
           .replace(",", ""),
       );
     expect(drawnTotal()).toBe(totalsFor(5, "1bed").get(hex));

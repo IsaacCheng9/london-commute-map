@@ -593,7 +593,7 @@ describe("flats in the app", () => {
   it("saves a flat from an area's details straight into the comparison", async () => {
     setHome(hexB, 0);
     await start(`?hex=${hexA}`);
-    const typical = text('[data-section="cost"] .fold__value');
+    const typical = text(".area-answer__cost");
     const search = window.location.search;
     saveHere().click();
     expect(dialog().open).toBe(true);
@@ -613,7 +613,7 @@ describe("flats in the app", () => {
     expect(text(".comparison-toggle")).toContain("Compare (1)");
 
     // Details keep the typical rent, and the flat stays out of the link.
-    expect(text('[data-section="cost"] .fold__value')).toBe(typical);
+    expect(text(".area-answer__cost")).toBe(typical);
     expect(text(".flats-here")).toContain("\u00a31,650/mo");
     expect(window.location.search).toBe(search);
 

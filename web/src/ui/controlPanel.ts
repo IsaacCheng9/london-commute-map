@@ -250,8 +250,11 @@ function formatWorkplaceCaption(
   }
   // The menu beside a preset already shows a walk added to it.
   const walkMins = pin.officeWalkMins ? 0 : resolved.snapWalkMins;
+  const { label, snappedStationName: station } = resolved;
+  // Don't repeat a name, as in "King's Cross (via King's Cross St. Pancras)".
+  if (walkMins <= 0 && station.startsWith(label)) return `${head}${label}`;
   const walk = walkMins > 0 ? `, ${walkMins} min walk` : "";
-  return `${head}${resolved.label} (via ${resolved.snappedStationName}${walk})`;
+  return `${head}${label} (via ${station}${walk})`;
 }
 
 export interface ControlPanelHandlers {
@@ -981,7 +984,7 @@ export class ControlPanel {
     });
     const transitLinesLabel = document.createElement("span");
     transitLinesLabel.className = "transit-lines-toggle__label";
-    transitLinesLabel.textContent = "Transport lines";
+    transitLinesLabel.textContent = "Train & tube lines";
     this.transitLinesToggleRow.append(
       this.transitLinesToggle,
       transitLinesLabel,
@@ -1427,6 +1430,15 @@ export class ControlPanel {
       state.pinA,
       state.resolvedPinA,
       state.coupleMode ? "Workplace A" : null,
+    );
+    // The chosen button already names a preset, unless its station is called
+    // something else. Go by the preset, so that nothing moves while it loads.
+    const hub = OFFICE_HUBS.find(({ id }) => id === state.pinA.hubId);
+    this.pinASnapEl.classList.toggle(
+      "is-repeat",
+      hub !== undefined &&
+        this.pinASnapEl.textContent === hub.name &&
+        hub.timetableStation.startsWith(hub.name),
     );
 
     this.officeWalkA.update(state.pinA);

@@ -99,8 +99,8 @@ export function createPhoneBar({
   mobileTransitLinesChip.className = "mobile-chip";
   mobileTransitLinesChip.dataset.mobileChip = "transit-lines";
   mobileTransitLinesChip.setAttribute("aria-pressed", "false");
-  mobileTransitLinesChip.textContent = "Train lines";
-  mobileTransitLinesChip.title = "Toggle transport line overlay";
+  mobileTransitLinesChip.textContent = "Train & tube lines";
+  mobileTransitLinesChip.title = "Show or hide train and tube lines";
   mobileTransitLinesChip.addEventListener("click", () => {
     const nextVisible = !state.showTransitLines;
     setState({ showTransitLines: nextVisible });

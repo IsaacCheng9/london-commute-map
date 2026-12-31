@@ -220,7 +220,8 @@ body {
   cursor: default;
 }
 
-.sr-only {
+.sr-only,
+.control-panel .is-repeat {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1031,10 +1032,6 @@ body {
 .time-chart > [aria-current] i {
   background: currentcolor;
   print-color-adjust: exact;
-}
-
-[data-section="cost"] .fold__value {
-  font-size: 0.94rem;
 }
 
 :is([data-section="commute"], [data-section="journey"])

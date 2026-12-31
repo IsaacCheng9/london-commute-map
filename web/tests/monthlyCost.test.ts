@@ -1140,7 +1140,8 @@ describe("monthly cost display", () => {
     return {
       zone: root.querySelector(".inspector-card__zone")?.textContent,
       travel: root.querySelector(".tax-metric--travel")?.textContent,
-      total: root.querySelector('[data-section="cost"] > summary')?.textContent,
+      total: root.querySelector(".area-answer__cost strong")?.textContent,
+      parts: root.querySelector('[data-section="cost"] > summary')?.textContent,
     };
   }
 
@@ -1193,7 +1194,8 @@ describe("monthly cost display", () => {
       zone: "Zone 2",
       travel:
         "Travel (Adult), 5 days a week, no railcard\u00a3156/moPay as you go, Zones 1-2",
-      total: "Monthly cost\u00a32,256/moRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel \u00a3156",
+      total: "\u00a32,256 a month",
+      parts: "Monthly costRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel \u00a3156",
     });
   });
 
@@ -1245,15 +1247,17 @@ describe("monthly cost display", () => {
 
   it("never calls a partial total complete in the area details", () => {
     const noTax = renderCard(explanation({ neighbourhood: undefined }));
-    expect(noTax.total).toBe(
-      "Partial monthly cost\u00a32,156/moRent \u00a32,000 \u00b7 no council tax figure \u00b7 Travel \u00a3156",
+    expect(noTax.total).toBe("\u00a32,156 a month");
+    expect(noTax.parts).toBe(
+      "Partial monthly costRent \u00a32,000 \u00b7 no council tax figure \u00b7 Travel \u00a3156",
     );
     const noTravel = renderCard(
       explanation({ legs: [leg("Guildford", "Waterloo")] }),
     );
     expect(noTravel.travel).toContain(`No price${NO_CONTACTLESS}`);
-    expect(noTravel.total).toBe(
-      "Partial monthly cost\u00a32,100/moRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
+    expect(noTravel.total).toBe("\u00a32,100 a month");
+    expect(noTravel.parts).toBe(
+      "Partial monthly costRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
     );
   });
 
@@ -1294,8 +1298,9 @@ describe("monthly cost display", () => {
     const exp = explanation({ legs: [outer] });
     const card = renderCard(exp);
     expect(card.travel).toContain("Up to \u00a3585/moWeekly cap not included");
-    expect(card.total).toBe(
-      "Monthly costUp to \u00a32,685/moRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel up to \u00a3585",
+    expect(card.total).toBe("Up to \u00a32,685 a month");
+    expect(card.parts).toBe(
+      "Monthly costRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel up to \u00a3585",
     );
     const row = renderTable(exp, explanation());
     expect(row("travel").cells[0]).toMatch(/^Up to \u00a3585\/mo/);
@@ -1326,7 +1331,8 @@ describe("monthly cost display", () => {
       const exp = { ...TWO_WORKPLACES, legs, pinBLegs };
       const card = renderCard(exp, PIN_B);
       expect(card.travel).toContain("No price");
-      expect(card.total).toContain("Partial monthly cost\u00a32,100/mo");
+      expect(card.total).toBe("\u00a32,100 a month");
+      expect(card.parts).toMatch(/^Partial monthly costRent /);
       const row = renderTable(exp, exp, true);
       expect(row("est-total").cells[0]).toBe(
         "\u00a32,100/moRent + council tax, without travel",
