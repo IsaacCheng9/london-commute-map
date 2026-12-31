@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import peopleFile from "../src/app/people.json?raw";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
+  type EngineSource,
   type IsochroneResponse,
   type SnapshotExtras,
   type WorkerRequest,
@@ -77,6 +79,7 @@ let holding: WorkerRequest["type"][] = [];
 let held: (() => void)[] = [];
 /** What this map's data has besides times, for tests that need more. */
 let extras: SnapshotExtras = {};
+let engineSource: EngineSource = "demo";
 let port: EventTarget & { postMessage: (message: WorkerRequest) => void };
 const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
 const shell = () => document.querySelector("main")!.classList;
@@ -184,6 +187,7 @@ beforeEach(() => {
   holding = [];
   held = [];
   extras = {};
+  engineSource = "demo";
   onLayoutChange = new Map();
   map.easeTo.mockClear();
   map.fitBounds.mockReset();
@@ -223,9 +227,10 @@ beforeEach(() => {
       };
       if (message.type === "INIT") {
         const { requestId } = message;
-        reply({ type: "INIT_READY", requestId, engineSource: "demo", hasBuses, ...extras });
+        reply({ type: "INIT_READY", requestId, engineSource, hasBuses, ...extras });
       } else if (message.type === "COMPUTE_ISOCHRONE") {
-        const payload = engine.computeIsochrone(message.payload);
+        const found = engine.computeIsochrone(message.payload);
+        const payload = { ...found, engineSource };
         reply(changeMap?.(payload) ?? { type: "ISOCHRONE_RESULT", payload });
       } else if (message.type === "EXPLAIN_HEX") {
         const { requestId, h3Index, mode, trip, pinA, pinB } = message;
@@ -1455,6 +1460,23 @@ it("names places, finds last trains and compares home for the best areas", async
   expect(countNamed()).toBeLessThan(5);
   await sendHeld();
   expect(countNamed()).toBe(5);
+});
+
+it("adds who lives nearby to the expanded Top areas once the file arrives", async () => {
+  compact = false;
+  // The demo never shows these real figures.
+  engineSource = "wasm";
+  await open("");
+  let send = (_file: Response): void => {};
+  const file = new Promise<Response>((resolve) => (send = resolve));
+  vi.stubGlobal("fetch", vi.fn(() => file));
+  expandTopAreas();
+  await settle();
+  const row = () => texts(`${TOP} [data-metric="people-others"] > td`);
+  expect(row()).toEqual([]);
+  send(new Response(peopleFile));
+  await vi.waitFor(() => expect(row()).toHaveLength(5));
+  expect(row().some((text) => /\d+%/.test(text))).toBe(true);
 });
 
 it("follows the ranking and settings in the expanded Top areas, but not once it shrinks", async () => {

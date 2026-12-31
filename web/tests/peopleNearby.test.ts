@@ -229,7 +229,6 @@ it("keeps who lives nearby out of rankings, filters and map colours", () => {
   expect(readers.sort()).toEqual([
     "app/areaDetails.ts",
     "app/areaFacts.ts",
-    "app/comparedAreas.ts",
     "main.ts",
     "ui/areaDetails/neighbourhood.tsx",
     "ui/areaDetails/people.tsx",
