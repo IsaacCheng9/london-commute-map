@@ -877,7 +877,7 @@ it.each([
     services: "School (Good+) 16m",
     hospital: "Hospital 30m",
     cells: ["20m / 6m", "25m / 1m", "16m / 4m / 30m"],
-    box: "Hyde Park 20m",
+    box: "Green Park 20m",
     drives: false,
   },
   {
@@ -886,7 +886,7 @@ it.each([
     services: "School (Good+) 9m drive",
     hospital: "Hospital 12m drive",
     cells: ["10m drive / 6m", "11m drive / 1m", "9m drive / 4m / 12m drive"],
-    box: "Hyde Park 20m walk \u00b7 10m drive",
+    box: "Green Park 20m walk \u00b7 10m drive",
     drives: true,
   },
 ])("times places nearby for access by $access", async ({ access, amenities, services, hospital, cells, box, drives }) => {
@@ -1499,7 +1499,7 @@ it("names places, finds last trains and compares home for the best areas", async
   const [lat, lng] = [51.5396, 0.081];
   const home = JSON.stringify({ lat, lng, label: "Home", housingGbp: 1500 });
   window.localStorage.setItem("lcm.currentHome.v1", home);
-  await open("");
+  await open("?access=walk,drive");
   // Add each of these as it arrives, even after everything else.
   holding = ["LAST_TRAINS"];
   expandTopAreas();
@@ -1522,6 +1522,10 @@ it("names places, finds last trains and compares home for the best areas", async
   expect(countNamed()).toBeLessThan(5);
   await sendHeld();
   expect(countNamed()).toBe(5);
+  el(`${TOP} [data-place="park"] button`).click();
+  expect(el(".figure-tip--place li").textContent).toBe(
+    "Green Park 20m walk \u00b7 10m drive",
+  );
 });
 
 it("adds who lives nearby to the expanded Top areas once the file arrives", async () => {
