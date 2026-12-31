@@ -7,6 +7,7 @@ import { createComparedAreas } from "./app/comparedAreas";
 import { createFilters } from "./app/filters";
 import { createHome } from "./app/home";
 import { createMapPick } from "./app/mapPick";
+import { createMapTimes } from "./app/mapTimes";
 import { createMapTotals } from "./app/mapTotals";
 import { createMapView } from "./app/mapView";
 import { withoutMissingFigures } from "./app/missingFigures";
@@ -14,7 +15,6 @@ import { createPhoneBar } from "./app/phoneBar";
 import { createPlaceSearch } from "./app/placeSearch";
 import { createSettings } from "./app/settings";
 import { createQuickTrips } from "./app/quickTrips";
-import { getRouteRequest } from "./app/routeRequest";
 import { createStatusPills } from "./app/statusPills";
 import { createSavedFlats } from "./app/savedFlats";
 import { createSheets } from "./app/sheets";
@@ -27,18 +27,9 @@ import { hasUrlState } from "./state/urlState";
 import { createSchoolOptions } from "./ui/schoolOptions";
 import { setRideSource } from "./ui/trainFrequency";
 import { createTravelMenus } from "./ui/travelMenus";
-import { buildLocalPlaces } from "./ui/search";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
-import {
-  DEFAULT_MAX_ACCESS_MINS,
-  chooseAccess,
-  type AccessChoice,
-  type SnapshotExtras,
-} from "./worker/types";
-import {
-  RouterWorkerClient,
-  SupersededRequestError,
-} from "./worker/workerClient";
+import { chooseAccess, type SnapshotExtras } from "./worker/types";
+import { RouterWorkerClient } from "./worker/workerClient";
 
 function requireMountNode(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -57,15 +48,6 @@ function bootstrap(): void {
   const bannerHost = mapEl.parentElement ?? document.body;
 
   let routingReady = false;
-  let revision = 0;
-  let isochroneRevision = 0;
-  let isochroneInFlight = false;
-  let hasValidIsochrone = false;
-  /** Go back to this if the drive times don't load. */
-  let lastAccess: AccessChoice = {
-    accessMode: "walk",
-    maxAccessMins: DEFAULT_MAX_ACCESS_MINS,
-  };
   // Whether the cycling, crime and neighbourhood files are still on their way.
   let extrasLoading = false;
   const workerClient = new RouterWorkerClient();
@@ -92,20 +74,37 @@ function bootstrap(): void {
     updateChart: (view) => costChart.update(view),
     refreshControlPanel,
   });
-  const { loadAreaTravel, refreshTotals, refreshVisualLayers } = totals;
+  const { refreshTotals, refreshVisualLayers } = totals;
 
-  /** Which settings the areas on the map were worked out for. */
-  const times = {
-    get revision() {
-      return revision;
+  const times = createMapTimes({
+    setState,
+    isRoutingReady: () => routingReady,
+    workerClient,
+    mapController,
+    totals,
+    areaDetails: {
+      forgetPendingFocus: () => areaDetails.forgetPendingFocus(),
+      hasCurrentDetails: () => areaDetails.hasCurrentDetails(),
+      hideOldDetails: () => areaDetails.hideOldDetails(),
+      hideSelected: () => areaDetails.hideSelected(),
+      prepareForNewTimes: (options) => areaDetails.prepareForNewTimes(options),
+      reopenSelected: () => areaDetails.reopenSelected(),
     },
-    get shownRevision() {
-      return isochroneRevision;
+    comparedAreas: {
+      forgetDetails: () => comparedAreas.forgetDetails(),
+      pauseExplaining: () => comparedAreas.pauseExplaining(),
+      pruneUnmatchedComparedHexes: () =>
+        comparedAreas.pruneUnmatchedComparedHexes(),
+      refreshComparedExplanations: () =>
+        comparedAreas.refreshComparedExplanations(),
     },
-    isCurrent: () => isochroneRevision === revision,
-    isRecomputing: () => isochroneInFlight,
-    hasValidIsochrone: () => hasValidIsochrone,
-  };
+    updateSearchContext: (context) => locationSearch.updateContext(context),
+    forgetHomeRequest: () => home.forgetRequest(),
+    refreshHome: () => home.refreshHome(),
+    refreshControlPanel,
+  });
+  const { recomputeIsochrone } = times;
+
   const { setQuickTripPlaces, refreshQuickTrips } = createQuickTrips({
     setState,
     workerClient,
@@ -137,7 +136,7 @@ function bootstrap(): void {
     resetTopAreas: () => shortlistPanel.reset(),
     isRoutingReady: () => routingReady,
     areExtrasLoading: () => extrasLoading,
-    hasValidIsochrone: () => hasValidIsochrone,
+    hasValidIsochrone: times.hasValidIsochrone,
     hasAllowedAreas: () => totals.allowedAreas !== null,
     pauseExplaining: () => comparedAreas.pauseExplaining(),
     forgetDetails: () => comparedAreas.forgetDetails(),
@@ -293,7 +292,6 @@ function bootstrap(): void {
     countCompared,
     setComparisonOpen,
     pruneUnmatchedComparedHexes,
-    refreshComparedExplanations,
     refreshComparisonPanel,
   } = comparedAreas;
 
@@ -461,133 +459,6 @@ function bootstrap(): void {
       (active === document.body || active === focused)
     ) {
       focusShownPanel(focused);
-    }
-  }
-
-  async function recomputeIsochrone(options?: {
-    readonly silent?: boolean;
-    readonly preservePendingFocus?: boolean;
-  }): Promise<void> {
-    if (!routingReady) {
-      refreshControlPanel();
-      return;
-    }
-    const silent = options?.silent === true;
-    const current = ++revision;
-    home.forgetRequest();
-    isochroneInFlight = true;
-    comparedAreas.pauseExplaining();
-    areaDetails.prepareForNewTimes(options);
-    if (silent) {
-      refreshControlPanel();
-    } else {
-      hasValidIsochrone = false;
-      comparedAreas.forgetDetails();
-      setState({
-        loading: true,
-        routingError: undefined,
-        cells: [],
-        computeMs: 0,
-        resolvedPinA: null,
-        resolvedPinB: null,
-        explanation: null,
-        comparedExplanations: {},
-      });
-      areaDetails.hideSelected();
-      refreshVisualLayers();
-    }
-    mapController.setPins(state.pinA, state.coupleMode ? state.pinB : null);
-
-    try {
-      workerClient.setWalkSpeed(state.walkSpeed);
-      const result = await workerClient.computeIsochrone({
-        ...getRouteRequest(),
-        maxCutoffMins: state.maxCutoffMins,
-      });
-      // Finish the prices before a quiet refresh replaces the map, so limits
-      // and colours do not flicker. A new map is drawn first instead.
-      const areaTravel =
-        silent && current === revision ? await loadAreaTravel() : undefined;
-
-      if (current !== revision) return;
-      isochroneInFlight = false;
-      isochroneRevision = current;
-      hasValidIsochrone = true;
-      const { accessMode, maxAccessMins } = state;
-      lastAccess = { accessMode, maxAccessMins };
-      if (accessMode === "drive") setState({ drivesReady: true });
-      comparedAreas.forgetDetails();
-      const explanationStale =
-        state.explanation !== null && !areaDetails.hasCurrentDetails();
-      setState({
-        cells: result.cells,
-        areaTravel,
-        computeMs: result.computeMs,
-        engineSource: result.engineSource,
-        resolvedPinA: result.pinA,
-        resolvedPinB: result.pinB,
-        snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
-        snapshotModes: result.snapshotModes ?? state.snapshotModes,
-        comparedExplanations: {},
-        ...(explanationStale ? { explanation: null } : {}),
-        loading: false,
-        routingError: undefined,
-      });
-      if (explanationStale) {
-        areaDetails.hideOldDetails();
-      }
-      locationSearch.updateContext({
-        coupleMode: state.coupleMode,
-        localPlaces: buildLocalPlaces(result.cells),
-      });
-
-      if (!(state.busesLoading && state.includeBuses)) {
-        pruneUnmatchedComparedHexes();
-      }
-
-      refreshVisualLayers();
-
-      if (!areaDetails.reopenSelected()) {
-        void refreshComparedExplanations();
-      }
-      // Ask last, so an open area's details do not wait for these.
-      void refreshTotals();
-      void refreshHome();
-    } catch (error) {
-      if (current !== revision || error instanceof SupersededRequestError)
-        return;
-      if (state.accessMode === "drive" && !state.drivesReady) {
-        setState({ ...lastAccess, drivesFailed: true });
-        return recomputeIsochrone({ preservePendingFocus: true });
-      }
-      isochroneInFlight = false;
-      hasValidIsochrone = false;
-      areaDetails.forgetPendingFocus();
-      const preserveSelectedHex = state.busesLoading && state.includeBuses;
-      setState({
-        loading: false,
-        ...(preserveSelectedHex ? {} : { selectedHexId: null }),
-        explanation: null,
-        homeDetails: state.homeDetails ?? "failed",
-        // Their old request is out of date, so stop them waiting for it.
-        comparedExplanations: Object.fromEntries(
-          Object.entries(state.comparedExplanations).map(([id, exp]) => [
-            id,
-            exp.quickTripsStatus
-              ? { ...exp, quickTripsStatus: "failed" as const }
-              : exp,
-          ]),
-        ),
-        routingError:
-          error instanceof Error ? error.message : "Routing failed.",
-      });
-      areaDetails.hideSelected();
-      // Areas from before a failed change of view still need its colours.
-      refreshVisualLayers();
-    } finally {
-      if (current === revision) {
-        isochroneInFlight = false;
-      }
     }
   }
 

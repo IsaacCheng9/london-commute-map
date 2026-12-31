@@ -9,6 +9,7 @@ import {
   SupersededRequestError,
   type RouterWorkerClient,
 } from "../worker/workerClient";
+import type { MapTimes } from "./mapTimes";
 import { state, type SetState } from "./store";
 
 function findPlaceTime(
@@ -39,10 +40,7 @@ export interface QuickTripsNeeds {
     "quickTripPlaces" | "explanation" | "comparedExplanations"
   >;
   readonly workerClient: Pick<RouterWorkerClient, "quickTrips">;
-  readonly times: {
-    readonly revision: number;
-    readonly isCurrent: () => boolean;
-  };
+  readonly times: Pick<MapTimes, "isCurrent" | "revision">;
   /** Redraw the open area's quick trips. */
   readonly refreshShownQuickTrips: () => void;
   readonly refreshFilterControls: () => void;

@@ -14,6 +14,7 @@ import {
   SupersededRequestError,
   type RouterWorkerClient,
 } from "../worker/workerClient";
+import type { MapTimes } from "./mapTimes";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
 import { withCurrentPlaces } from "./quickTrips";
@@ -55,12 +56,10 @@ export interface ComparedAreasNeeds {
     ComparisonPanelHandlers,
     "schoolTrigger" | "travelMenus" | "getPlaces" | "getLastTrain"
   >;
-  readonly times: {
-    readonly revision: number;
-    readonly shownRevision: number;
-    readonly isCurrent: () => boolean;
-    readonly hasValidIsochrone: () => boolean;
-  };
+  readonly times: Pick<
+    MapTimes,
+    "hasValidIsochrone" | "isCurrent" | "revision" | "shownRevision"
+  >;
   readonly selectHex: (
     h3Index: string,
     options: { readonly focusInspectorClose: boolean },

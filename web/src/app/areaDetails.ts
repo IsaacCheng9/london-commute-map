@@ -29,6 +29,7 @@ import {
 import type { AreaFacts } from "./areaFacts";
 import type { ComparedAreas } from "./comparedAreas";
 import type { createHome } from "./home";
+import type { MapTimes } from "./mapTimes";
 import type { PhoneBar, PhoneChip } from "./phoneBar";
 import { withCurrentPlaces } from "./quickTrips";
 import { getRouteRequest } from "./routeRequest";
@@ -100,11 +101,7 @@ export interface AreaDetailsNeeds {
     RouterWorkerClient,
     "commuteByTime" | "explainHex"
   >;
-  readonly times: {
-    readonly revision: number;
-    readonly isCurrent: () => boolean;
-    readonly isRecomputing: () => boolean;
-  };
+  readonly times: Pick<MapTimes, "isCurrent" | "isRecomputing" | "revision">;
   readonly recomputeIsochrone: (options: RecomputeOptions) => Promise<void>;
   readonly comparedAreas: Pick<
     ComparedAreas,
