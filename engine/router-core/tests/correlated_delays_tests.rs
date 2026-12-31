@@ -57,7 +57,6 @@ fn delays_match_the_delay_profile() {
     for (line, expected) in [(0, (22.0, 27.0)), (1, (40.0, 80.0))] {
         let (p50, p90) = average(line);
         assert!((p50 - expected.0).abs() <= 1.0, "line {line}: P50 {p50}");
-        // Longer delays are rarer, so averaging a few days leans a little late.
         assert!((p90 - expected.1).abs() <= 1.5, "line {line}: P90 {p90}");
     }
 }
@@ -82,7 +81,8 @@ fn trips_are_cancelled_as_often_as_the_profile_says() {
             let delays = delay_table(&[([0; 9], cancel_bps), ([0; 9], 0)]);
             ride_times(&trips, &delays, seed).1
         };
-        assert_eq!((p90(600), p90(1400)), (20, 50), "seed {seed}");
+        // The 90th of 100 days: 10 cancellations miss it, and 11 do not.
+        assert_eq!((p90(1000), p90(1100)), (20, 50), "seed {seed}");
     }
 }
 

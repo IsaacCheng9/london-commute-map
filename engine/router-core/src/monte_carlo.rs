@@ -164,8 +164,8 @@ const DELAY_STEPS: usize = 1024;
 ///
 /// Give each line and each trip its own shuffled copy of the same evenly
 /// spaced normal values, one a day. Independent draws would leave some lines
-/// with too many bad days and others with too few, and need several times as
-/// many days for the same accuracy.
+/// with too many bad days and others with too few, and need more days for the
+/// same accuracy.
 struct SpreadDelays {
     trips: Vec<usize>,
     /// Minutes late by trip, then by day.
@@ -440,42 +440,6 @@ fn percentile_sorted(sorted: &[u16], pct: usize) -> u16 {
     sorted[idx]
 }
 
-/// Return the bad-day time, which about 1 day in 10 is worse than, from sorted
-/// days.
-///
-/// Average the days from the 87th to the 93rd percentile, as any one of them
-/// is down to luck. Where missing a train costs half an hour, that can land on
-/// a time that nobody would ever take, so use the nearest real day instead.
-fn bad_day_mins(sorted: &[u16]) -> u16 {
-    const FURTHEST_MINS: f64 = 2.0;
-    let day = percentile_sorted(sorted, 90);
-    if day == UNREACHABLE {
-        return UNREACHABLE;
-    }
-    // Days out of reach count as the longest of the others.
-    let reached = &sorted[..sorted.partition_point(|&mins| mins != UNREACHABLE)];
-    let longest = reached[reached.len() - 1];
-    let (from, to) = (sorted.len() as f64 * 0.87, sorted.len() as f64 * 0.93);
-    let total: f64 = (0..sorted.len())
-        .map(|i| {
-            let share = (to.min(i as f64 + 1.0) - from.max(i as f64)).max(0.0);
-            share * f64::from(sorted[i].min(longest))
-        })
-        .sum();
-    let average = total / (to - from);
-    let away = |mins: u16| (f64::from(mins) - average).abs();
-    let nearest = reached
-        .iter()
-        .copied()
-        .min_by(|&a, &b| away(a).total_cmp(&away(b)))
-        .unwrap_or(day);
-    if away(nearest) > FURTHEST_MINS {
-        nearest
-    } else {
-        average.round() as u16
-    }
-}
-
 fn aggregate_draws(
     num_stops: usize,
     scheduled_mins: Vec<u16>,
@@ -504,7 +468,7 @@ fn aggregate_draws(
         }
         scratch.sort_unstable();
         p50_mins[stop] = percentile_sorted(&scratch, 50);
-        p90_mins[stop] = bad_day_mins(&scratch);
+        p90_mins[stop] = percentile_sorted(&scratch, 90);
     }
 
     MonteCarloStationResult {
@@ -1243,9 +1207,9 @@ pub fn collect_hex_routes(
 
 #[cfg(test)]
 mod tests {
-    use super::{SpreadDelays, bad_day_mins, normal_cdf};
+    use super::{SpreadDelays, normal_cdf};
     use crate::fixtures::build_london_validation_fixture;
-    use crate::raptor::UNREACHABLE;
+    use crate::raptor::TRIP_CANCELLED;
 
     #[test]
     fn a_trip_has_the_same_delays_whichever_other_trips_matter() {
@@ -1283,25 +1247,17 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_day_is_a_time_that_someone_could_take() {
-        // Spread from 0 to 50 minutes, 1 day in 10 takes more than 45.
-        let days: Vec<u16> = (1..=100).map(|day| day / 2).collect();
-        assert_eq!(bad_day_mins(&days), 45);
-        // Most days take 40 minutes, but a missed train makes it 70. Never
-        // show 55, which no train gives.
-        for late_days in 0..=20 {
-            let mut days = vec![40; 100 - late_days];
-            days.extend(vec![70; late_days]);
-            let shown = bad_day_mins(&days);
-            assert!(days.contains(&shown), "{late_days} late days: {shown}");
-            assert!((8..=12).contains(&late_days) || shown == if late_days < 8 { 40 } else { 70 });
-        }
-        // A few days out of reach are not the bad day, and must not stretch it.
-        let mut days: Vec<u16> = (1..=92).map(|day| day / 2).collect();
-        days.extend([UNREACHABLE; 8]);
-        assert_eq!(bad_day_mins(&days), 45);
-        days.extend([UNREACHABLE; 8]);
-        assert_eq!(bad_day_mins(&days), UNREACHABLE);
+    fn trips_are_cancelled_as_often_as_expected_when_days_do_not_divide() {
+        // 1.5% of 50 days is 0.75 days, so most trips lose a day and some none.
+        let fixture = build_london_validation_fixture();
+        let timetable = &fixture.timetable;
+        let mut delays = fixture.delays.clone();
+        delays.p_cancel_bps.fill(150);
+        let used = vec![true; timetable.num_trips()];
+        let spread = SpreadDelays::new(timetable, &delays, &used, 50, 42);
+        let cancelled = spread.delays.iter().filter(|&&mins| mins == TRIP_CANCELLED);
+        let average = cancelled.count() as f64 / timetable.num_trips() as f64;
+        assert!((average - 0.75).abs() < 0.1, "{average} days a trip");
     }
 
     #[test]
