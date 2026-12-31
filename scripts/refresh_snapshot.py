@@ -36,6 +36,7 @@ import httpx
 import polars as pl
 from boto3.exceptions import RetriesExceededError, S3UploadFailedError
 from botocore.exceptions import BotoCoreError, ClientError
+from compare_builds import check
 
 from commute_etl.cli import _parse_iso_date
 from commute_etl.crime import (
@@ -242,6 +243,11 @@ class RefreshResult:
     neighbourhood_source: str = "omitted"
     tfl_archive_r2_uploaded_key: str | None = None
     tfl_archive_r2_upload_error: str | None = None
+    changes: str = ""
+
+
+class MapChangedError(RuntimeError):
+    """Say why a build was not published, in Markdown."""
 
 
 def _parse_non_negative_int(value: str) -> int:
@@ -2150,6 +2156,48 @@ def _resolve_optional_r2_store(
         return None
 
 
+def _compare_with_live(
+    out_dir: Path,
+    folder: str,
+    store: R2Store,
+    *,
+    sources: Mapping[str, str],
+    accept: bool,
+) -> str:
+    """Return what changed from the live map, in Markdown.
+
+    Raises:
+        MapChangedError: If too much changed, or the live map can't be read,
+            unless `accept` is set.
+    """
+    problem = "Too much changed from the live map"
+    try:
+        with tempfile.TemporaryDirectory() as live:
+            keys = [
+                key
+                for key in store.list_keys(f"{folder}/")
+                if key.endswith(".bin") and ".compact." not in key
+            ]
+            if not keys:
+                return "\nThere was no live map to compare with.\n"
+            for key in keys:
+                store.download_file(key, Path(live, Path(key).name))
+            passed, changes = check(out_dir, Path(live))
+    except Exception as exc:  # Whatever went wrong, this build is unchecked.
+        logger.exception("Could not compare the build with the live map")
+        problem = "The build could not be compared with the live map"
+        passed, changes = False, f"{problem}: {exc}\n"
+    if passed or accept:
+        return f"\n{changes}"
+    used = "\n".join(f"- {name}: `{source}`" for name, source in sources.items())
+    raise MapChangedError(
+        f"## Not published\n\n{problem}, so the live map stays as it was. If the "
+        "changes were meant, accept them with `--accept-changes`, or "
+        f"`accept_changes` on GitHub. See section 8 of docs/hosting.md.\n\n{changes}\n"
+        f"This build used:\n\n{used}\n"
+    )
+
+
 def _build_manifest_sources(
     *,
     tfl_archive_source: str,
@@ -2255,6 +2303,7 @@ def refresh_snapshot(
     prefix: str = DEFAULT_SNAPSHOT_PREFIX,
     update_latest: bool = False,
     dry_run: bool = False,
+    accept_changes: bool = False,
     today: date | None = None,
     built_at_utc: datetime | None = None,
     store: R2Store | None = None,
@@ -2349,6 +2398,7 @@ def refresh_snapshot(
         update_latest: Also upload under `<prefix>/latest/`.
         dry_run: Build and validate locally, returning the upload plan without
             uploading to R2.
+        accept_changes: Publish even if too much changed from the live map.
         today: Reference UTC date (defaults to current UTC date).
         built_at_utc: Build timestamp for manifest.json (defaults to now UTC).
         store: Optional pre-built R2Store for dependency injection.
@@ -3330,6 +3380,15 @@ def refresh_snapshot(
                 active_service_status_source = None
                 active_operated_source = None
 
+        changes = ""
+        if update_latest and active_store is not None:
+            changes = _compare_with_live(
+                out_dir,
+                f"{clean_prefix}/{_LATEST}",
+                active_store,
+                sources=sources,
+                accept=accept_changes or dry_run,
+            )
         publish_result = publish_snapshot(
             snapshot_dir=out_dir,
             prefix=clean_prefix,
@@ -3405,6 +3464,7 @@ def refresh_snapshot(
         neighbourhood_source=final_neighbourhood_source,
         tfl_archive_r2_uploaded_key=uploaded_tfl_r2_key,
         tfl_archive_r2_upload_error=tfl_archive_r2_upload_error,
+        changes=changes,
     )
 
 
@@ -3942,6 +4002,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Build, validate, and print the R2 upload plan without uploading.",
     )
     parser.add_argument(
+        "--accept-changes",
+        action="store_true",
+        help="Publish even if too much changed from the live map.",
+    )
+    parser.add_argument(
         "--summary-file",
         type=Path,
         default=None,
@@ -4049,7 +4114,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             prefix=args.prefix,
             update_latest=args.update_latest,
             dry_run=args.dry_run,
+            accept_changes=args.accept_changes,
         )
+        summary, status = format_markdown_summary(result) + result.changes, 0
+    except MapChangedError as exc:
+        summary, status = str(exc), 1
     except (ValueError, OSError, pl.exceptions.PolarsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -4066,13 +4135,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    summary = format_markdown_summary(result)
     print(summary, end="")
     if args.summary_file is not None:
         args.summary_file.parent.mkdir(parents=True, exist_ok=True)
         with args.summary_file.open("a", encoding="utf-8") as handle:
             handle.write(summary)
-    return 0
+    return status
 
 
 if __name__ == "__main__":

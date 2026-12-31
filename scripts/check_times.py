@@ -76,10 +76,12 @@ def _collect(source: str, names: Sequence[str], into: Path) -> None:
             raise CannotCheckError(f"{name} could not be read: {exc}") from exc
 
 
-def _run_engine(folder: str, journeys: Sequence[Journey]) -> dict[str, Any]:
+def _run_engine(
+    folder: str | Path, journeys: Sequence[Journey], engine: str | Path | None = None
+) -> dict[str, Any]:
     script = Path(__file__).with_name("map_times.mjs")
     result = subprocess.run(
-        ["node", script, folder],
+        ["node", script, folder, engine or folder],
         input=json.dumps(journeys).encode(),
         stdout=subprocess.PIPE,
     )
