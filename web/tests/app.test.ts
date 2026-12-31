@@ -1984,6 +1984,45 @@ describe("application routing and map interactions", () => {
     expect(startupResetBtn.disabled).toBe(true);
   });
 
+  it("sets the walking speed before each search that needs it", async () => {
+    const menu = el("#walk-speed-select") as HTMLSelectElement;
+    const changed = () => el(".fold__value").textContent;
+    expect(menu.disabled).toBe(true);
+    el(".hub-chip:first-child").click();
+    await route("wasm");
+    expect(menu.disabled).toBe(false);
+    expect([...menu.options].map(({ text }) => text)).toEqual([
+      "Slower (4.2 km/h)",
+      "Normal (4.8 km/h)",
+      "Faster (5.5 km/h)",
+    ]);
+
+    menu.value = "slower";
+    menu.dispatchEvent(new Event("change"));
+    expect(requests).toMatchObject([
+      { type: "SET_WALK_SPEED", walkSpeed: "slower" },
+      { type: "COMPUTE_ISOCHRONE" },
+    ]);
+    requests.shift();
+    await route("wasm");
+    expect(window.location.search).toContain("speed=slower");
+    expect(changed()).toBe("1 changed");
+
+    // Say it once, as the worker keeps it.
+    el(".hub-chip:nth-child(2)").click();
+    await route("wasm");
+    el(".header-action-btn--reset").click();
+    expect(requests[0]).toEqual({
+      type: "SET_WALK_SPEED",
+      walkSpeed: "normal",
+    });
+    requests.shift();
+    await route("wasm");
+    expect(menu.value).toBe("normal");
+    expect(window.location.search).toBe("");
+    expect(changed()).toBe("");
+  });
+
   it("adds the walk to an office to each preset, and to no other workplace", async () => {
     const walks = () => [
       ...document.querySelectorAll<HTMLSelectElement>(".office-walk"),

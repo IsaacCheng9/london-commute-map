@@ -72,8 +72,10 @@ import {
   type ResolvedPin,
   type RouteLeg,
   type SchoolKey,
+  type WalkSpeed,
   type WeekdayTrip,
 } from "./types";
+import { WALK_SPEEDS_KMH, withWalkSpeed } from "./walkSpeed";
 
 // Match the wasm-bindgen exports and serde field names in router-wasm.
 type QueryArgs = [
@@ -128,6 +130,7 @@ export const BUS_WASM_NUM_DRAWS = 25;
 export interface WasmEngineOptions {
   readonly numDraws?: number;
   readonly expectedCycleStopNames?: readonly (string | undefined)[];
+  readonly walkSpeed?: WalkSpeed;
 }
 
 const modes = {
@@ -177,6 +180,7 @@ interface HexRoutes {
 const NO_ROUTE = 65535;
 
 interface Router {
+  free?(): void;
   num_stops(): number;
   num_hexes(): number;
   stop_name(stop: number): string | undefined;
@@ -484,16 +488,19 @@ export class WasmEngine {
   ])[];
   private readonly knowsHospitals: boolean;
   private readonly numDraws: number;
+  private readonly walkSpeed: WalkSpeed;
   private readonly timetableBytes: Uint8Array;
   private routeStops?: RouteStops;
   /** Time quick trips on a weekday if the data has no Saturday afternoon. */
   private readonly weekdayQuickTrips: boolean;
 
   constructor(
-    bindings: WasmRouterBindings,
-    snapshots: RemoteSnapshotBundle,
-    options?: WasmEngineOptions,
+    private readonly bindings: WasmRouterBindings,
+    private readonly source: RemoteSnapshotBundle,
+    private readonly options?: WasmEngineOptions,
   ) {
+    this.walkSpeed = options?.walkSpeed ?? "normal";
+    const snapshots = withWalkSpeed(source, this.walkSpeed);
     this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
     this.timetableBytes = snapshots.timetableBytes;
     this.hasHighSpeed = this.runsIn(0xff << HIGH_SPEED_SHIFT);
@@ -706,6 +713,17 @@ export class WasmEngine {
         this.stopCoordsByName.set(name, coords);
       }
     }
+  }
+
+  /** Return this engine, or replace it with one for another walking speed. */
+  public atWalkSpeed(walkSpeed: WalkSpeed): WasmEngine {
+    if (walkSpeed === this.walkSpeed) return this;
+    // Free the old one first, so that the two never share the memory.
+    this.router.free?.();
+    return new WasmEngine(this.bindings, this.source, {
+      ...this.options,
+      walkSpeed,
+    });
   }
 
   public stopName(stop: number): string | undefined {
@@ -1320,7 +1338,13 @@ export class WasmEngine {
     const [lat, lng] = table.hexLatLngs[hexId]!;
     // The office could be on any side of its preset, so go there first.
     return (
-      estimateDirectWalkMins(lat, lng, pin.lat, pin.lng) +
+      estimateDirectWalkMins(
+        lat,
+        lng,
+        pin.lat,
+        pin.lng,
+        WALK_SPEEDS_KMH[this.walkSpeed],
+      ) +
       (pin.officeWalkMins ?? 0)
     );
   }
@@ -1499,8 +1523,10 @@ export class WasmEngine {
     const cells = table.indices.flatMap((h3Index, id) => {
       // Leave out cells whose only station is a walk beyond both 30 minutes
       // and the chosen limit, so longer walk data never alters the default map.
+      // Another speed may have dropped a walk for being too long.
       if (
-        (this.nearestWalk.get(h3Index)?.mins ?? 0) > walkCap &&
+        (this.nearestWalk.get(h3Index)?.mins ??
+          (this.walkSpeed === "normal" ? 0 : Infinity)) > walkCap &&
         (accessMode === "walk" || !this.nearestCycle.has(h3Index))
       ) {
         return [];

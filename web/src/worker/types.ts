@@ -35,6 +35,10 @@ export const WEEKDAY_TRIPS: readonly WeekdayTrip[] = [
 
 export type AccessMode = "walk" | "cycle" | "both";
 
+/** How fast the user walks, set against the speed behind the walking data. */
+export const WALK_SPEED_OPTIONS = ["slower", "normal", "faster"] as const;
+export type WalkSpeed = (typeof WALK_SPEED_OPTIONS)[number];
+
 export type ResolvedAccessMode = "walk" | "cycle";
 
 export const ACCESS_MODES: readonly AccessMode[] = [
@@ -684,6 +688,11 @@ export type WorkerRequest =
       readonly type: "INIT";
       readonly requestId: number;
       readonly config: WorkerInitConfig;
+    }
+  | {
+      /** Applies to every later request, so it needs no answer. */
+      readonly type: "SET_WALK_SPEED";
+      readonly walkSpeed: WalkSpeed;
     }
   | {
       readonly type: "COMPUTE_ISOCHRONE";

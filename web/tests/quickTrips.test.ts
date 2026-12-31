@@ -354,7 +354,7 @@ describe("quick trips in the app", () => {
         });
         await handle(request);
         await Promise.resolve();
-      } else {
+      } else if (request.type !== "SET_WALK_SPEED") {
         const { requestId } = request;
         const { quickTrips, ...details } = engine.explainHex(
           request.h3Index,
@@ -575,6 +575,7 @@ describe("quick trips in the app", () => {
       maxCutoffMins: 75,
       accessMode: "cycle",
       maxAccessMins: 15,
+      walkSpeed: "slower",
       maxChanges: 1,
       includeBuses: false,
       includeHighSpeed: false,
@@ -851,7 +852,10 @@ describe("quick trips in the app", () => {
       });
     };
     const failNext = () => {
-      const request = requests.shift() as WorkerRequest;
+      const request = requests.shift() as Exclude<
+        WorkerRequest,
+        { type: "SET_WALK_SPEED" }
+      >;
       const { requestId } =
         request.type === "COMPUTE_ISOCHRONE" ? request.payload : request;
       return reply({ type: "ERROR", requestId, message: "Routing failed" });

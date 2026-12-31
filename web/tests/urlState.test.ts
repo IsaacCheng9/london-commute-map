@@ -901,6 +901,16 @@ describe("urlState", () => {
     }
   });
 
+  it("shares a walking speed other than normal, and ignores unknown ones", () => {
+    const base = createInitialAppState();
+    const parsed = parseUrlState("?speed=slower", base);
+    expect(parsed.walkSpeed).toBe("slower");
+    expect(serializeUrlState(parsed)).toBe("?speed=slower");
+    for (const speed of ["", "normal", "Slower", "4.2", "fast"]) {
+      expect(parseUrlState(`?speed=${speed}`, base)).toEqual(base);
+    }
+  });
+
   it("shares the walk to an office only with the preset it was added to", () => {
     const base = createInitialAppState();
     const query = "?aw=6&a=bank_monument&couple=1&bw=12";

@@ -14,6 +14,7 @@ import type {
   QuickCheckTrips,
   ReliabilityMode,
   TransitNetworkOverlay,
+  WalkSpeed,
   WeekdayTrip,
   WorkerInitConfig,
   WorkerRequest,
@@ -134,6 +135,7 @@ export interface InitAck {
 export class RouterWorkerClient {
   private readonly worker: WorkerPortLike;
   private nextRequestId = 1;
+  private walkSpeed: WalkSpeed = "normal";
   private readonly initPending = new Map<
     number,
     { resolve: (ack: InitAck) => void; reject: (err: Error) => void }
@@ -186,6 +188,13 @@ export class RouterWorkerClient {
         config,
       });
     });
+  }
+
+  /** Set the walking speed behind every request that follows. */
+  public setWalkSpeed(walkSpeed: WalkSpeed): void {
+    if (walkSpeed === this.walkSpeed) return;
+    this.walkSpeed = walkSpeed;
+    this.worker.postMessage({ type: "SET_WALK_SPEED", walkSpeed });
   }
 
   public computeIsochrone(

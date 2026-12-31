@@ -40,6 +40,7 @@ import { CurrentHomeSection } from "./currentHomeSection";
 import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
 import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
+import { buildWalkSpeedRow } from "./walkSpeedRow";
 import {
   ACCESS_MODES,
   DEFAULT_COMMUTE_TIMES,
@@ -62,6 +63,7 @@ import {
   type ReliabilityMode,
   type RentBedroomBand,
   type ResolvedPin,
+  type WalkSpeed,
   type WeekdayTrip,
 } from "../worker/types";
 
@@ -191,6 +193,7 @@ function countMoreOptions(state: AppState): number {
     state.quickTripPlaces.length > 0,
     state.accessMode !== DEFAULT_APP_STATE.accessMode,
     state.maxAccessMins !== DEFAULT_APP_STATE.maxAccessMins,
+    state.walkSpeed !== DEFAULT_APP_STATE.walkSpeed,
     state.maxChanges !== DEFAULT_APP_STATE.maxChanges,
     state.hasBuses && state.includeBuses !== DEFAULT_APP_STATE.includeBuses,
     state.hasHighSpeed &&
@@ -258,6 +261,7 @@ export interface ControlPanelHandlers {
   readonly onCutoffChange: (mins: number) => void;
   readonly onAccessModeChange: (mode: AccessMode) => void;
   readonly onMaxAccessMinsChange: (mins: number) => void;
+  readonly onWalkSpeedChange?: (walkSpeed: WalkSpeed) => void;
   readonly onMaxChangesChange?: (maxChanges: MaxChanges) => void;
   readonly onToggleIncludeBuses: (enabled: boolean) => void;
   readonly onToggleIncludeHighSpeed?: (enabled: boolean) => void;
@@ -365,6 +369,9 @@ export class ControlPanel {
   private readonly cutoffSlider: HTMLInputElement;
   private readonly cutoffValueEl: HTMLElement;
 
+  private readonly walkSpeedRow = buildWalkSpeedRow((walkSpeed) =>
+    this.handlers.onWalkSpeedChange?.(walkSpeed),
+  );
   private readonly maxChangesSelect: HTMLSelectElement;
   private readonly accessModeButtons = new Map<AccessMode, HTMLButtonElement>();
   private readonly maxAccessLabelEl: HTMLLabelElement;
@@ -1136,6 +1143,7 @@ export class ControlPanel {
           this.flats?.root ?? "",
           accessRow,
           maxAccessField,
+          this.walkSpeedRow.root,
           changesRow,
           togglesRow,
           this.areaLimits.root,
@@ -1575,6 +1583,7 @@ export class ControlPanel {
     this.maxAccessSlider.value = String(state.maxAccessMins);
     this.maxAccessValueEl.textContent = `${state.maxAccessMins} mins`;
 
+    this.walkSpeedRow.update(state);
     this.maxChangesSelect.value = String(state.maxChanges ?? "");
 
     this.busToggleRow.hidden = !state.hasBuses;

@@ -26,6 +26,7 @@ import {
   OFFICE_HUBS,
   RELIABILITY_MODES,
   SCHOOL_KEYS,
+  WALK_SPEED_OPTIONS,
   WEEKDAY_TRIPS,
   formatClockMins,
   getOfficeHub,
@@ -545,7 +546,7 @@ function appendPinParams(
 /** Every parameter that parseUrlState reads. */
 export const URL_STATE_PARAMS: readonly string[] = [
   ...AREA_LIMIT_KEYS,
-  ..."mode trip am pm cutoff access walk changes buses highspeed rent beds maxCrime school days railcard sort w overlay lines couple a al aw b bl bw hex cmp qt".split(
+  ..."mode trip am pm cutoff access walk speed changes buses highspeed rent beds maxCrime school days railcard sort w overlay lines couple a al aw b bl bw hex cmp qt".split(
     " ",
   ),
 ];
@@ -587,6 +588,8 @@ export function parseUrlState(search: string, base: AppState): AppState {
     MIN_ACCESS_MINS,
     maxAccessMinsFor(accessMode ?? base.accessMode),
   );
+  const speed = params.get("speed");
+  const walkSpeed = WALK_SPEED_OPTIONS.find((option) => option === speed);
   const changes = params.get("changes");
   const maxChanges = MAX_CHANGES_OPTIONS.find((n) => String(n) === changes);
   const includeBuses = parseBooleanFlag(params.get("buses"));
@@ -620,6 +623,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
     maxCutoffMins: maxCutoffMins ?? base.maxCutoffMins,
     accessMode: accessMode ?? base.accessMode,
     maxAccessMins: maxAccessMins ?? base.maxAccessMins,
+    walkSpeed: walkSpeed ?? base.walkSpeed,
     maxChanges: maxChanges ?? base.maxChanges,
     includeBuses: includeBuses ?? base.includeBuses,
     includeHighSpeed: includeHighSpeed ?? base.includeHighSpeed,
@@ -693,6 +697,10 @@ export function serializeUrlState(state: AppState): string {
   );
   if (maxAccess !== DEFAULT_STATE.maxAccessMins) {
     parts.push(`walk=${maxAccess}`);
+  }
+
+  if (state.walkSpeed !== DEFAULT_STATE.walkSpeed) {
+    parts.push(`speed=${state.walkSpeed}`);
   }
 
   if (state.maxChanges !== null) {

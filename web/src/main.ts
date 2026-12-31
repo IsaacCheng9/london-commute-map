@@ -119,6 +119,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "maxCutoffMins",
   "accessMode",
   "maxAccessMins",
+  "walkSpeed",
   "maxChanges",
   "includeBuses",
   "includeHighSpeed",
@@ -409,6 +410,7 @@ function bootstrap(): void {
       maxCutoffMins: parsed.maxCutoffMins,
       accessMode: coercedAccessMode,
       maxAccessMins: parsed.maxAccessMins,
+      walkSpeed: parsed.walkSpeed,
       maxChanges: parsed.maxChanges,
       includeBuses: parsed.includeBuses,
       includeHighSpeed: parsed.includeHighSpeed,
@@ -538,6 +540,10 @@ function bootstrap(): void {
       setState({ maxAccessMins });
       void recomputeIsochrone();
     },
+    onWalkSpeedChange: (walkSpeed) => {
+      setState({ walkSpeed });
+      void recomputeIsochrone();
+    },
     onMaxChangesChange: (maxChanges: MaxChanges) => {
       setState({ maxChanges });
       void recomputeIsochrone();
@@ -657,6 +663,7 @@ function bootstrap(): void {
         maxCutoffMins: defaults.maxCutoffMins,
         accessMode: defaults.accessMode,
         maxAccessMins: defaults.maxAccessMins,
+        walkSpeed: defaults.walkSpeed,
         maxChanges: defaults.maxChanges,
         includeBuses: defaults.includeBuses,
         includeHighSpeed: defaults.includeHighSpeed,
@@ -2457,6 +2464,7 @@ function bootstrap(): void {
     mapController.setPins(state.pinA, state.coupleMode ? state.pinB : null);
 
     try {
+      workerClient.setWalkSpeed(state.walkSpeed);
       const result = await workerClient.computeIsochrone({
         ...getRouteRequest(),
         maxCutoffMins: state.maxCutoffMins,
