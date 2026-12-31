@@ -39,6 +39,12 @@ export interface MapTotalsNeeds {
   readonly refreshLimits: () => void;
 }
 
+/** Every area's monthly total where known, and which may cost less. */
+export interface AreaTotals {
+  readonly totals: ReadonlyMap<string, number>;
+  readonly upTo: ReadonlySet<string>;
+}
+
 export type MapTotals = ReturnType<typeof createMapTotals>;
 
 export function createMapTotals({
@@ -59,6 +65,12 @@ export function createMapTotals({
   let lacksFigures = false;
   let oldTotalsTimer: number | undefined;
   let travelSeq = 0;
+  /** The latest prices asked for, which the map and open details share. */
+  let asked:
+    | { key: string; cells: AppState["cells"]; answer: Promise<AreaTravel> }
+    | undefined;
+  /** The totals for open details, while the map itself needs none. */
+  let found: { from: readonly unknown[]; totals: AreaTotals } | undefined;
 
   /** Work out the totals and allowed areas again after these changes. */
   function update(patch: Partial<AppState>): void {
@@ -127,6 +139,48 @@ export function createMapTotals({
     );
   }
 
+  /** Price travel from every area, or join a request for the same prices. */
+  function askForTravel(): Promise<AreaTravel> {
+    const { officeDays, railcard, parkingGbp, walkSpeed, busesReady } = state;
+    const { cells } = state;
+    const options = { officeDays, railcard, parkingGbp };
+    const request = getRouteRequest();
+    const key = JSON.stringify([request, options, walkSpeed, busesReady]);
+    if (asked?.key !== key || asked.cells !== cells) {
+      const answer = workerClient.areaTravel(request, options);
+      asked = { key, cells, answer };
+      // Ask again after a failure, which whoever waits for this deals with.
+      answer.catch(() => {
+        if (asked?.answer === answer) asked = undefined;
+      });
+    }
+    return asked.answer;
+  }
+
+  /**
+   * Total every area for the open details, without changing what the map
+   * shows. Return null if the totals can't be known, or undefined if newer
+   * settings replaced the question.
+   */
+  async function findTotals(): Promise<AreaTotals | null | undefined> {
+    const { areaFigures, areaTravel, cells, rentBedrooms } = state;
+    if (!areaFigures?.councilTaxBandDGbp) return null;
+    if (areaTravel && areaTotals) {
+      return { totals: areaTotals, upTo: areaTravel.upTo };
+    }
+    try {
+      const travel = await askForTravel();
+      const from = [travel, cells, areaFigures, rentBedrooms];
+      if (!from.every((input, i) => input === found?.from[i])) {
+        const totals = getAreaTotals(cells, travel, areaFigures, rentBedrooms);
+        found = { from, totals: { totals, upTo: travel.upTo } };
+      }
+      return found!.totals;
+    } catch (error) {
+      return error instanceof SupersededRequestError ? undefined : null;
+    }
+  }
+
   /**
    * Price travel for every area, but only while a limit, the map colours or the
    * ranking needs it. Return undefined if it does not, or if the settings
@@ -139,14 +193,9 @@ export function createMapTotals({
       isChartShown() ||
       state.shortlistSort === "total";
     if (!needed || !state.areaFigures?.councilTaxBandDGbp) return undefined;
-    const { officeDays, railcard, parkingGbp } = state;
     const seq = ++travelSeq;
     try {
-      const areaTravel = await workerClient.areaTravel(getRouteRequest(), {
-        officeDays,
-        railcard,
-        parkingGbp,
-      });
+      const areaTravel = await askForTravel();
       return seq === travelSeq ? areaTravel : undefined;
     } catch (error) {
       if (seq !== travelSeq || error instanceof SupersededRequestError) {
@@ -227,6 +276,7 @@ export function createMapTotals({
     areasPending,
     awaitsExtras,
     clearOldTotalsSoon,
+    findTotals,
     loadAreaTravel,
     refreshTotals,
     refreshVisualLayers,
