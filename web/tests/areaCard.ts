@@ -47,6 +47,7 @@ export class TestCard {
       onEditHome: noop,
       onAddFlat: noop,
       onEditFlat: noop,
+      onOpenArea: noop,
       ...actions,
     });
   }

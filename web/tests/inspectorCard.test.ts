@@ -3027,6 +3027,7 @@ describe("HexInspectorCard sections", () => {
       ["Neighbourhood", "", "Park 4m \u00b7 Crime above 98% of London \u00b7 Busy area"],
       ["Crime", "", "Above 98% of London \u00b7 Busy area"],
       ["Quick Trips (Bad day)", "weekday by 09:00", tripLine("Soho 24m", "Heathrow 52m")],
+      ["Similar but cheaper", "", "Loading\u2026"],
     ]);
     expect(root.querySelector(".inspector-listings")?.closest(".fold")).toBeNull();
     expect(root.querySelector("summary button")).toBeNull();

@@ -246,6 +246,7 @@ function bootstrap(): void {
     },
     areaFacts,
     totals,
+    flyTo,
     savedFlats,
     phoneBar: {
       focusChip: (chip) => phoneBar.focusChip(chip),

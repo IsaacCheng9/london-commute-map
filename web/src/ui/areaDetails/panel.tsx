@@ -30,6 +30,7 @@ export interface AreaActions {
   readonly onEditHome: () => void;
   readonly onAddFlat: (h3Index: string) => void;
   readonly onEditFlat: (flat: Flat) => void;
+  readonly onOpenArea: (h3Index: string) => void;
 }
 
 const NO_HEIGHTS: LastHeights = new Map();
@@ -70,6 +71,14 @@ export function createAreaPanel(
       appActions.onSetHome(h3Index, name);
       // The button that was pressed has gone, so move on to what replaced it.
       focus(".home-line > .home-link");
+    },
+    onOpenArea(h3Index) {
+      appActions.onOpenArea(h3Index);
+      // Start the next area at its name, as its details replace the button.
+      focus(".inspector-card__close");
+      // The body scrolls instead of the card on a phone.
+      container.scrollTop = 0;
+      container.querySelector(".inspector-card__body")!.scrollTop = 0;
     },
   };
 
