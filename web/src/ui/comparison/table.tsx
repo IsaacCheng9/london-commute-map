@@ -67,7 +67,7 @@ export function Table({
       />
       <RowGroup
         title="Neighbourhood"
-        note={getNeighbourhoodNote(columns, getPeople)}
+        note={getNeighbourhoodNote(columns, view.drives ?? false, getPeople)}
         rows={listNeighbourhoodRows(
           view,
           columns,

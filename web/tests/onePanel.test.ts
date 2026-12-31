@@ -227,7 +227,8 @@ beforeEach(() => {
       };
       if (message.type === "INIT") {
         const { requestId } = message;
-        reply({ type: "INIT_READY", requestId, engineSource, hasBuses, ...extras });
+        const has = { hasBuses, hasDrives: true, hasPlaces: true };
+        reply({ type: "INIT_READY", requestId, engineSource, ...has, ...extras });
       } else if (message.type === "COMPUTE_ISOCHRONE") {
         const found = engine.computeIsochrone(message.payload);
         const payload = { ...found, engineSource };
@@ -244,7 +245,7 @@ beforeEach(() => {
         reply({ type: "BACKUPS_RESULT", requestId, workplaces: [], edgeMins: 360 });
       } else if (message.type === "NEAREST_PLACES") {
         const { requestId, h3Indexes } = message;
-        const near = { park: { name: "Green Park", lat: 51.5, lng: -0.14 } };
+        const near = { park: { name: "Green Park", lat: 51.5, lng: -0.14, mins: 20 } };
         const places = Object.fromEntries(h3Indexes.map((id) => [id, near]));
         reply({ type: "NEAREST_PLACES_RESULT", requestId, places });
       } else if (message.type === "LAST_TRAINS") {
@@ -870,6 +871,61 @@ it("leaves unfolded filters alone when adding a place", async () => {
 
 const COMPARING = `&cmp=${hatfield},${stratford}`;
 it.each([
+  {
+    access: "walk",
+    amenities: "Park 20m \u00b7 Supermarket 25m \u00b7 Convenience store 1m \u00b7 Gym 6m",
+    services: "School (Good+) 16m",
+    hospital: "Hospital 30m",
+    cells: ["20m / 6m", "25m / 1m", "16m / 4m / 30m"],
+    box: "Green Park 20m",
+    drives: false,
+  },
+  {
+    access: "walk,drive",
+    amenities: "Park 10m drive \u00b7 Supermarket 11m drive \u00b7 Convenience store 1m \u00b7 Gym 6m",
+    services: "School (Good+) 9m drive",
+    hospital: "Hospital 12m drive",
+    cells: ["10m drive / 6m", "11m drive / 1m", "9m drive / 4m / 12m drive"],
+    box: "Green Park 20m walk \u00b7 10m drive",
+    drives: true,
+  },
+])("times places nearby for access by $access", async ({ access, amenities, services, hospital, cells, box, drives }) => {
+  const explain = engine.explainHex.bind(engine);
+  const neighbourhood = {
+    parkWalkMins: 20,
+    gymWalkMins: 6,
+    supermarketWalkMins: 25,
+    convenienceWalkMins: 1,
+    schoolWalks: { good_any: 16 },
+    gpWalkMins: 4,
+    hospitalWalkMins: 30,
+  };
+  const spy = vi.spyOn(engine, "explainHex").mockImplementation((...args) => ({
+    ...explain(...args),
+    neighbourhood,
+  }));
+  await open(`?hex=${hatfield}${COMPARING}&access=${access}`);
+  const details = el('[data-section="neighbourhood"]').textContent;
+  for (const text of [amenities, services, hospital]) expect(details).toContain(text);
+  const read = (metric: string) =>
+    [...document.querySelectorAll(`tr[data-metric="${metric}"] td`)].map(
+      (cell) => cell.textContent,
+    );
+  expect(["amenities", "shops", "school-health"].map(read)).toEqual(
+    cells.map((cell) => [cell, cell]),
+  );
+  for (const metric of ["group-Neighbourhood", "school-health"]) {
+    const note = el(`[data-metric="${metric}"] .figure-info`);
+    expect(note.getAttribute("aria-description")!.includes("driving")).toBe(drives);
+  }
+  for (const panel of ["#inspector-card", ".comparison-tray"]) {
+    el(`${panel} [data-place="park"] button`).click();
+    expect(el(".figure-tip--place li").textContent).toBe(box);
+  }
+  spy.mockRestore();
+});
+
+it.each([
   ["wide", "compact", "", "#cutoff-slider", ".control-panel__mobile-toggle"],
   ["wide", "compact", COMPARING, ".inspector-card__compare", ".comparison-tray__close"],
   ["wide", "compact", COMPARING, "#cutoff-slider", ".control-panel__mobile-toggle"],
@@ -1443,7 +1499,7 @@ it("names places, finds last trains and compares home for the best areas", async
   const [lat, lng] = [51.5396, 0.081];
   const home = JSON.stringify({ lat, lng, label: "Home", housingGbp: 1500 });
   window.localStorage.setItem("lcm.currentHome.v1", home);
-  await open("");
+  await open("?access=walk,drive");
   // Add each of these as it arrives, even after everything else.
   holding = ["LAST_TRAINS"];
   expandTopAreas();
@@ -1466,6 +1522,10 @@ it("names places, finds last trains and compares home for the best areas", async
   expect(countNamed()).toBeLessThan(5);
   await sendHeld();
   expect(countNamed()).toBe(5);
+  el(`${TOP} [data-place="park"] button`).click();
+  expect(el(".figure-tip--place li").textContent).toBe(
+    "Green Park 20m walk \u00b7 10m drive",
+  );
 });
 
 it("adds who lives nearby to the expanded Top areas once the file arrives", async () => {
@@ -1565,7 +1625,7 @@ it("ranks Top areas by the chosen kind of school", async () => {
   await open("?matters=schools&school=good_primary");
   el(".shortlist-toggle").click();
   expect(listNames()[0]).toBe("Hatfield");
-  expect(texts(".shortlist-row__matters")[0]).toBe("good primary school 3 min");
+  expect(texts(".shortlist-row__matters")[0]).toBe("good primary school 3 min walk");
 });
 
 it("follows the ranking and settings in the expanded Top areas, but not once it shrinks", async () => {

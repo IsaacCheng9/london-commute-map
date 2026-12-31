@@ -1445,8 +1445,8 @@ describe("ShortlistPanel", () => {
         schoolWalkMins: {},
       }),
     ).toEqual([
-      `${plain[0]} \u00b7 park 6m \u00b7 54 dB`,
-      `${plain[1]} \u00b7 park <1m`,
+      `${plain[0]} \u00b7 park 6m walk \u00b7 54 dB`,
+      `${plain[1]} \u00b7 park <1m walk`,
       `${plain[2]} \u00b7 no park \u00b7 under 40 dB`,
     ]);
     panel.dispose();
@@ -1469,11 +1469,11 @@ describe("ShortlistPanel", () => {
       panel.update(makeViewState({ cells, areaFigures, whatMatters, sortBy }));
       return host.querySelector(".shortlist-row__meta")!;
     };
-    expect(show("best").textContent).toMatch(/walk \u00b7 54 dB, gym 9 min$/);
+    expect(show("best").textContent).toMatch(/walk \u00b7 54 dB, gym 9 min walk$/);
     // Stress it only while it helps to choose the order.
     const reason = () => host.querySelector(".shortlist-row__matters")!;
     expect(reason().classList.contains("is-primary")).toBe(true);
-    expect(show("commute").textContent).toMatch(/54 dB, gym 9 min$/);
+    expect(show("commute").textContent).toMatch(/54 dB, gym 9 min walk$/);
     expect(reason().classList.contains("is-primary")).toBe(false);
     panel.dispose();
   });

@@ -129,6 +129,30 @@ it("says when newer data found no shop within 5 km", () => {
   expect(card({ parkWalkMins: 3 }).row("amenities")).toBe("Park 3m");
 });
 
+it("shows a drive where it saves enough, and explains it", () => {
+  const area = {
+    ...OLD,
+    supermarketWalkMins: 37,
+    convenienceWalkMins: 11,
+    schoolWalks: { good_any: 16 },
+    gpWalkMins: 4,
+    hospitalWalkMins: null,
+  };
+  const { root, row, note } = card(area, { drives: true });
+  expect(row("amenities")).toBe(
+    "Park 3m \u00b7 Supermarket 14m drive \u00b7 Convenience store 11m \u00b7 Gym 6m",
+  );
+  expect(row("schools-health")).toBe(
+    "School (Good+) 9m drive \u00b7 GP 4m \u00b7 Hospital none within 5\u00a0km",
+  );
+  expect(note).toBe(notes.amenities + notes.shops + notes.driving);
+  expect(
+    root
+      .querySelector('[data-neighbourhood-row="schools-health"] .figure-info')
+      ?.getAttribute("aria-description"),
+  ).toBe(notes.services + notes.driving);
+});
+
 it("names the nearest convenience store", () => {
   const place = { name: "", lat: 51.5, lng: -0.1 };
   const places: NearestPlaces = { convenience: place };
