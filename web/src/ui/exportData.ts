@@ -1,6 +1,7 @@
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
 import { formatParkingGbp } from "./parkingRow";
 import { DEFAULT_RAILCARD, formatRailcard, type Railcard } from "./railcard";
+import type { WhatMattersRanking } from "../map/whatMatters";
 import { formatMaxChanges, type MaxChanges } from "../worker/types";
 import type { ShortlistArea } from "./shortlistPanel";
 
@@ -20,6 +21,8 @@ export interface ShortlistExportContext {
   readonly maxCrimePer1k?: number | null;
   readonly hasCrime?: boolean;
   readonly areaLimitsLabel?: string;
+  /** What people said matters, and how each area does on it. */
+  readonly whatMatters?: Pick<WhatMattersRanking, "label" | "explain">;
 }
 
 const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
@@ -109,6 +112,7 @@ function formatWorkplaceSummary(
 function formatShortlistHeaders(
   includeTotal: boolean,
   includeCrime: boolean,
+  whatMatters?: string,
 ): string[] {
   return [
     "Rank",
@@ -117,6 +121,7 @@ function formatShortlistHeaders(
     "Rent (GBP/mo)",
     ...(includeTotal ? ["Total cost (GBP/mo)"] : []),
     ...(includeCrime ? ["Crime (/1k/yr)"] : []),
+    ...(whatMatters ? [`What matters: ${whatMatters}`] : []),
   ];
 }
 
@@ -139,7 +144,11 @@ export function formatShortlistCsv(
   const includeCrime =
     context?.hasCrime ?? areas.some((area) => area.crimeRatePer1k > 0);
   const includeTotal = areas.some((area) => area.totalGbp !== undefined);
-  const headers = formatShortlistHeaders(includeTotal, includeCrime);
+  const headers = formatShortlistHeaders(
+    includeTotal,
+    includeCrime,
+    context?.whatMatters?.label,
+  );
 
   const rows: string[] = [formatCsvRow(headers)];
   areas.forEach((area, index) => {
@@ -153,6 +162,9 @@ export function formatShortlistCsv(
     if (includeCrime) {
       const crime = formatCrimeInt(area.crimeRatePer1k);
       baseCells.push(crime ?? "");
+    }
+    if (context?.whatMatters) {
+      baseCells.push(context.whatMatters.explain(area.hexId));
     }
     rows.push(formatCsvRow(baseCells));
   });
@@ -170,7 +182,11 @@ export function formatShortlistMarkdown(
   const includeCrime =
     context?.hasCrime ?? areas.some((area) => area.crimeRatePer1k > 0);
   const includeTotal = areas.some((area) => area.totalGbp !== undefined);
-  const headers = formatShortlistHeaders(includeTotal, includeCrime);
+  const headers = formatShortlistHeaders(
+    includeTotal,
+    includeCrime,
+    context?.whatMatters?.label,
+  );
   const divider = `| ${headers.map((name) => (name === "Area" ? "---" : "---:")).join(" | ")} |`;
 
   const lines: string[] = [];
@@ -247,6 +263,9 @@ export function formatShortlistMarkdown(
     if (includeCrime) {
       const crime = formatCrimeInt(area.crimeRatePer1k);
       cells.push(crime !== null ? String(crime) : "-");
+    }
+    if (context?.whatMatters) {
+      cells.push(context.whatMatters.explain(area.hexId));
     }
     lines.push(formatMarkdownRow(cells));
   });
