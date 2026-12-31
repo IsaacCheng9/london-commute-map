@@ -1,5 +1,4 @@
 /** Name each column, with buttons to open its area, remove it or edit it. */
-import type { MouseEvent } from "react";
 import type { Flat } from "../../state/flats";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
@@ -12,16 +11,32 @@ export interface HeadingActions {
   readonly onEditFlat: (flat: Flat) => void;
 }
 
-/** Hand the focus to the next column's button, before this one goes. */
-function passFocusOn({ currentTarget: button }: MouseEvent): void {
-  if (document.activeElement !== button) return;
+/**
+ * Hand the focus to the next column's button before this one goes, and return
+ * it. Don't scroll to it yet, as it is about to move.
+ */
+function passFocusOn(button: HTMLElement): HTMLElement | undefined {
+  if (document.activeElement !== button) return undefined;
   const buttons = [
     ...button
       .closest("tr")!
       .querySelectorAll<HTMLElement>(".comparison-col__remove"),
   ];
-  const index = buttons.indexOf(button as HTMLElement);
-  (buttons[index + 1] ?? buttons[index - 1])?.focus();
+  const index = buttons.indexOf(button);
+  const next = buttons[index + 1] ?? buttons[index - 1];
+  next?.focus({ preventScroll: true });
+  return next;
+}
+
+/** Scroll a button out from under the row names, which stay put on the left. */
+function uncover(button: HTMLElement): void {
+  const corner = button.closest("tr")?.cells[0];
+  if (!corner) return;
+  const hidden =
+    corner.getBoundingClientRect().right - button.getBoundingClientRect().left;
+  if (hidden > 0) {
+    button.closest(".comparison-table-wrap")!.scrollLeft -= hidden;
+  }
 }
 
 function Heading({
@@ -65,9 +80,10 @@ function Heading({
           title={
             flat && "Take this flat off the comparison. It stays saved."
           }
-          onClick={(event) => {
-            passFocusOn(event);
+          onClick={({ currentTarget }) => {
+            const next = passFocusOn(currentTarget);
             actions.onRemove(column);
+            if (next) uncover(next);
           }}
         >
           {"\u00d7"}

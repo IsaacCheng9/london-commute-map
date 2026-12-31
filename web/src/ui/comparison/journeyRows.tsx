@@ -49,19 +49,26 @@ function Frequency({ exp }: { readonly exp: HexExplanation }) {
 
 /** Say how busy an area's trains are, once the figures have downloaded. */
 function Crowding({ exp }: { readonly exp: HexExplanation }) {
-  const [summary, setSummary] = useState<CrowdingSummary | null>();
+  const [answer, setAnswer] = useState<{
+    readonly exp: HexExplanation;
+    readonly summary: CrowdingSummary | null;
+  }>();
   // Do this before the page is painted, as the figures are often here already.
+  // Do it on every redraw, to try again if they could not be downloaded.
   useLayoutEffect(() => {
     let isWanted = true;
-    withSummary(exp, (found) => {
-      if (isWanted) setSummary(found);
+    withSummary(exp, (summary) => {
+      if (isWanted) setAnswer({ exp, summary });
     });
     return () => {
       isWanted = false;
     };
-  }, [exp.legs, exp.pinBLegs]);
-  if (summary === undefined) return <FigureText value={"\u2026"} isMuted />;
-  return <FigureText {...describeCrowding(summary)} />;
+  }, [exp]);
+  // Drop an answer for the last route.
+  const isCurrent =
+    answer?.exp.legs === exp.legs && answer.exp.pinBLegs === exp.pinBLegs;
+  if (!isCurrent) return <FigureText value={"\u2026"} isMuted />;
+  return <FigureText {...describeCrowding(answer.summary)} />;
 }
 
 function ModePills({ pills }: { readonly pills: readonly ComparisonModePill[] }) {

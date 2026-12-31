@@ -56,6 +56,7 @@ export function formatCompareLabel(areas: number, flats: number): string {
 
 /** One area or saved flat, with what is known about it so far. */
 export interface Column {
+  /** Tell the columns apart, as an imported flat can have any ID. */
   readonly key: string;
   readonly hexId: string;
   /** The area's details, with a flat's own costs in place of typical ones. */
@@ -100,7 +101,7 @@ export function getColumns(view: ComparisonPanelViewState): readonly Column[] {
     const place = exp || cell || view.loading ? area : "Commute not known";
     const typical = areaExp ?? areaCell;
     const pending = cell || view.loading ? "\u2026" : "Unavailable";
-    const key = flat?.id ?? hexId;
+    const key = flat ? `flat-${flat.id}` : `area-${hexId}`;
     return { key, hexId, exp, cell, name, flat, place, typical, pending };
   });
   return known.map((column, index) => {

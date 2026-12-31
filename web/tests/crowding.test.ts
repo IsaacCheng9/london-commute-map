@@ -7,6 +7,7 @@ import {
   summariseCrowding,
   withSummary,
 } from "../src/ui/crowding";
+import type { ComparisonPanelViewState } from "../src/ui/comparison/panel";
 import shipped from "../src/ui/crowding.json";
 import { getHomeZone } from "../src/ui/outerFares";
 import type { HexExplanation, RouteLeg, TransitMode } from "../src/worker/types";
@@ -228,6 +229,38 @@ describe("crowding in the panels", () => {
     };
   }
 
+  /** Open a comparison of one area, with a stand-in for the download. */
+  async function loadPanel(download: () => object) {
+    vi.resetModules();
+    vi.doMock("../src/ui/crowding.json", download);
+    const { createComparisonPanel } = await import("../src/ui/comparison/panel");
+    const root = document.createElement("aside");
+    const panel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    const open = (first: HexExplanation) => {
+      const show = (exp = first) =>
+        panel.update({
+          comparedHexIds: ["area"],
+          comparedExplanations: { area: exp },
+          cells: [],
+          open: true,
+          activeMode: "scheduled",
+          trip: "morning",
+          rentBedrooms: "1bed",
+          engineSource: "wasm",
+        } as unknown as ComparisonPanelViewState);
+      show();
+      const cell = () =>
+        root.querySelector('[data-metric="crowding"] td')!.textContent;
+      return { cell, show };
+    };
+    return { open };
+  }
+
   it("downloads the figures only for a ride that could have any", async () => {
     const download = vi.fn(() => ({ default: figures }));
     const show = await loadWith(download);
@@ -258,6 +291,31 @@ describe("crowding in the panels", () => {
       expect(cell.textContent).toBe("Not known");
       expect(line.textContent).toBe("How busy: Not known.");
     });
+  });
+
+  it("downloads the figures again on a redraw if the first try failed", async () => {
+    let online = false;
+    const { open } = await loadPanel(() => {
+      if (!online) throw new Error("Offline");
+      return { default: figures };
+    });
+    const { cell, show } = open(explanation([morning]));
+    expect(cell()).toBe("\u2026");
+    await vi.waitFor(() => expect(cell()).toBe("Not known"));
+    online = true;
+    show();
+    await vi.waitFor(() => expect(cell()).toContain("Very busy"));
+  });
+
+  it("drops the old answer when the route changes", async () => {
+    const { open } = await loadPanel(() => {
+      throw new Error("Offline");
+    });
+    const { cell, show } = open(explanation([morning]));
+    await vi.waitFor(() => expect(cell()).toBe("Not known"));
+    show(explanation([leaving(morning, 600)]));
+    expect(cell()).toBe("\u2026");
+    await vi.waitFor(() => expect(cell()).toBe("Not known"));
   });
 
   it("says 'fewer than 10 people' for a nearly empty train", async () => {

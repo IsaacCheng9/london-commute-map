@@ -863,6 +863,68 @@ describe("ComparisonPanel", () => {
     }
   });
 
+  it("shows the next button to remove a column, without scrolling past it", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    let view = makeViewState();
+    const panel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: (hexId) => {
+        view = {
+          ...view,
+          comparedHexIds: view.comparedHexIds.filter((id) => id !== hexId),
+        };
+        panel.update(view);
+      },
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    panel.update(view);
+    const wrap = root.querySelector(".comparison-table-wrap")!;
+    const corner = root.querySelector(".comparison-table__corner")!;
+    const [first, last] = root.querySelectorAll<HTMLElement>(
+      ".comparison-col__remove",
+    );
+    // The row names stay put on the left, and cover what scrolls under them.
+    corner.getBoundingClientRect = () => new DOMRect(16, 0, 98, 40);
+    first!.getBoundingClientRect = () =>
+      new DOMRect(294 - wrap.scrollLeft, 0, 24, 24);
+    wrap.scrollLeft = 204;
+    const focus = vi.spyOn(first!, "focus");
+    last!.focus();
+    last!.click();
+    expect(document.activeElement).toBe(first);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(first!.getBoundingClientRect().left).toBe(114);
+    panel.dispose();
+  });
+
+  it("keeps a flat apart from an area, even if a file gave it the same ID", () => {
+    const root = document.createElement("aside");
+    const flat = (id: string, name: string) => ({
+      ...createFlat({ lat: 51.5, lng: -0.1, label: name }, 1),
+      id,
+      rentGbp: 1650,
+    });
+    const flats = [flat("other", "Other"), flat(HEX_A, "Imported")];
+    const panel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    const names = () =>
+      [...root.querySelectorAll(".comparison-col__select")].map(
+        (button) => button.textContent,
+      );
+    const view = makeViewState({ comparedHexIds: [HEX_A], flats });
+    panel.update(view);
+    expect(names()).toEqual(["Other", "Imported", "Hatfield"]);
+    panel.update({ ...view, flats: flats.slice(1) });
+    expect(names()).toEqual(["Imported", "Hatfield"]);
+    panel.dispose();
+  });
+
   it("closes on Escape when open without propagating to other window handlers", () => {
     const root = document.createElement("aside");
     document.body.append(root);
