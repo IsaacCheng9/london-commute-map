@@ -99,7 +99,7 @@ export function chooseAccess(
 
 /**
  * Return the longest walk to a station. With driving the limit is for the
- * drive, so that choosing it never takes away a walk. Match router-wasm.
+ * drive, and walks are capped at 30 minutes. Match router-wasm.
  */
 export function maxStationWalkMins(
   mode: AccessMode,
@@ -646,7 +646,7 @@ export interface AreaRoutes {
   /** Position in routes for each area, in the order of h3Indexes. */
   readonly pinA: Uint32Array;
   readonly pinB: Uint32Array | null;
-  /** Areas where someone drives to the station. */
+  /** Areas where someone drives to the station, if only in this view. */
   readonly drives: ReadonlySet<string>;
 }
 
@@ -695,6 +695,7 @@ export type PricedRoute = Pick<
   | "legs"
   | "walkMins"
   | "accessMode"
+  | "needsDrive"
   | "pinAAccessMode"
   | "pinBAccessMode"
   | "pinAWalkMins"
@@ -709,6 +710,8 @@ export interface HexExplanation {
   readonly bestStationName?: string;
   readonly walkMins?: number;
   readonly accessMode?: ResolvedAccessMode;
+  /** Whether P50 or P90 needs a drive that the route shown doesn't. */
+  readonly needsDrive?: boolean;
   readonly directWalkMins?: number;
   readonly scheduledMins: number | null;
   readonly p50Mins: number | null;
