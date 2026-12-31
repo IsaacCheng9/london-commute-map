@@ -397,7 +397,9 @@ export function createAreaDetails({
     // Safari can miss the end of a touch if its row is replaced meanwhile.
     if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
     const shown = state.explanation && withCurrentPlaces(state.explanation);
-    if (shown && !inspectorCard.updateQuickTrips(shown, state.mode)) {
+    // Match the times on screen, as those for a new choice may still load.
+    const mode = view?.mode ?? state.mode;
+    if (shown && !inspectorCard.updateQuickTrips(shown, mode)) {
       refreshOpenInspector();
     } else if (shown && view) {
       view = { ...view, details: shown };

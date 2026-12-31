@@ -464,5 +464,9 @@ describe("what the area details say they show", () => {
     setState({ mode: "scheduled" });
     updateDetails("mode");
     await same("mode");
+    // The new times are still on their way.
+    setState({ mode: "p90", quickTripPlaces: [{ ...gym, label: "Swim" }] });
+    updateDetails("quickTrips");
+    await same("a quick trip renamed while times load");
   });
 });
