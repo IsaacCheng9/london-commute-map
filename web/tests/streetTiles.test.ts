@@ -28,6 +28,18 @@ function ask(controller = new AbortController()) {
 /** Wait for everything that needs no more time or messages. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
+/** Load the list of tiles, which shows how fast the connection is. */
+async function loadList(ms: number) {
+  fetched.mockImplementationOnce(async ({ url }) => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    return { data: url };
+  });
+  const list = load({ url: "pmtiles://x", type: "json" }, new AbortController());
+  await vi.advanceTimersByTimeAsync(ms);
+  await list;
+  fetched.mockClear();
+}
+
 /** Start the page's loading, with a stand-in for the worker. */
 async function start() {
   const { createStartUp } = await import("../src/app/startUp");
@@ -49,7 +61,8 @@ async function start() {
     refreshControlPanel: vi.fn(),
     refreshVisualLayers: vi.fn(),
     refreshTotals: vi.fn(),
-    recomputeIsochrone: vi.fn(),
+    // Leave the first map unfinished, as the streets don't wait for it.
+    recomputeIsochrone: () => new Promise(() => {}),
   };
   void createStartUp(needs as never).start();
   await settle();
@@ -68,28 +81,23 @@ beforeEach(async () => {
   (await import("../src/map/style")).registerPmtilesProtocol();
 });
 
-it("fetches the street map only once the first map's files are here", async () => {
+it("fetches the street map after the first map's data on a slow connection", async () => {
   const worker = await start();
+  await loadList(700);
   const tile = ask();
   await settle();
   expect(fetched).not.toHaveBeenCalled();
 
-  worker.send({ type: "FILES_READY" });
+  worker.send({ type: "INIT_READY", requestId: 1, engineSource: "wasm" });
   await expect(tile).resolves.toEqual({ data: TILE });
   // Later tiles never wait.
   await expect(ask()).resolves.toEqual({ data: TILE });
 });
 
-it("fetches the list of tiles at once", async () => {
-  await load({ url: "pmtiles://x", type: "json" }, new AbortController());
-  expect(fetched).toHaveBeenCalledOnce();
-});
-
-it("shows the streets with the demo's data", async () => {
-  const worker = await start();
-  const tile = ask();
-  worker.send({ type: "INIT_READY", requestId: 1, engineSource: "demo" });
-  await expect(tile).resolves.toEqual({ data: TILE });
+it("fetches the street map at once on a fast connection", async () => {
+  await start();
+  await loadList(170);
+  await expect(ask()).resolves.toEqual({ data: TILE });
 });
 
 it("shows the streets when the worker fails", async () => {

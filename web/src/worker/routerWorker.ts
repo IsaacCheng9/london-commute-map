@@ -37,8 +37,6 @@ import {
 
 export interface RouterWorkerDeps {
   readonly postMessage: (message: WorkerResponse) => void;
-  /** Called once the first map's files are here, before the engine starts. */
-  readonly onFilesReady?: () => void;
   readonly demoEngine?: Pick<
     LondonDemoEngine,
     "computeIsochrone" | "explainHex" | "quickCheckTrips"
@@ -185,7 +183,6 @@ export function createRouterWorkerHandler(
         loadSnapshots(baseUrl),
         loadWasm(wasmJsUrl),
       ]);
-      deps.onFilesReady?.();
       const nextRailEngine = new WasmEngine(bindings, snapshots);
 
       const modes =
@@ -644,7 +641,6 @@ if (
 ) {
   const handleMessage = createRouterWorkerHandler({
     postMessage: (message) => self.postMessage(message),
-    onFilesReady: () => self.postMessage({ type: "FILES_READY" }),
   });
   self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
     void handleMessage(event.data);

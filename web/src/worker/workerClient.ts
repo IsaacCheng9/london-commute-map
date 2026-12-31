@@ -169,7 +169,6 @@ export class RouterWorkerClient {
   private readonly backupsSeq = new LatestWinsSequencer<Backups>();
   private readonly busesReadyListeners = new Set<(available: boolean) => void>();
   private extrasReadyListener?: ExtrasReadyListener;
-  private filesReadyListener?: () => void;
 
   constructor(worker?: WorkerPortLike) {
     this.worker =
@@ -362,11 +361,6 @@ export class RouterWorkerClient {
     this.worker.postMessage({ type: "DROP_BACKUPS" });
   }
 
-  /** Set what to do once the first map's files are here. */
-  public onFilesReady(listener: () => void): void {
-    this.filesReadyListener = listener;
-  }
-
   /** Set what to do once the files left out of the first map are ready. */
   public onExtrasReady(listener: ExtrasReadyListener): void {
     this.extrasReadyListener = listener;
@@ -444,11 +438,6 @@ export class RouterWorkerClient {
 
       case "EXTRAS_READY": {
         this.extrasReadyListener?.(message.extras, message.crimeRates);
-        return;
-      }
-
-      case "FILES_READY": {
-        this.filesReadyListener?.();
         return;
       }
 

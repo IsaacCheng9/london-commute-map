@@ -833,30 +833,6 @@ describe("routerWorker message handler", () => {
     expect(load).toHaveBeenCalledWith(engine && { module_or_path: engine });
   });
 
-  it("says when the first map's files are here, before it starts the engine", async () => {
-    const steps: string[] = [];
-    const handler = createRouterWorkerHandler({
-      postMessage: ({ type }) => steps.push(type),
-      onFilesReady: () => steps.push("files ready"),
-      loadSnapshots: async () => {
-        steps.push("data");
-        return makeMockBundle();
-      },
-      importWasm: async () => ({
-        default: async () => steps.push("engine"),
-        WasmRouter: {
-          from_snapshots: () => {
-            steps.push("start");
-            throw new Error("Stop here");
-          },
-        },
-      }),
-    });
-    const config = { snapshotBaseUrl: "https://r2.example.test/v1/" };
-    await handler({ type: "INIT", requestId: 1, config });
-    expect(steps).toEqual(["data", "engine", "files ready", "start", "INIT_READY"]);
-  });
-
   it("falls back gracefully to LondonDemoEngine when WASM import fails", async () => {
     const messages: WorkerResponse[] = [];
     const handler = createRouterWorkerHandler({

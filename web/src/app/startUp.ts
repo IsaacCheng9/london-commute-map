@@ -32,7 +32,7 @@ export interface StartUpNeeds {
   >;
   readonly workerClient: Pick<
     RouterWorkerClient,
-    "init" | "onBusesReady" | "onExtrasReady" | "onFilesReady"
+    "init" | "onBusesReady" | "onExtrasReady"
   >;
   readonly mapController: Pick<
     CommuteMapController,
@@ -68,7 +68,6 @@ export function createStartUp({
   // Whether the cycling, crime and neighbourhood files are still on their way.
   let extrasLoading = false;
 
-  workerClient.onFilesReady(loadStreetTiles);
   workerClient.onBusesReady((available: boolean) => {
     if (available) {
       setState({
@@ -141,6 +140,7 @@ export function createStartUp({
         snapshotBaseUrl: import.meta.env.VITE_SNAPSHOT_BASE_URL,
         wasmUrl: import.meta.env.VITE_WASM_URL,
       });
+      loadStreetTiles();
       routingReady = true;
       const hasBuses = Boolean(ack.hasBuses);
       const hasDrives = Boolean(ack.hasDrives);
@@ -172,7 +172,7 @@ export function createStartUp({
       });
       refreshControlPanel();
     } finally {
-      // The demo and failures have no files to wait for.
+      // Show the streets even if the engine fails.
       loadStreetTiles();
     }
   }
