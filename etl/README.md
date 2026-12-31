@@ -618,7 +618,7 @@ With `--update-latest`, it [publishes nothing if too much changed](../docs/hosti
 
 ## Live TfL Data
 
-The [train recorder](../recorder/README.md) saves TfL's live trains every minute of the weekday commute. The recordings are there to check the map's bad days against real trains, and nothing on the map uses them yet.
+The [train recorder](../recorder/README.md) saves TfL's live trains every minute of the weekday commute. The recordings are there to [check the map's bad days](#checking-the-maps-bad-days) against real trains, and nothing on the map uses them yet.
 
 Every night, [`tfl-compact.yml`](../.github/workflows/tfl-compact.yml) merges the day's 2,100 saved answers into two files, checks that each uploaded in full, and then deletes the answers. It catches up on any days it missed, and deletes merged files after about six months (183 days). To run it by hand, set the four `R2_` values in `.env`:
 
@@ -636,6 +636,42 @@ uv run commute-etl tfl compact
 To follow a train, filter `arrivals` by `line_id` and `vehicle_id` (TfL gives the DLR none), and watch `expected_arrival_utc` settle at each `stop_point_id`. `polled_at_utc` is the minute of the recording. TfL's prediction can be up to about a minute older, and was made `time_to_station_s` before `expected_arrival_utc`.
 
 The job fails, and GitHub emails you, if a weekday has fewer than 315 of its 420 recordings for any kind of train, or if an answer can't be read. Bank holidays count, but not Christmas Day, when no trains run. The hosting guide says [what to do then](../docs/hosting.md#if-the-nightly-job-fails).
+
+### Checking the Map's Bad Days
+
+`check_bad_days.py` compares the map's typical and bad days (P50 and P90) with the recorded trains, for 15 trips to work and back. Run it once there are a few weeks of ordinary weekdays:
+
+```bash
+uv run python ../scripts/check_bad_days.py ../data/snapshot ../data/recordings \
+  --download \
+  --skip 2026-12-31 2027-01-01
+```
+
+- The first folder is the map's data, which can also be a URL, and the second holds the recordings. `--download` first copies any days that it lacks from R2, with each line's status, using the four `R2_` values in `.env`.
+- Use `--skip` for bank holidays, strikes, planned closures and days like New Year's Eve. The map plans around an ordinary weekday's trains, so on a day with fewer of them, people would look late when nothing went wrong.
+- The routing engine comes from the live site, unless `--engine` gives a folder.
+- The trips are in [`bad_day_trips.json`](../scripts/bad_day_trips.json).
+
+**What it compares:** the map counts from the minute the first train is due until the last one arrives. The script puts someone on the platform at that same minute on each recorded day, and times whichever train really got them there first. Neither side counts the walks at each end. For a trip with a change, both use the map's walk between the trains.
+
+**How to read it:** expect 90% to 96% of real journeys to be within the map's bad day. A perfect map would score about 93% on average, not 90%, because its times are whole minutes. There are 30 rows, so one odd one means little.
+
+| Verdict | Meaning |
+| --- | --- |
+| About right | From 85% to 97% were |
+| Too hopeful, Too gloomy | Clearly fewer or more were, even allowing for luck |
+| Not clear yet | Outside 85% to 97%, but it could be luck |
+| Depends on boarding | The verdict would change without the minute that people get for boarding |
+| Too few days | Under 20 days, so ignore the figures |
+
+- **Left out** counts journeys near a gap of over 5 minutes in the recordings. Journeys that start too near the edges of the recorder's hours aren't planned at all.
+- If a line lists no trains while others of its kind do, its journeys count as 30 minutes longer than the bad day. That is right for a breakdown, but not for a planned closure or a fault in TfL's list. The script lists those trips and days under the table, so check the `statuses` recording for each, and skip days that weren't ordinary.
+- The Elizabeth line is recorded on its own, so if all of it stops, that still looks like a gap. A high **Left out** there can hide its worst days.
+- A train can be caught for up to a minute after it arrives, because TfL gives arrivals and the map uses departures. On the first morning recorded, Tube trains stood for about 50 to 75 seconds at most of these stops. TfL almost never marks Elizabeth line and Overground trains as standing at theirs, so the minute is a guess for them. If they really leave sooner, **Within the map's bad day** is too high for them. **Without the boarding minute** shows how much this matters: that morning, the share fell from 94% to 78%.
+- Expect to see **Depends on boarding** often, even if the map is right. A punctual train arrives before it is due to leave, so without the minute nobody can catch it, and a perfect map fails too. For the Tube, judge those rows by **Within the map's bad day** instead.
+- If one trip looks far worse than the rest, check that TfL lists its trains. It leaves out most trains towards town at Southfields, for example, and drops some early at Harrow-on-the-Hill.
+- The DLR is missing, because TfL gives its trains no ids to follow. Some Metropolitan line trains share the id `000`, so they are ignored too. That lost about one train at Preston Road on the first morning, so real journeys there can look slightly too long.
+- For the Overground and Elizabeth line, TfL lists a train at its time in the timetable unless it expects a delay. So a cancelled train that stays on the list would look on time.
 
 ## National Rail Performance
 
