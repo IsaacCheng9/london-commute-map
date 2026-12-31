@@ -910,6 +910,10 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
       ).toBeGreaterThanOrEqual(4.5);
     }
     expect(colours.size).toBe(labels.length);
+    // Other labels are in capitals, but the company writes its name like this.
+    expect(stylesCss).toMatch(
+      /\.mode-tag--national_rail-c2c\s*\{[^}]*text-transform:\s*none/,
+    );
   });
 
   it("marks each ride with its drawing and its company's colour", () => {
@@ -936,6 +940,8 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
     const drawings = tags.map((tag) => tag.querySelector("svg")?.innerHTML);
     expect(drawings.map(Boolean)).toEqual([true, true, true, false]);
     expect(new Set(drawings).size).toBe(rides.length);
+    // The print styles would flatten a rectangle to nothing.
+    expect(root.querySelector(".mode-tag rect")).toBeNull();
     // The label beside each drawing already says what it is.
     expect(root.querySelector(".mode-tag svg:not([aria-hidden])")).toBeNull();
     expect(

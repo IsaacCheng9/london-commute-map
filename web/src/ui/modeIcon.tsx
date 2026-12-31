@@ -1,13 +1,16 @@
 import type { ReactNode } from "react";
 import type { TransitMode } from "../worker/types";
 
-/** Our own drawings, as the National Rail and TfL logos need permission. */
+/**
+ * Our own drawings, as the National Rail and TfL logos need permission. Use
+ * paths, not `<rect>`, which the print styles' `height: auto` would flatten.
+ */
 const ICONS: Partial<Record<TransitMode, { name: string; drawing: ReactNode }>> = {
   national_rail: {
     name: "National Rail",
     drawing: (
       <>
-        <rect x="3" y="1.5" width="10" height="10.5" rx="2.5" />
+        <path d="M5.5 1.5h5A2.5 2.5 0 0 1 13 4v5.5a2.5 2.5 0 0 1-2.5 2.5h-5A2.5 2.5 0 0 1 3 9.5V4a2.5 2.5 0 0 1 2.5-2.5z" />
         <path d="M3 7h10M5.5 9.5h.01M10.5 9.5h.01M5 12l-1.5 2.5M11 12l1.5 2.5" />
       </>
     ),
@@ -31,7 +34,7 @@ const ICONS: Partial<Record<TransitMode, { name: string; drawing: ReactNode }>> 
     name: "Bus",
     drawing: (
       <>
-        <rect x="1.5" y="2" width="13" height="10" rx="1.5" />
+        <path d="M3 2h10a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 13 12H3a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 3 2z" />
         <path d="M1.5 5.5h13M1.5 8.8h13" />
         <path d="M4.7 13.2h.01M11.3 13.2h.01" strokeWidth="2.8" />
       </>
