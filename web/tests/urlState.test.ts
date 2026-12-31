@@ -727,23 +727,23 @@ describe("urlState", () => {
   it("round-trips maxCrime and sort while omitting defaults, clamping positive ints, and ignoring invalid values", () => {
     const base = createInitialAppState();
     expect(base.maxCrimePer1k).toBeNull();
-    expect(base.shortlistSort).toBe("rent");
+    expect(base.shortlistSort).toBe("best");
     expect(serializeUrlState(base)).toBe("");
 
-    const bestAndCrime = withPatch({
+    const rentAndCrime = withPatch({
       maxCrimePer1k: 80,
-      shortlistSort: "best",
+      shortlistSort: "rent",
     });
-    expect(serializeUrlState(bestAndCrime)).toBe("?maxCrime=80&sort=best");
-    expect(parseUrlState("?maxCrime=80&sort=best", base)).toEqual(bestAndCrime);
+    expect(serializeUrlState(rentAndCrime)).toBe("?maxCrime=80&sort=rent");
+    expect(parseUrlState("?maxCrime=80&sort=rent", base)).toEqual(rentAndCrime);
 
     const commuteOnly = withPatch({ shortlistSort: "commute" });
     expect(serializeUrlState(commuteOnly)).toBe("?sort=commute");
     expect(parseUrlState("?sort=commute", base)).toEqual(commuteOnly);
 
-    // Explicit ?sort=rent overrides a non-default base state.
-    expect(parseUrlState("?sort=rent", bestAndCrime).shortlistSort).toBe(
-      "rent",
+    // Explicit ?sort=best overrides a non-default base state.
+    expect(parseUrlState("?sort=best", rentAndCrime).shortlistSort).toBe(
+      "best",
     );
 
     // Positive integers clamp to 10..300 on both parse and serialize.
@@ -843,12 +843,11 @@ describe("urlState", () => {
 
     // Named presets serialize to concise slugs.
     const budgetState = withPatch({
-      shortlistSort: "best",
       shortlistWeights: { commute: 25, rent: 60, crime: 15 },
     });
-    expect(serializeUrlState(budgetState)).toBe("?sort=best&w=budget");
+    expect(serializeUrlState(budgetState)).toBe("?w=budget");
     expect(parseUrlState("?sort=best&w=budget", base)).toEqual(budgetState);
-    expect(parseUrlState("?sort=best&w=25,60,15", base)).toEqual(budgetState);
+    expect(parseUrlState("?w=25,60,15", base)).toEqual(budgetState);
 
     const commuteState = withPatch({
       shortlistWeights: { commute: 65, rent: 25, crime: 10 },
@@ -864,11 +863,10 @@ describe("urlState", () => {
 
     // Custom weights serialize as comma-separated integer triples.
     const customState = withPatch({
-      shortlistSort: "best",
       shortlistWeights: { commute: 60, rent: 30, crime: 10 },
     });
-    expect(serializeUrlState(customState)).toBe("?sort=best&w=60,30,10");
-    expect(parseUrlState("?sort=best&w=60,30,10", base)).toEqual(customState);
+    expect(serializeUrlState(customState)).toBe("?w=60,30,10");
+    expect(parseUrlState("?w=60,30,10", base)).toEqual(customState);
 
     // Explicit balanced overrides a non-default base and serializes cleanly to "".
     expect(parseUrlState("?w=balanced", budgetState).shortlistWeights).toEqual(

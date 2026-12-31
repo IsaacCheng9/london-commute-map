@@ -1209,7 +1209,7 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
-  it("toggles between Cheapest and Fastest sorting and formats active bedroom rent", () => {
+  it("starts with Best match, toggles between Cheapest and Fastest sorting, and formats active bedroom rent", () => {
     const panel = new ShortlistPanel(host, {
       onSelectArea: vi.fn(),
     });
@@ -1226,6 +1226,18 @@ describe("ShortlistPanel", () => {
         }),
       );
 
+    const sortButtons = [
+      ...host.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn"),
+    ];
+    expect(sortButtons.map((b) => b.textContent)).toEqual([
+      "Best match",
+      "Cheapest",
+      "Fastest",
+      "Total cost",
+    ]);
+    const [bestBtn, cheapestBtn, fastestBtn] = sortButtons;
+    expect(bestBtn!.getAttribute("aria-pressed")).toBe("true");
+    cheapestBtn!.click();
     expect(readRows()).toEqual([
       {
         station: "Barking",
@@ -1247,16 +1259,6 @@ describe("ShortlistPanel", () => {
       },
     ]);
 
-    const sortButtons = [
-      ...host.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn"),
-    ];
-    expect(sortButtons.map((b) => b.textContent)).toEqual([
-      "Best match",
-      "Cheapest",
-      "Fastest",
-      "Total cost",
-    ]);
-    const [bestBtn, cheapestBtn, fastestBtn] = sortButtons;
     expect(bestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("true");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
@@ -1534,8 +1536,8 @@ describe("ShortlistPanel", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
     panel.reset();
-    expect(bestBtn!.getAttribute("aria-pressed")).toBe("false");
-    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(bestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
 

@@ -1040,7 +1040,7 @@ describe("area limits in the app", () => {
     expect(overlayBtn("total").classList).not.toContain("is-active");
     expect(overlayBtn("commute").classList).toContain("is-active");
     expect(
-      el('[data-shortlist-sort="rent"]').getAttribute("aria-pressed"),
+      el('[data-shortlist-sort="best"]').getAttribute("aria-pressed"),
     ).toBe("true");
     expect(document.querySelectorAll(".shortlist-row").length).toBeGreaterThan(0);
     expect(sentTypes()).not.toContain("AREA_TRAVEL");

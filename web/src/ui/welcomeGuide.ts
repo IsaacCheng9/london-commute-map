@@ -13,7 +13,7 @@ export interface WelcomeExample {
 export const WELCOME_EXAMPLES: readonly WelcomeExample[] = [
   {
     label: "Work near Bank",
-    detail: "Cheapest areas within 45 minutes",
+    detail: "Best areas within 45 minutes",
     query: "?cutoff=45&a=bank_monument",
     opensTopAreas: true,
   },

@@ -45,7 +45,7 @@ describe("choices that need missing figures", () => {
     const noTotals = { hasCrime: true, areaFigures: null };
     expect(withoutMissingFigures(byTotal, noTotals)).toMatchObject({
       overlayMode: "commute",
-      shortlistSort: "rent",
+      shortlistSort: "best",
     });
     expect(withoutMissingFigures(byCrime, noTotals).overlayMode).toBe("crime");
   });
