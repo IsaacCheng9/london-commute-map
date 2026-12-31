@@ -70,6 +70,22 @@ def test_stops_a_build_only_once_over_a_limit(kind: str) -> None:
         assert not passes(most_gone * 1000 + 1, None)
 
 
+def test_only_some_changes_have_no_limit() -> None:
+    """Notice a limit that was switched off, which the test above skips."""
+    unlimited = {
+        (kind, change)
+        for kind, (_, _, *shares) in compare_builds._LIMITS.items()
+        for change, share in zip(("changed", "gone"), shares, strict=True)
+        if share >= 1
+    }
+    assert unlimited == {
+        ("departures", "changed"),
+        ("stations", "changed"),
+        ("lines", "gone"),
+        ("Saturday lines", "gone"),
+    }
+
+
 def test_a_line_may_gain_trains_or_lose_the_few_it_has() -> None:
     """Stop a build for losing a whole line, however few areas it serves."""
     live = _measure("lines", {"Victoria line": 300, "Gatwick Express": 24, "RB4": 5})

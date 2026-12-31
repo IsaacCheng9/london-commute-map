@@ -232,7 +232,7 @@ It uses the live site's engine on both maps to work out scheduled and slow-day j
 2. If it isn't meant, leave the live map alone. Look for a warning about a missing or old source in the run's log, and compare with the last good run. The next Sunday refresh tries again, so a one-off fault clears by itself.
 3. If the summary says that the build **could not be compared**, the live map or the live site's engine couldn't be read, or the engine couldn't read the new data. Run it again. If the new data needs an engine that isn't live yet, deploy the website first.
 
-To accept the changes, run **Snapshot Refresh** from the **Actions** tab with `accept_changes` and `update_latest` on and `dry_run` off, or add `--accept-changes` to `refresh_snapshot.py`. The summary still shows the comparison. A dry run shows it too and is never stopped, so try one first. The build is made again each time, so check that the summary shows the same changes. The next refresh compares with the map you accepted.
+To accept the changes, run **Snapshot Refresh** from the **Actions** tab with `accept_changes` and `update_latest` on and `dry_run` off, or add `--accept-changes` to `refresh_snapshot.py`. The summary still shows the comparison. With the R2 keys and `update_latest` on, a dry run shows it too and is never stopped, so try one first. The build is made again each time, so check that the summary shows the same changes. The next refresh compares with the map you accepted.
 
 To compare two folders of map data, run this from `etl/`:
 
@@ -248,7 +248,7 @@ The limits are in one table at the top of the script. They were set on 31 Decemb
 
 | Real change | Journeys (limit 30%) | Slow days (limit 30%) | No route (limit 2%) | Largest other change | Result |
 | --- | ---: | ---: | ---: | --- | --- |
-| Newer timetables, five pairs 6 to 46 days apart | 0–1.7% | 10–19% | 0% | 1.3% of departures gone (limit 25%) | Published |
+| Newer timetables, five pairs 6 to 46 days apart | 0–1.7% | 10–19% | 0% | 1.3% of departures gone (limit 12%) | Published |
 | New National Rail timetable, 13 December | 2.7% | 20.1% | 0% | 6.5% of departures gone | Published |
 | EMR closed on Saturday 27 February | 1.3% | 19.0% | 0% | 1.4% of Saturday lines (limit 10%) | Published |
 | A month of new rents and crime | – | – | – | 1.7% of sale prices (limit 10%) | Published |
@@ -261,7 +261,9 @@ The limits are in one table at the top of the script. They were set on 31 Decemb
 | No Bakerloo, Circle, Victoria or Waterloo & City line | 1–21% | 14–26% | 0% | Weekday trains on each line |
 | No c2c, Chiltern or Southeastern trains | 1–10% | 1–23% | 2.3–7.1% | No route, weekday trains on each line |
 | No Saturday trains on any line, or on the Tube | 0% | 0% | 0% | Saturday trains on each line (90.3% and 27.8%, limit 10%) |
-| Every train 5 minutes later | 4.3% | 9.4% | 0% | Departures (51.1% gone, limit 25%) |
+| Every train 5 minutes later | 4.3% | 9.4% | 0% | Departures (51.1% gone, limit 12%) |
+| Only the Tube and DLR 5 minutes later, or 10 | 5.3%, 0.6% | 16.1%, 13.6% | 0% | Departures (21.8% and 22.8% gone) |
+| Only the other trains 30 minutes later, or 60 | 9.2%, 10.4% | 29.1%, 27.4% | 0%, 0.8% | Departures (14.6% and 17.9% gone) |
 | No evening trains | 0.3% | 0.1% | 99.7% | No route, departures, weekday trains on each line |
 | A quarter of bus routes missing | 2.7% | – | 0.5% | Bus routes (24.3% gone, limit 10%) |
 | Half of the areas missing | 0% | 0% | 50.0% | No route, walks |

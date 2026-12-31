@@ -28,7 +28,7 @@ _LIMITS = {
     "lines": (9, 0.8, 0.001, 1),
     "Saturday lines": (9, 0.8, 0.1, 1),  # One can close for work.
     "bus routes": (0, 0.5, 0.5, 0.1),
-    "departures": (0, 0, 1, 0.25),
+    "departures": (0, 0, 1, 0.12),
     "stations": (0, 0, 1, 0.02),
     "walks": (2, 0, 0.1, 0.02),
     "rents": (0, 0.2, 0.1, 0.05),
