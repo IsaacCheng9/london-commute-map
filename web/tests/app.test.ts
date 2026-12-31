@@ -1334,6 +1334,12 @@ describe("application routing and map interactions", () => {
       expect(el(".snap-caption").textContent).toBe(caption);
       expect(repeated()).toBe(repeats);
     }
+    // With two workplaces, it says which one this is.
+    el(".hub-chip:first-child").click();
+    expect(repeated()).toBe(true);
+    el(".couple-toggle input").click();
+    expect(el(".snap-caption").textContent).toBe("Workplace A: Bank");
+    expect(repeated()).toBe(false);
     // Screen readers still need it, as the buttons only change colour.
     expect(await readStylesCss()).toMatch(
       /\.sr-only,\s*\.control-panel \.is-repeat \{/,
