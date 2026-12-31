@@ -27,6 +27,7 @@ import {
 } from "./routeStops";
 import {
   CRIME_FLAG_HIGH_FOOTFALL,
+  NEIGHBOURHOOD_NO_DATA_U16,
   NEIGHBOURHOOD_NO_DATA_U8,
   formatH3Index,
   type AccessTable,
@@ -1229,6 +1230,19 @@ export class WasmEngine {
         ? {
             broadband100Pct: knownU8(nb.broadband100Pct[id]!),
             broadband30Pct: knownU8(nb.broadband30Pct[id]!),
+          }
+        : {}),
+      ...(nb.goingOut
+        ? {
+            // The map data has all three counts for an area, or none of them.
+            goingOut:
+              nb.goingOut.pubs[id]! === NEIGHBOURHOOD_NO_DATA_U16
+                ? null
+                : {
+                    pubs: nb.goingOut.pubs[id]!,
+                    restaurants: nb.goingOut.restaurants[id]!,
+                    cafes: nb.goingOut.cafes[id]!,
+                  },
           }
         : {}),
     };
