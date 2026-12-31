@@ -1167,7 +1167,7 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             f"delays.bin num_profiles ({delays_table.num_profiles})"
         )
 
-    access_counts: list[int] = []
+    access_counts = dict.fromkeys((SNAPSHOT_CYCLES_FILE, SNAPSHOT_DRIVES_FILE), (0, 0))
     for label, filename, expected, max_mins in (
         ("Cycle", SNAPSHOT_CYCLES_FILE, manifest.has_cycles, MAX_CYCLE_MINS_LIMIT),
         ("Drive", SNAPSHOT_DRIVES_FILE, manifest.has_drives, MAX_DRIVE_MINS_LIMIT),
@@ -1185,7 +1185,6 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
                 f"manifest has{label}s is false: {path}"
             )
         if not present:
-            access_counts += [0, 0]
             continue
         if not path.is_file():
             raise ValueError(f"Snapshot artefact is not a regular file: {path}")
@@ -1209,10 +1208,9 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             size_bytes=len(payload),
             sha256=hashlib.sha256(payload).hexdigest(),
         )
-        access_counts += [table.num_hexes, table.num_edges]
-    cycles_num_hexes, cycles_num_edges, drives_num_hexes, drives_num_edges = (
-        access_counts
-    )
+        access_counts[filename] = (table.num_hexes, table.num_edges)
+    cycles_num_hexes, cycles_num_edges = access_counts[SNAPSHOT_CYCLES_FILE]
+    drives_num_hexes, drives_num_edges = access_counts[SNAPSHOT_DRIVES_FILE]
 
     buses_tt_path = snapshot_dir / SNAPSHOT_BUSES_TIMETABLE_FILE
     buses_walks_path = snapshot_dir / SNAPSHOT_BUSES_WALKS_FILE
@@ -2883,11 +2881,11 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    cycles_summary = (
+    access_summary = (
         f", {result.cycles_num_hexes} cycle hexes" if result.manifest.has_cycles else ""
     )
     if result.manifest.has_drives:
-        cycles_summary += f", {result.drives_num_hexes} drive hexes"
+        access_summary += f", {result.drives_num_hexes} drive hexes"
     buses_summary = (
         f", {result.buses_num_stations - result.walks_num_stations} bus clusters "
         f"({result.buses_num_hexes} bus walk hexes)"
@@ -2909,7 +2907,7 @@ def _run_snapshot_build(args: argparse.Namespace) -> int:
         f"Built snapshot {result.manifest.snapshot_id} -> {result.snapshot_dir}: "
         f"{result.manifest.stations} stations, {result.manifest.hexes} hexes, "
         f"{result.manifest.delay_profiles} delay profiles, "
-        f"{result.rents_num_hexes} rent hexes{cycles_summary}{buses_summary}"
+        f"{result.rents_num_hexes} rent hexes{access_summary}{buses_summary}"
         f"{crime_summary}{neighbourhood_summary} ({result.total_bytes} bytes total)"
     )
     for filename in _ordered_snapshot_files(result.files):
