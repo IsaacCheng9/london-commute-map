@@ -19,6 +19,19 @@ export function describeFlatRent(
     : size;
 }
 
+/** Name the band behind a column's council tax, and say if nobody chose it. */
+export function describeTaxBand(flat: Flat | undefined): string {
+  if (!flat) return "Band D";
+  const { councilTaxBand } = flat;
+  return councilTaxBand ? `Band ${councilTaxBand}` : "Band not set, so Band D";
+}
+
+/** Name a flat's band among the parts of its total. */
+export const nameTaxBand = (parts: string, flat: Flat | undefined): string =>
+  flat
+    ? parts.replace("+ council tax", `$& (Band\u00a0${flat.councilTaxBand ?? "D"})`)
+    : parts;
+
 /** Work out the rent for each square metre, or return null without a size. */
 export function describeFlatSize({ size, sizeUnit, rentGbp }: Flat) {
   if (size === null) return null;

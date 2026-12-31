@@ -2,8 +2,10 @@
 import { cellToLatLng } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CURRENT_HOME_STORAGE_KEY } from "../src/state/currentHome";
+import { COUNCIL_TAX_BANDS, getCouncilTaxGbp } from "../src/state/councilTax";
 import {
   FLATS_STORAGE_KEY,
+  FLAT_BANDS_STORAGE_KEY,
   FlatStore,
   MAX_COMPARED_FLATS,
   MAX_FLATS,
@@ -83,6 +85,10 @@ const store = (flats: readonly unknown[]) =>
 const stored = (): Flat[] =>
   JSON.parse(localStorage.getItem(FLATS_STORAGE_KEY) ?? '{"flats":[]}').flats;
 
+/** Write flats as a page opened before council tax bands would. */
+const storeWithoutBands = (flats: readonly Flat[]) =>
+  store(flats.map(({ councilTaxBand: _, ...flat }) => flat));
+
 function blockStorage(...methods: ("getItem" | "setItem" | "removeItem")[]) {
   for (const method of methods) {
     vi.spyOn(Storage.prototype, method).mockImplementation(() => {
@@ -93,6 +99,25 @@ function blockStorage(...methods: ("getItem" | "setItem" | "removeItem")[]) {
 
 describe("flat storage", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("removes a flat even when the browser has no space left", () => {
+    storeWithoutBands(["a", "b", "c"].map((id) => flatIn(hexA, { id })));
+    const used = () =>
+      Object.values({ ...localStorage }).reduce((n, v) => n + v.length, 0);
+    const limit = used();
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(
+      function (this: Storage, key, value) {
+        const size = used() - (this.getItem(key)?.length ?? 0) + value.length;
+        if (size > limit) throw new DOMException("Full", "QuotaExceededError");
+        setItem.call(this, key, value);
+      },
+    );
+    const flats = new FlatStore();
+    flats.remove("a");
+    expect(flats.saved).toBe(true);
+    expect(stored().map(({ id }) => id)).toEqual(["b", "c"]);
+  });
 
   it("reads rents strictly", () => {
     for (const [text, gbp] of [
@@ -155,6 +180,7 @@ describe("flat storage", () => {
         bedrooms: 9,
         size: 4500,
         sizeUnit: "acres",
+        councilTaxBand: "d",
         notes: "a\u0000b\u202ec",
         savedAt: "now",
       },
@@ -334,6 +360,80 @@ describe("flat storage", () => {
     expect(stored()).toHaveLength(51);
   });
 
+  it("works out each band's bill from the council's Band D bill", () => {
+    const neighbourhood = { councilTaxBandDGbp: 1800 };
+    const bills = COUNCIL_TAX_BANDS.map((flatTaxBand) =>
+      getCouncilTaxGbp({ flatTaxBand, neighbourhood }),
+    );
+    expect(COUNCIL_TAX_BANDS.join("")).toBe("ABCDEFGH");
+    expect(bills).toEqual([1200, 1400, 1600, 1800, 2200, 2600, 3000, 3600]);
+    // Without a band it is the typical bill, and without a bill it is nothing.
+    expect(getCouncilTaxGbp({ flatTaxBand: null, neighbourhood })).toBe(1800);
+    expect(getCouncilTaxGbp({ neighbourhood })).toBe(1800);
+    expect(getCouncilTaxGbp({ flatTaxBand: "C", neighbourhood: {} })).toBe(
+      undefined,
+    );
+  });
+
+  it("reads flats and files from before council tax bands", () => {
+    const old = flatIn(hexA, { id: "a", savedAt: 5 });
+    storeWithoutBands([old]);
+    const file = localStorage.getItem(FLATS_STORAGE_KEY)!;
+    const flats = new FlatStore();
+    expect(flats.flats).toEqual([old]);
+    flats.put({ ...old, councilTaxBand: "C" }, flats.flats[0]);
+    flats.addFile(file);
+    expect(new FlatStore().flats[0]!.councilTaxBand).toBe("C");
+  });
+
+  it("keeps bands when an older page saves the flats without them", () => {
+    const flats = new FlatStore();
+    flats.put(flatIn(hexA, { id: "a", councilTaxBand: "B" }));
+    flats.put(flatIn(hexB, { id: "b" }));
+    const [a, b] = stored();
+    const edited = { ...a!, notes: "Older page", savedAt: a!.savedAt + 9 };
+    storeWithoutBands([edited, b!]);
+    flats.refresh();
+    expect(flats.flats).toEqual([edited, b]);
+    expect(new FlatStore().flats).toEqual([edited, b]);
+
+    // Its files leave them out too, even when they are the newest copy.
+    storeWithoutBands([{ ...edited, savedAt: edited.savedAt + 9 }]);
+    flats.addFile(localStorage.getItem(FLATS_STORAGE_KEY)!);
+    expect(stored()[0]!.councilTaxBand).toBe("B");
+
+    // Clearing a band is a change like any other, so don't bring it back.
+    const known = flats.flats[0]!;
+    const file = flats.toFile();
+    const cleared = { ...known, councilTaxBand: null };
+    const other = new FlatStore();
+    other.addFile(
+      JSON.stringify({ flats: [{ ...cleared, savedAt: known.savedAt + 1 }] }),
+    );
+    expect(stored()[0]!.councilTaxBand).toBeNull();
+    other.addFile(JSON.stringify({ flats: [{ ...known, savedAt: 1e15 }] }));
+    expect(stored()[0]!.councilTaxBand).toBe("B");
+    flats.put(cleared, known);
+    storeWithoutBands(stored());
+    expect(new FlatStore().flats[0]!.councilTaxBand).toBeNull();
+    localStorage.clear();
+    const empty = new FlatStore();
+    empty.addFile(file);
+    expect(empty.flats[0]!.councilTaxBand).toBe("B");
+    empty.remove("a");
+    empty.remove("b");
+    expect(localStorage.getItem(FLAT_BANDS_STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps a band and another tab's change to the same flat", () => {
+    const flat = flatIn(hexA, { id: "a" });
+    store([flat]);
+    const [one, two] = [new FlatStore(), new FlatStore()];
+    one.put({ ...flat, councilTaxBand: "E" }, flat);
+    two.put({ ...flat, rentGbp: 1700 }, flat);
+    expect(stored()).toMatchObject([{ councilTaxBand: "E", rentGbp: 1700 }]);
+  });
+
   it("says what a file couldn't give, or the browser couldn't store", () => {
     const mixed = [flatIn(hexA, { id: "a" }), flatIn(hexB, { id: "b" }), {}, 7];
     const file = JSON.stringify({ flats: mixed });
@@ -485,7 +585,9 @@ describe("flats in the app", () => {
     expect(trayOpen()).toBe(true);
     expect(columns()).toEqual([stored()[0]!.name]);
     expect(row("rent")[0]).toMatch(/^\u00a31,650\/mo1 bed \u00b7 typically \u00a3/);
-    expect(row("est-total")[0]).toContain("Rent + council tax + travel");
+    expect(row("est-total")[0]).toContain(
+      "Rent + council tax (Band\u00a0D) + travel",
+    );
     expect(row("home")[0]).toContain("more");
     expect(text(".comparison-toggle")).toContain("Compare (1)");
 
@@ -499,6 +601,50 @@ describe("flats in the app", () => {
     el(".comparison-col__flat button").click();
     fill({ rent: "2,650" });
     expect(pounds(row("home")[0]!)).toBe(gap + 1000);
+  });
+
+  it("uses a flat's own council tax band and names it", async () => {
+    setHome(hexB, 0);
+    store([flatIn(hexA, { name: "Mine" }), flatIn(hexA, { name: "Other" })]);
+    await start(`?cmp=${hexA}`);
+    el(".comparison-toggle").click();
+    await answerAll();
+    const label = () => text('[data-metric="council-tax"] th');
+    expect(label()).toBe("Council tax");
+    const before = row("council-tax");
+    expect(before.map((cell) => cell.split("/mo")[1])).toEqual([
+      "Band not set, so Band D",
+      "Band not set, so Band D",
+      "Band D",
+    ]);
+    const [total, , area] = row("est-total");
+    const gap = pounds(row("home")[0]!);
+
+    editButton().click();
+    expect(field("band").value).toBe("");
+    fill({ band: "H" });
+    const [own, ...others] = row("council-tax");
+    expect(own).toContain("/moBand H");
+    expect(others).toEqual(before.slice(1));
+    // Band H is twice Band D, before rounding each to a pound.
+    const extra = pounds(own!) - pounds(before[0]!);
+    expect(Math.abs(extra - pounds(before[0]!))).toBeLessThanOrEqual(1);
+    expect(pounds(row("est-total")[0]!)).toBe(pounds(total!) + extra);
+    expect(row("est-total")[0]).toContain("council tax (Band\u00a0H)");
+    expect(pounds(row("home")[0]!)).toBe(gap + extra);
+    // The area itself keeps its typical bill and its plain words.
+    expect(row("est-total")[2]).toBe(area);
+    expect(area).toContain("Rent + council tax + travel");
+
+    editButton().click();
+    expect(field("band").value).toBe("H");
+    fill({ band: "" });
+    expect(row("council-tax")).toEqual(before);
+    for (const name of ["Mine", "Other"]) {
+      el(`[aria-label="Remove ${name} from comparison"]`).click();
+    }
+    expect(label()).toBe("Council tax (Band D)");
+    expect(row("council-tax")).toEqual([before[2]!.replace("Band D", "")]);
   });
 
   it("shows several flats in one area beside a plain one", async () => {

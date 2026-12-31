@@ -1,3 +1,4 @@
+import { getCouncilTaxGbp } from "../state/councilTax";
 import {
   getHomeHex,
   type CurrentHome,
@@ -67,18 +68,18 @@ function getMonthlyGbp(
   housingGbp: number | null = null,
 ): number | string {
   const rent = getRentForBand(exp, rentBedrooms);
-  const bandD = exp.neighbourhood?.councilTaxBandDGbp;
+  const tax = getCouncilTaxGbp(exp);
   const typical = housingGbp === null;
   const missing = [
     ...(typical && !(rent > 0) ? ["rent"] : []),
-    ...(typical && getMonthlyCouncilTaxGbp(bandD) === null
+    ...(typical && getMonthlyCouncilTaxGbp(tax) === null
       ? ["council tax"]
       : []),
     ...(travelGbp === null ? ["travel cost"] : []),
   ];
   if (missing.length > 0) return `no ${missing.join(" or ")} for ${place}`;
   return typical
-    ? getMonthlyTotal(rent, bandD, travelGbp)!.gbp
+    ? getMonthlyTotal(rent, tax, travelGbp)!.gbp
     : Math.round(housingGbp + travelGbp!);
 }
 

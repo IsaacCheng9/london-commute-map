@@ -32,7 +32,7 @@ export const notes = {
     "The sold price is the middle price of homes sold nearby, across all property types. Where few have sold, it covers a wider area.",
   tax: "Council tax is the yearly bill for a Band D home, spread over 12 months. Your bill depends on your home's band.",
   total:
-    "The total is typical rent, or a saved flat's own rent in the comparison, plus council tax (Band D) and travel for a month. If tax or travel isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
+    "The total is typical rent, or a saved flat's own rent in the comparison, plus council tax (Band D, or the band set for a saved flat) and travel for a month. If tax or travel isn't known, the total leaves it out and says so. Bills and other costs aren't included.",
   areaTotal:
     "Total cost is typical rent for the chosen bedrooms, council tax (Band D) and travel for a month. Travel uses the office days and railcard chosen under Monthly cost in an area's details. Bills and other costs aren't included. An area has no total if any part isn't known. A total marked 'Up to' leaves out a season ticket or weekly cap, so it will often be less. Map colours, limits and ranking use the figure shown.",
   travel:

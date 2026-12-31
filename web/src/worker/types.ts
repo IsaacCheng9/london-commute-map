@@ -1,3 +1,4 @@
+import type { CouncilTaxBand } from "../state/councilTax";
 import type { TravelOptions } from "../ui/travelMenus";
 import type { RentTrend } from "./rentTrends";
 import type { TransitNetworkOverlay } from "./transitNetwork";
@@ -432,12 +433,12 @@ export interface NearbyPlace {
 /** The place behind each of an area's walking times, where known. */
 export type NearestPlaces = Readonly<Partial<Record<PlaceKey, NearbyPlace>>>;
 
-/** Return rounded monthly Band D council tax from an annual GBP figure. */
+/** Return rounded monthly council tax from an annual GBP figure. */
 export function getMonthlyCouncilTaxGbp(
-  bandDGbp: number | undefined,
+  yearlyGbp: number | undefined,
 ): number | null {
-  return bandDGbp !== undefined && Number.isFinite(bandDGbp) && bandDGbp > 0
-    ? Math.round(bandDGbp / 12)
+  return yearlyGbp !== undefined && Number.isFinite(yearlyGbp) && yearlyGbp > 0
+    ? Math.round(yearlyGbp / 12)
     : null;
 }
 
@@ -626,6 +627,8 @@ export interface HexExplanation {
   readonly medianRent3BedGbp?: number;
   /** Rent of a flat the user saved here. The worker never sets it. */
   readonly flatRentGbp?: number;
+  /** Council tax band of that flat, or null when the user left it empty. */
+  readonly flatTaxBand?: CouncilTaxBand | null;
   /** Set while only the map's own figures are known. The worker never does. */
   readonly loading?: boolean;
   readonly medianPriceKGbp: number;

@@ -1681,6 +1681,12 @@ body {
   resize: vertical;
 }
 
+/* Line the link up with the menu beside it. */
+.flat-dialog a {
+  place-self: end start;
+  margin-bottom: 14px;
+}
+
 .flat-dialog p {
   color: var(--ink-secondary);
 }
