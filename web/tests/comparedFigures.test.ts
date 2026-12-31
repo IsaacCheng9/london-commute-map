@@ -83,6 +83,27 @@ describe("comparing a figure with the rest of the map", () => {
     expect(level(bad - step, best)).toBe(bad - step === good ? 3 : 4);
   });
 
+  it.each([
+    ["greenSpacePct", 255],
+    ["gigabitPct", 255],
+    ["broadband100Pct", 255],
+    ["broadband30Pct", 255],
+    ["no2Ugm3X10", 0],
+    ["pm25Ugm3X10", 0],
+    ["noiseDb", 255],
+    ["floodPct", 255],
+  ])("doesn't compare an unknown %s", (name, unknown) => {
+    const areas = { [name]: Uint8Array.of(unknown, 20, 30) };
+    const compare = (area: number) =>
+      Object.values(
+        compareFigures(areas as unknown as NeighbourhoodSnapshot, area, []),
+      );
+    expect(compare(0)).toEqual([]);
+    // The unknown area doesn't count towards the others either.
+    expect(compare(1).concat(compare(2)).map((it) => it?.matchesPct).sort())
+      .toEqual([100, 50]);
+  });
+
   it("leaves out areas without a figure", () => {
     const column = Uint8Array.from([95, 60, 255, 255]);
     expect(compareFigure(column, 2, SHARE)).toBeNull();
