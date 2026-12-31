@@ -1343,12 +1343,13 @@ def test_merge_bus_walks_table_rejects_exceeding_max_hexes(
 
 
 def _write_osm(path: Path) -> Path:
-    """Write one street past the King's Cross stops."""
+    """Write one street past the King's Cross stops, ending 2 km north."""
     path.write_text(
         '<osm version="0.6"><node id="1" lat="51.5308" lon="-0.1238"/>'
         '<node id="2" lat="51.5322" lon="-0.1238"/>'
         '<node id="3" lat="51.5372" lon="-0.1238"/>'
-        '<way id="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/>'
+        '<node id="4" lat="51.5488" lon="-0.1238"/>'
+        '<way id="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/>'
         '<tag k="highway" v="residential"/></way></osm>',
         encoding="utf-8",
     )
@@ -1367,15 +1368,16 @@ def test_build_buses_snapshot_writes_validated_files(
         {"tfl_40-38-_-y05-1.xml": _bus_xml(line="38")},
     )
     rail_stop_times = _sample_rail_stop_times()
-    rail_hex, north_hex = (
-        h3.str_to_int(h3.latlng_to_cell(lat, -0.1238, 9)) for lat in (51.5308, 51.5372)
+    rail_hex, north_hex, far_hex = (
+        h3.str_to_int(h3.latlng_to_cell(lat, -0.1238, 9))
+        for lat in (51.5308, 51.5372, 51.5488)
     )
-    cells = sorted((rail_hex, north_hex))
+    walk_mins = {rail_hex: 0, north_hex: 9, far_hex: 25}
     base_walks = WalksTable(
-        hex_h3_indices=tuple(cells),
-        station_edge_offsets=(0, 2, 2),
-        edge_hex_ids=(0, 1),
-        edge_walk_mins=tuple(0 if cell == rail_hex else 9 for cell in cells),
+        hex_h3_indices=tuple(sorted(walk_mins)),
+        station_edge_offsets=(0, 3, 3),
+        edge_hex_ids=(0, 1, 2),
+        edge_walk_mins=tuple(walk_mins[cell] for cell in sorted(walk_mins)),
     )
     tt_out = tmp_path / "out" / "timetable_buses.bin"
     walks_out = tmp_path / "out" / "h3_walks_buses.bin"
@@ -1399,6 +1401,7 @@ def test_build_buses_snapshot_writes_validated_files(
     assert deserialize_walks_bin(walks_out.read_bytes()) == result.walks_table
     bus_walks = [dict(result.walks_table.station_edges(stop)) for stop in (2, 3, 4)]
     assert any(north_hex in walks for walks in bus_walks)
+    assert not any(far_hex in walks for walks in bus_walks)
     header = parse_timetable_binary(tt_out.read_bytes())
     assert header.num_stops == 2 + 3 + 2
     assert header.route_modes == (0, BUS_MODE_CODE)

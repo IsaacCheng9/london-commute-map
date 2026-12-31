@@ -1221,8 +1221,8 @@ def _useful_walks(
     Walking to any other hardly ever saves time, and the search takes far longer
     with all of those walks. Change between buses at the nearest stop. For a
     train, allow for the ride too, as leaving the bus early and walking can beat
-    staying on in traffic. The times of one trip will do, as they change little
-    through the day.
+    staying on in traffic. The times of the first trip will do, as they change
+    little through the day.
 
     Args:
         walks: For each bus stop, the seconds to each place near it.
@@ -1236,18 +1236,13 @@ def _useful_walks(
     to_board: set[tuple[int, int]] = set()
     to_alight: set[tuple[int, int]] = set()
     for route in routes:
-        # Take a middle trip, out of those with the fewest blank times.
-        blanks = [trip.arrivals.count(NOT_SERVED) for trip in route.trips]
-        fullest = [i for i, count in enumerate(blanks) if count == min(blanks)]
-        trip = route.trips[fullest[len(fullest) // 2]]
+        trip = route.trips[0]
         board: dict[int, tuple[float, float, int]] = {}
         alight: dict[int, tuple[float, float, int]] = {}
         for i, stop in enumerate(route.stops):
             can_board = i < len(route.stops) - 1 and trip.departures[i] != NOT_SERVED
             can_alight = i > 0 and trip.arrivals[i] != NOT_SERVED
-            for place, secs in walks[stop - first_bus_stop].items():
-                # Changing at the same stop needs no walk.
-                walk = 0.0 if place == stop else secs
+            for place, walk in walks[stop - first_bus_stop].items():
                 ride_secs = 60 if place < first_bus_stop else 0
                 if can_board:
                     choice = (walk - ride_secs * trip.departures[i], walk, stop)
