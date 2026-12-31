@@ -56,7 +56,7 @@ export const notes = {
   no2:
     "NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
   saturdayHome:
-    "Home from Soho is the door-to-door time of the first journey home from 23:30 on a Saturday. It is always the timetabled time, because delays that late aren't known.",
+    "Home from Soho is the door-to-door time of the shortest journey home that leaves between 23:30 and around midnight on a Saturday. It is always the timetabled time, because delays that late aren't known.",
 };
 
 /** Say why an area has no quick trip times. */

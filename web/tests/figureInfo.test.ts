@@ -42,6 +42,9 @@ it("describes the figure on focus and consumes only the first Escape", () => {
 
 it("says which journeys home the times leave out", () => {
   expect(notes.times).toContain("the map's timetable ends at 21:00");
+  expect(notes.saturdayHome).toContain(
+    "the shortest journey home that leaves between 23:30 and around midnight",
+  );
 });
 
 it("toggles by click and dismisses on blur or outside press", () => {
