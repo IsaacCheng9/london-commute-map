@@ -2355,9 +2355,95 @@ body {
   letter-spacing: 0.03em;
 }
 
+.mode-icon {
+  width: 1em;
+  height: 1em;
+  margin-right: 0.35em;
+  vertical-align: -0.12em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
 .mode-tag--national_rail {
   background: rgba(196, 69, 54, 0.14);
   color: #9e2f23;
+}
+
+/*
+ * Train companies' own colours, darkened to >= 4.5:1 for WCAG AA contrast. They
+ * come from the companies' websites and logos, or Wikipedia's route diagrams.
+ */
+.mode-tag--national_rail-c2c {
+  background: rgba(183, 28, 140, 0.14);
+  color: #9f187a;
+  text-transform: none;
+}
+
+.mode-tag--national_rail-chiltern {
+  background: rgba(0, 103, 178, 0.14);
+  color: #005a9b;
+}
+
+.mode-tag--national_rail-crosscountry {
+  background: rgba(102, 15, 33, 0.14);
+  color: #660f21;
+}
+
+.mode-tag--national_rail-emr {
+  background: rgba(112, 62, 105, 0.14);
+  color: #703e69;
+}
+
+.mode-tag--national_rail-gatwick-express {
+  background: rgba(220, 13, 29, 0.14);
+  color: #ae0a17;
+}
+
+.mode-tag--national_rail-great-northern {
+  background: rgba(67, 22, 92, 0.14);
+  color: #43165c;
+}
+
+.mode-tag--national_rail-great-western-railway {
+  background: rgba(10, 73, 62, 0.14);
+  color: #0a493e;
+}
+
+.mode-tag--national_rail-greater-anglia {
+  background: rgba(215, 4, 40, 0.14);
+  color: #ac0320;
+}
+
+.mode-tag--national_rail-heathrow-express {
+  background: rgba(93, 34, 108, 0.14);
+  color: #5d226c;
+}
+
+.mode-tag--national_rail-london-northwestern {
+  background: rgba(0, 191, 111, 0.2);
+  color: #00673c;
+}
+
+.mode-tag--national_rail-south-western-railway {
+  background: rgba(36, 57, 140, 0.14);
+  color: #24398c;
+}
+
+.mode-tag--national_rail-southeastern {
+  background: rgba(30, 30, 80, 0.14);
+  color: #1e1e50;
+}
+
+.mode-tag--national_rail-southern {
+  background: rgba(140, 198, 62, 0.2);
+  color: #476520;
+}
+
+.mode-tag--national_rail-thameslink {
+  background: rgba(255, 90, 164, 0.24);
+  color: #b40553;
 }
 
 .mode-tag--tube {
@@ -3348,8 +3434,24 @@ body {
 }
 
 .comparison-modes .mode-tag {
+  min-width: 0;
   font-size: 0.6rem;
   padding: 1px 5px;
+  overflow-wrap: anywhere;
+}
+
+/* Fit "Southeastern" and its icon in a phone's narrow columns. */
+@media (max-width: 768px) {
+  .comparison-modes .mode-tag {
+    padding: 1px 2px;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .comparison-modes .mode-icon {
+    width: 0.9em;
+    margin-right: 0.2em;
+  }
 }
 
 .comparison-modes__more {

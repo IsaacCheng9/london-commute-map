@@ -102,6 +102,8 @@ The evening runs until 22:30 so that long journeys home from 19:30 can finish on
 
 To keep the bus download small, Saturday bus times that the website never asks about are blank: those before 12:00 or after 14:00, and those before 23:30 late at night. A bus stop used only on Saturday afternoons is left out.
 
+All the bus stops in a hexagon count as one, at their average position. [Keeping every stop](../docs/experiments/bus-stops.md) made searches 1.4 to 1.8 times as long, and changed few journeys by more than 2 minutes.
+
 Walks to buses follow real streets for up to 15 minutes: from home, between buses, and between a bus and a train. Keeping every one would make searches much slower, so for each place the file keeps one stop of each route and direction: the nearest between buses, and the quickest by the timetable for a train. This makes about 1% of areas slower, or up to 11% near a few searched workplaces, usually by 1–3 minutes, but by up to an hour for the few that then miss an infrequent bus.
 
 TfL's timetables don't say how long it takes to reach platforms or change trains, so these are estimates:
@@ -673,7 +675,7 @@ Drop `--dry-run` to upload.
 
 ### Compact Copies
 
-Publishing also uploads compact copies of the timetable, walking, cycling, driving and delay files, such as `timetable.compact.bin`, which the website downloads instead of the originals. All but `delays.bin` store each time or hexagon number as its difference from an earlier one, so gzip shrinks them from about 8.4 MB to 3.0 MB. `delays.bin` is copied as it is, so that it can be checked with them: trips refer to its profiles by position, and another snapshot can number them differently.
+Publishing also uploads compact copies of the timetable, walking, cycling, driving and delay files, such as `timetable.compact.bin`, which the website downloads instead of the originals. All but `delays.bin` store each time or hexagon number as its difference from an earlier one, so gzip shrinks these seven files from about 8.7 MB to 3.2 MB. `delays.bin` is copied as it is, so that it can be checked with them: trips refer to its profiles by position, and another snapshot can number them differently. [How this compares with other ways to shrink the files](../docs/experiments/smaller-files.md) shows sizes and loading times for the five that everyone downloads.
 
 - `compactFiles` in the published `manifest.json` lists, for each original, its SHA-256 and the steps that restore it: `[start, end, width, back]` means that each `width`-byte value between two positions is a difference from the value `back` bytes before it. [`compact.py`](src/commute_etl/compact.py) writes the copies, and [`compactFiles.ts`](../web/src/worker/compactFiles.ts) restores them.
 - The originals go up first, then `manifest.json`, then the compact copies. While `latest/` is being replaced, or if publishing stops half-way, the manifest therefore always matches the original or the compact copy of each of these files, and the website uses that one. `rents.bin`, `crime.bin` and `neighbourhood.bin` have no copy and aren't checked against the manifest. They list their figures by area, so a newer one can lack an area but can't give it another area's figure.

@@ -1,3 +1,4 @@
+import { nameService } from "../worker/services";
 import { stripPlatformSuffix } from "../worker/transitNetwork";
 import type { HexExplanation, RouteLeg } from "../worker/types";
 import type { TextFigure } from "./figure";
@@ -84,9 +85,9 @@ export const stationName = (stop: string) => stripPlatformSuffix(stop) ?? stop;
 /** Drop the destination, as in "Victoria line to Brixton". */
 export const lineName = (leg: RouteLeg) => leg.routeName.replace(/ to .*/, "");
 
-/** Name a ride that has no figures, for "National Rail part not known". */
+/** Name a ride that has no figures, for "Thameslink part not known". */
 function nameRide(leg: RouteLeg): string {
-  if (leg.mode === "national_rail") return "National Rail";
+  if (leg.mode === "national_rail") return nameService(leg.routeName);
   if (leg.mode === "bus" || leg.mode === "tram") return leg.mode;
   if (leg.mode === "river_bus") return "River Bus";
   const line = lineName(leg);
