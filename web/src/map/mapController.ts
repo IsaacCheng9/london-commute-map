@@ -3,6 +3,7 @@ import maplibregl, {
   type GeoJSONSource,
   type MapLayerMouseEvent,
 } from "maplibre-gl";
+import { tidyAreaName } from "../ui/areaName";
 import { formatHousing } from "../ui/housing";
 import { matchLineLiveStatus, type LineLiveStatus } from "../ui/tflStatus";
 import {
@@ -1477,7 +1478,7 @@ export class CommuteMapController {
     const accessUnit = hex.accessMode ?? "walk";
     const prefix =
       station && walkMins !== undefined && walkMins >= 0
-        ? `${station} (${walkMins}m ${accessUnit}) \u00b7 `
+        ? `${tidyAreaName(station)} (${walkMins}m ${accessUnit}) \u00b7 `
         : "";
     let overlaySuffix = "";
     if (this.overlayMode === "crime") {

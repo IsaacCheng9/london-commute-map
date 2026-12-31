@@ -30,6 +30,8 @@ export interface MapTotalsNeeds {
   readonly isChartShown: () => boolean;
   readonly updateChart: CostChart["update"];
   readonly refreshControlPanel: (only?: "totals") => void;
+  /** Check an open area against the limits again. */
+  readonly refreshLimits: () => void;
 }
 
 export type MapTotals = ReturnType<typeof createMapTotals>;
@@ -42,6 +44,7 @@ export function createMapTotals({
   isChartShown,
   updateChart,
   refreshControlPanel,
+  refreshLimits,
 }: MapTotalsNeeds) {
   let allowedAreas: ReadonlySet<string> | null = null;
   // Areas with a known monthly total, or null until something needs them.
@@ -182,6 +185,7 @@ export function createMapTotals({
     drawnMode = state.mode;
     mapController.setHexData(hexes);
     updateChart({ ...state, hexes });
+    refreshLimits();
     refreshControlPanel(only);
   }
 

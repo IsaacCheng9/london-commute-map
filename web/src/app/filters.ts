@@ -211,7 +211,6 @@ export function createFilters({
     onMaxRentChange: (maxRentGbp: number) => {
       setState({ maxRentGbp });
       refreshVisualLayers();
-      refreshOpenInspector();
     },
     onRentBedroomsChange: (rentBedrooms: RentBedroomBand) => {
       if (rentBedrooms === state.rentBedrooms) {

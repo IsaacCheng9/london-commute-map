@@ -392,7 +392,7 @@ describe("application routing and map interactions", () => {
     };
     const secondProps = {
       h3Index: secondH3Index,
-      bestStationName: "Stratford",
+      bestStationName: "Stratford Bus Station (Bus)",
       walkMins: 4,
       accessMode: "walk" as const,
       activeMins: 19,
@@ -420,7 +420,7 @@ describe("application routing and map interactions", () => {
     hover({ x: 140, y: 240 }, secondProps);
     expect(tooltip.hidden).toBe(false);
     expect(tooltip.textContent).toBe(
-      "Stratford (4m walk) \u00b7 19 min \u00b7 Rent (1-bed) \u00a32,200/mo \u00b7 Sale \u00a3520k",
+      "Stratford Bus Station (4m walk) \u00b7 19 min \u00b7 Rent (1-bed) \u00a32,200/mo \u00b7 Sale \u00a3520k",
     );
     expect(offsetWidthSpy).toHaveBeenCalledTimes(2);
     expect(offsetHeightSpy).toHaveBeenCalledTimes(2);
@@ -1451,7 +1451,7 @@ describe("application routing and map interactions", () => {
         },
       ),
     });
-    expect(el(".inspector-card .inspector-section__title").textContent).toBe(
+    expect(el(".inspector-card .inspector-section > h4").textContent).toBe(
       "Commute Times (Weekday Morning \u00b7 by 08:30)",
     );
 
@@ -1507,7 +1507,7 @@ describe("application routing and map interactions", () => {
         refreshedPmExplain.pinB,
       ),
     });
-    expect(el(".inspector-card .inspector-section__title").textContent).toBe(
+    expect(el(".inspector-card .inspector-section > h4").textContent).toBe(
       "Commute Times (Weekday Evening \u00b7 from 18:00)",
     );
   });
@@ -4450,7 +4450,7 @@ describe("station access mode and max access time app wiring", () => {
     });
     expect(el("#inspector-card").hidden).toBe(false);
     expect(el("#inspector-card .inspector-card__title").textContent).toBe(
-      "Dalston Junction (Bus)",
+      "Dalston Junction",
     );
     expect(el("#inspector-card .mode-tag--bus").textContent).toBe("Bus");
 
@@ -6449,7 +6449,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
     el(".comparison-toggle").click();
     expect(el(".comparison-col__select").textContent).toBe(
-      "Dalston Junction (Bus)",
+      "Dalston Junction",
     );
     expect(el('tr[data-metric="access"] .mode-tag--bus').textContent).toBe(
       "Bus",
@@ -9848,6 +9848,19 @@ describe("Best match weights, export, and saved searches integration", () => {
     await redrawLastTrains();
     expect(line().hidden).toBe(true);
     expect(lastTrainRequests.at(-1)!.search.maxChanges).toBe(0);
+  });
+
+  it("checks an open area again while the commute limit is dragged", async () => {
+    await openWithLateTrains();
+    const slider = el("#cutoff-slider") as HTMLInputElement;
+    const drag = (mins: number) => {
+      slider.value = String(mins);
+      slider.dispatchEvent(new Event("input"));
+      return el(".area-answer__limits").textContent;
+    };
+    const mins = parseInt(el('.horizon-stat[aria-pressed="true"] strong').textContent!);
+    expect(drag(90)).toMatch(/^Within your 90 min limit on a /);
+    expect(drag(15)).toMatch(new RegExp(`^${mins - 15} min over your 15 min limit on a `));
   });
 
   it("drops a last train if the walking speed changed while it downloaded", async () => {

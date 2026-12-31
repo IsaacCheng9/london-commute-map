@@ -1077,7 +1077,7 @@ export class ControlPanel {
       },
       "h2",
     );
-    this.moreOptions.classList.add("fold--groups");
+    this.moreOptions.classList.add("fold--group");
 
     this.noticeEl = document.createElement("p");
     this.noticeEl.className = "panel-footnote";

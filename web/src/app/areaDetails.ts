@@ -1,8 +1,10 @@
 /** Open an area, load its details, and say what they show. */
 import { cellToLatLng } from "h3-js";
+import { meetsOtherLimits } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { MAX_COMPARED_HEXES, cleanQuickTripName } from "../state/appState";
 import type { FlatStore } from "../state/flats";
+import type { AnswerLimits } from "../ui/areaAnswer";
 import { FlatsHere } from "../ui/flatsSection";
 import type { HomeView } from "../ui/homeComparison";
 import {
@@ -34,6 +36,7 @@ import type { AreaFacts } from "./areaFacts";
 import type { ComparedAreas } from "./comparedAreas";
 import type { createHome } from "./home";
 import type { MapTimes } from "./mapTimes";
+import type { MapTotals } from "./mapTotals";
 import type { PhoneBar, PhoneChip } from "./phoneBar";
 import { withCurrentPlaces } from "./quickTrips";
 import { getRouteRequest } from "./routeRequest";
@@ -57,7 +60,7 @@ export interface AreaDetailsView {
   readonly times: CommuteTimes;
   readonly rentBedrooms: RentBedroomBand;
   readonly compare: InspectorCompareState;
-  readonly maxRentGbp: number;
+  readonly limits: AnswerLimits;
   readonly lineStatuses?: LineStatuses;
   readonly schoolKey: SchoolKey;
   readonly travel: TravelOptions;
@@ -78,6 +81,7 @@ const PARTS = {
   school: "schoolKey",
   travel: "travel",
   home: "home",
+  limits: "limits",
   lines: "lineStatuses",
   flats: "flatsHere",
   "by-time": "commuteByTime",
@@ -131,6 +135,7 @@ export interface AreaDetailsNeeds {
     AreaFacts,
     "getLastTrain" | "getPlaces" | "loadNearestPlaces"
   >;
+  readonly totals: Pick<MapTotals, "allowedAreas" | "areasPending" | "awaitsExtras">;
   readonly savedFlats: Pick<
     SavedFlats,
     "addFlatIn" | "getFlatsIn" | "openFlat"
@@ -161,6 +166,7 @@ export function createAreaDetails({
   recomputeIsochrone,
   comparedAreas,
   areaFacts: { getPlaces, getLastTrain, loadNearestPlaces },
+  totals,
   savedFlats,
   phoneBar,
   schoolTrigger,
@@ -314,6 +320,17 @@ export function createAreaDetails({
       : null;
   }
 
+  /** Return the limits, with whether the map greys an area out for others. */
+  function getLimits(h3Index: string): AnswerLimits {
+    const { maxCutoffMins, maxRentGbp, maxCrimePer1k, hasCrime } = state;
+    const cell = state.cells.find((cell) => cell.h3Index === h3Index);
+    const { allowedAreas } = totals;
+    const fitsOthers =
+      !cell || meetsOtherLimits(cell, { maxCrimePer1k, hasCrime, allowedAreas });
+    const pending = totals.awaitsExtras() || totals.areasPending();
+    return { maxCutoffMins, maxRentGbp, fitsOthers, pending };
+  }
+
   /** Work out what to draw, or return null to leave the card as it is. */
   function getNextView(details = getShownDetails()): AreaDetailsView | null {
     if (!details || !state.resolvedPinA) {
@@ -337,7 +354,7 @@ export function createAreaDetails({
         count: state.comparedHexIds.length,
         max: MAX_COMPARED_HEXES,
       },
-      maxRentGbp: state.maxRentGbp,
+      limits: getLimits(details.h3Index),
       lineStatuses: getLineStatuses(),
       schoolKey: state.schoolKey,
       travel: state,
@@ -374,7 +391,11 @@ export function createAreaDetails({
     const isTrips = only === "quickTrips";
     if (!view || (isTrips && !state.explanation)) return;
     const next = getNextView(isTrips ? undefined : view.details);
-    if (next) draw({ ...view, [PARTS[only]]: next[PARTS[only]] });
+    // The map is drawn for more than its limits, and often while dragging.
+    const isSame =
+      only === "limits" &&
+      JSON.stringify(next?.limits) === JSON.stringify(view.limits);
+    if (next && !isSame) draw({ ...view, [PARTS[only]]: next[PARTS[only]] });
   }
 
   function isFocusEligible(

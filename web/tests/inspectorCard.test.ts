@@ -251,10 +251,10 @@ describe("HexInspectorCard access mode copy", () => {
       container.querySelectorAll("section.inspector-section"),
     );
     const pinASection = sections.find((s) =>
-      s.querySelector("h4")?.textContent?.includes("Workplace A"),
+      s.querySelector("h5")?.textContent?.includes("Workplace A"),
     )!;
     const pinBSection = sections.find((s) =>
-      s.querySelector("h4")?.textContent?.includes("Workplace B"),
+      s.querySelector("h5")?.textContent?.includes("Workplace B"),
     )!;
 
     expect(pinASection.querySelector(".leg-item")?.textContent).toContain(
@@ -275,12 +275,12 @@ describe("HexInspectorCard access mode copy", () => {
     );
     const pinAEveningRows = Array.from(
       eveningSections
-        .find((s) => s.querySelector("h4")?.textContent?.includes("Workplace A"))!
+        .find((s) => s.querySelector("h5")?.textContent?.includes("Workplace A"))!
         .querySelectorAll(".leg-item"),
     );
     const pinBEveningRows = Array.from(
       eveningSections
-        .find((s) => s.querySelector("h4")?.textContent?.includes("Workplace B"))!
+        .find((s) => s.querySelector("h5")?.textContent?.includes("Workplace B"))!
         .querySelectorAll(".leg-item"),
     );
     expect(pinAEveningRows.at(-1)?.textContent).toContain(
@@ -427,6 +427,25 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     expect(metricBlock?.[1]).toMatch(/\bgrid-row\s*:\s*span\s+3\b/);
   });
 
+  it("uses the short name, and says that the walk is to a bus stop", () => {
+    const onSetHome = vi.fn();
+    const root = document.createElement("aside");
+    const args = [undefined, undefined, undefined, undefined, { onSetHome }] as const;
+    const card = new HexInspectorCard(root, () => {}, ...args);
+    const details = makeExplanation({ bestStationName: "Goodge Street Station (Bus)" });
+    card.render(details, "p90", "morning", PIN_A, null, "wasm");
+    expect(root.querySelector("h2")!.textContent).toBe("Goodge Street");
+    expect(root.querySelector(".inspector-card__meta")!.textContent).toContain(
+      `${details.walkMins} min walk to the bus stop`,
+    );
+    // The steps still name the stop itself.
+    expect(root.querySelector(".leg-item")!.textContent).toContain(
+      "Walk to Goodge Street Station (Bus)",
+    );
+    root.querySelector<HTMLButtonElement>(".home-link--set")!.click();
+    expect(onSetHome).toHaveBeenCalledWith(details.h3Index, "Goodge Street");
+  });
+
   it("renders a bus route leg with the .mode-tag--bus badge and preserves bus stop names", async () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
@@ -448,7 +467,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
 
     card.render(exp, "p90", "morning", PIN_A, null, "wasm");
     expect(container.querySelector(".inspector-card__title")?.textContent).toBe(
-      "Dalston Junction (Bus)",
+      "Dalston Junction",
     );
 
     const busTag = container.querySelector(".mode-tag--bus");
@@ -585,7 +604,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     );
     const morningPinB = Array.from(
       container.querySelectorAll("section.inspector-section"),
-    ).find((s) => s.querySelector("h4")?.textContent?.includes("Workplace B"))!;
+    ).find((s) => s.querySelector("h5")?.textContent?.includes("Workplace B"))!;
     const morningPinBRows = Array.from(
       morningPinB.querySelectorAll(".leg-item"),
     ).map((node) => node.textContent ?? "");
@@ -603,7 +622,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     );
     const eveningPinB = Array.from(
       container.querySelectorAll("section.inspector-section"),
-    ).find((s) => s.querySelector("h4")?.textContent?.includes("Workplace B"))!;
+    ).find((s) => s.querySelector("h5")?.textContent?.includes("Workplace B"))!;
     const eveningPinBRows = Array.from(
       eveningPinB.querySelectorAll(".leg-item"),
     ).map((node) => node.textContent ?? "");
@@ -2848,21 +2867,25 @@ describe("HexInspectorCard sections", () => {
   });
 
   it("starts closed, with a summary in each heading and the listings in view", () => {
-    const { root, card, open } = mount();
-    expect(open()).toEqual([]);
+    const { root, card, open, section } = mount();
+    // The main part of a group shows as soon as the group opens.
+    expect(open()).toEqual(["journey", "crime"]);
+    expect(section("commute").contains(section("journey"))).toBe(true);
+    expect(section("neighbourhood").contains(section("crime"))).toBe(true);
     expect(
       [...root.querySelectorAll(".fold > summary")].map((node) =>
         [...node.children].map((child) => child.textContent),
       ),
     ).toEqual([
+      ["Commute", "", "National Rail"],
+      ["Journey to King's Cross", "", "National Rail"],
+      ["Delays", "", "A bad day (P90) adds 12 min"],
       [
         "Partial monthly cost",
         "\u00a31,550/mo",
         "Rent \u00a31,450 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
       ],
-      ["Journey to King's Cross", "", "National Rail"],
-      ["Reliability", "", "A bad day (P90) adds 12 min"],
-      ["Neighbourhood", "", "Park 4m"],
+      ["Neighbourhood", "", "Park 4m \u00b7 Crime above 98% of London \u00b7 Busy area"],
       ["Crime", "", "Above 98% of London \u00b7 Busy area"],
       ["Quick Trips (Bad day)", "weekday by 09:00", tripLine("Soho 24m", "Heathrow 52m")],
     ]);
@@ -2896,7 +2919,7 @@ describe("HexInspectorCard sections", () => {
     expect(journey.querySelector("summary")?.textContent).toBe(
       "JourneysA: National Rail \u00b7 B: Jubilee line",
     );
-    expect([...journey.querySelectorAll("h4")].map((h) => h.textContent)).toEqual([
+    expect([...journey.querySelectorAll("h5")].map((h) => h.textContent)).toEqual([
       "Workplace A: King's Cross",
       "Workplace B: Canary Wharf",
     ]);
@@ -2905,27 +2928,31 @@ describe("HexInspectorCard sections", () => {
 
   it("remembers open sections between areas and after a reload", async () => {
     const first = mount();
+    await first.toggle("neighbourhood");
     await first.toggle("crime");
     await first.toggle("cost");
     first.render({ h3Index: "89195da49b7ffff" });
-    expect(first.open()).toEqual(["cost", "crime"]);
+    expect(first.open()).toEqual(["journey", "cost", "neighbourhood"]);
     await first.toggle("cost");
     first.card.dispose();
 
     const reloaded = mount();
-    expect(reloaded.open()).toEqual(["crime"]);
+    expect(reloaded.open()).toEqual(["journey", "neighbourhood"]);
     // Keep a choice for a section that this area does not have.
     reloaded.render({ crime: undefined });
-    expect(reloaded.open()).toEqual([]);
+    expect(reloaded.section("crime")).toBeNull();
+    expect(reloaded.section("neighbourhood").textContent).not.toMatch(/crime/i);
     reloaded.render();
-    expect(reloaded.open()).toEqual(["crime"]);
+    expect(reloaded.open()).toEqual(["journey", "neighbourhood"]);
+    await reloaded.toggle("crime");
+    expect(mount().open()).toEqual(["journey", "neighbourhood", "crime"]);
     reloaded.card.dispose();
   });
 
   it.each(["not json", "{}", "null"])("ignores a damaged saved value: %s", (saved) => {
     localStorage.setItem(STORAGE_KEY, saved);
     const { card, open } = mount();
-    expect(open()).toEqual([]);
+    expect(open()).toEqual(["journey", "crime"]);
     card.dispose();
   });
 
@@ -2938,8 +2965,60 @@ describe("HexInspectorCard sections", () => {
     });
     const { card, open, render, toggle } = mount();
     await toggle("crime");
-    render();
-    expect(open()).toEqual(["crime"]);
+    await toggle("cost");
+    render({ h3Index: "89195da49b7ffff" });
+    expect(open()).toEqual(["journey", "cost"]);
+    card.dispose();
+  });
+
+  it("keeps the Commute group in place while everything in it changes", async () => {
+    const { card, section, toggle, render } = mount();
+    await toggle("commute");
+    await toggle("journey");
+    const group = section("commute");
+    const time = group.querySelector<HTMLButtonElement>('[data-mode="p50"]')!;
+    time.focus();
+    render({ p50Mins: 47, loading: true });
+    render({ p50Mins: 48, h3Index: "89195da49b7ffff" });
+    expect(section("commute")).toBe(group);
+    expect(group.open).toBe(true);
+    expect(section("journey").open).toBe(false);
+    expect(document.activeElement).toBe(time);
+    expect(time.textContent).toContain("48 min");
+    card.dispose();
+  });
+
+  it("holds the space of the last area's figures while the next one loads", () => {
+    const { card, root, render } = mount();
+    // Give each part a height of its own, as there is no layout here.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.matches(".fold--group > .fold__body")) return 500;
+        if (this.matches(".fold__body")) return 90;
+        return this.matches(".inspector-neighbourhood") ? 300 : 0;
+      },
+    );
+    render({ h3Index: "89195da49b7ffff", loading: true });
+    const held = [...root.querySelectorAll<HTMLElement>("[style*=min-height]")];
+    const heights = held.map((part) => [
+      part.closest<HTMLElement>(".fold")!.dataset.section,
+      part.className,
+      part.style.minHeight,
+    ]);
+    // A group leaves out the sections in it, which hold their own.
+    expect(heights).toContainEqual(["crime", "fold__body", "90px"]);
+    expect(heights.filter(([key]) => key === "neighbourhood")).toEqual([
+      ["neighbourhood", "snap-caption loading-mark", "300px"],
+    ]);
+    card.dispose();
+  });
+
+  it("keeps crime in view for an area without other figures", () => {
+    const { card, section } = mount({ neighbourhood: undefined });
+    const [title, , line] = section("neighbourhood").querySelector("summary")!.children;
+    expect(title!.textContent).toBe("Neighbourhood");
+    expect(line!.textContent).toBe("Crime above 98% of London \u00b7 Busy area");
+    expect(section("crime").textContent).toContain("54.2 per 1,000 residents");
     card.dispose();
   });
 
@@ -2957,7 +3036,13 @@ describe("HexInspectorCard sections", () => {
         },
       ],
     });
-    const status = () => section("journey").querySelector(".fold__value")!.textContent;
+    const status = () => {
+      const [group, journey] = ["commute", "journey"].map(
+        (key) => section(key).querySelector(".fold__value")!.textContent,
+      );
+      expect(group).toBe(journey);
+      return journey;
+    };
     const report = (statusSeverity: number, statusSeverityDescription: string) =>
       card.updateLiveStatuses(
         buildTflStatusSnapshot(

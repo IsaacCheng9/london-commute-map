@@ -81,7 +81,7 @@ describe("findBestDeals", () => {
 describe("describeDeals", () => {
   const [hackney, leyton, barking] = [
     around("Hackney", 22, 2003, 1)[0]!,
-    around("Leyton", 32, 1761, 1)[0]!,
+    around("Leyton Station (Bus)", 32, 1761, 1)[0]!,
     around("Barking", 50, 1600, 1)[0]!,
   ];
 
@@ -107,7 +107,7 @@ describe("CostChart", () => {
     p90Mins: number,
     i: number,
   ): HexCommuteCell => ({
-    h3Index: `${station} ${i}`,
+    h3Index: `${station.split(" ")[0]} ${i}`,
     scheduledMins: p90Mins,
     p50Mins: p90Mins,
     p90Mins,
@@ -117,7 +117,7 @@ describe("CostChart", () => {
   });
   const cells = [
     ...[0, 1, 2].map((i) => cell("Hackney", 20, i)),
-    ...[0, 1, 2].map((i) => cell("Leyton", 40, i)),
+    ...[0, 1, 2].map((i) => cell("Leyton Station (Bus)", 40, i)),
     cell("Unpriced", 30, 0),
     cell("Too far", 90, 0),
   ];
@@ -177,6 +177,9 @@ describe("CostChart", () => {
     update();
     expect(text("count")).toMatch(/^6 areas shown\. 1 left out/);
     expect(drawer.querySelectorAll("li")).toHaveLength(2);
+    expect(drawer.querySelector("li:last-child")!.textContent).toContain(
+      "Near Leyton40m",
+    );
     expect(drawer.querySelector(".figure-info")!.getAttribute("aria-label")).toBe(
       "Explain this chart",
     );

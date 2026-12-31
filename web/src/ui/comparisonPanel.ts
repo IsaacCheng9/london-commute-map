@@ -1,3 +1,4 @@
+import { tidyAreaName } from "./areaName";
 import { crowdingNote, fillCrowdingCell } from "./crowding";
 import { describeTrips, explain, hints, notes, costNote, airReading, tripsStatusText } from "./figureInfo";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
@@ -399,7 +400,7 @@ function getAreaDisplayName(
     cell?.bestStationName?.trim() ||
     cell?.nearestStationName?.trim();
   if (name) {
-    return name;
+    return tidyAreaName(name);
   }
   if (exp) {
     return "No route";

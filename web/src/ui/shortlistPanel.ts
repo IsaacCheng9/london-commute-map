@@ -1,3 +1,4 @@
+import { tidyAreaName } from "./areaName";
 import { explain, notes } from "./figureInfo";
 import { cellToLatLng } from "h3-js";
 import { NO_TOTALS_TITLE } from "../map/areaLimits";
@@ -1372,8 +1373,8 @@ export class ShortlistPanel {
       const nameEl = document.createElement("span");
       nameEl.className = "shortlist-row__station";
       nameEl.textContent = area.isApproximateStation
-        ? `Near ${area.stationName}`
-        : area.stationName;
+        ? `Near ${tidyAreaName(area.stationName)}`
+        : tidyAreaName(area.stationName);
 
       const metaEl = document.createElement("span");
       metaEl.className = "shortlist-row__meta";

@@ -15,7 +15,7 @@ export interface FoldParts {
 export function buildFold(
   title: string,
   { line = "", value = "", note, content }: FoldParts,
-  headingTag: "h2" | "h3" = "h3",
+  headingTag: "h2" | "h3" | "h4" = "h3",
 ): HTMLDetailsElement {
   const fold = document.createElement("details");
   fold.className = "fold";
@@ -54,16 +54,23 @@ export function readOpenFolds(): Set<string> {
   }
 }
 
+/** Name the note that someone closed a section which starts open. */
+export const closedKey = (key: string): string => `${key}:closed`;
+
 /** Remember each section that is opened or closed inside an element. */
 export function rememberFolds(root: HTMLElement, openFolds: Set<string>): void {
   // This event reaches the elements around a section only on its way in.
   const onToggle = ({ target }: Event) => {
     const { dataset, open } = target as HTMLDetailsElement;
-    const key = dataset.section;
-    if (!key || open === openFolds.has(key)) return;
-    if (open) openFolds.add(key);
+    const { section, startsOpen } = dataset;
+    if (!section) return;
+    // Only what differs from how a section starts is worth remembering.
+    const key = startsOpen === undefined ? section : closedKey(section);
+    const changed = startsOpen === undefined ? open : !open;
+    if (changed === openFolds.has(key)) return;
+    if (changed) openFolds.add(key);
     else openFolds.delete(key);
-    saveFold(key, open);
+    saveFold(key, changed);
   };
   root.addEventListener("toggle", onToggle, true);
 }

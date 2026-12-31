@@ -52,6 +52,22 @@ export function isWithinCrimeLimit(
   return Number.isFinite(rate) && rate > 0 && rate <= maxCrimePer1k;
 }
 
+/** The limits other than on time and rent. */
+export interface OtherLimits {
+  readonly maxCrimePer1k?: number | null;
+  readonly hasCrime?: boolean;
+  /** Areas that meet the area limits, or null for no limit. */
+  readonly allowedAreas?: ReadonlySet<string> | null;
+}
+
+/** Return whether a cell meets the limits other than on time and rent. */
+export const meetsOtherLimits = (
+  cell: HexCommuteCell,
+  { maxCrimePer1k, hasCrime, allowedAreas }: OtherLimits,
+): boolean =>
+  isWithinCrimeLimit(cell.crimeRatePer1k, maxCrimePer1k, hasCrime) &&
+  (allowedAreas?.has(cell.h3Index) ?? true);
+
 export interface HexFeatureProperties {
   readonly h3Index: string;
   readonly activeMins: number;
@@ -99,15 +115,11 @@ export interface ReachabilitySummary {
   readonly affordableHexes: number;
 }
 
-export interface BuildHexPropertiesOptions {
+export interface BuildHexPropertiesOptions extends OtherLimits {
   readonly mode: ReliabilityMode;
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number;
   readonly rentBedrooms?: RentBedroomBand;
-  readonly maxCrimePer1k?: number | null;
-  readonly hasCrime?: boolean;
-  /** Areas that meet the area limits, or null for no limit. */
-  readonly allowedAreas?: ReadonlySet<string> | null;
   /** Monthly total by area where known, or null until worked out. */
   readonly areaTotals?: ReadonlyMap<string, number> | null;
   /** Areas where a season ticket or weekly cap may make the total less. */
@@ -127,12 +139,7 @@ export function buildHexProperties(
     const active = getModeMinutes(cell, options.mode);
     const reachable = active !== null && active <= options.maxCutoffMins;
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
-    const withinAreaLimits =
-      isWithinCrimeLimit(
-        cell.crimeRatePer1k ?? 0,
-        options.maxCrimePer1k,
-        options.hasCrime,
-      ) && (options.allowedAreas?.has(cell.h3Index) ?? true);
+    const withinAreaLimits = meetsOtherLimits(cell, options);
     const withinBudget =
       isWithinRentBudget(activeRentGbp, options.maxRentGbp) && withinAreaLimits;
     const fragilityMins =
@@ -185,8 +192,7 @@ export function computeReachabilitySummary(
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
     const withinBudget =
       isWithinRentBudget(activeRentGbp, maxRentGbp) &&
-      isWithinCrimeLimit(cell.crimeRatePer1k, maxCrimePer1k, hasCrime) &&
-      (allowedAreas?.has(cell.h3Index) ?? true);
+      meetsOtherLimits(cell, { maxCrimePer1k, hasCrime, allowedAreas });
     if (!withinBudget) continue;
     if (activeRentGbp > 0) affordableHexes += 1;
 

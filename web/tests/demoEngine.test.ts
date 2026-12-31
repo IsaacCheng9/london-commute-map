@@ -792,7 +792,7 @@ describe("LondonDemoEngine", () => {
     const card = new HexInspectorCard(container, () => {});
     const findSection = (needle: string) =>
       Array.from(container.querySelectorAll("section.inspector-section")).find((s) =>
-        s.querySelector("h4")?.textContent?.includes(needle),
+        s.querySelector("h5")?.textContent?.includes(needle),
       );
 
     // 1. Governing transit Pin A vs non-governing direct-walk Pin B sharing station name and walk minutes:
