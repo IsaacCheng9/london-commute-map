@@ -2,6 +2,7 @@ import { cellToLatLng, latLngToCell } from "h3-js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
+import { createMapPick } from "./app/mapPick";
 import { createMapView } from "./app/mapView";
 import { createPhoneBar, type PhoneChip } from "./app/phoneBar";
 import {
@@ -30,7 +31,6 @@ import {
   computeReachabilitySummary,
   type MapOverlayMode,
 } from "./map/hexLayer";
-import { type MapInteractionMode } from "./map/mapController";
 import {
   MAX_COMPARED_HEXES,
   MAX_QUICK_TRIP_PLACES,
@@ -401,23 +401,7 @@ function bootstrap(): void {
     },
     selectHex,
     hasShownDetails: () => getShownDetails() !== null,
-    onPinDropped: (slot, lng, lat) => {
-      const label = `Pinned location (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
-      if (slot === "A") {
-        setState({
-          pinA: { lng, lat, label },
-          interactionMode: "inspect",
-        });
-      } else {
-        setState({
-          pinB: { lng, lat, label },
-          coupleMode: true,
-          interactionMode: "inspect",
-        });
-      }
-      mapController.setInteractionMode("inspect");
-      void recomputeIsochrone();
-    },
+    onPinDropped: (...pin) => mapPick.onPinDropped(...pin),
   });
   const { mapController, flyTo, keepPlacesInView } = mapView;
 
@@ -552,17 +536,7 @@ function bootstrap(): void {
       mapController.setInteractionMode("inspect");
       void recomputeIsochrone();
     },
-    onToggleDropPin: (targetMode: MapInteractionMode) => {
-      const nextMode: MapInteractionMode =
-        state.interactionMode === targetMode ? "inspect" : targetMode;
-      setState({
-        interactionMode: nextMode,
-        mobileSheetExpanded:
-          nextMode === "inspect" ? state.mobileSheetExpanded : false,
-      });
-      mapController.setInteractionMode(nextMode);
-      refreshControlPanel();
-    },
+    onToggleDropPin: (targetMode) => mapPick.onToggleDropPin(targetMode),
     onToggleMobileSheet: () => {
       toggleMobileFiltersSheet();
     },
@@ -922,20 +896,14 @@ function bootstrap(): void {
     },
   });
 
-  const mapPickBanner = document.createElement("div");
-  mapPickBanner.className = "map-pick-banner";
-  mapPickBanner.setAttribute("role", "status");
-  mapPickBanner.setAttribute("aria-live", "polite");
-  mapPickBanner.hidden = true;
-  const mapPickText = document.createElement("span");
-  mapPickText.className = "map-pick-banner__text";
-  const mapPickCancelBtn = document.createElement("button");
-  mapPickCancelBtn.type = "button";
-  mapPickCancelBtn.className = "map-pick-banner__cancel";
-  mapPickCancelBtn.textContent = "Cancel";
-  mapPickCancelBtn.addEventListener("click", () => cancelMapPick());
-  mapPickBanner.append(mapPickText, mapPickCancelBtn);
-  bannerHost.appendChild(mapPickBanner);
+  const mapPick = createMapPick({
+    bannerHost,
+    setState,
+    mapController,
+    recomputeIsochrone,
+    refreshControlPanel,
+  });
+  const { cancelMapPick, refreshMapPickBanner } = mapPick;
 
   const topPillsHost = document.createElement("div");
   topPillsHost.className = "map-top-pills";
@@ -1477,33 +1445,6 @@ function bootstrap(): void {
     });
   }
   syncSearchPlacement();
-
-  function cancelMapPick(): void {
-    if (state.interactionMode === "inspect") return;
-    setState({ interactionMode: "inspect" });
-    mapController.setInteractionMode("inspect");
-    refreshControlPanel();
-  }
-
-  function refreshMapPickBanner(): void {
-    const active = state.interactionMode !== "inspect";
-    mapPickBanner.hidden = !active;
-    if (!active) return;
-
-    mapPickBanner.classList.toggle(
-      "map-pick-banner--b",
-      state.interactionMode === "drop_b",
-    );
-    const target = !state.coupleMode
-      ? "your workplace"
-      : state.interactionMode === "drop_b"
-        ? "Workplace B"
-        : "Workplace A";
-    // The banner's own Cancel button is enough on a touchscreen.
-    mapPickText.textContent = window.matchMedia?.("(pointer: coarse)").matches
-      ? `Tap anywhere on the map to set ${target}`
-      : `Click anywhere on the map to set ${target} \u00b7 Esc to cancel`;
-  }
 
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
