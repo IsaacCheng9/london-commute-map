@@ -40,8 +40,9 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]
-search-path = ["src", "tests"]
+search-path = ["src", "tests", "../scripts"]
 python-version = "3.15"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["../scripts"]
