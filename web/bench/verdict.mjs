@@ -28,15 +28,17 @@ export function compare(before, after) {
   const names = [...before, ...after].flatMap(Object.keys);
   return [...new Set(names)].map((name) => {
     const [, limit] = LIMITS.find(([pattern]) => pattern.test(name));
-    const read = (turns) => {
-      const values = turns.map((turn) => turn[name]);
-      const numbers = values.filter(Number.isFinite);
-      return numbers.length > 0 ? limit.pick(numbers) : values[0];
-    };
-    const row = { name, unit: limit.unit, was: read(before), is: read(after) };
-    if (!Number.isFinite(row.is)) {
-      return { ...row, failed: true, note: `not measured: ${row.is}` };
+    const read = (turns) => turns.map((turn) => turn[name]);
+    const numbers = read(before).filter(Number.isFinite);
+    const was = numbers.length > 0 ? limit.pick(numbers) : undefined;
+    const row = { name, unit: limit.unit, was };
+    // One turn that gives up is enough, as the others would hide it.
+    const missing = read(after).filter((value) => !Number.isFinite(value));
+    if (missing.length > 0) {
+      const note = `not measured: ${missing[0] ?? "no figure"}`;
+      return { ...row, is: undefined, failed: true, note };
     }
+    row.is = limit.pick(read(after));
     if (!Number.isFinite(row.was)) {
       return { ...row, failed: false, note: "not in the older version" };
     }

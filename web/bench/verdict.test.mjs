@@ -54,6 +54,16 @@ describe("comparing two versions", () => {
     const note = "not measured: No button called P50";
     expect(row).toMatchObject({ failed: true, note });
   });
+
+  it("fails when even one turn of the newer version gives up", () => {
+    const error = "Gave up on the card";
+    const row = judge("First area", [30, 30, 30], [30, error, 30]);
+    expect(row).toMatchObject({ failed: true, note: `not measured: ${error}` });
+    expect(judge("First area", [30, error, 30], [30, 30]).failed).toBe(false);
+    expect(judge("First area", [30], [30, undefined]).note).toBe(
+      "not measured: no figure",
+    );
+  });
 });
 
 it("marks failures in the table and leaves out counts that match", () => {

@@ -162,9 +162,9 @@ npm ci
 node bench/compare.mjs main HEAD
 ```
 
-It takes 1 to 4 minutes. It builds both commits under `target/bench`, then uses each in turn in Chrome with the live map data: the first map, opening areas, new workplaces, `P50` and `P90`, and a slider. It also counts requests to the engine and map redraws, and weighs the downloads. The browser cannot reach any website, so TfL and National Rail are never called. Times leave out painting, which depends on the graphics card.
+It takes 1 to 4 minutes. It builds both commits under `target/bench`, then uses each in turn in Chrome with the live map data: the first map, opening areas, quick trips, new workplaces, `P50` and `P90`, and a slider. It also counts requests to the engine and map redraws, and weighs the downloads. The browser cannot reach any website, so TfL and National Rail are never called. Times leave out painting, which depends on the graphics card.
 
-The [Benchmarks workflow](../.github/workflows/benchmarks.yml) compares `main` every day with the commit in [`bench/starting-commit.txt`](bench/starting-commit.txt), so that small slowdowns fail once they add up. Move it to a newer commit after accepting a slowdown, or to keep a speed-up. Days without a change that affects speed are skipped, unless the last run failed. GitHub emails whoever last changed the schedule when a run fails.
+The [Benchmarks workflow](../.github/workflows/benchmarks.yml) compares `main` every day with the commit in [`bench/starting-commit.txt`](bench/starting-commit.txt), so that small slowdowns fail once they add up. Move it to a newer commit to accept a slowdown or a feature's extra request, or to keep a speed-up. That accepts every other change since the last move too, so check the other rows first. Days without a change that affects speed are skipped, unless the last run failed. GitHub emails whoever last changed the schedule when a run fails.
 
 Pull requests are not checked by themselves. To check a risky one, run the workflow on its branch, which compares it with the commit of `main` it started from:
 
@@ -177,7 +177,7 @@ A figure fails only if it is over its limit twice in a row. The limits are in [`
 | What was measured | Fails when it grows by more than |
 | --- | --- |
 | Times in the browser | 40% and 15 ms |
-| Opening areas while quick trips are timed | 100% and 100 ms |
+| Quick trips, and opening areas while they are timed | 100% and 100 ms |
 | Engine time for a whole map | 20% |
 | Downloads | 20% |
 | Requests to the engine and map redraws | None |

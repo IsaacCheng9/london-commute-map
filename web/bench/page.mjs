@@ -21,7 +21,7 @@ export async function serve(folder, readData) {
         ? await readData(path.slice("/data/".length))
         : await readFile(join(folder, "web/dist", path));
       const type = TYPES[extname(path)] ?? "application/octet-stream";
-      response.writeHead(200, { "content-type": type }).end(body);
+      response.writeHead(body ? 200 : 404, { "content-type": type }).end(body);
     } catch {
       response.writeHead(404).end();
     }
@@ -58,6 +58,9 @@ function watch() {
       this.addEventListener("message", ({ data }) => {
         seen[data.type] = (seen[data.type] ?? 0) + 1;
         b.engine ??= data.engineSource;
+        if (data.type === "QUICK_TRIPS_RESULT") {
+          b.quickTripsAt ??= performance.now();
+        }
         if (drawing.delete(data.id)) b.drawnAt = performance.now();
         // Look at the page once it has dealt with this message.
         task.port2.postMessage(0);
@@ -180,13 +183,17 @@ export async function visit(browser, server, { warmUp = false } = {}) {
     if (warmUp) return figures;
     await page.waitForTimeout(300);
 
+    const clickedAt = await page.evaluate(() => performance.now());
     await time("First area", "click", [[700, 400]]);
     // The first area starts the quick trips, so click again before they end.
     // Each wait is down to luck, so keep the longest.
     const early = [[740, 430], [600, 420], [700, 330], [780, 380]];
     const longest = (times) => Math.max(...times);
     await time("Areas while quick trips are timed", "click", early, longest);
-    await until("seen.QUICK_TRIPS_RESULT").catch(() => {});
+    figures["All quick trips"] = await until("quickTripsAt").then(
+      async () => (await state()).quickTripsAt - clickedAt,
+      (error) => error.message.split("\n")[0],
+    );
     const later = [[660, 460], [720, 370], [620, 350], [760, 450], [680, 420]];
     await time("Later areas", "click", later);
     const offices = ["Bank", "Victoria", "Canary Wharf"];

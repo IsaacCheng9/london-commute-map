@@ -43,8 +43,9 @@ jobs:
               --status completed --limit 1 --json headSha,conclusion \
               --jq '.[] | select(.conclusion == "success") | .headSha' || true)
             if [ -n "$passed" ] && git diff --quiet "$passed" HEAD -- \
+              .github/workflows/benchmarks.yml \
               Cargo.toml Cargo.lock rust-toolchain.toml engine web \
-              ':!*.md' ':!engine/*/tests' ':!web/tests'; then
+              ':!*.md' ':!engine/*/tests/*' ':!web/tests'; then
               echo "Nothing that affects speed has changed since the last" \
                 "daily run, which passed." >> "$GITHUB_STEP_SUMMARY"
               exit

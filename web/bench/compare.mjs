@@ -12,14 +12,21 @@ const DATA =
 
 const files = {};
 /** Download each data file once, so that both versions see the same data. */
-const readData = (name) =>
-  (files[name] ??= fetch(`${DATA}/${name}`).then(async (response) => {
-    if (response.ok) return Buffer.from(await response.arrayBuffer());
+const readData = (name) => (files[name] ??= download(name));
+
+async function download(name, tries = 3) {
+  try {
+    const response = await fetch(`${DATA}/${name}`);
     // Some data has fewer files, but any other failure is not the site's.
-    if (response.status === 404) throw new Error(`No ${name}`);
-    console.error(`Could not download ${name}: ${response.status}`);
+    if (response.status === 404) return undefined;
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    if (tries > 1) return download(name, tries - 1);
+    console.error(`Could not download ${name}: ${error.message}`);
     return process.exit(1);
-  }));
+  }
+}
 
 function benchEngine(folder) {
   const program = join(folder, "router-cli");
@@ -72,8 +79,8 @@ const [before, after] = commits.map((sha) => sha.slice(0, 8));
 console.log(`## Speed of ${after} against ${before}\n`);
 // Warm up, and find out which versions can read today's data.
 const readable = [
-  await use(0, { warmUp: true }).catch(() => undefined),
-  await use(1, { warmUp: true }).catch(() => undefined),
+  await use(0, { warmUp: true }).catch(console.error),
+  await use(1, { warmUp: true }).catch(console.error),
 ];
 if (!readable[1]) {
   console.log("**The newer version cannot read today's map data.**");
@@ -84,6 +91,8 @@ if (!readable[1]) {
       "measured.** If this is the daily check, web/bench/starting-commit.txt " +
       "needs moving to a newer commit.",
   );
+  // Fail, as nobody hears about a check that quietly stops measuring.
+  process.exitCode = 1;
 } else {
   let rows = await takeTurns();
   // Look again before believing that something is slower.
