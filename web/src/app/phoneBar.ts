@@ -1,27 +1,9 @@
-/** Draw the phone's top bar: its search box, and chips for common settings. */
-import { NO_TOTALS_TITLE, lacksTotals } from "../map/areaLimits";
-import type { MapOverlayMode } from "../map/hexLayer";
+/** Draw the phone's top bar: its search box, and chips that open panels. */
 import type { CommuteMapController } from "../map/mapController";
 import { formatCompareLabel } from "../ui/comparisonPanel";
 import { hasNonDefaultFilters } from "../ui/controlPanel";
 import type { ShortlistPanel } from "../ui/shortlistPanel";
-import {
-  formatFullReliabilityLabel,
-  formatReliabilityLabel,
-  type ReliabilityMode,
-} from "../worker/types";
 import { state, type SetState } from "./store";
-
-const MOBILE_HORIZON_CYCLE: readonly ReliabilityMode[] = [
-  "p90",
-  "p50",
-  "scheduled",
-];
-
-function nextHorizonMode(current: ReliabilityMode): ReliabilityMode {
-  const index = MOBILE_HORIZON_CYCLE.indexOf(current);
-  return MOBILE_HORIZON_CYCLE[(index + 1) % MOBILE_HORIZON_CYCLE.length]!;
-}
 
 export type PhoneChip = "filters" | "compare" | "shortlist";
 
@@ -39,8 +21,6 @@ export interface PhoneBarNeeds {
   readonly countCompared: () => number;
   readonly toggleMobileFiltersSheet: () => void;
   readonly setComparisonOpen: (open: boolean) => void;
-  readonly changeMode: (mode: ReliabilityMode) => void;
-  readonly changeOverlay: (overlayMode: MapOverlayMode) => void;
   readonly syncSearchPlacement: () => void;
   readonly keepPlacesInView: () => void;
   readonly refreshControlPanel: () => void;
@@ -58,8 +38,6 @@ export function createPhoneBar({
   countCompared,
   toggleMobileFiltersSheet,
   setComparisonOpen,
-  changeMode,
-  changeOverlay,
   syncSearchPlacement,
   keepPlacesInView,
   refreshControlPanel,
@@ -116,55 +94,12 @@ export function createPhoneBar({
     setComparisonOpen(!state.comparisonOpen);
   });
 
-  const mobileHorizonChip = document.createElement("button");
-  mobileHorizonChip.type = "button";
-  mobileHorizonChip.className = "mobile-chip mobile-chip--horizon";
-  mobileHorizonChip.dataset.mobileChip = "horizon";
-  mobileHorizonChip.title = "Switch the kind of day";
-  const mobileHorizonLabel = document.createElement("span");
-  mobileHorizonLabel.textContent = formatReliabilityLabel(state.mode);
-  const mobileHorizonIcon = document.createElement("span");
-  mobileHorizonIcon.className = "mobile-chip__cycle";
-  mobileHorizonIcon.setAttribute("aria-hidden", "true");
-  mobileHorizonIcon.innerHTML =
-    '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A4.75 4.75 0 0 0 4.3 4.5M3.5 9.5a4.75 4.75 0 0 0 8.2 2"/><path d="M12.8 3.6v3h-3M3.2 12.4v-3h3"/></svg>';
-  mobileHorizonChip.append(mobileHorizonLabel, mobileHorizonIcon);
-  mobileHorizonChip.addEventListener("click", () => {
-    changeMode(nextHorizonMode(state.mode));
-  });
-
-  const mobileOverlayChips = new Map<MapOverlayMode, HTMLButtonElement>();
-  const overlayChipSpecs: ReadonlyArray<readonly [MapOverlayMode, string]> = [
-    ["commute", "Commute"],
-    ["rent", "Rent"],
-    ["total", "Total cost"],
-    ["crime", "Crime"],
-    ["fragility", "Delay risk"],
-  ];
-  for (const [overlayMode, label] of overlayChipSpecs) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "mobile-chip";
-    chip.dataset.mobileChip = `overlay-${overlayMode}`;
-    chip.textContent = label;
-    chip.addEventListener("click", () => {
-      if (overlayMode === "crime" && !state.hasCrime) {
-        return;
-      }
-      if (state.overlayMode === overlayMode) {
-        return;
-      }
-      changeOverlay(overlayMode);
-    });
-    mobileOverlayChips.set(overlayMode, chip);
-  }
-
   const mobileTransitLinesChip = document.createElement("button");
   mobileTransitLinesChip.type = "button";
   mobileTransitLinesChip.className = "mobile-chip";
   mobileTransitLinesChip.dataset.mobileChip = "transit-lines";
   mobileTransitLinesChip.setAttribute("aria-pressed", "false");
-  mobileTransitLinesChip.textContent = "Lines";
+  mobileTransitLinesChip.textContent = "Train lines";
   mobileTransitLinesChip.title = "Toggle transport line overlay";
   mobileTransitLinesChip.addEventListener("click", () => {
     const nextVisible = !state.showTransitLines;
@@ -191,15 +126,9 @@ export function createPhoneBar({
 
   mobileChipRow.append(
     mobileFiltersChip,
-    mobileCompareChip,
-    mobileHorizonChip,
-    mobileOverlayChips.get("commute")!,
-    mobileOverlayChips.get("rent")!,
-    mobileOverlayChips.get("total")!,
-    mobileOverlayChips.get("crime")!,
-    mobileOverlayChips.get("fragility")!,
-    mobileTransitLinesChip,
     mobileShortlistChip,
+    mobileCompareChip,
+    mobileTransitLinesChip,
   );
   mobileTopChrome.append(mobileSearchSlot, mobileChipRow);
   bannerHost.appendChild(mobileTopChrome);
@@ -245,26 +174,6 @@ export function createPhoneBar({
     mobileCompareChip.textContent = formatCompareLabel(areas, compared - areas);
     mobileCompareChip.classList.toggle("is-active", comparisonOpen);
     mobileCompareChip.setAttribute("aria-expanded", String(comparisonOpen));
-
-    mobileHorizonLabel.textContent = formatReliabilityLabel(state.mode);
-    mobileHorizonChip.setAttribute(
-      "aria-label",
-      `Kind of day: ${formatFullReliabilityLabel(state.mode)}. Tap to switch`,
-    );
-
-    for (const [overlayMode, chip] of mobileOverlayChips.entries()) {
-      const active = state.overlayMode === overlayMode;
-      const noCrime = overlayMode === "crime" && !state.hasCrime;
-      const noTotals = overlayMode === "total" && lacksTotals(state.areaFigures);
-      chip.classList.toggle("is-active", active);
-      chip.setAttribute("aria-pressed", String(active));
-      chip.disabled = noCrime || noTotals;
-      chip.title = noCrime
-        ? "Crime data unavailable in this snapshot"
-        : noTotals
-          ? NO_TOTALS_TITLE
-          : "";
-    }
 
     mobileTransitLinesChip.classList.toggle("is-active", state.showTransitLines);
     mobileTransitLinesChip.setAttribute(

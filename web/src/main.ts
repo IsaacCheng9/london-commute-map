@@ -24,6 +24,7 @@ import { isCompactViewport, isShown } from "./app/viewport";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
 import { hasUrlState } from "./state/urlState";
+import { MapKey } from "./ui/mapKey";
 import { createSchoolOptions } from "./ui/schoolOptions";
 import { setRideSource } from "./ui/trainFrequency";
 import { createTravelMenus } from "./ui/travelMenus";
@@ -45,6 +46,7 @@ function bootstrap(): void {
   const shortlistEl = requireMountNode("shortlist-panel");
   const comparisonEl = requireMountNode("comparison-panel");
   const bannerHost = mapEl.parentElement ?? document.body;
+  const mapKeyEl = document.createElement("aside");
 
   const workerClient = new RouterWorkerClient();
   setRideSource((...ride) => workerClient.timeRide(...ride));
@@ -54,6 +56,7 @@ function bootstrap(): void {
     panelEl,
     inspectorEl,
     comparisonEl,
+    mapKeyEl,
     makeWayForDetails: () => sheets.makeWayForDetails(),
     selectHex: (h3Index) => areaDetails.selectHex(h3Index),
     hasShownDetails: () => areaDetails.getShownDetails() !== null,
@@ -171,6 +174,7 @@ function bootstrap(): void {
     flyTo,
     savedFlats,
     totals,
+    updateMapKey: (...view) => mapKey.update(...view),
     acceptWorkplace: (pin) => placeSearch.acceptWorkplace(pin),
     searchForPlace: (kind) => placeSearch.searchForPlace(kind),
     onToggleDropPin: (mode) => mapPick.onToggleDropPin(mode),
@@ -305,7 +309,6 @@ function bootstrap(): void {
   const statusPills = createStatusPills({
     bannerHost,
     mapController,
-    totals,
     controlPanel,
     shortlistPanel,
     showLineStatuses: () => areaDetails.updateDetails("lines"),
@@ -337,13 +340,19 @@ function bootstrap(): void {
     countCompared,
     toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
     setComparisonOpen,
-    changeMode,
-    changeOverlay,
     syncSearchPlacement: () => placeSearch.syncSearchPlacement(),
     keepPlacesInView,
     refreshControlPanel,
   });
   const { refreshMobileChrome } = phoneBar;
+
+  // Follow the phone's search box and chips, which are above it on screen.
+  bannerHost.append(mapKeyEl);
+  const mapKey = new MapKey(mapKeyEl, changeOverlay, changeMode);
+  new ResizeObserver(() => {
+    // Keep what else sits at the bottom of the map above it.
+    bannerHost.style.setProperty("--map-key", `${mapKeyEl.offsetHeight}px`);
+  }).observe(mapKeyEl);
 
   const placeSearch = createPlaceSearch({
     searchSlot: phoneBar.searchSlot,

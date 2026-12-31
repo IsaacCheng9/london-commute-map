@@ -12,6 +12,7 @@ export interface MapViewNeeds {
   readonly panelEl: HTMLElement;
   readonly inspectorEl: HTMLElement;
   readonly comparisonEl: HTMLElement;
+  readonly mapKeyEl: HTMLElement;
   /** Close whatever would cover the details of an area on the map. */
   readonly makeWayForDetails: () => void;
   readonly selectHex: (h3Index: string) => Promise<void>;
@@ -26,6 +27,7 @@ export function createMapView({
   panelEl,
   inspectorEl,
   comparisonEl,
+  mapKeyEl,
   makeWayForDetails,
   selectHex,
   hasShownDetails,
@@ -100,9 +102,11 @@ export function createMapView({
           front === selectedHexId
             ? innerWidth - inspectorEl.getBoundingClientRect().left
             : 0,
+        // The map key has no height in short windows, which hide it.
         bottom: comparing
           ? innerHeight - tray.getBoundingClientRect().top
-          : 0,
+          : mapKeyEl.offsetHeight &&
+            innerHeight - mapKeyEl.getBoundingClientRect().top,
       },
     );
   }

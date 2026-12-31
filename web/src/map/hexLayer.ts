@@ -247,11 +247,11 @@ interface CommuteRampStop {
  */
 const COMMUTE_RAMP_STOPS: readonly CommuteRampStop[] = [
   { minutes: 5, color: "#0c3c78" },
-  { minutes: 15, color: "#0f6ea8", legendLabel: "15m" },
-  { minutes: 30, color: "#3ab05b", legendLabel: "30m" },
-  { minutes: 45, color: "#eab932", legendLabel: "45m" },
-  { minutes: 60, color: "#e87030", legendLabel: "60m" },
-  { minutes: 75, color: "#c23232", legendLabel: "75m+" },
+  { minutes: 15, color: "#0f6ea8", legendLabel: "15 min" },
+  { minutes: 30, color: "#3ab05b", legendLabel: "30 min" },
+  { minutes: 45, color: "#eab932", legendLabel: "45 min" },
+  { minutes: 60, color: "#e87030", legendLabel: "60 min" },
+  { minutes: 75, color: "#c23232", legendLabel: "75+ min" },
   { minutes: 90, color: "#7c1d2e" },
   { minutes: 120, color: "#3d0f2b" },
 ];
@@ -392,11 +392,11 @@ interface FragilityRampStop {
 }
 
 const FRAGILITY_RAMP_STOPS: readonly FragilityRampStop[] = [
-  { mins: 0, color: "#2a9d8f", legendLabel: "0m" },
-  { mins: 5, color: "#74b47e", legendLabel: "+5m" },
-  { mins: 10, color: "#e6b34a", legendLabel: "+10m" },
-  { mins: 15, color: "#e76f51", legendLabel: "+15m" },
-  { mins: 25, color: "#9b1d36", legendLabel: "+25m+" },
+  { mins: 0, color: "#2a9d8f", legendLabel: "0 min" },
+  { mins: 5, color: "#74b47e", legendLabel: "5 min" },
+  { mins: 10, color: "#e6b34a", legendLabel: "10 min" },
+  { mins: 15, color: "#e76f51", legendLabel: "15 min" },
+  { mins: 25, color: "#9b1d36", legendLabel: "25+ min" },
 ];
 
 export const FRAGILITY_LEGEND_STOPS: readonly {

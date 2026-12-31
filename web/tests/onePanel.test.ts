@@ -574,6 +574,18 @@ it("covers the sides that the comparison and open filters take", async () => {
   expect(lastFit().padding).toEqual({ top: 56, right: 64, bottom: 24, left: 452 });
 });
 
+it("keeps the chosen area clear of the map key", async () => {
+  await open("");
+  placePanels();
+  const key = el(".map-key");
+  vi.spyOn(key, "offsetHeight", "get").mockReturnValue(150);
+  const top = window.innerHeight - 166;
+  vi.spyOn(key, "getBoundingClientRect").mockReturnValue({ top } as DOMRect);
+  map.project.mockImplementation(() => ({ x: 300, y: 950 }));
+  await clickArea(hatfield);
+  expect(lastFit().padding.bottom).toBe(190);
+});
+
 it("keeps both workplaces in view for a couple", async () => {
   await open("?couple=1");
   placePanels();
@@ -737,6 +749,11 @@ it("pulls a phone's panels up to just below the top until each one closes", asyn
   place(pills, 0, 0);
   reports.get(chrome)!();
   expect(sheetTop()).toBe("108px");
+
+  // Keep what else is at the bottom of the map above the map's key.
+  place(el(".map-key"), 0, 150);
+  reports.get(el(".map-key"))!();
+  expect(el("main").style.getPropertyValue("--map-key")).toBe("150px");
 
   const isTall = (selector: string) =>
     el(selector).classList.contains("sheet--tall");

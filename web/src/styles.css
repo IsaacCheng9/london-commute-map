@@ -512,10 +512,6 @@ body {
   gap: 6px;
 }
 
-.panel-section--legend {
-  gap: 4px;
-}
-
 .panel-section__row {
   display: flex;
   align-items: center;
@@ -1123,10 +1119,6 @@ body {
   min-width: 0;
 }
 
-.inline-control-row--overlay {
-  gap: 6px;
-}
-
 .inline-control-row__label {
   flex-shrink: 0;
   min-width: 56px;
@@ -1134,10 +1126,6 @@ body {
   font-weight: 600;
   color: var(--ink-secondary);
   white-space: nowrap;
-}
-
-.inline-control-row--overlay .inline-control-row__label {
-  min-width: 48px;
 }
 
 .inline-control-row .segmented-control {
@@ -1300,33 +1288,6 @@ body {
   box-shadow: 0 1px 2px rgba(11, 110, 110, 0.25);
 }
 
-.segmented-control--overlay {
-  /* Size each choice to its words, as five only just fit the panel. */
-  grid-template-columns: repeat(5, minmax(0, auto));
-  gap: 2px;
-  border: 1px solid var(--border-hairline);
-}
-
-.segmented-control--overlay .segmented-control__btn {
-  padding: 4px 1px;
-  font-size: 0.69rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
-}
-
-.segmented-control--overlay
-  .segmented-control__btn:hover:not(.is-active):not(:disabled) {
-  color: var(--ink-primary);
-}
-
-.segmented-control--overlay .segmented-control__btn.is-active {
-  background: var(--accent-primary);
-  color: #ffffff;
-  box-shadow: 0 1px 2px rgba(11, 110, 110, 0.25);
-}
-
 .time-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1389,7 +1350,8 @@ body {
 .legend-labels {
   display: flex;
   justify-content: space-between;
-  font-size: 0.67rem;
+  /* Keep five labels in one row on narrow phones with large text. */
+  font-size: min(0.67rem, 6vw);
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
 }
@@ -1419,6 +1381,101 @@ body {
   font-size: 0.66rem;
   line-height: 1.3;
   color: var(--ink-subtle);
+}
+
+/* Map Key: What the Colours Mean */
+.map-key {
+  position: absolute;
+  bottom: 16px;
+  left: calc(404px + env(safe-area-inset-left, 0px));
+  z-index: 9;
+  box-sizing: border-box;
+  width: 350px;
+  max-height: 60dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 12px;
+  background: var(--bg-surface);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+}
+
+/* Scroll large text on a small phone rather than squash its rows. */
+.map-key > * {
+  flex-shrink: 0;
+}
+
+.map-key [hidden] {
+  display: none;
+}
+
+/* Let the choices wrap rather than shrink, as large text needs two rows. */
+.map-key__colours {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  border: 1px solid var(--border-hairline);
+}
+
+.map-key__colours .segmented-control__btn {
+  flex: 1 1 auto;
+  padding: 5px 6px;
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.map-key__colours .segmented-control__btn.is-active {
+  background: var(--accent-primary);
+  color: #ffffff;
+}
+
+.map-key__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 5px;
+  min-height: 28px;
+}
+
+.map-key__title,
+.map-key__day {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.map-key__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.map-key__day {
+  field-sizing: content;
+  max-width: 100%;
+  padding: 3px 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--accent-primary);
+  font-family: inherit;
+}
+
+.map-key__line {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--ink-secondary);
+}
+
+.map-key__line--hint {
+  font-weight: 700;
+  color: var(--accent-primary);
 }
 
 /* Floating Hex Inspector Card */
@@ -3553,6 +3610,16 @@ select:focus-visible {
     }
   }
 
+  /* Take the corner that the filters leave when they fold, at their width. */
+  .app-shell--panel-open .control-panel:not(.control-panel--expanded) ~ .map-key {
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    width: min(
+      350px,
+      100vw - 462px - env(safe-area-inset-left, 0px) -
+        env(safe-area-inset-right, 0px)
+    );
+  }
+
   .control-panel--expanded ~ .inspector-card,
   .inspector-card:has(~ .comparison-panel--expanded) {
     visibility: hidden;
@@ -3575,8 +3642,77 @@ select:focus-visible {
   }
 }
 
+/* Make way where there is no room beside a comparison or the open Top areas. */
+@media (min-width: 769px) and (max-width: 1467px) {
+  .comparison-panel--expanded ~ .map-key {
+    visibility: hidden;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1280px) {
+  .shortlist-panel--expanded:not(.shortlist-panel--inspector-open) ~ .map-key {
+    visibility: hidden;
+  }
+}
+
+/* Keep the map's credits and scale in view below the map key. */
+@media (min-width: 769px) and (max-width: 1048px) {
+  .app-shell:not(.app-shell--panel-open) .map-key {
+    bottom: 56px;
+  }
+}
+
+@media (min-width: 1640px) {
+  /* Move the comparison beside the map key. */
+  .comparison-panel:not(.comparison-panel--inspector-open) .comparison-tray {
+    left: max(50% + 186px, 1072px);
+  }
+}
+
+@media (min-width: 1841px) {
+  .comparison-panel--inspector-open .comparison-tray {
+    left: max(50% - 21px, 1072px);
+  }
+}
+
+@media (min-width: 1640px) and (max-width: 1840px) {
+  .app-shell--inspector-open .map-key {
+    bottom: 64px;
+  }
+
+  .comparison-panel--inspector-open.comparison-panel--expanded ~ .map-key {
+    visibility: hidden;
+  }
+}
+
+@media (min-width: 1640px) and (max-width: 1875px) {
+  .shortlist-panel--inspector-open.shortlist-panel--expanded ~ .map-key {
+    visibility: hidden;
+  }
+}
+
+/* The Compare button moves Top areas further left. */
+@media (min-width: 1876px) and (max-width: 1946px) {
+  .app-shell--has-comparison
+    .shortlist-panel--inspector-open.shortlist-panel--expanded
+    ~ .map-key {
+    visibility: hidden;
+  }
+}
+
+/* Keep clear of the Compare button when details are open. */
+@media (min-width: 769px) and (max-width: 870px) {
+  .app-shell--has-comparison.app-shell--panel-open .map-key {
+    bottom: 64px;
+  }
+}
+
 /* Dock Top areas and Compare pills side-by-side on narrow desktop so the open tray stays clear. */
 @media (min-width: 769px) and (max-width: 1280px) {
+  .app-shell--has-comparison:not(.app-shell--panel-open) .map-key {
+    bottom: 64px;
+  }
+
   .app-shell--has-comparison
     .shortlist-panel:not(.shortlist-panel--inspector-open) {
     bottom: 16px;
@@ -3618,17 +3754,18 @@ select:focus-visible {
   /* Keep at 16px or more: iOS zooms the page when a smaller field is focused,
      and the map swallows the pinch that would zoom back out. */
   .search-input,
-  .time-row__select {
+  .time-row__select,
+  .map-key__day {
     font-size: 1rem;
   }
 }
 
 /* Responsive Google Maps-Style Mobile Layout & Bottom Sheets */
 @media (max-width: 768px) {
-  /* Keep compact attribution and scale cleanly above the bottom-left summary pill. */
+  /* Keep compact attribution and scale cleanly above About and the map key. */
   .map-canvas .maplibregl-ctrl-bottom-right {
     inset: auto calc(10px + env(safe-area-inset-right, 0px))
-      calc(56px + env(safe-area-inset-bottom, 0px)) auto;
+      calc(66px + var(--map-key, 0px) + env(safe-area-inset-bottom, 0px)) auto;
     max-width: calc(
       100vw - 20px - env(safe-area-inset-left, 0px) -
         env(safe-area-inset-right, 0px)
@@ -3649,7 +3786,7 @@ select:focus-visible {
     )
     .map-canvas
     .maplibregl-ctrl-bottom-right {
-    bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(124px + var(--map-key, 0px) + env(safe-area-inset-bottom, 0px));
   }
 
   .map-canvas .maplibregl-ctrl-scale {
@@ -3840,16 +3977,11 @@ select:focus-visible {
     color: var(--accent-primary);
   }
 
-  .mobile-chip__icon,
-  .mobile-chip__cycle {
+  .mobile-chip__icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-  }
-
-  .mobile-chip__cycle {
-    opacity: 0.65;
   }
 
   .mobile-chip__dot {
@@ -3868,20 +4000,16 @@ select:focus-visible {
     background: #ffffff;
   }
 
-  /* Collapsed Bottom-Left Summary Pill & Full-Width Filters Bottom Sheet */
+  /* Routing Error Above the Map Key & Full-Width Filters Bottom Sheet */
   .control-panel {
     top: auto;
     left: calc(10px + env(safe-area-inset-left, 0px));
     right: auto;
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(18px + var(--map-key, 0px) + env(safe-area-inset-bottom, 0px));
     width: auto;
-    max-width: calc(
-      100vw - 98px - env(safe-area-inset-left, 0px) -
-        env(safe-area-inset-right, 0px)
-    );
     max-height: 76vh;
     max-height: 76dvh;
-    border-radius: 999px;
+    border-radius: 16px;
     box-shadow: 0 4px 16px rgba(20, 29, 38, 0.16);
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -3890,13 +4018,36 @@ select:focus-visible {
       .routing-error:not([hidden])
     ) {
     right: calc(10px + env(safe-area-inset-right, 0px));
-    max-width: none;
-    border-radius: 16px;
   }
 
-  .app-shell--mobile-sheet-active
-    .control-panel:not(.control-panel--expanded) {
+  .app-shell--mobile-sheet-active .control-panel:not(.control-panel--expanded),
+  .control-panel:not(
+      .control-panel--expanded,
+      :has(.routing-error:not([hidden]))
+    ) {
     display: none;
+  }
+
+  .map-key {
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    width: auto;
+    max-height: 50dvh;
+    padding: 8px 10px;
+  }
+
+  .map-key__colours .segmented-control__btn {
+    min-height: 36px;
+  }
+
+  .map-key__day {
+    min-height: 32px;
+  }
+
+  .app-shell--mobile-sheet-active .map-key,
+  .control-panel--expanded ~ .map-key {
+    visibility: hidden;
   }
 
   .control-panel.control-panel--expanded {
@@ -3905,7 +4056,6 @@ select:focus-visible {
     bottom: 0;
     /* Hold the height, here and below, so opening a section moves nothing. */
     height: 100%;
-    max-width: none;
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
     border-radius: 18px 18px 0 0;
@@ -4456,15 +4606,16 @@ select:focus-visible {
     font-size: 0.73rem;
   }
 
-  .segmented-control--overlay .segmented-control__btn {
-    min-height: 32px;
-    font-size: 0.71rem;
-    padding: 4px 2px;
-  }
-
   .header-action-btn {
     padding: 4px 9px;
     min-height: 28px;
+  }
+}
+
+@media (max-width: 350px) {
+  .map-key__colours .segmented-control__btn {
+    padding-inline: 2px;
+    font-size: 0.71rem;
   }
 }
 
@@ -4579,24 +4730,6 @@ select:focus-visible {
   top: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
-}
-
-/* What the map's times allow for */
-.map-view-line {
-  margin: 0;
-  padding: 6px 12px;
-  border: 1px solid var(--border-hairline);
-  border-radius: 999px;
-  background: var(--bg-surface);
-  box-shadow: 0 6px 20px rgba(20, 29, 38, 0.12);
-  color: var(--ink-primary);
-  font-size: 0.74rem;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-.map-view-line[hidden] {
-  display: none;
 }
 
 /* Floating Transit Coverage Badge */
@@ -4999,12 +5132,6 @@ select:focus-visible {
     max-width: none;
   }
 
-  /* Make way for a sheet, as it covers most of the map. */
-  .app-shell--mobile-sheet-active .map-view-line,
-  .app-shell:has(.control-panel--expanded) .map-view-line {
-    display: none;
-  }
-
   .map-top-pills > .pill--demo:not([hidden]) {
     display: inline-flex;
     padding: 6px 12px;
@@ -5123,6 +5250,26 @@ select:focus-visible {
     max-width: 100%;
   }
 
+  /* Say what the colours show beside the scale, to keep the map in view. */
+  .map-key {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-auto-flow: dense;
+    align-items: center;
+    gap: 2px 16px;
+  }
+
+  .map-key > :is(.legend-bar, .legend-labels, .legend-keys) {
+    grid-column: 2;
+  }
+
+  .app-shell:has(
+      .control-panel:not(.control-panel--expanded) .routing-error:not([hidden])
+    )
+    .map-key {
+    display: none;
+  }
+
   .control-panel.control-panel--expanded {
     max-height: calc(100vh - 108px);
     max-height: calc(100dvh - 108px - env(safe-area-inset-top, 0px));
@@ -5136,6 +5283,11 @@ select:focus-visible {
 }
 
 @media (min-width: 769px) and (max-height: 500px) {
+  /* Details need the map key's space on a landscape phone. */
+  .app-shell--panel-open .map-key {
+    display: none;
+  }
+
   .shortlist-panel:not(.shortlist-panel--inspector-open) {
     bottom: 60px;
     right: calc(50px + env(safe-area-inset-right, 0px));
@@ -5579,6 +5731,13 @@ select:focus-visible {
   display: none;
 }
 
+/* Lift Top areas above the map key on the narrowest windows. */
+@media (min-width: 769px) and (max-width: 942px) {
+  .shortlist-panel:not(.shortlist-panel--inspector-open) {
+    bottom: calc(64px + var(--map-key, 0px));
+  }
+}
+
 /* Welcome Guide Dialog & About Button */
 .about-btn {
   position: absolute;
@@ -5819,7 +5978,8 @@ select:focus-visible {
   color: var(--ink-primary);
 }
 
-.app-shell:has(~ .opening-screen) :is(.control-panel, .mobile-top-chrome) {
+.app-shell:has(~ .opening-screen)
+  :is(.control-panel, .map-key, .mobile-top-chrome) {
   visibility: hidden;
 }
 
@@ -5834,20 +5994,20 @@ select:focus-visible {
 @media (max-width: 768px) {
   .about-btn {
     inset: auto calc(10px + env(safe-area-inset-right, 0px))
-      calc(8px + env(safe-area-inset-bottom, 0px)) auto;
+      calc(16px + var(--map-key, 0px) + env(safe-area-inset-bottom, 0px)) auto;
     width: 68px;
     height: 44px;
     border-radius: 999px;
     font-size: 0.8rem;
   }
 
-  /* Clear the routing error, which widens the bottom-left pill. */
+  /* Clear the routing error. */
   .app-shell:has(
       .control-panel:not(.control-panel--expanded) .routing-error:not([hidden])
     )
     .about-btn {
     right: auto;
-    bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(124px + var(--map-key, 0px) + env(safe-area-inset-bottom, 0px));
     left: calc(10px + env(safe-area-inset-left, 0px));
   }
 
@@ -5991,6 +6151,10 @@ select:focus-visible {
      front, with the comparison on a page of its own. */
   .app-shell > .inspector-card {
     visibility: visible;
+  }
+
+  .app-shell--mobile-sheet-active .map-key {
+    display: none;
   }
 
   .inspector-card:not([hidden]) ~ .comparison-panel--expanded {

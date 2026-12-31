@@ -44,7 +44,7 @@ it("keeps touch-screen fields at 16px so iOS does not zoom on focus", async () =
   expect(css).toContain(touch);
   const touchOnwards = css.slice(css.indexOf(touch));
   expect(touchOnwards).toMatch(
-    /\.search-input,\s*\.time-row__select \{\s*font-size: 1rem;/,
+    /\.search-input,\s*\.time-row__select,\s*\.map-key__day \{\s*font-size: 1rem;/,
   );
   expect(touchOnwards).toContain(
     `${touch}\n  .saved-searches-form__input {\n    font-size: 1rem;`,
@@ -53,7 +53,7 @@ it("keeps touch-screen fields at 16px so iOS does not zoom on focus", async () =
   // may set its own size.
   const rules = [
     ...touchOnwards.matchAll(
-      /([^{}]*\.(?:search-input|time-row__select)(?![\w-])[^{}]*)\{([^}]*)\}/g,
+      /([^{}]*\.(?:search-input|time-row__select|map-key__day)(?![\w-])[^{}]*)\{([^}]*)\}/g,
     ),
   ];
   expect(rules.length).toBeGreaterThan(1);

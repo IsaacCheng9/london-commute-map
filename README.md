@@ -34,7 +34,7 @@ Most commute maps assume every train runs on time. This one models what happens 
 - **Neighbourhood context and property links** – when `neighbourhood.bin` is included in a published snapshot, the card also adds borough, Council Tax Band D (included in an estimated monthly total with rent and travel), walk times to parks, supermarkets and gyms (plus GPs, hospitals and schools by minimum Ofsted rating and type), gigabit broadband, air quality, road and rail noise, flood risk, and pre-filled Rightmove, Zoopla and OpenRent search links
 - **`Top areas` shortlist and comparison** – rank matching areas by `Best match`, `Cheapest` or `Fastest`, pin up to 3 neighbourhoods into the `Compare` tray, and filter by `Max crime` (`Any`, `≤50`, `≤80`, `≤110`, activating once `crime.bin` is included in a published snapshot)
 - **Two workplaces and place search** – add a second workplace to colour each area by the longer commute, drop a custom pin, or search presets, stations, UK postcodes/outcodes (`postcodes.io`) and other places in and around London (OpenStreetMap Nominatim on submit)
-- **Shareable URLs and mobile layout** – copy a URL synced to your current filters and pins, or browse on phones using the floating search bar, quick-filter chips and swipeable bottom sheets
+- **Shareable URLs and mobile layout** – copy a URL synced to your current filters and pins, or browse on phones using the floating search bar, the card that explains the map's colours, and swipeable bottom sheets
 
 ## Screenshots
 

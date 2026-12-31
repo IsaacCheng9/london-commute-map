@@ -404,11 +404,11 @@ describe("hexLayer", () => {
       })[0]!;
 
     const legendMarks = [
-      { label: "15m", mins: 15 },
-      { label: "30m", mins: 30 },
-      { label: "45m", mins: 45 },
-      { label: "60m", mins: 60 },
-      { label: "75m+", mins: 75 },
+      { label: "15 min", mins: 15 },
+      { label: "30 min", mins: 30 },
+      { label: "45 min", mins: 45 },
+      { label: "60 min", mins: 60 },
+      { label: "75+ min", mins: 75 },
     ] as const;
 
     expect(COMMUTE_LEGEND_STOPS.map((s) => s.label)).toEqual(
@@ -717,11 +717,11 @@ describe("hexLayer", () => {
 
     // Legend stops align 1:1 with the fill colour expression.
     const legendSpreads = [
-      { label: "0m", spread: 0 },
-      { label: "+5m", spread: 5 },
-      { label: "+10m", spread: 10 },
-      { label: "+15m", spread: 15 },
-      { label: "+25m+", spread: 25 },
+      { label: "0 min", spread: 0 },
+      { label: "5 min", spread: 5 },
+      { label: "10 min", spread: 10 },
+      { label: "15 min", spread: 15 },
+      { label: "25+ min", spread: 25 },
     ] as const;
     expect(FRAGILITY_LEGEND_STOPS.map((s) => s.label)).toEqual(
       legendSpreads.map((m) => m.label),
