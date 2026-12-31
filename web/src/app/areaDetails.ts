@@ -4,7 +4,7 @@ import { meetsOtherLimits } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { MAX_COMPARED_HEXES, cleanQuickTripName } from "../state/appState";
 import type { FlatStore } from "../state/flats";
-import type { AnswerLimits } from "../ui/areaAnswer";
+import type { AnswerLimits } from "../ui/areaDetails/answerText";
 import { FlatsHere } from "../ui/flatsSection";
 import type { HomeView } from "../ui/homeComparison";
 import {

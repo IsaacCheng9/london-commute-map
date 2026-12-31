@@ -2,8 +2,26 @@ import {
   airConditioningNote,
   buildAirConditioningLine,
 } from "./airConditioning";
-import { drawAnswer, type AreaCosts } from "./areaAnswer";
+import { drawAnswer } from "./areaAnswer";
+import {
+  getAreaNames,
+  getCosts,
+  getTravelOptions,
+  getTripMins,
+  isShownWalkOnly,
+  type AreaCosts,
+} from "./areaDetails/figures";
+import {
+  MODE_LABELS,
+  describeCushion,
+  describeLegDelays,
+  describeRoute,
+  findDisruption,
+  listSteps,
+  type WalkStep,
+} from "./areaDetails/journeyText";
 import { isBusStop, tidyAreaName } from "./areaName";
+import { formatCrimePeriod, formatCrimeRank } from "./crime";
 import { buildCrowdingLine, crowdingNote } from "./crowding";
 import type { AreaDetailsView } from "../app/areaDetails";
 import type { LineStatuses } from "../app/statusPills";
@@ -27,17 +45,11 @@ import {
   formatRentBedroomMetricLabel,
   formatSaturdayHome,
   getModeMinutes,
-  getMonthlyCouncilTaxGbp,
   getQuickTripMins,
-  getRentForBand,
   isHomebound,
-  type CrimeSummary,
-  type HexExplanation,
   type QuickTripPlaceTime,
   type ReliabilityMode,
-  type ResolvedPin,
   type RouteLeg,
-  type TransitMode,
 } from "../worker/types";
 import { buildCommuteByTime } from "./commuteByTime";
 import { describeHome, type HomeText } from "./homeComparison";
@@ -46,15 +58,10 @@ import {
   formatRentTrend,
   formatSoldPriceSample,
 } from "./housing";
-import {
-  formatHomeZone,
-  formatMonthlyGbp,
-  getMonthlyTotal,
-  getTravelCost,
-} from "./monthlyCost";
+import { formatHomeZone, formatMonthlyGbp } from "./monthlyCost";
 import { describeNormalRoute } from "./normalRoute";
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
-import { getJourneys, isDirectWalkOnly, type Journey } from "./journeys";
+import { getJourneys, type Journey } from "./journeys";
 import { nameOffice } from "./officeWalk";
 import { DEFAULT_RAILCARD } from "./railcard";
 import { showLastTrain } from "./lastTrainLine";
@@ -67,135 +74,13 @@ import {
   type SheetSwipeDismissHandle,
 } from "./sheetSwipe";
 import { buildTflLink } from "./tflJourneyLink";
-import { matchLineLiveStatus } from "./tflStatus";
+import { getTubeLineSlug } from "./tubeLines";
 import { formatTiming } from "./trainFrequency";
 import {
   formatTravelOptions,
   formatUnusualOptions,
   type TravelMenus,
 } from "./travelMenus";
-
-const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
-  national_rail: "National Rail",
-  tube: "Tube",
-  elizabeth: "Elizabeth Line",
-  overground: "Overground",
-  dlr: "DLR",
-  bus: "Bus",
-  tram: "Tram",
-  river_bus: "River Bus",
-};
-
-export const TUBE_LINE_SLUGS = [
-  "bakerloo",
-  "central",
-  "circle",
-  "district",
-  "hammersmith-city",
-  "jubilee",
-  "metropolitan",
-  "northern",
-  "piccadilly",
-  "victoria",
-  "waterloo-city",
-] as const;
-
-export type TubeLineSlug = (typeof TUBE_LINE_SLUGS)[number];
-
-const TUBE_LINE_PATTERNS: ReadonlyArray<readonly [TubeLineSlug, RegExp]> = [
-  ["bakerloo", /^bakerloo\b/i],
-  ["central", /^central\b/i],
-  ["circle", /^circle\b/i],
-  ["district", /^district\b/i],
-  ["hammersmith-city", /^hammersmith\s*(?:&|and)\s*city\b/i],
-  ["jubilee", /^jubilee\b/i],
-  ["metropolitan", /^metropolitan\b/i],
-  ["northern", /^northern\b/i],
-  ["piccadilly", /^piccadilly\b/i],
-  ["victoria", /^victoria\b/i],
-  ["waterloo-city", /^waterloo\s*(?:&|and)\s*city\b/i],
-];
-
-/**
- * Match a London Underground line slug anchored at the start of a route name.
- * Start-anchoring avoids false matches on destination names such as
- * "Bakerloo line to Waterloo" or "District line to Victoria".
- */
-export function getTubeLineSlug(routeName: string): TubeLineSlug | null {
-  const trimmed = routeName.trim();
-  for (const [slug, pattern] of TUBE_LINE_PATTERNS) {
-    if (pattern.test(trimmed)) return slug;
-  }
-  return null;
-}
-
-/** Name the source of a leg's delay figures. */
-function legMetricsLabel(mode: TransitMode | undefined): string {
-  if (mode === "national_rail") return "Operator estimate";
-  return mode === "elizabeth" || mode === "overground"
-    ? "Line or operator estimate"
-    : "Line average";
-}
-
-const SHORT_MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
-/** Turn a 1 to 100 rank, where 100 is the most crime, into a comparison. */
-export function formatCrimeRank(rank: number): string {
-  return rank > 1
-    ? `Above ${rank - 1}% of London`
-    : "Lowest 1% in London";
-}
-
-function formatCrimePeriod(crime: CrimeSummary, demo: boolean): string | null {
-  if (demo) {
-    return "Illustrative";
-  }
-  if (crime.monthsCovered < 1 || crime.latestYearMonth <= 0) {
-    return null;
-  }
-  const year = Math.floor(crime.latestYearMonth / 12);
-  const monthLabel = SHORT_MONTHS[crime.latestYearMonth % 12];
-  if (!monthLabel) {
-    return null;
-  }
-  return `${crime.monthsCovered} months to ${monthLabel} ${year}`;
-}
-
-/** Name the lines or modes ridden, in order, to summarise a route. */
-function describeRoute(
-  { legs, walkMins, accessMode, officeWalkMins }: Journey,
-  homebound: boolean,
-): string {
-  if (walkMins === undefined) return "No route available";
-  const rides = legs.flatMap(({ mode, routeName }) => {
-    if (!mode) return [];
-    return mode === "tube" ? routeName.replace(/ to .*/, "") : MODE_LABELS[mode];
-  });
-  if (rides.length > 0) return rides.join(", then ");
-  const access = { walk: "Walk", cycle: "Cycle", drive: "Drive" }[accessMode];
-  // Any leg left here is a walk between two stops.
-  const alsoWalks = officeWalkMins > 0 || legs.length > 0;
-  if (accessMode === "walk" || !alsoWalks) return `${access} all the way`;
-  return homebound
-    ? `Walk, then ${access.toLowerCase()}`
-    : `${access}, then walk`;
-}
-
-const isWalkOnly = ({ legs, walkMins, directWalkMins }: Journey): boolean =>
-  isDirectWalkOnly(legs, walkMins, directWalkMins);
 
 const LOADING = "Loading\u2026";
 
@@ -237,56 +122,6 @@ const loadingSection = (
   title: string,
   known: Partial<Section> = {},
 ): Section => ({ key, title, line: LOADING, content: [], loading: true, ...known });
-
-/** List what sets the price of a commute, apart from its route. */
-function getTravelOptions({ travel, times, trip }: AreaDetailsView) {
-  const { officeDays, railcard, parkingGbp } = travel;
-  const homebound = isHomebound(trip);
-  return { officeDays, railcard, parkingGbp, times, homebound };
-}
-
-/** Price each part of living here, and add up the parts that are known. */
-function getCosts(view: AreaDetailsView): AreaCosts {
-  const { details, rentBedrooms, pinB } = view;
-  const rent = getRentForBand(details, rentBedrooms);
-  const bandD = details.neighbourhood?.councilTaxBandDGbp;
-  const travel = getTravelCost(details, pinB !== null, getTravelOptions(view));
-  return {
-    rent: rent > 0 ? rent : null,
-    monthlyTax: getMonthlyCouncilTaxGbp(bandD),
-    travel,
-    total: getMonthlyTotal(rent, bandD, travel.gbp),
-  };
-}
-
-/** Return the chosen time to arrive at work, or to leave it. */
-const getTripMins = ({ trip, times }: AreaDetailsView): number =>
-  times[isHomebound(trip) ? "eveningDepartMins" : "morningArriveMins"];
-
-/** Tell whether the way shown in the heading is a walk without a ride. */
-function isShownWalkOnly({ details, mode, pinA, pinB }: AreaDetailsView): boolean {
-  const { bestStationName, walkMins } = details;
-  const journeys = getJourneys(details, pinA, pinB);
-  if (!pinB) return isWalkOnly(journeys[0]);
-  return (
-    getModeMinutes(details, mode) === walkMins &&
-    journeys.some(
-      (journey) =>
-        isWalkOnly(journey) &&
-        journey.stationName === bestStationName &&
-        journey.walkMins === walkMins,
-    )
-  );
-}
-
-/** Name the borough and postcode area, as far as they are known. */
-function getAreaNames({ details: { neighbourhood } }: AreaDetailsView): string[] {
-  const outcode = neighbourhood?.outcode;
-  return [
-    neighbourhood?.boroughName?.trim(),
-    normalizeOutcode(outcode) ?? outcode?.trim(),
-  ].filter((name): name is string => Boolean(name));
-}
 
 /** The area details: a panel on a computer, and a sheet on a phone. */
 export class HexInspectorCard {
@@ -1190,50 +1025,25 @@ function drawSteps(
   homebound: boolean,
   liveStatuses: LineStatuses | undefined,
 ): HTMLOListElement {
-  const { pin, legs, stationName, walkMins, accessMode } = journey;
-  const { officeStationName, officeWalkMins } = journey;
-  const list = (...steps: readonly (HTMLElement | false)[]) =>
-    make("ol", "leg-list", ...steps);
-  const walkStep = (label: string, mins: number) =>
-    make(
-      "li",
-      "leg-item leg-item--walk",
-      make(
-        "div",
-        "leg-item__head",
-        make("span", "leg-item__route", label),
-        make("span", "leg-item__mins", `${mins} min`),
-      ),
-    );
-  if (stationName === undefined || walkMins === undefined) {
-    return list(make("li", "", "No route available"));
-  }
-  if (isWalkOnly(journey)) {
-    const way = homebound ? "home from" : "to";
-    return list(walkStep(`Walk directly ${way} ${nameOffice(pin)}`, walkMins));
-  }
-  const verb = { walk: "Walk", cycle: "Cycle", drive: "Drive" }[accessMode];
-  const homeStep = walkStep(
-    `${verb} ${homebound ? "home from" : "to"} ${stationName}`,
-    walkMins,
+  const steps = listSteps(journey, homebound).map((step) =>
+    "label" in step ? drawWalk(step) : drawRide(step, liveStatuses),
   );
-  if (accessMode === "drive") {
-    const extra = homebound
-      ? "Includes 5 min to walk to the car."
-      : "Includes 5 min to park and walk in.";
-    const left = "Leaves out traffic on the day and whether the car park is full.";
-    homeStep.append(make("p", "snap-caption", `${extra} ${left}`));
-  }
-  const officeStep =
-    officeWalkMins > 0 &&
-    walkStep(
-      `Walk to ${homebound ? officeStationName : nameOffice(pin)}`,
-      officeWalkMins,
-    );
-  const rides = legs.map((leg) => drawRide(leg, liveStatuses));
-  return homebound
-    ? list(officeStep, ...rides, homeStep)
-    : list(homeStep, ...rides, officeStep);
+  if (steps.length === 0) steps.push(make("li", "", "No route available"));
+  return make("ol", "leg-list", ...steps);
+}
+
+function drawWalk({ label, mins, caption }: WalkStep): HTMLElement {
+  return make(
+    "li",
+    "leg-item leg-item--walk",
+    make(
+      "div",
+      "leg-item__head",
+      make("span", "leg-item__route", label),
+      make("span", "leg-item__mins", `${mins} min`),
+    ),
+    caption && make("p", "snap-caption", caption),
+  );
 }
 
 /** Draw one ride, or a walk between two stops. */
@@ -1243,16 +1053,16 @@ function drawRide(
 ): HTMLElement {
   const { mode, routeName } = leg;
   const slug = mode === "tube" ? getTubeLineSlug(routeName) : null;
-  const status = mode && matchLineLiveStatus(routeName, mode, liveStatuses);
+  const status = findDisruption(leg, liveStatuses);
   const badge =
     status &&
-    status.severity !== "good" &&
     make(
       "span",
       `leg-live-badge leg-live-badge--${status.severity}`,
       status.statusDescription,
     );
   if (badge && status.reason) badge.title = status.reason;
+  const delays = describeLegDelays(leg);
   return make(
     "li",
     "leg-item",
@@ -1274,26 +1084,6 @@ function drawRide(
       make("span", "leg-item__mins", `${leg.durationMins} min`),
     ),
     make("div", "leg-item__stops", `${leg.fromStop} \u2192 ${leg.toStop}`),
-    mode !== undefined &&
-      make(
-        "div",
-        "leg-item__metrics",
-        `${legMetricsLabel(mode)}: ${leg.cancelRatePct.toFixed(1)}% cancelled \u00b7 ${Number(leg.p90DelayMins.toFixed(1))} min late on a bad day (P90)`,
-      ),
+    delays && make("div", "leg-item__metrics", delays),
   );
-}
-
-/** Say why a bad day adds less than the worst delay on one line would. */
-function describeCushion(
-  { legs, walkMins, directWalkMins, scheduledMins, p90Mins }: HexExplanation,
-  pinB: ResolvedPin | null,
-): string | null {
-  if (pinB || isDirectWalkOnly(legs, walkMins, directWalkMins)) return null;
-  if (scheduledMins === null || p90Mins === null) return null;
-  const spread = p90Mins - scheduledMins;
-  const delays = legs.flatMap(({ mode, p90DelayMins }) =>
-    mode !== undefined && Number.isFinite(p90DelayMins) ? [p90DelayMins] : [],
-  );
-  if (spread < 0 || Math.round(Math.max(...delays)) <= spread) return null;
-  return `A bad day adds less to the whole journey (${spread} min) when other departures or routes can absorb one line's delays.`;
 }

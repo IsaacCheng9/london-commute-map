@@ -7,7 +7,7 @@ import type {
 } from "../../worker/types";
 import type { Figure } from "../figure";
 import { airReading, explain, notes } from "../figureInfo";
-import { formatCrimeRank } from "../inspectorCard";
+import { formatCrimeRank } from "../crime";
 import {
   floodNote,
   floodReading,

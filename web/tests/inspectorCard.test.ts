@@ -4,7 +4,7 @@ import {
   TUBE_LINE_SLUGS,
   getTubeLineSlug,
   type TubeLineSlug,
-} from "../src/ui/inspectorCard";
+} from "../src/ui/tubeLines";
 import { airConditioningNote } from "../src/ui/airConditioning";
 import { crowdingNote } from "../src/ui/crowding";
 import { costNote, lineNote, notes } from "../src/ui/figureInfo";
