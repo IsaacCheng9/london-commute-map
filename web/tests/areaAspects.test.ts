@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { ASPECT_KEYS, rankAspect } from "../src/map/areaAspects";
+import { describe, expect, it, vi } from "vitest";
+import { ASPECTS, ASPECT_KEYS, rankAspect } from "../src/map/areaAspects";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import type { AreaFigures, SchoolKey } from "../src/worker/types";
 
@@ -30,6 +30,17 @@ describe("rankAspect", () => {
   it("puts areas with nothing within 5 km last, not as unknown", () => {
     expect(ranksOf("schools")).toEqual([1, 0.75, 0.25, 0.25, 0.25]);
     expect(rankAspect(figures, "schools", "good_any")!.tooFar).toBe(255);
+  });
+
+  it("puts the highest figure first where more is better", () => {
+    const find = vi.spyOn(ASPECTS.gym, "find").mockReturnValue({
+      values: [0, 40, 7, 255, 7],
+      unknown: 255,
+      moreIsBetter: true,
+    });
+    const { ranks } = rankAspect({ ...figures }, "gym", "good_any")!;
+    expect([...ranks]).toEqual([0, 1, 0.5, NaN, 0.5]);
+    find.mockRestore();
   });
 
   it("uses the chosen kind of school, or the one area details fall back to", () => {

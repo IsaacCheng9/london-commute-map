@@ -10,46 +10,98 @@ import {
 } from "../worker/types";
 
 interface Column {
-  /** One figure for each area, where the lowest is best. */
+  /** One figure for each area, where the lowest is best unless it says so. */
   readonly values: ArrayLike<number>;
+  /** Say that the highest is best, such as for a count of places. */
+  readonly moreIsBetter?: true;
   /** Marks an area without a figure, if any can lack one. */
   readonly unknown?: number;
   /** Marks a walk of over 5 km, which is the worst answer, not a gap. */
   readonly tooFar?: number;
 }
 
-interface Aspect {
+/** Words for an area that stands out, if its figure also bears them out. */
+export interface Claim {
+  /** How the words read in a sentence, and which others they can join. */
+  readonly form: "plain" | "near" | "far" | "none" | "compared" | "little";
+  readonly words: string | ((figures: AreaFigures, school: SchoolKey) => string);
+  /** The last figure for which the words are true by themselves. */
+  readonly limit: number;
+}
+
+export interface Aspect {
   /** What people choose, as it reads in a list of things that matter. */
   readonly label: string;
   readonly find: (figures: AreaFigures, school: SchoolKey) => Column | undefined;
+  readonly good: Claim;
+  readonly bad: Claim;
 }
 
 const walk = (values: Uint8Array | undefined): Column | undefined =>
   values && { values, tooFar: 255 };
+
+/** Describe the walk to a place: at most 10 minutes is close, 25 is long. */
+const walkTo = (words: Claim["words"]) => ({
+  good: { form: "near", words, limit: 10 } as const,
+  bad: { form: "far", words, limit: 25 } as const,
+});
+
+const SCHOOL_RATINGS: Readonly<Record<string, string>> = {
+  expected: "a school of at least the expected standard",
+  good: "a good school",
+  outstanding: "an outstanding school",
+};
+
+/** Name the kind of school measured, such as 'a good primary school'. */
+function describeSchoolKind(
+  { schoolWalkMins }: AreaFigures,
+  school: SchoolKey,
+): string {
+  const [rating, type] = findSchoolKey(schoolWalkMins, school)!.split("_");
+  const words = SCHOOL_RATINGS[rating!]!;
+  return type === "any" ? words : words.replace("school", `${type} school`);
+}
 
 /** Every aspect by its name in links. To add one, add its line here. */
 export const ASPECTS = {
   quiet: {
     label: "Quiet streets",
     find: ({ noiseDb: values }) => values && { values, unknown: 255 },
+    // Match the Low and High that area details show. Don't say quiet, as they
+    // leave out aircraft.
+    good: { form: "little", words: "road or rail noise", limit: 54 },
+    bad: { form: "plain", words: "noisy roads or railways", limit: 60 },
   },
   air: {
     label: "Clean air",
     find: ({ no2Ugm3X10: values }) => values && { values, unknown: 0 },
+    // The World Health Organization's guideline is 10.
+    good: { form: "plain", words: "clean air", limit: 100 },
+    bad: { form: "compared", words: "more air pollution", limit: 101 },
   },
-  parks: { label: "A park nearby", find: (figures) => walk(figures.parkWalkMins) },
+  parks: {
+    label: "A park nearby",
+    find: (figures) => walk(figures.parkWalkMins),
+    ...walkTo("a park"),
+  },
   schools: {
     label: "A school nearby",
     find: ({ schoolWalkMins }, school) => {
       const key = findSchoolKey(schoolWalkMins, school);
       return key && walk(schoolWalkMins[key]);
     },
+    ...walkTo(describeSchoolKind),
   },
   supermarket: {
     label: "A supermarket nearby",
     find: (figures) => walk(figures.supermarketWalkMins),
+    ...walkTo("a supermarket"),
   },
-  gym: { label: "A gym nearby", find: (figures) => walk(figures.gymWalkMins) },
+  gym: {
+    label: "A gym nearby",
+    find: (figures) => walk(figures.gymWalkMins),
+    ...walkTo("a gym"),
+  },
 } as const satisfies Readonly<Record<string, Aspect>>;
 
 export type AspectKey = keyof typeof ASPECTS;
@@ -65,7 +117,7 @@ export interface RankedAspect extends Column {
   readonly ranks: Float32Array;
 }
 
-function rank({ values, unknown }: Column): Float32Array {
+function rank({ values, unknown, moreIsBetter }: Column): Float32Array {
   // Figures are small whole numbers, so counting them is quicker than sorting.
   const counts: number[] = [];
   let known = 0;
@@ -78,8 +130,9 @@ function rank({ values, unknown }: Column): Float32Array {
   const shares: number[] = [];
   let before = 0;
   counts.forEach((count, value) => {
-    const better = before + (count - 1) / 2;
-    shares[value] = known > 1 ? 1 - better / (known - 1) : 0.5;
+    const lower = before + (count - 1) / 2;
+    const share = known > 1 ? lower / (known - 1) : 0.5;
+    shares[value] = moreIsBetter ? share : 1 - share;
     before += count;
   });
   return Float32Array.from(values, (value) =>
