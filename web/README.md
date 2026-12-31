@@ -179,7 +179,7 @@ A figure fails only if it is over its limit twice in a row. The limits are in [`
 | Times in the browser | 40% and 15 ms |
 | Opening areas while quick trips are timed | 100% and 100 ms |
 | Engine time for a whole map | 20% |
-| Downloads | 10% |
+| Downloads | 20% |
 | Requests to the engine and map redraws | None |
 
 If a change renames something that the check clicks, update [`bench/page.mjs`](bench/page.mjs) too.

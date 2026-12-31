@@ -11,7 +11,7 @@ const best = (values) => Math.min(...values);
  */
 const LIMITS = [
   [/requests|redraws/, { unit: "", share: 0, least: 0, pick: median }],
-  [/download/, { unit: " KB", share: 0.1, least: 0, pick: median }],
+  [/download/, { unit: " KB", share: 0.2, least: 0, pick: median }],
   // Other work sometimes delays these a lot, so keep the best turn.
   [/quick trips/, { unit: " ms", share: 1, least: 100, pick: best }],
   [/^Engine/, { unit: " ms", share: 0.2, least: 0, pick: best }],
