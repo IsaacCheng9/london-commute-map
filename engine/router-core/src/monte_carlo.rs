@@ -1069,22 +1069,23 @@ pub fn explain_hex_by_ways(
     let mut access_mode = None;
     if let Some((left_out, view)) = other {
         (best, access_mode) = best_other_station(h3_index, ways, scheduled_run, mc, left_out, view);
-    }
-    for way in ways.iter().filter(|_| other.is_none()) {
-        let Some(id) = way.table.find_hex_index(h3_index) else {
-            continue;
-        };
-        let new = best_access_for_hex(id as u16, way.table, scheduled_run, mc, way.max_mins);
-        let old = best;
-        // Go by the journey alone here, as a short drive isn't a short walk.
-        let journey = |best: &HexAccessBest| (best.rank.0, best.rank.2);
-        if way.is_better(journey(&new), journey(&old)) {
-            best = new;
-            access_mode = Some(way.name);
-        }
-        if way.min_saving_mins == 0 {
-            best.p50_mins = new.p50_mins.min(old.p50_mins);
-            best.p90_mins = new.p90_mins.min(old.p90_mins);
+    } else {
+        for way in ways {
+            let Some(id) = way.table.find_hex_index(h3_index) else {
+                continue;
+            };
+            let new = best_access_for_hex(id as u16, way.table, scheduled_run, mc, way.max_mins);
+            let old = best;
+            // Go by the journey alone here, as a short drive isn't a short walk.
+            let journey = |best: &HexAccessBest| (best.rank.0, best.rank.2);
+            if way.is_better(journey(&new), journey(&old)) {
+                best = new;
+                access_mode = Some(way.name);
+            }
+            if way.min_saving_mins == 0 {
+                best.p50_mins = new.p50_mins.min(old.p50_mins);
+                best.p90_mins = new.p90_mins.min(old.p90_mins);
+            }
         }
     }
 
