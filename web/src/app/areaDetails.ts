@@ -15,19 +15,20 @@ import { createAreaPanel, type AreaActions } from "../ui/areaDetails/panel";
 import { getKnownTiming, getTiming } from "../ui/trainFrequency";
 import type { TravelOptions } from "../ui/travelMenus";
 import type { RideTiming } from "../worker/rideTiming";
-import type {
-  Backups,
-  CommuteByTime,
-  CommuteTimes,
-  EngineSource,
-  HexExplanation,
-  LastTrain,
-  NearestPlaces,
-  ReliabilityMode,
-  RentBedroomBand,
-  ResolvedPin,
-  SchoolKey,
-  WeekdayTrip,
+import {
+  hasWay,
+  type Backups,
+  type CommuteByTime,
+  type CommuteTimes,
+  type EngineSource,
+  type HexExplanation,
+  type LastTrain,
+  type NearestPlaces,
+  type ReliabilityMode,
+  type RentBedroomBand,
+  type ResolvedPin,
+  type SchoolKey,
+  type WeekdayTrip,
 } from "../worker/types";
 import {
   SupersededRequestError,
@@ -67,6 +68,8 @@ export interface AreaDetailsView {
   readonly limits: AnswerLimits;
   readonly lineStatuses?: LineStatuses;
   readonly schoolKey: SchoolKey;
+  /** Whether the reader has a car for places nearby. */
+  readonly drives: boolean;
   /** Every area's figures, to say what stands out about this one. */
   readonly areaFigures?: AppState["areaFigures"];
   readonly travel: TravelOptions;
@@ -393,6 +396,7 @@ export function createAreaDetails({
       limits: getLimits(details.h3Index),
       lineStatuses: getLineStatuses(),
       schoolKey: state.schoolKey,
+      drives: hasWay(state.accessMode, "drive"),
       areaFigures: state.areaFigures,
       travel: state,
       home: state,

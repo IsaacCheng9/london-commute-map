@@ -84,6 +84,8 @@ export interface ComparisonPanelViewState {
   readonly engineSource: EngineSource;
   readonly quickTripPlaces?: readonly PinInput[];
   readonly schoolKey?: SchoolKey;
+  /** Whether the reader has a car for places nearby. */
+  readonly drives?: boolean;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
   readonly parkingGbp?: number;

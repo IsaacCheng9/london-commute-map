@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement, Fragment } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PlaceFigure } from "../src/ui/placeFigure";
+import { PlaceFigure, formatQuickest } from "../src/ui/placeFigure";
 import type { NearestPlaces } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
 import { renderElement } from "./renderElement";
@@ -43,14 +43,14 @@ const FIGURES = [
   { id: "good_any", text: "School (Good+) 5m" },
   { id: "gp", text: "GP 4m" },
 ] as const;
-const figures = (places: NearestPlaces | undefined) =>
+const figures = (places: NearestPlaces | undefined, drives?: boolean) =>
   createElement(
     Fragment,
     null,
-    ...FIGURES.map((figure) => createElement(PlaceFigure, { ...figure, places })),
+    ...FIGURES.map((figure) => createElement(PlaceFigure, { ...figure, places, drives })),
   );
 let panel: HTMLElement;
-let showPlaces: (places: NearestPlaces | undefined) => void;
+let showPlaces: (places: NearestPlaces | undefined, drives?: boolean) => void;
 let unmount: () => void;
 const tips = () => document.querySelectorAll<HTMLElement>(".figure-tip");
 const items = () => [...tips()[0]!.querySelectorAll('ol[role="list"] > li')].map((item) => item.textContent);
@@ -67,7 +67,7 @@ beforeEach(() => {
   installPopovers();
   const shown = renderElement(figures(undefined));
   ({ root: panel, unmount } = shown);
-  showPlaces = (places) => shown.draw(figures(places));
+  showPlaces = (places, drives) => shown.draw(figures(places, drives));
   document.body.append(panel);
 });
 
@@ -107,6 +107,33 @@ it("lists three places in order, each with its link and minutes", () => {
   // The figure on the page is still the nearest park's.
   expect(button("park").textContent).toBe("Park 6m");
   expect(button("park").getAttribute("aria-description")).toBe("Unnamed park, nearest park");
+});
+
+it.each([
+  [null, "none within 5\u00a0km"],
+  [0, "<1m"],
+  [7, "7m"],
+  // Walk where both take as long.
+  [8, "8m"],
+  [9, "8m drive"],
+  [34, "13m drive"],
+  [83, "23m drive"],
+])("gives the quicker way for a walk of %o", (mins, text) => {
+  expect(formatQuickest(mins, true)).toBe(text);
+  expect(formatQuickest(mins, false)).not.toContain("drive");
+});
+
+it("lists the walk and the drive to each place for someone with a car", () => {
+  showPlaces(THREE, true);
+  button("park").click();
+  expect(items()).toEqual([
+    "Unnamed park <1m walk \u00b7 6m drive",
+    "Green Park 9m walk \u00b7 8m drive",
+    "Regent's Park 21m walk \u00b7 10m drive",
+  ]);
+  // Without the car, the open box would be out of date.
+  showPlaces(THREE);
+  expect(tips()).toHaveLength(0);
 });
 
 it("gives each school its own type and rating", () => {

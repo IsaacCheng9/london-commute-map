@@ -25,7 +25,7 @@ import {
   noiseNote,
   noiseReading,
 } from "../noiseFlood";
-import { PlaceFigure, formatPlaceMins } from "../placeFigure";
+import { PlaceFigure, formatQuickest } from "../placeFigure";
 import { SchoolOptions, describeSchool } from "../schoolOptions";
 import { getCrimeSection } from "./crime";
 import { loadingSection, type Section } from "./fold";
@@ -34,7 +34,7 @@ import { getPeopleSection } from "./people";
 
 const SEPARATOR = " \u00b7 ";
 
-/** A walking time, which names its place once that is known. */
+/** The time to a place, which names its place once that is known. */
 interface Walk {
   readonly place: PlaceKey;
   readonly text: string;
@@ -54,7 +54,7 @@ interface AreaRow {
 const join = (...parts: readonly (string | false | null)[]): string =>
   parts.filter(Boolean).join(SEPARATOR);
 
-function getAmenities(area: NeighbourhoodSummary): AreaRow {
+function getAmenities(area: NeighbourhoodSummary, drives: boolean): AreaRow {
   const walks: readonly NearbyWalk[] = [
     ["park", "Park", area.parkWalkMins],
     ...listShops(area),
@@ -63,11 +63,11 @@ function getAmenities(area: NeighbourhoodSummary): AreaRow {
   return {
     key: "amenities",
     label: "Amenities",
-    note: getAmenitiesNote(area),
+    note: getAmenitiesNote(area, drives),
     value: walks.flatMap(([place, label, mins]) =>
       mins === undefined
         ? []
-        : [{ place, text: `${label} ${formatPlaceMins(mins)}` }],
+        : [{ place, text: `${label} ${formatQuickest(mins, drives)}` }],
     ),
   };
 }
@@ -102,8 +102,9 @@ function getGoingOut({ goingOut }: NeighbourhoodSummary): AreaRow {
 function getServices(
   { schoolWalks, gpWalkMins, hospitalWalkMins }: NeighbourhoodSummary,
   schoolKey: SchoolKey,
+  drives: boolean,
 ): AreaRow {
-  const school = describeSchool(schoolWalks, schoolKey);
+  const school = describeSchool(schoolWalks, schoolKey, drives);
   const health = [
     ["gp", "GP", gpWalkMins],
     ["hospital", "Hospital", hospitalWalkMins],
@@ -111,7 +112,7 @@ function getServices(
   const healthWalks = health.flatMap(([place, label, mins]) =>
     mins === undefined
       ? []
-      : [{ place, text: `${label} ${formatPlaceMins(mins)}` }],
+      : [{ place, text: `${label} ${formatQuickest(mins, drives)}` }],
   );
   const [label, note] = !school
     ? ["Health", notes.health]
@@ -121,7 +122,7 @@ function getServices(
   return {
     key: "schools-health",
     label,
-    note,
+    note: drives ? note + notes.driving : note,
     value: [
       ...(school
         ? [
@@ -183,13 +184,17 @@ function getFlood({ floodPct }: NeighbourhoodSummary): AreaRow {
 }
 
 /** List the rows that have a figure. */
-function listRows(area: NeighbourhoodSummary, schoolKey: SchoolKey): AreaRow[] {
+function listRows(
+  area: NeighbourhoodSummary,
+  schoolKey: SchoolKey,
+  drives: boolean,
+): AreaRow[] {
   return [
-    getAmenities(area),
+    getAmenities(area, drives),
     // Older data files leave some out. Say so when only this area is unknown.
     ...(area.greenSpacePct === undefined ? [] : [getGreenSpace(area)]),
     getGoingOut(area),
-    getServices(area, schoolKey),
+    getServices(area, schoolKey, drives),
     getBroadband(area),
     getAir(area),
     ...(area.noiseDb === undefined ? [] : [getNoise(area)]),
@@ -205,16 +210,20 @@ const readRow = ({ value }: AreaRow): string =>
 function Walks({
   walks,
   places,
+  drives,
   schoolKey,
   onSchoolChange,
 }: {
   readonly walks: readonly Walk[];
   readonly places: NearestPlaces | undefined;
+  readonly drives: boolean;
   readonly schoolKey: SchoolKey;
   readonly onSchoolChange: AreaActions["onSchoolChange"];
 }) {
   return walks.map(({ place, text, schoolWalks }, index) => {
-    const figure = <PlaceFigure id={place} text={text} places={places} />;
+    const figure = (
+      <PlaceFigure id={place} text={text} places={places} drives={drives} />
+    );
     return (
       // Another kind of school takes the place of the last one, so keep the
       // same elements for it.
@@ -241,7 +250,7 @@ export function getNeighbourhoodSection(
   view: AreaDetailsView,
   { onSchoolChange }: AreaActions,
 ): Section | null {
-  const { details, schoolKey, engineSource, places } = view;
+  const { details, schoolKey, engineSource, places, drives } = view;
   const key = "neighbourhood";
   const title = "Neighbourhood";
   const crime = getCrimeSection(view);
@@ -251,7 +260,7 @@ export function getNeighbourhoodSection(
   const crimeLine =
     crime && `Crime ${crime.line![0]!.toLowerCase()}${crime.line!.slice(1)}`;
   const area = details.neighbourhood;
-  const rows = area ? listRows(area, schoolKey) : [];
+  const rows = area ? listRows(area, schoolKey, drives) : [];
   if (rows.length === 0) {
     const line = crimeLine || people?.line;
     return line === undefined ? null : { key, title, line, sections };
@@ -284,6 +293,7 @@ export function getNeighbourhoodSection(
                   <Walks
                     walks={value}
                     places={places}
+                    drives={drives}
                     schoolKey={schoolKey}
                     onSchoolChange={onSchoolChange}
                   />

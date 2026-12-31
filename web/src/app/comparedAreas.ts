@@ -10,7 +10,7 @@ import {
 } from "../ui/comparison/panel";
 import type { ControlPanel } from "../ui/controlPanel";
 import type { ShortlistPanel } from "../ui/topAreas/panel";
-import type { HexExplanation } from "../worker/types";
+import { hasWay, type HexExplanation } from "../worker/types";
 import {
   SupersededRequestError,
   type RouterWorkerClient,
@@ -428,6 +428,7 @@ export function createComparedAreas({
       engineSource: state.engineSource,
       quickTripPlaces: state.quickTripPlaces,
       schoolKey: state.schoolKey,
+      drives: hasWay(state.accessMode, "drive"),
       officeDays: state.officeDays,
       railcard: state.railcard,
       parkingGbp: state.parkingGbp,

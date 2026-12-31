@@ -57,6 +57,8 @@ export const notes = {
     "Green space is the share of land within 900 metres (about a 15-minute walk) that is public parks, woods or commons. Farmland and private gardens aren't counted.",
   shops:
     " Supermarkets are large chains such as Tesco and Lidl. Their small shops, such as Tesco Express, count as convenience stores.",
+  driving:
+    " Where driving is quicker, the time is for that instead. It is estimated from the distance, with 5 minutes to park and walk in.",
   goingOut:
     "Pubs (with bars), restaurants and caf\u00e9s are those within about a 15-minute walk. Counts of 10 or more are rounded, and OpenStreetMap misses some places.",
   school: "Estimated walking time. " + school + range,

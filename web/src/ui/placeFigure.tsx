@@ -33,8 +33,34 @@ export function formatPlaceMins(mins: number | null): string {
   return mins === 0 ? "<1m" : `${mins}m`;
 }
 
+/**
+ * Estimate the drive to a place from its walk, which covers 60 metres of the
+ * straight line in a minute. A drive takes 3.5 minutes a straight kilometre and
+ * 6 more, of which 5 are to park and walk in, as at stations. That is within 2
+ * minutes of the way by road for three in four areas, and 3 for most others.
+ */
+const estimateDrive = (walkMins: number): number =>
+  Math.round(6 + 0.21 * walkMins);
+
+/** Write the walking time, or the drive if there's a car and it is quicker. */
+export function formatQuickest(walkMins: number | null, drives: boolean): string {
+  if (!drives || walkMins === null) return formatPlaceMins(walkMins);
+  const driveMins = estimateDrive(walkMins);
+  return driveMins < walkMins ? `${driveMins}m drive` : formatPlaceMins(walkMins);
+}
+
+/** Write the walking time, and the drive beside it if there's a car. */
+const formatEachWay = (walkMins: number, drives: boolean): string =>
+  formatPlaceMins(walkMins) +
+  (drives ? ` walk \u00b7 ${estimateDrive(walkMins)}m drive` : "");
+
 /** List a place and the next nearest ones, each linked to a map of it. */
-function fillPlaceTip(tip: HTMLElement, key: PlaceKey, nearest: NearbyPlace): void {
+function fillPlaceTip(
+  tip: HTMLElement,
+  key: PlaceKey,
+  nearest: NearbyPlace,
+  drives: boolean,
+): void {
   const places = [nearest, ...(nearest.alternatives ?? [])];
   const title = document.createElement("strong");
   const kind = KINDS[key] ?? "school";
@@ -51,7 +77,9 @@ function fillPlaceTip(tip: HTMLElement, key: PlaceKey, nearest: NearbyPlace): vo
     const item = document.createElement("li");
     item.append(link);
     // Older data has one place, and its time is already on the page.
-    if (place.mins !== undefined) item.append(" ", formatPlaceMins(place.mins));
+    if (place.mins !== undefined) {
+      item.append(" ", formatEachWay(place.mins, drives));
+    }
     const detail = describeSchool(key, place);
     if (detail) {
       const small = document.createElement("small");
@@ -70,21 +98,24 @@ function PlaceButton({
   place,
   text,
   spokenName,
+  drives,
 }: {
   readonly id: PlaceKey;
   readonly place: NearbyPlace;
   readonly text: string;
   readonly spokenName: string;
+  readonly drives: boolean;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const name = namePlace(id, place);
   // Keep the latest places here, as the box is filled when it opens.
-  const latest = useRef({ id, place });
-  const contents = JSON.stringify([id, place]);
+  const latest = useRef({ id, place, drives });
+  const contents = JSON.stringify([id, place, drives]);
   useLayoutEffect(() => {
     const button = ref.current!;
     attachTip(button, (tip) => {
-      fillPlaceTip(tip, latest.current.id, latest.current.place);
+      const { id, place, drives } = latest.current;
+      fillPlaceTip(tip, id, place, drives);
       // Follow the button, so Tab leads to the link. Old browsers can't lift
       // the box above the panel, so keep it out of the panel there.
       if ("showPopover" in tip) button.after(tip);
@@ -92,7 +123,7 @@ function PlaceButton({
     });
   }, []);
   useLayoutEffect(() => {
-    latest.current = { id, place };
+    latest.current = { id, place, drives };
     // Close an open box rather than leave the last places in it. This does
     // nothing at first, as no box starts open.
     if (ref.current!.hasAttribute("aria-describedby")) closeTip();
@@ -112,23 +143,32 @@ function PlaceButton({
   );
 }
 
-/** Show a walking time, as a button once the name of its place is known. */
+/** Show the time to a place, as a button once the name of its place is known. */
 export function PlaceFigure({
   id,
   text,
   spokenName = text,
   places,
+  drives = false,
 }: {
   readonly id: PlaceKey | undefined;
   readonly text: string;
   readonly spokenName?: string;
   readonly places: NearestPlaces | undefined;
+  /** Whether to list drives too. */
+  readonly drives?: boolean;
 }) {
   const place = id && places?.[id];
   return (
     <span data-place={id ?? ""}>
       {place ? (
-        <PlaceButton id={id} place={place} text={text} spokenName={spokenName} />
+        <PlaceButton
+          id={id}
+          place={place}
+          text={text}
+          spokenName={spokenName}
+          drives={drives}
+        />
       ) : (
         text
       )}

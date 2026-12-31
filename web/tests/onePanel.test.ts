@@ -227,7 +227,8 @@ beforeEach(() => {
       };
       if (message.type === "INIT") {
         const { requestId } = message;
-        reply({ type: "INIT_READY", requestId, engineSource, hasBuses, ...extras });
+        const ready = { engineSource, hasBuses, hasDrives: true, ...extras };
+        reply({ type: "INIT_READY", requestId, ...ready });
       } else if (message.type === "COMPUTE_ISOCHRONE") {
         const found = engine.computeIsochrone(message.payload);
         const payload = { ...found, engineSource };
@@ -869,6 +870,39 @@ it("leaves unfolded filters alone when adding a place", async () => {
 });
 
 const COMPARING = `&cmp=${hatfield},${stratford}`;
+it.each([
+  ["walk", "Gym 6m", "3m / 6m", "9m / 4m / 30m", false],
+  ["walk,drive", "Gym 6m", "3m / 6m", "8m drive / 4m / 12m drive", true],
+] as const)("times places nearby for access by %s", async (access, gym, parks, health, drives) => {
+  const explain = engine.explainHex.bind(engine);
+  const neighbourhood = {
+    parkWalkMins: 3,
+    gymWalkMins: 6,
+    supermarketWalkMins: 2,
+    convenienceWalkMins: 1,
+    schoolWalks: { good_any: 9 },
+    gpWalkMins: 4,
+    hospitalWalkMins: 30,
+  };
+  const spy = vi.spyOn(engine, "explainHex").mockImplementation((...args) => ({
+    ...explain(...args),
+    neighbourhood,
+  }));
+  await open(`?hex=${hatfield}${COMPARING}&access=${access}`);
+  const details = el('[data-section="neighbourhood"]').textContent;
+  expect(details).toContain(gym);
+  expect(details!.includes("Hospital 12m drive")).toBe(drives);
+  const cells = (metric: string) =>
+    [...document.querySelectorAll(`tr[data-metric="${metric}"] td`)].map(
+      (cell) => cell.textContent,
+    );
+  expect(cells("amenities")).toEqual([parks, parks]);
+  expect(cells("school-health")).toEqual([health, health]);
+  const note = el('[data-metric="group-Neighbourhood"] .figure-info');
+  expect(note.getAttribute("aria-description")!.includes("driving")).toBe(drives);
+  spy.mockRestore();
+});
+
 it.each([
   ["wide", "compact", "", "#cutoff-slider", ".control-panel__mobile-toggle"],
   ["wide", "compact", COMPARING, ".inspector-card__compare", ".comparison-tray__close"],

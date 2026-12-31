@@ -25,8 +25,13 @@ export const listShops = ({
         ["convenience", "Convenience store", convenienceWalkMins],
       ];
 
-export const getAmenitiesNote = (area: NeighbourhoodSummary): string =>
-  notes.amenities + (area.convenienceWalkMins === undefined ? "" : notes.shops);
+export const getAmenitiesNote = (
+  area: NeighbourhoodSummary,
+  drives: boolean,
+): string =>
+  notes.amenities +
+  (area.convenienceWalkMins === undefined ? "" : notes.shops) +
+  (drives ? notes.driving : "");
 
 /**
  * Round a count of 10 or more to the nearest 5, or 50 from 100, as the map

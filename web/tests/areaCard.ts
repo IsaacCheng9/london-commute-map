@@ -78,6 +78,7 @@ export class TestCard {
       limits: { maxCutoffMins: 60, maxRentGbp, fitsOthers: true, pending: false },
       lineStatuses,
       schoolKey: DEFAULT_SCHOOL_KEY,
+      drives: false,
       travel: { officeDays: 5, railcard: "none", parkingGbp: DEFAULT_PARKING_GBP },
       home: { home: null },
       commuteByTime: null,

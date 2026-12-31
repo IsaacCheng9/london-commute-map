@@ -7,7 +7,7 @@ import {
   type SchoolWalks,
 } from "../worker/types";
 import { classNames } from "./classNames";
-import { formatPlaceMins } from "./placeFigure";
+import { formatQuickest } from "./placeFigure";
 
 // Follow the two halves of a SchoolKey. Offer each choice only when the data
 // can answer its "needs" key.
@@ -71,6 +71,7 @@ function resolveChoice(
 export function describeSchool(
   walks: SchoolWalks | undefined,
   wanted: SchoolKey = DEFAULT_SCHOOL_KEY,
+  drives = false,
 ): {
   readonly key: SchoolKey;
   readonly label: string;
@@ -83,7 +84,7 @@ export function describeSchool(
   return {
     key,
     label: nameSchool(key),
-    value: formatPlaceMins(mins),
+    value: formatQuickest(mins, drives),
   };
 }
 

@@ -27,7 +27,7 @@ import {
   noiseReading,
 } from "../noiseFlood";
 import { PEOPLE_ROWS, joinShares } from "../peopleNearby";
-import { PlaceFigure, formatPlaceMins } from "../placeFigure";
+import { PlaceFigure, formatQuickest } from "../placeFigure";
 import { SchoolOptions, describeSchool } from "../schoolOptions";
 import type { Column } from "./columns";
 import type { ComparisonPanelViewState } from "./panel";
@@ -62,16 +62,20 @@ type Walk = readonly [
   spokenName: string,
 ];
 
-const formatWalk = (mins: number | null | undefined): string =>
-  mins === undefined ? "\u2014" : formatPlaceMins(mins);
+const formatTime = (
+  mins: number | null | undefined,
+  drives: boolean,
+): string => (mins === undefined ? "\u2014" : formatQuickest(mins, drives));
 
 /** Show walking times that name their places, separated by slashes. */
 function Walks({
   walks,
   places,
+  drives,
 }: {
   readonly walks: readonly Walk[];
   readonly places: NearestPlaces | undefined;
+  readonly drives: boolean;
 }) {
   return (
     <span className="comparison-cell__value">
@@ -84,6 +88,7 @@ function Walks({
             text={text}
             spokenName={`${spokenName} ${text}`}
             places={places}
+            drives={drives}
           />
         </Fragment>
       ))}
@@ -101,18 +106,32 @@ function walksRow(
   times: readonly (keyof NeighbourhoodSummary)[],
   listWalks: (area: NeighbourhoodSummary) => readonly Walk[],
   getPlaces: GetPlaces | undefined,
+  drives: boolean,
 ): Row | false {
   const figures = columns.map(({ hexId, exp }): Figure | null => {
     const area = exp?.neighbourhood;
     if (!area || times.every((time) => area[time] === undefined)) return null;
-    const walks = <Walks walks={listWalks(area)} places={getPlaces?.(hexId)} />;
+    const walks = (
+      <Walks
+        walks={listWalks(area)}
+        places={getPlaces?.(hexId)}
+        drives={drives}
+      />
+    );
     return { value: walks };
   });
   return figures.some(Boolean) && { ...row, figures };
 }
 
-const listShopWalks = (area: NeighbourhoodSummary): readonly Walk[] =>
-  listShops(area).map(([key, label, mins]) => [key, formatWalk(mins), label]);
+const listShopWalks = (
+  area: NeighbourhoodSummary,
+  drives: boolean,
+): readonly Walk[] =>
+  listShops(area).map(([key, label, mins]) => [
+    key,
+    formatTime(mins, drives),
+    label,
+  ]);
 
 /** Read a figure from each area, and leave out the row if none has one. */
 function figuresRow(
@@ -177,13 +196,14 @@ const listPeopleRows = (
 /** Explain most of the group's figures in one note. */
 export function getNeighbourhoodNote(
   columns: readonly Column[],
+  drives: boolean,
   getPeople?: GetPeople,
 ): string {
   const areas = columns.flatMap(({ exp }) => exp?.neighbourhood ?? []);
   // Explain a figure if any of the areas has it.
   const all: NeighbourhoodSummary = Object.assign({}, ...areas);
   return [
-    getAmenitiesNote(all),
+    getAmenitiesNote(all, drives),
     ...(hasFigure(columns, "greenSpacePct") ? [notes.green] : []),
     ...(areas.some(({ goingOut }) => goingOut) ? [notes.goingOut] : []),
     getBroadbandNote(all),
@@ -200,7 +220,7 @@ export function listNeighbourhoodRows(
   getPlaces: GetPlaces | undefined,
   getPeople?: GetPeople,
 ): readonly (Row | false)[] {
-  const { schoolKey = DEFAULT_SCHOOL_KEY } = view;
+  const { schoolKey = DEFAULT_SCHOOL_KEY, drives = false } = view;
   const schoolWalks = columns
     .map(({ exp }) => exp?.neighbourhood?.schoolWalks)
     .find(Boolean);
@@ -239,11 +259,12 @@ export function listNeighbourhoodRows(
         ? ["parkWalkMins", "gymWalkMins"]
         : ["parkWalkMins", "supermarketWalkMins", "gymWalkMins"],
       (area) => [
-        ["park", formatWalk(area.parkWalkMins), "Park"],
-        ...(hasStores ? [] : listShopWalks(area)),
-        ["gym", formatWalk(area.gymWalkMins), "Gym"],
+        ["park", formatTime(area.parkWalkMins, drives), "Park"],
+        ...(hasStores ? [] : listShopWalks(area, drives)),
+        ["gym", formatTime(area.gymWalkMins, drives), "Gym"],
       ],
       getPlaces,
+      drives,
     ),
     figuresRow(
       { metric: "green", label: "Green space", hint: "of nearby land" },
@@ -257,8 +278,9 @@ export function listNeighbourhoodRows(
       { metric: "shops", label: "Supermarket / Convenience store" },
       columns,
       ["convenienceWalkMins"],
-      listShopWalks,
+      (area) => listShopWalks(area, drives),
       getPlaces,
+      drives,
     ),
     figuresRow(
       {
@@ -280,7 +302,7 @@ export function listNeighbourhoodRows(
       {
         metric: "school-health",
         label: `${schoolLabel} / GP / Hospital`,
-        note: notes.services,
+        note: drives ? notes.services + notes.driving : notes.services,
         labelContent: (
           <>
             <span>{schoolLabel}</span>
@@ -298,14 +320,15 @@ export function listNeighbourhoodRows(
       columns,
       ["schoolWalks", "gpWalkMins", "hospitalWalkMins"],
       (area) => {
-        const school = describeSchool(area.schoolWalks, schoolKey);
+        const school = describeSchool(area.schoolWalks, schoolKey, drives);
         return [
           [school?.key, school?.value ?? "\u2014", `${school?.label}`],
-          ["gp", formatWalk(area.gpWalkMins), "GP"],
-          ["hospital", formatWalk(area.hospitalWalkMins), "Hospital"],
+          ["gp", formatTime(area.gpWalkMins, drives), "GP"],
+          ["hospital", formatTime(area.hospitalWalkMins, drives), "Hospital"],
         ];
       },
       getPlaces,
+      drives,
     ),
     figuresRow(
       { metric: "broadband", label: speeds.join(" / ") },
