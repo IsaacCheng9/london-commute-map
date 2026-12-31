@@ -18,7 +18,7 @@ const gigabit =
 
 export const notes = {
   times:
-    "Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer.",
+    "Counted door to door, from leaving to arriving. To work, it is the shortest journey that arrives in the 30 minutes up to your chosen time. Home, it is the shortest that leaves work in the 30 minutes after it. If there is none, it is the closest journey before or after. Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. They have no time if such a day gets you to work over 45 minutes after your chosen time, or home over 90 minutes later than planned.",
   reach:
     "How many areas (map hexagons) meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
   commute:
@@ -56,7 +56,7 @@ export const notes = {
   no2:
     "NO\u2082 is nitrogen dioxide, a gas from sources such as traffic, where lower is better. The World Health Organization (WHO) guideline is 10 and the UK limit is 40.",
   saturdayHome:
-    "Home from Soho is the door-to-door time leaving at 23:30 on a Saturday. It is always the timetabled time, because delays that late aren't known.",
+    "Home from Soho is the door-to-door time of the first journey home from 23:30 on a Saturday. It is always the timetabled time, because delays that late aren't known.",
 };
 
 /** Say why an area has no quick trip times. */
@@ -89,7 +89,7 @@ export function describeTrips(
     return {
       mode: "scheduled",
       hint: "Saturday by 14:00",
-      note: "Door-to-door times on a Saturday with no delays, arriving by 14:00. They are always the timetabled times, because Saturday delays aren't known. Trips of more than two hours show as 2h+.",
+      note: "Door-to-door times on a Saturday with no delays, arriving by 14:00. They are always the timetabled times, because Saturday delays aren't known. The timetable starts at 12:00, so a trip of over 90 minutes may have a shorter one that starts earlier.",
       format: formatSaturdayTripMins,
     };
   }
@@ -104,6 +104,19 @@ export function describeTrips(
     note: `Door-to-door times ${times}`,
     format: formatQuickTripMins,
   };
+}
+
+/**
+ * Say why an area has no P90 time, or no P50 either. The limits match those on late
+ * journeys in the engine's raptor.rs.
+ */
+export function tooLateNote(noP50: boolean, homebound: boolean): string {
+  const late = homebound
+    ? "getting home over 90 minutes later than planned"
+    : "reaching work over 45 minutes after your chosen time";
+  return noP50
+    ? `P50 and P90 have no time because even a typical day means ${late}, or not at all.`
+    : `P90 has no time because a bad day means ${late}, or not at all.`;
 }
 
 /** Explain every figure under Monthly cost, with a paragraph for each. */

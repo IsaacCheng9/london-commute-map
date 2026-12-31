@@ -3,7 +3,7 @@ import {
   buildAirConditioningLine,
 } from "./airConditioning";
 import { buildCrowdingLine, crowdingNote } from "./crowding";
-import { describeTrips, explain, hints, notes, costNote, airReading, lineNote, tripsStatusText } from "./figureInfo";
+import { describeTrips, explain, hints, notes, costNote, airReading, lineNote, tooLateNote, tripsStatusText } from "./figureInfo";
 import { buildFold, readOpenFolds, rememberFold, setFoldSummary } from "./fold";
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
@@ -622,7 +622,12 @@ export class HexInspectorCard {
             ? "Same time"
             : `${Math.abs(diff)} min ${diff > 0 ? "longer" : "shorter"}`;
       } else {
-        delta.textContent = mode === "scheduled" ? "Timetable" : "\u2014";
+        delta.textContent =
+          mode === "scheduled"
+            ? "Timetable"
+            : explanation.scheduledMins === null
+              ? "\u2014"
+              : "Too late to time";
       }
     }
     this.setMode(activeMode);
@@ -794,6 +799,7 @@ export class HexInspectorCard {
     legsTitle.textContent = `Workplace A: ${pinA.label}`;
     if (pinB) legsSection.append(legsTitle);
     legsSection.append(
+      this.renderLeaveArrive(explanation.leaveArriveMins),
       this.renderLegList(
         pinA,
         homebound,
@@ -829,6 +835,7 @@ export class HexInspectorCard {
       legsBTitle.textContent = `Workplace B: ${pinB.label}`;
       legsBSection.append(
         legsBTitle,
+        this.renderLeaveArrive(explanation.pinBLeaveArriveMins),
         this.renderLegList(
           pinB,
           homebound,
@@ -859,6 +866,13 @@ export class HexInspectorCard {
     driverSection.append(notice);
 
     const { legs, pinBLegs = [], p90Mins, scheduledMins } = explanation;
+    const isTooLate = p90Mins === null && scheduledMins !== null;
+    if (isTooLate) {
+      const reason = document.createElement("p");
+      reason.className = "inspector-disclosure__text";
+      reason.textContent = tooLateNote(explanation.p50Mins === null, homebound);
+      driverSection.prepend(reason);
+    }
     const modes = [...legs, ...pinBLegs].flatMap(({ mode }) => mode ?? []);
     const hasCrowding = !demo && modes.length > 0;
     const airConditioning = demo ? "" : buildAirConditioningLine(explanation);
@@ -866,7 +880,9 @@ export class HexInspectorCard {
 
     const reliabilityLine =
       p90Mins === null || scheduledMins === null
-        ? "No delay estimate"
+        ? isTooLate
+          ? "A bad day (P90) is too late to time"
+          : "No delay estimate"
         : `A bad day (P90) adds ${Math.max(0, p90Mins - scheduledMins)} min`;
     const journeysTitle = pinB ? "Journeys" : journeyTitle;
     const sections = loading
@@ -1651,6 +1667,16 @@ export class HexInspectorCard {
       }
     }
     return Number.isFinite(maxP90) ? maxP90 : null;
+  }
+
+  private renderLeaveArrive(
+    times: readonly [number, number] | undefined,
+  ): HTMLParagraphElement | string {
+    if (!times) return "";
+    const line = document.createElement("p");
+    line.className = "inspector-disclosure__text leave-arrive";
+    line.textContent = `Leave ${formatClockMins(times[0])}, arrive ${formatClockMins(times[1])} with no delays`;
+    return line;
   }
 
   private renderWalkAlternative(

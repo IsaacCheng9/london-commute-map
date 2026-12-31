@@ -440,6 +440,55 @@ describe("routerWorker message handler", () => {
     expect(normal).not.toHaveProperty("normalRoute");
   });
 
+  it("says when each scheduled journey leaves and arrives, counting the office walk", async () => {
+    const { handler, messages, router } = await setupWasm();
+    const explain = router.explain_hex_with_access.getMockImplementation()!;
+    // Hubs have no walk, so drop the workplace a few minutes from a station.
+    const [lat, lng] = cellToLatLng(first);
+    const pinA = { label: "Custom", lat, lng };
+    const ask = async (
+      trip: "morning" | "evening",
+      times: { departure_mins?: number; scheduled_mins: number },
+      h3Index = second,
+    ) => {
+      router.explain_hex_with_access.mockImplementation((...args) => ({
+        ...explain(...args),
+        h3_index: BigInt("0x" + h3Index),
+        ...times,
+      }));
+      await handler({
+        type: "EXPLAIN_HEX",
+        requestId: 4,
+        h3Index,
+        mode: "p90",
+        trip,
+        pinA,
+        pinB: kingsCrossPin,
+      });
+      const last = messages.at(-1)!;
+      if (last.type !== "EXPLAIN_RESULT") throw new Error("No explanation");
+      const { leaveArriveMins, pinBLeaveArriveMins, legs } = last.explanation;
+      return { a: leaveArriveMins, b: pinBLeaveArriveMins, legs: legs.length };
+    };
+    // Leave home at 08:09 and reach the station at 08:39, 4 minutes away.
+    expect(
+      await ask("morning", { departure_mins: 489, scheduled_mins: 30 }),
+    ).toEqual({ a: [489, 523], b: [489, 519], legs: 1 });
+    // A train leaving at 17:40 means leaving the office at 17:36.
+    expect(
+      await ask("evening", { departure_mins: 1060, scheduled_mins: 30 }),
+    ).toEqual({ a: [1056, 1090], b: [1060, 1090], legs: 1 });
+    // Give no times where walking all the way is quicker.
+    expect(
+      await ask("morning", { departure_mins: 489, scheduled_mins: 30 }, first),
+    ).toMatchObject({ a: undefined, b: [489, 519] });
+    // Give no times without a train to take.
+    expect(await ask("morning", { scheduled_mins: 65535 })).toMatchObject({
+      a: undefined,
+      b: undefined,
+    });
+  });
+
   it("leaves the office at 17:30 for evening trips, after the walk to the station", async () => {
     const { handler, messages, router } = await setupWasm();
     const [lat, lng] = cellToLatLng(first);

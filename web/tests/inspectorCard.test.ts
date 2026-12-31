@@ -1242,6 +1242,59 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(container.querySelector(".inspector-driver__note")).toBeNull();
   });
 
+  it("says why a journey has no P90, wherever the P90 would be", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const text = (times: Partial<HexExplanation>, trip: "morning" | "evening") => {
+      card.render(makeExplanation(times), "p90", trip, PIN_A, null, "wasm");
+      return container.textContent;
+    };
+    const late = text({ p90Mins: null }, "morning");
+    expect(late).toContain("Too late to time");
+    expect(late).toContain("A bad day (P90) is too late to time");
+    expect(late).toContain(
+      "P90 has no time because a bad day means reaching work over 45 minutes after your chosen time, or not at all.",
+    );
+    expect(text({ p50Mins: null, p90Mins: null }, "evening")).toContain(
+      "P50 and P90 have no time because even a typical day means getting home over 90 minutes later than planned, or not at all.",
+    );
+    // An area that no train serves has no late journey to explain.
+    const none = { scheduledMins: null, p50Mins: null, p90Mins: null };
+    for (const times of [{}, none]) {
+      expect(text(times, "morning")).not.toMatch(/too late|no time because/i);
+    }
+  });
+
+  it("says when to leave and arrive above each journey, if known", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const lines = (overrides: Partial<HexExplanation>, pinB = PIN_B) => {
+      card.render(
+        makeExplanation(overrides),
+        "p90",
+        "morning",
+        PIN_A,
+        pinB,
+        "wasm",
+      );
+      return [...container.querySelectorAll(".leave-arrive")].map((line) => [
+        line.textContent,
+        line.nextElementSibling?.className,
+      ]);
+    };
+    expect(
+      lines({
+        leaveArriveMins: [489, 523],
+        pinBLeaveArriveMins: [475, 531],
+        pinBLegs: makeExplanation().legs,
+      }),
+    ).toEqual([
+      ["Leave 08:09, arrive 08:43 with no delays", "leg-list"],
+      ["Leave 07:55, arrive 08:51 with no delays", "leg-list"],
+    ]);
+    expect(lines({ pinBLegs: makeExplanation().legs })).toEqual([]);
+  });
+
   it("shows the cushioned-delay note when any displayed transit leg exceeds journey spread even if another leg is named as the reliability driver", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
