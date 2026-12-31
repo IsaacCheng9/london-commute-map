@@ -1815,6 +1815,7 @@ describe("ComparisonPanel explanations", () => {
     expect(shown()).toContain("crowding");
     full.mockRestore();
     group("Journey").click();
+    panel.update({ ...view });
     expect(shown()).toEqual(closed);
     expect(localStorage.getItem("lcm.openSections.v1")).toBe("[]");
     // Once saving works again, follow what other tabs choose.

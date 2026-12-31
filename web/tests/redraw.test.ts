@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { explain } from "../src/ui/figureInfo";
 import { hold, make, redraw } from "../src/ui/redraw";
 
 const root = document.createElement("main");
@@ -98,5 +99,22 @@ describe("redraw", () => {
     draw(make("span", "", make("button", "place", "Park 6m")));
     expect(tip.isConnected).toBe(true);
     expect(find("button").getAttribute("aria-describedby")).toBe("figure-tip");
+  });
+
+  it("closes a note when its button has something new to say", () => {
+    const label = (text: string) => {
+      const element = make("p", "", "Journey");
+      explain(element, text);
+      return element;
+    };
+    const tip = () => document.querySelector(".figure-tip")?.textContent;
+    draw(label("Every 30 min"));
+    find("button").focus();
+    draw(label("Every 30 min"));
+    expect(tip()).toBe("Every 30 min");
+    draw(label("Every 10 min"));
+    expect(tip()).toBeUndefined();
+    find("button").click();
+    expect(tip()).toBe("Every 10 min");
   });
 });

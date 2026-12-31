@@ -1,4 +1,5 @@
 /** Draw part of a page again, changing only what differs from last time. */
+import { closeTip } from "./figureInfo";
 
 /** The elements that stand-ins are for. */
 const held = new WeakMap<Node, Element>();
@@ -46,8 +47,9 @@ function canBecome(old: Node, next: Node): boolean {
   return (
     old.classList[0] === next.classList[0] &&
     old.dataset.section === next.dataset.section &&
-    // This will fill itself in, so it must be the one on the page.
-    !("pending" in next.dataset)
+    // What will fill itself in must be the one on the page, and must not
+    // become something else, which it would then write over.
+    !("pending" in old.dataset || "pending" in next.dataset)
   );
 }
 
@@ -61,6 +63,10 @@ function update(old: Node, next: Node): void {
   }
   for (const { name, value } of next.attributes) {
     if (!READERS.has(name) && old.getAttribute(name) !== value) {
+      // Close an open note rather than leave its old words on screen.
+      if (name === "aria-description" && old.hasAttribute("aria-describedby")) {
+        closeTip();
+      }
       old.setAttribute(name, value);
     }
   }
