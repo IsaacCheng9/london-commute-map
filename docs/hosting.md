@@ -157,13 +157,13 @@ Confirm:
 
 ## 5. Trains in the weekly refresh
 
-[snapshot-refresh.yml](../.github/workflows/snapshot-refresh.yml) adds Elizabeth line, Overground and National Rail trains to each scheduled snapshot. [Permission to republish the timetable](../README.md#data-sources) hasn't been confirmed.
+[snapshot-refresh.yml](../.github/workflows/snapshot-refresh.yml) adds Elizabeth line, Overground and National Rail trains to each scheduled snapshot.
 
 ### Turn trains off
 
 Change `build_rail="true"` to `build_rail="false"` in the `else` branch for scheduled runs, and push to `main`. Trains leave the live map at the next scheduled refresh. To remove them straight away, also run **Snapshot Refresh** from the **Actions** tab with `build_rail` and `dry_run` off. Areas that only trains reach then lose their routes.
 
-The website needs no change, because it describes whichever transport the snapshot contains. Older dated snapshots in R2 (`snapshots/<id>/`) still contain trains, so delete those too if the data has to come down.
+The website needs no change, because it describes whichever transport the snapshot contains. Older dated snapshots in R2 (`snapshots/<id>/`) still contain trains, so delete those too if you want none left.
 
 ### If the train timetable can't be downloaded
 
@@ -173,23 +173,23 @@ GitHub deletes copies [unused for 7 days](https://docs.github.com/en/actions/ref
 
 ### If TfL's timetables can't be downloaded
 
-TfL sometimes refuses downloads from GitHub. The refresh then uses the copy in R2 at `inputs/tfl/journey-planner-timetables.zip`, and the run summary says so. If every Tube and DLR timetable in that copy has ended, the refresh fails and the live map stays as it was.
+If a download fails, the refresh uses the copy in R2 at `inputs/tfl/journey-planner-timetables.zip`, and the run summary says so. If every Tube and DLR timetable in that copy has ended, the refresh fails and the live map stays as it was.
 
-The copy only changes when you publish from a machine that can reach TfL, with `--upload-tfl-archive-to-r2` added to your usual [`refresh_snapshot.py`](../scripts/refresh_snapshot.py) command. The [weekly check](#6-figures-that-need-checking) fails once the copy is more than four weeks old. TfL replaces its timetables about once a week and lists temporary changes about three weeks ahead, so by then the copy knows of no current ones.
+The copy only changes when you publish from your own machine, with `--upload-tfl-archive-to-r2` added to your usual [`refresh_snapshot.py`](../scripts/refresh_snapshot.py) command. The [weekly check](#6-figures-that-need-checking) fails once the copy is more than four weeks old. TfL replaces its timetables about once a week and lists temporary changes about three weeks ahead, so by then the copy knows of no current ones.
 
 ### If Ofcom's broadband figures can't be downloaded
 
-Ofcom also refuses downloads from GitHub. The refresh then keeps the broadband figures from the last published map and rebuilds the rest, such as council tax and schools. Areas without a published figure stay blank, and the run summary says that the figures were kept. If there is no published file, the new map has no neighbourhood figures. If the file is damaged, the refresh fails and the live map stays as it was.
+If the download fails, the refresh keeps the broadband figures from the last published map and rebuilds the rest, such as council tax and schools. Areas without a published figure stay blank, and the run summary says that the figures were kept. If there is no published file, the new map has no neighbourhood figures. If the file is damaged, the refresh fails and the live map stays as it was.
 
-A published map older than version 6 of `neighbourhood.bin` has gigabit but not 100 or 30 Mbps, so those two stay unknown until you publish from a machine that can reach Ofcom.
+A published map older than version 6 of `neighbourhood.bin` has gigabit but not 100 or 30 Mbps, so those two stay unknown until you publish from your own machine.
 
-Ofcom updates its figures twice a year. To use new ones, change the link in [`neighbourhood.py`](../etl/src/commute_etl/neighbourhood.py) and publish from a machine that can reach Ofcom. Later refreshes keep them.
+Ofcom updates its figures twice a year. To use new ones, change the link in [`neighbourhood.py`](../etl/src/commute_etl/neighbourhood.py) and publish from your own machine. Later refreshes keep them.
 
 ### If new rents or sold prices can't be built
 
 The refresh builds both each week from the newest ONS and HM Land Registry files. If one can't be downloaded, looks damaged or incomplete, or is older than the published one, it keeps all the published rents and sold prices and updates the rest of the map. Newly reachable areas then have no rent until a later refresh works. The run summary says that they were kept, and the log gives the reason. When councils are reorganised, as Surrey's will be in April 2027, this can last until ONS uses the same council codes in its rents and its postcode directory. Wait for ONS in that case. If sales have really fallen below 250,000 in 22 months, lower `_MIN_SALES` in [`newest_rents.py`](../etl/src/commute_etl/newest_rents.py).
 
-If a download is refused for more than a few weeks, publish from a machine that can reach both sites, with `--build-rents`, `--build-neighbourhood` and `--neighbourhood-onspd latest` in your usual [`refresh_snapshot.py`](../scripts/refresh_snapshot.py) command, or [build them by hand](../etl/README.md#by-hand).
+If a download fails for more than a few weeks, publish from your own machine, with `--build-rents`, `--build-neighbourhood` and `--neighbourhood-onspd latest` in your usual [`refresh_snapshot.py`](../scripts/refresh_snapshot.py) command, or [build them by hand](../etl/README.md#by-hand).
 
 ## 6. Figures that need checking
 

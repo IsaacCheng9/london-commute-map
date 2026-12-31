@@ -1,8 +1,8 @@
 name: Journey Times Check
 
 # Fail when the map's journey times have moved away from TfL's, because GitHub
-# emails about failed runs. Keep this apart from Snapshot Refresh, so that TfL
-# refusing to answer never stops the map from updating.
+# emails about failed runs. Keep this apart from Snapshot Refresh, so that a
+# missing answer never stops the map from updating.
 on:
   schedule:
     # The 2nd of each month at 10:15 UTC, when TfL's planner is up.

@@ -132,7 +132,7 @@ def ask_tfl(journeys: Sequence[Journey], day: date) -> list[dict[str, Any]]:
     """Return TfL's answer for each journey.
 
     Raises:
-        CannotCheckError: If TfL keeps refusing.
+        CannotCheckError: If TfL gives no usable answer.
     """
     key = os.environ.get("TFL_APP_KEY", "").strip()
     answers = []

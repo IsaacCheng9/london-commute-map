@@ -701,9 +701,9 @@ def select_target_dates(
         saturday_override: Optional explicit Saturday date.
         rail_feed: Optional gb-transit GTFS zip. Avoids its holidays and
             engineering work, and rejects overrides that fall on them.
-        stored_copy: Whether the archive is the copy in R2, used because TfL
-            refused the download. Nobody chose its age, so rejects it once
-            its timetables have ended instead of going back to past dates.
+        stored_copy: Whether the archive is the copy in R2, used because the
+            download failed. Nobody chose its age, so rejects it once its
+            timetables have ended instead of going back to past dates.
 
     Returns:
         Tuple of `(weekday, saturday, skipped_modes)`, where `skipped_modes`
@@ -744,8 +744,8 @@ def select_target_dates(
         if ends and max(ends) < ref_today:
             raise ValueError(
                 f"The stored copy of TfL's timetables ended on {max(ends)}. "
-                "Publish a newer one with --upload-tfl-archive-to-r2 from a "
-                "machine that can reach tfl.gov.uk"
+                "Publish a newer one with --upload-tfl-archive-to-r2 from "
+                "your own machine"
             )
     first_error: ValueError | None = None
     # Try every mode first, then leave out as few optional modes as possible.
@@ -818,8 +818,7 @@ def resolve_rail_feed(
 
     Try the newest releases first, because the feed is not built every night.
     Fall back to the last good copy in the cache if none of them can be used.
-    Never copy the feed to R2, whose files may be public, because its licence
-    may not allow that.
+    Never copy the feed itself to R2, whose files may be public.
 
     Args:
         spec: `latest`, or a local zip path.
@@ -1877,8 +1876,8 @@ def _resolve_broadband_coverage(
 ) -> str | None:
     """Pre-fetch Ofcom's coverage, or keep the published map's if that fails.
 
-    Ofcom refuses downloads from GitHub. Without this, that one refusal would
-    stop council tax, schools and every other neighbourhood figure updating.
+    Without this, one failed download would stop council tax, schools and
+    every other neighbourhood figure updating.
 
     Args:
         source: Coverage path or URL, or None for the default URL.
@@ -3735,8 +3734,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Add the Elizabeth line, Overground and National Rail from "
-            "gb-transit: 'latest' or a local zip path (default: leave out). "
-            "Permission to republish this timetable has not been confirmed."
+            "gb-transit: 'latest' or a local zip path (default: leave out)."
         ),
     )
     parser.add_argument(
