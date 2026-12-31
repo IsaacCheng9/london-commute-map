@@ -6,6 +6,7 @@ import { viewLines } from "../ui/figureInfo";
 import type { ShortlistPanel } from "../ui/shortlistPanel";
 import { TflStatusPoller, type TflStatusSnapshot } from "../ui/tflStatus";
 import { TflStatusControl } from "../ui/tflStatusControl";
+import type { MapTotals } from "./mapTotals";
 import { state } from "./store";
 import { isMobileViewport } from "./viewport";
 
@@ -14,6 +15,7 @@ export type LineStatuses = TflStatusSnapshot["byLine"];
 export interface StatusPillsNeeds {
   readonly bannerHost: HTMLElement;
   readonly mapController: Pick<CommuteMapController, "setLiveStatuses">;
+  readonly totals: Pick<MapTotals, "drawnMode">;
   readonly controlPanel: Pick<ControlPanel, "closeSavedPopover">;
   readonly shortlistPanel: Pick<ShortlistPanel, "collapse">;
   /** Mark disrupted lines in the area details, if they are open. */
@@ -28,6 +30,7 @@ export type StatusPills = ReturnType<typeof createStatusPills>;
 export function createStatusPills({
   bannerHost,
   mapController,
+  totals,
   controlPanel,
   shortlistPanel,
   showLineStatuses,
@@ -113,7 +116,7 @@ export function createStatusPills({
       tflStatusControl.closePopover();
     },
     refreshStatusPills(): void {
-      viewLine.textContent = viewLines[state.mode];
+      viewLine.textContent = viewLines[totals.drawnMode];
       viewLine.hidden =
         state.overlayMode !== "commute" ||
         state.interactionMode !== "inspect" ||

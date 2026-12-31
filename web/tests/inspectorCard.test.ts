@@ -2676,6 +2676,32 @@ describe("HexInspectorCard sections", () => {
     },
   );
 
+  it("sums up a route to two workplaces, and one that walks between stops", () => {
+    const root = document.createElement("aside");
+    const between = { ...makeExplanation().legs[0]!, mode: undefined };
+    new HexInspectorCard(root, () => {}).render(
+      makeExplanation({
+        legs: [between],
+        pinAWalkMins: 9,
+        pinAOfficeWalkMins: 0,
+        pinAAccessMode: "cycle",
+        pinBLegs: [],
+        pinBWalkMins: 12,
+        pinBOfficeWalkMins: 4,
+        pinBAccessMode: "drive",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      PIN_B,
+      "wasm",
+    );
+    const summary = root.querySelector('[data-section="journey"] > summary')!;
+    expect(summary.textContent).toContain(
+      "A: Cycle, then walk \u00b7 B: Drive, then walk",
+    );
+  });
+
   it("starts closed, with a summary in each heading and the listings in view", () => {
     const { root, card, open } = mount();
     expect(open()).toEqual([]);

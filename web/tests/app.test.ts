@@ -283,7 +283,21 @@ describe("application routing and map interactions", () => {
       "Showing a bad day: 9 in 10 journeys are quicker",
     );
     document.querySelectorAll<HTMLElement>(".horizon-pill")[0]!.click();
+    // The map keeps its old colours until the new times arrive.
+    expect(line.textContent).toBe(
+      "Showing a bad day: 9 in 10 journeys are quicker",
+    );
+    await route();
+    expect(line.hidden).toBe(false);
     expect(line.textContent).toBe("Showing the timetable, with no delays");
+    el(".pin-drop-btn").click();
+    expect(line.hidden).toBe(true);
+    el(".map-pick-banner__cancel").click();
+    expect(line.hidden).toBe(false);
+    chooseTrip("evening");
+    expect(line.hidden).toBe(true);
+    await route();
+    expect(line.hidden).toBe(false);
     // The line is about times, so leave it out when the colours are not.
     el('[data-overlay-mode="rent"]').click();
     expect(line.hidden).toBe(true);

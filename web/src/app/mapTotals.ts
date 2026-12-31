@@ -5,7 +5,7 @@ import type { CommuteMapController } from "../map/mapController";
 import type { AppState } from "../state/appState";
 import type { CostChart } from "../ui/costChart";
 import { getAreaTotals } from "../ui/monthlyCost";
-import type { AreaTravel } from "../worker/types";
+import type { AreaTravel, ReliabilityMode } from "../worker/types";
 import {
   SupersededRequestError,
   type RouterWorkerClient,
@@ -47,6 +47,7 @@ export function createMapTotals({
   // Areas with a known monthly total, or null until something needs them.
   let areaTotals: ReadonlyMap<string, number> | null = null;
   let totalsDrawn = false;
+  let drawnMode = state.mode;
   let oldTotalsTimer: number | undefined;
   let travelSeq = 0;
 
@@ -178,6 +179,7 @@ export function createMapTotals({
       upTo: state.areaTravel?.upTo,
     });
     totalsDrawn = areaTotals !== null;
+    drawnMode = state.mode;
     mapController.setHexData(hexes);
     updateChart({ ...state, hexes });
     refreshControlPanel(only);
@@ -193,6 +195,10 @@ export function createMapTotals({
     /** Whether the totals are on the map, not only worked out. */
     get totalsDrawn(): boolean {
       return totalsDrawn;
+    },
+    /** The kind of day on the map, which can lag behind the chosen one. */
+    get drawnMode(): ReliabilityMode {
+      return drawnMode;
     },
     update,
     areasPending,

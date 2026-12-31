@@ -10,7 +10,7 @@ Try the live map at [london-commute-map.pages.dev](https://london-commute-map.pa
 
 Most commute maps assume every train runs on time. This one models what happens when trains and buses are delayed or cancelled. Pick one or two workplaces, and the map colours each neighbourhood by its door-to-door time, monthly rent, street crime or delay risk.
 
-![P90 weekday morning commute times to King's Cross with Tube and DLR lines overlaid and the Cutty Sark for Maritime Greenwich journey breakdown open](https://github.com/user-attachments/assets/a1d35e20-a2d5-47d9-afec-99bd095a59f0)
+![Bad-day (P90) weekday morning commute times to King's Cross with Tube and DLR lines overlaid and the Cutty Sark for Maritime Greenwich journey breakdown open](https://github.com/user-attachments/assets/a1d35e20-a2d5-47d9-afec-99bd095a59f0)
 
 > [!NOTE]
 > The live site runs the Rust/WebAssembly routing engine in your browser on real Tube, DLR and Greater London TfL bus timetables, 2026 TfL delay profiles (powering the typical day, bad day and delay risk), OpenStreetMap walking and cycling times, and ONS/HM Land Registry rents and sold prices (currently snapshot `2026-12-29-v4`). Street crime (`crime.bin`) and neighbourhood context (`neighbourhood.bin`) are built into the data pipeline and web UI and activate automatically once included in a published snapshot. Elizabeth line, Overground and National Rail trains appear once a snapshot built with them is published; until then, a badge on the map says they aren't loaded. Running `npm run dev` locally defaults to a built-in demo network for zero-setup startup. See [Project Status](#project-status) for details.
@@ -41,7 +41,7 @@ Most commute maps assume every train runs on time. This one models what happens 
 <details>
 <summary>Delay risk overlay (minutes a bad day adds) with Tube and DLR lines</summary>
 
-![Delay risk map showing where P90 bad-day commutes diverge most from scheduled times across Greater London](https://github.com/user-attachments/assets/9fe92629-ad45-4488-ae3b-5f9b77d31e72)
+![Delay risk map showing where bad-day (P90) commutes diverge most from scheduled times across Greater London](https://github.com/user-attachments/assets/9fe92629-ad45-4488-ae3b-5f9b77d31e72)
 
 </details>
 
