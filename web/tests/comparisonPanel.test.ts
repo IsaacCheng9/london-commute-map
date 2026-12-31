@@ -333,9 +333,9 @@ describe("ComparisonPanel", () => {
     expect(
       accessCells[1]?.querySelector(".mode-tag--tube-victoria"),
     ).not.toBeNull();
-    expect(
-      accessCells[1]?.querySelector(".mode-tag--elizabeth"),
-    ).not.toBeNull();
+    // The label already says Elizabeth, so its drawing doesn't repeat it.
+    const elizabeth = accessCells[1]?.querySelector(".mode-tag--elizabeth svg");
+    expect(elizabeth?.getAttribute("aria-hidden")).toBe("true");
 
     // Clicking area header, remove button, clear all, and close fires callbacks.
     const selectBtns = [

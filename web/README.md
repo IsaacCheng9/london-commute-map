@@ -103,7 +103,7 @@ The page calls the three kinds of day `Scheduled`, `Typical day` and `Bad day`. 
 - **`Include buses`** turns off the buses in TfL's timetables. Walks to and from a bus stop can take up to 15 minutes.
 - **`High-speed trains`** turns off Southeastern's trains to and from St Pancras, which are quicker but cost more. An area uses one only if it saves time in the chosen view, and its details then also give the quickest route without them. With `Drive` ticked, areas that walk or cycle to the station are compared with routes that don't drive, and an area that drives to one never swaps to another way instead. The map, limits and ranking use the route shown.
 - **`Train & tube lines`** draws the lines and stations in the timetable. National Rail companies share one thin line. Where a fast train skips stations, the map draws the stopping trains' route if it is at most 1.3 times as long.
-- **Ride labels** use each Tube line's or train company's own colour, darkened until it is easy to read. Small drawings mark National Rail companies, Tube lines and buses. They are the project's own, in [`modeIcon.tsx`](src/ui/modeIcon.tsx), as the National Rail and TfL logos can't be used without permission. The colours are in [`styles.css`](src/styles.css), and a new company needs its own rule there.
+- **Ride labels** use each Tube line's or train company's own colour, darkened until it is easy to read. A small drawing marks each kind of transport. The drawings are the project's own, in [`modeIcon.tsx`](src/ui/modeIcon.tsx), as the National Rail and TfL logos can't be used without permission. The colours are in [`styles.css`](src/styles.css), and a new company needs its own rule there.
 
 ### Workplaces
 

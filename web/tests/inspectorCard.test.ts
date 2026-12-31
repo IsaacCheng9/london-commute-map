@@ -923,7 +923,11 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
       ["national_rail", "Southeastern High Speed to St Pancras"],
       ["tube", "Victoria line to Brixton"],
       ["bus", "73 to Oxford Circus"],
+      ["elizabeth", "Elizabeth line to Abbey Wood"],
+      ["overground", "Mildmay to Stratford"],
       ["dlr", "DLR to Bank"],
+      ["tram", "Tram to Wimbledon"],
+      ["river_bus", "RB1 to Greenwich"],
     ];
     new HexInspectorCard(root, () => {}).render(
       makeExplanation({
@@ -938,7 +942,7 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
     const tags = [...root.querySelectorAll(".mode-tag")];
     expect(tags[0]!.className).toContain("mode-tag--national_rail-southeastern");
     const drawings = tags.map((tag) => tag.querySelector("svg")?.innerHTML);
-    expect(drawings.map(Boolean)).toEqual([true, true, true, false]);
+    expect(drawings.every(Boolean)).toBe(true);
     expect(new Set(drawings).size).toBe(rides.length);
     // The print styles would flatten a rectangle to nothing.
     expect(root.querySelector(".mode-tag rect")).toBeNull();
