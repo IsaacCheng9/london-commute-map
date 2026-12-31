@@ -1,6 +1,6 @@
 # How Can the Map's Data Be Smaller to Download?
 
-**Store each number as its difference from an earlier one before compressing it.** With gzip, that cuts the five files everyone downloads from 8.2 MB to 2.9 MB, and buses are ready after 6.5 seconds instead of 11.2 on a 10 Mbps connection. Brotli would shrink them further, but hasn't been tried on the map's storage. Measured on 31 December 2026.
+**Store each number as its difference from an earlier one before compressing it.** With gzip, that cuts the five files everyone downloads from 8.2 MB to 2.9 MB, and buses are ready after 5.9 seconds instead of 10.3 on a 10 Mbps connection. Brotli would shrink them further, but hasn't been tried on the map's storage. Measured on 31 December 2026.
 
 ## The Question
 
@@ -40,10 +40,10 @@ These times include copying the files within the computer. Checking the restored
 
 | First visit | First journey times | Buses ready | Map data |
 | --- | ---: | ---: | ---: |
-| Originals, gzip | 3.7 s (3.5–3.8) | 11.2 s (10.8–11.4) | 9.7 MB |
-| **Differences, gzip (the map today)** | 3.1 s (3.0–3.2) | 6.5 s (6.3–6.6) | 4.4 MB |
-| Originals, Brotli | 3.0 s (2.9–3.2) | 7.5 s (7.2–7.6) | 5.7 MB |
-| Differences, Brotli | 2.7 s (2.6–2.9) | 5.8 s (5.5–5.9) | 3.7 MB |
+| Originals, gzip | 3.4 s (3.4–3.5) | 10.3 s (10.3–10.4) | 9.7 MB |
+| **Differences, gzip (the map today)** | 2.8 s (2.8–3.3) | 5.9 s (5.9–6.4) | 4.4 MB |
+| Originals, Brotli | 2.7 s (2.7–2.8) | 6.9 s (6.8–7.0) | 5.7 MB |
+| Differences, Brotli | 2.5 s (2.4–2.7) | 5.4 s (5.3–5.5) | 3.7 MB |
 
 When #176 was merged, the same five files went from 6.9 MB to 2.4 MB, and buses were ready after 3.5 seconds instead of 7.0. Those times can't be compared with the ones above, as the files have grown and that test left out the street map.
 
