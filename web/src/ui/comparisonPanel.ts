@@ -3,6 +3,7 @@ import { describeTrips, explain, hints, notes, costNote, airReading, tripsStatus
 import { floodNote, floodReading, noiseNote, noiseReading } from "./noiseFlood";
 import { MAX_COMPARED_HEXES } from "../state/appState";
 import { QUICK_TRIP_PRESETS } from "../worker/quickTripPresets";
+import { foldGroups, startGroup } from "./comparisonGroups";
 import { fillFrequencyCell } from "./trainFrequency";
 import {
   RELIABILITY_MODES,
@@ -74,6 +75,7 @@ import {
 } from "./sheetSwipe";
 import {
   formatTravelOptions,
+  formatUnusualOptions,
   type TravelMenus,
   type TravelOptions,
 } from "./travelMenus";
@@ -779,8 +781,7 @@ export class ComparisonPanel {
 
   private renderTable(view: ComparisonPanelViewState): void {
     // Keep the current rows, buttons included, when only quick trips or home
-    // change. New quick trips go before `access`, and `swaps` names the rows to
-    // replace whole.
+    // change. `swaps` names the rows to replace whole.
     const access = view.only === "quickTrips"
       ? this.tableWrapEl.querySelector('[data-metric="access"]')
       : null;
@@ -906,20 +907,6 @@ export class ComparisonPanel {
     table.append(thead);
 
     let tbody = table.createTBody();
-    /** Start a titled group of rows that share one explanation. */
-    const startGroup = (title: string, note: string) => {
-      tbody = table.createTBody();
-      const tr = tbody.insertRow();
-      tr.className = "comparison-group";
-      tr.dataset.metric = `group-${title}`;
-      const th = document.createElement("th");
-      th.scope = "rowgroup";
-      th.colSpan = entries.length + 1;
-      th.className = "inspector-section__title";
-      th.textContent = title;
-      explain(th, note);
-      tr.append(th);
-    };
     const missingLabel = view.loading ? "\u2026" : "Unavailable";
 
     // 1. Commute rows: Scheduled, P50, P90.
@@ -1029,6 +1016,9 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
+    const commuteBody = tbody;
+    const journeyBody = startGroup(table, "Journey", entries.length);
+    tbody = journeyBody;
     if (view.engineSource !== "demo") {
       const none = entries.map(() => null);
       if (entries.some(({ exp }) => exp?.ridesRequest)) {
@@ -1087,7 +1077,7 @@ export class ComparisonPanel {
         return result ? { ...result, rank: null } : null;
       });
       const typical = values.some((value) => value?.typical);
-      tbody.append(
+      commuteBody.append(
         this.buildCostRow(
           view,
           entries,
@@ -1103,8 +1093,13 @@ export class ComparisonPanel {
       ({ exp }) => exp?.neighbourhood?.boroughRentTrend !== undefined,
     );
     const hasRailcard = (view.railcard ?? DEFAULT_RAILCARD) !== DEFAULT_RAILCARD;
-    startGroup("Monthly cost", costNote(hasRentTrend, hasRailcard));
-    const costBody = tbody;
+    const costBody = startGroup(
+      table,
+      "Monthly cost",
+      entries.length,
+      costNote(hasRentTrend, hasRailcard),
+    );
+    tbody = costBody;
     const rents = entries.map(({ exp, cell, flat }) => {
       if (flat) return flat.rentGbp;
       const source = exp ?? cell;
@@ -1214,16 +1209,27 @@ export class ComparisonPanel {
         new Set(monthlyTotals.flatMap((total) => total?.parts ?? [])).size === 1;
       appendRow(
         "est-total",
-        "Est. monthly total",
+        "Total cost",
         monthlyTotals.map(
           (total, index) =>
             total && {
               text: formatMonthlyGbp(total.gbp, travelCosts[index]?.upTo),
-              sub: nameTaxBand(total.parts, entries[index]!.flat),
+              // The row's name lists the parts, so only say if one is missing,
+              // or which band a flat's council tax is for.
+              sub:
+                total.complete && !entries[index]!.flat
+                  ? undefined
+                  : nameTaxBand(total.parts, entries[index]!.flat),
               rank: comparable ? total.gbp : null,
             },
         ),
       );
+      const totalRow = tbody.rows[tbody.rows.length - 1]!;
+      totalRow.cells[0]!.dataset.hint = [
+        "rent + council tax + travel",
+        ...formatUnusualOptions(travelOptions),
+      ].join(", ");
+      costBody.rows[0]!.after(totalRow);
     }
     if (travelCosts.some((travel) => travel !== null)) {
       appendRow(
@@ -1351,8 +1357,10 @@ export class ComparisonPanel {
     const hasNoise = entries.some(
       ({ exp }) => exp?.neighbourhood?.noiseDb !== undefined,
     );
-    startGroup(
+    tbody = startGroup(
+      table,
       "Neighbourhood",
+      entries.length,
       [
         notes.amenities,
         notes.broadband + (hasSpeed ? notes.speed : ""),
@@ -1653,6 +1661,7 @@ export class ComparisonPanel {
       tbody.append(tr);
     }
 
+    tbody = startGroup(table, "Quick trips", entries.length);
     const trips = describeTrips(
       view.activeMode,
       entries.some(({ exp }) => exp?.weekdayQuickTrips),
@@ -1798,7 +1807,7 @@ export class ComparisonPanel {
         }),
       );
       explain(row.querySelector("th")!, notes.lastTrain);
-      tbody.append(row);
+      journeyBody.append(row);
     }
 
     // 4. Access & Modes row.
@@ -1854,7 +1863,7 @@ export class ComparisonPanel {
         tr.append(td);
       }
 
-      tbody.append(tr);
+      journeyBody.append(tr);
     }
 
     // 5. Property listing links row: shown when any pinned area has a valid outcode.
@@ -1923,10 +1932,12 @@ export class ComparisonPanel {
     const allNotes = entries.map(({ flat }) => flat?.notes ?? "");
     if (allNotes.some(Boolean)) {
       const values = allNotes.map((text) => ({ text, rank: null }));
-      tbody.append(
+      costBody.append(
         this.buildCostRow(view, entries, "flat-notes", "Your notes", values),
       );
     }
+
+    foldGroups(table);
 
     if (swaps.length > 0) {
       const rows = swaps.map((metric) =>
@@ -1945,34 +1956,37 @@ export class ComparisonPanel {
     if (access) {
       // Keep the buttons in place, so a click that commits a rename lands.
       const rows = '[data-metric="quick-trip-place"]';
+      const last = '[data-metric="saturday-home"]';
+      const next = this.tableWrapEl.querySelector(last);
+      // Draw the whole table again if the fixed rows have come or gone.
+      if (!next !== !table.querySelector(last)) {
+        this.renderTable({ ...view, only: undefined });
+        return;
+      }
       this.tableWrapEl.querySelectorAll(rows).forEach((row) => row.remove());
-      const next =
-        this.tableWrapEl.querySelector('[data-metric="saturday-home"]') ??
-        access;
-      next.before(...tbody.querySelectorAll(rows));
+      next?.before(...table.querySelectorAll(rows));
       // Swap only the times of the fixed rows, as their labels hold buttons.
       for (const metric of ["quick-trips", "saturday-home"]) {
         const row = `[data-metric="${metric}"]`;
-        const times = tbody.querySelectorAll(`${row} > td`);
         const old = this.tableWrapEl.querySelector(row);
-        if (times.length === 0) old?.remove();
         old?.querySelectorAll("td").forEach((td) => td.remove());
-        old?.append(...times);
+        old?.append(...table.querySelectorAll(`${row} > td`));
       }
+      foldGroups(this.tableWrapEl.querySelector("table")!);
       return;
     }
     // Refocus this row's explanation once it is back, open only if it was before.
     const active = document.activeElement;
     const metric = active?.closest(".figure-info")?.closest<HTMLElement>(".comparison-table tr")?.dataset.metric;
     if (active !== document.body) this.infoFocus = { metric, open: active?.hasAttribute("aria-describedby"), top: this.tableWrapEl.scrollTop };
-    const header = active?.closest(".comparison-col") && active.id;
+    const header = active?.closest(".comparison-col, .comparison-group") && active.id;
     const scrollLeft = this.tableWrapEl.scrollLeft;
     this.tableWrapEl.replaceChildren(table);
     this.tableWrapEl.scrollLeft = scrollLeft;
     this.showPlaces();
     if (header) {
       // Editing a flat, here or in another tab, redraws the button in use.
-      [...table.querySelectorAll<HTMLElement>(".comparison-col button")]
+      [...table.querySelectorAll<HTMLElement>("button")]
         .find(({ id }) => id === header)
         ?.focus({ preventScroll: true });
     }

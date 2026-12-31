@@ -65,12 +65,20 @@ export function rememberFold(
     if (fold.open === openFolds.has(key)) return;
     if (fold.open) openFolds.add(key);
     else openFolds.delete(key);
-    try {
-      const saved = JSON.stringify([...openFolds]);
-      window.localStorage.setItem(OPEN_FOLDS_STORAGE_KEY, saved);
-    } catch {
-      // Ignore blocked or full storage: the choice lasts until a reload.
-    }
+    saveFold(key, fold.open);
   });
   return fold;
+}
+
+/** Remember one section, keeping what other panels have saved since. */
+export function saveFold(key: string, open: boolean): void {
+  const openFolds = readOpenFolds();
+  if (open) openFolds.add(key);
+  else openFolds.delete(key);
+  try {
+    const saved = JSON.stringify([...openFolds]);
+    window.localStorage.setItem(OPEN_FOLDS_STORAGE_KEY, saved);
+  } catch {
+    // Ignore blocked or full storage: the choice lasts until a reload.
+  }
 }

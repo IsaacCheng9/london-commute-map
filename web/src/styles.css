@@ -3264,8 +3264,67 @@ span:has(+ .school-options-btn) {
 }
 
 .comparison-group th {
-  padding-block: 3px;
+  padding-block: 0;
   background: var(--bg-muted);
+}
+
+.comparison-group__head {
+  display: flex;
+  align-items: center;
+}
+
+/* Keep the heading in view while more columns scroll past it. */
+.comparison-table--wide .comparison-group__head {
+  position: sticky;
+  left: 8px;
+  width: min(420px, 100vw - 60px);
+}
+
+.comparison-group__toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.comparison-group__toggle::before {
+  content: "\25b4" / "";
+}
+
+.is-closed .comparison-group__toggle::before {
+  content: "\25be" / "";
+}
+
+.comparison-group__toggle:hover .inspector-section__title {
+  color: var(--accent-primary);
+}
+
+.comparison-group__line {
+  display: none;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+/* Paper shows every row, as nothing can be opened there. */
+@media screen {
+  .is-closed .comparison-group__line {
+    display: block;
+  }
+
+  .is-closed > .comparison-row--extra {
+    display: none;
+  }
 }
 
 /* Drop a group's heading when the data has no rows for it. */
@@ -5904,6 +5963,7 @@ select:focus-visible {
     text-decoration: none;
   }
 
+  .comparison-group__toggle::before,
   .label-menu::after,
   .fold__summary::after {
     content: none !important;

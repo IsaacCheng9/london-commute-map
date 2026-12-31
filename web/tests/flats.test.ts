@@ -633,9 +633,9 @@ describe("flats in the app", () => {
     expect(pounds(row("est-total")[0]!)).toBe(pounds(total!) + extra);
     expect(row("est-total")[0]).toContain("council tax (Band\u00a0H)");
     expect(pounds(row("home")[0]!)).toBe(gap + extra);
-    // The area itself keeps its typical bill and its plain words.
+    // The area itself keeps its typical bill, with no band to name.
     expect(row("est-total")[2]).toBe(area);
-    expect(area).toContain("Rent + council tax + travel");
+    expect(area).toMatch(/^\u00a3[\d,]+\/mo$/);
 
     editButton().click();
     expect(field("band").value).toBe("H");

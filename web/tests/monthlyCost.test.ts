@@ -1280,8 +1280,8 @@ describe("monthly cost display", () => {
     expect(row("fare-zone").cells).toEqual(["Zone 2", "Zone 2/3"]);
     expect(row("travel").best).toEqual([false, true]);
     expect(row("est-total").cells).toEqual([
-      "\u00a32,256/moRent + council tax + travel",
-      "\u00a32,200/moRent + council tax + travel",
+      "\u00a32,256/mo",
+      "\u00a32,200/mo",
     ]);
     expect(row("est-total").best).toEqual([false, true]);
   });
@@ -1300,8 +1300,8 @@ describe("monthly cost display", () => {
     const row = renderTable(exp, explanation());
     expect(row("travel").cells[0]).toMatch(/^Up to \u00a3585\/mo/);
     expect(row("est-total").cells).toEqual([
-      "Up to \u00a32,685/moRent + council tax + travel",
-      "\u00a32,256/moRent + council tax + travel",
+      "Up to \u00a32,685/mo",
+      "\u00a32,256/mo",
     ]);
     // An exact price for the other workplace does not make the sum exact.
     for (const [part, gbp] of [

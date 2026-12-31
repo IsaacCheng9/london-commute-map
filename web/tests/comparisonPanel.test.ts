@@ -1689,7 +1689,8 @@ describe("ComparisonPanel explanations", () => {
     const { root, panel, button } = mount();
     expect(button(metric)?.getAttribute("aria-description")).toBe(note);
     const header = button(metric)!.closest("th")!;
-    expect(header.getAttribute("aria-label")).toBe(header.textContent);
+    const name = header.querySelector(".inspector-section__title") ?? header;
+    expect(header.getAttribute("aria-label")).toBe(name.textContent);
     expect(root.querySelectorAll(".figure-info")).toHaveLength(6);
     panel.dispose();
   });
@@ -1699,15 +1700,62 @@ describe("ComparisonPanel explanations", () => {
     const metrics = [...root.querySelectorAll("tbody")].map((group) =>
       [...group.rows].map((row) => row.dataset.metric),
     );
-    expect(metrics[0]).toEqual(["scheduled", "p50", "p90", "crowding"]);
-    expect(metrics[1]).toEqual(
-      expect.arrayContaining(["rent", "est-total", "travel", "price"]),
+    expect(metrics.slice(0, 2)).toEqual([
+      ["scheduled", "p50", "p90"],
+      ["group-Journey", "crowding", "access"],
+    ]);
+    // Put the total first, as it settles most choices.
+    expect(metrics[2]!.slice(0, 3)).toEqual([
+      "group-Monthly cost",
+      "est-total",
+      "rent",
+    ]);
+    expect(metrics[2]).toEqual(expect.arrayContaining(["travel", "price"]));
+    expect(metrics[3]![0]).toBe("group-Neighbourhood");
+    expect(metrics[3]).toEqual(
+      expect.arrayContaining(["crime", "amenities", "school-health"]),
     );
-    expect(metrics[1]![0]).toBe("group-Monthly cost");
-    expect(metrics[2]).toEqual(
-      expect.arrayContaining(["crime", "amenities", "school-health", "access"]),
+    panel.dispose();
+  });
+
+  it("hides all but the main rows until a group is opened, and remembers", () => {
+    localStorage.setItem("lcm.openSections.v1", '["journey"]');
+    const { root, panel, view } = mount();
+    const group = (title: string) =>
+      root.querySelector<HTMLButtonElement>(`[id="compare-group-${title}"]`)!;
+    // Styles hide the marked rows of a closed group, on screens only.
+    const shown = () =>
+      [...root.querySelectorAll("tbody tr")]
+        .filter((row) => !row.matches(".is-closed > .comparison-row--extra"))
+        .map((row) => (row as HTMLElement).dataset.metric);
+    const closed = [
+      ...["scheduled", "p50", "p90", "group-Journey"],
+      ...["group-Monthly cost", "est-total", "rent"],
+      ...["group-Neighbourhood", "crime", "group-Quick trips"],
+    ];
+    expect(shown()).toEqual(closed);
+    expect(group("Neighbourhood").textContent).toBe(
+      "NeighbourhoodPark / Shop / Gym \u00b7 School / GP / Hospital \u00b7 Gigabit / Air",
     );
-    expect(metrics[2]![0]).toBe("group-Neighbourhood");
+    expect(group("Journey").getAttribute("aria-expanded")).toBe("false");
+
+    group("Journey").focus();
+    group("Journey").click();
+    panel.update({ ...view });
+    expect(shown()).toEqual([
+      ...closed.slice(0, 4),
+      ...["crowding", "access"],
+      ...closed.slice(4),
+    ]);
+    expect(group("Journey").getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(group("Journey"));
+    // Keep the sections that area details left open.
+    expect(localStorage.getItem("lcm.openSections.v1")).toBe(
+      '["journey","compare-group-Journey"]',
+    );
+    group("Journey").click();
+    expect(shown()).toEqual(closed);
+    localStorage.clear();
     panel.dispose();
   });
 

@@ -59,9 +59,9 @@ import {
 } from "./monthlyCost";
 import { describeNormalRoute } from "./normalRoute";
 import { buildPropertyLinks, normalizeOutcode } from "./propertyLinks";
-import { DEFAULT_OFFICE_DAYS, formatOfficeDays } from "./officeDays";
+import { DEFAULT_OFFICE_DAYS } from "./officeDays";
 import { nameOffice } from "./officeWalk";
-import { DEFAULT_RAILCARD, formatRailcard } from "./railcard";
+import { DEFAULT_RAILCARD } from "./railcard";
 import { showLastTrain } from "./lastTrainLine";
 import { formatPlaceMins, placeFigure, showPlaces } from "./placeFigure";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
@@ -75,6 +75,7 @@ import { matchLineLiveStatus, type LineLiveStatus } from "./tflStatus";
 import { addFrequency } from "./trainFrequency";
 import {
   formatTravelOptions,
+  formatUnusualOptions,
   type TravelMenus,
   type TravelOptions,
 } from "./travelMenus";
@@ -1149,14 +1150,6 @@ export class HexInspectorCard {
       ...trip,
     });
     const total = getMonthlyTotal(activeRent, bandD, travel.gbp);
-    // Say when the hidden total is not for the usual choices.
-    const { officeDays, railcard } = this.travelOptions;
-    const unusual = [
-      ...(officeDays === DEFAULT_OFFICE_DAYS
-        ? []
-        : [formatOfficeDays(officeDays)]),
-      ...(railcard === DEFAULT_RAILCARD ? [] : [formatRailcard(railcard)]),
-    ];
     const parts = Object.entries({
       Rent: activeRent > 0 ? activeRent : null,
       "Council tax": monthlyTax,
@@ -1175,7 +1168,7 @@ export class HexInspectorCard {
       total ? formatMonthlyGbp(total.gbp, travel.upTo) : "No total",
       [
         parts.join(" \u00b7 "),
-        ...(travel.gbp === null ? [] : unusual),
+        ...(travel.gbp === null ? [] : formatUnusualOptions(this.travelOptions)),
       ].join(", "),
     ];
   }
