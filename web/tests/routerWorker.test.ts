@@ -8253,6 +8253,18 @@ describe("routerWorker message handler", () => {
     expect(explain(homeHex, v5)).toMatchObject({ convenienceWalkMins: 3 });
     expect(explain(otherHex, v5)).toMatchObject({ convenienceWalkMins: null });
     expect(explain(homeHex, {})).not.toHaveProperty("convenienceWalkMins");
+    // And for 100 and 30 Mbps, where nobody getting them isn't unknown.
+    const v6 = { broadband100Pct: minutes(0), broadband30Pct: minutes(98) };
+    expect(explain(homeHex, v6)).toMatchObject({
+      broadband100Pct: 0,
+      broadband30Pct: 98,
+    });
+    expect(explain(otherHex, v6)).toMatchObject({
+      broadband100Pct: null,
+      broadband30Pct: null,
+    });
+    expect(explain(homeHex, {})).not.toHaveProperty("broadband100Pct");
+    expect(explain(homeHex, {})).not.toHaveProperty("broadband30Pct");
   });
 
   it("gives demo areas consistent school choices, some without a match", () => {
