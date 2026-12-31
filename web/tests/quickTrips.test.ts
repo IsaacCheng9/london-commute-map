@@ -363,6 +363,7 @@ describe("quick trips in the app", () => {
         await Promise.resolve();
       } else if (request.type === "EXPLAIN_HEX") {
         const { requestId } = request;
+        if (request.type === "COMMUTE_BY_TIME") throw new Error("Demo only.");
         const { quickTrips, ...details } = engine.explainHex(
           request.h3Index,
           request.mode,

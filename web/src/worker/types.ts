@@ -257,6 +257,19 @@ export const EVENING_DEPART_OPTIONS: readonly number[] = buildTimeOptions(
   15,
 );
 
+/** Times on offer for each trip, in the order of a COMMUTE_BY_TIME answer. */
+export const COMMUTE_TIME_OPTIONS: Record<WeekdayTrip, readonly number[]> =
+  { morning: MORNING_ARRIVE_OPTIONS, evening: EVENING_DEPART_OPTIONS };
+
+/** When the ETL's timetable.py starts the weekday morning. */
+export const TIMETABLE_START_MINS = 360;
+
+/** An area's Scheduled times, and where the timetable stops short of them. */
+export interface CommuteByTime {
+  readonly times: readonly (number | null)[];
+  readonly edgeMins: number;
+}
+
 /** Fill any omitted commute times with their defaults. */
 export function resolveCommuteTimes(
   times?: Partial<CommuteTimes>,
@@ -859,6 +872,12 @@ export type WorkerRequest =
       readonly requestId: number;
       readonly h3Indexes: readonly string[];
       readonly search: LastTrainSearch;
+    }
+  | {
+      readonly type: "COMMUTE_BY_TIME";
+      readonly requestId: number;
+      readonly h3Index: string;
+      readonly request: AreaRoutesRequest;
     };
 
 export type WorkerResponse =
@@ -914,6 +933,10 @@ export type WorkerResponse =
       readonly requestId: number;
       readonly places: Readonly<Record<string, NearestPlaces>>;
     }
+  | (CommuteByTime & {
+      readonly type: "COMMUTE_BY_TIME_RESULT";
+      readonly requestId: number;
+    })
   | {
       readonly type: "LAST_TRAINS_RESULT";
       readonly requestId: number;
