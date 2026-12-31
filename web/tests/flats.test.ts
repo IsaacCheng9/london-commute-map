@@ -209,6 +209,17 @@ describe("flat storage", () => {
     ]);
   });
 
+  it("doesn't bring back a moved rent that was removed", () => {
+    const old = JSON.stringify({ [hexA]: 1650, [hexB]: 1700 });
+    localStorage.setItem(OLD_RENTS_STORAGE_KEY, old);
+    blockStorage("setItem");
+    const flats = new FlatStore();
+    vi.restoreAllMocks();
+    flats.remove(flats.flats[0]!.id);
+    expect(localStorage.getItem(OLD_RENTS_STORAGE_KEY)).toBeNull();
+    expect(new FlatStore().flats.map(({ name }) => name)).toEqual(["Listing 2"]);
+  });
+
   it("keeps the newest flats in a full comparison", () => {
     const flats = new FlatStore();
     for (let i = 0; i <= MAX_COMPARED_FLATS; i += 1) {
@@ -294,6 +305,29 @@ describe("flat storage", () => {
       "more than 50 flats",
     );
     expect(newer.flats).toHaveLength(2);
+  });
+
+  it("takes back a file from a list that went over the limit", () => {
+    const many = Array.from({ length: MAX_FLATS + 1 }, (_, i) =>
+      flatIn(hexA, { id: `many-${i}` }),
+    );
+    const file = JSON.stringify({ flats: many });
+    const flats = new FlatStore();
+    expect(flats.addFile(file)).toBe("Loaded 51 flats, 51 of them new.");
+    expect(flats.addFile(file)).toBe("Loaded 51 flats, 0 of them new.");
+    expect(stored()).toHaveLength(51);
+  });
+
+  it("says what a file couldn't give, or the browser couldn't store", () => {
+    const mixed = [flatIn(hexA, { id: "a" }), flatIn(hexB, { id: "b" }), {}, 7];
+    const file = JSON.stringify({ flats: mixed });
+    const flats = new FlatStore();
+    expect(flats.addFile(file)).toBe(
+      "Loaded 2 flats, 2 of them new. Entries that couldn't be read: 2.",
+    );
+    localStorage.clear();
+    blockStorage("setItem");
+    expect(new FlatStore().addFile(file)).toContain("couldn't store");
   });
 });
 

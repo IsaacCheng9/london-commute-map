@@ -51,6 +51,8 @@ export const RENT_RULE = `Enter a monthly rent from \u00a3${MIN_RENT_GBP} to \u0
 export const SIZE_RULE =
   "Enter a size from 5 to 300 m\u00b2, or 54 to 3,229 sq ft, in numbers only.";
 export const LINK_RULE = "Enter a web address that starts with https://.";
+export const NOT_STORED =
+  "Your browser couldn't store your latest change, so save your flats to a file before you close the page.";
 
 /** Read a typed rent: null when empty, or undefined when it breaks the rule. */
 export function parseRent(text: string): number | null | undefined {
@@ -170,10 +172,11 @@ function mergeFlats(
   return [...flats.values()];
 }
 
-/** Read flats from storage or a file, ignoring anything malformed. */
-function parseFlats(value: any): readonly Flat[] {
+/** Read flats from storage or a file, counting any that are malformed. */
+function parseFlats(value: any) {
   const list: unknown[] = Array.isArray(value?.flats) ? value.flats : [];
-  return mergeFlats([], list.flatMap((item) => parseFlat(item) ?? []));
+  const read = list.flatMap((item) => parseFlat(item) ?? []);
+  return { flats: mergeFlats([], read), unread: list.length - read.length };
 }
 
 /** Turn each area's old rent into a flat in the middle of that area. */
@@ -211,13 +214,12 @@ export class FlatStore {
   public flats: readonly Flat[] = [];
   /** False when the browser refused the last save, so a reload loses it. */
   public saved = true;
+  private readonly oldRents = [...readOldRents()];
 
   constructor() {
     this.refresh();
-    const old = readOldRents();
-    // Keep the old rents until the flats that replace them are safely stored.
-    if (old.length > 0 && this.save(limitCompared(mergeFlats(old, this.flats)))) {
-      savePrivate(OLD_RENTS_STORAGE_KEY, null);
+    if (this.oldRents.length > 0) {
+      this.save(limitCompared(mergeFlats(this.oldRents, this.flats)));
     }
   }
 
@@ -231,13 +233,17 @@ export class FlatStore {
 
   /** Read what other tabs saved, without dropping what this one couldn't. */
   public refresh(): void {
-    const stored = parseFlats(readPrivate(FLATS_STORAGE_KEY));
+    const stored = parseFlats(readPrivate(FLATS_STORAGE_KEY)).flats;
     this.flats = this.saved ? stored : mergeFlats(stored, this.flats);
   }
 
   private save(flats: readonly Flat[]): boolean {
     this.flats = flats;
     this.saved = savePrivate(FLATS_STORAGE_KEY, flats.length ? { flats } : null);
+    // Keep the old rents until the flats that replace them are safely stored.
+    if (this.saved && this.oldRents.splice(0).length > 0) {
+      savePrivate(OLD_RENTS_STORAGE_KEY, null);
+    }
     return this.saved;
   }
 
@@ -286,20 +292,23 @@ export class FlatStore {
 
   /** Add the flats from a file, and say what happened. */
   public addFile(text: string): string {
-    let found: readonly Flat[] = [];
+    let file = parseFlats(null);
     try {
-      found = parseFlats(JSON.parse(text));
+      file = parseFlats(JSON.parse(text));
     } catch {
       // Say the same for any file that isn't one of these.
     }
+    const { flats: found, unread } = file;
     if (found.length === 0) return "No saved flats were found in that file.";
     this.refresh();
     const flats = mergeFlats(this.flats, found);
-    if (flats.length > MAX_FLATS) {
+    const added = flats.length - this.flats.length;
+    // Take back a full copy, even one from two tabs that went over the limit.
+    if (flats.length > MAX_FLATS && added > 0 && this.flats.length > 0) {
       return `Nothing was loaded, because that would make more than ${MAX_FLATS} flats. Remove some first.`;
     }
-    const added = flats.length - this.flats.length;
-    this.save(limitCompared(flats));
-    return `Loaded ${found.length} ${found.length === 1 ? "flat" : "flats"}, ${added} of them new.`;
+    if (!this.save(limitCompared(flats))) return NOT_STORED;
+    const loaded = `Loaded ${found.length} ${found.length === 1 ? "flat" : "flats"}, ${added} of them new.`;
+    return unread ? `${loaded} Entries that couldn't be read: ${unread}.` : loaded;
   }
 }

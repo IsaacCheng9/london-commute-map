@@ -2,6 +2,7 @@ import { getHomeHex } from "../state/currentHome";
 import {
   MAX_COMPARED_FLATS,
   MAX_FLATS,
+  NOT_STORED,
   type Flat,
   type FlatStore,
 } from "../state/flats";
@@ -93,7 +94,7 @@ export class FlatsSection {
     this.add.disabled = full;
     this.add.title = full ? FLATS_FULL : "Search for a flat's postcode";
     this.note.textContent = !saved
-      ? "Your browser couldn't store your latest change, so save your flats to a file before you close the page."
+      ? NOT_STORED
       : flats.length === 0
         ? "Save flats you find and compare their rent, commute and total cost."
         : `Tick up to ${MAX_COMPARED_FLATS} to compare. Kept only in this browser, never in links, so save a copy to a file now and then.`;
