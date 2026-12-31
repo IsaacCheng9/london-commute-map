@@ -260,7 +260,10 @@ it("makes way for sheets on phones, and for the opening screen", async () => {
 
 it.each([
   ["max-width: 1467px", ".comparison-panel--expanded"],
-  ["max-width: 1280px", ".shortlist-panel--expanded"],
+  [
+    "max-width: 1280px",
+    ".shortlist-panel--expanded:not(.shortlist-panel--inspector-open)",
+  ],
   ["max-width: 1840px", ".comparison-panel--inspector-open.comparison-panel--expanded"],
   ["max-width: 1875px", ".shortlist-panel--inspector-open.shortlist-panel--expanded"],
   [
@@ -273,4 +276,14 @@ it.each([
   const before = css.slice(0, css.indexOf(rule));
   expect(css).toContain(rule);
   expect(before.slice(before.lastIndexOf("@media"))).toContain(width);
+});
+
+it("keeps the comparison to the right of the map key on wide windows", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  expect(css).toContain(
+    "@media (min-width: 1640px) { /* Move the comparison beside the map key. */ .comparison-panel:not(.comparison-panel--inspector-open) .comparison-tray { left: max(50% + 186px, 1072px); } }",
+  );
+  expect(css).toContain(
+    "@media (min-width: 1841px) { .comparison-panel--inspector-open .comparison-tray { left: max(50% - 21px, 1072px); } }",
+  );
 });

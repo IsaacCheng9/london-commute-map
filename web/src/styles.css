@@ -1350,7 +1350,8 @@ body {
 .legend-labels {
   display: flex;
   justify-content: space-between;
-  font-size: 0.67rem;
+  /* Keep five labels in one row on narrow phones with large text. */
+  font-size: min(0.67rem, 6vw);
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
 }
@@ -3649,7 +3650,7 @@ select:focus-visible {
 }
 
 @media (min-width: 769px) and (max-width: 1280px) {
-  .shortlist-panel--expanded ~ .map-key {
+  .shortlist-panel--expanded:not(.shortlist-panel--inspector-open) ~ .map-key {
     visibility: hidden;
   }
 }
@@ -3696,6 +3697,13 @@ select:focus-visible {
     .shortlist-panel--inspector-open.shortlist-panel--expanded
     ~ .map-key {
     visibility: hidden;
+  }
+}
+
+/* Keep clear of the Compare button when details are open. */
+@media (min-width: 769px) and (max-width: 870px) {
+  .app-shell--has-comparison.app-shell--panel-open .map-key {
+    bottom: 64px;
   }
 }
 
