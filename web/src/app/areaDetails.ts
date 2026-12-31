@@ -240,8 +240,13 @@ export function createAreaDetails({
     panel.markOld();
     clearTimeout(oldTimer);
     oldTimer = window.setTimeout(() => {
-      hideCard();
+      const old = view;
+      oldTimer = 0;
       // Show what the map knows, if only the details are slow.
+      refreshOpenInspector();
+      if (view !== old) return;
+      hideCard();
+      // A drag holds back a redraw, but hiding the card has ended it.
       refreshOpenInspector();
     }, OLD_DETAILS_MS);
   }

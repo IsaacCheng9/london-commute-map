@@ -1134,12 +1134,31 @@ it("hides old details if the new map is slow", async () => {
 it("shows the new map's times if only the route is slow", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
+  const summary = el('[data-section="cost"] > summary');
+  summary.focus();
+  card().scrollTop = 120;
   held = ["EXPLAIN_RESULT"];
   chooseWorkplace("Victoria");
   await vi.advanceTimersByTimeAsync(3100);
   expect([card().hidden, isOld(), isBusy()]).toEqual([false, false, true]);
   expect(answer()).toContain("Victoria");
   expect(el(".inspector-card__title").textContent).toBe("Loading\u2026");
+  expect(document.activeElement).toBe(summary);
+  expect(card().scrollTop).toBe(120);
+});
+
+it("shows the new map's times even while a finger holds the card", async () => {
+  phone = true;
+  await open(`?hex=${hatfield}`);
+  held = ["EXPLAIN_RESULT"];
+  chooseWorkplace("Victoria");
+  const down = new MouseEvent("pointerdown", { bubbles: true, clientY: 400 });
+  el(".inspector-card__handle").dispatchEvent(
+    Object.assign(down, { pointerId: 1, isPrimary: true, pointerType: "touch" }),
+  );
+  await vi.advanceTimersByTimeAsync(3100);
+  expect([card().hidden, isOld()]).toEqual([false, false]);
+  expect(answer()).toContain("Victoria");
 });
 
 it("doesn't keep one area's old details for another area", async () => {
