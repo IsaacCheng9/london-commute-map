@@ -136,7 +136,7 @@ def test_build_groups_trips_with_the_same_stops(
 def test_late_timetable_keeps_only_late_trains_on_the_same_stations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Match the main file's stations, and take the weeknight's trains."""
+    """Match the main file's stations, and tell the two nights' trains apart."""
     by_day = [
         _trip("DAY", "Victoria", [("S1", 480), ("S2", 482), ("S3", 490)]),
         _trip("BOAT", "RB1", [("S1", 1080), ("S3", 1090)], mode="river_bus"),
@@ -148,6 +148,7 @@ def test_late_timetable_keeps_only_late_trains_on_the_same_stations(
         _trip("RUNNING", "Victoria", [("S3", 1315), ("S1", 1325)]),
         _trip("LAST", "Victoria", [("S3", 1650), ("S1", 1660)]),
         _trip("SAT", "Victoria", [("S3", 1600), ("S1", 1610)], day="saturday"),
+        _trip("SAT-DAY", "Victoria", [("S3", 800), ("S1", 810)], day="saturday"),
         # Belongs to the night before this weekday.
         _trip("BEFORE", "Victoria", [("S3", 30), ("S1", 40)]),
         _trip("EARLIER", "Victoria", [("S3", 1300), ("S1", 1310)]),
@@ -170,6 +171,7 @@ def test_late_timetable_keeps_only_late_trains_on_the_same_stations(
         for trip in route.trips
     ] == [
         ("DLR to A", 4, [1415, 1425]),
+        ("Victoria line to A", 2, [1600, 1610]),
         ("Victoria line to A", 4, [1650, 1660]),
         ("Victoria line to A", 4, [1410, 1420]),
         ("Victoria line to A", 4, [1500, 1510]),

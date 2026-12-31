@@ -85,7 +85,7 @@ The header continues with seven `u32` counts: stops, routes, trips, route stops,
 | `stop_name_offsets`, `stop_names_utf8` | `u32`, `u8` | Stop names |
 | `route_name_offsets`, `route_names_utf8` | `u32`, `u8` | Route names |
 
-An optional `timetable_late.bin` file uses the same `LCMT` v1 layout for [the last trains home](../etl/README.md#tube-and-dlr-timetables), under the mask for weekday evenings. `LateTrains` reads it on its own, so it never slows a map. `journeys_home` lists when to leave a workplace's station and when each journey reaches a home station, from the last to the first.
+An optional `timetable_late.bin` file uses the same `LCMT` v1 layout for [the last trains home](../etl/README.md#tube-and-dlr-timetables), under the masks for weekday evenings and late Saturdays. `LateTrains` reads it on its own, so it never slows a map. `journeys_home` lists when to leave a workplace's station and when each journey reaches a home station, from the last to the first.
 
 ### `delays.bin`
 
