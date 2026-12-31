@@ -1,0 +1,32 @@
+name: Journey Times Check
+
+# Fail when the map's journey times have moved away from TfL's, because GitHub
+# emails about failed runs. Keep this apart from Snapshot Refresh, so that TfL
+# refusing to answer never stops the map from updating.
+on:
+  schedule:
+    # The 2nd of each month at 10:15 UTC, when TfL's planner is up.
+    - cron: "15 10 2 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GIT_DEFAULT_HASH: sha256
+
+jobs:
+  check:
+    name: Compare journey times with TfL
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Use the live engine and the runner's own Python and Node.js, to build nothing.
+      - name: Compare journey times with TfL
+        env:
+          SNAPSHOT_URL: ${{ vars.VITE_SNAPSHOT_BASE_URL }}
+          TFL_APP_KEY: ${{ secrets.TFL_APP_KEY }}
+        run: python3 scripts/check_times.py "$SNAPSHOT_URL"

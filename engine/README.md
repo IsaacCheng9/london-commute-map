@@ -109,6 +109,8 @@ Decoders also accept legacy `version = 2` files (18 bytes per hexagon, omitting 
 cargo clippy -p router-wasm --target wasm32-unknown-unknown -- -D warnings
 ```
 
+If a change alters journey times on purpose, [accept the new times](../docs/hosting.md#7-journey-times-against-tfl) in the same pull request, or the monthly comparison with TfL fails.
+
 To test the compiled JavaScript exports, build them as in [step 2 of the main README](../README.md#2-the-map-with-the-real-routing-engine), then run:
 
 ```bash
