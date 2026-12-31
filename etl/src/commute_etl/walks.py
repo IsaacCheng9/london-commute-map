@@ -7,8 +7,9 @@ import os
 import struct
 import sys
 import tempfile
+from array import array
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence, Set
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -16,6 +17,7 @@ from typing import Any, Literal
 import h3
 import osmium
 import polars as pl
+from h3.api import basic_int as h3_ints
 
 from commute_etl.map_area import in_london
 
@@ -178,20 +180,27 @@ class Station:
 class WalkGraph:
     """Pedestrian or bicycle routing graph extracted from OSM ways.
 
+    Number the points from 0 in order of OSM node ID and keep them in flat
+    arrays, because dictionaries of the 6.7 million around London take 7 GB.
+
     Attributes:
-        coords: Mapping of OSM node ID to (lat, lon) in WGS84 degrees.
-        adj: Outward-search adjacency list mapping OSM node ID to a list of
-            (neighbor_node_id, travel_seconds) pairs (symmetric in walk mode;
-            directed and reversed from direction of travel in cycle mode).
+        points: One row for each point in number order, with its OSM node `id`,
+            `lat`, `lon`, and whether it is on a `street` that homes front.
+        offsets: Where each point's links start in the next two arrays, plus
+            the total. The links of point i are offsets[i]:offsets[i + 1].
+        neighbours: Point number at the far end of each link, searching outward
+            (symmetric in walk mode; directed and reversed from direction of
+            travel in cycle mode).
+        secs: Travel seconds along each link.
         ways_parsed: Count of routable OSM ways contributing edges.
-        street_nodes: OSM node IDs on the kinds of street that most homes front.
         home_cells: H3 cells that a residential street runs through.
     """
 
-    coords: dict[int, tuple[float, float]]
-    adj: dict[int, list[tuple[int, float]]]
+    points: pl.DataFrame
+    offsets: array[int]
+    neighbours: array[int]
+    secs: array[float]
     ways_parsed: int
-    street_nodes: Set[int] = frozenset()
     home_cells: frozenset[str] = frozenset()
 
 
@@ -547,33 +556,28 @@ class _WalkGraphHandler(osmium.SimpleHandler):
         self._steps_penalty = steps_penalty
         self._access_mode = access_mode
         self._seen_way_ids: set[int] | None = set() if deduplicate_ways else None
-        self.coords: dict[int, tuple[float, float]] = {}
-        self.adj: dict[int, list[tuple[int, float]]] = {}
-        self.street_nodes: set[int] = set()
+        # Repeat a point for each way through it, and drop the copies later.
+        self.point_ids = array("q")
+        self.lats = array("d")
+        self.lons = array("d")
+        self.starts = array("q")
+        self.ends = array("q")
+        self.secs = array("d")
+        self.street_ids = array("q")
         self.ways_parsed = 0
         self.home_cells: set[str] = set()
 
-    def _add_directed_edge(self, u: int, v: int, edge_s: float) -> bool:
-        """Insert or improve directed edge u -> v without duplicating it.
+    def _add_point(self, ref: int, lat: float, lon: float) -> None:
+        """Record where a point is."""
+        self.point_ids.append(ref)
+        self.lats.append(lat)
+        self.lons.append(lon)
 
-        Returns True when a new edge is inserted or an existing edge's weight
-        is strictly reduced, and False when an equal or faster edge already
-        exists.
-        """
-        adj_u = self.adj.get(u)
-        if adj_u is None:
-            self.adj[u] = [(v, edge_s)]
-            return True
-
-        for idx, (nbr, existing_s) in enumerate(adj_u):
-            if nbr == v:
-                if edge_s < existing_s:
-                    adj_u[idx] = (v, edge_s)
-                    return True
-                return False
-
-        adj_u.append((v, edge_s))
-        return True
+    def _add_link(self, start: int, end: int, secs: float) -> None:
+        """Record a link to follow when searching outward."""
+        self.starts.append(start)
+        self.ends.append(end)
+        self.secs.append(secs)
 
     def way(self, w: Any) -> None:
         """Process one OSM way and add routable consecutive node edges."""
@@ -598,7 +602,7 @@ class _WalkGraphHandler(osmium.SimpleHandler):
             )
 
         if w.tags.get("highway") in _STREET_HIGHWAYS:
-            self.street_nodes.update(node.ref for node in w.nodes)
+            self.street_ids.extend([node.ref for node in w.nodes])
 
         has_segment = False
 
@@ -617,7 +621,6 @@ class _WalkGraphHandler(osmium.SimpleHandler):
                 has_segment = True
                 dist_m = haversine_m(prev_lat, prev_lon, lat, lon)
                 edge_s = (dist_m / self._walk_speed_mps) * multiplier
-                added = False
                 # Dijkstra runs outward from each station to nearby H3 hexes,
                 # representing travel from home to the station. Forward travel
                 # along a one-way street (prev_ref -> ref) therefore maps to
@@ -625,14 +628,12 @@ class _WalkGraphHandler(osmium.SimpleHandler):
                 # reverse travel (ref -> prev_ref, e.g. oneway=-1) maps to
                 # (prev_ref -> ref).
                 if allow_forward:
-                    added = self._add_directed_edge(ref, prev_ref, edge_s) or added
+                    self._add_link(ref, prev_ref, edge_s)
                 if allow_backward:
-                    added = self._add_directed_edge(prev_ref, ref, edge_s) or added
-                if added:
-                    if prev_ref not in self.coords:
-                        self.coords[prev_ref] = (prev_lat, prev_lon)
-                    if ref not in self.coords:
-                        self.coords[ref] = (lat, lon)
+                    self._add_link(prev_ref, ref, edge_s)
+                if not self.point_ids or self.point_ids[-1] != prev_ref:
+                    self._add_point(prev_ref, prev_lat, prev_lon)
+                self._add_point(ref, lat, lon)
             prev_ref = ref
             prev_lat = lat
             prev_lon = lon
@@ -697,6 +698,48 @@ def _normalize_osm_paths(osm_path: Path | Sequence[Path]) -> tuple[Path, ...]:
     return tuple(unique_paths)
 
 
+def pack_walk_graph(
+    points: pl.DataFrame,
+    links: pl.DataFrame,
+    *,
+    ways_parsed: int,
+    home_cells: frozenset[str] = frozenset(),
+) -> WalkGraph:
+    """Number the points and group the links by where they start.
+
+    Args:
+        points: Columns id, lat, lon and street. Keep the first of any repeats.
+        links: Columns start, end (both point IDs) and secs. Keep the fastest
+            of any repeats.
+        ways_parsed: Count of routable OSM ways contributing edges.
+        home_cells: H3 cells that a residential street runs through.
+
+    Returns:
+        WalkGraph with the points in order of ID.
+    """
+    points = points.unique("id", keep="first").sort("id")
+    ids = points["id"]
+    # Swap the IDs for numbers half the size before sorting, which needs more
+    # memory than any other step.
+    links = links.select(
+        ids.search_sorted(links["start"]).alias("start"),
+        ids.search_sorted(links["end"]).alias("end"),
+        "secs",
+    )
+    links = links.sort("start", "end", "secs").unique(
+        ["start", "end"], keep="first", maintain_order=True
+    )
+    first_links = pl.int_range(points.height + 1, dtype=pl.UInt32, eager=True)
+    return WalkGraph(
+        points=points,
+        offsets=array("I", links["start"].search_sorted(first_links)),
+        neighbours=array("I", links["end"]),
+        secs=array("d", links["secs"]),
+        ways_parsed=ways_parsed,
+        home_cells=home_cells,
+    )
+
+
 def extract_walk_graph(
     osm_path: Path | Sequence[Path],
     *,
@@ -723,7 +766,7 @@ def extract_walk_graph(
         access_mode: Routing network mode, either 'walk' or 'cycle'.
 
     Returns:
-        WalkGraph with node coordinates and weighted adjacency lists.
+        WalkGraph with numbered points and weighted links.
 
     Raises:
         TypeError: If osm_path is not a Path or sequence of Paths.
@@ -748,11 +791,20 @@ def extract_walk_graph(
     )
     for path in osm_paths:
         handler.apply_file(str(path), locations=True)
-    return WalkGraph(
-        coords=handler.coords,
-        adj=handler.adj,
+    return pack_walk_graph(
+        pl.DataFrame(
+            {"id": handler.point_ids, "lat": handler.lats, "lon": handler.lons},
+            schema={"id": pl.Int64, "lat": pl.Float64, "lon": pl.Float64},
+        ).with_columns(
+            street=pl.col("id").is_in(
+                pl.Series(handler.street_ids, dtype=pl.Int64).implode()
+            )
+        ),
+        pl.DataFrame(
+            {"start": handler.starts, "end": handler.ends, "secs": handler.secs},
+            schema={"start": pl.Int64, "end": pl.Int64, "secs": pl.Float64},
+        ),
         ways_parsed=handler.ways_parsed,
-        street_nodes=handler.street_nodes,
         home_cells=frozenset(handler.home_cells),
     )
 
@@ -848,85 +900,45 @@ def load_stations(path: Path) -> list[Station]:
     return stations
 
 
-class _SpatialGridIndex:
-    """Lightweight lat/lon bucket index for bounded nearest-node lookup.
+def _nearest_point(
+    points_by_lat: pl.DataFrame,
+    lat: float,
+    lon: float,
+    max_snap_m: float,
+) -> tuple[int, float] | None:
+    """Find the closest point on the main streets, or failing that on any path.
 
-    Partitions graph nodes into fixed angular cells so nearest-node snapping
-    within max_snap_m runs in O(1) expected time with zero external
-    dependencies.
+    Args:
+        points_by_lat: Columns lat, lon, point and main, in order of latitude.
+        lat: Query latitude in degrees.
+        lon: Query longitude in degrees.
+        max_snap_m: Inclusive maximum distance in metres.
+
+    Returns:
+        Point number and its distance in metres, or None if no point is within
+        max_snap_m. Take the lowest number when several are equally close.
     """
-
-    def __init__(
-        self,
-        coords: Mapping[int, tuple[float, float]],
-        max_snap_m: float,
-    ) -> None:
-        self._coords = coords
-        self._cell_deg = math.degrees(max(max_snap_m, 1.0) / _EARTH_RADIUS_M)
-        self._buckets: dict[tuple[int, int], list[int]] = {}
-        inv_cell = 1.0 / self._cell_deg
-        for node_id, (lat, lon) in coords.items():
-            key = (math.floor(lat * inv_cell), math.floor(lon * inv_cell))
-            self._buckets.setdefault(key, []).append(node_id)
-
-    def find_nearest(
-        self,
-        lat: float,
-        lon: float,
-        max_snap_m: float,
-    ) -> tuple[int, float] | None:
-        """Find the closest graph node within max_snap_m metres.
-
-        Args:
-            lat: Query latitude in degrees.
-            lon: Query longitude in degrees.
-            max_snap_m: Inclusive maximum geodesic distance in metres.
-
-        Returns:
-            Tuple of (node_id, distance_m) for the nearest node, or None if no
-            node lies within max_snap_m.
-        """
-        if not self._buckets:
-            return None
-
-        lat_deg_radius = math.degrees(max_snap_m / _EARTH_RADIUS_M)
-        max_abs_lat = min(89.99, abs(lat) + lat_deg_radius)
-        cos_lat = max(math.cos(math.radians(max_abs_lat)), 1e-6)
-        lon_deg_radius = lat_deg_radius / cos_lat
-
-        d_lat = max(1, math.ceil(lat_deg_radius / self._cell_deg))
-        d_lon = max(1, math.ceil(lon_deg_radius / self._cell_deg))
-
-        inv_cell = 1.0 / self._cell_deg
-        center_lat = math.floor(lat * inv_cell)
-        center_lon = math.floor(lon * inv_cell)
-
-        best_node: int | None = None
-        best_dist = max_snap_m
-
-        for c_lat in range(center_lat - d_lat, center_lat + d_lat + 1):
-            for c_lon in range(center_lon - d_lon, center_lon + d_lon + 1):
-                bucket = self._buckets.get((c_lat, c_lon))
-                if not bucket:
-                    continue
-                for node_id in bucket:
-                    n_lat, n_lon = self._coords[node_id]
-                    dist_m = haversine_m(lat, lon, n_lat, n_lon)
-                    if dist_m <= best_dist and (
-                        best_node is None
-                        or dist_m < best_dist
-                        or (dist_m == best_dist and node_id < best_node)
-                    ):
-                        best_dist = dist_m
-                        best_node = node_id
-
-        if best_node is None:
-            return None
-        return best_node, best_dist
+    # Measure only the points in a box slightly larger than the circle.
+    d_lat = math.degrees(max_snap_m / _EARTH_RADIUS_M) * 1.01 + 1e-9
+    d_lon = d_lat / math.cos(math.radians(min(89.0, abs(lat) + d_lat)))
+    lats = points_by_lat["lat"]
+    first = lats.search_sorted(lat - d_lat)
+    box = points_by_lat[first : lats.search_sorted(lat + d_lat, side="right")]
+    near = [
+        (not main, dist_m, point)
+        for p_lat, p_lon, point, main in box.filter(
+            pl.col("lon").is_between(lon - d_lon, lon + d_lon)
+        ).iter_rows()
+        if (dist_m := haversine_m(lat, lon, p_lat, p_lon)) <= max_snap_m
+    ]
+    if not near:
+        return None
+    _, dist_m, point = min(near)
+    return point, dist_m
 
 
-def _largest_scc_nodes(graph: WalkGraph) -> set[int]:
-    """Return the node IDs in the largest strongly connected component.
+def _largest_scc(graph: WalkGraph) -> bytearray:
+    """Flag the points in the largest strongly connected component.
 
     Uses an iterative implementation of Tarjan's algorithm so deep OSM road
     graphs never hit Python's recursion limit. Ties on component size are
@@ -936,122 +948,90 @@ def _largest_scc_nodes(graph: WalkGraph) -> set[int]:
         graph: Directed or undirected WalkGraph.
 
     Returns:
-        Set of OSM node IDs belonging to the largest strongly connected
-        component, or an empty set when graph.coords is empty.
+        One byte for each point: 1 inside the component and 0 outside it.
     """
-    if not graph.coords:
-        return set()
-
-    adj_get = graph.adj.get
-    empty_edges: list[tuple[int, float]] = []
-
-    index: dict[int, int] = {}
-    lowlink: dict[int, int] = {}
-    on_stack: set[int] = set()
-    tarjan_stack: list[int] = []
+    offsets, neighbours = graph.offsets, graph.neighbours
+    count = graph.points.height
+    index = array("i", [-1]) * count
+    lowlink = array("i", [0]) * count
+    on_stack = bytearray(count)
+    next_link = offsets[:count]
+    tarjan_stack = array("I")
     next_index = 0
-
-    largest: list[int] = []
+    largest = array("I")
     largest_min = 0
 
-    for start in graph.coords:
-        if start in index:
+    for start in range(count):
+        if index[start] >= 0:
             continue
+        call_points = [start]
+        while call_points:
+            v = call_points[-1]
+            if index[v] < 0:
+                index[v] = lowlink[v] = next_index
+                next_index += 1
+                tarjan_stack.append(v)
+                on_stack[v] = 1
+            if next_link[v] < offsets[v + 1]:
+                w = neighbours[next_link[v]]
+                next_link[v] += 1
+                if index[w] < 0:
+                    call_points.append(w)
+                elif on_stack[w] and index[w] < lowlink[v]:
+                    lowlink[v] = index[w]
+                continue
+            call_points.pop()
+            if call_points and lowlink[v] < lowlink[call_points[-1]]:
+                lowlink[call_points[-1]] = lowlink[v]
+            if lowlink[v] == index[v]:
+                scc = array("I")
+                while not scc or scc[-1] != v:
+                    scc.append(tarjan_stack.pop())
+                    on_stack[scc[-1]] = 0
+                if (-len(scc), min(scc)) < (-len(largest), largest_min):
+                    largest, largest_min = scc, min(scc)
 
-        index[start] = lowlink[start] = next_index
-        next_index += 1
-        tarjan_stack.append(start)
-        on_stack.add(start)
-
-        call_nodes = [start]
-        call_edges = [adj_get(start, empty_edges)]
-        call_pos = [0]
-
-        while call_nodes:
-            v = call_nodes[-1]
-            edges = call_edges[-1]
-            pos = call_pos[-1]
-
-            if pos < len(edges):
-                w = edges[pos][0]
-                call_pos[-1] = pos + 1
-                if w not in index:
-                    index[w] = lowlink[w] = next_index
-                    next_index += 1
-                    tarjan_stack.append(w)
-                    on_stack.add(w)
-                    call_nodes.append(w)
-                    call_edges.append(adj_get(w, empty_edges))
-                    call_pos.append(0)
-                elif w in on_stack:
-                    w_idx = index[w]
-                    if w_idx < lowlink[v]:
-                        lowlink[v] = w_idx
-            else:
-                call_nodes.pop()
-                call_edges.pop()
-                call_pos.pop()
-                if lowlink[v] == index[v]:
-                    scc: list[int] = []
-                    while True:
-                        member = tarjan_stack.pop()
-                        on_stack.remove(member)
-                        scc.append(member)
-                        if member == v:
-                            break
-                    scc_len = len(scc)
-                    largest_len = len(largest)
-                    if scc_len > largest_len:
-                        largest = scc
-                        largest_min = min(scc)
-                    elif scc_len == largest_len:
-                        scc_min = min(scc)
-                        if scc_min < largest_min:
-                            largest = scc
-                            largest_min = scc_min
-                if call_nodes:
-                    parent = call_nodes[-1]
-                    v_low = lowlink[v]
-                    if v_low < lowlink[parent]:
-                        lowlink[parent] = v_low
-
-    return set(largest)
+    flags = bytearray(count)
+    for point in largest:
+        flags[point] = 1
+    return flags
 
 
 def _dijkstra_bounded(
-    adj: Mapping[int, list[tuple[int, float]]],
-    start_node: int,
+    graph: WalkGraph,
+    start: int,
     initial_secs: float,
     max_walk_secs: float,
 ) -> dict[int, float]:
     """Run single-source Dijkstra pruned strictly at max_walk_secs.
 
     Args:
-        adj: Outward-search adjacency list with edge weights in seconds
-            (symmetric in walk mode; directed and reversed from direction of
-            travel in cycle mode).
-        start_node: Starting OSM node ID.
+        graph: Pedestrian or bicycle WalkGraph.
+        start: Number of the point to start from.
         initial_secs: Initial access seconds (snap time plus any fixed
-            overhead) to reach start_node from the station.
+            overhead) to reach the first point from the station.
         max_walk_secs: Inclusive maximum access duration in seconds.
 
     Returns:
-        Mapping of reached node_id to minimum total access seconds.
+        Mapping of reached point number to minimum total access seconds.
     """
     if initial_secs > max_walk_secs:
         return {}
 
-    dist: dict[int, float] = {start_node: initial_secs}
-    heap: list[tuple[float, int]] = [(initial_secs, start_node)]
+    offsets, neighbours, secs = graph.offsets, graph.neighbours, graph.secs
+    dist: dict[int, float] = {start: initial_secs}
+    heap: list[tuple[float, int]] = [(initial_secs, start)]
     while heap:
-        cur_secs, node = heapq.heappop(heap)
-        if cur_secs > dist[node]:
+        cur_secs, point = heapq.heappop(heap)
+        if cur_secs > dist[point]:
             continue
-        for neighbor, weight_s in adj.get(node, ()):
-            next_secs = cur_secs + weight_s
-            if next_secs <= max_walk_secs and next_secs < dist.get(neighbor, math.inf):
-                dist[neighbor] = next_secs
-                heapq.heappush(heap, (next_secs, neighbor))
+        for link in range(offsets[point], offsets[point + 1]):
+            next_secs = cur_secs + secs[link]
+            if next_secs <= max_walk_secs:
+                neighbour = neighbours[link]
+                if next_secs < dist.get(neighbour, math.inf):
+                    dist[neighbour] = next_secs
+                    heapq.heappush(heap, (next_secs, neighbour))
     return dist
 
 
@@ -1173,29 +1153,39 @@ def compute_walks_table(
     max_walk_secs = max_walk_mins * 60.0
     # Start from the main connected streets, because the nearest path can lead
     # nowhere, such as a mapped platform or a one-way dead end.
-    main_nodes = _largest_scc_nodes(graph)
-    grid = _SpatialGridIndex(
-        {node: coord for node, coord in graph.coords.items() if node in main_nodes},
-        max_snap_m,
+    is_main = _largest_scc(graph)
+    cells = array(
+        "Q",
+        (
+            h3_ints.latlng_to_cell(lat, lon, H3_RESOLUTION)
+            for lat, lon in graph.points.select("lat", "lon").iter_rows()
+        ),
+    )
+    is_street = bytes(graph.points["street"])
+    points = graph.points.select("lat", "lon", "street").with_columns(
+        cell=pl.Series(cells, dtype=pl.UInt64),
+        main=pl.Series(is_main, dtype=pl.UInt8).cast(pl.Boolean),
     )
     # Keep other walking paths for places that only a tunnel links to the
     # streets, such as the middle of Heathrow.
-    other_grid = (
-        _SpatialGridIndex(graph.coords, max_snap_m) if access_mode == "walk" else None
+    points_by_lat = (
+        points.select("lat", "lon", pl.int_range(pl.len()).alias("point"), "main")
+        .filter(pl.lit(access_mode == "walk") | pl.col("main"))
+        .sort("lat")
     )
-
-    def node_cell(node_id: int) -> int:
-        return h3.str_to_int(h3.latlng_to_cell(*graph.coords[node_id], H3_RESOLUTION))
-
     # Count the connected streets in each cell once, so that a search can tell
     # how many it did not reach.
-    node_cells = {node_id: node_cell(node_id) for node_id in main_nodes}
-    street_counts = Counter(node_cells[n] for n in main_nodes & graph.street_nodes)
-    street_cells = {c for c, n in street_counts.items() if n >= _MIN_STREET_NODES}
-    main_counts = Counter(
-        cell
-        for node_id, cell in node_cells.items()
-        if cell not in street_cells or node_id in graph.street_nodes
+    counts = (
+        points.filter("main")
+        .group_by("cell")
+        .agg(all=pl.len(), street=pl.col("street").sum())
+        .with_columns(homes=pl.col("street") >= _MIN_STREET_NODES)
+    )
+    street_cells = set(counts.filter("homes")["cell"])
+    main_counts = dict(
+        counts.select(
+            "cell", pl.when("homes").then("street").otherwise("all")
+        ).iter_rows()
     )
     per_station_hex_mins: list[dict[int, int]] = []
     snapped_stations = 0
@@ -1210,32 +1200,23 @@ def compute_walks_table(
         # few streets within reach to say.
         initial_secs = overhead_secs
 
-        snapped = grid.find_nearest(station.lat, station.lon, max_snap_m)
-        if snapped is None and other_grid is not None:
-            snapped = other_grid.find_nearest(station.lat, station.lon, max_snap_m)
+        snapped = _nearest_point(points_by_lat, station.lat, station.lon, max_snap_m)
         if snapped is None:
             unsnapped_stations += 1
         else:
             snapped_stations += 1
-            snap_node, snap_dist_m = snapped
+            snap_point, snap_dist_m = snapped
             initial_secs += snap_dist_m / speed_mps
-            reached = _dijkstra_bounded(
-                graph.adj,
-                snap_node,
-                initial_secs,
-                max_walk_secs,
-            )
+            reached = _dijkstra_bounded(graph, snap_point, initial_secs, max_walk_secs)
             # Paths cut off from the main streets never reach them, so those
             # streets say nothing about how far the walk is.
-            on_main = snap_node in main_nodes
-            counts = main_counts if on_main else Counter()
+            on_main = is_main[snap_point]
+            needed = main_counts if on_main else {}
             streets_only = street_cells if on_main else set()
             cell_secs: dict[int, list[float]] = {}
-            for node_id, secs in reached.items():
-                cell_int = node_cells.get(node_id)
-                if cell_int is None:
-                    cell_int = node_cells[node_id] = node_cell(node_id)
-                if cell_int in streets_only and node_id not in graph.street_nodes:
+            for point, secs in reached.items():
+                cell_int = cells[point]
+                if cell_int in streets_only and not is_street[point]:
                     continue
                 cell_secs.setdefault(cell_int, []).append(secs)
 
@@ -1243,7 +1224,7 @@ def compute_walks_table(
                 # Use the typical street. The closest corner would make homes
                 # look about three minutes nearer than they are, and a single
                 # street near the middle can be a private track or a dead end.
-                middle = (max(counts[cell_int], len(times)) - 1) // 2
+                middle = (max(needed.get(cell_int, 0), len(times)) - 1) // 2
                 if middle < len(times):
                     times.sort()
                     hex_secs[cell_int] = times[middle]
@@ -1701,7 +1682,7 @@ def build_walks(
         out_path=out_path,
         bytes_written=bytes_written,
         parquet_path=parquet_out,
-        graph_nodes=len(graph.coords),
+        graph_nodes=graph.points.height,
         graph_ways=graph.ways_parsed,
         snapped_stations=computed.snapped_stations,
         unsnapped_stations=computed.unsnapped_stations,
