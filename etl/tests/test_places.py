@@ -481,7 +481,9 @@ def test_places_must_give_the_published_minutes(tmp_path: Path) -> None:
             with pytest.raises(ValueError, match=f"{len(parks)} areas, not 4"):
                 check_places(table, whole._replace(parks=parks))
     row = next(row for row, parks in enumerate(places.parks) if len(parks) > 1)
-    for parks in (places.parks[row][::-1], []):
+    first, second = places.parks[row]
+    late, early = (9, second[1]), (5, second[1])
+    for parks in ([second, first], [first, late, early], []):
         changed = [*places.parks]
         changed[row] = parks
         with pytest.raises(ValueError, match="has parks"):
