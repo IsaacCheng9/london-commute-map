@@ -317,6 +317,8 @@ def test_one_park_has_a_name_if_any_in_reach_does(tmp_path: Path) -> None:
     unnamed = [("", [_square(0.002, lat)]) for lat in lats]
     nearest = _parks(tmp_path, unnamed)
     assert [name for _, name in nearest] == ["", "", ""]
+    # Without a name to offer, a further park must not take third place.
+    assert nearest == _parks(tmp_path, unnamed[:3])
     named = [
         (name, [_square(0.002, lat)]) for name, lat in (("B", 51.53), ("A", 51.525))
     ]
