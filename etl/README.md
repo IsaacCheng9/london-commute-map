@@ -384,7 +384,7 @@ uv run commute-etl neighbourhood build \
 | --- | --- | --- |
 | `--onspd-path` | Borough, outcode, and everything below that says it needs postcodes | None |
 | `--council-tax-source` | Band D council tax (needs postcodes) | Table 10 from the Ministry of Housing, Communities and Local Government |
-| `--broadband-coverage-source`, `--broadband-performance-source` | Gigabit coverage and typical speed (needs postcodes) | Ofcom Connected Nations for coverage, and none for speed |
+| `--broadband-coverage-source`, `--broadband-performance-source` | Share of homes and businesses that can get gigabit, 100 Mbps and 30 Mbps broadband, and typical speed (needs postcodes) | Ofcom Connected Nations for coverage, and none for speed |
 | None | [GP surgeries and hospitals](#gps-and-hospitals) (needs postcodes) | NHS |
 | `--osm-path` | Parks, [supermarkets, convenience stores](#supermarkets-and-convenience-stores) and gyms | None |
 | `--ofsted-csv` | [Schools by rating and type](#school-ratings-and-types), from a file or web address | None |
@@ -393,15 +393,16 @@ uv run commute-etl neighbourhood build \
 
 - Use the full ONSPD file. `postcodes.parquet` leaves out withdrawn postcodes, and the NHS still lists a few hospitals under one.
 - Without `--onspd-path`, schools need coordinates in the Ofsted file.
-- `--format-version` (default `5`) can write an older file. A website hides the whole Neighbourhood section when it meets a file newer than it knows, so deploy the website first. A newer website reads every older file.
+- `--format-version` (default `6`) can write an older file. A website hides the whole Neighbourhood section when it meets a file newer than it knows, so deploy the website first. A newer website reads every older file.
 
-`LCMN` v5 has a 16-byte header (`<4sHHII`), then 38 bytes for each H3 cell in ascending order, then a UTF-8 string table:
+`LCMN` v6 has a 16-byte header (`<4sHHII`), then 40 bytes for each H3 cell in ascending order, then a UTF-8 string table:
 
 1. **24 bytes from version 1:** borough and outcode (positions in the string table), council tax in pounds, minutes to the nearest large park, supermarket and gym, gigabit coverage in percent, typical download speed in Mbps, and nitrogen dioxide and PM2.5 in tenths of a µg/m³
 2. **3 `u8` from version 2:** minutes to the nearest Good or better school, GP and hospital
 3. **8 `u8` from version 3:** minutes to the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary, Outstanding secondary, Expected standard or better school, Expected or better primary, and Expected or better secondary
 4. **2 `u8` from version 4:** typical noise in decibels and the percentage of land at risk of flooding
 5. **1 `u8` from version 5:** minutes to the nearest convenience store. Before this, the supermarket figure was for the nearest shop tagged `shop=supermarket`, whatever its size
+6. **2 `u8` from version 6:** percentages of homes and businesses that can get broadband of 100 Mbps or faster, and of 30 Mbps or faster
 
 `255` means no data. For schools and hospitals it means none within 5 km, unless the whole column is `255`, which means the source couldn't answer. For GPs it can also mean that only an unconfirmed branch surgery is nearby. The website says that no hospital is near only if `sources.neighbourhood` in `manifest.json` lists `NHS`, because older files missed some.
 

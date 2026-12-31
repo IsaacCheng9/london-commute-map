@@ -1,4 +1,4 @@
-"""Unit tests for LCMN v1-v5 Greater London neighbourhood ETL and CLI."""
+"""Unit tests for LCMN v1-v6 Greater London neighbourhood ETL and CLI."""
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ from commute_etl.neighbourhood import (
     NEIGHBOURHOOD_BIN_VERSION_V3,
     NEIGHBOURHOOD_BIN_VERSION_V4,
     NEIGHBOURHOOD_BIN_VERSION_V5,
+    NEIGHBOURHOOD_BIN_VERSION_V6,
     NEIGHBOURHOOD_BYTES_PER_HEX,
     NEIGHBOURHOOD_BYTES_PER_HEX_V1,
     NEIGHBOURHOOD_BYTES_PER_HEX_V2,
@@ -59,6 +60,13 @@ from commute_etl.neighbourhood import (
     shop_kind,
 )
 from commute_etl.walks import WalksTable, haversine_m, write_walks_bin
+
+# Ofcom's columns for the shares that can get gigabit, 100 Mbps and 30 Mbps.
+_OFCOM_SHARES = (
+    "Gigabit availability (% premises),"
+    "UFBB (100Mbit/s) availability (% premises),"
+    "SFBB availability (% premises)"
+)
 
 
 def _hex(lat: float, lon: float) -> int:
@@ -241,9 +249,9 @@ def _make_synthetic_osm(path: Path) -> Path:
 
 
 def test_lcmn_binary_roundtrip_and_empty() -> None:
-    """Round-trip empty and populated LCMN v5 tables with exact byte layout."""
-    assert NEIGHBOURHOOD_BIN_VERSION == NEIGHBOURHOOD_BIN_VERSION_V5 == 5
-    assert NEIGHBOURHOOD_BYTES_PER_HEX == 38
+    """Round-trip empty and populated LCMN v6 tables with exact byte layout."""
+    assert NEIGHBOURHOOD_BIN_VERSION == NEIGHBOURHOOD_BIN_VERSION_V6 == 6
+    assert NEIGHBOURHOOD_BYTES_PER_HEX == 40
     assert NEIGHBOURHOOD_BYTES_PER_HEX_V2 == 27
     assert NEIGHBOURHOOD_BYTES_PER_HEX_V1 == 24
 
@@ -284,17 +292,19 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         noise_db=(0, 63),
         flood_pct=(255, 100),
         convenience_walk_mins=(2, 255),
+        broadband_100_pct=(100, 0),
+        broadband_30_pct=(255, 99),
     )
     payload = serialize_neighbourhood_binary(table)
     magic, version, flags, num_hexes, str_bytes = (
         NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(payload, 0)
     )
-    assert (magic, version, flags, num_hexes) == (b"LCMN", 5, 0, 2)
+    assert (magic, version, flags, num_hexes) == (b"LCMN", 6, 0, 2)
     assert len(payload) == (
         NEIGHBOURHOOD_HEADER_SIZE + 2 * NEIGHBOURHOOD_BYTES_PER_HEX + str_bytes
     )
 
-    # Pin exact LCMN v5 column byte offsets so swapping any two columns fails.
+    # Pin exact LCMN v6 column byte offsets so swapping any two columns fails.
     n = num_hexes
     assert struct.unpack_from(f"<{n}Q", payload, 16) == (h1, h2)
     assert struct.unpack_from(f"<{n}H", payload, 16 + 8 * n) == (3, 4)
@@ -318,11 +328,13 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     assert payload[16 + 35 * n : 16 + 37 * n] == bytes((0, 63, 255, 100))
     # Convenience stores are the only column v5 adds.
     assert payload[16 + 37 * n : 16 + 38 * n] == bytes((2, 255))
+    # Version 6 adds who can get 100 Mbps, and then 30 Mbps.
+    assert payload[16 + 38 * n : 16 + 40 * n] == bytes((100, 0, 255, 99))
     expected_str_table = struct.pack("<H", len(strings)) + b"".join(
         bytes([len(enc)]) + enc for enc in (s.encode("utf-8") for s in strings)
     )
-    assert struct.unpack_from("<H", payload, 16 + 38 * n) == (len(strings),)
-    assert payload[16 + 38 * n :] == expected_str_table
+    assert struct.unpack_from("<H", payload, 16 + 40 * n) == (len(strings),)
+    assert payload[16 + 40 * n :] == expected_str_table
     assert len(expected_str_table) == str_bytes
 
     decoded = parse_neighbourhood_binary(payload)
@@ -361,6 +373,8 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         noise_db=unknown,
         flood_pct=unknown,
         convenience_walk_mins=unknown,
+        broadband_100_pct=unknown,
+        broadband_30_pct=unknown,
     )
 
     # So does a published v4 file, with convenience stores unknown.
@@ -370,7 +384,20 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
     assert v4_payload[4:6] == b"\x04\x00"
     assert v4_payload[16:] == payload[16 : 16 + 37 * n] + expected_str_table
     assert parse_neighbourhood_binary(v4_payload) == replace(
-        table, convenience_walk_mins=unknown
+        table,
+        convenience_walk_mins=unknown,
+        broadband_100_pct=unknown,
+        broadband_30_pct=unknown,
+    )
+
+    # And a v5 file, without 100 and 30 Mbps.
+    v5_payload = serialize_neighbourhood_binary(
+        table, version=NEIGHBOURHOOD_BIN_VERSION_V5
+    )
+    assert v5_payload[4:6] == b"\x05\x00"
+    assert v5_payload[16:] == payload[16 : 16 + 38 * n] + expected_str_table
+    assert parse_neighbourhood_binary(v5_payload) == replace(
+        table, broadband_100_pct=unknown, broadband_30_pct=unknown
     )
 
     # Reject cut-short files, older bytes that claim to be newer, and v3 files
@@ -381,6 +408,7 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         b"LCMN\x03" + v2_payload[5:],
         b"LCMN\x04" + v3_payload[5:],
         b"LCMN\x05" + v4_payload[5:],
+        b"LCMN\x06" + v5_payload[5:],
         v3_payload[: 16 + 32 * n] + expected_str_table,
     ):
         with pytest.raises(ValueError, match="Invalid LCMN length"):
@@ -391,6 +419,8 @@ def test_lcmn_binary_roundtrip_and_empty() -> None:
         )
     with pytest.raises(ValueError, match="flood_pct"):
         serialize_neighbourhood_binary(replace(table, flood_pct=(1, 101)))
+    with pytest.raises(ValueError, match="broadband_30_pct"):
+        serialize_neighbourhood_binary(replace(table, broadband_30_pct=(1, 101)))
 
 
 def test_lcmn_v1_backward_compatible_decode() -> None:
@@ -446,8 +476,8 @@ def test_lcmn_v1_backward_compatible_decode() -> None:
     assert decoded.hospital_walk_mins == (NO_DATA_U8, NO_DATA_U8)
     assert decoded.string_table == strings
 
-    # Re-serialising a decoded v1 table upgrades it to LCMN v5 by default,
-    # while version=1 reproduces exact 24 B/hex v1 bytes.
+    # Re-serialising a decoded v1 table upgrades it to the newest version by
+    # default, while version=1 reproduces exact 24 B/hex v1 bytes.
     re_encoded_v1 = serialize_neighbourhood_binary(
         decoded, version=NEIGHBOURHOOD_BIN_VERSION_V1
     )
@@ -456,10 +486,10 @@ def test_lcmn_v1_backward_compatible_decode() -> None:
 
     re_encoded = serialize_neighbourhood_binary(decoded)
     _, ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(re_encoded, 0)
-    assert ver == NEIGHBOURHOOD_BIN_VERSION_V5
+    assert ver == NEIGHBOURHOOD_BIN_VERSION
     assert parse_neighbourhood_binary(re_encoded) == decoded
 
-    for bad_ver in (0, 6, True):
+    for bad_ver in (0, NEIGHBOURHOOD_BIN_VERSION + 1, True):
         with pytest.raises(ValueError, match="Unsupported LCMN version"):
             serialize_neighbourhood_binary(decoded, version=bad_ver)
 
@@ -496,7 +526,7 @@ def test_lcmn_binary_validation_errors() -> None:
         parse_neighbourhood_binary(b"XXXX" + raw[4:])
     with pytest.raises(ValueError, match="Unsupported LCMN version"):
         parse_neighbourhood_binary(
-            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 6, 0, 0, 3) + b"\x01\x00\x00"
+            NEIGHBOURHOOD_HEADER_STRUCT.pack(b"LCMN", 7, 0, 0, 3) + b"\x01\x00\x00"
         )
     with pytest.raises(ValueError, match="Unsupported LCMN version"):
         parse_neighbourhood_binary(
@@ -898,30 +928,29 @@ def test_ofcom_nested_coverage_and_postcode_performance(tmp_path: Path) -> None:
     # Build nested postcode coverage ZIP matching Ofcom 2026 layout.
     nested_buf = io.BytesIO()
     with zipfile.ZipFile(nested_buf, "w") as nzf:
-        cov_header = (
-            "postcode,postcode_space,postcode area,Gigabit availability (% premises)\n"
-        )
+        cov_header = f"postcode,postcode_space,postcode area,{_OFCOM_SHARES}\n"
         nzf.writestr(
             "postcode_files/202607_fixed_pc_coverage_r1_SW.csv",
-            cov_header + "SW47AB,SW4 7AB,SW,92.4\nSW47AC,SW4 7AC,SW,0.0\n",
+            cov_header
+            + "SW47AB,SW4 7AB,SW,92.4,92.4,92.4\nSW47AC,SW4 7AC,SW,0.0,0.0,0.0\n",
         )
         # Residential duplicate dir is skipped when postcode_files/ exists.
         nzf.writestr(
             "postcode_res_files/202607_fixed_pc_coverage_res_r1_SW.csv",
-            cov_header + "SW47AB,SW4 7AB,SW,10.0\n",
+            cov_header + "SW47AB,SW4 7AB,SW,10.0,10.0,10.0\n",
         )
         # Non-London area must be ignored.
         nzf.writestr(
             "postcode_files/202607_fixed_pc_coverage_r1_AB.csv",
-            cov_header + "AB101AA,AB10 1AA,AB,100.0\n",
+            cov_header + "AB101AA,AB10 1AA,AB,100.0,100.0,100.0\n",
         )
     cov_zip = tmp_path / "coverage.zip"
     with zipfile.ZipFile(cov_zip, "w") as zf:
         zf.writestr("202607_fixed_postcode_coverage_r1.zip", nested_buf.getvalue())
 
-    gig = load_ofcom_broadband_coverage(cov_zip)
-    assert set(gig) == {"SW47AB", "SW47AC"}
-    assert gig["SW47AB"] == pytest.approx(92.4)
+    shares = load_ofcom_broadband_coverage(cov_zip)
+    assert set(shares) == {"SW47AB", "SW47AC"}
+    assert shares["SW47AB"] == pytest.approx((92.4, 92.4, 92.4))
 
     # Tier-only 2026 performance ZIP has no postcode median column: reject it.
     perf_2026_zip = tmp_path / "perf_2026.zip"
@@ -1012,7 +1041,7 @@ def test_end_to_end_snapshot_and_cli_dispatch(
 
     cov_csv = tmp_path / "cov.csv"
     cov_csv.write_text(
-        "postcode,Gigabit availability (% premises)\nSW4 7AB,95.6\nWC2N 5DU,88.2\n",
+        f"postcode,{_OFCOM_SHARES}\nSW4 7AB,95.6,95.6,95.6\nWC2N 5DU,88.2,88.2,88.2\n",
         encoding="utf-8",
     )
     perf_csv = tmp_path / "perf.csv"
@@ -1061,11 +1090,11 @@ def test_end_to_end_snapshot_and_cli_dispatch(
     assert rc == 0
     assert "3 hexes" in capsys.readouterr().out
 
-    # Default CLI build without --ofsted-csv or --format-version emits v5.
+    # Default CLI build without --ofsted-csv or --format-version emits v6.
     _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
         out_bin.read_bytes(), 0
     )
-    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V5
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V6
 
     parsed = read_neighbourhood_bin(out_bin)
     assert parsed.num_hexes == 3
@@ -1220,7 +1249,7 @@ def test_warns_when_postcodes_leave_out_withdrawn_ones(
 
 
 def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
-    """Default build leaves speed 0, averages gigabit, and falls back."""
+    """Default build leaves speed 0, averages each share, and falls back."""
     onspd_csv = tmp_path / "onspd.csv"
     onspd_csv.write_text(
         "pcds,lat,long,lad25cd,oa21,doterm\n"
@@ -1230,11 +1259,12 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     cov_csv = tmp_path / "cov.csv"
+    # Ofcom's other 'UFBB' column is for 300 Mbps, which the map leaves out.
     cov_csv.write_text(
-        "postcode,Gigabit availability (% premises)\n"
-        "SW4 7AB,100.0\n"
-        "SW4 7AC,100.0\n"
-        "SW4 7AD,0.0\n",
+        f"postcode,UFBB availability (% premises),{_OFCOM_SHARES}\n"
+        "SW4 7AB,55.0,100.0,100.0,100.0\n"
+        "SW4 7AC,55.0,100.0,100.0,100.0\n"
+        "SW4 7AD,55.0,0.0,40.0,99.0\n",
         encoding="utf-8",
     )
     perf_csv = tmp_path / "perf.csv"
@@ -1274,12 +1304,16 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
         row["hex_h3"]: row for row in tbl_default.to_dataframe().iter_rows(named=True)
     }
     # fmean(100, 100, 0) = 66.67 -> 67 (median would have snapped to 100).
-    assert by_hex_default[direct_hex]["gigabit_pct"] == 67
+    shares = ("gigabit_pct", "broadband_100_pct", "broadband_30_pct")
+    assert [by_hex_default[direct_hex][name] for name in shares] == [67, 80, 100]
     assert by_hex_default[direct_hex]["median_download_mbps"] == 0
-    assert by_hex_default[nearby_hex]["gigabit_pct"] in (0, 100)
+    assert [by_hex_default[nearby_hex][name] for name in shares] in (
+        [0, 40, 99],
+        [100, 100, 100],
+    )
     assert by_hex_default[nearby_hex]["median_download_mbps"] == 0
     assert by_hex_default[mid_hex]["borough_name"] == "Wandsworth"
-    assert by_hex_default[mid_hex]["gigabit_pct"] == NO_DATA_U8
+    assert {by_hex_default[mid_hex][name] for name in shares} == {NO_DATA_U8}
     assert by_hex_default[mid_hex]["median_download_mbps"] == 0
     assert by_hex_default[far_hex]["gigabit_pct"] == NO_DATA_U8
     assert by_hex_default[far_hex]["median_download_mbps"] == 0
@@ -1320,33 +1354,41 @@ def test_broadband_default_no_speed_fmean_and_fallback(tmp_path: Path) -> None:
     assert stats_perf["broadband_hexes"] == 2
 
     # Keep an earlier map's figures, and leave areas it does not have unknown.
+    # A map from before version 6 says nothing about 100 or 30 Mbps, which must
+    # not look like nobody can get them.
     earlier = tmp_path / "neighbourhood.bin"
     at = tbl_perf.hex_h3_indices.index(direct_hex)
-    earlier.write_bytes(
-        serialize_neighbourhood_binary(
-            NeighbourhoodTable(
-                *(
-                    (getattr(tbl_perf, field.name)[at],)
-                    for field in fields(NeighbourhoodTable)[:11]
-                ),
-                string_table=tbl_perf.string_table,
-            )
+    only_direct = replace(
+        tbl_perf,
+        **{
+            field.name: (getattr(tbl_perf, field.name)[at],)
+            for field in fields(NeighbourhoodTable)
+            if field.name != "string_table"
+        },
+    )
+    for version, kept_shares in ((5, (67, 255, 255)), (6, (67, 80, 100))):
+        earlier.write_bytes(
+            serialize_neighbourhood_binary(only_direct, version=version)
         )
-    )
-    tbl_kept, stats_kept, _places = build_neighbourhood_table(
-        target_hexes=[direct_hex, nearby_hex],
-        council_tax_source=None,
-        onspd_path=onspd_csv,
-        no2_source=None,
-        pm25_source=None,
-        broadband_coverage_source=earlier,
-    )
-    kept = {
-        row["hex_h3"]: (row["gigabit_pct"], row["median_download_mbps"])
-        for row in tbl_kept.to_dataframe().iter_rows(named=True)
-    }
-    assert kept == {direct_hex: (67, 110), nearby_hex: (NO_DATA_U8, 0)}
-    assert stats_kept["broadband_hexes"] == 1
+        tbl_kept, stats_kept, _places = build_neighbourhood_table(
+            target_hexes=[direct_hex, nearby_hex],
+            council_tax_source=None,
+            onspd_path=onspd_csv,
+            no2_source=None,
+            pm25_source=None,
+            broadband_coverage_source=earlier,
+        )
+        kept = {
+            row["hex_h3"]: tuple(
+                row[name] for name in (*shares, "median_download_mbps")
+            )
+            for row in tbl_kept.to_dataframe().iter_rows(named=True)
+        }
+        assert kept == {
+            direct_hex: (*kept_shares, 110),
+            nearby_hex: (NO_DATA_U8, NO_DATA_U8, NO_DATA_U8, 0),
+        }
+        assert stats_kept["broadband_hexes"] == 1
 
 
 def test_remote_cache_hit_no_poisoning_and_corrupt_recovery(tmp_path: Path) -> None:
@@ -1708,7 +1750,7 @@ def test_zip_decompression_size_limits_rejected(
     with zipfile.ZipFile(inner_buf, "w", compression=zipfile.ZIP_DEFLATED) as nzf:
         nzf.writestr(
             "postcode_files/202607_fixed_pc_coverage_r1_SW.csv",
-            "postcode,Gigabit availability (% premises)\n" + ("SW4 7AB,95.0\n" * 20),
+            f"postcode,{_OFCOM_SHARES}\n" + ("SW4 7AB,95.0,95.0,95.0\n" * 20),
         )
     outer_zip = tmp_path / "ofcom_big.zip"
     with zipfile.ZipFile(outer_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -1772,22 +1814,24 @@ def test_ofcom_zip_selection_suffixes_macos_and_res_priority(tmp_path: Path) -> 
     with zipfile.ZipFile(oa_zip, "w") as zf:
         zf.writestr(
             "202607_fixed_postcode_coverage_oa.csv",
-            "postcode,Gigabit availability (% premises)\nSW4 7AB,88.0\n",
+            f"postcode,{_OFCOM_SHARES}\nSW4 7AB,88.0,88.0,88.0\n",
         )
-    assert load_ofcom_broadband_coverage(oa_zip) == {"SW47AB": pytest.approx(88.0)}
+    assert load_ofcom_broadband_coverage(oa_zip) == {
+        "SW47AB": pytest.approx((88.0, 88.0, 88.0))
+    }
 
     # Outer ZIP with __MACOSX AppleDouble entry and res vs non-res nested ZIPs.
     res_buf = io.BytesIO()
     with zipfile.ZipFile(res_buf, "w") as zf:
         zf.writestr(
             "postcode_res_files/202607_fixed_pc_coverage_res_SW.csv",
-            "postcode,Gigabit availability (% premises)\nSW4 7AB,12.0\n",
+            f"postcode,{_OFCOM_SHARES}\nSW4 7AB,12.0,12.0,12.0\n",
         )
     all_buf = io.BytesIO()
     with zipfile.ZipFile(all_buf, "w") as zf:
         zf.writestr(
             "postcode_files/202607_fixed_pc_coverage_SW.csv",
-            "postcode,Gigabit availability (% premises)\nSW4 7AB,94.0\n",
+            f"postcode,{_OFCOM_SHARES}\nSW4 7AB,94.0,94.0,94.0\n",
         )
 
     outer_zip = tmp_path / "outer_priority.zip"
@@ -1799,21 +1843,21 @@ def test_ofcom_zip_selection_suffixes_macos_and_res_priority(tmp_path: Path) -> 
         zf.writestr("202607_z_fixed_postcode_coverage.zip", all_buf.getvalue())
 
     cov = load_ofcom_broadband_coverage(outer_zip)
-    assert cov == {"SW47AB": pytest.approx(94.0)}
+    assert cov == {"SW47AB": pytest.approx((94.0, 94.0, 94.0))}
 
     # Residential CSV in any folder is skipped when non-res CSVs exist.
     flat_res_zip = tmp_path / "flat_res_exclusion.zip"
     with zipfile.ZipFile(flat_res_zip, "w") as zf:
         zf.writestr(
             "alt_dir/202607_fixed_pc_coverage_SW.csv",
-            "postcode,Gigabit availability (% premises)\nSW4 7AB,97.0\n",
+            f"postcode,{_OFCOM_SHARES}\nSW4 7AB,97.0,97.0,97.0\n",
         )
         zf.writestr(
             "other_res/202607_fixed_pc_coverage_res_SW.csv",
-            "postcode,Gigabit availability (% premises)\nSW4 7AB,15.0\n",
+            f"postcode,{_OFCOM_SHARES}\nSW4 7AB,15.0,15.0,15.0\n",
         )
     assert load_ofcom_broadband_coverage(flat_res_zip) == {
-        "SW47AB": pytest.approx(97.0)
+        "SW47AB": pytest.approx((97.0, 97.0, 97.0))
     }
 
     # Non-London shard only archive raises no London rows.
@@ -1821,10 +1865,20 @@ def test_ofcom_zip_selection_suffixes_macos_and_res_priority(tmp_path: Path) -> 
     with zipfile.ZipFile(ab_only_zip, "w") as zf:
         zf.writestr(
             "postcode_files/202607_fixed_pc_coverage_r1_AB.csv",
-            "postcode,Gigabit availability (% premises)\nAB10 1AA,100.0\n",
+            f"postcode,{_OFCOM_SHARES}\nAB10 1AA,100.0,100.0,100.0\n",
         )
     with pytest.raises(ValueError, match="contained no postcode rows"):
         load_ofcom_broadband_coverage(ab_only_zip)
+
+    # Stop if Ofcom renames a column, rather than leave its figures out.
+    renamed = tmp_path / "renamed.csv"
+    renamed.write_text(
+        f"postcode,{_OFCOM_SHARES.replace('100Mbit/s', '100 Mbps')}\n"
+        "SW4 7AB,97.0,97.0,97.0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"UFBB \(100Mbit/s\)"):
+        load_ofcom_broadband_coverage(renamed)
 
 
 def test_council_tax_ods_header_rows_and_row_groups(tmp_path: Path) -> None:
@@ -2005,7 +2059,7 @@ def test_archive_runtime_errors_and_source_error_passthrough(tmp_path: Path) -> 
     # raises RuntimeError("... is encrypted, password required ...").
     raw_buf = io.BytesIO()
     with zipfile.ZipFile(raw_buf, "w") as zf:
-        zf.writestr("coverage.csv", "postcode,Gigabit availability (% premises)\n")
+        zf.writestr("coverage.csv", f"postcode,{_OFCOM_SHARES}\n")
     raw_bytes = bytearray(raw_buf.getvalue())
     # Set general purpose bit 0 (encrypted) in local header (offset 6)
     # and central directory header (signature PK\x01\x02 + offset 8).
@@ -2053,25 +2107,25 @@ def test_outer_london_postcode_areas_bromley_tn16_coverage(tmp_path: Path) -> No
     with zipfile.ZipFile(cov_zip, "w") as zf:
         zf.writestr(
             "postcode_files/202607_fixed_pc_coverage_r1_TN.csv",
-            "postcode,postcode_space,postcode area,Gigabit availability (% premises)\n"
-            "TN163AA,TN16 3AA,TN,84.6\n",
+            f"postcode,postcode_space,postcode area,{_OFCOM_SHARES}\n"
+            "TN163AA,TN16 3AA,TN,84.6,84.6,84.6\n",
         )
         zf.writestr(
             "postcode_files/202607_fixed_pc_coverage_r1_WD.csv",
-            "postcode,postcode_space,postcode area,Gigabit availability (% premises)\n"
-            "WD231AA,WD23 1AA,WD,91.0\n",
+            f"postcode,postcode_space,postcode area,{_OFCOM_SHARES}\n"
+            "WD231AA,WD23 1AA,WD,91.0,91.0,91.0\n",
         )
         zf.writestr(
             "postcode_files/202607_fixed_pc_coverage_r1_CM.csv",
-            "postcode,postcode_space,postcode area,Gigabit availability (% premises)\n"
-            "CM145AA,CM14 5AA,CM,76.0\n",
+            f"postcode,postcode_space,postcode area,{_OFCOM_SHARES}\n"
+            "CM145AA,CM14 5AA,CM,76.0,76.0,76.0\n",
         )
 
     cov = load_ofcom_broadband_coverage(cov_zip)
     assert cov == {
-        "TN163AA": pytest.approx(84.6),
-        "WD231AA": pytest.approx(91.0),
-        "CM145AA": pytest.approx(76.0),
+        "TN163AA": pytest.approx((84.6, 84.6, 84.6)),
+        "WD231AA": pytest.approx((91.0, 91.0, 91.0)),
+        "CM145AA": pytest.approx((76.0, 76.0, 76.0)),
     }
 
     biggin_hill_hex = _hex(51.3127, 0.0329)
@@ -2380,7 +2434,7 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     ct_csv.write_text("Authority,Band D\nWandsworth,1028.00\n", encoding="utf-8")
     cov_csv = tmp_path / "cov.csv"
     cov_csv.write_text(
-        "postcode,Gigabit availability (% premises)\nSW4 7AB,95.0\n",
+        f"postcode,{_OFCOM_SHARES}\nSW4 7AB,95.0,95.0,95.0\n",
         encoding="utf-8",
     )
     to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
@@ -2435,11 +2489,11 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     assert "gp=1" in stdout
     assert "hospital=1" in stdout
 
-    # Passing --ofsted-csv defaults output format to LCMN v5.
+    # Passing --ofsted-csv defaults output format to LCMN v6.
     _, out_ver, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(
         out_bin.read_bytes(), 0
     )
-    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V5
+    assert out_ver == NEIGHBOURHOOD_BIN_VERSION_V6
 
     parsed = read_neighbourhood_bin(out_bin)
     df = parsed.to_dataframe()
@@ -2479,11 +2533,11 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
     assert "overwrite an input" in capsys.readouterr().err
 
 
-def test_snapshot_format_version_v5_default_and_older_opt_in(
+def test_snapshot_format_version_v6_default_and_older_opt_in(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Default snapshots to LCMN v5 unless an older version is requested."""
+    """Default snapshots to LCMN v6 unless an older version is requested."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
 
     clapham_hex = _hex(51.4618, -0.1384)
@@ -2523,10 +2577,10 @@ def test_snapshot_format_version_v5_default_and_older_opt_in(
     )
     assert parse_neighbourhood_binary(v1_bytes).num_hexes == 1
 
-    # 2. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v5.
-    v5_default_path = tmp_path / "default_v5.bin"
+    # 2. Default build_neighbourhood_snapshot without ofsted_source -> LCMN v6.
+    v6_default_path = tmp_path / "default_v6.bin"
     build_neighbourhood_snapshot(
-        out_path=v5_default_path,
+        out_path=v6_default_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         no2_source=no2_csv,
@@ -2534,26 +2588,26 @@ def test_snapshot_format_version_v5_default_and_older_opt_in(
         broadband_coverage_source=None,
         broadband_performance_source=None,
     )
-    v5_default_bytes = v5_default_path.read_bytes()
+    v6_default_bytes = v6_default_path.read_bytes()
     _, ver_exp, _, num_hexes_exp, str_bytes_exp = (
-        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v5_default_bytes, 0)
+        NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v6_default_bytes, 0)
     )
-    assert ver_exp == NEIGHBOURHOOD_BIN_VERSION_V5
-    assert len(v5_default_bytes) == (
+    assert ver_exp == NEIGHBOURHOOD_BIN_VERSION_V6
+    assert len(v6_default_bytes) == (
         NEIGHBOURHOOD_HEADER_SIZE
         + num_hexes_exp * NEIGHBOURHOOD_BYTES_PER_HEX
         + str_bytes_exp
     )
-    clapham = parse_neighbourhood_binary(v5_default_bytes)
+    clapham = parse_neighbourhood_binary(v6_default_bytes)
     assert clapham.num_hexes == 1
     # The stored summary fills noise and flood without any download.
     assert clapham.noise_db[0] != NO_DATA_U8
     assert clapham.flood_pct[0] != NO_DATA_U8
 
-    # 3. Supplying ofsted_source also emits LCMN v5.
-    v5_ofsted_path = tmp_path / "ofsted_v5.bin"
+    # 3. Supplying ofsted_source also emits LCMN v6.
+    v6_ofsted_path = tmp_path / "ofsted_v6.bin"
     build_neighbourhood_snapshot(
-        out_path=v5_ofsted_path,
+        out_path=v6_ofsted_path,
         target_hexes=[clapham_hex],
         council_tax_source=None,
         ofsted_source=ofsted_csv,
@@ -2562,13 +2616,13 @@ def test_snapshot_format_version_v5_default_and_older_opt_in(
         broadband_coverage_source=None,
         broadband_performance_source=None,
     )
-    v5_ofsted_bytes = v5_ofsted_path.read_bytes()
-    _, ver_ofsted, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v5_ofsted_bytes, 0)
-    assert ver_ofsted == NEIGHBOURHOOD_BIN_VERSION_V5
-    assert parse_neighbourhood_binary(v5_ofsted_bytes).school_walk_mins[0] <= 2
+    v6_ofsted_bytes = v6_ofsted_path.read_bytes()
+    _, ver_ofsted, _, _, _ = NEIGHBOURHOOD_HEADER_STRUCT.unpack_from(v6_ofsted_bytes, 0)
+    assert ver_ofsted == NEIGHBOURHOOD_BIN_VERSION_V6
+    assert parse_neighbourhood_binary(v6_ofsted_bytes).school_walk_mins[0] <= 2
 
     # 4. Invalid format_version raises ValueError.
-    for bad_ver in (0, 6, True):
+    for bad_ver in (0, NEIGHBOURHOOD_BIN_VERSION + 1, True):
         with pytest.raises(ValueError, match="Unsupported LCMN version"):
             build_neighbourhood_snapshot(
                 out_path=tmp_path / "bad_ver.bin",
@@ -3236,8 +3290,8 @@ def test_towns_outside_london_get_their_own_figures(tmp_path: Path) -> None:
     )
     broadband = tmp_path / "broadband.csv"
     broadband.write_text(
-        "postcode,Gigabit availability (% premises)\n"
-        "AL1 3JE,54\nN1C 4AG,95\nCB2 3QJ,80\n",
+        f"postcode,{_OFCOM_SHARES}\n"
+        "AL1 3JE,54,54,54\nN1C 4AG,95,95,95\nCB2 3QJ,80,80,80\n",
         encoding="utf-8",
     )
     # On the British National Grid, St Albans is at 514900, 207200 and Cambridge
