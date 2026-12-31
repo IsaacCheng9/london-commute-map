@@ -2,8 +2,24 @@ import { cellToLatLng, latLngToCell } from "h3-js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
+import { createMapPick } from "./app/mapPick";
+import { createMapView } from "./app/mapView";
+import { createPhoneBar, type PhoneChip } from "./app/phoneBar";
+import { createStatusPills } from "./app/statusPills";
+import { createSheets } from "./app/sheets";
 import {
-  NO_TOTALS_TITLE,
+  changesTravelPrices,
+  onStateChange,
+  setState,
+  state,
+} from "./app/store";
+import {
+  isCompactViewport,
+  isMobileViewport,
+  isOnePanelViewport,
+  isShown,
+} from "./app/viewport";
+import {
   describeAreaLimits,
   findAllowedAreas,
   lacksTotals,
@@ -15,10 +31,6 @@ import {
   computeReachabilitySummary,
   type MapOverlayMode,
 } from "./map/hexLayer";
-import {
-  CommuteMapController,
-  type MapInteractionMode,
-} from "./map/mapController";
 import {
   MAX_COMPARED_HEXES,
   MAX_QUICK_TRIP_PLACES,
@@ -46,12 +58,11 @@ import {
   serializeUrlState,
   writeUrlState,
 } from "./state/urlState";
-import { ComparisonPanel, formatCompareLabel } from "./ui/comparisonPanel";
+import { ComparisonPanel } from "./ui/comparisonPanel";
 import { FlatDialog } from "./ui/flatDialog";
 import { FlatsHere } from "./ui/flatsSection";
-import { ControlPanel, hasNonDefaultFilters } from "./ui/controlPanel";
+import { ControlPanel } from "./ui/controlPanel";
 import { CostChart } from "./ui/costChart";
-import { CoverageBadge } from "./ui/coverageBadge";
 import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import { getAreaTotals } from "./ui/monthlyCost";
@@ -65,8 +76,6 @@ import {
   saveSavedSearch,
   type SavedSearch,
 } from "./ui/savedSearches";
-import { TflStatusPoller, type TflStatusSnapshot } from "./ui/tflStatus";
-import { TflStatusControl } from "./ui/tflStatusControl";
 import { setRideSource } from "./ui/trainFrequency";
 import { createTravelMenus, type TravelOptions } from "./ui/travelMenus";
 import {
@@ -93,7 +102,6 @@ import {
   chooseAccess,
   describeAccessLimit,
   describeAllowedRoute,
-  formatReliabilityLabel,
   hubToPinInput,
   type AccessChoice,
   type AccessMode,
@@ -120,49 +128,6 @@ import {
   SupersededRequestError,
 } from "./worker/workerClient";
 
-const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
-  "mode",
-  "trip",
-  "morningArriveMins",
-  "eveningDepartMins",
-  "maxCutoffMins",
-  "accessMode",
-  "maxAccessMins",
-  "walkSpeed",
-  "maxChanges",
-  "includeBuses",
-  "includeHighSpeed",
-  "maxRentGbp",
-  "rentBedrooms",
-  "maxCrimePer1k",
-  "areaLimits",
-  "schoolKey",
-  "officeDays",
-  "railcard",
-  "parkingGbp",
-  "shortlistSort",
-  "shortlistWeights",
-  "overlayMode",
-  "showTransitLines",
-  "coupleMode",
-  "pinA",
-  "pinB",
-  "selectedHexId",
-  "comparedHexIds",
-  "quickTripPlaces",
-];
-
-const MOBILE_HORIZON_CYCLE: readonly ReliabilityMode[] = [
-  "p90",
-  "p50",
-  "scheduled",
-];
-
-function nextHorizonMode(current: ReliabilityMode): ReliabilityMode {
-  const index = MOBILE_HORIZON_CYCLE.indexOf(current);
-  return MOBILE_HORIZON_CYCLE[(index + 1) % MOBILE_HORIZON_CYCLE.length]!;
-}
-
 /** Swap choices that need total costs for the usual ones. */
 function withoutTotals({
   overlayMode,
@@ -174,47 +139,10 @@ function withoutTotals({
   };
 }
 
-function isMobileViewport(): boolean {
-  if (typeof window === "undefined") {
-    return false;
-  }
-  if (typeof window.matchMedia === "function") {
-    return window.matchMedia("(max-width: 768px)").matches;
-  }
-  return window.innerWidth <= 768;
-}
-
-/**
- * Match windows that show one panel at a time. The filters and area details
- * take 818px with their margins, which is over half of any window narrower
- * than 1636px. Matches styles.css.
- */
-const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
 /** Longer than most details take, so that few areas are drawn twice. */
 const EARLY_DETAILS_MS = 50;
 /** Long enough for most new prices to arrive, as they take about 0.1 s. */
 const OLD_TOTALS_MS = 250;
-
-function isCompactViewport(): boolean {
-  return window.matchMedia?.(COMPACT_QUERY).matches ?? false;
-}
-
-function isOnePanelViewport(): boolean {
-  return isMobileViewport() || isCompactViewport();
-}
-
-function getLayout(): "phone" | "compact" | "wide" {
-  if (isMobileViewport()) return "phone";
-  return isCompactViewport() ? "compact" : "wide";
-}
-
-/** Return whether a control is on screen, assuming so in older browsers. */
-function isShown(el: Element): boolean {
-  return (
-    el.isConnected &&
-    (el.checkVisibility?.({ visibilityProperty: true }) ?? true)
-  );
-}
 
 function requireMountNode(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -230,17 +158,8 @@ function bootstrap(): void {
   const inspectorEl = requireMountNode("inspector-card");
   const shortlistEl = requireMountNode("shortlist-panel");
   const comparisonEl = requireMountNode("comparison-panel");
+  const bannerHost = mapEl.parentElement ?? document.body;
 
-  const initialParsed = parseUrlState(
-    window.location.search,
-    createInitialAppState(),
-  );
-  let state: AppState = {
-    ...initialParsed,
-    home: readCurrentHome(),
-    comparisonOpen:
-      initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
-  };
   let allowedAreas: ReadonlySet<string> | null = null;
   // Areas with a known monthly total, or null until something needs them.
   let areaTotals: ReadonlyMap<string, number> | null = null;
@@ -286,10 +205,6 @@ function bootstrap(): void {
   /** The open area's Scheduled times, which are missing while they load. */
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
   let homeRequest = "";
-  let frontPanel: string | null = null;
-  let destination: readonly [number, number] | null = null;
-  let lastFocused: HTMLElement | null = null;
-  let liveTflStatus: TflStatusSnapshot | null = null;
   const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
   const flatStore = new FlatStore();
@@ -319,50 +234,10 @@ function bootstrap(): void {
     mapController.setRouteOverlay(null);
     inspectorCard.hide();
     refreshControlPanel();
-    if (focusInInspector && isMobileViewport() && !mobileTopChrome.hidden) {
-      if (!mobileShortlistChip.hidden) {
-        mobileShortlistChip.focus();
-      } else {
-        mobileFiltersChip.focus();
-      }
+    if (focusInInspector && isMobileViewport() && phoneBar.isShown()) {
+      phoneBar.focusChip("shortlist");
     } else if (focusInInspector && isCompactViewport()) {
       focusShownPanel();
-    }
-  }
-
-  /** Centre the map on a place, then keep it clear of the panel it opens. */
-  function flyTo(lng: number, lat: number, zoom?: number): void {
-    mapController.flyTo(lng, lat, zoom);
-    destination = [lat, lng];
-  }
-
-  function toggleMobileFiltersSheet(): void {
-    const nextExpanded = !state.mobileSheetExpanded;
-    const activeEl = document.activeElement;
-    const focusInFiltersContent =
-      !nextExpanded &&
-      activeEl instanceof Element &&
-      panelEl.contains(activeEl) &&
-      activeEl.closest(".control-panel__mobile-toggle") === null;
-    if (nextExpanded) {
-      shortlistPanel.collapse();
-      coverageBadge.closePopover();
-      tflStatusControl.closePopover();
-      dismissInspectorForMobileSheet();
-    }
-    setState({
-      mobileSheetExpanded: nextExpanded,
-      ...(nextExpanded && state.comparisonOpen
-        ? { comparisonOpen: false }
-        : {}),
-    });
-    refreshControlPanel();
-    if (
-      focusInFiltersContent &&
-      isMobileViewport() &&
-      !mobileTopChrome.hidden
-    ) {
-      mobileFiltersChip.focus();
     }
   }
 
@@ -370,8 +245,7 @@ function bootstrap(): void {
     if (open) {
       controlPanel.closeSavedPopover(false);
       shortlistPanel.collapse();
-      coverageBadge.closePopover();
-      tflStatusControl.closePopover();
+      closePopovers();
       dismissInspectorForMobileSheet();
       setState({
         comparisonOpen: true,
@@ -471,49 +345,17 @@ function bootstrap(): void {
     void recomputeIsochrone();
   }
 
-  const mapController = new CommuteMapController(
+  const mapView = createMapView({
     mapEl,
-    import.meta.env.VITE_PMTILES_URL,
-    {
-      onHexClick: (h3Index) => {
-        controlPanel.closeSavedPopover(false);
-        shortlistPanel.collapse();
-        coverageBadge.closePopover();
-        tflStatusControl.closePopover();
-        if (
-          isOnePanelViewport() &&
-          (state.comparisonOpen || state.mobileSheetExpanded)
-        ) {
-          setState({
-            ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
-            ...(state.mobileSheetExpanded
-              ? { mobileSheetExpanded: false }
-              : {}),
-          });
-        }
-        destination = null;
-        void selectHex(h3Index);
-      },
-      onResize: () => keepPlacesInView(true),
-      onPinDropped: (slot, lng, lat) => {
-        const label = `Pinned location (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
-        if (slot === "A") {
-          setState({
-            pinA: { lng, lat, label },
-            interactionMode: "inspect",
-          });
-        } else {
-          setState({
-            pinB: { lng, lat, label },
-            coupleMode: true,
-            interactionMode: "inspect",
-          });
-        }
-        mapController.setInteractionMode("inspect");
-        void recomputeIsochrone();
-      },
-    },
-  );
+    panelEl,
+    inspectorEl,
+    comparisonEl,
+    makeWayForDetails: () => sheets.makeWayForDetails(),
+    selectHex,
+    hasShownDetails: () => getShownDetails() !== null,
+    onPinDropped: (...pin) => mapPick.onPinDropped(...pin),
+  });
+  const { mapController, flyTo, keepPlacesInView } = mapView;
 
   const controlPanel = new ControlPanel(panelEl, {
     onModeChange: changeMode,
@@ -646,17 +488,7 @@ function bootstrap(): void {
       mapController.setInteractionMode("inspect");
       void recomputeIsochrone();
     },
-    onToggleDropPin: (targetMode: MapInteractionMode) => {
-      const nextMode: MapInteractionMode =
-        state.interactionMode === targetMode ? "inspect" : targetMode;
-      setState({
-        interactionMode: nextMode,
-        mobileSheetExpanded:
-          nextMode === "inspect" ? state.mobileSheetExpanded : false,
-      });
-      mapController.setInteractionMode(nextMode);
-      refreshControlPanel();
-    },
+    onToggleDropPin: (targetMode) => mapPick.onToggleDropPin(targetMode),
     onToggleMobileSheet: () => {
       toggleMobileFiltersSheet();
     },
@@ -749,8 +581,7 @@ function bootstrap(): void {
       if (open) {
         // Pick up searches saved or deleted in another tab.
         controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
-        coverageBadge.closePopover();
-        tflStatusControl.closePopover();
+        closePopovers();
       }
     },
     onStartAddPlace: () => searchForPlace("trip"),
@@ -875,7 +706,6 @@ function bootstrap(): void {
     getLastTrain,
   );
 
-  const bannerHost = mapEl.parentElement ?? document.body;
   const shortlistPanel = new ShortlistPanel(shortlistEl, {
     onSelectArea: (area: ShortlistArea) => {
       setState({ interactionMode: "inspect", mobileSheetExpanded: false });
@@ -910,17 +740,9 @@ function bootstrap(): void {
     onExpandChange: (expanded: boolean) => {
       if (expanded) {
         controlPanel.closeSavedPopover(false);
-        coverageBadge.closePopover();
-        tflStatusControl.closePopover();
+        closePopovers();
         dismissInspectorForMobileSheet();
-        if (state.mobileSheetExpanded || state.comparisonOpen) {
-          setState({
-            ...(state.mobileSheetExpanded
-              ? { mobileSheetExpanded: false }
-              : {}),
-            ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
-          });
-        }
+        sheets.closeSheets();
       }
       refreshMobileChrome();
       if (expanded) {
@@ -932,7 +754,7 @@ function bootstrap(): void {
       if (!isMobileViewport()) {
         return false;
       }
-      mobileShortlistChip.focus();
+      phoneBar.focusChip("shortlist");
       return true;
     },
   });
@@ -953,8 +775,7 @@ function bootstrap(): void {
         document.activeElement instanceof Node &&
         comparisonEl.contains(document.activeElement);
       shortlistPanel.collapse();
-      coverageBadge.closePopover();
-      tflStatusControl.closePopover();
+      closePopovers();
       setState({
         interactionMode: "inspect",
         mobileSheetExpanded: false,
@@ -1012,96 +833,31 @@ function bootstrap(): void {
       if (!isMobileViewport()) {
         return false;
       }
-      if (!mobileCompareChip.hidden) {
-        mobileCompareChip.focus();
-      } else {
-        mobileFiltersChip.focus();
-      }
+      phoneBar.focusChip("compare");
       return true;
     },
   });
 
-  const mapPickBanner = document.createElement("div");
-  mapPickBanner.className = "map-pick-banner";
-  mapPickBanner.setAttribute("role", "status");
-  mapPickBanner.setAttribute("aria-live", "polite");
-  mapPickBanner.hidden = true;
-  const mapPickText = document.createElement("span");
-  mapPickText.className = "map-pick-banner__text";
-  const mapPickCancelBtn = document.createElement("button");
-  mapPickCancelBtn.type = "button";
-  mapPickCancelBtn.className = "map-pick-banner__cancel";
-  mapPickCancelBtn.textContent = "Cancel";
-  mapPickCancelBtn.addEventListener("click", () => cancelMapPick());
-  mapPickBanner.append(mapPickText, mapPickCancelBtn);
-  bannerHost.appendChild(mapPickBanner);
-
-  const topPillsHost = document.createElement("div");
-  topPillsHost.className = "map-top-pills";
-  bannerHost.appendChild(topPillsHost);
-
-  const coverageBadge = new CoverageBadge(topPillsHost, {
-    onPopoverOpenChange: (open: boolean) => {
-      if (open) {
-        controlPanel.closeSavedPopover(false);
-        tflStatusControl.closePopover();
-        shortlistPanel.collapse();
-        if (state.mobileSheetExpanded || state.comparisonOpen) {
-          setState({
-            ...(state.mobileSheetExpanded
-              ? { mobileSheetExpanded: false }
-              : {}),
-            ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
-          });
-          refreshControlPanel();
-        }
-      }
-    },
+  const mapPick = createMapPick({
+    bannerHost,
+    setState,
+    mapController,
+    recomputeIsochrone,
+    refreshControlPanel,
   });
+  const { cancelMapPick, refreshMapPickBanner } = mapPick;
 
-  const tflStatusPoller = new TflStatusPoller({
-    onUpdate: (snapshot: TflStatusSnapshot | null) => {
-      liveTflStatus = snapshot;
-      refreshTflStatusControl();
-      mapController.setLiveStatuses(snapshot?.byLine ?? null);
-      if (!inspectorEl.hidden) {
-        inspectorCard.updateLiveStatuses(liveTflStatus?.byLine);
-      }
-    },
-    onLoadingChange: (loading: boolean) => {
-      tflStatusControl.setLoading(loading);
-    },
+  const statusPills = createStatusPills({
+    bannerHost,
+    mapController,
+    controlPanel,
+    shortlistPanel,
+    showLineStatuses: (byLine) => inspectorCard.updateLiveStatuses(byLine),
+    closeSheets: () => sheets.closeSheets(),
+    dismissInspectorForMobileSheet,
+    refreshControlPanel,
   });
-
-  const tflStatusControl = new TflStatusControl(topPillsHost, {
-    onRefresh: () => {
-      void tflStatusPoller.refresh();
-    },
-    onPopoverOpenChange: (open: boolean) => {
-      if (open) {
-        controlPanel.closeSavedPopover(false);
-        coverageBadge.closePopover();
-        shortlistPanel.collapse();
-        const dismissedInspector =
-          isMobileViewport() && state.selectedHexId !== null;
-        if (dismissedInspector) {
-          dismissInspectorForMobileSheet();
-        }
-        const closedSheet = state.mobileSheetExpanded || state.comparisonOpen;
-        if (closedSheet) {
-          setState({
-            ...(state.mobileSheetExpanded
-              ? { mobileSheetExpanded: false }
-              : {}),
-            ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
-          });
-        }
-        if (dismissedInspector || closedSheet) {
-          refreshControlPanel();
-        }
-      }
-    },
-  });
+  const { closePopovers, refreshStatusPills, topPillsHost } = statusPills;
 
   const handlePageHide = (event: PageTransitionEvent): void => {
     if (event.persisted) {
@@ -1111,158 +867,27 @@ function bootstrap(): void {
     controlPanel.dispose();
     shortlistPanel.dispose();
     comparisonPanel.dispose();
-    tflStatusPoller.dispose();
+    statusPills.dispose();
   };
   window.addEventListener("pagehide", handlePageHide);
 
-  const mobileTopChrome = document.createElement("div");
-  mobileTopChrome.className = "mobile-top-chrome";
-
-  const mobileSearchSlot = document.createElement("div");
-  mobileSearchSlot.className = "mobile-search-slot";
-
-  const mobileChipRow = document.createElement("div");
-  mobileChipRow.className = "mobile-quick-chips";
-  mobileChipRow.setAttribute("role", "toolbar");
-  mobileChipRow.setAttribute("aria-label", "Map quick controls");
-
-  const mobileFiltersChip = document.createElement("button");
-  mobileFiltersChip.type = "button";
-  mobileFiltersChip.className = "mobile-chip mobile-chip--filters";
-  mobileFiltersChip.dataset.mobileChip = "filters";
-  mobileFiltersChip.setAttribute("aria-expanded", "false");
-  mobileFiltersChip.setAttribute("aria-controls", "control-panel");
-  const mobileFiltersIcon = document.createElement("span");
-  mobileFiltersIcon.className = "mobile-chip__icon";
-  mobileFiltersIcon.setAttribute("aria-hidden", "true");
-  mobileFiltersIcon.innerHTML =
-    '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/></svg>';
-  const mobileFiltersLabel = document.createElement("span");
-  mobileFiltersLabel.textContent = "Filters";
-  const mobileFiltersDot = document.createElement("span");
-  mobileFiltersDot.className = "mobile-chip__dot";
-  mobileFiltersDot.setAttribute("aria-hidden", "true");
-  mobileFiltersDot.hidden = true;
-  mobileFiltersChip.append(
-    mobileFiltersIcon,
-    mobileFiltersLabel,
-    mobileFiltersDot,
-  );
-  mobileFiltersChip.addEventListener("click", () => {
-    toggleMobileFiltersSheet();
+  const phoneBar = createPhoneBar({
+    bannerHost,
+    topPillsHost,
+    inspectorEl,
+    setState,
+    mapController,
+    shortlistPanel,
+    countCompared,
+    toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
+    setComparisonOpen,
+    changeMode,
+    changeOverlay,
+    syncSearchPlacement,
+    keepPlacesInView,
+    refreshControlPanel,
   });
-
-  const mobileCompareChip = document.createElement("button");
-  mobileCompareChip.type = "button";
-  mobileCompareChip.className = "mobile-chip mobile-chip--compare";
-  mobileCompareChip.dataset.mobileChip = "compare";
-  mobileCompareChip.setAttribute("aria-expanded", "false");
-  mobileCompareChip.setAttribute("aria-controls", "comparison-tray");
-  mobileCompareChip.textContent = formatCompareLabel(0, 0);
-  mobileCompareChip.hidden = true;
-  mobileCompareChip.addEventListener("click", () => {
-    if (countCompared() === 0) {
-      return;
-    }
-    setComparisonOpen(!state.comparisonOpen);
-  });
-
-  const mobileHorizonChip = document.createElement("button");
-  mobileHorizonChip.type = "button";
-  mobileHorizonChip.className = "mobile-chip mobile-chip--horizon";
-  mobileHorizonChip.dataset.mobileChip = "horizon";
-  mobileHorizonChip.title = "Switch reliability horizon";
-  const mobileHorizonLabel = document.createElement("span");
-  mobileHorizonLabel.textContent = formatReliabilityLabel(state.mode);
-  const mobileHorizonIcon = document.createElement("span");
-  mobileHorizonIcon.className = "mobile-chip__cycle";
-  mobileHorizonIcon.setAttribute("aria-hidden", "true");
-  mobileHorizonIcon.innerHTML =
-    '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A4.75 4.75 0 0 0 4.3 4.5M3.5 9.5a4.75 4.75 0 0 0 8.2 2"/><path d="M12.8 3.6v3h-3M3.2 12.4v-3h3"/></svg>';
-  mobileHorizonChip.append(mobileHorizonLabel, mobileHorizonIcon);
-  mobileHorizonChip.addEventListener("click", () => {
-    changeMode(nextHorizonMode(state.mode));
-  });
-
-  const mobileOverlayChips = new Map<MapOverlayMode, HTMLButtonElement>();
-  const overlayChipSpecs: ReadonlyArray<readonly [MapOverlayMode, string]> = [
-    ["commute", "Commute"],
-    ["rent", "Rent"],
-    ["total", "Total cost"],
-    ["crime", "Crime"],
-    ["fragility", "Fragility"],
-  ];
-  for (const [overlayMode, label] of overlayChipSpecs) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "mobile-chip";
-    chip.dataset.mobileChip = `overlay-${overlayMode}`;
-    chip.textContent = label;
-    chip.addEventListener("click", () => {
-      if (overlayMode === "crime" && !state.hasCrime) {
-        return;
-      }
-      if (state.overlayMode === overlayMode) {
-        return;
-      }
-      changeOverlay(overlayMode);
-    });
-    mobileOverlayChips.set(overlayMode, chip);
-  }
-
-  const mobileTransitLinesChip = document.createElement("button");
-  mobileTransitLinesChip.type = "button";
-  mobileTransitLinesChip.className = "mobile-chip";
-  mobileTransitLinesChip.dataset.mobileChip = "transit-lines";
-  mobileTransitLinesChip.setAttribute("aria-pressed", "false");
-  mobileTransitLinesChip.textContent = "Lines";
-  mobileTransitLinesChip.title = "Toggle transport line overlay";
-  mobileTransitLinesChip.addEventListener("click", () => {
-    const nextVisible = !state.showTransitLines;
-    setState({ showTransitLines: nextVisible });
-    mapController.setTransitLinesVisible(nextVisible);
-    refreshControlPanel();
-  });
-
-  const mobileShortlistChip = document.createElement("button");
-  mobileShortlistChip.type = "button";
-  mobileShortlistChip.className = "mobile-chip mobile-chip--shortlist";
-  mobileShortlistChip.dataset.mobileChip = "shortlist";
-  mobileShortlistChip.setAttribute("aria-expanded", "false");
-  mobileShortlistChip.setAttribute("aria-controls", "shortlist-drawer");
-  mobileShortlistChip.textContent = "Top areas";
-  mobileShortlistChip.addEventListener("click", () => {
-    if (shortlistPanel.isExpanded()) {
-      shortlistPanel.collapse();
-    } else {
-      shortlistPanel.expand();
-    }
-    refreshMobileChrome();
-  });
-
-  mobileChipRow.append(
-    mobileFiltersChip,
-    mobileCompareChip,
-    mobileHorizonChip,
-    mobileOverlayChips.get("commute")!,
-    mobileOverlayChips.get("rent")!,
-    mobileOverlayChips.get("total")!,
-    mobileOverlayChips.get("crime")!,
-    mobileOverlayChips.get("fragility")!,
-    mobileTransitLinesChip,
-    mobileShortlistChip,
-  );
-  mobileTopChrome.append(mobileSearchSlot, mobileChipRow);
-  bannerHost.appendChild(mobileTopChrome);
-  // Stop a tall bottom sheet just below whatever is showing at the top.
-  const topSizes = new ResizeObserver(() => {
-    const bottoms = [mobileTopChrome, topPillsHost].map((el) =>
-      el.offsetHeight > 0 ? el.offsetTop + el.offsetHeight : 0,
-    );
-    bannerHost.style.setProperty("--sheet-top", `${Math.max(...bottoms) + 8}px`);
-  });
-  topSizes.observe(mobileTopChrome);
-  topSizes.observe(topPillsHost);
+  const { refreshMobileChrome } = phoneBar;
 
   const locationSearch = new LocationSearch(controlPanel.searchContainer, {
     onInspectPlace: (place: SearchPlace) => {
@@ -1327,7 +952,7 @@ function bootstrap(): void {
       locationSearch.setFeedback(null);
       shortlistPanel.collapse();
       // Set this again, as collapsing refreshes the old area's details.
-      destination = [place.lat, place.lng];
+      mapView.setDestination(place.lat, place.lng);
       void selectHex(h3Index);
     },
     onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => {
@@ -1431,15 +1056,6 @@ function bootstrap(): void {
       state.cells.some((cell) => cell.h3Index === id),
     );
     return [...new Set([...areas, ...onMap])];
-  }
-
-  /** Reopen folded filters, where a place that was just added can be edited. */
-  function showFilters(): void {
-    const panelOpen = bannerHost.classList.contains("app-shell--panel-open");
-    const canFold = isMobileViewport() || (isCompactViewport() && panelOpen);
-    if (canFold && !state.mobileSheetExpanded) {
-      toggleMobileFiltersSheet();
-    }
   }
 
   function setHome(home: CurrentHome | null): void {
@@ -1618,192 +1234,29 @@ function bootstrap(): void {
   function syncSearchPlacement(): void {
     if (openingScreen) return;
     if (isMobileViewport()) {
-      if (controlPanel.searchContainer.parentElement !== mobileSearchSlot) {
-        mobileSearchSlot.appendChild(controlPanel.searchContainer);
+      if (controlPanel.searchContainer.parentElement !== phoneBar.searchSlot) {
+        phoneBar.searchSlot.appendChild(controlPanel.searchContainer);
       }
     } else {
       controlPanel.attachSearchContainer();
     }
   }
 
-  function refreshMobileChrome(): void {
-    syncSearchPlacement();
-    const mapPickActive = state.interactionMode !== "inspect";
-    mobileTopChrome.hidden = mapPickActive;
-
-    const shortlistOpen = shortlistPanel.isExpanded();
-    const inspectorOpen = !inspectorEl.hidden;
-    const comparisonOpen = state.comparisonOpen && !mapPickActive;
-    const filtersActive = hasNonDefaultFilters(state);
-
-    bannerHost.classList.toggle(
-      "app-shell--mobile-sheet-active",
-      mapPickActive || inspectorOpen || shortlistOpen || comparisonOpen,
-    );
-
-    mobileFiltersChip.classList.toggle("is-active", state.mobileSheetExpanded);
-    mobileFiltersChip.setAttribute(
-      "aria-expanded",
-      String(state.mobileSheetExpanded),
-    );
-    mobileFiltersDot.hidden = !filtersActive;
-    mobileFiltersChip.setAttribute(
-      "aria-label",
-      filtersActive ? "Filters (active)" : "Filters",
-    );
-
-    mobileCompareChip.hidden = countCompared() === 0;
-    mobileCompareChip.textContent = formatCompareLabel(
-      state.comparedHexIds.length,
-      flatStore.compared.length,
-    );
-    mobileCompareChip.classList.toggle("is-active", comparisonOpen);
-    mobileCompareChip.setAttribute("aria-expanded", String(comparisonOpen));
-
-    const horizonText = formatReliabilityLabel(state.mode);
-    mobileHorizonLabel.textContent = horizonText;
-    mobileHorizonChip.setAttribute(
-      "aria-label",
-      `Reliability horizon: ${horizonText}. Tap to switch`,
-    );
-
-    for (const [overlayMode, chip] of mobileOverlayChips.entries()) {
-      const active = state.overlayMode === overlayMode;
-      const noCrime = overlayMode === "crime" && !state.hasCrime;
-      const noTotals = overlayMode === "total" && lacksTotals(state.areaFigures);
-      chip.classList.toggle("is-active", active);
-      chip.setAttribute("aria-pressed", String(active));
-      chip.disabled = noCrime || noTotals;
-      chip.title = noCrime
-        ? "Crime data unavailable in this snapshot"
-        : noTotals
-          ? NO_TOTALS_TITLE
-          : "";
-    }
-
-    mobileTransitLinesChip.classList.toggle("is-active", state.showTransitLines);
-    mobileTransitLinesChip.setAttribute(
-      "aria-pressed",
-      String(state.showTransitLines),
-    );
-
-    const shortlistCount = shortlistPanel.getItemCount();
-    mobileShortlistChip.textContent =
-      shortlistCount > 0 ? `Top areas (${shortlistCount})` : "Top areas";
-    mobileShortlistChip.classList.toggle("is-active", shortlistOpen);
-    mobileShortlistChip.setAttribute("aria-expanded", String(shortlistOpen));
-    keepPlacesInView();
-  }
-
-  function reconcileMobileSheetsOnResize(): void {
-    if (!isMobileViewport()) {
-      refreshControlPanel();
-      // Check the selected area again once the map has its new size.
-      frontPanel = null;
-      return;
-    }
-    const comparisonActive =
-      state.comparisonOpen && countCompared() > 0;
-    const shortlistActive = shortlistPanel.isExpanded();
-    const inspectorActive =
-      state.selectedHexId !== null || state.explanation !== null;
-
-    if (comparisonActive) {
-      if (shortlistActive) {
-        shortlistPanel.collapse(false);
-      }
-      coverageBadge.closePopover();
-      tflStatusControl.closePopover();
-      dismissInspectorForMobileSheet();
-      if (state.mobileSheetExpanded) {
-        setState({ mobileSheetExpanded: false });
-      }
-    } else if (shortlistActive) {
-      coverageBadge.closePopover();
-      tflStatusControl.closePopover();
-      dismissInspectorForMobileSheet();
-      if (state.mobileSheetExpanded || state.comparisonOpen) {
-        setState({
-          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
-          ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
-        });
-      }
-    } else if (inspectorActive) {
-      coverageBadge.closePopover();
-      tflStatusControl.closePopover();
-      if (state.mobileSheetExpanded || state.comparisonOpen) {
-        setState({
-          ...(state.mobileSheetExpanded ? { mobileSheetExpanded: false } : {}),
-          ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
-        });
-      }
-    }
-    refreshControlPanel();
-  }
-
-  let layout = getLayout();
-
-  function handleLayoutChange(): void {
-    // Paper is often narrower than the window, but printing must not change
-    // the panels. The screen reports its own layout again afterwards.
-    if (window.matchMedia("print").matches || layout === getLayout()) return;
-    layout = getLayout();
-    // Skip controls that were already hidden or removed before the resize.
-    const lost = lastFocused;
-    const wasShown = lost?.isConnected && !lost.closest("[hidden]");
-    reconcileMobileSheetsOnResize();
-    const active = document.activeElement;
-    if (!lost || !wasShown) return;
-    if (active !== document.body && active !== lost) return;
-    // Moving the search box drops its focus, though it stays on screen.
-    if (isShown(lost)) lost.focus({ preventScroll: true });
-    else focusShownPanel(lost);
-  }
-
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    for (const query of ["(max-width: 768px)", COMPACT_QUERY]) {
-      window
-        .matchMedia(query)
-        .addEventListener?.("change", handleLayoutChange);
-    }
-    // Browsers drop focus from a control that a resize hides before reporting
-    // the resize, so remember it unless the user moved focus away themselves.
-    document.addEventListener("focusin", ({ target }) => {
-      lastFocused = target as HTMLElement;
-    });
-    document.addEventListener("focusout", () => {
-      const dropped = document.activeElement === document.body;
-      if (dropped && lastFocused && isShown(lastFocused)) lastFocused = null;
-    });
-  }
+  const sheets = createSheets({
+    bannerHost,
+    panelEl,
+    setState,
+    controlPanel,
+    shortlistPanel,
+    phoneBar,
+    checkAgain: mapView.checkAgain,
+    closePopovers,
+    countCompared,
+    dismissInspectorForMobileSheet,
+    refreshControlPanel,
+  });
+  const { showFilters, focusShownPanel, toggleMobileFiltersSheet } = sheets;
   syncSearchPlacement();
-
-  function cancelMapPick(): void {
-    if (state.interactionMode === "inspect") return;
-    setState({ interactionMode: "inspect" });
-    mapController.setInteractionMode("inspect");
-    refreshControlPanel();
-  }
-
-  function refreshMapPickBanner(): void {
-    const active = state.interactionMode !== "inspect";
-    mapPickBanner.hidden = !active;
-    if (!active) return;
-
-    mapPickBanner.classList.toggle(
-      "map-pick-banner--b",
-      state.interactionMode === "drop_b",
-    );
-    const target = !state.coupleMode
-      ? "your workplace"
-      : state.interactionMode === "drop_b"
-        ? "Workplace B"
-        : "Workplace A";
-    // The banner's own Cancel button is enough on a touchscreen.
-    mapPickText.textContent = window.matchMedia?.("(pointer: coarse)").matches
-      ? `Tap anywhere on the map to set ${target}`
-      : `Click anywhere on the map to set ${target} \u00b7 Esc to cancel`;
-  }
 
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
@@ -1889,10 +1342,7 @@ function bootstrap(): void {
     const nextExplanations: Record<string, HexExplanation> = {
       ...state.comparedExplanations,
     };
-    const reuseActive =
-      state.selectedHexId === h3Index &&
-      state.explanation !== null &&
-      selectedExplanationRevision === revision;
+    const reuseActive = state.selectedHexId === h3Index && hasCurrentDetails();
     if (reuseActive && state.explanation) {
       nextExplanations[h3Index] = state.explanation;
       comparedExplanationRevisions.set(h3Index, revision);
@@ -1901,8 +1351,7 @@ function bootstrap(): void {
       prevCount === 1 && nextIds.length === 2 && !isMobileViewport();
     if (shouldAutoOpen) {
       shortlistPanel.collapse();
-      coverageBadge.closePopover();
-      tflStatusControl.closePopover();
+      closePopovers();
     }
     setState({
       comparedHexIds: nextIds,
@@ -1959,7 +1408,7 @@ function bootstrap(): void {
       if (
         state.selectedHexId === h3Index &&
         state.explanation !== null &&
-        selectedExplanationRevision === currentRevision
+        hasCurrentDetails()
       ) {
         comparedExplanationRevisions.set(h3Index, currentRevision);
         setState({
@@ -2010,26 +1459,9 @@ function bootstrap(): void {
     }
   }
 
-  function setState(patch: Partial<AppState>): void {
-    if (patch.explanation === null) {
-      selectedExplanationRevision = null;
-    }
-    const opened =
-      (patch.explanation &&
-        patch.explanation.h3Index !== state.explanation?.h3Index) ||
-      (patch.comparisonOpen && !state.comparisonOpen);
-    state = { ...state, ...patch };
-    // Compare home and each area only when both use the same settings.
-    if ("cells" in patch) state = { ...state, homeDetails: undefined };
-    // Never show a price for settings or a map that have since changed.
-    if (
-      ["cells", "officeDays", "railcard", "parkingGbp"].some(
-        (key) => key in patch,
-      )
-    ) {
-      travelSeq += 1;
-      state = { ...state, areaTravel: patch.areaTravel };
-    }
+  /** Work out the totals and allowed areas again, only when they can change. */
+  function updateTotals(patch: Partial<AppState>): void {
+    if (changesTravelPrices(patch)) travelSeq += 1;
     // Work these out only when they can change, to keep dragging smooth.
     const { areaFigures, areaTravel } = state;
     const oldTotals = areaTotals;
@@ -2056,11 +1488,16 @@ function bootstrap(): void {
         areaTotals,
       );
     }
-    if (URL_SYNCED_KEYS.some((key) => key in patch)) {
-      writeUrlState(state);
-    }
-    if (opened) void refreshHome();
   }
+
+  onStateChange((patch, previous) => {
+    updateTotals(patch);
+    const opened =
+      (patch.explanation &&
+        patch.explanation.h3Index !== previous.explanation?.h3Index) ||
+      (patch.comparisonOpen && !previous.comparisonOpen);
+    if (opened) void refreshHome();
+  });
 
   /** Return whether a limit or ranking still waits for the totals. */
   function areasPending(): boolean {
@@ -2158,17 +1595,6 @@ function bootstrap(): void {
     if (!areaTravel) return;
     setState({ areaTravel });
     refreshVisualLayers("totals");
-  }
-
-  function refreshCoverageBadge(): void {
-    const suppressed =
-      state.interactionMode !== "inspect" || state.selectedHexId !== null;
-    coverageBadge.update(state.engineSource, state.snapshotModes, suppressed);
-  }
-
-  function refreshTflStatusControl(): void {
-    const suppressed = state.interactionMode !== "inspect";
-    tflStatusControl.update(liveTflStatus, suppressed);
   }
 
   function refreshShortlistPanel(): void {
@@ -2283,77 +1709,6 @@ function bootstrap(): void {
     controlPanel.flats?.update(flatStore);
   }
 
-  /** Move focus to a panel on screen after hiding the one that held it. */
-  function focusShownPanel(lost?: Element): void {
-    const inFilters = lost?.closest(".control-panel, .mobile-chip--filters");
-    for (const selector of [
-      ...(inFilters ? [] : [".comparison-tray__close"]),
-      ".control-panel__mobile-toggle",
-      ".mobile-chip--filters",
-      ".header-action-btn--saved",
-    ]) {
-      const button = bannerHost.querySelector<HTMLElement>(selector);
-      if (button && isShown(button)) {
-        button.focus({ preventScroll: true });
-        return;
-      }
-    }
-  }
-
-  let resizedInFullScreen = false;
-
-  /** Keep the chosen place and workplaces clear of a panel that opens. */
-  function keepPlacesInView(resized = false): void {
-    const { selectedHexId, pinA, pinB, coupleMode } = state;
-    const comparing =
-      state.comparisonOpen && state.interactionMode === "inspect";
-    // Wait for the panel's figures, which set its final size.
-    if (state.loading || (selectedHexId !== null && !getShownDetails())) return;
-    // Leave the map alone while a full-screen comparison covers all of it, and
-    // catch up with any resize afterwards.
-    if (comparisonEl.classList.contains("comparison-panel--full")) {
-      resizedInFullScreen ||= resized;
-      return;
-    }
-    resized ||= resizedInFullScreen;
-    resizedInFullScreen = false;
-    const front = comparing
-      ? "comparison"
-      : state.mobileSheetExpanded
-        ? "filters"
-        : selectedHexId;
-    const chosen = destination;
-    destination = null;
-    const opened = front !== frontPanel || chosen !== null;
-    if (!opened && !resized) return;
-    frontPanel = front;
-    if (!isCompactViewport() || (selectedHexId === null && !comparing)) return;
-    const folded = front !== "filters";
-    const filters = panelEl.getBoundingClientRect();
-    const tray = comparisonEl.querySelector(".comparison-tray")!;
-    const area = chosen ?? (selectedHexId && cellToLatLng(selectedHexId));
-    const areas = area ? [area] : [];
-    // Zooming out for a workplace would undo the zoom to a chosen place.
-    const pins = chosen ? [] : coupleMode ? [pinA, pinB] : [pinA];
-    const workplaces = pins.map(({ lat, lng }) => [lat, lng] as const);
-    mapController.keepInView(
-      opened ? areas : [],
-      // Leave the map alone if the user had moved it away from the area.
-      opened ? workplaces : [...areas, ...workplaces],
-      {
-        top: folded ? filters.bottom : 0,
-        left: folded ? 0 : filters.right,
-        right:
-          front === selectedHexId
-            ? innerWidth - inspectorEl.getBoundingClientRect().left
-            : 0,
-        bottom: comparing
-          ? innerHeight - tray.getBoundingClientRect().top
-          : 0,
-      },
-    );
-  }
-
   /**
    * Redraw the panels. When only the totals for every area have changed, leave
    * out the comparison, which does not use them, as redrawing closes its menus.
@@ -2371,8 +1726,7 @@ function bootstrap(): void {
         (state.comparisonOpen && state.interactionMode === "inspect"),
     );
     if (state.selectedHexId === null) inspectorCard.resetHeight();
-    refreshCoverageBadge();
-    refreshTflStatusControl();
+    refreshStatusPills();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
     refreshShortlistPanel();
     if (only !== "totals") refreshComparisonPanel();
@@ -2483,7 +1837,7 @@ function bootstrap(): void {
   /** Chart the open area's commute at other times, once its details show. */
   async function loadCommuteByTime(): Promise<void> {
     const key = getByTimeKey();
-    const isOld = selectedExplanationRevision !== revision;
+    const isOld = !hasCurrentDetails();
     if (state.engineSource === "demo" || isOld || key === byTime?.key) return;
     byTime = { key };
     // After a failure, leave the chart out, as the details work without it.
@@ -2498,6 +1852,13 @@ function bootstrap(): void {
   function showCommuteByTime(): void {
     const times = byTime?.key === getByTimeKey() ? byTime.times : undefined;
     inspectorCard.setCommuteByTime(state.engineSource === "demo" ? null : times);
+  }
+
+  /** Return whether the open area's details are for the current settings. */
+  function hasCurrentDetails(): boolean {
+    return (
+      state.explanation !== null && selectedExplanationRevision === revision
+    );
   }
 
   /** Return an open area's details, or what the map knows until they arrive. */
@@ -2539,7 +1900,7 @@ function bootstrap(): void {
         max: MAX_COMPARED_HEXES,
       },
       state.maxRentGbp,
-      liveTflStatus?.byLine,
+      statusPills.getLineStatuses(),
     );
     void loadNearestPlaces();
     void loadCommuteByTime();
@@ -2620,7 +1981,7 @@ function bootstrap(): void {
       if (accessMode === "drive") setState({ drivesReady: true });
       comparedExplanationRevisions.clear();
       const explanationStale =
-        state.explanation !== null && selectedExplanationRevision !== current;
+        state.explanation !== null && !hasCurrentDetails();
       setState({
         cells: result.cells,
         areaTravel,
@@ -2722,14 +2083,14 @@ function bootstrap(): void {
 
   function isFocusEligible(
     originContainer: HTMLElement,
-    fallbackTrigger?: HTMLElement,
+    trigger: PhoneChip,
   ): boolean {
     const activeEl = document.activeElement;
     return (
       activeEl === null ||
       activeEl === document.body ||
       originContainer.contains(activeEl) ||
-      (fallbackTrigger !== undefined && activeEl === fallbackTrigger)
+      phoneBar.isFocused(trigger)
     );
   }
 
@@ -2751,11 +2112,7 @@ function bootstrap(): void {
       }
     }
     if (isMobileViewport()) {
-      if (!mobileCompareChip.hidden) {
-        mobileCompareChip.focus();
-      } else {
-        mobileFiltersChip.focus();
-      }
+      phoneBar.focusChip("compare");
       return;
     }
     if (!shortlistEl.hidden) {
@@ -2795,14 +2152,8 @@ function bootstrap(): void {
   /** Draw the area being opened, and move the focus to it if it should. */
   function showOpenedArea(options: SelectHexOptions | undefined): void {
     refreshOpenInspector();
-    const shortlistFocusEligible = isFocusEligible(
-      shortlistEl,
-      mobileShortlistChip,
-    );
-    const comparisonFocusEligible = isFocusEligible(
-      comparisonEl,
-      mobileCompareChip,
-    );
+    const shortlistFocusEligible = isFocusEligible(shortlistEl, "shortlist");
+    const comparisonFocusEligible = isFocusEligible(comparisonEl, "compare");
     refreshShortlistPanel();
     refreshComparisonPanel();
     refreshMobileChrome();
@@ -2864,14 +2215,8 @@ function bootstrap(): void {
       });
       mapController.setRouteOverlay(cachedCompared);
       refreshOpenInspector();
-      const shortlistFocusEligible = isFocusEligible(
-        shortlistEl,
-        mobileShortlistChip,
-      );
-      const comparisonFocusEligible = isFocusEligible(
-        comparisonEl,
-        mobileCompareChip,
-      );
+      const shortlistFocusEligible = isFocusEligible(shortlistEl, "shortlist");
+      const comparisonFocusEligible = isFocusEligible(comparisonEl, "compare");
       refreshControlPanel();
       focusInspectorCloseIfEligible(
         options,
@@ -3043,9 +2388,7 @@ function bootstrap(): void {
   workerClient.onExtrasReady((extras, crimeRates) => {
     if (!extras) {
       // The demo's times are made up, so show no real disruptions beside them.
-      tflStatusPoller.dispose();
-      liveTflStatus = null;
-      mapController.setLiveStatuses(null);
+      statusPills.stopLiveStatus();
       void start();
       return;
     }
@@ -3088,7 +2431,7 @@ function bootstrap(): void {
       if (!extrasLoading) useExtras(ack);
       mapController.setTransitNetwork(ack.transitNetwork ?? null);
       if (ack.engineSource === "wasm") {
-        tflStatusPoller.start();
+        statusPills.startLiveStatus();
       }
       await recomputeIsochrone();
     } catch (error) {
