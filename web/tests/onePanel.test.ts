@@ -1492,6 +1492,37 @@ it("follows the ranking and settings in the expanded Top areas, but not once it 
   expect(countAsked("QUICK_TRIPS")).toBe(0);
 });
 
+it("clears the expanded Top areas when no area is left, or the workplace changes", async () => {
+  compact = false;
+  await open("");
+  expandTopAreas();
+  await settle();
+  expect(tableNames()).toHaveLength(5);
+  const rent = el("#rent-slider") as HTMLInputElement;
+  const setRent = (value: string) => {
+    rent.value = value;
+    for (const type of ["input", "change"])
+      rent.dispatchEvent(new Event(type, { bubbles: true }));
+  };
+  setRent(rent.min);
+  await settle();
+  expect(tableNames()).toEqual([]);
+  expect(el(".shortlist-empty").hidden).toBe(false);
+  expect(isTopExpanded()).toBe(true);
+  setRent(rent.max);
+  await settle();
+  expect(tableNames()).toHaveLength(5);
+
+  holding = ["COMPUTE_ISOCHRONE"];
+  [...document.querySelectorAll<HTMLElement>(".hub-chip")]
+    .find((chip) => chip.textContent === "Canary Wharf")!
+    .click();
+  await settle();
+  expect(tableNames()).toEqual([]);
+  await sendHeld();
+  expect(tableNames()).toEqual(listNames().slice(0, 5));
+});
+
 it("charts the expanded Top areas in place of the table", async () => {
   compact = false;
   await open("");

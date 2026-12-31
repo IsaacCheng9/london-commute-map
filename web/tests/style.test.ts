@@ -215,3 +215,9 @@ it("lifts Top areas above the map key only while closed", async () => {
     "@media (max-width: 942px) { .shortlist-panel:not( .shortlist-panel--inspector-open, .shortlist-panel--expanded ) { bottom: calc(64px + var(--map-key, 0px)); }",
   );
 });
+
+it("fades the expanded Top areas while their order is out of date", async () => {
+  expect((await readStylesCss()).replace(/\s+/g, " ")).toMatch(
+    /\.shortlist-drawer > \.comparison-table-wrap\[aria-busy="true"\] \{ opacity: 0\.5;/,
+  );
+});
