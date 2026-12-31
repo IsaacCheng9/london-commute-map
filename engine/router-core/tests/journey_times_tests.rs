@@ -3,7 +3,9 @@
 //! Compare the engine with a slow search that tries every minute and train.
 
 use router_core::fixtures::TimetableBuilder;
-use router_core::monte_carlo::{Xoshiro256StarStar, plan_and_simulate};
+use router_core::monte_carlo::{
+    AccessUnionIndex, Xoshiro256StarStar, collect_hex_routes, explain_union_hex, plan_and_simulate,
+};
 use router_core::raptor::{
     CHOICE_MINS, DEFAULT_MAX_ROUNDS, JourneyLeg, LegKind, QueryMode, RaptorQuery,
     SAME_STOP_BUS_TRANSFER_MINS, SAME_STOP_RAIL_TRANSFER_MINS, TRIP_CANCELLED, UNREACHABLE,
@@ -11,7 +13,7 @@ use router_core::raptor::{
 };
 use router_core::snapshot::{
     DelayTable, MAX_STOP_TIME_MINS, NO_DELAY_PROFILE, NOT_SERVED, Timetable, TransitMode,
-    WINDOW_WEEKDAY_AM,
+    WINDOW_WEEKDAY_AM, WalkTable,
 };
 
 const NETWORKS: u16 = 60;
@@ -434,6 +436,71 @@ fn journeys_can_start_at_the_first_and_last_minutes() {
     }
     let (_, mins, _) = time_line(&last, &[], QueryMode::DepartAfter, u16::MAX);
     assert_eq!(mins, UNREACHABLE);
+}
+
+#[test]
+fn equal_journeys_from_two_stations_follow_the_same_rule_as_trains() {
+    let table = |edges: [&[(u16, u8)]; 3]| WalkTable {
+        flags: 0,
+        hex_h3_indices: vec![1, 2, 3],
+        station_edge_offsets: edges
+            .iter()
+            .scan(0, |end, edges| {
+                Some(std::mem::replace(end, *end + edges.len() as u32))
+            })
+            .chain([edges.iter().map(|edges| edges.len() as u32).sum()])
+            .collect(),
+        edge_hex_ids: edges.concat().iter().map(|edge| edge.0).collect(),
+        edge_walk_mins: edges.concat().iter().map(|edge| edge.1).collect(),
+    };
+    // Reach the first area on foot from either station, the next on foot from
+    // one or by bike from the other, and the last both ways from one station.
+    let walks = table([&[(0, 5), (1, 5)], &[(0, 5), (2, 5)], &[]]);
+    let cycles = table([&[], &[(1, 5), (2, 5)], &[]]);
+    let union = AccessUnionIndex::build(&walks, &cycles);
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: vec![],
+        delay_quantiles_s: vec![],
+    };
+    for (mode, times) in [
+        (QueryMode::ArriveBy, [[500, 520], [510, 530]]),
+        (QueryMode::DepartAfter, [[560, 580], [550, 570]]),
+    ] {
+        let mut builder = TimetableBuilder::new();
+        let [other, best, office] = ["Other", "Best", "Office"].map(|name| builder.add_stop(name));
+        for (stop, times) in [other, best].into_iter().zip(times) {
+            let ends = match mode {
+                QueryMode::ArriveBy => vec![stop, office],
+                QueryMode::DepartAfter => vec![office, stop],
+            };
+            let line = builder.add_route("Line", TransitMode::Tube, 1, ends);
+            let times = times.to_vec();
+            let profile = NO_DELAY_PROFILE;
+            builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+        }
+        let tt = builder.build().unwrap();
+        let target = [office];
+        let query = RaptorQuery {
+            mode,
+            ..RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM)
+        };
+        let tables = [
+            (&walks, Some(&union.walk_hex_to_union[..])),
+            (&cycles, Some(&union.cycle_hex_to_union[..])),
+        ];
+        let routes = collect_hex_routes(&tt, &delays, &tables, 3, &query, 30).unwrap();
+        for (hex, access) in ["walk", "cycle", "walk"].into_iter().enumerate() {
+            let shown = explain_union_hex(
+                hex, &tt, &delays, &walks, &cycles, &union, None, &query, 0, 1, 30, 30,
+            )
+            .unwrap();
+            assert_eq!(shown.best_station_id, Some(best), "{mode:?} area {hex}");
+            assert_eq!(shown.access_mode.as_deref(), Some(access));
+            let route = usize::from(routes.hex_routes[hex]);
+            assert_eq!(routes.routes[route], shown.legs);
+        }
+    }
 }
 
 #[test]

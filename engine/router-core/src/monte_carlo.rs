@@ -619,13 +619,19 @@ pub fn run_monte_carlo(
     }
 }
 
+/// Rank a journey by its minutes from door to door. Between equal ones, prefer
+/// the last to reach work or the first to leave it, as the search does.
+fn rank_journey(mins: u16, station_id: u16, run: &RaptorResult) -> (u16, u16) {
+    (mins, run.tie_rank(station_id))
+}
+
 fn project_table_into(
     station_mins: &[u16],
     table: &WalkTable,
     max_access_mins: u8,
     hex_remap: Option<&[usize]>,
     out_hex_mins: &mut [u16],
-    mut out_stations: Option<&mut [Option<u16>]>,
+    mut out_stations: Option<(&mut [Option<u16>], &RaptorResult)>,
 ) {
     let station_count = table.num_stations().min(station_mins.len());
 
@@ -646,12 +652,15 @@ fn project_table_into(
                 None => usize::from(hex_id),
             };
             let slot = &mut out_hex_mins[dst_idx];
-            if total < *slot {
-                *slot = total;
-                if let Some(stations) = out_stations.as_deref_mut() {
-                    stations[dst_idx] = Some(station_id as u16);
+            if let Some((stations, run)) = &mut out_stations {
+                let rank = |station_id: u16, mins: u16| rank_journey(mins, station_id, run);
+                let station = &mut stations[dst_idx];
+                let new = station_id as u16;
+                if station.is_none_or(|old| rank(new, total) < rank(old, *slot)) {
+                    *station = Some(new);
                 }
             }
+            *slot = total.min(*slot);
         }
     }
 }
@@ -854,7 +863,8 @@ pub fn identify_dominant_risk(legs: &[JourneyLeg]) -> Option<ReliabilityRisk> {
 #[derive(Debug, Clone, Copy)]
 struct HexAccessBest {
     best_station: Option<(u16, u8)>,
-    scheduled_mins: u16,
+    /// Scheduled minutes, then the order between equal ones.
+    rank: (u16, u16),
     p50_mins: u16,
     p90_mins: u16,
 }
@@ -862,7 +872,7 @@ struct HexAccessBest {
 impl HexAccessBest {
     const UNREACHABLE: Self = Self {
         best_station: None,
-        scheduled_mins: UNREACHABLE,
+        rank: (UNREACHABLE, 0),
         p50_mins: UNREACHABLE,
         p90_mins: UNREACHABLE,
     };
@@ -871,64 +881,32 @@ impl HexAccessBest {
 fn best_access_for_hex(
     target_hex: u16,
     table: &WalkTable,
+    run: &RaptorResult,
     mc: &MonteCarloStationResult,
     max_access_mins: u8,
 ) -> HexAccessBest {
     let station_count = table.num_stations().min(mc.scheduled_mins.len());
-
-    let mut best_station: Option<(u16, u8)> = None;
-    let mut best_sched_total = UNREACHABLE;
-    let mut best_p50_total = UNREACHABLE;
-    let mut best_p90_total = UNREACHABLE;
-
+    let mut best = HexAccessBest::UNREACHABLE;
     for station_id in 0..station_count {
         let (hex_ids, access_mins) = table.station_edges(station_id);
         for (&hid, &access) in hex_ids.iter().zip(access_mins.iter()) {
             if hid != target_hex || access > max_access_mins {
                 continue;
             }
-            let w = u16::from(access);
-            let s_total = if mc.scheduled_mins[station_id] == UNREACHABLE {
-                UNREACHABLE
-            } else {
-                mc.scheduled_mins[station_id]
-                    .saturating_add(w)
-                    .min(UNREACHABLE - 1)
+            let total = |mins: &[u16]| match mins[station_id] {
+                UNREACHABLE => UNREACHABLE,
+                mins => mins.saturating_add(access.into()).min(UNREACHABLE - 1),
             };
-            let p50_total = if mc.p50_mins[station_id] == UNREACHABLE {
-                UNREACHABLE
-            } else {
-                mc.p50_mins[station_id]
-                    .saturating_add(w)
-                    .min(UNREACHABLE - 1)
-            };
-            let p90_total = if mc.p90_mins[station_id] == UNREACHABLE {
-                UNREACHABLE
-            } else {
-                mc.p90_mins[station_id]
-                    .saturating_add(w)
-                    .min(UNREACHABLE - 1)
-            };
-
-            if p50_total < best_p50_total {
-                best_p50_total = p50_total;
+            let rank = rank_journey(total(&mc.scheduled_mins), station_id as u16, run);
+            if rank < best.rank {
+                best.rank = rank;
+                best.best_station = Some((station_id as u16, access));
             }
-            if p90_total < best_p90_total {
-                best_p90_total = p90_total;
-            }
-            if s_total < best_sched_total {
-                best_sched_total = s_total;
-                best_station = Some((station_id as u16, access));
-            }
+            best.p50_mins = best.p50_mins.min(total(&mc.p50_mins));
+            best.p90_mins = best.p90_mins.min(total(&mc.p90_mins));
         }
     }
-
-    HexAccessBest {
-        best_station,
-        scheduled_mins: best_sched_total,
-        p50_mins: best_p50_total,
-        p90_mins: best_p90_total,
-    }
+    best
 }
 
 fn build_hex_explanation(
@@ -1064,13 +1042,13 @@ pub fn explain_hex_from_results_with_max_walk(
     max_walk_mins: u8,
 ) -> HexExplanation {
     let h3_index = walks.hex_h3_indices[hex_index];
-    let best = best_access_for_hex(hex_index as u16, walks, mc, max_walk_mins);
+    let best = best_access_for_hex(hex_index as u16, walks, scheduled_run, mc, max_walk_mins);
     build_hex_explanation(
         hex_index,
         h3_index,
         best.best_station,
         None,
-        best.scheduled_mins,
+        best.rank.0,
         best.p50_mins,
         best.p90_mins,
         timetable,
@@ -1103,7 +1081,7 @@ pub fn explain_hex_from_results(
 }
 
 /// Explain a single hex in the walk-and-cycle union, selecting the faster of
-/// walk vs cycle (breaking ties in favour of walk) and populating `access_mode`.
+/// walk vs cycle (preferring to walk to the same journey) and populating `access_mode`.
 pub fn explain_union_hex(
     union_hex_index: usize,
     timetable: &Timetable,
@@ -1160,20 +1138,20 @@ pub fn explain_union_hex_from_results(
     let walk_best = walks
         .find_hex_index(h3_index)
         .map_or(HexAccessBest::UNREACHABLE, |id| {
-            best_access_for_hex(id as u16, walks, mc, max_walk_mins)
+            best_access_for_hex(id as u16, walks, scheduled_run, mc, max_walk_mins)
         });
     let cycle_best = cycles
         .find_hex_index(h3_index)
         .map_or(HexAccessBest::UNREACHABLE, |id| {
-            best_access_for_hex(id as u16, cycles, mc, max_cycle_mins)
+            best_access_for_hex(id as u16, cycles, scheduled_run, mc, max_cycle_mins)
         });
 
-    let scheduled_mins = walk_best.scheduled_mins.min(cycle_best.scheduled_mins);
+    let scheduled_mins = walk_best.rank.0.min(cycle_best.rank.0);
     let p50_mins = walk_best.p50_mins.min(cycle_best.p50_mins);
     let p90_mins = walk_best.p90_mins.min(cycle_best.p90_mins);
 
-    // Prefer walking when walk and cycle achieve the exact same scheduled total.
-    let (best_station, access_mode) = if cycle_best.scheduled_mins < walk_best.scheduled_mins {
+    // Prefer walking to the same journey.
+    let (best_station, access_mode) = if cycle_best.rank < walk_best.rank {
         (
             cycle_best.best_station,
             Some(AccessMode::Cycle.as_str().to_owned()),
@@ -1237,7 +1215,7 @@ pub fn collect_hex_routes(
             max_access_mins,
             hex_remap,
             &mut hex_mins,
-            Some(&mut stations),
+            Some((&mut stations, &run)),
         );
     }
 

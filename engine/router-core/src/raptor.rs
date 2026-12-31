@@ -1383,6 +1383,16 @@ impl RaptorResult {
         departure.checked_sub(home_walk_mins.into())
     }
 
+    /// Rank the journey planned for `stop_id` against others that take as long
+    /// from door to door, with the last to reach work or the first home lowest.
+    pub(crate) fn tie_rank(&self, stop_id: u16) -> u16 {
+        let stop = usize::from(stop_id);
+        match self.mode {
+            QueryMode::ArriveBy => !self.departures[stop].wrapping_add(self.durations[stop]),
+            QueryMode::DepartAfter => self.departures[stop],
+        }
+    }
+
     /// List the legs of the journey planned for `stop_id`, in the order people
     /// travel: towards a target stop for [`QueryMode::ArriveBy`], or from one
     /// for [`QueryMode::DepartAfter`].
