@@ -9585,20 +9585,47 @@ describe("Best match weights, export, and saved searches integration", () => {
     await settle();
   }
 
-  it("asks for last trains home once, and never shows one from old settings", async () => {
-    window.history.replaceState(null, "", `/?hex=${h3Index}`);
+  /** Open an area with a link, up to the request for its last train home. */
+  async function openWithLateTrains(query = "") {
+    window.history.replaceState(null, "", `/?hex=${h3Index}${query}`);
     await import("../src/main");
     const { requestId } = next("INIT");
     await reply({ type: "INIT_READY", requestId, engineSource: "wasm", hasLateTrains: true });
-    await route("wasm", [h3Index]);
-    await answerDetails();
-    const line = el("#inspector-card .last-train");
-    expect(line.hidden).toBe(true);
-    const asked = lastTrainRequests.at(-1)!;
-    expect(asked).toMatchObject({ h3Indexes: [h3Index], search: { maxAccessMins: 30 } });
-    const lastTrains = { [h3Index]: { leaveMins: 1476 } };
+    await redrawLastTrains();
+    return el("#inspector-card .last-train");
+  }
+
+  /** Answer everything but last trains, which stay in `lastTrainRequests`. */
+  async function redrawLastTrains() {
+    while (requests.length > 0) {
+      const { type } = requests[0]!;
+      if (type === "SET_WALK_SPEED") requests.shift();
+      else if (type === "LAST_TRAINS") lastTrainRequests.push(next(type));
+      else if (type === "COMPUTE_ISOCHRONE") await route("wasm", [h3Index, secondH3Index]);
+      else await answerDetails();
+    }
+  }
+
+  async function sendLastTrain(leaveMins: number, asked = lastTrainRequests.at(-1)!) {
+    const lastTrains = Object.fromEntries(asked.h3Indexes.map((id) => [id, { leaveMins }]));
     await reply({ type: "LAST_TRAINS_RESULT", requestId: asked.requestId, lastTrains });
     await settle();
+  }
+
+  function choose(selector: string, value: string) {
+    const menu = el(selector) as HTMLSelectElement;
+    menu.value = value;
+    menu.dispatchEvent(new Event("change"));
+  }
+
+  it("asks for last trains home once, and never shows one from old settings", async () => {
+    const line = await openWithLateTrains();
+    expect(line.hidden).toBe(true);
+    expect(lastTrainRequests.at(-1)).toMatchObject({
+      h3Indexes: [h3Index],
+      search: { maxAccessMins: 30 },
+    });
+    await sendLastTrain(1476);
     expect(line.textContent).toBe("Last weeknight train home: leave by about 00:35");
 
     // A redraw keeps the time without asking again.
@@ -9608,13 +9635,64 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(lastTrainRequests).toHaveLength(count);
 
     // A new limit on changes hides it until the new answer arrives.
-    const changes = el("#max-changes-select") as HTMLSelectElement;
-    changes.value = "0";
-    changes.dispatchEvent(new Event("change"));
-    await route("wasm", [h3Index]);
-    await answerDetails();
+    choose("#max-changes-select", "0");
+    await redrawLastTrains();
     expect(line.hidden).toBe(true);
     expect(lastTrainRequests.at(-1)!.search.maxChanges).toBe(0);
+  });
+
+  it("drops a last train if the walking speed changed while it downloaded", async () => {
+    const line = await openWithLateTrains("&speed=slower");
+    const first = lastTrainRequests.at(-1)!;
+    choose("#walk-speed-select", "faster");
+    await sendLastTrain(1481, first);
+    expect(line.hidden).toBe(true);
+
+    // Going back to the slower speed must ask again, not use that answer.
+    choose("#walk-speed-select", "slower");
+    await redrawLastTrains();
+    expect(line.hidden).toBe(true);
+    expect(lastTrainRequests.at(-1)).not.toBe(first);
+    await sendLastTrain(1471);
+    expect(line.textContent).toContain("00:30");
+
+    choose("#walk-speed-select", "faster");
+    await redrawLastTrains();
+    expect(line.hidden).toBe(true);
+  });
+
+  it("sends the walking speed before a linked comparison asks for last trains", async () => {
+    const hexes = `${h3Index},${secondH3Index}`;
+    window.history.replaceState(null, "", `/?cmp=${hexes}&speed=slower`);
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm", hasLateTrains: true });
+    expect(requests.slice(0, 2)).toMatchObject([
+      { type: "SET_WALK_SPEED", walkSpeed: "slower" },
+      { type: "LAST_TRAINS" },
+    ]);
+  });
+
+  it("asks for a last train again after a failure", async () => {
+    const line = await openWithLateTrains();
+    const { requestId } = lastTrainRequests.at(-1)!;
+    await reply({ type: "ERROR", requestId, message: "Offline" });
+    await settle();
+    await chooseBedrooms("2-bed");
+    await redrawLastTrains();
+    await sendLastTrain(1476);
+    expect(line.hidden).toBe(false);
+  });
+
+  it("names the first workplace, and adds last trains to an open comparison", async () => {
+    const line = await openWithLateTrains(
+      `&a=bank&couple=1&b=victoria&cmp=${h3Index},${secondH3Index}`,
+    );
+    const row = () => document.querySelector('[data-metric="last-train"]');
+    expect(row()).toBeNull();
+    await sendLastTrain(1476);
+    expect(line.textContent).toBe("Last weeknight train home from Bank: leave by about 00:35");
+    expect(row()!.textContent).toContain("00:35");
   });
 
   it("asks for the names of places once, and adds them without a redraw", async () => {

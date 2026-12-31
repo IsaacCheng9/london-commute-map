@@ -516,16 +516,16 @@ export function createRouterWorkerHandler(
 
         case "LAST_TRAINS": {
           const { requestId, h3Indexes, search } = message;
-          const late = await getLate();
           // Leave out buses, whose night routes this timetable doesn't have.
           const engine = selectEngine(false);
+          // Find the walks before the download, as the walking speed may change
+          // while it runs.
+          const trips = h3Indexes.map((id) =>
+            engine instanceof WasmEngine ? engine.lateTrip(id, search) : undefined,
+          );
+          const late = await getLate();
           const lastTrains = Object.fromEntries(
-            h3Indexes.map((id) => [
-              id,
-              engine instanceof WasmEngine
-                ? late?.(engine, id, search)
-                : undefined,
-            ]),
+            trips.map((trip, i) => [h3Indexes[i]!, trip && late?.(trip, search)]),
           );
           deps.postMessage({ type: "LAST_TRAINS_RESULT", requestId, lastTrains });
           return;

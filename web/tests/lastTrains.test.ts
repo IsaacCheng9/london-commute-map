@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
+import { cellToLatLng } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { showLastTrain } from "../src/ui/lastTrainLine";
 import { chooseLastTrain } from "../src/worker/lastTrains";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
-import type { LastTrainSearch, WorkerResponse } from "../src/worker/types";
+import type { LastTrainSearch, WalkSpeed, WorkerResponse } from "../src/worker/types";
 import type { WasmRouterBindings } from "../src/worker/wasmEngine";
 import { readGoldenTimetable } from "./goldenTimetable";
 
@@ -92,12 +93,14 @@ describe("the last train line", () => {
 
 describe("finding last trains in the worker", () => {
   // Victoria, somewhere to live near King's Cross, somewhere with no trains,
-  // and somewhere too far to walk to work, but near the same station.
-  const [office, home, remote, sameStation] = [
+  // somewhere too far to walk to work, but near the same station, and
+  // somewhere to work between Victoria and Pimlico.
+  const [office, home, remote, sameStation, between] = [
     "89194ad1683ffff",
     "89195da6807ffff",
     "89195da6837ffff",
     "89195da680fffff",
+    "89194ad147bffff",
   ] as const;
   const search: LastTrainSearch = {
     pin: { label: "Victoria", hubId: "victoria", lat: 51.4952, lng: -0.1439, officeWalkMins: 5 },
@@ -107,43 +110,64 @@ describe("finding last trains in the worker", () => {
     includeHighSpeed: true,
   };
 
-  async function setUp({ hasLateTrains = true, canRead = true } = {}) {
-    const journeys_home = vi.fn(() => Uint16Array.from(night(["23:30", 40], ["00:34", 40])));
-    const fetchFile = vi.fn(async (_url: string) => new Response((await readGoldenTimetable()) as BodyInit));
+  async function setUp({
+    hasLateTrains = true,
+    canRead = true,
+    isDamaged = false,
+    masks = [4, 4] as [number, number],
+  } = {}) {
+    const journeys_home = vi.fn((_home: Uint16Array, _from: number, _mask: number) =>
+      Uint16Array.from(night(["23:30", 40], ["00:34", 40])),
+    );
+    const sendFile = async (_url: string) =>
+      new Response((await readGoldenTimetable(masks)) as BodyInit);
+    const fetchFile = vi.fn(sendFile);
     vi.stubGlobal("fetch", fetchFile);
     const messages: WorkerResponse[] = [];
     const walks = {
-      header: { numStations: 2 },
-      hexH3Indices: [office, home, remote, sameStation],
-      stationEdgeOffsets: Uint32Array.of(0, 1, 5),
-      edgeHexIds: Uint16Array.of(3, 0, 1, 2, 3),
-      edgeWalkMins: Uint8Array.of(29, 29, 8, 31, 5),
+      header: { numStations: 3, numHexes: 5 },
+      hexH3Indices: [office, home, remote, sameStation, between],
+      stationEdgeOffsets: Uint32Array.of(0, 2, 6, 7),
+      edgeHexIds: Uint16Array.of(3, 4, 0, 1, 2, 3, 4),
+      edgeWalkMins: Uint8Array.of(29, 2, 29, 8, 31, 5, 3),
     };
-    const names = ["Victoria", "King's Cross St. Pancras"];
+    // Only King's Cross can be reached by bike, from the area with no trains.
+    const cycles = {
+      ...walks,
+      stationEdgeOffsets: Uint32Array.of(0, 0, 1, 1),
+      edgeHexIds: Uint16Array.of(2),
+      edgeWalkMins: Uint8Array.of(9),
+    };
+    const names = ["Victoria", "King's Cross St. Pancras", "Pimlico"];
     const handle = createRouterWorkerHandler({
       postMessage: (message) => messages.push(message),
       loadSnapshots: async () =>
         ({
           timetableBytes: new Uint8Array(36),
           walks,
+          walksBytes: new Uint8Array(64),
+          cycles,
           rents: { header: { numHexes: 0 }, hexH3Indices: [] },
-          manifest: { modes: [], coverageNote: "", stations: 2, hexes: 4, builtAtUtc: "2026-12-30T00:00:00Z", ...(hasLateTrains && { hasLateTrains }) },
+          manifest: { modes: [], coverageNote: "", stations: 3, hexes: 5, builtAtUtc: "2026-12-30T00:00:00Z", ...(hasLateTrains && { hasLateTrains }) },
         }) as unknown as RemoteSnapshotBundle,
       importWasm: async () =>
         ({
           default: async () => undefined,
           WasmRouter: {
             from_snapshots: () => ({
-              num_stops: () => 2,
-              num_hexes: () => 4,
+              num_stops: () => 3,
+              num_hexes: () => 5,
               stop_name: (stop: number) => names[stop],
-              has_cycles: () => false,
+              has_cycles: () => true,
               hex_h3_indices_for_access: () =>
                 walks.hexH3Indices.map((h3) => BigInt(`0x${h3}`)),
             }),
           },
           ...(canRead && {
             LateTrains: class {
+              constructor() {
+                if (isDamaged) throw new Error("damaged");
+              }
               public readonly journeys_home = journeys_home;
             },
           }),
@@ -160,7 +184,8 @@ describe("finding last trains in the worker", () => {
       });
       return messages.at(-1);
     };
-    return { ask, fetchFile, journeys_home, ready: messages[0] };
+    const setSpeed = (walkSpeed: WalkSpeed) => handle({ type: "SET_WALK_SPEED", walkSpeed });
+    return { ask, setSpeed, fetchFile, sendFile, journeys_home, ready: messages[0] };
   }
 
   it("downloads the late trains once, when first asked", async () => {
@@ -190,11 +215,64 @@ describe("finding last trains in the worker", () => {
     expect(journeys_home).toHaveBeenCalledOnce();
   });
 
+  it("counts high-speed trains only if they are allowed", async () => {
+    const { ask, journeys_home } = await setUp({ masks: [4, 64] });
+    await ask([home]);
+    expect(journeys_home).toHaveBeenLastCalledWith(Uint16Array.of(1), 0, 64, 2);
+    await ask([home], { includeHighSpeed: false });
+    expect(journeys_home).toHaveBeenLastCalledWith(Uint16Array.of(1), 0, 4, 2);
+  });
+
+  it("finds stations by bike only if cycling is allowed", async () => {
+    const { ask, journeys_home } = await setUp();
+    await ask([remote]);
+    await ask([home], { accessMode: "cycle" });
+    expect(journeys_home).not.toHaveBeenCalled();
+    for (const accessMode of ["cycle", "both"] as const) {
+      await ask([remote], { accessMode });
+      expect(journeys_home).toHaveBeenLastCalledWith(Uint16Array.of(1), 0, 4, 2);
+    }
+    expect(journeys_home).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes the latest train from any station near a dropped pin", async () => {
+    const { ask, journeys_home } = await setUp();
+    const [lat, lng] = cellToLatLng(between);
+    const pin = { label: "Work", lat, lng };
+    for (const [latest, walk] of [[0, 2], [2, 3]] as const) {
+      journeys_home.mockImplementation((_home, from) =>
+        Uint16Array.from(night([from === latest ? "00:30" : "00:10", 30])),
+      );
+      expect(await ask([home], { pin })).toMatchObject({
+        lastTrains: { [home]: { leaveMins: at("00:30") - walk } },
+      });
+    }
+  });
+
+  it("scales the walk at home by the speed when it was asked", async () => {
+    const { ask, setSpeed } = await setUp();
+    // The walk takes 31 minutes, or 27 for someone faster. Change speed while
+    // the file downloads, which must not change the answer.
+    const slow = ask([remote]);
+    await setSpeed("faster");
+    expect(await slow).toMatchObject({ lastTrains: { [remote]: undefined } });
+    const known = { lastTrains: { [remote]: { leaveMins: at("00:29") } } };
+    expect(await ask([remote])).toMatchObject(known);
+  });
+
+  it("gives no time if the file is damaged", async () => {
+    const { ask } = await setUp({ isDamaged: true });
+    expect(await ask([home])).toMatchObject({
+      type: "LAST_TRAINS_RESULT",
+      lastTrains: { [home]: undefined },
+    });
+  });
+
   it("tries the download again after a failure", async () => {
-    const { ask, fetchFile } = await setUp();
+    const { ask, fetchFile, sendFile } = await setUp();
     fetchFile.mockImplementation(async () => new Response("", { status: 503 }));
     expect(await ask([home])).toMatchObject({ type: "ERROR", requestId: 2 });
-    fetchFile.mockImplementation(async () => new Response((await readGoldenTimetable()) as BodyInit));
+    fetchFile.mockImplementation(sendFile);
     expect(await ask([home])).toMatchObject({ type: "LAST_TRAINS_RESULT" });
   });
 

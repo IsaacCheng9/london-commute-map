@@ -2434,8 +2434,10 @@ function bootstrap(): void {
     try {
       workerClient.setWalkSpeed(state.walkSpeed);
       const found = await workerClient.lastTrains(ids, getLastTrainSearch());
-      ids.forEach((id, index) => lastTrains.set(keys[index]!, found[id]));
       lastTrainsRequest = "";
+      // Drop it if the settings changed meanwhile, as the redraw asks again.
+      if (getLastTrainKey(ids[0]!) !== keys[0]) return;
+      ids.forEach((id, index) => lastTrains.set(keys[index]!, found[id]));
     } catch (error) {
       // Leave the time out, and ask again the next time a panel is drawn.
       if (!(error instanceof SupersededRequestError)) lastTrainsRequest = "";

@@ -44,8 +44,7 @@ export function chooseLastTrain(times: ArrayLike<number>): LastTrain | undefined
 
 /** Find an area's last train, or nothing if none is known or needed. */
 export type LastTrainFinder = (
-  engine: WasmEngine,
-  h3Index: string,
+  trip: ReturnType<WasmEngine["lateTrip"]>,
   search: LastTrainSearch,
 ) => LastTrain | undefined;
 
@@ -69,8 +68,7 @@ export async function loadLastTrains(
     return () => undefined;
   }
   const highSpeed = hasTripsInWindow(timetable, 0xff << HIGH_SPEED_SHIFT);
-  return (engine, h3Index, search) => {
-    const { targets, homeStops } = engine.lateTrip(h3Index, search);
+  return ({ targets, homeStops }, search) => {
     const shift = highSpeed && search.includeHighSpeed ? HIGH_SPEED_SHIFT : 0;
     const mask = WEEKNIGHT_MASK << shift;
     const changes = search.maxChanges ?? undefined;
