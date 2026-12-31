@@ -1,6 +1,6 @@
 /** Decide which panels are open, as small windows have room for only one. */
 import type { ControlPanel } from "../ui/controlPanel";
-import type { ShortlistPanel } from "../ui/shortlistPanel";
+import type { ShortlistPanel } from "../ui/topAreas/panel";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
 import { state, type SetState } from "./store";

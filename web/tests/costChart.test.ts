@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildHexProperties } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
-import { CostChart } from "../src/ui/costChart";
+import * as chartFigures from "../src/ui/topAreas/chartFigures";
 import {
   describeDeals,
   findBestDeals,
   type ChartDot,
 } from "../src/ui/topAreas/deals";
+import type { ShortlistPanel } from "../src/ui/topAreas/panel";
 import type { AreaFigures, HexCommuteCell } from "../src/worker/types";
+import { createPanel, makeViewState } from "./topAreasPanel";
 
 /** Put a few areas with the same time and cost around one station. */
 const around = (station: string, mins: number, gbp: number, count = 3) =>
@@ -101,7 +103,7 @@ describe("describeDeals", () => {
   });
 });
 
-describe("CostChart", () => {
+describe("chart", () => {
   const cell = (
     station: string,
     p90Mins: number,
@@ -129,18 +131,34 @@ describe("CostChart", () => {
   const areaFigures = { councilTaxBandDGbp: Uint16Array.of(1) } as unknown as AreaFigures;
   const onShow = vi.fn();
   const onPick = vi.fn();
-  let resize: () => void;
+  /** What redraws each canvas, which browsers only call once it is observed. */
+  const observed = new Map<object, { canvas: Element; redraw: () => void }>();
   let drawer: HTMLElement;
-  let chart: CostChart;
+  let panel: ShortlistPanel;
 
   const update = (
     patch: Partial<AppState> = {},
     areaTotals: ReadonlyMap<string, number> | null = totals,
   ) => {
     const state = { ...createInitialAppState(), cells, areaFigures, loading: false, ...patch };
-    chart.update({ ...state, hexes: buildHexProperties(state.cells, { ...state, areaTotals }) });
+    panel.updateChart({ ...state, hexes: buildHexProperties(state.cells, { ...state, areaTotals }) });
   };
   const text = (part: string) => drawer.querySelector(`.cost-chart__${part}`)!.textContent;
+  /** Report each observed canvas's size, as browsers do at first too. */
+  const reportSizes = () => observed.forEach(({ redraw }) => redraw());
+  /** Give the canvas a size on screen, and note where the deals are drawn. */
+  const watchDrawing = () => {
+    const canvas = drawer.querySelector("canvas")!;
+    const arc = vi.fn();
+    const context = new Proxy(
+      {},
+      { get: (_, key) => (key === "arc" ? arc : () => {}), set: () => true },
+    );
+    canvas.getContext = (() => context) as never;
+    vi.spyOn(canvas, "clientHeight", "get").mockReturnValue(228);
+    const width = vi.spyOn(canvas, "clientWidth", "get").mockReturnValue(354);
+    return { canvas, width, arc };
+  };
   const toggle = () => drawer.querySelector<HTMLElement>(".cost-chart-toggle")!.click();
 
   beforeEach(() => {
@@ -148,26 +166,38 @@ describe("CostChart", () => {
     vi.stubGlobal(
       "ResizeObserver",
       class {
-        constructor(callback: () => void) {
-          resize = callback;
+        readonly redraw: () => void;
+        constructor(redraw: () => void) {
+          this.redraw = redraw;
         }
-        observe() {}
+        observe(canvas: Element) {
+          observed.set(this, { canvas, redraw: this.redraw });
+        }
+        disconnect() {
+          observed.delete(this);
+        }
       },
     );
-    document.body.innerHTML = `<section class="shortlist-drawer"><button class="sheet-handle" aria-pressed="false"></button><button class="shortlist-drawer__close"></button></section>`;
-    drawer = document.querySelector("section")!;
-    chart = new CostChart(drawer, onShow, onPick);
+    const root = document.createElement("aside");
+    document.body.replaceChildren(root);
+    panel = createPanel(root, { onShowChart: onShow, onSelectHex: onPick });
+    panel.update(makeViewState());
+    panel.expand();
+    drawer = root.querySelector("section")!;
   });
+  afterEach(() => panel.dispose());
 
   it("does nothing until it is on screen", () => {
     update();
     expect(text("summary")).toBe("");
-    drawer.hidden = true;
+    panel.collapse();
     toggle();
-    expect(chart.shown).toBe(false);
+    update();
+    expect(panel.isChartShown()).toBe(false);
+    expect(text("summary")).toBe("");
     expect(onShow).not.toHaveBeenCalled();
-    drawer.hidden = false;
-    chart.show();
+    panel.expand();
+    expect(panel.isChartShown()).toBe(true);
     expect(onShow).toHaveBeenCalledOnce();
     expect(text("summary")).toContain("20 more minutes saves about \u00a3200");
   });
@@ -176,18 +206,18 @@ describe("CostChart", () => {
     toggle();
     update();
     expect(text("count")).toMatch(/^6 areas shown\. 1 left out/);
-    expect(drawer.querySelectorAll("li")).toHaveLength(2);
-    expect(drawer.querySelector("li:last-child")!.textContent).toContain(
+    expect(drawer.querySelectorAll(".cost-chart li")).toHaveLength(2);
+    expect(drawer.querySelector(".cost-chart li:last-child")!.textContent).toContain(
       "Near Leyton40m",
     );
-    expect(drawer.querySelector(".figure-info")!.getAttribute("aria-label")).toBe(
+    expect(drawer.querySelector(".cost-chart .figure-info")!.getAttribute("aria-label")).toBe(
       "Explain this chart",
     );
     update({ maxCutoffMins: 90 });
     expect(text("count")).toMatch(/^7 areas/);
     update({ maxCutoffMins: 30 });
     expect(text("summary")).toContain("Within your limits");
-    expect(drawer.querySelectorAll("li")).toHaveLength(1);
+    expect(drawer.querySelectorAll(".cost-chart li")).toHaveLength(1);
   });
 
   it("names the view and says when it waits for or lacks totals", () => {
@@ -198,7 +228,7 @@ describe("CostChart", () => {
     expect(text("summary")).toContain("Working out");
     update({ cells: [], loading: true });
     expect(text("summary")).toContain("Working out");
-    chart.update({ ...createInitialAppState(), cells, areaFigures, loading: false, hexes: [] });
+    panel.updateChart({ ...createInitialAppState(), cells, areaFigures, loading: false, hexes: [] });
     expect(text("summary")).toContain("Working out");
     update({ maxCutoffMins: 15 });
     expect(text("summary")).toContain("No area with a known total cost");
@@ -208,23 +238,25 @@ describe("CostChart", () => {
 
   it("fills a phone's panel while it is open, and names its button", () => {
     const handle = drawer.querySelector<HTMLElement>(".sheet-handle")!;
-    handle.addEventListener("click", () => {
-      const tall = handle.getAttribute("aria-pressed") === "true";
-      handle.setAttribute("aria-pressed", String(!tall));
-    });
     const isTall = () => handle.getAttribute("aria-pressed") === "true";
     const button = drawer.querySelector(".cost-chart-toggle")!;
     toggle();
     expect([isTall(), button.textContent]).toEqual([true, "Show list"]);
     // Closing the panel makes it short again, so opening it must not.
-    handle.click();
-    chart.show();
+    panel.collapse();
+    expect(isTall()).toBe(false);
+    panel.expand();
     expect(isTall()).toBe(true);
+    // Someone can still make it short, and new figures leave it so.
+    handle.click();
+    update();
+    expect(isTall()).toBe(false);
+    handle.click();
     toggle();
     expect([isTall(), button.textContent]).toEqual([false, "Show chart"]);
   });
 
-  it("describes the chart in words, and draws it again at a new size", () => {
+  it("describes the chart in words", () => {
     toggle();
     update();
     const summary = drawer.querySelector(".cost-chart__summary")!;
@@ -236,19 +268,51 @@ describe("CostChart", () => {
     expect(canvas.getAttribute("aria-label")).toBe(
       `Commute against cost. ${text("summary")}`,
     );
-    const fillRect = vi.fn();
-    const context = new Proxy({ fillRect }, { get: (t, key) => (key === "fillRect" ? t.fillRect : () => {}), set: () => true });
-    canvas.getContext = (() => context) as never;
-    vi.spyOn(canvas, "clientWidth", "get").mockReturnValue(354);
-    resize();
-    expect(fillRect).toHaveBeenCalled();
+  });
+
+  it("draws the deals once the canvas has a size, then new figures and sizes", () => {
+    const { canvas, width, arc } = watchDrawing();
+    const drawnAt = () => {
+      arc.mockClear();
+      reportSizes();
+      return arc.mock.calls.map(([x]) => x);
+    };
+    toggle();
+    update();
+    expect([...observed.values()].map((entry) => entry.canvas)).toEqual([canvas]);
+    // Each minute is 5px wide, after 42px for the costs.
+    expect(drawnAt()).toEqual([142, 242]);
+    update({ maxCutoffMins: 30 });
+    expect(observed.size).toBe(1);
+    expect(drawnAt()).toEqual([242]);
+    width.mockReturnValue(204);
+    expect(drawnAt()).toEqual([142]);
+    panel.dispose();
+    expect(observed.size).toBe(0);
+  });
+
+  it("works out its rows only for new figures, not as the list redraws", () => {
+    const describeDeal = vi.spyOn(chartFigures, "describeDeal");
+    toggle();
+    update();
+    expect(describeDeal).toHaveBeenCalledTimes(2);
+    panel.update(makeViewState({ loading: true }));
+    toggle();
+    panel.update(makeViewState());
+    panel.collapse();
+    panel.update(makeViewState({ loading: true }));
+    expect(describeDeal).toHaveBeenCalledTimes(2);
+    panel.expand();
+    toggle();
+    expect(describeDeal).toHaveBeenCalledTimes(4);
   });
 
   it("opens a deal's own area from the list", () => {
     toggle();
     update();
-    drawer.querySelectorAll<HTMLElement>("li button")[1]!.click();
+    drawer.querySelectorAll<HTMLElement>(".cost-chart li button")[1]!.click();
     expect(onPick).toHaveBeenCalledExactlyOnceWith("Leyton 2");
+    expect(panel.isExpanded()).toBe(false);
   });
 
   it("opens the dot under a mouse, or the deal nearest to a finger", () => {
@@ -260,7 +324,7 @@ describe("CostChart", () => {
     // Each minute is 5px wide, and each pound 0.4px high up to 2,500.
     const press = (mins: number, gbp: number, pointerType: string) => {
       onPick.mockClear();
-      const event = new MouseEvent("click");
+      const event = new MouseEvent("click", { bubbles: true });
       Object.defineProperties(event, {
         offsetX: { value: 42 + mins * 5 },
         offsetY: { value: 8 + (2500 - gbp) * 0.4 },

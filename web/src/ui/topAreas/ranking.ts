@@ -15,7 +15,19 @@ import {
   type ShortlistWeights,
 } from "./weights";
 
-export type ShortlistSortBy = "best" | "rent" | "commute" | "total";
+/** Name each way to rank areas, in the order that people see them. */
+export const SORT_LABELS = {
+  best: "Best match",
+  rent: "Cheapest",
+  commute: "Fastest",
+  total: "Total cost",
+} as const;
+
+export type ShortlistSortBy = keyof typeof SORT_LABELS;
+
+export const SORT_CHOICES = Object.keys(
+  SORT_LABELS,
+) as readonly ShortlistSortBy[];
 
 export interface ShortlistArea {
   readonly hexId: string;

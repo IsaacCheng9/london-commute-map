@@ -8,7 +8,7 @@ import {
   type ComparisonPanelHandlers,
 } from "../ui/comparison/panel";
 import type { ControlPanel } from "../ui/controlPanel";
-import type { ShortlistPanel } from "../ui/shortlistPanel";
+import type { ShortlistPanel } from "../ui/topAreas/panel";
 import type { HexExplanation } from "../worker/types";
 import {
   SupersededRequestError,

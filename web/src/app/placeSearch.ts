@@ -11,7 +11,7 @@ import {
   type AddedPlace,
   type SearchPlace,
 } from "../ui/search";
-import type { ShortlistPanel } from "../ui/shortlistPanel";
+import type { ShortlistPanel } from "../ui/topAreas/panel";
 import {
   DEFAULT_MAX_ACCESS_MINS,
   describeAllowedRoute,

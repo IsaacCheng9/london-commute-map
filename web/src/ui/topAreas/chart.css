@@ -1,8 +1,8 @@
 .cost-chart-toggle {
   margin-left: auto;
 }
-.shortlist-drawer:not(.shortlist-drawer--chart) .cost-chart,
-.shortlist-drawer--chart
+.shortlist-drawer:not([data-view="chart"]) .cost-chart,
+.shortlist-drawer[data-view="chart"]
   > :not(.sheet-handle, .shortlist-drawer__header, .cost-chart) {
   display: none;
 }

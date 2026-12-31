@@ -1,0 +1,126 @@
+/** Draw the button that opens Top areas, and the drawer around its parts. */
+import type { RefObject } from "react";
+import { Explain } from "../explain";
+import { notes } from "../figureInfo";
+import { useSheetSwipe } from "../useSheetSwipe";
+import { Chart } from "./chart";
+import type { ChartFigures } from "./chartFigures";
+import { CrimeChoices, SortChoices, WeightChoices } from "./controls";
+import { ExportButtons } from "./exportButtons";
+import { AreaList } from "./list";
+import type { ShortlistPanelHandlers, ShortlistPanelViewState } from "./panel";
+import type { ShortlistArea } from "./ranking";
+import { describeFilters } from "./words";
+
+/** What the buttons do to the panel itself, or once it has closed. */
+export interface FrameActions {
+  readonly onToggle: () => void;
+  readonly onClose: () => void;
+  readonly onSwipeAway: () => void;
+  readonly onToggleChart: () => void;
+  readonly onToggleTuning: () => void;
+  readonly onPickArea: (area: ShortlistArea) => void;
+  readonly onPickHex: (h3Index: string) => void;
+}
+
+export interface FrameProps {
+  readonly view: ShortlistPanelViewState;
+  readonly areas: readonly ShortlistArea[];
+  readonly figures: ChartFigures | undefined;
+  readonly isExpanded: boolean;
+  /** Whether the chart is in place of the list. */
+  readonly isChart: boolean;
+  readonly isTuning: boolean;
+  readonly toggleRef: RefObject<HTMLButtonElement | null>;
+  readonly handlers: ShortlistPanelHandlers;
+  readonly actions: FrameActions;
+}
+
+export function Frame({
+  view,
+  areas,
+  figures,
+  isExpanded,
+  isChart,
+  isTuning,
+  toggleRef,
+  handlers,
+  actions,
+}: FrameProps) {
+  const drawerRef = useSheetSwipe({
+    name: "shortlist-drawer",
+    isOpen: isExpanded,
+    // Cover a phone's map, which the chart doesn't need.
+    isTall: isChart,
+    onDismiss: actions.onSwipeAway,
+  });
+  return (
+    <>
+      <button
+        ref={toggleRef}
+        type="button"
+        className="shortlist-toggle"
+        aria-expanded={isExpanded}
+        aria-controls="shortlist-drawer"
+        onClick={actions.onToggle}
+      >
+        <span className="shortlist-toggle__label">
+          {view.loading && areas.length === 0
+            ? "Top areas"
+            : `Top areas (${areas.length})`}
+        </span>
+        <span className="shortlist-toggle__chevron" aria-hidden="true">
+          {isExpanded ? "\u25be" : "\u25b4"}
+        </span>
+      </button>
+      {/* Dragging and phone heights add classes here, so keep this one fixed. */}
+      <section
+        ref={drawerRef}
+        id="shortlist-drawer"
+        className="shortlist-drawer"
+        // The styles hide the list or the chart, so each keeps its scrolling.
+        data-view={isChart ? "chart" : "list"}
+        aria-label="Top areas"
+        hidden={!isExpanded}
+      >
+        <header className="shortlist-drawer__header">
+          <div className="shortlist-drawer__heading">
+            <h2 className="shortlist-drawer__title" aria-label="Top areas">
+              Top areas
+              <Explain name="Top areas" note={notes.best} />
+            </h2>
+            <p className="shortlist-drawer__subtitle">
+              {describeFilters(view)}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="shortlist-export-btn cost-chart-toggle"
+            onClick={actions.onToggleChart}
+          >
+            {isChart ? "Show list" : "Show chart"}
+          </button>
+          <button
+            type="button"
+            className="shortlist-drawer__close"
+            aria-label="Close top areas"
+            onClick={actions.onClose}
+          >
+            {"\u00d7"}
+          </button>
+        </header>
+        <SortChoices view={view} onChange={handlers.onSortChange} />
+        <WeightChoices
+          view={view}
+          isTuning={isTuning}
+          onToggleTuning={actions.onToggleTuning}
+          onChange={handlers.onWeightsChange}
+        />
+        <CrimeChoices view={view} onChange={handlers.onMaxCrimeChange} />
+        <AreaList view={view} areas={areas} onPick={actions.onPickArea} />
+        <ExportButtons view={view} areas={areas} />
+        <Chart figures={figures} onPick={actions.onPickHex} />
+      </section>
+    </>
+  );
+}

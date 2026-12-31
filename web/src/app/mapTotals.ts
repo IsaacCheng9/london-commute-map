@@ -4,8 +4,8 @@ import { findAllowedAreas, lacksTotals } from "../map/areaLimits";
 import { buildHexProperties } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import type { AppState } from "../state/appState";
-import type { CostChart } from "../ui/costChart";
 import { getAreaTotals } from "../ui/monthlyCost";
+import type { ShortlistPanel } from "../ui/topAreas/panel";
 import {
   findSchoolKey,
   type AreaTravel,
@@ -33,7 +33,7 @@ export interface MapTotalsNeeds {
   >;
   readonly areExtrasLoading: () => boolean;
   readonly isChartShown: () => boolean;
-  readonly updateChart: CostChart["update"];
+  readonly updateChart: ShortlistPanel["updateChart"];
   readonly refreshControlPanel: () => void;
   /** Check an open area against the limits again. */
   readonly refreshLimits: () => void;

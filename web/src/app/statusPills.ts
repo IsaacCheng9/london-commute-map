@@ -2,7 +2,7 @@
 import type { CommuteMapController } from "../map/mapController";
 import type { ControlPanel } from "../ui/controlPanel";
 import { CoverageBadge } from "../ui/coverageBadge";
-import type { ShortlistPanel } from "../ui/shortlistPanel";
+import type { ShortlistPanel } from "../ui/topAreas/panel";
 import { TflStatusPoller, type TflStatusSnapshot } from "../ui/tflStatus";
 import { TflStatusControl } from "../ui/tflStatusControl";
 import { state } from "./store";

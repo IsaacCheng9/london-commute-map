@@ -10,7 +10,7 @@ import { parseOfficeDays } from "../ui/officeDays";
 import { withOfficeWalk } from "../ui/officeWalk";
 import { parseParkingGbp } from "../ui/parkingRow";
 import { parseRailcard } from "../ui/railcard";
-import type { ShortlistSortBy } from "../ui/topAreas/ranking";
+import { SORT_CHOICES, type ShortlistSortBy } from "../ui/topAreas/ranking";
 import {
   SHORTLIST_WEIGHT_PRESETS,
   getShortlistWeightPresetId,
@@ -79,12 +79,6 @@ const OVERLAY_MODES: readonly MapOverlayMode[] = [
   "crime",
   "fragility",
   ...ASPECT_KEYS,
-];
-const SHORTLIST_SORTS: readonly ShortlistSortBy[] = [
-  "best",
-  "rent",
-  "commute",
-  "total",
 ];
 const DEFAULT_STATE = createInitialAppState();
 
@@ -220,7 +214,7 @@ function parseShortlistSort(raw: string | null): ShortlistSortBy | null {
     return null;
   }
   const trimmed = raw.trim();
-  return SHORTLIST_SORTS.includes(trimmed as ShortlistSortBy)
+  return SORT_CHOICES.includes(trimmed as ShortlistSortBy)
     ? (trimmed as ShortlistSortBy)
     : null;
 }
@@ -803,7 +797,7 @@ export function serializeUrlState(state: AppState): string {
 
   if (
     state.shortlistSort !== DEFAULT_STATE.shortlistSort &&
-    SHORTLIST_SORTS.includes(state.shortlistSort)
+    SORT_CHOICES.includes(state.shortlistSort)
   ) {
     parts.push(`sort=${state.shortlistSort}`);
   }

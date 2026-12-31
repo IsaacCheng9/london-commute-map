@@ -2,7 +2,7 @@
 import type { CommuteMapController } from "../map/mapController";
 import { formatCompareLabel } from "../ui/comparison/columns";
 import { hasNonDefaultFilters } from "../ui/controlPanel";
-import type { ShortlistPanel } from "../ui/shortlistPanel";
+import type { ShortlistPanel } from "../ui/topAreas/panel";
 import { state, type SetState } from "./store";
 
 export type PhoneChip = "filters" | "compare" | "shortlist";

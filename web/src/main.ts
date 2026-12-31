@@ -67,8 +67,8 @@ function bootstrap(): void {
     workerClient,
     mapController,
     areExtrasLoading: () => startUp.areExtrasLoading(),
-    isChartShown: () => costChart.shown,
-    updateChart: (view) => costChart.update(view),
+    isChartShown: () => shortlistPanel.isChartShown(),
+    updateChart: (view) => shortlistPanel.updateChart(view),
     refreshControlPanel,
     refreshLimits: () => areaDetails.updateDetails("limits"),
   });
@@ -236,7 +236,7 @@ function bootstrap(): void {
   const { selectHex, closeInspector, dismissInspectorForMobileSheet } =
     areaDetails;
 
-  const { shortlistPanel, costChart, refreshShortlistPanel } = createTopAreas({
+  const { shortlistPanel, refreshShortlistPanel } = createTopAreas({
     shortlistEl,
     isDetailsOpen: areaDetails.isOpen,
     setState,
