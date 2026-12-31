@@ -18,6 +18,7 @@ import {
   type HexExplanation,
   type LastTrain,
   type RouteLeg,
+  type TransitMode,
 } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
 import { presetTimes } from "./quickTripTimes";
@@ -183,21 +184,52 @@ describe("ComparisonPanel helpers", () => {
 
     expect(pills).toEqual([
       {
-        key: "tube:metropolitan",
         label: "Metropolitan",
         className: "mode-tag mode-tag--tube mode-tag--tube-metropolitan",
+        mode: "tube",
       },
       {
-        key: "tube:hammersmith-city",
         label: "H&C",
         className: "mode-tag mode-tag--tube mode-tag--tube-hammersmith-city",
+        mode: "tube",
       },
       {
-        key: "bus",
         label: "Bus",
         className: "mode-tag mode-tag--bus",
+        mode: "bus",
       },
     ]);
+  });
+
+  it("names each train company once and marks it as National Rail", () => {
+    const ride = (routeName: string, mode: TransitMode = "national_rail") => ({
+      routeName,
+      mode,
+      fromStop: "A",
+      toStop: "B",
+      durationMins: 8,
+      cancelRatePct: 2,
+      p90DelayMins: 8,
+    });
+    const pills = getComparisonModePills(
+      [ride("Great Northern to Moorgate"), ride("Northern line to Bank", "tube")],
+      [
+        ride("Great Northern to King's Cross"),
+        ride("South Western Railway to Waterloo"),
+        ride("Southeastern High Speed to St Pancras"),
+      ],
+    );
+    expect(pills.map(({ label, mode }) => [label, mode])).toEqual([
+      ["Great Northern", "national_rail"],
+      ["Northern", "tube"],
+      ["South Western", "national_rail"],
+      ["Southeastern", "national_rail"],
+    ]);
+    expect(pills[0]!.className).toBe(
+      "mode-tag mode-tag--national_rail mode-tag--national_rail-great-northern",
+    );
+    // High-speed trains are the same company, so they share its colour.
+    expect(pills[3]!.className).toContain("mode-tag--national_rail-southeastern");
   });
 });
 
@@ -293,15 +325,17 @@ describe("ComparisonPanel", () => {
     ];
     expect(accessCells[0]?.textContent).toContain("7m walk");
     expect(accessCells[0]?.classList.contains("is-best")).toBe(false);
-    expect(accessCells[0]?.querySelector(".mode-tag--national_rail")).not.toBeNull();
+    const icons = accessCells.map((cell) => cell.querySelector(".mode-tag svg"));
+    expect(icons[0]?.querySelector("title")?.textContent).toBe("National Rail");
+    expect(icons[1]?.querySelector("title")?.textContent).toBe("Tube");
     expect(accessCells[1]?.textContent).toContain("5m cycle");
     expect(accessCells[1]?.classList.contains("is-best")).toBe(true);
     expect(
       accessCells[1]?.querySelector(".mode-tag--tube-victoria"),
     ).not.toBeNull();
-    expect(
-      accessCells[1]?.querySelector(".mode-tag--elizabeth"),
-    ).not.toBeNull();
+    // The label already says Elizabeth, so its drawing doesn't repeat it.
+    const elizabeth = accessCells[1]?.querySelector(".mode-tag--elizabeth svg");
+    expect(elizabeth?.getAttribute("aria-hidden")).toBe("true");
 
     // Clicking area header, remove button, clear all, and close fires callbacks.
     const selectBtns = [
@@ -1465,14 +1499,14 @@ describe("ComparisonPanel", () => {
       ]),
     ).toEqual([
       {
-        key: "tram",
         label: "Tram",
         className: "mode-tag mode-tag--tram",
+        mode: "tram",
       },
       {
-        key: "river_bus",
-        label: "River",
+        label: "River Bus",
         className: "mode-tag mode-tag--river_bus",
+        mode: "river_bus",
       },
     ]);
 

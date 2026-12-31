@@ -19,6 +19,7 @@ import {
   getTiming,
 } from "../trainFrequency";
 import { useCrowding } from "../useCrowding";
+import { ModeIcon } from "../modeIcon";
 import { resolveColumnAccess, type ComparisonModePill } from "./access";
 import { classNames } from "../classNames";
 import type { Column } from "./columns";
@@ -63,11 +64,14 @@ function ModePills({ pills }: { readonly pills: readonly ComparisonModePill[] })
   const hidden = pills.length - MAX_VISIBLE_MODE_PILLS;
   return (
     <div className="comparison-modes">
-      {pills.slice(0, MAX_VISIBLE_MODE_PILLS).map(({ key, label, className }) => (
-        <span key={key} className={className}>
-          {label}
-        </span>
-      ))}
+      {pills
+        .slice(0, MAX_VISIBLE_MODE_PILLS)
+        .map(({ label, className, mode }) => (
+          <span key={label} className={className}>
+            <ModeIcon mode={mode} label={label} />
+            {label}
+          </span>
+        ))}
       {hidden > 0 && (
         <span className="comparison-modes__more">{`+${hidden}`}</span>
       )}

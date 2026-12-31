@@ -9,15 +9,15 @@ import {
   type RouteLeg,
 } from "../../worker/types";
 import { airConditioningNote, describeAirConditioning } from "../airConditioning";
-import { classNames } from "../classNames";
 import { crowdingNote, describeBusiest } from "../crowding";
 import { describeOtherStation } from "../backupText";
 import { lineNote, notes } from "../figureInfo";
 import { getJourneys, type Journey } from "../journeys";
+import { ModeIcon } from "../modeIcon";
+import { getModeTagClass } from "../modeTag";
 import { nameOffice } from "../officeWalk";
 import { describeTflCheck, type ShownJourney } from "../tflJourneyLink";
 import { formatTiming } from "../trainFrequency";
-import { getTubeLineSlug } from "../tubeLines";
 import { useCrowding } from "../useCrowding";
 import { getTripMins } from "./figures";
 import { loadingSection, type Section } from "./fold";
@@ -53,7 +53,6 @@ function Ride({
   readonly isBackup: boolean;
 }) {
   const { mode, routeName } = leg;
-  const slug = mode === "tube" ? getTubeLineSlug(routeName) : null;
   const disruption = findDisruption(leg, lineStatuses);
   const delays = isBackup ? null : describeLegDelays(leg);
   return (
@@ -61,12 +60,8 @@ function Ride({
       <div className="leg-item__head">
         <div className="leg-item__left">
           {mode && (
-            <span
-              className={classNames(
-                `mode-tag mode-tag--${mode}`,
-                slug !== null && `mode-tag--tube-${slug}`,
-              )}
-            >
+            <span className={getModeTagClass(mode, routeName)}>
+              <ModeIcon mode={mode} label={MODE_LABELS[mode]} />
               {MODE_LABELS[mode]}
             </span>
           )}
