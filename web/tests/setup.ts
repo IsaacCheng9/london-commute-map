@@ -1,5 +1,12 @@
-import { afterAll, beforeEach } from "vitest";
+import { afterAll, beforeEach, vi } from "vitest";
 import { WELCOME_SEEN_STORAGE_KEY } from "../src/ui/welcomeSeen";
+
+// Draw no areas, as jsdom has no workers and some tests count their messages.
+vi.mock("../src/map/hexTileWorker?worker&inline", () => ({
+  default: class {
+    postMessage() {}
+  },
+}));
 
 // Start every DOM test as a returning visitor so the map is not covered.
 beforeEach(() => {

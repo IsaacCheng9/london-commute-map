@@ -158,8 +158,10 @@ vi.mock("maplibre-gl", () => ({
             list.push(data);
             mockState.sourceData.set(id, list);
           },
+          setTiles() {},
         };
       }
+      isSourceLoaded = () => true;
       setFeatureState(_target: unknown, state: unknown) {
         mockState.featureStates.push(state);
       }
@@ -553,6 +555,10 @@ describe("CommuteMapController attribution and scale controls", () => {
     const routeIdx = layerIds.indexOf("route-overlay-lines");
 
     expect(fillIdx).toBeGreaterThanOrEqual(0);
+    // Without these, MapLibre finds no areas in their tiles.
+    for (const index of [fillIdx, selectedIdx]) {
+      expect(mockState.addedLayers[index]!["source-layer"]).toBe("hexes");
+    }
     expect(casingIdx).toBeGreaterThan(fillIdx);
     expect(linesIdx).toBeGreaterThan(casingIdx);
     expect(stationsIdx).toBeGreaterThan(linesIdx);

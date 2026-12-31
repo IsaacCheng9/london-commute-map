@@ -67,11 +67,15 @@ function watch() {
       });
     }
     postMessage(message, ...rest) {
-      // Only the map's own messages name a map.
-      if (!("sourceMapId" in message)) b.requests++;
+      // Only the map's own messages name a map, and only new areas have corners.
+      const isMap = "sourceMapId" in message;
+      if ("corners" in message) b.redraws++;
+      // The map asks for a tile by its zoom.
+      else if (!isMap && !("z" in message)) b.requests++;
       if (message.type === "<cancel>") drawing.delete(message.id);
       if (message.data?.source === "commute-hexes") {
         drawing.add(message.id);
+        // Sites from before the areas had their own tiles send them this way.
         if (message.type === "LD") b.redraws++;
       }
       return super.postMessage(message, ...rest);
