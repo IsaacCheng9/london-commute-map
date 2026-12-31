@@ -13,7 +13,7 @@ To run it, follow [Run It Locally](../README.md#run-it-locally) in the main READ
 | [`src/main.ts`](src/main.ts) | Creates the parts below and connects them |
 | `src/app/` | What the app does: one file for each job, such as opening an area (`areaDetails.ts`), working out the map's times (`mapTimes.ts`) or deciding which panels are open (`sheets.ts`). They share the state in `store.ts` |
 | `src/ui/` | What people see: panels, sections and wording, plus the fares and other typed-in figures |
-| `src/map/` | Drawing the map, its colours, the routes and the area limits. `areaAspects.ts` compares areas on things such as noise and parks, and `areaDescription.ts` turns what stands out into a sentence |
+| `src/map/` | Drawing the map, its colours, the routes and the area limits. `areaAspects.ts` compares areas on things such as noise and parks, `aspectScales.ts` gives each one its colours, and `areaDescription.ts` turns what stands out into a sentence |
 | `src/state/` | The settings, links, and what the browser stores |
 | `src/worker/` | Loading the data and running the engine, away from the page |
 | `tests/` | Vitest tests |
