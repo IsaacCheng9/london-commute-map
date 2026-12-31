@@ -2630,6 +2630,47 @@ describe("HexInspectorCard crowding", () => {
     card.dispose();
   });
 
+  it("downloads the figures again when a setting changes if that failed", async () => {
+    vi.resetModules();
+    let online = false;
+    vi.doMock("../src/ui/crowding.json", async (load) => {
+      if (!online) throw new Error("Offline");
+      return load();
+    });
+    const { TestCard } = await import("./areaCard");
+    const { container, card } = mount("wasm", TestCard);
+    const line = () => container.querySelector(".inspector-crowding")!.textContent;
+    await vi.waitFor(() => expect(line()).toBe("How busy: Not known."));
+    online = true;
+    // This draws the same details again.
+    card.setTravelOptions({ officeDays: 3, railcard: "none", parkingGbp: 0 });
+    await vi.waitFor(() => expect(line()).toContain("Highbury & Islington"));
+    card.dispose();
+    vi.doUnmock("../src/ui/crowding.json");
+    vi.resetModules();
+  });
+
+  it("leaves out lines that say nothing about a journey", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const listLines = (legs: RouteLeg[]) => {
+      card.render(makeExplanation({ legs }), "p90", "morning", PIN_A, null, "wasm");
+      return [
+        ...container.querySelectorAll(
+          ".inspector-crowding, .inspector-air-conditioning",
+        ),
+      ].map((line) => line.className.split(" ").at(-1));
+    };
+    const [train] = makeExplanation().legs;
+    const walk = { ...train!, mode: undefined, routeName: "Transfer" };
+    expect(listLines([])).toEqual([]);
+    expect(listLines([walk])).toEqual([]);
+    expect(listLines([{ ...train!, mode: "bus", routeName: "25 to Bank" }])).toEqual([
+      "inspector-crowding",
+    ]);
+    card.dispose();
+  });
+
   it("says how busy the trains of a journey are", async () => {
     const { card, note, line } = mount("wasm");
     await vi.waitFor(() =>
@@ -3108,9 +3149,9 @@ describe("HexInspectorCard last train home", () => {
     expect(line()!.textContent).toBe(
       "Last weeknight train home: leave by about 23:40",
     );
-    expect(line()!.querySelector("button")!.getAttribute("aria-label")).toBe(
-      "Explain last train home",
-    );
+    const button = line()!.querySelector("button")!;
+    expect(button.getAttribute("aria-label")).toBe("Explain last train home");
+    expect(button.getAttribute("aria-description")).toBe(notes.lastTrain);
     card.dispose();
   });
 });

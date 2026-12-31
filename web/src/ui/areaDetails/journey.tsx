@@ -166,8 +166,14 @@ function Route({
 }
 
 /** Say how busy the trains are, once the figures have downloaded. */
-export function CrowdingLine({ exp }: { readonly exp: HexExplanation }) {
-  const summary = useCrowding(exp);
+export function CrowdingLine({
+  exp,
+  redraw,
+}: {
+  readonly exp: HexExplanation;
+  readonly redraw?: object;
+}) {
+  const summary = useCrowding(exp, redraw);
   return (
     <p className="inspector-disclosure__text inspector-crowding">
       {"How busy: "}
@@ -247,7 +253,7 @@ export function getJourneySection(view: AreaDetailsView): Section {
         : "",
     content: (
       <>
-        {hasCrowding && <CrowdingLine exp={details} />}
+        {hasCrowding && <CrowdingLine exp={details} redraw={view} />}
         {hasAirConditioning && <AirConditioningLine answers={airConditioning} />}
         <Route
           view={view}
