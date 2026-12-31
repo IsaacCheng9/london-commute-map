@@ -626,6 +626,56 @@ describe("area limits in the app", () => {
     expect(sentTypes().filter((type) => type === "AREA_TRAVEL")).toHaveLength(1);
   });
 
+  it("charts the map's own figures, priced only once the chart opens", async () => {
+    await start("");
+    el(".shortlist-toggle").click();
+    await settle();
+    expect(sentTypes()).not.toContain("AREA_TRAVEL");
+    el(".cost-chart-toggle").click();
+    expect(el(".cost-chart__summary").textContent).toContain("Working out");
+    await settle();
+    expect(sentTypes().filter((type) => type === "AREA_TRAVEL")).toHaveLength(1);
+
+    const totals = totalsFor(5, "1bed");
+    const counts = () => {
+      const shown = drawn.at(-1)!.filter((hex) => hex.reachable && hex.withinBudget);
+      const priced = shown.filter((hex) => totals.has(hex.h3Index)).length;
+      return `${priced.toLocaleString("en-GB")} areas shown. ${shown.length - priced} left out`;
+    };
+    expect(el(".cost-chart__count").textContent).toContain(counts());
+    const before = counts();
+    el<HTMLInputElement>("#cutoff-slider").value = "30";
+    el("#cutoff-slider").dispatchEvent(new Event("input"));
+    expect(counts()).not.toBe(before);
+    expect(el(".cost-chart__count").textContent).toContain(counts());
+
+    // Open a deal, which must show the same time and cost as its row.
+    const row = el(".cost-chart li button");
+    const station = row.querySelector(".shortlist-row__station")!.textContent!;
+    const [, mins] = /^(\d+)m/.exec(row.querySelector(".shortlist-row__meta")!.textContent!)!;
+    const [, gbp] = /\u00a3([\d,]+)/.exec(row.querySelector(".shortlist-row__rent")!.textContent!)!;
+    row.click();
+    await settle();
+    expect(el(".shortlist-drawer").hidden).toBe(true);
+    const hex = new URLSearchParams(window.location.search).get("hex")!;
+    const opened = drawn.at(-1)!.find((area) => area.h3Index === hex)!;
+    expect(opened.activeMins).toBe(Number(mins));
+    expect(totals.get(hex)).toBe(Number(gbp!.replace(",", "")));
+    expect(station).toMatch(/^Near ./);
+    expect(el("#inspector-card").textContent).toContain(`\u00a3${gbp}`);
+
+    // Price new settings again only while the chart is open.
+    sent.length = 0;
+    el(".inspector-card__close").click();
+    el(".mobile-chip--horizon").click();
+    await settle();
+    expect(sentTypes()).not.toContain("AREA_TRAVEL");
+    el(".shortlist-toggle").click();
+    await settle();
+    expect(sentTypes()).toContain("AREA_TRAVEL");
+    expect(el(".cost-chart__x").textContent).toContain("P50");
+  });
+
   it("works out totals only when needed, without routing again", async () => {
     const hex = engine.getStationHex("clapham_junction")!;
     await start(`?hex=${hex}`);
