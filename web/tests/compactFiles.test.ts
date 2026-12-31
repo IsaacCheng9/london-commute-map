@@ -5,11 +5,13 @@ import {
   sha256Hex,
   type CompactFile,
 } from "../src/worker/compactFiles";
+import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
   loadRemoteBusSnapshots,
   loadRemoteSnapshots,
   parseSnapshotManifest,
 } from "../src/worker/snapshotClient";
+import type { WorkerResponse } from "../src/worker/types";
 import { readGoldenFile } from "./goldenTimetable";
 
 const fromHex = (hex: string) =>
@@ -23,9 +25,8 @@ interface Case extends CompactFile {
 const CASES = JSON.parse(
   new TextDecoder().decode(await readGoldenFile("compact.json")),
 ) as Case[];
-const DELAYS = await readGoldenFile("delays_v1.bin");
 const RENTS = await readGoldenFile("rents_v2.bin");
-const [TIMETABLE, WALKS] = CASES as [Case, Case];
+const [TIMETABLE, WALKS, DELAYS] = CASES as [Case, Case, Case];
 
 describe("restoreCompactBytes", () => {
   it.each(CASES)("restores the golden $name", async (golden) => {
@@ -52,6 +53,7 @@ describe("loading compact files", () => {
     hasCycles: true,
     compactFiles: {
       "timetable.bin": listing(TIMETABLE),
+      "delays.bin": listing(DELAYS),
       "h3_walks.bin": listing(WALKS),
       "h3_cycles.bin": listing(WALKS),
       "timetable_buses.bin": listing(TIMETABLE),
@@ -60,11 +62,11 @@ describe("loading compact files", () => {
   };
   const published = (): Record<string, Uint8Array | undefined> => ({
     "manifest.json": new TextEncoder().encode(JSON.stringify(manifest)),
-    "delays.bin": DELAYS,
     "rents.bin": RENTS,
     ...Object.fromEntries(
       Object.entries({
         timetable: TIMETABLE,
+        delays: DELAYS,
         h3_walks: WALKS,
         h3_cycles: WALKS,
         timetable_buses: TIMETABLE,
@@ -107,7 +109,11 @@ describe("loading compact files", () => {
     for (const bytes of [rail.walksBytes, rail.cyclesBytes, buses.walksBytes]) {
       expect(bytes).toEqual(fromHex(WALKS.original));
     }
-    expect(found.filter((name) => /^(timetable|h3_)/.test(name)).sort()).toEqual([
+    expect(rail.delaysBytes).toEqual(fromHex(DELAYS.original));
+    expect(
+      found.filter((name) => /^(timetable|delays|h3_)/.test(name)).sort(),
+    ).toEqual([
+      "delays.compact.bin",
       "h3_cycles.compact.bin",
       "h3_walks.compact.bin",
       "h3_walks_buses.compact.bin",
@@ -131,6 +137,21 @@ describe("loading compact files", () => {
     );
     expect(timetableBytes).toEqual(fromHex(TIMETABLE.original));
     expect(found).toContain("timetable.bin");
+  });
+
+  it("never pairs an old timetable with new delays", async () => {
+    const files = { ...published(), "delays.bin": damaged(DELAYS.original) };
+    const old = await loadRemoteSnapshots(
+      "https://r2.test/latest",
+      serve(files).fetchImpl,
+    );
+    expect(old.delaysBytes).toEqual(fromHex(DELAYS.original));
+    await expect(
+      loadRemoteSnapshots(
+        "https://r2.test/latest",
+        serve({ ...files, "delays.compact.bin": undefined }).fetchImpl,
+      ),
+    ).rejects.toThrow(/delays\.bin doesn't match its manifest/);
   });
 
   it("refuses files that don't match the manifest", async () => {
@@ -173,5 +194,74 @@ describe("loading compact files", () => {
     const { found, fetchImpl } = serve(published());
     await loadRemoteSnapshots("https://r2.test/latest", fetchImpl);
     expect(found).toContain("timetable.bin");
+  });
+
+  describe("in the worker, with its own loaders", () => {
+    const encode = (value: object) =>
+      new TextEncoder().encode(JSON.stringify(value));
+    const withBuses = { ...manifest, hasBuses: true };
+    const router = {
+      num_stops: () => 3,
+      num_hexes: () => 3,
+      stop_name: (stop: number) => `Stop ${stop}`,
+      load_cycles: () => undefined,
+      has_cycles: () => true,
+    };
+    /** Start the worker, and return the messages that it posts. */
+    async function start(fetchImpl: typeof fetch) {
+      vi.stubGlobal("fetch", fetchImpl);
+      const messages: WorkerResponse[] = [];
+      const handler = createRouterWorkerHandler({
+        postMessage: (message) => messages.push(message),
+        importWasm: async () => ({
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => router as never },
+        }),
+      });
+      await handler({
+        type: "INIT",
+        requestId: 1,
+        config: { snapshotBaseUrl: "https://r2.test/latest" },
+      });
+      return messages;
+    }
+
+    it("downloads only the compact copies of the bus files", async () => {
+      const { found, fetchImpl } = serve({
+        ...published(),
+        "manifest.json": encode(withBuses),
+      });
+      const messages = await start(fetchImpl);
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual({ type: "BUSES_READY", available: true }),
+      );
+      expect(found.filter((name) => name.includes("buses")).sort()).toEqual([
+        "h3_walks_buses.compact.bin",
+        "timetable_buses.compact.bin",
+      ]);
+    });
+
+    it.each([
+      ["loads a fresh manifest when the cached one is too old", true, "wasm"],
+      ["gives up after one more try", false, "demo"],
+    ])("%s", async (_, freshMatches, engineSource) => {
+      const old = encode({
+        ...manifest,
+        compactFiles: {
+          ...manifest.compactFiles,
+          "timetable.bin": { sha256: "0".repeat(64), steps: [] },
+        },
+      });
+      const cached = serve({ ...published(), "manifest.json": old });
+      const fresh = serve(
+        freshMatches ? published() : { ...published(), "manifest.json": old },
+      );
+      const messages = await start((url, init) =>
+        (init?.cache === "reload" ? fresh : cached).fetchImpl(url, init),
+      );
+      expect(messages[0]).toMatchObject({ type: "INIT_READY", engineSource });
+      const loads = [...cached.found, ...fresh.found];
+      expect(loads.filter((name) => name === "manifest.json")).toHaveLength(2);
+    });
   });
 });

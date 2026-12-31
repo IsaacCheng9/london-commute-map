@@ -26,7 +26,7 @@ def test_matches_golden_file_shared_with_the_website(case: dict[str, Any]) -> No
 def test_golden_file_covers_the_engine_golden_files() -> None:
     """Notice if the engine's formats change without the compact ones."""
     originals = [case["original"] for case in _CASES]
-    for name in ("timetable.bin", "walks_v1.bin"):
+    for name in ("timetable.bin", "delays_v1.bin", "walks_v1.bin"):
         assert (_GOLDEN / name).read_bytes().hex() in originals
 
 

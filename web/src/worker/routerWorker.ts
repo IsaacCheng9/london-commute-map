@@ -69,7 +69,15 @@ export function createRouterWorkerHandler(
 ): (message: WorkerRequest) => Promise<void> {
   const demoEngine = deps.demoEngine ?? new LondonDemoEngine();
   const loadSnapshots =
-    deps.loadSnapshots ?? ((baseUrl: string) => loadRemoteSnapshots(baseUrl));
+    deps.loadSnapshots ??
+    ((baseUrl: string) =>
+      loadRemoteSnapshots(baseUrl).catch(() =>
+        // The browser may hold a manifest older than the files, so try once
+        // more without its cache.
+        loadRemoteSnapshots(baseUrl, (url, init) =>
+          fetch(url, { ...init, cache: "reload" }),
+        ),
+      ));
   const loadBusSnapshots =
     deps.loadBusSnapshots ??
     ((baseUrl: string, manifest?: SnapshotManifest) =>

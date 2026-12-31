@@ -1299,7 +1299,8 @@ export async function loadRemoteSnapshots(
     neighbourhood,
   ] = await Promise.all([
     fetchCompactAsset(`${trimmed}/timetable.bin`, manifestPromise, fetchImpl),
-    fetchBinaryAsset(`${trimmed}/delays.bin`, fetchImpl),
+    // Trips refer to delay profiles by position, so check these together.
+    fetchCompactAsset(`${trimmed}/delays.bin`, manifestPromise, fetchImpl),
     fetchCompactAsset(`${trimmed}/h3_walks.bin`, manifestPromise, fetchImpl),
     fetchBinaryAsset(`${trimmed}/rents.bin`, fetchImpl),
     manifestPromise,

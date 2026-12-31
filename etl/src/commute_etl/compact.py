@@ -17,10 +17,13 @@ _ARRAY_TYPES = {2: "H", 4: "I", 8: "Q"}
 
 
 def compact_steps(data: bytes) -> list[Step]:
-    """Return the steps for a valid LCMT or LCMW file's largest columns.
+    """Return the steps for a valid LCMT, LCMD or LCMW file's largest columns.
 
-    engine/README.md describes both layouts.
+    engine/README.md describes the layouts. An LCMD file is too small to need
+    any steps.
     """
+    if data.startswith(b"LCMD"):
+        return []
     if data.startswith(b"LCMT"):
         stops, routes, trips, route_stops, times, _, stop_routes = struct.unpack_from(
             "<7I", data, 8

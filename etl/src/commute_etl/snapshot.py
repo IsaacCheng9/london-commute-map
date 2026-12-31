@@ -126,11 +126,14 @@ SNAPSHOT_NEIGHBOURHOOD_FILE = "neighbourhood.bin"
 SNAPSHOT_PLACES_FILE = "places.bin"
 SNAPSHOT_MANIFEST_FILE = "manifest.json"
 SNAPSHOT_FILES: tuple[str, ...] = (*SNAPSHOT_BINARY_FILES, SNAPSHOT_MANIFEST_FILE)
-# Publish a smaller copy of each of these too, for the website to download.
+# Publish a compact copy of each of these too, for the website to download.
+# delays.bin is small, but trips refer to its profiles by position, so it must
+# come from the same snapshot as the timetables.
 _COMPACT_NAMES: dict[str, str] = {
     name: name.replace(".bin", ".compact.bin")
     for name in (
         "timetable.bin",
+        "delays.bin",
         "h3_walks.bin",
         SNAPSHOT_CYCLES_FILE,
         *SNAPSHOT_BUSES_FILES,
@@ -2663,8 +2666,9 @@ def _build_upload_plan(
     """Construct the ordered R2 upload plan.
 
     Upload the originals, then manifest.json, then the compact copies. While
-    `latest/` is being replaced, the manifest then always matches either the
-    original or the compact copy of each file, and the website uses that one.
+    `latest/` is being replaced, the manifest then always matches the original
+    or the compact copy of each file that has one, and the website uses that
+    copy. The other files hold figures by area, so newer ones do no harm.
     """
     targets = _target_prefixes(
         prefix=prefix,
@@ -2714,8 +2718,8 @@ def publish_snapshot(
     buses, crime, neighbourhood, or places, deletes any stale `h3_cycles.bin`,
     `timetable_buses.bin`, `h3_walks_buses.bin`, `crime.bin`,
     `neighbourhood.bin`, and `places.bin` objects under the target prefix(es)
-    after all uploads and size checks complete. Compact copies of the largest
-    files go last, because the manifest works without them.
+    after all uploads and size checks complete. Compact copies go last, because
+    the manifest works without them.
 
     Args:
         snapshot_dir: Directory containing the snapshot artefacts.

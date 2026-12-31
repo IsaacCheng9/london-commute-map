@@ -874,7 +874,7 @@ def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
     )
 
     assert not result.dry_run
-    assert len(result.uploads) == 14
+    assert len(result.uploads) == 16
 
     expected_keys = [
         *(f"snapshots/2026-12-28/{name}" for name in SNAPSHOT_BINARY_FILES),
@@ -928,10 +928,11 @@ def test_publish_snapshot_keeps_every_file_readable_while_latest_is_replaced(
     build_snapshot(
         out_dir=snap_dir,
         stop_times_path=_write_sample_stop_times(tmp_path / "stop_times.parquet"),
+        ejt_path=_write_sample_ejt(tmp_path / "ejt.csv"),
         osm_path=_write_sample_osm(tmp_path / "mini.osm"),
         snapshot_id="2026-12-28",
     )
-    names = ("timetable.bin", "h3_walks.bin")
+    names = ("timetable.bin", "delays.bin", "h3_walks.bin")
     sources: list[list[str]] = []
 
     def read(client: RecordingS3Client, name: str) -> bytes | None:
@@ -952,7 +953,9 @@ def test_publish_snapshot_keeps_every_file_readable_while_latest_is_replaced(
             if manifest is None:
                 return
             found: list[str] = []
-            for name, entry in json.loads(manifest)["compactFiles"].items():
+            listed = json.loads(manifest)["compactFiles"]
+            assert list(listed) == list(names)
+            for name, entry in listed.items():
                 original = read(self, name)
                 compact = read(self, name.replace(".bin", ".compact.bin"))
                 assert original is not None
@@ -971,18 +974,23 @@ def test_publish_snapshot_keeps_every_file_readable_while_latest_is_replaced(
         client=client,
     )
     publish_snapshot(snapshot_dir=snap_dir, update_latest=True, store=store)
-    assert client.upload_log[-3][0] == "snapshots/latest/manifest.json"
-    assert sources == [["original"] * 2, ["compact", "original"], ["compact"] * 2]
+    assert client.upload_log[-4][0] == "snapshots/latest/manifest.json"
+    assert sources == [
+        ["compact"] * count + ["original"] * (3 - count) for count in range(4)
+    ]
 
-    # Change a stop name and a walking time, and publish over the first one.
+    # Change a stop name, a delay and a walking time, and publish again.
     sources.clear()
     for name in names:
         data = bytearray((snap_dir / name).read_bytes())
         data[-1] ^= 1
         (snap_dir / name).write_bytes(data)
     publish_snapshot(snapshot_dir=snap_dir, update_latest=True, store=store)
-    assert ["original"] * 2 in sources
-    assert sources[-1] == ["compact"] * 2
+    # Use the old copies up to the manifest, then the new files.
+    first = sources.index(["original"] * 3)
+    assert first > 0
+    assert sources[:first] == [["compact"] * 3] * first
+    assert sources[-1] == ["compact"] * 3
 
 
 def test_publish_snapshot_verifies_head_size_before_uploading_manifest(
@@ -1060,10 +1068,10 @@ def test_publish_snapshot_dry_run_requires_no_r2_credentials(
     )
 
     assert result.dry_run is True
-    assert len(result.uploads) == 14
+    assert len(result.uploads) == 16
     assert result.uploads[0].key == "snapshots/2026-12-28/timetable.bin"
     assert result.uploads[0].cache_control == IMMUTABLE_CACHE_CONTROL
-    assert result.uploads[-3].key == "snapshots/latest/manifest.json"
+    assert result.uploads[-4].key == "snapshots/latest/manifest.json"
     assert result.uploads[-1].key == "snapshots/latest/h3_walks.compact.bin"
     assert result.uploads[-1].cache_control == LATEST_CACHE_CONTROL
 
@@ -2403,7 +2411,7 @@ def test_build_snapshot_build_cycles_rent_union_and_publish(tmp_path: Path) -> N
         update_latest=True,
         store=store,
     )
-    assert len(pub.uploads) == 18
+    assert len(pub.uploads) == 20
     expected_keys = [
         *(f"snapshots/2026-12-28-cycles/{name}" for name in SNAPSHOT_BINARY_FILES),
         f"snapshots/2026-12-28-cycles/{SNAPSHOT_CYCLES_FILE}",
