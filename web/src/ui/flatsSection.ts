@@ -1,4 +1,3 @@
-import { getHomeHex } from "../state/currentHome";
 import {
   MAX_COMPARED_FLATS,
   MAX_FLATS,
@@ -136,7 +135,6 @@ export class FlatsHere {
     this.add.title = full ? FLATS_FULL : "";
     // Leave the first button where it is, so that it keeps the focus.
     while (this.add.nextSibling) this.add.nextSibling.remove();
-    const here = flats.filter((flat) => getHomeHex(flat) === h3Index);
-    this.root.append(...here.map((flat) => flatButton(flat, this.onEdit)));
+    this.root.append(...flats.map((flat) => flatButton(flat, this.onEdit)));
   }
 }
