@@ -75,7 +75,7 @@ npx wrangler pages project create london-commute-map --production-branch=main
 
 | Name | Value |
 | --- | --- |
-| `CLOUDFLARE_API_TOKEN` | Cloudflare API token with `Cloudflare Pages: Edit` |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare API token with `Cloudflare Pages: Edit`, plus [two more](#set-it-up) to record live trains |
 | `CLOUDFLARE_ACCOUNT_ID` | 32-character Cloudflare account ID |
 
 **Variables**
@@ -280,3 +280,43 @@ Some changes can't be told apart:
 - **Slow days** use random delays, so 5–11% of areas move by over 4 minutes between ordinary builds, and 1–4% by over 9. The tables above are from when the map simulated half as many days, which moved 10–21%. Losing every measured TfL delay moved 54.9%, so that is stopped. Giving every TfL line a delay pattern from live recordings, as they build up, moved about 10%
 
 The limits rest on one National Rail timetable change and no real weekly pairs of whole maps, and the limit for drives is copied from walks. Look at them again if an ordinary refresh is stopped, or if the engine changes which journey it counts.
+
+## 9. Recording live trains
+
+A small Cloudflare Worker, [`recorder/`](../recorder/worker.mjs), saves TfL's live trains to R2 every minute from 07:00 to 10:00 and 16:00 to 20:00 on weekdays, London time. A nightly GitHub job turns them into one file a day, which will be used to check the map's P90 times. [Live TfL Data](../etl/README.md#live-tfl-data) describes the files. Cloudflare runs the timer because GitHub delays or drops frequent scheduled jobs.
+
+The Worker has no public address, and fits Cloudflare's free plan:
+
+| | A normal weekday | Free allowance |
+| --- | --- | --- |
+| Timers | 3 | 5 for the whole account |
+| Runs | 1,620 | 100,000 a day |
+| Files written to R2 | 2,100, or about 50,000 a month | 1 million a month |
+| Space until the nightly job | About 3 GB | 10 GB, shared with the map data |
+| Space afterwards | 20 to 50 MB, or up to 1 GB a month | The same 10 GB |
+
+The space is an estimate from rush hour on 31 December 2026, a quiet day, plus 60%. The daily files add up, so delete old ones once you have used them, or [pay for the extra space](https://developers.cloudflare.com/r2/pricing/).
+
+### Set it up
+
+1. In Cloudflare, open **My Profile -> API Tokens**, edit the token behind `CLOUDFLARE_API_TOKEN`, and add two account permissions: **Workers Scripts -> Edit** to deploy the Worker, and **Workers R2 Storage -> Read** to check that the bucket exists. The token itself stays the same.
+2. In GitHub, check that the secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `R2_BUCKET` and `TFL_APP_KEY` exist.
+3. Run **Deploy Train Recorder to Cloudflare Workers** from the **Actions** tab. After that, every push to `main` that changes `recorder/` deploys it.
+4. In Cloudflare, open **Workers & Pages -> tfl-recorder** during the next commute. Check that its runs succeed and that their processor (CPU) time stays under the free plan's 10 ms.
+
+### If the nightly job fails
+
+GitHub emails you when [tfl-compact.yml](../.github/workflows/tfl-compact.yml) fails. The run lists what is wrong:
+
+- **Only some of the 420 recordings** – look at the Worker's **Logs** in Cloudflare, which name each answer it skipped and why, such as 'TfL answered 429'. If the runs stopped with 'exceeded CPU', TfL's answers have grown too big for one run. Share them between more timers in [`worker.mjs`](../recorder/worker.mjs) and [`wrangler.jsonc`](../recorder/wrangler.jsonc). The first day also fails if the Worker was deployed partway through it
+- **Could not read** – download the named file from R2 to see what TfL sent, and delete it once you have. The job fails every night until then
+
+Each missed day is reported once recording starts again, and every night until it does. The nightly job catches up by itself on days it missed, so there is nothing to re-run.
+
+### Stop it
+
+1. In Cloudflare, open **Workers & Pages -> tfl-recorder -> Settings** and delete the Worker. To pause it instead, delete its triggers there.
+2. In GitHub, open **Actions -> Deploy Train Recorder to Cloudflare Workers** and choose **Disable workflow**, so that a later push doesn't bring it back.
+3. After the next nightly run has merged the last recordings, disable **TfL Nightly Compaction** in the same way. Otherwise it emails you after every weekday without recordings.
+
+The daily files stay in R2 until you delete them.

@@ -7,6 +7,7 @@ on:
     # The pipeline's tests read the files outside etl/ and scripts/.
     paths:
       - "etl/**"
+      - "recorder/**"
       - "scripts/**"
       - "engine/router-core/tests/golden/**"
       - "web/src/ui/crowding.json"
@@ -57,3 +58,7 @@ jobs:
 
       - name: Run tests
         run: uv run pytest
+
+      - name: Test the train recorder
+        working-directory: recorder
+        run: node --test

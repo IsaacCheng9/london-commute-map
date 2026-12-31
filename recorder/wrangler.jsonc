@@ -1,0 +1,17 @@
+{
+  "name": "tfl-recorder",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  // Give the Worker no public address.
+  "workers_dev": false,
+  "preview_urls": false,
+  // UTC hours that cover the London ones in both GMT and BST. The Worker skips
+  // the two hours a day that are outside them. worker.mjs says what each saves.
+  "triggers": {
+    "crons": ["* 6-9,15-19 * * MON-FRI", "*/1 6-9,15-19 * * MON-FRI", "0-59 6-9,15-19 * * MON-FRI"],
+  },
+  // The deploy workflow fills in the bucket's name, which is a secret.
+  "r2_buckets": [{ "binding": "RECORDINGS", "bucket_name": "set-by-deploy-workflow" }],
+  // Never turn on traces: they would record each address, which holds the key.
+  "observability": { "logs": { "enabled": true }, "traces": { "enabled": false } },
+}

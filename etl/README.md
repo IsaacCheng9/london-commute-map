@@ -585,9 +585,9 @@ uv run commute-etl tfl compact
 | `tfl/recordings/statuses/dt=2027-01-04/data.parquet` | Each line's status, minute by minute |
 | `tfl/daily/` | Recordings of 11 hubs from December 2026, which the weekly refresh uses for delays for 28 days |
 
-To follow a train, filter `arrivals` by `line_id` and `vehicle_id`, and watch `expected_arrival_utc` settle at each `stop_point_id`. `polled_at_utc` is the minute of the recording. TfL's prediction can be up to about a minute older, and was made `time_to_station_s` before `expected_arrival_utc`.
+To follow a train, filter `arrivals` by `line_id` and `vehicle_id` (TfL gives the DLR none), and watch `expected_arrival_utc` settle at each `stop_point_id`. `polled_at_utc` is the minute of the recording. TfL's prediction can be up to about a minute older, and was made `time_to_station_s` before `expected_arrival_utc`.
 
-The job fails, and GitHub emails you, if a weekday has fewer than 315 of its 420 recordings for any kind of train, or if an answer can't be read. Bank holidays count, but not Christmas Day, when no trains run. See [the hosting guide](../docs/hosting.md#8-recording-live-trains) for setting it up, finding out what went wrong and stopping it.
+The job fails, and GitHub emails you, if a weekday has fewer than 315 of its 420 recordings for any kind of train, or if an answer can't be read. Bank holidays count, but not Christmas Day, when no trains run. See [the hosting guide](../docs/hosting.md#9-recording-live-trains) for setting it up, finding out what went wrong and stopping it.
 
 ## National Rail Performance
 
