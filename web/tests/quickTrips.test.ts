@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cellToLatLng } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ASPECT_KEYS } from "../src/map/areaAspects";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
   URL_STATE_PARAMS,
@@ -602,6 +603,7 @@ describe("quick trips in the app", () => {
       officeDays: 3,
       shortlistSort: "commute",
       shortlistWeights: { commute: 33, rent: 33, crime: 34 },
+      whatMatters: ASPECT_KEYS,
       overlayMode: "fragility",
       showTransitLines: true,
       coupleMode: true,

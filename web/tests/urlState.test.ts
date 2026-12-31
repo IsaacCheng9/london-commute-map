@@ -840,6 +840,19 @@ describe("urlState", () => {
     }
   });
 
+  it("keeps what matters in links, and leaves old links as they were", () => {
+    const base = createInitialAppState();
+    const chosen = withPatch({ whatMatters: ["quiet", "parks"] });
+    expect(serializeUrlState(chosen)).toBe("?matters=quiet,parks");
+    expect(parseUrlState("?matters=quiet,parks", base)).toEqual(chosen);
+    expect(parseUrlState("?matters=parks,lakes, quiet,parks", base)).toEqual(
+      chosen,
+    );
+    expect(parseUrlState("?matters=", base)).toEqual(base);
+    expect(hasUrlState("?matters=quiet")).toBe(true);
+    expect(parseUrlState("?w=budget", base).whatMatters).toEqual([]);
+  });
+
   it("round-trips Best match weight presets and custom triples via w= while omitting Balanced", () => {
     const base = createInitialAppState();
     expect(base.shortlistWeights).toEqual({

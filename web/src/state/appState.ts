@@ -1,3 +1,4 @@
+import type { AspectKey } from "../map/areaAspects";
 import type { AreaLimits } from "../map/areaLimits";
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
@@ -86,6 +87,8 @@ export interface AppState {
   readonly parkingGbp: number;
   readonly shortlistSort: ShortlistSortBy;
   readonly shortlistWeights: ShortlistWeights;
+  /** What Best match also ranks by, in the order of ASPECTS. */
+  readonly whatMatters: readonly AspectKey[];
   readonly overlayMode: MapOverlayMode;
   readonly showTransitLines: boolean;
   readonly coupleMode: boolean;
@@ -144,6 +147,7 @@ export function createInitialAppState(): AppState {
     parkingGbp: DEFAULT_PARKING_GBP,
     shortlistSort: "best",
     shortlistWeights: DEFAULT_SHORTLIST_WEIGHTS,
+    whatMatters: [],
     overlayMode: "commute",
     showTransitLines: false,
     coupleMode: false,

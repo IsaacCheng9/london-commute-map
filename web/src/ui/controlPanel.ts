@@ -220,6 +220,7 @@ export function hasNonDefaultState(state: AppState): boolean {
     state.railcard !== DEFAULT_APP_STATE.railcard ||
     state.shortlistSort !== DEFAULT_APP_STATE.shortlistSort ||
     !isDefaultShortlistWeights(state.shortlistWeights) ||
+    state.whatMatters.length > 0 ||
     state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId ||
     state.comparedHexIds.length > 0
   );
