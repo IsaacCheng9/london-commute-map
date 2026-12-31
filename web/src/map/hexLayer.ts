@@ -490,10 +490,10 @@ export function getHexFillColorExpression(
         "interpolate",
         ["linear"],
         figure("aspect"),
-        ...getAspectLegendStops(overlayMode).flatMap((stop) => [
-          stop.value,
-          stop.color,
-        ]),
+        // The map needs these to rise, but the best figure can be the highest.
+        ...getAspectLegendStops(overlayMode)
+          .sort((a, b) => a.value - b.value)
+          .flatMap((stop) => [stop.value, stop.color]),
       ] as ExpressionSpecification)
     : overlayMode === "rent"
       ? [

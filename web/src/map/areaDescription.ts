@@ -66,6 +66,7 @@ export function describeArea(
   if (area === undefined) return "";
   const good: Said[] = [];
   const bad: Said[] = [];
+  let greenSide: Said[] | undefined;
   const crimeRank = crime?.percentileRank ?? 0;
   if (crimeRank >= HIGH_CRIME_RANK) {
     bad.push({
@@ -88,11 +89,15 @@ export function describeArea(
     const isTrue =
       isGood === moreIsBetter ? value >= claim.limit : value <= claim.limit;
     if (!isTrue) continue;
+    const side = isGood ? good : bad;
+    // Lots of green space and a park close by would say the same thing twice.
+    if (key === "parks" && side === greenSide) continue;
+    if (key === "green") greenSide = side;
     const words = getWords(claim, figures, school);
     if (value === tooFar) {
       bad.push({ form: "none", words: dropArticle(words) });
     } else {
-      (isGood ? good : bad).push({ form: claim.form, words });
+      side.push({ form: claim.form, words });
     }
   }
   if (crimeRank > 0 && crimeRank <= LOW_CRIME_RANK) {

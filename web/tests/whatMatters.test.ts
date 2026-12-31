@@ -8,6 +8,7 @@ const figures: AreaFigures = {
   h3Indexes: ["best", "good", "middle", "poor", "worst", "none"],
   noiseDb: Uint8Array.of(0, 45, 52, 58, 70, 255),
   no2Ugm3X10: Uint16Array.of(80, 90, 120, 150, 200, 0),
+  greenSpacePct: Uint8Array.of(60, 40, 12, 5, 0, 255),
   parkWalkMins: Uint8Array.of(0, 3, 8, 15, 25, 255),
   schoolWalkMins: { good_any: Uint8Array.of(2, 4, 8, 15, 25, 255) },
 };
@@ -46,6 +47,17 @@ describe("rankWhatMatters", () => {
     expect(blend(0.5, "good")).toBe(blend(0.5, "best"));
     // It beats half of the others, which is 5/7 of the way to the best 30%.
     expect(blend(0, "middle")).toBeCloseTo(0.4 * (2 / 7), 5);
+  });
+
+  it("puts areas with more green space first", () => {
+    const { label, blend, explain } = rank("green");
+    expect(label).toBe("Green space nearby");
+    expect(blend(0.5, "best")).toBeCloseTo(0.3);
+    expect(blend(0.5, "worst")).toBeCloseTo(0.7);
+    expect(blend(0.5, "none")).toBeCloseTo(0.5);
+    expect(explain("middle")).toBe("12% green space");
+    expect(explain("worst")).toBe("0% green space");
+    expect(explain("none")).toBe("green space unknown");
   });
 
   it("counts an unknown figure as halfway, but nothing within 5 km as worst", () => {

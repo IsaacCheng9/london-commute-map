@@ -13,7 +13,7 @@ To run it, follow [Run It Locally](../README.md#run-it-locally) in the main READ
 | [`src/main.ts`](src/main.ts) | Creates the parts below and connects them |
 | `src/app/` | What the app does: one file for each job, such as opening an area (`areaDetails.ts`), working out the map's times (`mapTimes.ts`) or deciding which panels are open (`sheets.ts`). They share the state in `store.ts` |
 | `src/ui/` | What people see: panels, sections and wording, plus the fares and other typed-in figures |
-| `src/map/` | Drawing the map, its colours, the routes and the area limits. `areaAspects.ts` compares areas on things such as noise and parks, `aspectScales.ts` gives each one its colours, `areaDescription.ts` turns what stands out into a sentence, and `whatMatters.ts` ranks areas by the ones someone picks |
+| `src/map/` | Drawing the map, its colours, the routes and the area limits. `areaAspects.ts` compares areas on things such as noise and green space, `aspectScales.ts` gives each one its colours, `areaDescription.ts` turns what stands out into a sentence, and `whatMatters.ts` ranks areas by the ones someone picks |
 | `src/state/` | The settings, links, and what the browser stores |
 | `src/worker/` | Loading the data and running the engine, away from the page |
 | `tests/` | Vitest tests |
@@ -244,7 +244,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 - **Supermarket** is the nearest [major one](../etl/README.md#supermarkets-and-convenience-stores), and smaller shops count as a **Convenience store**. Data older than version 5 of `neighbourhood.bin` can't tell them apart, so it shows one **Shop**.
 - **Broadband** is the share of homes and businesses that can get gigabit and, from version 6 of `neighbourhood.bin`, 100 Mbps. The share for 30 Mbps shows only if it is under 95% and differs from the share for 100 Mbps.
 - **Pubs, restaurants and cafés** within a 15-minute walk are counted from version 7 of `neighbourhood.bin`. Counts of 10 or more are rounded to the nearest 5, and those of 100 or more to the nearest 50, because [OpenStreetMap misses some](../etl/README.md#pubs-restaurants-and-cafés).
-- **Green space** is the share of the land within 900 metres, about a 15-minute walk, that is public parks, woods or commons, from version 8 of `neighbourhood.bin`. [Farmland and private gardens aren't counted](../etl/README.md#green-space), so a low figure in the country doesn't mean built-up.
+- **Green space** is the share of the land within 900 metres, about a 15-minute walk, that is public parks, woods or commons, from version 8 of `neighbourhood.bin`. [Farmland and private gardens aren't counted](../etl/README.md#green-space), so a low figure in the country doesn't mean built-up. More is better, so its map colours run from the highest figure to the lowest.
 - **Schools:** the button beside the figure sets the minimum Ofsted rating and the type. `Any` leaves out special schools and pupil referral units, and [some schools with older grades](../etl/README.md#school-ratings-and-types) are missing from `Outstanding only`. The rating also applies to the school limits, but the type doesn't.
 - `none within 5 km` means that a school or hospital isn't near. A missing figure stays blank or says `Unavailable`, and is never treated as zero.
 
@@ -273,7 +273,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 ### Area Details and the Map's Card
 
-- The answer comes first: the time on a typical and a bad day, the monthly cost, and whether the area fits your limits or how far over it is. It also says if a commute needs a drive, including the shorter of two. A last sentence says what stands out against the rest of the map, such as `A park close by, but a long walk to a gym`, and is left out if nothing does. The comparison leaves it out too, because its columns are too narrow. Everything else is in `Commute`, `Monthly cost`, `Neighbourhood` and `Quick Trips`, which say their main figure while closed.
+- The answer comes first: the time on a typical and a bad day, the monthly cost, and whether the area fits your limits or how far over it is. It also says if a commute needs a drive, including the shorter of two. A last sentence says what stands out against the rest of the map, such as `A park close by, but a long walk to a gym`, and is left out if nothing does. It leaves out the park where it already mentions green space. The comparison leaves it out too, because its columns are too narrow. Everything else is in `Commute`, `Monthly cost`, `Neighbourhood` and `Quick Trips`, which say their main figure while closed.
 - If the worker is busy, an area opens with the figures already on the map and says `Loading…` for the rest.
 - The map's card tells first-time visitors to choose an area. Once they have, it counts the areas that fit the limits instead.
 - A printed page opens every section and leaves out the buttons.
