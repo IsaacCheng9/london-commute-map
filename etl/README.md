@@ -428,9 +428,9 @@ OpenStreetMap tags many small shops as supermarkets, so `shop_kind` in [`neighbo
 
 - **Supermarket:** Tesco, Sainsbury's, Asda, Morrisons, Aldi, Lidl, Waitrose, M&S food shops, Whole Foods Market, Iceland and The Food Warehouse, when tagged `shop=supermarket`. The last two also count as `shop=frozen_food`, and an M&S department store counts if a tag says that it sells food
 - **Convenience store:** everything tagged `shop=convenience`, those chains' small shops (such as Sainsbury's Local, Morrisons Daily and Little Waitrose), and every other `shop=supermarket`, such as Co-op, Budgens and independent shops
-- **Neither:** wholesalers such as Costco, other frozen food shops such as Farmfoods, and closed shops, which are tagged `disused:shop` or `was:shop`
+- **Neither:** wholesalers such as Costco, other frozen food shops such as Farmfoods, and closed shops. A shop is closed if it is tagged `disused:shop=yes`, or has a `disused:shop` or `was:shop` tag but no `shop` tag. Beside a `shop` tag, any other value names what was there before
 
-The chain is read from `brand`, or from `name` and then `operator` if there is no brand. To add a chain or one of its small shops, edit `_MAJOR_SUPERMARKETS`.
+The chain is read from `brand`, or from `name` and then `operator` if there is no brand. The words that mark a small shop or one that sells food can also be in `branch` or `alt_name`. Aldi Local counts as a supermarket on purpose, as it still suits a weekly shop. To add a chain or one of its small shops, edit `_MAJOR_SUPERMARKETS`.
 
 Most M&S department stores have no tag that says whether they sell food, so they are left out. At most 3% of areas would have a nearer supermarket if every one counted, usually by about 2 minutes.
 
