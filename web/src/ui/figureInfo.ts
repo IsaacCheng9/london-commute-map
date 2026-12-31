@@ -123,15 +123,15 @@ export function describeTrips(
 }
 
 /**
- * Say why an area has no bad-day time, or no typical one either. The limits match those on late
- * journeys in the engine's raptor.rs.
+ * Say why an area has no bad-day time, or no typical one either. The limits
+ * match those on late journeys in the engine's raptor.rs.
  */
 export function tooLateNote(noP50: boolean, homebound: boolean): string {
   const late = homebound
     ? "getting home over 90 minutes later than planned"
     : "reaching work over 45 minutes after your chosen time";
   const reason = noP50
-    ? `Typical day (P50) and Bad day (P90) have no time because even a typical day means ${late}, or not at all.`
+    ? `Typical day (P50) and bad day (P90) have no time because even a typical day means ${late}, or not at all.`
     : `Bad day (P90) has no time because it means ${late}, or not at all.`;
   return homebound
     ? `${reason} The map leaves out trains that start late in the evening, so a later one may get you home.`

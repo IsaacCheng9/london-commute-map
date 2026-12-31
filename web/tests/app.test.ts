@@ -282,7 +282,18 @@ describe("application routing and map interactions", () => {
     expect(line.textContent).toBe(
       "Showing a bad day: 9 in 10 journeys are quicker",
     );
-    document.querySelectorAll<HTMLElement>(".horizon-pill")[0]!.click();
+    const days = [...document.querySelectorAll<HTMLElement>(".horizon-pill")];
+    expect(
+      days.map((day) => day.closest<HTMLElement>("[data-hint]")!.dataset.hint),
+    ).toEqual(["no delays", "P50", "P90"]);
+    days[1]!.click();
+    await route();
+    expect(line.textContent).toBe(
+      "Showing a typical day: half of journeys are quicker",
+    );
+    days[2]!.click();
+    await route();
+    days[0]!.click();
     // The map keeps its old colours until the new times arrive.
     expect(line.textContent).toBe(
       "Showing a bad day: 9 in 10 journeys are quicker",
@@ -4191,8 +4202,10 @@ describe("station access mode and max access time app wiring", () => {
       await start(query);
       expect(features()).toEqual([]);
       expect(updating()).toBe(true);
+      expect(el(".map-view-line").hidden).toBe(true);
       await arrive(42);
       expect(features()).toHaveLength(1);
+      expect(el(".map-view-line").hidden).toBe(query.includes("overlay"));
     });
 
     it("clears the map for an overlay chosen early, and drops it if its file failed", async () => {
@@ -9595,6 +9608,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       expect(copiedMd).toContain(
         "### Top areas (King's Cross (6 min walk) + Canary Wharf (12 min walk)",
       );
+      expect(copiedMd).toContain("Bad day (P90)");
       expect(copiedMd).toContain(
         "| Rank | Area | Commute (min) | Rent (GBP/mo) | Crime (/1k/yr) |",
       );

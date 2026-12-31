@@ -15,7 +15,7 @@ export type LineStatuses = TflStatusSnapshot["byLine"];
 export interface StatusPillsNeeds {
   readonly bannerHost: HTMLElement;
   readonly mapController: Pick<CommuteMapController, "setLiveStatuses">;
-  readonly totals: Pick<MapTotals, "drawnMode">;
+  readonly totals: Pick<MapTotals, "awaitsExtras" | "drawnMode">;
   readonly controlPanel: Pick<ControlPanel, "closeSavedPopover">;
   readonly shortlistPanel: Pick<ShortlistPanel, "collapse">;
   /** Mark disrupted lines in the area details, if they are open. */
@@ -120,7 +120,8 @@ export function createStatusPills({
       viewLine.hidden =
         state.overlayMode !== "commute" ||
         state.interactionMode !== "inspect" ||
-        state.cells.length === 0;
+        state.cells.length === 0 ||
+        totals.awaitsExtras();
       // The source starts as the demo, so wait until its areas are drawn.
       demoPill.hidden =
         state.engineSource !== "demo" || state.cells.length === 0;
