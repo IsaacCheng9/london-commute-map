@@ -23,6 +23,9 @@ _RADIUS_STEPS = GREEN_RADIUS_M / _STEP_M
 # Leave room for a whole circle around the outermost areas.
 _MARGIN = math.ceil(_RADIUS_STEPS) + 2
 _METRES_PER_DEGREE = 111_195.0
+# About 5,300 points beside streets by the shore are in the sea. Allow nearly
+# twice that, as a stray coastline inland adds about 90 for each area it floods.
+_MAX_STREETS_IN_SEA = 10_000
 
 _TAG_KEYS = ("amenity", "designation", "highway", "landuse", "leisure", "natural")
 _NOT_OPEN = NO_PUBLIC_ACCESS | {"customers", "members"}
@@ -122,7 +125,7 @@ class _Layer:
             self.rows[row][start:end] = b"\1" * (end - start)
 
     def trace(self, line: _Ring) -> None:
-        """Mark the points beside a path, up to about 75 metres away."""
+        """Mark a square of points around a path, reaching 75 to 100 metres."""
         for (row_a, col_a), (row_b, col_b) in zip(line, line[1:], strict=False):
             steps = math.ceil(max(abs(row_b - row_a), abs(col_b - col_a))) or 1
             for step in range(steps + 1):
@@ -159,6 +162,9 @@ def green_space_shares(osm_path: Path, cells: Iterable[int]) -> list[int | None]
     Returns:
         A percentage from 0 to 100 for each cell, or None where the street map
         has no streets or land nearby.
+
+    Raises:
+        NeighbourhoodSourceError: If a wrong coastline puts streets in the sea.
     """
     centres = [h3_int.cell_to_latlng(cell) for cell in cells]
     if not centres:
@@ -216,6 +222,20 @@ def green_space_shares(osm_path: Path, cells: Iterable[int]) -> list[int | None]
             for ring in (outer, *item.inner_rings(outer))
         )
 
+    sea = _Layer(*size)
+    sea.fill_sea(coastlines)
+    in_sea = sum(
+        (int.from_bytes(wet) & int.from_bytes(street)).bit_count()
+        for wet, street in zip(sea.rows, mapped.rows, strict=True)
+    )
+    if in_sea > _MAX_STREETS_IN_SEA:
+        # Avoid an import cycle.
+        from commute_etl.neighbourhood import NeighbourhoodSourceError
+
+        raise NeighbourhoodSourceError(
+            f"Street map puts {in_sea:,} points beside streets in the sea, so a "
+            "coastline is wrong. Once OpenStreetMap is fixed, delete the cached map"
+        )
     water.fill_sea(coastlines)
     # Combine whole rows at once, as numbers whose bytes are the points.
     green = []

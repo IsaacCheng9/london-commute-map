@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 from h3.api import basic_int as h3_int
 
+from commute_etl import green_space
 from commute_etl.green_space import green_space_shares
+from commute_etl.neighbourhood import NeighbourhoodSourceError
 
 CELL = h3_int.latlng_to_cell(51.5, -0.12, 9)
 LAT, LON = h3_int.cell_to_latlng(CELL)
@@ -137,6 +139,18 @@ def test_sea_is_right_of_the_coastline(
     """Leave out the sea, but never flood land where a coastline is cut off."""
     share = _share(tmp_path, *coastlines, ("leisure=park", park))
     assert share == pytest.approx(expected, abs=3)
+
+
+def test_streets_in_the_sea_are_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refuse a stray coastline inland, which would flood many areas."""
+    # The end of each street marks nine points.
+    monkeypatch.setattr(green_space, "_MAX_STREETS_IN_SEA", 9)
+    streets = [(STREET, (up, up, 425, 425)) for up in (-425, 425)]
+    assert _share(tmp_path, SEA_STARTS, streets[0], street=False) == 0
+    with pytest.raises(NeighbourhoodSourceError, match="puts 18 points"):
+        _share(tmp_path, SEA_STARTS, *streets, street=False)
 
 
 def test_park_in_two_parts_with_a_hole(tmp_path: Path) -> None:
