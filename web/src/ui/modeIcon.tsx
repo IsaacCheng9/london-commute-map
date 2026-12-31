@@ -89,7 +89,7 @@ export function ModeIcon({
   readonly label: string;
 }) {
   const name = MODE_LABELS[mode];
-  // The comparison shortens names, such as Elizabeth for Elizabeth Line.
+  // The comparison shortens names, such as Elizabeth for Elizabeth line.
   const isSaid = name.startsWith(label);
   return (
     <svg

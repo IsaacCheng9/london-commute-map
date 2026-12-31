@@ -4716,7 +4716,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#inspector-card .inspector-card__title").textContent).toBe(
       "Dalston Junction",
     );
-    expect(el("#inspector-card .mode-tag--bus").textContent).toBe("Bus");
+    expect(el("#inspector-card .mode-tag--bus").textContent).toBe("Bus38");
 
     // Unchecking Include buses writes ?buses=0, enables Reset, and recomputes with includeBuses: false.
     busInput.click();

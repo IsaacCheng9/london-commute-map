@@ -194,8 +194,14 @@ export interface RankedAspect extends Column {
   readonly ranks: Float32Array;
 }
 
-function rank({ values, unknown, moreIsBetter }: Column): Float32Array {
-  // Figures are small whole numbers, so counting them is quicker than sorting.
+/**
+ * Count the areas with each known figure. Figures are small whole numbers, so
+ * this is quicker than sorting them.
+ */
+export function countFigures({ values, unknown }: Column): {
+  readonly counts: readonly number[];
+  readonly known: number;
+} {
   const counts: number[] = [];
   let known = 0;
   for (let i = 0; i < values.length; i += 1) {
@@ -204,6 +210,12 @@ function rank({ values, unknown, moreIsBetter }: Column): Float32Array {
     counts[value] = (counts[value] ?? 0) + 1;
     known += 1;
   }
+  return { counts, known };
+}
+
+function rank(column: Column): Float32Array {
+  const { values, unknown, moreIsBetter } = column;
+  const { counts, known } = countFigures(column);
   const shares: number[] = [];
   let before = 0;
   counts.forEach((count, value) => {

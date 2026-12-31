@@ -2116,6 +2116,59 @@ body {
   text-align: right;
 }
 
+/* Move a figure to the next line with its dot, and only then let it wrap. */
+.compared-figure:has(> .compared-dot) {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  padding-left: 11px;
+  /* Line up the label with the first line, not the last. */
+  vertical-align: top;
+}
+
+.compared-figure > .compared-dot {
+  position: absolute;
+  top: 0.3em;
+  top: calc(0.5lh - 3.5px);
+  left: 0;
+}
+
+/* Use the map's own colours, which also differ in brightness. */
+.compared-dot {
+  --level: #e6b34a;
+  display: inline-block;
+  width: 7px;
+  /* Printing resets heights. */
+  min-height: 7px;
+  border-radius: 50%;
+  background: var(--level);
+  vertical-align: 1px;
+  forced-color-adjust: none;
+  print-color-adjust: exact;
+}
+
+.compared-dot[data-level="1"] {
+  --level: #2a9d8f;
+}
+
+.compared-dot[data-level="2"] {
+  --level: #74b47e;
+}
+
+/* Give the worse ones another shape, for people who can't tell the colours. */
+.compared-dot:is([data-level="4"], [data-level="5"]) {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+.compared-dot[data-level="4"] {
+  --level: #e76f51;
+}
+
+.compared-dot[data-level="5"] {
+  --level: #9b1d36;
+}
+
 .inspector-quick-trips {
   flex-flow: row wrap;
   align-items: baseline;
@@ -2229,6 +2282,7 @@ body {
 .inspector-crime__pct {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--bg-muted);
@@ -2325,6 +2379,13 @@ body {
 
 .leg-item__route {
   font-size: 0.77rem;
+}
+
+/* The label is the line's name here, so make it as easy to read as the rest. */
+.leg-item .mode-tag {
+  font-size: 0.74rem;
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 .leg-item__mins {
@@ -2515,6 +2576,37 @@ body {
 .mode-tag--overground {
   background: rgba(217, 119, 6, 0.15);
   color: #a15204;
+}
+
+/* The map's colours for the Overground's lines, darkened to >= 4.5:1. */
+.mode-tag--overground-liberty {
+  background: rgba(97, 104, 107, 0.16);
+  color: #555c5e;
+}
+
+.mode-tag--overground-lioness {
+  background: rgba(250, 166, 26, 0.2);
+  color: #82560e;
+}
+
+.mode-tag--overground-mildmay {
+  background: rgba(0, 111, 230, 0.16);
+  color: #0057b3;
+}
+
+.mode-tag--overground-suffragette {
+  background: rgba(24, 169, 93, 0.2);
+  color: #0f6739;
+}
+
+.mode-tag--overground-weaver {
+  background: rgba(130, 58, 98, 0.16);
+  color: #823a62;
+}
+
+.mode-tag--overground-windrush {
+  background: rgba(220, 36, 31, 0.16);
+  color: #ac1c18;
 }
 
 .mode-tag--dlr {
