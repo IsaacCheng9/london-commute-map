@@ -3043,7 +3043,9 @@ describe("routerWorker message handler", () => {
       postMessage: (msg) => messages.push(msg),
       loadSnapshots: async () => ({
         ...makeMockBundle(),
-        timetableBytes: await readGoldenTimetable(),
+        // Run a morning and an evening trip for people who allow high-speed
+        // trains (16 and 64) and for those who don't (1 and 4).
+        timetableBytes: await readGoldenTimetable([1 | 16, 4 | 64]),
       }),
       importWasm: async () => ({
         default: async () => undefined,
@@ -3066,15 +3068,15 @@ describe("routerWorker message handler", () => {
     );
     const pinA = { ...kingsCrossPin, officeWalkMins: 7 };
     const canaryWharf = hubToPinInput(getOfficeHub("canary_wharf"));
-    for (const [trip, pinB] of [
-      ["morning", null],
-      ["morning", canaryWharf],
-      ["evening", canaryWharf],
+    for (const [trip, pinB, includeHighSpeed, mask] of [
+      ["morning", null, false, 1],
+      ["morning", canaryWharf, true, 16],
+      ["evening", canaryWharf, false, 4],
     ] as const) {
       const request = {
         ...({ mode: "p90", accessMode: "walk", maxChanges: 1 } as const),
         ...{ trip, pinA, pinB, includeBuses: false },
-        ...{ includeHighSpeed: false, maxAccessMins: 20 },
+        ...{ includeHighSpeed, maxAccessMins: 20 },
       };
       await handler({
         ...{ type: "COMMUTE_BY_TIME", requestId: 2, h3Index: first, request },
@@ -3107,6 +3109,7 @@ describe("routerWorker message handler", () => {
       expect(searches.map(withoutDays)).toEqual(
         query.mock.calls.splice(0).map(withoutDays),
       );
+      expect(new Set(searches.map((args) => args[3]))).toEqual(new Set([mask]));
       expect(new Set(searches.map((args) => args[4]))).toEqual(new Set([0]));
     }
   });

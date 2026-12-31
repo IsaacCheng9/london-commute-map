@@ -158,6 +158,22 @@ describe("downloading the drive times", () => {
     expect(cells(await ask(5, "drive", 5))).toEqual([25, undefined]);
   });
 
+  it("waits for the drives to chart other times too", async () => {
+    const { messages, handle } = await startWorker(async () => drives);
+    await handle({
+      ...{ type: "COMMUTE_BY_TIME", requestId: 2, h3Index: far },
+      request: {
+        ...{ mode: "p90", trip: "morning", pinA: kingsCross, pinB: null },
+        ...{ accessMode: "drive", maxAccessMins: 20 },
+      },
+    });
+    // Only a drive reaches this area.
+    expect(messages.at(-1)).toMatchObject({
+      ...{ type: "COMMUTE_BY_TIME_RESULT", requestId: 2 },
+      times: Array<number>(11).fill(12),
+    });
+  });
+
   it("tries again after a download fails or does not fit", async () => {
     const load = vi
       .fn(async () => drives)
