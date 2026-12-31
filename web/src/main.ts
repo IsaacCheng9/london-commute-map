@@ -1,69 +1,34 @@
-import { cellToLatLng } from "h3-js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
+import { createAreaDetails } from "./app/areaDetails";
+import { createAreaFacts } from "./app/areaFacts";
 import { createComparedAreas } from "./app/comparedAreas";
 import { createFilters } from "./app/filters";
 import { createHome } from "./app/home";
 import { createMapPick } from "./app/mapPick";
+import { createMapTimes } from "./app/mapTimes";
+import { createMapTotals } from "./app/mapTotals";
 import { createMapView } from "./app/mapView";
-import { withoutMissingFigures, withoutTotals } from "./app/missingFigures";
-import { createPhoneBar, type PhoneChip } from "./app/phoneBar";
+import { createPhoneBar } from "./app/phoneBar";
 import { createPlaceSearch } from "./app/placeSearch";
-import { createSettings } from "./app/settings";
-import { createStatusPills } from "./app/statusPills";
+import { createQuickTrips } from "./app/quickTrips";
 import { createSavedFlats } from "./app/savedFlats";
+import { createSettings } from "./app/settings";
 import { createSheets } from "./app/sheets";
+import { createStartUp } from "./app/startUp";
+import { createStatusPills } from "./app/statusPills";
+import { onStateChange, setState, state } from "./app/store";
 import { createTopAreas } from "./app/topAreas";
-import {
-  changesTravelPrices,
-  onStateChange,
-  setState,
-  state,
-} from "./app/store";
-import { isCompactViewport, isMobileViewport, isShown } from "./app/viewport";
-import { findAllowedAreas, lacksTotals } from "./map/areaLimits";
-import { buildHexProperties } from "./map/hexLayer";
-import {
-  MAX_COMPARED_HEXES,
-  cleanQuickTripName,
-  type AppState,
-} from "./state/appState";
+import { isCompactViewport, isShown } from "./app/viewport";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
 import { hasUrlState } from "./state/urlState";
-import { HexInspectorCard } from "./ui/inspectorCard";
-import { getAreaTotals } from "./ui/monthlyCost";
 import { createSchoolOptions } from "./ui/schoolOptions";
 import { setRideSource } from "./ui/trainFrequency";
 import { createTravelMenus } from "./ui/travelMenus";
-import { buildLocalPlaces } from "./ui/search";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
-import {
-  DEFAULT_MAX_ACCESS_MINS,
-  chooseAccess,
-  type AccessChoice,
-  type AreaRoutesRequest,
-  type AreaTravel,
-  type CommuteByTime,
-  type HexExplanation,
-  type LastTrain,
-  type LastTrainSearch,
-  type NearestPlaces,
-  type PinInput,
-  type QuickCheckTrips,
-  type QuickTripPlaceTime,
-  type SnapshotExtras,
-} from "./worker/types";
-import {
-  RouterWorkerClient,
-  SupersededRequestError,
-} from "./worker/workerClient";
-
-/** Longer than most details take, so that few areas are drawn twice. */
-const EARLY_DETAILS_MS = 50;
-/** Long enough for most new prices to arrive, as they take about 0.1 s. */
-const OLD_TOTALS_MS = 250;
+import { RouterWorkerClient } from "./worker/workerClient";
 
 function requireMountNode(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -81,78 +46,8 @@ function bootstrap(): void {
   const comparisonEl = requireMountNode("comparison-panel");
   const bannerHost = mapEl.parentElement ?? document.body;
 
-  let allowedAreas: ReadonlySet<string> | null = null;
-  // Areas with a known monthly total, or null until something needs them.
-  let areaTotals: ReadonlyMap<string, number> | null = null;
-  let totalsDrawn = false;
-  let oldTotalsTimer: number | undefined;
-  let travelSeq = 0;
-  interface SelectHexOptions {
-    readonly focusInspectorOnNarrow?: boolean;
-    readonly focusInspectorClose?: boolean;
-  }
-
-  let routingReady = false;
-  let revision = 0;
-  let isochroneRevision = 0;
-  let isochroneInFlight = false;
-  let hasValidIsochrone = false;
-  /** Go back to this if the drive times don't load. */
-  let lastAccess: AccessChoice = {
-    accessMode: "walk",
-    maxAccessMins: DEFAULT_MAX_ACCESS_MINS,
-  };
-  let selectedExplainSeq = 0;
-  let activeSelectedExplainSeq: number | null = null;
-  let selectedExplanationRevision: number | null = null;
-  let earlyDetails: {
-    readonly seq: number;
-    readonly details: HexExplanation;
-  } | null = null;
-  let pendingSelectionFocus: {
-    readonly hexId: string;
-    readonly options: SelectHexOptions;
-  } | null = null;
-  const nearestPlaces = new Map<string, NearestPlaces>();
-  // Whether the cycling, crime and neighbourhood files are still on their way.
-  let extrasLoading = false;
-  let hasPlaces = false;
-  let placesRequest = "";
-  const lastTrains = new Map<string, LastTrain | undefined>();
-  let hasLateTrains = false;
-  let lastTrainsRequest = "";
-  /** The open area's Scheduled times, which are missing while they load. */
-  let byTime: { key: string; times?: CommuteByTime | null } | undefined;
   const workerClient = new RouterWorkerClient();
   setRideSource((...ride) => workerClient.timeRide(...ride));
-
-  function dismissInspectorForMobileSheet(): void {
-    if (!isMobileViewport() || state.selectedHexId === null) {
-      return;
-    }
-    pendingSelectionFocus = null;
-    setState({ selectedHexId: null, explanation: null });
-    mapController.setSelectedHex(null);
-    mapController.setRouteOverlay(null);
-    inspectorCard.hide();
-  }
-
-  function closeInspector(): void {
-    const focusInInspector =
-      document.activeElement instanceof Node &&
-      inspectorEl.contains(document.activeElement);
-    pendingSelectionFocus = null;
-    setState({ selectedHexId: null, explanation: null });
-    mapController.setSelectedHex(null);
-    mapController.setRouteOverlay(null);
-    inspectorCard.hide();
-    refreshControlPanel();
-    if (focusInInspector && isMobileViewport() && phoneBar.isShown()) {
-      phoneBar.focusChip("shortlist");
-    } else if (focusInInspector && isCompactViewport()) {
-      focusShownPanel();
-    }
-  }
 
   const mapView = createMapView({
     mapEl,
@@ -160,11 +55,74 @@ function bootstrap(): void {
     inspectorEl,
     comparisonEl,
     makeWayForDetails: () => sheets.makeWayForDetails(),
-    selectHex,
-    hasShownDetails: () => getShownDetails() !== null,
+    selectHex: (h3Index) => areaDetails.selectHex(h3Index),
+    hasShownDetails: () => areaDetails.getShownDetails() !== null,
     onPinDropped: (...pin) => mapPick.onPinDropped(...pin),
   });
   const { mapController, flyTo, keepPlacesInView } = mapView;
+
+  const totals = createMapTotals({
+    setState,
+    workerClient,
+    mapController,
+    areExtrasLoading: () => startUp.areExtrasLoading(),
+    isChartShown: () => costChart.shown,
+    updateChart: (view) => costChart.update(view),
+    refreshControlPanel,
+  });
+  const { refreshTotals, refreshVisualLayers } = totals;
+
+  const times = createMapTimes({
+    setState,
+    isRoutingReady: () => startUp.isRoutingReady(),
+    workerClient,
+    mapController,
+    totals,
+    areaDetails: {
+      forgetPendingFocus: () => areaDetails.forgetPendingFocus(),
+      hasCurrentDetails: () => areaDetails.hasCurrentDetails(),
+      hideOldDetails: () => areaDetails.hideOldDetails(),
+      hideSelected: () => areaDetails.hideSelected(),
+      prepareForNewTimes: (options) => areaDetails.prepareForNewTimes(options),
+      reopenSelected: () => areaDetails.reopenSelected(),
+    },
+    comparedAreas: {
+      forgetDetails: () => comparedAreas.forgetDetails(),
+      pauseExplaining: () => comparedAreas.pauseExplaining(),
+      pruneUnmatchedComparedHexes: () =>
+        comparedAreas.pruneUnmatchedComparedHexes(),
+      refreshComparedExplanations: () =>
+        comparedAreas.refreshComparedExplanations(),
+    },
+    updateSearchContext: (context) => locationSearch.updateContext(context),
+    forgetHomeRequest: () => home.forgetRequest(),
+    refreshHome: () => home.refreshHome(),
+    refreshControlPanel,
+  });
+  const { recomputeIsochrone } = times;
+
+  const { setQuickTripPlaces, refreshQuickTrips } = createQuickTrips({
+    setState,
+    workerClient,
+    times,
+    refreshShownQuickTrips: () => areaDetails.updateDetails("quickTrips"),
+    refreshFilterControls: () => refreshFilterControls(),
+    refreshComparisonPanel: (only) =>
+      comparedAreas.refreshComparisonPanel(only),
+  });
+  const areaFacts = createAreaFacts({
+    workerClient,
+    getComparedHexIds: () => comparedAreas.getComparedHexIds(),
+    showPlaces: () => {
+      areaDetails.updateDetails("places");
+      comparedAreas.showPlaces();
+    },
+    showLastTrains: () => {
+      areaDetails.updateDetails("last-train");
+      if (state.comparisonOpen) refreshComparisonPanel("last-train");
+    },
+  });
+  const { getPlaces, getLastTrain, loadNearestPlaces } = areaFacts;
 
   const settings = createSettings({
     setState,
@@ -172,17 +130,17 @@ function bootstrap(): void {
     clearSearch: () => locationSearch.clear(),
     collapseTopAreas: () => shortlistPanel.collapse(),
     resetTopAreas: () => shortlistPanel.reset(),
-    isRoutingReady: () => routingReady,
-    areExtrasLoading: () => extrasLoading,
-    hasValidIsochrone: () => hasValidIsochrone,
-    hasAllowedAreas: () => allowedAreas !== null,
+    isRoutingReady: () => startUp.isRoutingReady(),
+    areExtrasLoading: () => startUp.areExtrasLoading(),
+    hasValidIsochrone: times.hasValidIsochrone,
+    hasAllowedAreas: () => totals.allowedAreas !== null,
     pauseExplaining: () => comparedAreas.pauseExplaining(),
     forgetDetails: () => comparedAreas.forgetDetails(),
-    hideDetails: () => inspectorCard.hide(),
-    updateDetails,
+    hideDetails: () => areaDetails.hideCard(),
+    updateDetails: (only) => areaDetails.updateDetails(only),
     setQuickTripPlaces,
     toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
-    clearOldTotalsSoon,
+    clearOldTotalsSoon: totals.clearOldTotalsSoon,
     refreshControlPanel,
     refreshVisualLayers,
     refreshTotals,
@@ -195,29 +153,16 @@ function bootstrap(): void {
     setState,
     searchForPlace: (...place) => placeSearch.searchForPlace(...place),
     getSearchedPlace: () => placeSearch.getSearchedPlace(),
-    getShownDetails,
+    getShownDetails: () => areaDetails.getShownDetails(),
     countCompared: () => comparedAreas.countCompared(),
     setComparisonOpen: (open) => comparedAreas.setComparisonOpen(open),
     refreshComparedExplanations: () =>
       comparedAreas.refreshComparedExplanations(),
+    showFlatsInDetails: () => areaDetails.updateDetails("flats"),
     focusShownPanel: () => sheets.focusShownPanel(),
     refreshControlPanel,
   });
 
-  /** Which areas the limits allow, and what they cost in total. */
-  const totals = {
-    get allowedAreas() {
-      return allowedAreas;
-    },
-    get areaTotals() {
-      return areaTotals;
-    },
-    get totalsDrawn() {
-      return totalsDrawn;
-    },
-    areasPending,
-    awaitsExtras,
-  };
   const { controlPanel, refreshFilterControls } = createFilters({
     panelEl,
     setState,
@@ -233,62 +178,71 @@ function bootstrap(): void {
     showHome: () => home.showHome(),
     refreshHome: () => home.refreshHome(),
     setQuickTripPlaces,
-    clearUnmatchedSelectedHex,
+    clearUnmatchedSelectedHex: () => areaDetails.clearUnmatchedSelectedHex(),
     pruneUnmatchedComparedHexes: () =>
       comparedAreas.pruneUnmatchedComparedHexes(),
     toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
     closePopovers: () => statusPills.closePopovers(),
     refreshControlPanel,
-    refreshOpenInspector,
+    refreshOpenInspector: () => areaDetails.refreshOpenInspector(),
     refreshVisualLayers,
     refreshTotals,
     recomputeIsochrone,
   });
 
-  const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
-  const getLastTrain = (h3Index: string) =>
-    lastTrains.get(getLastTrainKey(h3Index));
-  const inspectorCard = new HexInspectorCard(
+  const areaDetails = createAreaDetails({
     inspectorEl,
-    () => {
-      closeInspector();
+    shortlistEl,
+    comparisonEl,
+    setState,
+    mapController,
+    workerClient,
+    times,
+    recomputeIsochrone,
+    comparedAreas: {
+      getComparedHexIds: () => comparedAreas.getComparedHexIds(),
+      getCurrentDetails: (h3Index) => comparedAreas.getCurrentDetails(h3Index),
+      markCurrent: (h3Index) => comparedAreas.markCurrent(h3Index),
+      pauseExplaining: () => comparedAreas.pauseExplaining(),
+      refreshComparedExplanations: () =>
+        comparedAreas.refreshComparedExplanations(),
+      refreshComparisonPanel: () => comparedAreas.refreshComparisonPanel(),
+      toggleComparedHex: (h3Index) => comparedAreas.toggleComparedHex(h3Index),
     },
-    (h3Index: string) => {
-      toggleComparedHex(h3Index);
+    areaFacts,
+    savedFlats,
+    phoneBar: {
+      focusChip: (chip) => phoneBar.focusChip(chip),
+      isFocused: (chip) => phoneBar.isFocused(chip),
+      isShown: () => phoneBar.isShown(),
     },
-    createSchoolOptions(getSchoolKey, onSchoolChange),
-    createTravelMenus(onTravelChange),
-    getPlaces,
-    {
-      onSet: (h3Index, name) => {
-        const [lat, lng] = cellToLatLng(h3Index);
-        setHome({
-          lat,
-          lng,
-          label: cleanQuickTripName(name),
-          housingGbp: null,
-        });
-      },
-      onEdit: () => {
-        showFilters();
-        controlPanel.currentHome.focusCost();
-      },
-    },
+    schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
+    travelMenus: createTravelMenus(onTravelChange),
     changeMode,
-    savedFlats.root,
-    getLastTrain,
-  );
+    setHome: (place) => home.setHome(place),
+    editHome: () => {
+      sheets.showFilters();
+      controlPanel.currentHome.focusCost();
+    },
+    getLineStatuses: () => statusPills.getLineStatuses(),
+    focusShownPanel: () => sheets.focusShownPanel(),
+    refreshControlPanel,
+    refreshShortlistPanel: () => refreshShortlistPanel(),
+    refreshMobileChrome: () => phoneBar.refreshMobileChrome(),
+  });
+  const { selectHex, closeInspector, dismissInspectorForMobileSheet } =
+    areaDetails;
 
   const { shortlistPanel, costChart, refreshShortlistPanel } = createTopAreas({
     shortlistEl,
-    inspectorEl,
+    isDetailsOpen: areaDetails.isOpen,
     setState,
     mapController,
     flyTo,
     controlPanel,
     focusChip: (chip) => phoneBar.focusChip(chip),
     totals,
-    areExtrasLoading: () => extrasLoading,
+    areExtrasLoading: () => startUp.areExtrasLoading(),
     selectHex,
     dismissInspectorForMobileSheet,
     closePopovers: () => statusPills.closePopovers(),
@@ -299,21 +253,9 @@ function bootstrap(): void {
     refreshTotals,
   });
 
-  /** Which settings the areas on the map were worked out for. */
-  const times = {
-    get revision() {
-      return revision;
-    },
-    get shownRevision() {
-      return isochroneRevision;
-    },
-    isCurrent: () => isochroneRevision === revision,
-    hasValidIsochrone: () => hasValidIsochrone,
-  };
   const comparedAreas = createComparedAreas({
     bannerHost,
     panelEl,
-    inspectorEl,
     shortlistEl,
     comparisonEl,
     setState,
@@ -332,13 +274,13 @@ function bootstrap(): void {
       getLastTrain,
     },
     times,
-    getRouteRequest,
     selectHex,
-    isOpeningArea: () => activeSelectedExplainSeq !== null,
-    hasCurrentDetails,
+    isDetailsOpen: areaDetails.isOpen,
+    focusDetails: areaDetails.focusCard,
+    isOpeningArea: areaDetails.isOpening,
+    hasCurrentDetails: areaDetails.hasCurrentDetails,
     dismissInspectorForMobileSheet,
-    refreshOpenInspector,
-    withCurrentPlaces,
+    refreshOpenInspector: areaDetails.refreshOpenInspector,
     refreshQuickTrips,
     loadNearestPlaces,
     closePopovers: () => statusPills.closePopovers(),
@@ -346,11 +288,8 @@ function bootstrap(): void {
   });
   const {
     countCompared,
-    getComparedHexIds,
     setComparisonOpen,
-    toggleComparedHex,
     pruneUnmatchedComparedHexes,
-    refreshComparedExplanations,
     refreshComparisonPanel,
   } = comparedAreas;
 
@@ -368,7 +307,7 @@ function bootstrap(): void {
     mapController,
     controlPanel,
     shortlistPanel,
-    showLineStatuses: (byLine) => inspectorCard.updateLiveStatuses(byLine),
+    showLineStatuses: () => areaDetails.updateDetails("lines"),
     closeSheets: () => sheets.closeSheets(),
     dismissInspectorForMobileSheet,
     refreshControlPanel,
@@ -390,7 +329,7 @@ function bootstrap(): void {
   const phoneBar = createPhoneBar({
     bannerHost,
     topPillsHost,
-    inspectorEl,
+    isDetailsOpen: areaDetails.isOpen,
     setState,
     mapController,
     shortlistPanel,
@@ -430,8 +369,7 @@ function bootstrap(): void {
     workerClient,
     controlPanel,
     times,
-    getRouteRequest,
-    showHomeInDetails: (view) => inspectorCard.setHome(view),
+    showHomeInDetails: () => areaDetails.updateDetails("home"),
     refreshComparisonPanel,
   });
   const { setHome, useHome, refreshHome } = home;
@@ -447,106 +385,6 @@ function bootstrap(): void {
     }
   });
 
-  /** Show new names and removals at once, then time any added places. */
-  function setQuickTripPlaces(quickTripPlaces: readonly PinInput[]): void {
-    setState({ quickTripPlaces });
-    refreshShownQuickTrips();
-    refreshFilterControls();
-    refreshComparisonPanel("quickTrips");
-    void refreshQuickTrips();
-  }
-
-  function findPlaceTime(
-    { quickTrips }: HexExplanation,
-    { lat, lng }: PinInput,
-  ): QuickTripPlaceTime | undefined {
-    return quickTrips?.places?.find((p) => p.lat === lat && p.lng === lng);
-  }
-
-  /**
-   * Match held times to the current places by location. Explanations may
-   * predate an edit, so take names and membership from the app state only.
-   */
-  function withCurrentPlaces(explanation: HexExplanation): HexExplanation {
-    if (!explanation.quickTrips) return explanation;
-    const places = state.quickTripPlaces.flatMap((place) => {
-      const time = findPlaceTime(explanation, place);
-      return time ? [{ ...place, times: time.times }] : [];
-    });
-    return {
-      ...explanation,
-      quickTrips: { ...explanation.quickTrips, places },
-    };
-  }
-
-  function refreshShownQuickTrips(): void {
-    // Safari can miss the end of a touch if its row is replaced meanwhile.
-    if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
-    const shown = state.explanation && withCurrentPlaces(state.explanation);
-    if (shown && !inspectorCard.updateQuickTrips(shown, state.mode)) {
-      refreshOpenInspector();
-    }
-  }
-
-  /** Time quick trips that held areas lack, keeping their commute details. */
-  async function refreshQuickTrips(): Promise<void> {
-    // A pending recompute explains these areas again when it finishes.
-    if (state.loading || isochroneRevision !== revision) {
-      return;
-    }
-    const { quickTripPlaces, accessMode, maxAccessMins } = state;
-    // Buses can load, or be switched off, before the worker gets to this. Ask
-    // without them until they are ready, when every area is timed again.
-    const includeBuses = state.includeBuses && state.busesReady;
-    const held = Object.values(state.comparedExplanations);
-    if (state.explanation) held.push(state.explanation);
-    const h3Indexes = held
-      .filter(
-        (exp) =>
-          exp.quickTripsStatus ||
-          quickTripPlaces.some((p) => !findPlaceTime(exp, p)),
-      )
-      .map(({ h3Index }) => h3Index);
-    if (h3Indexes.length === 0) {
-      return;
-    }
-    const current = revision;
-    let results: Readonly<Record<string, QuickCheckTrips>> | undefined;
-    try {
-      results = await workerClient.quickTrips({
-        h3Indexes: [...new Set(h3Indexes)],
-        places: quickTripPlaces,
-        accessMode,
-        maxAccessMins,
-        includeBuses,
-      });
-    } catch (error) {
-      // A newer request covers the same areas.
-      if (error instanceof SupersededRequestError) return;
-    }
-    if (current !== revision) return;
-    // Say when timing failed, rather than leave an area waiting for ever, but
-    // keep any times it already shows.
-    const update = (exp: HexExplanation): HexExplanation =>
-      h3Indexes.includes(exp.h3Index)
-        ? {
-            ...exp,
-            quickTrips: results ? results[exp.h3Index] : exp.quickTrips,
-            quickTripsStatus: results ? undefined : "failed",
-          }
-        : exp;
-    setState({
-      explanation: state.explanation && update(state.explanation),
-      comparedExplanations: Object.fromEntries(
-        Object.entries(state.comparedExplanations).map(
-          ([id, exp]) => [id, update(exp)],
-        ),
-      ),
-    });
-    refreshShownQuickTrips();
-    refreshComparisonPanel("quickTrips");
-  }
-
   const sheets = createSheets({
     bannerHost,
     panelEl,
@@ -560,7 +398,7 @@ function bootstrap(): void {
     dismissInspectorForMobileSheet,
     refreshControlPanel,
   });
-  const { showFilters, focusShownPanel, toggleMobileFiltersSheet } = sheets;
+  const { focusShownPanel, toggleMobileFiltersSheet } = sheets;
   syncSearchPlacement();
 
   window.addEventListener("keydown", (event) => {
@@ -579,162 +417,14 @@ function bootstrap(): void {
     }
   });
 
-  function clearUnmatchedSelectedHex(): void {
-    if (
-      state.loading ||
-      state.selectedHexId === null ||
-      state.cells.some((cell) => cell.h3Index === state.selectedHexId)
-    ) {
-      return;
-    }
-    pendingSelectionFocus = null;
-    setState({ selectedHexId: null, explanation: null });
-    mapController.setSelectedHex(null);
-    mapController.setRouteOverlay(null);
-    inspectorCard.hide();
-  }
-
-  /** Work out the totals and allowed areas again, only when they can change. */
-  function updateTotals(patch: Partial<AppState>): void {
-    if (changesTravelPrices(patch)) travelSeq += 1;
-    // Work these out only when they can change, to keep dragging smooth.
-    const { areaFigures, areaTravel } = state;
-    const oldTotals = areaTotals;
-    if (!areaTravel || !areaFigures) {
-      areaTotals = null;
-    } else if ("areaTravel" in patch || "rentBedrooms" in patch) {
-      areaTotals = getAreaTotals(
-        state.cells,
-        areaTravel,
-        areaFigures,
-        state.rentBedrooms,
-      );
-    }
-    if (
-      areaTotals !== oldTotals ||
-      "areaLimits" in patch ||
-      "schoolKey" in patch ||
-      "areaFigures" in patch
-    ) {
-      allowedAreas = findAllowedAreas(
-        areaFigures,
-        state.areaLimits,
-        state.schoolKey,
-        areaTotals,
-      );
-    }
-  }
-
-  /**
-   * Keep the old totals on the map for a moment, so it does not flash. Let a
-   * second change share the first one's timer, or they could stay for long.
-   */
-  function clearOldTotalsSoon(): void {
-    if (totalsDrawn) {
-      oldTotalsTimer ??= window.setTimeout(
-        () => refreshVisualLayers("totals"),
-        OLD_TOTALS_MS,
-      );
-    }
-  }
-
   onStateChange((patch, previous) => {
-    updateTotals(patch);
+    totals.update(patch);
     const opened =
       (patch.explanation &&
         patch.explanation.h3Index !== previous.explanation?.h3Index) ||
       (patch.comparisonOpen && !previous.comparisonOpen);
     if (opened) void refreshHome();
   });
-
-  /** Return whether a limit or ranking still waits for the totals. */
-  function areasPending(): boolean {
-    return (
-      areaTotals === null &&
-      state.cells.length > 0 &&
-      !lacksTotals(state.areaFigures) &&
-      (state.areaLimits.maxTotal !== undefined ||
-        state.shortlistSort === "total")
-    );
-  }
-
-  /**
-   * Return whether the map waits for figures that are still loading. Cycling
-   * is left out, because the worker keeps those times back itself.
-   */
-  function awaitsExtras(): boolean {
-    return (
-      extrasLoading &&
-      (state.overlayMode === "crime" ||
-        state.overlayMode === "total" ||
-        state.maxCrimePer1k !== null ||
-        Object.values(state.areaLimits).some((limit) => limit !== undefined))
-    );
-  }
-
-  /**
-   * Read what decides each area's route, so that its time, details and price
-   * all use the same one.
-   */
-  function getRouteRequest(): Required<AreaRoutesRequest> {
-    return {
-      mode: state.mode,
-      trip: state.trip,
-      pinA: state.pinA,
-      pinB: state.coupleMode ? state.pinB : null,
-      morningArriveMins: state.morningArriveMins,
-      eveningDepartMins: state.eveningDepartMins,
-      accessMode: state.accessMode,
-      maxAccessMins: state.maxAccessMins,
-      maxChanges: state.maxChanges,
-      includeBuses: state.includeBuses,
-      includeHighSpeed: state.includeHighSpeed,
-    };
-  }
-
-  /**
-   * Price travel for every area, but only while a limit, the map colours or the
-   * ranking needs it. Return undefined if it does not, or if the settings
-   * change before the answer arrives.
-   */
-  async function loadAreaTravel(): Promise<AreaTravel | undefined> {
-    const needed =
-      state.areaLimits.maxTotal !== undefined ||
-      state.overlayMode === "total" ||
-      costChart.shown ||
-      state.shortlistSort === "total";
-    if (!needed || !state.areaFigures?.councilTaxBandDGbp) return undefined;
-    const { officeDays, railcard, parkingGbp } = state;
-    const seq = ++travelSeq;
-    try {
-      const areaTravel = await workerClient.areaTravel(getRouteRequest(), {
-        officeDays,
-        railcard,
-        parkingGbp,
-      });
-      return seq === travelSeq ? areaTravel : undefined;
-    } catch (error) {
-      if (seq !== travelSeq || error instanceof SupersededRequestError) {
-        return undefined;
-      }
-      // Turn total costs off, as when the data has no council tax, because an
-      // engine cached before they were added cannot price every area.
-      const { councilTaxBandDGbp: _, ...areaFigures } = state.areaFigures;
-      setState({ areaFigures, ...withoutTotals(state) });
-      mapController.setOverlayMode(state.overlayMode);
-      refreshVisualLayers();
-      return undefined;
-    }
-  }
-
-  /** Add the total costs to the map and Top areas once they are ready. */
-  async function refreshTotals(): Promise<void> {
-    if (state.areaTravel || state.cells.length === 0) return;
-    const areaTravel = await loadAreaTravel();
-    if (!areaTravel) return;
-    setState({ areaTravel });
-    refreshVisualLayers("totals");
-  }
 
   /**
    * Redraw the panels. When only the totals for every area have changed, leave
@@ -752,7 +442,7 @@ function bootstrap(): void {
       state.selectedHexId !== null ||
         (state.comparisonOpen && state.interactionMode === "inspect"),
     );
-    if (state.selectedHexId === null) inspectorCard.resetHeight();
+    if (state.selectedHexId === null) areaDetails.resetHeight();
     refreshStatusPills();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
     refreshShortlistPanel();
@@ -770,653 +460,20 @@ function bootstrap(): void {
     }
   }
 
-  function refreshVisualLayers(only?: "totals"): void {
-    window.clearTimeout(oldTotalsTimer);
-    oldTotalsTimer = undefined;
-    const hexes = buildHexProperties(awaitsExtras() ? [] : state.cells, {
-      mode: state.mode,
-      maxCutoffMins: state.maxCutoffMins,
-      maxRentGbp: state.maxRentGbp,
-      rentBedrooms: state.rentBedrooms,
-      maxCrimePer1k: state.maxCrimePer1k,
-      hasCrime: state.hasCrime,
-      allowedAreas,
-      areaTotals,
-      upTo: state.areaTravel?.upTo,
-    });
-    totalsDrawn = areaTotals !== null;
-    mapController.setHexData(hexes);
-    costChart.update({ ...state, hexes });
-    refreshControlPanel(only);
-  }
-
-  /** List every area shown, because a new request replaces the last one. */
-  function getDetailedHexIds(): readonly string[] {
-    return [
-      ...(state.explanation ? [state.explanation.h3Index] : []),
-      ...(state.comparisonOpen ? getComparedHexIds() : []),
-    ];
-  }
-
-  function getLastTrainSearch(): LastTrainSearch {
-    const { accessMode, maxAccessMins, maxChanges, includeHighSpeed } = state;
-    return { pin: state.pinA, accessMode, maxAccessMins, maxChanges, includeHighSpeed };
-  }
-
-  /** Tie an answer to its settings, so that an old one is never shown. */
-  function getLastTrainKey(h3Index: string): string {
-    return JSON.stringify([h3Index, state.walkSpeed, getLastTrainSearch()]);
-  }
-
-  /** Find these areas' last trains home, without redrawing the rest. */
-  async function loadLastTrains(): Promise<void> {
-    const ids = getDetailedHexIds().filter(
-      (id) => !lastTrains.has(getLastTrainKey(id)),
-    );
-    const keys = ids.map(getLastTrainKey);
-    const request = keys.join();
-    if (!hasLateTrains || !request || request === lastTrainsRequest) return;
-    lastTrainsRequest = request;
-    try {
-      workerClient.setWalkSpeed(state.walkSpeed);
-      const found = await workerClient.lastTrains(ids, getLastTrainSearch());
-      lastTrainsRequest = "";
-      // Drop it if the settings changed meanwhile, as the redraw asks again.
-      if (getLastTrainKey(ids[0]!) !== keys[0]) return;
-      ids.forEach((id, index) => lastTrains.set(keys[index]!, found[id]));
-    } catch (error) {
-      // Leave the time out, and ask again the next time a panel is drawn.
-      if (!(error instanceof SupersededRequestError)) lastTrainsRequest = "";
-      return;
-    }
-    inspectorCard.showLastTrain();
-    if (state.comparisonOpen) refreshComparisonPanel("last-train");
-  }
-
-  /** Name the places near these areas, without redrawing what is on screen. */
-  async function loadNearestPlaces(): Promise<void> {
-    void loadLastTrains();
-    const ids = getDetailedHexIds().filter((id) => !nearestPlaces.has(id));
-    const request = ids.join();
-    if (!hasPlaces || !request || request === placesRequest) return;
-    placesRequest = request;
-    try {
-      const places = await workerClient.nearestPlaces(ids);
-      for (const id of ids) nearestPlaces.set(id, places[id] ?? {});
-      placesRequest = "";
-    } catch (error) {
-      // Keep the plain figures, and ask again the next time a panel is drawn.
-      if (!(error instanceof SupersededRequestError)) placesRequest = "";
-      return;
-    }
-    inspectorCard.showPlaces();
-    comparedAreas.showPlaces();
-  }
-
-  /** Name what the open area's times depend on, whichever time is chosen. */
-  function getByTimeKey(): string {
-    const { selectedHexId, walkSpeed, busesReady } = state;
-    const anyTime = { mode: 0, morningArriveMins: 0, eveningDepartMins: 0 };
-    const request = { ...getRouteRequest(), ...anyTime };
-    return JSON.stringify([selectedHexId, walkSpeed, busesReady, request]);
-  }
-
-  /** Chart the open area's commute at other times, once its details show. */
-  async function loadCommuteByTime(): Promise<void> {
-    const key = getByTimeKey();
-    const isOld = !hasCurrentDetails();
-    if (state.engineSource === "demo" || isOld || key === byTime?.key) return;
-    byTime = { key };
-    // After a failure, leave the chart out, as the details work without it.
-    const times = await workerClient
-      .commuteByTime(state.selectedHexId!, getRouteRequest())
-      .catch((error) => (error instanceof SupersededRequestError ? undefined : null));
-    if (times === undefined) return;
-    byTime = { key, times };
-    if (!inspectorCard.holdRedraw(refreshOpenInspector)) showCommuteByTime();
-  }
-
-  function showCommuteByTime(): void {
-    const times = byTime?.key === getByTimeKey() ? byTime.times : undefined;
-    inspectorCard.setCommuteByTime(state.engineSource === "demo" ? null : times);
-  }
-
-  /** Redraw one thing in the area details, keeping the rest in place. */
-  function updateDetails(only: "mode" | "school" | "travel"): void {
-    if (only === "mode") inspectorCard.setMode(state.mode);
-    else if (only === "school") inspectorCard.setSchoolKey(state.schoolKey);
-    else inspectorCard.setTravelOptions(state);
-  }
-
-  /** Return whether the open area's details are for the current settings. */
-  function hasCurrentDetails(): boolean {
-    return (
-      state.explanation !== null && selectedExplanationRevision === revision
-    );
-  }
-
-  /** Return an open area's details, or what the map knows until they arrive. */
-  function getShownDetails(): HexExplanation | null {
-    if (state.explanation) return withCurrentPlaces(state.explanation);
-    return earlyDetails?.seq === activeSelectedExplainSeq &&
-      earlyDetails?.details.h3Index === state.selectedHexId
-      ? earlyDetails!.details
-      : null;
-  }
-
-  function refreshOpenInspector(): void {
-    const details = getShownDetails();
-    if (!details || !state.resolvedPinA) {
-      return;
-    }
-    // Look up the details again afterwards, as another area can open first.
-    if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
-    inspectorCard.setSchoolKey(state.schoolKey);
-    inspectorCard.setTravelOptions(state);
-    inspectorCard.setHome(state);
-    showCommuteByTime();
-    savedFlats.showFlatsIn(details.h3Index);
-    inspectorCard.render(
-      details,
-      state.mode,
-      state.trip,
-      state.resolvedPinA,
-      state.resolvedPinB,
-      state.engineSource,
-      {
-        morningArriveMins: state.morningArriveMins,
-        eveningDepartMins: state.eveningDepartMins,
-      },
-      state.rentBedrooms,
-      {
-        pinned: state.comparedHexIds.includes(details.h3Index),
-        count: state.comparedHexIds.length,
-        max: MAX_COMPARED_HEXES,
-      },
-      state.maxRentGbp,
-      statusPills.getLineStatuses(),
-    );
-    void loadNearestPlaces();
-    void loadCommuteByTime();
-  }
-
-  async function recomputeIsochrone(options?: {
-    readonly silent?: boolean;
-    readonly preservePendingFocus?: boolean;
-  }): Promise<void> {
-    if (!routingReady) {
-      refreshControlPanel();
-      return;
-    }
-    const silent = options?.silent === true;
-    if (!silent && options?.preservePendingFocus !== true) {
-      pendingSelectionFocus = null;
-    }
-    const current = ++revision;
-    home.forgetRequest();
-    // The worker drops an unfinished chart for a new map, so ask again.
-    if (byTime?.times === undefined) byTime = undefined;
-    isochroneInFlight = true;
-    comparedAreas.pauseExplaining();
-    // Keep the selected area open, so that someone can go on typing in it, but
-    // not another area that was about to make way for it.
-    if (silent && !inspectorCard.shows(state.selectedHexId)) {
-      inspectorCard.hide();
-    }
-    activeSelectedExplainSeq = null;
-    if (silent) {
-      refreshControlPanel();
-    } else {
-      hasValidIsochrone = false;
-      comparedAreas.forgetDetails();
-      setState({
-        loading: true,
-        routingError: undefined,
-        cells: [],
-        computeMs: 0,
-        resolvedPinA: null,
-        resolvedPinB: null,
-        explanation: null,
-        comparedExplanations: {},
-      });
-      mapController.setSelectedHex(null);
-      mapController.setRouteOverlay(null);
-      inspectorCard.hide();
-      refreshVisualLayers();
-    }
-    mapController.setPins(state.pinA, state.coupleMode ? state.pinB : null);
-
-    try {
-      workerClient.setWalkSpeed(state.walkSpeed);
-      const result = await workerClient.computeIsochrone({
-        ...getRouteRequest(),
-        maxCutoffMins: state.maxCutoffMins,
-      });
-      // Finish the prices before a quiet refresh replaces the map, so limits
-      // and colours do not flicker. A new map is drawn first instead.
-      const areaTravel =
-        silent && current === revision ? await loadAreaTravel() : undefined;
-
-      if (current !== revision) return;
-      isochroneInFlight = false;
-      isochroneRevision = current;
-      hasValidIsochrone = true;
-      const { accessMode, maxAccessMins } = state;
-      lastAccess = { accessMode, maxAccessMins };
-      if (accessMode === "drive") setState({ drivesReady: true });
-      comparedAreas.forgetDetails();
-      const explanationStale =
-        state.explanation !== null && !hasCurrentDetails();
-      setState({
-        cells: result.cells,
-        areaTravel,
-        computeMs: result.computeMs,
-        engineSource: result.engineSource,
-        resolvedPinA: result.pinA,
-        resolvedPinB: result.pinB,
-        snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
-        snapshotModes: result.snapshotModes ?? state.snapshotModes,
-        comparedExplanations: {},
-        ...(explanationStale ? { explanation: null } : {}),
-        loading: false,
-        routingError: undefined,
-      });
-      if (explanationStale) {
-        mapController.setRouteOverlay(null);
-        // Opening the area again below replaces its details in place.
-        if (!result.cells.some((cell) => cell.h3Index === state.selectedHexId)) {
-          inspectorCard.hide();
-        }
-      }
-      locationSearch.updateContext({
-        coupleMode: state.coupleMode,
-        localPlaces: buildLocalPlaces(result.cells),
-      });
-
-      if (!(state.busesLoading && state.includeBuses)) {
-        pruneUnmatchedComparedHexes();
-      }
-
-      refreshVisualLayers();
-
-      let explainingSelected = false;
-      if (state.selectedHexId) {
-        if (state.cells.some((cell) => cell.h3Index === state.selectedHexId)) {
-          explainingSelected = true;
-          const deferredFocusOptions =
-            pendingSelectionFocus?.hexId === state.selectedHexId
-              ? pendingSelectionFocus.options
-              : undefined;
-          pendingSelectionFocus = null;
-          void selectHex(state.selectedHexId, deferredFocusOptions);
-        } else if (!(state.busesLoading && state.includeBuses)) {
-          pendingSelectionFocus = null;
-          setState({ selectedHexId: null, explanation: null });
-          mapController.setSelectedHex(null);
-          mapController.setRouteOverlay(null);
-          inspectorCard.hide();
-          refreshControlPanel();
-        }
-      } else {
-        pendingSelectionFocus = null;
-      }
-      if (!explainingSelected) {
-        void refreshComparedExplanations();
-      }
-      // Ask last, so an open area's details do not wait for these.
-      void refreshTotals();
-      void refreshHome();
-    } catch (error) {
-      if (current !== revision || error instanceof SupersededRequestError)
-        return;
-      if (state.accessMode === "drive" && !state.drivesReady) {
-        setState({ ...lastAccess, drivesFailed: true });
-        return recomputeIsochrone({ preservePendingFocus: true });
-      }
-      isochroneInFlight = false;
-      hasValidIsochrone = false;
-      pendingSelectionFocus = null;
-      const preserveSelectedHex = state.busesLoading && state.includeBuses;
-      setState({
-        loading: false,
-        ...(preserveSelectedHex ? {} : { selectedHexId: null }),
-        explanation: null,
-        homeDetails: state.homeDetails ?? "failed",
-        // Their old request is out of date, so stop them waiting for it.
-        comparedExplanations: Object.fromEntries(
-          Object.entries(state.comparedExplanations).map(([id, exp]) => [
-            id,
-            exp.quickTripsStatus
-              ? { ...exp, quickTripsStatus: "failed" as const }
-              : exp,
-          ]),
-        ),
-        routingError:
-          error instanceof Error ? error.message : "Routing failed.",
-      });
-      mapController.setSelectedHex(null);
-      mapController.setRouteOverlay(null);
-      inspectorCard.hide();
-      // Areas from before a failed change of view still need its colours.
-      refreshVisualLayers();
-    } finally {
-      if (current === revision) {
-        isochroneInFlight = false;
-      }
-    }
-  }
-
-  function isFocusEligible(
-    originContainer: HTMLElement,
-    trigger: PhoneChip,
-  ): boolean {
-    const activeEl = document.activeElement;
-    return (
-      activeEl === null ||
-      activeEl === document.body ||
-      originContainer.contains(activeEl) ||
-      phoneBar.isFocused(trigger)
-    );
-  }
-
-  function focusInspectorCloseIfEligible(
-    options: SelectHexOptions | undefined,
-    shortlistFocusEligible: boolean,
-    comparisonFocusEligible: boolean,
-  ): void {
-    const shouldFocusFromShortlist =
-      options?.focusInspectorOnNarrow &&
-      shortlistFocusEligible &&
-      (isMobileViewport() || getComputedStyle(shortlistEl).display === "none");
-    const shouldFocusFromComparison =
-      options?.focusInspectorClose && comparisonFocusEligible;
-    if (shouldFocusFromShortlist || shouldFocusFromComparison) {
-      const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
-        ".inspector-card__close",
-      );
-      closeBtn?.focus();
-    }
-  }
-
-  /** Draw the area being opened, and move the focus to it if it should. */
-  function showOpenedArea(options: SelectHexOptions | undefined): void {
-    refreshOpenInspector();
-    const shortlistFocusEligible = isFocusEligible(shortlistEl, "shortlist");
-    const comparisonFocusEligible = isFocusEligible(comparisonEl, "compare");
-    refreshShortlistPanel();
-    refreshComparisonPanel();
-    refreshMobileChrome();
-    focusInspectorCloseIfEligible(
-      options,
-      shortlistFocusEligible,
-      comparisonFocusEligible,
-    );
-  }
-
-  async function selectHex(
-    h3Index: string,
-    options?: SelectHexOptions,
-  ): Promise<void> {
-    if (state.loading || !state.cells.some((cell) => cell.h3Index === h3Index))
-      return;
-    pendingSelectionFocus =
-      options?.focusInspectorOnNarrow || options?.focusInspectorClose
-        ? { hexId: h3Index, options }
-        : null;
-    // Recompute instead of explaining against stale cells when a silent refresh is pending or failed.
-    if (isochroneRevision !== revision) {
-      setState({
-        selectedHexId: h3Index,
-        explanation: null,
-      });
-      mapController.setSelectedHex(h3Index);
-      mapController.setRouteOverlay(null);
-      inspectorCard.hide();
-      if (isochroneInFlight) {
-        refreshControlPanel();
-      } else {
-        void recomputeIsochrone({ preservePendingFocus: true });
-      }
-      return;
-    }
-    const current = revision;
-    const { resolvedPinA, quickTripPlaces } = state;
-    const routeRequest = getRouteRequest();
-    if (!resolvedPinA) {
-      pendingSelectionFocus = null;
-      return;
-    }
-
-    const cachedCompared = comparedAreas.getCurrentDetails(h3Index);
-    if (cachedCompared) {
-      pendingSelectionFocus = null;
-      selectedExplainSeq += 1;
-      activeSelectedExplainSeq = null;
-      selectedExplanationRevision = current;
-      mapController.setSelectedHex(h3Index);
-      setState({
-        selectedHexId: h3Index,
-        explanation: cachedCompared,
-        routingError: undefined,
-      });
-      mapController.setRouteOverlay(cachedCompared);
-      refreshOpenInspector();
-      const shortlistFocusEligible = isFocusEligible(shortlistEl, "shortlist");
-      const comparisonFocusEligible = isFocusEligible(comparisonEl, "compare");
-      refreshControlPanel();
-      focusInspectorCloseIfEligible(
-        options,
-        shortlistFocusEligible,
-        comparisonFocusEligible,
-      );
-      void refreshComparedExplanations();
-      return;
-    }
-
-    comparedAreas.pauseExplaining();
-    const explainSeq = ++selectedExplainSeq;
-    activeSelectedExplainSeq = explainSeq;
-    mapController.setSelectedHex(h3Index);
-    setState({
-      selectedHexId: h3Index,
-      explanation: null,
-      routingError: undefined,
-    });
-    mapController.setRouteOverlay(null);
-    refreshControlPanel();
-    // Leave the last area's details up until then, instead of a flash. Its
-    // name stays with its figures.
-    setTimeout(() => {
-      if (
-        activeSelectedExplainSeq !== explainSeq ||
-        state.selectedHexId !== h3Index
-      ) {
-        return;
-      }
-      const cell = state.cells.find((cell) => cell.h3Index === h3Index)!;
-      earlyDetails = {
-        seq: explainSeq,
-        details: {
-          ...cell,
-          // Only the worker knows the route behind these times.
-          bestStationName: undefined,
-          walkMins: undefined,
-          legs: [],
-          degradationDriver: "",
-          reliabilityNotice: "",
-          loading: true,
-        },
-      };
-      showOpenedArea(options);
-    }, EARLY_DETAILS_MS);
-
-    try {
-      const explanation = await workerClient.explainHex({
-        h3Index,
-        ...routeRequest,
-        quickTripPlaces,
-      });
-      if (current !== revision || state.selectedHexId !== h3Index) return;
-      pendingSelectionFocus = null;
-      if (activeSelectedExplainSeq === explainSeq) {
-        activeSelectedExplainSeq = null;
-      }
-      selectedExplanationRevision = current;
-      const inCompared = getComparedHexIds().includes(h3Index);
-      if (inCompared) {
-        comparedAreas.markCurrent(h3Index);
-      }
-      setState({
-        explanation,
-        ...(inCompared
-          ? {
-              comparedExplanations: {
-                ...state.comparedExplanations,
-                [h3Index]: explanation,
-              },
-            }
-          : {}),
-      });
-      mapController.setRouteOverlay(explanation);
-      showOpenedArea(options);
-      void refreshComparedExplanations();
-    } catch (error) {
-      if (
-        current !== revision ||
-        state.selectedHexId !== h3Index ||
-        error instanceof SupersededRequestError
-      )
-        return;
-      pendingSelectionFocus = null;
-      if (activeSelectedExplainSeq === explainSeq) {
-        activeSelectedExplainSeq = null;
-      }
-      setState({
-        selectedHexId: null,
-        explanation: null,
-        routingError:
-          error instanceof Error ? error.message : "Route details unavailable.",
-      });
-      mapController.setSelectedHex(null);
-      mapController.setRouteOverlay(null);
-      inspectorCard.hide();
-      refreshControlPanel();
-      void refreshComparedExplanations();
-    } finally {
-      if (activeSelectedExplainSeq === explainSeq) {
-        activeSelectedExplainSeq = null;
-        if (state.selectedHexId !== h3Index) {
-          void refreshComparedExplanations();
-        }
-      }
-    }
-  }
-
-  workerClient.onBusesReady((available: boolean) => {
-    if (available) {
-      setState({
-        busesLoading: false,
-        busesReady: true,
-      });
-      if (state.includeBuses && routingReady) {
-        void recomputeIsochrone({ silent: true });
-      } else {
-        refreshControlPanel();
-      }
-      return;
-    }
-    setState({
-      hasBuses: false,
-      busesLoading: false,
-      busesReady: false,
-    });
-    clearUnmatchedSelectedHex();
-    pruneUnmatchedComparedHexes();
-    refreshControlPanel();
-    void refreshHome();
+  const startUp = createStartUp({
+    setState,
+    workerClient,
+    mapController,
+    areaFacts,
+    statusPills,
+    clearUnmatchedSelectedHex: areaDetails.clearUnmatchedSelectedHex,
+    pruneUnmatchedComparedHexes,
+    refreshHome,
+    refreshControlPanel,
+    refreshVisualLayers,
+    refreshTotals,
+    recomputeIsochrone,
   });
-
-  /** Use the late files, dropping any setting that they can't support. */
-  function useExtras(extras: SnapshotExtras): void {
-    extrasLoading = false;
-    hasPlaces = Boolean(extras.hasPlaces);
-    hasLateTrains = Boolean(extras.hasLateTrains);
-    const hasCycles = extras.hasCycles ?? state.hasCycles;
-    const hasCrime = extras.hasCrime ?? state.hasCrime;
-    const areaFigures = extras.areaFigures ?? null;
-    const shown = withoutMissingFigures(state, { hasCrime, areaFigures });
-    const overlayChanged = shown.overlayMode !== state.overlayMode;
-    setState({
-      hasCycles,
-      hasCrime,
-      areaFigures,
-      ...chooseAccess(state, { hasCycles, hasDrives: state.hasDrives }),
-      ...shown,
-    });
-    if (overlayChanged) mapController.setOverlayMode(shown.overlayMode);
-  }
-
-  workerClient.onExtrasReady((extras, crimeRates) => {
-    if (!extras) {
-      // The demo's times are made up, so show no real disruptions beside them.
-      statusPills.stopLiveStatus();
-      void start();
-      return;
-    }
-    useExtras(extras);
-    // Add crime to the areas already on the map, without a new search.
-    setState({
-      cells: state.cells.map((cell) => {
-        const crimeRatePer1k = crimeRates.get(cell.h3Index);
-        return crimeRatePer1k === undefined ? cell : { ...cell, crimeRatePer1k };
-      }),
-    });
-    refreshVisualLayers();
-    void refreshTotals();
-    void refreshHome();
-  });
-
-  async function start(): Promise<void> {
-    mapController.setOverlayMode(state.overlayMode);
-    mapController.setTransitLinesVisible(state.showTransitLines);
-    refreshControlPanel();
-    try {
-      const ack = await workerClient.init({
-        snapshotBaseUrl: import.meta.env.VITE_SNAPSHOT_BASE_URL,
-        wasmUrl: import.meta.env.VITE_WASM_URL,
-      });
-      routingReady = true;
-      const hasBuses = Boolean(ack.hasBuses);
-      const hasDrives = Boolean(ack.hasDrives);
-      setState({
-        engineSource: ack.engineSource,
-        snapshotNotice: ack.notice,
-        hasDrives,
-        ...chooseAccess(state, { hasCycles: state.hasCycles, hasDrives }),
-        hasBuses,
-        hasHighSpeed: Boolean(ack.hasHighSpeed),
-        busesLoading: hasBuses,
-        busesReady: false,
-      });
-      extrasLoading = Boolean(ack.extrasLoading);
-      if (!extrasLoading) useExtras(ack);
-      mapController.setTransitNetwork(ack.transitNetwork ?? null);
-      if (ack.engineSource === "wasm") {
-        statusPills.startLiveStatus();
-      }
-      await recomputeIsochrone();
-    } catch (error) {
-      const detail =
-        error instanceof Error
-          ? error.message
-          : "Failed to initialise routing worker.";
-      setState({
-        loading: false,
-        routingError: `Routing engine unavailable: ${detail}`,
-      });
-      refreshControlPanel();
-    }
-  }
 
   new WelcomeGuide(bannerHost, (example) => {
     shortlistPanel.collapse();
@@ -1434,7 +491,7 @@ function bootstrap(): void {
     placeSearch.showOpeningScreen();
   }
 
-  void start();
+  void startUp.start();
 }
 
 bootstrap();

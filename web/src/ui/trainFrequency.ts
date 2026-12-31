@@ -23,18 +23,18 @@ export function setRideSource(source: TimeRide): void {
 
 /**
  * Time an area's rides, one at a time across all areas, so that a click never
- * waits for more than one. Stop once `place` has given way to another area.
+ * waits for more than one. Stop once the area has given way to another.
  */
-async function getTiming(
+export async function getTiming(
   request: RidesRequest,
-  place: HTMLElement,
+  isWanted: () => boolean,
 ): Promise<RideTiming | null> {
   if (!answers.has(request)) {
     queue = queue.then(async () => {
       if (answers.has(request)) return;
       const figures: RideFigures[] = [];
       for (const { args } of request.rides) {
-        if (!timeRide || !place.isConnected) return;
+        if (!timeRide || !isWanted()) return;
         figures.push(await timeRide(request.numStops, args));
       }
       answers.set(request, pickRide(request, figures));
@@ -42,6 +42,13 @@ async function getTiming(
     await queue;
   }
   return answers.get(request) ?? null;
+}
+
+/** Return an answer already found, undefined until then, or null if none. */
+export function getKnownTiming({
+  ridesRequest,
+}: HexExplanation): RideTiming | null | undefined {
+  return ridesRequest ? answers.get(ridesRequest) : null;
 }
 
 /**
@@ -90,7 +97,7 @@ export function addFrequency(
   line.className = "fold__frequency";
   line.textContent = "\u2026";
   fold.querySelector(".fold__summary")!.append(line);
-  void getTiming(ridesRequest, fold).then((timing) => {
+  void getTiming(ridesRequest, () => fold.isConnected).then((timing) => {
     if (!timing) return line.remove();
     line.textContent = joinParts(describe(timing));
     const info = fold.querySelector(".fold__info")!;
@@ -109,7 +116,7 @@ export function fillFrequencyCell(
     value.textContent = "No trains";
     return;
   }
-  void getTiming(ridesRequest, cell).then((timing) => {
+  void getTiming(ridesRequest, () => cell.isConnected).then((timing) => {
     value.textContent = "Not known";
     if (!timing) return;
     const [often, ...rest] = describe(timing);

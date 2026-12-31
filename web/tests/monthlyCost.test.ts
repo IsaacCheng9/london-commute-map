@@ -1229,6 +1229,20 @@ describe("monthly cost display", () => {
     expect(explained()).toContain(notes.railcard);
   });
 
+  it("prices the slower route again when travel options change", () => {
+    const root = document.createElement("aside");
+    const card = new HexInspectorCard(root, () => {});
+    const { legs, walkMins } = explanation();
+    const area = explanation({ normalRoute: { mins: 41, legs, walkMins } });
+    card.render(area, "p90", "morning", PIN_A, null, "wasm");
+    const line = () => root.querySelector(".normal-route")!.textContent;
+    expect(line()).toContain("41 min, travel \u00a3156/mo");
+    card.setTravelOptions({ officeDays: 1, railcard: "none", parkingGbp: 8 });
+    expect(line()).toContain("41 min, travel \u00a331.20/mo");
+    card.setTravelOptions({ officeDays: 1, railcard: "disabled", parkingGbp: 8 });
+    expect(line()).toContain("41 min, travel \u00a320.37/mo");
+  });
+
   it("never calls a partial total complete in the area details", () => {
     const noTax = renderCard(explanation({ neighbourhood: undefined }));
     expect(noTax.total).toBe(

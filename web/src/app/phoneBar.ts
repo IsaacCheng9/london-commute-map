@@ -25,7 +25,7 @@ export interface PhoneBarNeeds {
   readonly bannerHost: HTMLElement;
   /** Sits under the bar, so a tall sheet has to stop below both. */
   readonly topPillsHost: HTMLElement;
-  readonly inspectorEl: HTMLElement;
+  readonly isDetailsOpen: () => boolean;
   readonly setState: SetState<"showTransitLines">;
   readonly mapController: Pick<CommuteMapController, "setTransitLinesVisible">;
   readonly shortlistPanel: Pick<
@@ -47,7 +47,7 @@ export type PhoneBar = ReturnType<typeof createPhoneBar>;
 export function createPhoneBar({
   bannerHost,
   topPillsHost,
-  inspectorEl,
+  isDetailsOpen,
   setState,
   mapController,
   shortlistPanel,
@@ -215,7 +215,7 @@ export function createPhoneBar({
     mobileTopChrome.hidden = mapPickActive;
 
     const shortlistOpen = shortlistPanel.isExpanded();
-    const inspectorOpen = !inspectorEl.hidden;
+    const inspectorOpen = isDetailsOpen();
     const comparisonOpen = state.comparisonOpen && !mapPickActive;
     const filtersActive = hasNonDefaultFilters(state);
 

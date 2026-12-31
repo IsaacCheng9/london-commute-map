@@ -28,6 +28,7 @@ import {
   type RentBedroomBand,
   type WeekdayTrip,
 } from "../worker/types";
+import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { SavedFlats } from "./savedFlats";
 import type { Settings } from "./settings";
@@ -75,12 +76,10 @@ export interface FiltersNeeds {
     SavedFlats,
     "addFile" | "compare" | "openFlat" | "refreshList" | "showFlats"
   >;
-  readonly totals: {
-    readonly allowedAreas: ReadonlySet<string> | null;
-    readonly totalsDrawn: boolean;
-    readonly areasPending: () => boolean;
-    readonly awaitsExtras: () => boolean;
-  };
+  readonly totals: Pick<
+    MapTotals,
+    "allowedAreas" | "areasPending" | "awaitsExtras" | "totalsDrawn"
+  >;
   readonly acceptWorkplace: (pin: PinInput) => boolean;
   readonly searchForPlace: (kind: AddedPlace) => void;
   readonly onToggleDropPin: ControlPanelHandlers["onToggleDropPin"];

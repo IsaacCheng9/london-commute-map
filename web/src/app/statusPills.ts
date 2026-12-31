@@ -16,11 +16,13 @@ export interface StatusPillsNeeds {
   readonly controlPanel: Pick<ControlPanel, "closeSavedPopover">;
   readonly shortlistPanel: Pick<ShortlistPanel, "collapse">;
   /** Mark disrupted lines in the area details, if they are open. */
-  readonly showLineStatuses: (byLine?: LineStatuses) => void;
+  readonly showLineStatuses: () => void;
   readonly closeSheets: () => boolean;
   readonly dismissInspectorForMobileSheet: () => void;
   readonly refreshControlPanel: () => void;
 }
+
+export type StatusPills = ReturnType<typeof createStatusPills>;
 
 export function createStatusPills({
   bannerHost,
@@ -54,7 +56,7 @@ export function createStatusPills({
       liveTflStatus = snapshot;
       refreshTflStatusControl();
       mapController.setLiveStatuses(snapshot?.byLine ?? null);
-      showLineStatuses(liveTflStatus?.byLine);
+      showLineStatuses();
     },
     onLoadingChange: (loading: boolean) => {
       tflStatusControl.setLoading(loading);

@@ -752,7 +752,13 @@ export class HexInspectorCard {
     housingSection.append(rentBox, priceBox);
 
     const costTrip = { times: resolvedTimes, homebound };
+    const normalLine = document.createElement("p");
+    normalLine.className = "normal-route";
     const drawCosts = () => {
+      normalLine.textContent = describeNormalRoute(explanation, pinB !== null, {
+        ...this.travelOptions,
+        ...costTrip,
+      });
       const section = loading
         ? this.loadingFold("cost", "Monthly cost", "", housingSection)
         : this.renderMonthlyCostSection(
@@ -994,17 +1000,7 @@ export class HexInspectorCard {
     for (const old of [...this.body.children]) {
       if (old !== flatsHere && old !== this.times) old.remove();
     }
-    const normalRoute = describeNormalRoute(explanation, pinB !== null, {
-      ...this.travelOptions,
-      times: resolvedTimes,
-      homebound,
-    });
-    if (normalRoute) {
-      const normalLine = document.createElement("p");
-      normalLine.className = "normal-route";
-      normalLine.textContent = normalRoute;
-      flatsHere.before(normalLine);
-    }
+    if (explanation.normalRoute) flatsHere.before(normalLine);
     this.firstOfTwo = pinB ? pinA.label : undefined;
     this.showLastTrain();
     flatsHere.before(this.lastTrain, homeLine, costSection);

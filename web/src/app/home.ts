@@ -6,25 +6,21 @@ import {
   type HomeDetails,
 } from "../state/currentHome";
 import type { ControlPanel } from "../ui/controlPanel";
-import type { HomeView } from "../ui/homeComparison";
-import type { AreaRoutesRequest } from "../worker/types";
 import {
   SupersededRequestError,
   type RouterWorkerClient,
 } from "../worker/workerClient";
+import type { MapTimes } from "./mapTimes";
+import { getRouteRequest } from "./routeRequest";
 import { state, type SetState } from "./store";
 
 export interface HomeNeeds {
   readonly setState: SetState<"home" | "homeDetails">;
   readonly workerClient: Pick<RouterWorkerClient, "explainHome">;
   readonly controlPanel: Pick<ControlPanel, "currentHome">;
-  readonly times: {
-    readonly revision: number;
-    readonly isCurrent: () => boolean;
-  };
-  readonly getRouteRequest: () => Required<AreaRoutesRequest>;
+  readonly times: Pick<MapTimes, "isCurrent" | "revision">;
   /** Compare the open area with home. */
-  readonly showHomeInDetails: (home: HomeView) => void;
+  readonly showHomeInDetails: () => void;
   readonly refreshComparisonPanel: (only: "home") => void;
 }
 
@@ -33,7 +29,6 @@ export function createHome({
   workerClient,
   controlPanel,
   times,
-  getRouteRequest,
   showHomeInDetails,
   refreshComparisonPanel,
 }: HomeNeeds) {
@@ -56,7 +51,7 @@ export function createHome({
 
   function showHome(): void {
     controlPanel.currentHome.update(state);
-    showHomeInDetails(state);
+    showHomeInDetails();
     refreshComparisonPanel("home");
   }
 

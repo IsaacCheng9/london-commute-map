@@ -18,6 +18,7 @@ import {
   type ShortlistSortBy,
   type ShortlistWeights,
 } from "../ui/shortlistPanel";
+import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
 import { state, type SetState } from "./store";
@@ -25,7 +26,7 @@ import { isMobileViewport } from "./viewport";
 
 export interface TopAreasNeeds {
   readonly shortlistEl: HTMLElement;
-  readonly inspectorEl: HTMLElement;
+  readonly isDetailsOpen: () => boolean;
   readonly setState: SetState<
     | "interactionMode"
     | "mobileSheetExpanded"
@@ -37,11 +38,10 @@ export interface TopAreasNeeds {
   readonly flyTo: MapView["flyTo"];
   readonly controlPanel: Pick<ControlPanel, "closeSavedPopover">;
   readonly focusChip: PhoneBar["focusChip"];
-  readonly totals: {
-    readonly allowedAreas: ReadonlySet<string> | null;
-    readonly areaTotals: ReadonlyMap<string, number> | null;
-    readonly areasPending: () => boolean;
-  };
+  readonly totals: Pick<
+    MapTotals,
+    "allowedAreas" | "areaTotals" | "areasPending"
+  >;
   readonly areExtrasLoading: () => boolean;
   readonly selectHex: (
     h3Index: string,
@@ -58,7 +58,7 @@ export interface TopAreasNeeds {
 
 export function createTopAreas({
   shortlistEl,
-  inspectorEl,
+  isDetailsOpen,
   setState,
   mapController,
   flyTo,
@@ -180,7 +180,7 @@ export function createTopAreas({
         : undefined,
       loading: state.loading || pending,
       selectedHexId: state.selectedHexId,
-      inspectorOpen: !inspectorEl.hidden,
+      inspectorOpen: isDetailsOpen(),
       mapPickActive: state.interactionMode !== "inspect",
     });
   }

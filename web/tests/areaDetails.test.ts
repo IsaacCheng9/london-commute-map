@@ -1,0 +1,472 @@
+// @vitest-environment jsdom
+import { cellToLatLng } from "h3-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AreaDetailsNeeds, AreaDetailsView } from "../src/app/areaDetails";
+import type { SavedFlatsNeeds } from "../src/app/savedFlats";
+import { FLATS_STORAGE_KEY, createFlat, type Flat } from "../src/state/flats";
+import type { LineLiveStatus } from "../src/ui/tflStatus";
+import { LondonDemoEngine } from "../src/worker/demoEngine";
+import type { RidesRequest } from "../src/worker/rideTiming";
+import type { HexExplanation, RouteLeg } from "../src/worker/types";
+
+const engine = new LondonDemoEngine();
+const hexA = engine.getStationHex("clapham_junction")!;
+const hexB = engine.getStationHex("stratford")!;
+
+/** What arrives on its own, after the details. */
+type Facts = {
+  -readonly [K in "places" | "lastTrain" | "lineStatuses"]?: AreaDetailsView[K];
+};
+
+const comparedAreas = {
+  getComparedHexIds: () => [],
+  getCurrentDetails: () => undefined,
+  pauseExplaining: () => {},
+  refreshComparedExplanations: async () => {},
+  refreshComparisonPanel: () => {},
+};
+
+/** Build a saved flat in the middle of an area. */
+function flatIn(h3Index: string, rentGbp: number): Flat {
+  const [lat, lng] = cellToLatLng(h3Index);
+  return {
+    ...createFlat({ lat, lng, label: "Flat" }, 1),
+    id: h3Index,
+    rentGbp,
+  };
+}
+
+/** Ask about one ride, whose board stop tells the areas apart. */
+const rides = (board: number): RidesRequest => ({
+  numStops: 3,
+  rides: [
+    {
+      args: [
+        board,
+        9,
+        0,
+        0,
+        0,
+        0,
+        new Uint16Array(),
+        new Uint8Array(),
+        0,
+        0,
+        0,
+      ],
+    },
+  ],
+});
+
+/**
+ * Draw a second card from the view alone, in modules that have never seen the
+ * area, so that it cannot find anything out for itself.
+ */
+async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
+  vi.resetModules();
+  const { HexInspectorCard } = await import("../src/ui/inspectorCard");
+  const { FlatsHere } = await import("../src/ui/flatsSection");
+  const { setRideSource } = await import("../src/ui/trainFrequency");
+  const { trainFrequency: timing, details } = view;
+  setRideSource(async () => {
+    if (timing === undefined) return new Promise(() => {});
+    if (timing === null) return [];
+    return [timing.minsLost ?? 65535, timing.perHour, ...timing.gapsMins];
+  });
+  const noop = () => {};
+  const root = document.createElement("aside");
+  document.body.append(root);
+  const flats = new FlatsHere(noop, noop);
+  const card = new HexInspectorCard(
+    root,
+    noop,
+    noop,
+    undefined,
+    undefined,
+    () => view.places,
+    { onSet: noop, onEdit: noop },
+    noop,
+    flats.root,
+    () => view.lastTrain,
+  );
+  card.setSchoolKey(view.schoolKey);
+  card.setTravelOptions(view.travel);
+  card.setHome(view.home);
+  card.setCommuteByTime(view.commuteByTime);
+  flats.update(view.flatsHere, details.h3Index);
+  card.render(
+    { ...details, ridesRequest: details.ridesRequest && rides(0) },
+    view.mode,
+    view.trip,
+    view.pinA,
+    view.pinB,
+    view.engineSource,
+    view.times,
+    view.rentBedrooms,
+    view.compare,
+    view.maxRentGbp,
+    view.lineStatuses,
+  );
+  card.setMode(view.chosenMode);
+  await vi.advanceTimersByTimeAsync(0);
+  root.remove();
+  return root;
+}
+
+/** Open the area details on the demo's map, answering for the worker. */
+async function open(extra: Partial<HexExplanation> = {}) {
+  vi.resetModules();
+  const { setRideSource } = await import("../src/ui/trainFrequency");
+  const { createAreaDetails } = await import("../src/app/areaDetails");
+  const { createSavedFlats } = await import("../src/app/savedFlats");
+  const store = await import("../src/app/store");
+  const { mode, trip, pinA } = store.state;
+  const pin = engine.resolvePin(pinA);
+  const { cells } = engine.computeIsochrone({
+    requestId: 1,
+    mode,
+    trip,
+    pinA,
+    pinB: null,
+    maxCutoffMins: 90,
+  });
+  store.setState({ cells, resolvedPinA: pin, loading: false });
+
+  const card = document.createElement("aside");
+  const times = {
+    revision: 1,
+    isCurrent: () => true,
+    isRecomputing: () => true,
+  };
+  let answer: () => void = () => {};
+  const explainHex = (request: { h3Index: string }) =>
+    new Promise<HexExplanation>((resolve) => {
+      const { h3Index } = request;
+      answer = () =>
+        resolve({
+          ...engine.explainHex(h3Index, store.state.mode, trip, pinA, null),
+          ridesRequest: rides(h3Index === hexA ? 1 : 2),
+          ...extra,
+        });
+    });
+  const trains: ((figures: number[]) => void)[] = [];
+  setRideSource(() => new Promise((resolve) => trains.push(resolve)));
+  const facts: Facts = {};
+  // Accept any call to the parts that these tests leave out.
+  const noop = new Proxy({}, { get: () => () => undefined });
+  const flats = createSavedFlats({
+    setState: store.setState,
+    showFlatsInDetails: () => details.updateDetails("flats"),
+    countCompared: () => 0,
+    refreshControlPanel: () => {},
+    refreshComparedExplanations: async () => {},
+  } as unknown as SavedFlatsNeeds);
+  const details = createAreaDetails({
+    inspectorEl: card,
+    shortlistEl: document.body,
+    comparisonEl: document.body,
+    setState: store.setState,
+    times,
+    workerClient: { explainHex, commuteByTime: async () => null },
+    savedFlats: flats,
+    comparedAreas,
+    mapController: noop,
+    areaFacts: {
+      getPlaces: () => facts.places,
+      getLastTrain: () => facts.lastTrain,
+      loadNearestPlaces: async () => {},
+    },
+    phoneBar: noop,
+    getLineStatuses: () => facts.lineStatuses,
+    refreshControlPanel: () => {},
+    refreshShortlistPanel: () => {},
+    refreshMobileChrome: () => {},
+  } as unknown as AreaDetailsNeeds);
+  document.body.replaceChildren(card);
+  return {
+    card,
+    details,
+    store,
+    facts,
+    /** Questions about trains, to answer in turn. */
+    trains,
+    trainLine: () => card.querySelector(".fold__frequency")?.textContent,
+    /** Choose an area, but leave its details on their way. */
+    choose: (h3Index: string) => void details.selectHex(h3Index),
+    async arrive() {
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+    },
+    /** Store flats as another tab would. */
+    fromOtherTab(...next: Flat[]) {
+      localStorage.setItem(FLATS_STORAGE_KEY, JSON.stringify({ flats: next }));
+      flats.readAgain();
+    },
+    rents: () => details.getView()?.flatsHere.flats.map((f) => f.rentGbp),
+  };
+}
+
+const halfHourly = [27, 2, 30, 30];
+const tube: RouteLeg = {
+  routeName: "Victoria Line",
+  mode: "tube",
+  fromStop: "Brixton",
+  toStop: "Victoria",
+  durationMins: 7,
+  cancelRatePct: 0,
+  p90DelayMins: 0,
+};
+const severe: LineLiveStatus = {
+  lineName: "Victoria",
+  mode: "tube",
+  color: "#0098d4",
+  severity: "severe",
+  severityCode: 6,
+  statusDescription: "Severe Delays",
+};
+const tripTimes = { scheduledMins: 20, p50Mins: 22, p90Mins: 30 };
+
+describe("what the area details say they show", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("follows the area's saved flats, even from another tab", async () => {
+    const { card, choose, arrive, fromOtherTab, rents, details } = await open();
+    fromOtherTab(flatIn(hexA, 1650), flatIn(hexB, 1200));
+    choose(hexA);
+    await arrive();
+    expect(rents()).toEqual([1650]);
+    expect(details.getView()!.flatsHere.full).toBe(false);
+
+    fromOtherTab(flatIn(hexA, 1700));
+    expect(rents()).toEqual([1700]);
+    expect(card.textContent).toContain("\u00a31,700/mo");
+
+    // The old area is still on screen, so its flats still count.
+    choose(hexB);
+    fromOtherTab(flatIn(hexA, 1800), flatIn(hexB, 1200));
+    expect(rents()).toEqual([1800]);
+    expect(card.textContent).toContain("\u00a31,800/mo");
+  });
+
+  it("keeps the last area until the next one is drawn", async () => {
+    const { choose, arrive, details } = await open();
+    choose(hexA);
+    await arrive();
+    const first = details.getView();
+    expect(first!.details.h3Index).toBe(hexA);
+    choose(hexB);
+    expect(details.getView()).toBe(first);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(details.getView()!.details).toMatchObject({
+      h3Index: hexB,
+      loading: true,
+    });
+    await arrive();
+    expect(details.getView()!.details.h3Index).toBe(hexB);
+    expect(details.getView()!.details.loading).toBeUndefined();
+  });
+
+  it("keeps old details up while new times are worked out", async () => {
+    const { card, choose, arrive, fromOtherTab, details, store } = await open();
+    fromOtherTab(flatIn(hexA, 1650));
+    choose(hexA);
+    await arrive();
+    const before = details.getView()!;
+    const flatButton = card.querySelector(".flats-here :last-child");
+    store.setState({ mode: "p50" });
+    details.updateDetails("mode");
+    details.prepareForNewTimes({ silent: true });
+    store.setState({ explanation: null });
+    // Only the pressed time changes until the new details arrive.
+    expect(details.getView()).toEqual({ ...before, chosenMode: "p50" });
+    expect(details.isOpen()).toBe(true);
+    details.reopenSelected();
+    await arrive();
+    expect(details.getView()!.mode).toBe("p50");
+    expect(card.querySelector(".flats-here :last-child")).toBe(flatButton);
+  });
+
+  it("shows nothing once new times hide an area making way", async () => {
+    const { card, choose, arrive, details } = await open();
+    choose(hexA);
+    await arrive();
+    choose(hexB);
+    details.prepareForNewTimes({ silent: true });
+    expect(card.hidden).toBe(true);
+    expect(details.getView()).toBeNull();
+  });
+
+  it("shows nothing while the card is hidden", async () => {
+    const { card, choose, arrive, fromOtherTab, details } = await open();
+    expect(details.getView()).toBeNull();
+    expect(details.focusCard()).toBe(false);
+    choose(hexA);
+    await arrive();
+    document.body.append(card);
+    expect(details.focusCard()).toBe(true);
+    expect(document.activeElement!.className).toContain("card__compare");
+    details.closeInspector();
+    fromOtherTab(flatIn(hexA, 1650));
+    expect(card.hidden).toBe(true);
+    expect(details.getView()).toBeNull();
+    expect(details.isOpen()).toBe(false);
+  });
+
+  it("says how often trains run, once it is known", async () => {
+    const { choose, arrive, details, trains, trainLine } = await open();
+    choose(hexA);
+    await arrive();
+    expect(trains).toHaveLength(1);
+    expect(details.getView()!.trainFrequency).toBeUndefined();
+    expect(trainLine()).toBe("\u2026");
+    trains[0]!(halfHourly);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(details.getView()!.trainFrequency).toMatchObject({
+      gapsMins: [30, 30],
+      minsLost: 27,
+    });
+    expect(trainLine()).toContain("Every 30 min");
+  });
+
+  it("says when nobody knows how often trains run", async () => {
+    const { choose, arrive, details, trains, trainLine } = await open();
+    choose(hexA);
+    await arrive();
+    trains[0]!([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(details.getView()!.trainFrequency).toBeNull();
+    expect(trainLine()).toBeUndefined();
+  });
+
+  it("drops a late answer about trains for another area", async () => {
+    const { choose, arrive, details, trains } = await open();
+    choose(hexA);
+    await arrive();
+    choose(hexB);
+    await arrive();
+    trains[0]!(halfHourly);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(details.getView()!.details.h3Index).toBe(hexB);
+    expect(details.getView()!.trainFrequency).toBeUndefined();
+    details.closeInspector();
+    trains[1]!(halfHourly);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(details.getView()).toBeNull();
+  });
+
+  it("shows the next area's own flats", async () => {
+    const { choose, arrive, fromOtherTab, rents } = await open();
+    fromOtherTab(flatIn(hexA, 1650), flatIn(hexB, 1200));
+    choose(hexA);
+    await arrive();
+    choose(hexB);
+    await arrive();
+    expect(rents()).toEqual([1200]);
+  });
+
+  it("follows a renamed quick trip", async () => {
+    const place = { lat: 51.5, lng: -0.1, label: "Gym" };
+    const { card, choose, arrive, details, store } = await open({
+      quickTrips: { presets: [], places: [{ ...place, times: tripTimes }] },
+    });
+    store.setState({ quickTripPlaces: [place] });
+    choose(hexA);
+    await arrive();
+    store.setState({ quickTripPlaces: [{ ...place, label: "Climbing" }] });
+    details.updateDetails("quickTrips");
+    expect(card.textContent).toContain("Climbing");
+    expect(details.getView()!.details.quickTrips!.places![0]!.label).toBe(
+      "Climbing",
+    );
+  });
+
+  it("focuses Close when no more areas can be compared", async () => {
+    const { choose, arrive, details, store } = await open();
+    store.setState({ comparedHexIds: ["1", "2", "3"] });
+    choose(hexA);
+    await arrive();
+    expect(details.focusCard()).toBe(true);
+    expect(document.activeElement!.className).toBe("inspector-card__close");
+  });
+
+  it("leaves out nothing that the card shows", async () => {
+    const gym = { lat: 51.5, lng: -0.1, label: "Gym" };
+    const {
+      card,
+      choose,
+      arrive,
+      fromOtherTab,
+      details,
+      store,
+      facts,
+      trains,
+    } = await open({
+      legs: [tube],
+      normalRoute: { mins: 41, legs: [tube], walkMins: 5 },
+      quickTrips: { presets: [], places: [{ ...gym, times: tripTimes }] },
+    });
+    // Only the space held for figures on their way is the card's own.
+    const read = (root: HTMLElement) =>
+      root.innerHTML.replace(/ style="min-height: [^"]*"/g, "");
+    let last = "";
+    /** Check a second card against the one on screen, after a change. */
+    const same = async (what: string) => {
+      await vi.advanceTimersByTimeAsync(0);
+      const shown = read(card);
+      expect(shown, `${what} changed nothing`).not.toBe(last);
+      last = shown;
+      expect(read(await redraw(details.getView()!)), what).toBe(shown);
+    };
+    const { setState } = store;
+    const { updateDetails } = details;
+    setState({ mode: "p90", quickTripPlaces: [gym], engineSource: "wasm" });
+    choose(hexB);
+    await vi.advanceTimersByTimeAsync(60);
+    await same("loading");
+    await arrive();
+    await same("details");
+    choose(hexA);
+    await arrive();
+    await same("another area");
+    // The last area's train comes first, as only one is timed at once.
+    trains[0]!(halfHourly);
+    await vi.advanceTimersByTimeAsync(0);
+    trains[1]!(halfHourly);
+    await same("trains");
+    const park = { name: "Clapham Common", lat: 51.46, lng: -0.15 };
+    facts.places = { park };
+    updateDetails("places");
+    await same("places");
+    facts.lastTrain = { leaveMins: 1435 };
+    updateDetails("last-train");
+    await same("last train");
+    facts.lineStatuses = new Map([["Victoria", severe]]);
+    updateDetails("lines");
+    await same("lines");
+    setState({ home: { ...gym, housingGbp: 1500 }, homeDetails: "off-map" });
+    updateDetails("home");
+    await same("home");
+    fromOtherTab(flatIn(hexA, 1650));
+    await same("flats");
+    setState({ officeDays: 1, railcard: "disabled" });
+    updateDetails("travel");
+    await same("travel");
+    setState({ quickTripPlaces: [{ ...gym, label: "Climbing" }] });
+    updateDetails("quickTrips");
+    await same("quick trips");
+    setState({ comparedHexIds: [hexA], rentBedrooms: "2bed" });
+    details.refreshOpenInspector();
+    await same("everything");
+    setState({ mode: "scheduled" });
+    updateDetails("mode");
+    await same("mode");
+    // The new times are still on their way.
+    setState({ quickTripPlaces: [{ ...gym, label: "Swim" }] });
+    updateDetails("quickTrips");
+    await same("a quick trip renamed while times load");
+  });
+});

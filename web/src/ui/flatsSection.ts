@@ -1,4 +1,3 @@
-import { getHomeHex } from "../state/currentHome";
 import {
   MAX_COMPARED_FLATS,
   MAX_FLATS,
@@ -125,7 +124,10 @@ export class FlatsHere {
   }
 
   /** Show an area's flats, leaving them alone if nothing changed. */
-  public update({ flats, full }: FlatStore, h3Index = this.h3Index): void {
+  public update(
+    { flats, full }: Pick<FlatStore, "flats" | "full">,
+    h3Index: string,
+  ): void {
     if (h3Index === this.h3Index && flats === this.flats) return;
     this.h3Index = h3Index;
     this.flats = flats;
@@ -133,7 +135,6 @@ export class FlatsHere {
     this.add.title = full ? FLATS_FULL : "";
     // Leave the first button where it is, so that it keeps the focus.
     while (this.add.nextSibling) this.add.nextSibling.remove();
-    const here = flats.filter((flat) => getHomeHex(flat) === h3Index);
-    this.root.append(...here.map((flat) => flatButton(flat, this.onEdit)));
+    this.root.append(...flats.map((flat) => flatButton(flat, this.onEdit)));
   }
 }
