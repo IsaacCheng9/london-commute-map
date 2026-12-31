@@ -618,7 +618,7 @@ With `--update-latest`, it [publishes nothing if too much changed](../docs/hosti
 
 ## Live TfL Data
 
-The [train recorder](../recorder/README.md) saves TfL's live trains every minute of the weekday commute. The recordings are there to check the map's bad days against real trains, and nothing on the map uses them yet.
+The [train recorder](../recorder/README.md) saves TfL's live trains every minute of the weekday commute. The recordings are there to [check the map's bad days](#checking-the-maps-bad-days) against real trains, and nothing on the map uses them yet.
 
 Every night, [`tfl-compact.yml`](../.github/workflows/tfl-compact.yml) merges the day's 2,100 saved answers into two files, checks that each uploaded in full, and then deletes the answers. It catches up on any days it missed, and deletes merged files after about six months (183 days). To run it by hand, set the four `R2_` values in `.env`:
 
@@ -636,6 +636,38 @@ uv run commute-etl tfl compact
 To follow a train, filter `arrivals` by `line_id` and `vehicle_id` (TfL gives the DLR none), and watch `expected_arrival_utc` settle at each `stop_point_id`. `polled_at_utc` is the minute of the recording. TfL's prediction can be up to about a minute older, and was made `time_to_station_s` before `expected_arrival_utc`.
 
 The job fails, and GitHub emails you, if a weekday has fewer than 315 of its 420 recordings for any kind of train, or if an answer can't be read. Bank holidays count, but not Christmas Day, when no trains run. The hosting guide says [what to do then](../docs/hosting.md#if-the-nightly-job-fails).
+
+### Checking the Map's Bad Days
+
+`check_bad_days.py` compares the map's typical and bad days (P50 and P90) with the recorded trains, for 15 trips to work and back. Run it once there are a few weeks of ordinary weekdays:
+
+```bash
+uv run python ../scripts/check_bad_days.py ../data/snapshot ../data/recordings \
+  --download \
+  --skip 2027-03-26 2027-03-29
+```
+
+- The first folder is the map's data, which can also be a URL, and the second holds the recordings. `--download` first copies any days that it lacks from R2, using the four `R2_` values in `.env`.
+- Use `--skip` for bank holidays, strikes and planned closures. The map plans around an ordinary weekday's trains, so on a day with fewer of them, people would look late when nothing went wrong.
+- The routing engine comes from the live site, unless `--engine` gives a folder.
+- The trips are in [`bad_day_trips.json`](../scripts/bad_day_trips.json).
+
+**What it compares:** the map counts from the minute the first train is due until the last one arrives. The script puts someone on the platform at that same minute on each recorded day, and times whichever train really got them there first. Neither side counts the walks at each end. For a trip with a change, both use the map's walk between the trains.
+
+**How to read it:** about 90% of real journeys should be within the map's bad day.
+
+| Verdict | Meaning |
+| --- | --- |
+| About right | From 85% to 95% were |
+| Too hopeful, Too gloomy | Clearly fewer or more were, even allowing for luck |
+| Not clear yet | Outside 85% to 95%, but it could be luck |
+| Too few days | Under 20 days, so ignore the figures |
+
+- **Left out** counts journeys near a gap of over 5 minutes in a line's recordings. TfL also lists no trains when a whole line stops, so a high count can hide the worst days.
+- A train can be caught for up to a minute after it arrives, because TfL gives arrivals and the map uses departures. This matters: on the first morning recorded, 94% of journeys were within the bad day, but only 78% without that minute.
+- If one trip looks far worse than the rest, check that TfL lists its trains. It leaves out most trains towards town at Southfields, for example, and drops some early at Harrow-on-the-Hill.
+- The DLR is missing, because TfL gives its trains no ids to follow.
+- For the Overground and Elizabeth line, TfL lists a train at its time in the timetable unless it expects a delay. So a cancelled train that stays on the list would look on time.
 
 ## National Rail Performance
 
