@@ -18,7 +18,7 @@ const gigabit =
 
 export const notes = {
   times:
-    "Door to door. To work, it is the shortest journey that arrives in the 30 minutes up to your chosen time, or sooner if that is quicker. Home, it leaves in the 30 minutes after it, or later if that is quicker. Scheduled assumes no delays. P50 is a typical weekday: half of journeys take this long or less. P90 is a bad weekday: about 1 journey in 10 takes longer. They have no time if such a day gets you to work over 45 minutes after your chosen time, or home over 90 minutes later than planned. The map leaves out trains that start late in the evening, so a later one may get you home. Driving leaves out delays on the road.",
+    "Door to door. To work, it is the shortest journey that arrives in the 30 minutes up to your chosen time, or sooner if that is quicker. Home, it leaves in the 30 minutes after it, or later if that is quicker. Scheduled assumes no delays. On a typical weekday (P50), half of journeys take this long or less. On a bad one (P90), about 1 in 10 takes longer. They have no time if such a day gets you to work over 45 minutes after your chosen time, or home over 90 minutes later than planned. The map leaves out trains that start late in the evening, so a later one may get you home. Driving leaves out delays on the road.",
   reach:
     "How many areas (map hexagons) meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
   commute:
@@ -26,7 +26,7 @@ export const notes = {
   frequency:
     "How often counts trains or buses to the same stop, half an hour either side, for the one that matters most to catch. Later if missed compares it with the next best route.",
   fragility:
-    "Fragility is how many minutes a bad day (P90) adds to the timetable.",
+    "Delay risk is how many minutes a bad day (P90) adds to the timetable.",
   rent:
     "Rent is estimated from Office for National Statistics figures, which can cover a wider area. Actual rents vary.",
   rentTrend:
@@ -74,11 +74,11 @@ export const tripsStatusText = {
   failed: "Could not time trips",
 } as const;
 
-/** Say what each commute time means beside its label. */
+/** Give a short or technical name beside each commute time's label. */
 export const hints = {
   scheduled: "no delays",
-  p50: "typical day",
-  p90: "bad day",
+  p50: "P50",
+  p90: "P90",
 };
 
 /**
@@ -116,7 +116,7 @@ export function describeTrips(
 }
 
 /**
- * Say why an area has no P90 time, or no P50 either. The limits match those on late
+ * Say why an area has no bad-day time, or no typical one either. The limits match those on late
  * journeys in the engine's raptor.rs.
  */
 export function tooLateNote(noP50: boolean, homebound: boolean): string {
@@ -124,8 +124,8 @@ export function tooLateNote(noP50: boolean, homebound: boolean): string {
     ? "getting home over 90 minutes later than planned"
     : "reaching work over 45 minutes after your chosen time";
   const reason = noP50
-    ? `P50 and P90 have no time because even a typical day means ${late}, or not at all.`
-    : `P90 has no time because a bad day means ${late}, or not at all.`;
+    ? `Typical day (P50) and Bad day (P90) have no time because even a typical day means ${late}, or not at all.`
+    : `Bad day (P90) has no time because it means ${late}, or not at all.`;
   return homebound
     ? `${reason} The map leaves out trains that start late in the evening, so a later one may get you home.`
     : reason;

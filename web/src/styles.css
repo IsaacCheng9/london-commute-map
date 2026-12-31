@@ -5698,6 +5698,11 @@ select:focus-visible {
   font-weight: 700;
 }
 
+.welcome-guide dt small {
+  display: block;
+  font-weight: 400;
+}
+
 .welcome-guide__dots {
   display: block;
   color: var(--accent-primary);

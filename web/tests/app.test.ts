@@ -973,7 +973,7 @@ describe("application routing and map interactions", () => {
       };
       check();
       expect(window.location.search).toContain(`mode=${mode}`);
-      expect(kindsOfDay()).toContain(mode === "p50" ? "P50*" : "Scheduled*");
+      expect(kindsOfDay()).toContain(mode === "p50" ? "Typical day*" : "Scheduled*");
       await route();
       check();
       expect(await explain()).toBe(mode);
@@ -1486,7 +1486,7 @@ describe("application routing and map interactions", () => {
       'select[aria-label="Trip"]',
     ) as HTMLSelectElement;
     expect(tripSelect.value).toBe("morning");
-    expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
+    expect(kindsOfDay()).toEqual(["Scheduled", "Typical day", "Bad day*"]);
     expect((el("#commute-time-select") as HTMLSelectElement).value).toBe("510");
     expect(el('[role="alert"]').hidden).toBe(true);
     expect(window.location.search).toBe("?am=0830&pm=1800");
@@ -7617,7 +7617,7 @@ describe("station access mode and max access time app wiring", () => {
       "Toggle transport line overlay",
     );
 
-    expect(horizonChip.textContent).toContain("P90");
+    expect(horizonChip.textContent).toContain("Bad day");
     expect(commuteChip.classList.contains("is-active")).toBe(true);
     expect(crimeChip.disabled).toBe(true);
     expect(crimeChip.title).toBe("Crime data unavailable in this snapshot");
@@ -7649,14 +7649,17 @@ describe("station access mode and max access time app wiring", () => {
         ),
       },
     });
-    expect(horizonChip.textContent).toContain("P50");
+    expect(horizonChip.textContent).toContain("Typical day");
 
     // The chip cycles only the three kinds of day.
-    for (const label of ["Scheduled", "P90", "P50"]) {
+    for (const label of ["Scheduled", "Bad day", "Typical day"]) {
       horizonChip.click();
       await route("wasm", [h3Index, secondH3Index]);
       expect(horizonChip.textContent).toBe(label);
     }
+    expect(horizonChip.getAttribute("aria-label")).toBe(
+      "Kind of day: Typical day (P50). Tap to switch",
+    );
 
     // 4. Search interaction works from the mobile top search slot and opens bottom Inspector sheet.
     const searchInput = mobileSearchSlot.querySelector<HTMLInputElement>(
@@ -8083,7 +8086,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(mobileLinesChip.classList.contains("is-active")).toBe(true);
     expect(filtersDot.hidden).toBe(false);
     expect(el(".panel-section--legend .panel-section__title").textContent).toBe(
-      "Fragility: Minutes Added on a Bad Day (P90)",
+      "Delay Risk: Minutes Added on a Bad Day (P90)",
     );
 
     // Toggling lines off via mobile chip updates URL, checkbox, and MapLibre visibility.
@@ -10172,7 +10175,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect((el('select[aria-label="Trip"]') as HTMLSelectElement).value).toBe(
       "morning",
     );
-    expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
+    expect(kindsOfDay()).toEqual(["Scheduled", "Typical day", "Bad day*"]);
   });
 
   it("keeps session-only searches through later saves and deletes when storage is full", async () => {

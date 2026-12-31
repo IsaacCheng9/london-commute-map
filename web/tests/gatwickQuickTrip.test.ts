@@ -502,7 +502,7 @@ describe("Gatwick text", () => {
     const { root, rows } = renderTable(explanation(74));
     expect(rows("quick-trips")).toEqual([
       [
-        "Soho / Shoreditch / Heathrow / Gatwick (P90)",
+        "Soho / Shoreditch / Heathrow / Gatwick (Bad day)",
         "24m / 30m / 24m / 74m",
       ],
     ]);
@@ -512,15 +512,15 @@ describe("Gatwick text", () => {
         .getAttribute("aria-description"),
     ).toBe(describeTrips("p90", true).note);
     expect(rows("quick-trip-place")).toEqual([
-      ["Flight (P90)", "74m"],
-      ["Gatwick Road (P90)", "31m"],
+      ["Flight (Bad day)", "74m"],
+      ["Gatwick Road (Bad day)", "31m"],
     ]);
   });
 
   it.each([
     ["scheduled", "Scheduled", 12, 62, 19, "no delays"],
-    ["p50", "P50", 17, 67, 24, "typical weekday"],
-    ["p90", "P90", 24, 74, 31, "bad weekday"],
+    ["p50", "Typical day", 17, 67, 24, "typical weekday"],
+    ["p90", "Bad day", 24, 74, 31, "bad weekday"],
   ] as const)(
     "matches the %s view everywhere",
     (mode, label, soho, gatwick, road, note) => {

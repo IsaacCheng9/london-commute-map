@@ -1090,7 +1090,7 @@ export class ControlPanel {
     this.overlayFragilityBtn.type = "button";
     this.overlayFragilityBtn.className = "segmented-control__btn";
     this.overlayFragilityBtn.dataset.overlayMode = "fragility";
-    this.overlayFragilityBtn.textContent = "Fragility";
+    this.overlayFragilityBtn.textContent = "Delay risk";
     this.overlayFragilityBtn.addEventListener("click", () => {
       this.handlers.onOverlayModeChange("fragility");
     });
@@ -2157,7 +2157,7 @@ export class ControlPanel {
         : overlayMode === "crime"
           ? "Crimes a Year per 1,000 Residents"
           : overlayMode === "fragility"
-            ? "Fragility: Minutes Added on a Bad Day (P90)"
+            ? "Delay Risk: Minutes Added on a Bad Day (P90)"
             : overlayMode === "total"
               ? `${formatRentBedroomMetricLabel(rentBedrooms)} Total Cost (GBP/mo)`
               : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
@@ -2201,7 +2201,7 @@ export class ControlPanel {
         ? [this.legendKey("No Crime Data", NO_CRIME_FILL)]
         : []),
       ...(overlayMode === "fragility"
-        ? [this.legendKey("No Fragility Data", NO_FRAGILITY_FILL)]
+        ? [this.legendKey("No Delay Risk Data", NO_FRAGILITY_FILL)]
         : []),
       ...(excludedLabel
         ? [this.legendKey(excludedLabel, RENT_EXCLUDED_FILL)]

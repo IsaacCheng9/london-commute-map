@@ -308,7 +308,7 @@ describe("ControlPanel mobile bottom sheet", () => {
   it("updates collapsed summary text across hubs, reliability modes, cutoffs, and couple mode", () => {
     const { panel, state, summaryEl, container } = createPanel();
 
-    expect(summaryEl.textContent).toBe("King's Cross \u00b7 P90 \u00b7 60m");
+    expect(summaryEl.textContent).toBe("King's Cross \u00b7 Bad day \u00b7 60m");
     expect(container.querySelector(".mobile-toggle-chevron svg")).not.toBeNull();
 
     panel.update(
@@ -325,13 +325,13 @@ describe("ControlPanel mobile bottom sheet", () => {
     );
 
     panel.update({ ...state, mode: "p50", maxCutoffMins: 35 }, EMPTY_SUMMARY);
-    expect(summaryEl.textContent).toBe("King's Cross \u00b7 P50 \u00b7 35m");
+    expect(summaryEl.textContent).toBe("King's Cross \u00b7 Typical day \u00b7 35m");
 
     panel.update(
       { ...state, coupleMode: true, mode: "p90", maxCutoffMins: 45 },
       EMPTY_SUMMARY,
     );
-    expect(summaryEl.textContent).toBe("2 workplaces \u00b7 P90 \u00b7 45m");
+    expect(summaryEl.textContent).toBe("2 workplaces \u00b7 Bad day \u00b7 45m");
   });
 
   it("expands on swipe up when collapsed and suppresses any trailing synthetic click", () => {
@@ -1078,7 +1078,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(sliderValue.textContent).toBe("30 mins");
     expect(resetBtn.disabled).toBe(false);
     expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 Cycle",
+      "King's Cross \u00b7 Bad day \u00b7 60m \u00b7 Cycle",
     );
 
     panel.update(
@@ -1090,7 +1090,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(sliderLabel.textContent).toBe("Max Access");
     expect(sliderLabel.title).toBe("Max Access to Station");
     expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 Walk/Cycle",
+      "King's Cross \u00b7 Bad day \u00b7 60m \u00b7 Walk/Cycle",
     );
 
     panel.update(
@@ -1102,7 +1102,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(sliderValue.textContent).toBe("15 mins");
     expect(resetBtn.disabled).toBe(false);
     expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 \u226415m walk",
+      "King's Cross \u00b7 Bad day \u00b7 60m \u00b7 \u226415m walk",
     );
 
     panel.update(
@@ -1110,7 +1110,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 \u226420m cycle",
+      "King's Cross \u00b7 Bad day \u00b7 60m \u00b7 \u226420m cycle",
     );
 
     panel.update(
@@ -1118,7 +1118,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 P90 \u00b7 60m \u00b7 \u226410m walk/cycle",
+      "King's Cross \u00b7 Bad day \u00b7 60m \u00b7 \u226410m walk/cycle",
     );
 
     // Offer a labelled menu for changes, and name the choice in the summary.
@@ -1144,12 +1144,12 @@ describe("ControlPanel mobile bottom sheet", () => {
     panel.update({ ...state, maxChanges: 1 }, EMPTY_SUMMARY);
     expect(changes.value).toBe("1");
     expect(summaryEl.textContent).toBe(
-      "King's Cross \u00b7 \u22641 change \u00b7 P90 \u00b7 60m",
+      "King's Cross \u00b7 \u22641 change \u00b7 Bad day \u00b7 60m",
     );
     panel.update({ ...state, maxChanges: 0 }, EMPTY_SUMMARY);
     expect(Array.from(summaryEl.children, (part) => part.textContent)).toEqual([
       "King's Cross \u00b7",
-      " Direct \u00b7 P90 \u00b7 60m",
+      " Direct \u00b7 Bad day \u00b7 60m",
     ]);
     panel.update(state, EMPTY_SUMMARY);
     expect(changes.selectedOptions[0]!.text).toBe("Any");
@@ -1366,8 +1366,8 @@ describe("ControlPanel mobile bottom sheet", () => {
     ];
     expect(pills.map((pill) => pill.textContent)).toEqual([
       "Scheduled",
-      "P50",
-      "P90",
+      "Typical day",
+      "Bad day",
     ]);
 
     const tripSelect = container.querySelector<HTMLSelectElement>(
@@ -1467,7 +1467,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       "Rent",
       "Total cost",
       "Crime",
-      "Fragility",
+      "Delay risk",
     ]);
 
     const commuteBtn = buttons[0]!;
@@ -1622,14 +1622,14 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(handlers.onToggleIncludeHighSpeed).toHaveBeenCalledWith(false);
   });
 
-  it("renders Fragility legend and compact Transport lines toggle alongside Include buses", async () => {
+  it("renders the Delay risk legend and compact Transport lines toggle alongside Include buses", async () => {
     const { container, handlers, panel, state } = createPanel();
 
     const fragilityBtn = container.querySelector<HTMLButtonElement>(
       '.segmented-control--overlay button[data-overlay-mode="fragility"]',
     )!;
     expect(fragilityBtn).not.toBeNull();
-    expect(fragilityBtn.textContent).toBe("Fragility");
+    expect(fragilityBtn.textContent).toBe("Delay risk");
     fragilityBtn.click();
     expect(handlers.onOverlayModeChange).toHaveBeenCalledWith("fragility");
 
@@ -1644,17 +1644,17 @@ describe("ControlPanel mobile bottom sheet", () => {
     ].map((el) => el.textContent);
     const legendKeys = container.querySelector<HTMLElement>(".legend-keys")!;
     expect(legendTitle.textContent).toBe(
-      "Fragility: Minutes Added on a Bad Day (P90)",
+      "Delay Risk: Minutes Added on a Bad Day (P90)",
     );
     expect(legendLabels).toEqual(["0m", "+5m", "+10m", "+15m", "+25m+"]);
-    expect(legendKeys.textContent).toBe("UnreachableNo Fragility Data");
+    expect(legendKeys.textContent).toBe("UnreachableNo Delay Risk Data");
 
     panel.update(
       { ...state, overlayMode: "fragility", maxRentGbp: 2000 },
       EMPTY_SUMMARY,
     );
     expect(legendKeys.textContent).toBe(
-      "UnreachableNo Fragility DataExcluded by Rent Filter",
+      "UnreachableNo Delay Risk DataExcluded by Rent Filter",
     );
 
     // Transport lines checkbox sits alongside Include buses inside one flex row.
@@ -1901,7 +1901,7 @@ describe("ControlPanel explanations", () => {
     ["Colour by", "commute", notes.fragility],
     ["Door-to-Door Commute Scale", "commute", notes.commute],
     ["Crimes a Year per 1,000 Residents", "crime", notes.crime],
-    ["Fragility: Minutes Added on a Bad Day (P90)", "fragility", notes.fragility],
+    ["Delay Risk: Minutes Added on a Bad Day (P90)", "fragility", notes.fragility],
     ["1-Bed Monthly Rent Band (GBP/mo)", "rent", notes.rent],
   ] as const)("explains %s", (label, overlayMode, note) => {
     const { container, panel } = mountPanel({ overlayMode, rentBedrooms: "1bed" });

@@ -8,12 +8,12 @@
 
 Try the live map at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/).
 
-Most commute maps assume every train runs on time. This one models what happens when trains and buses are delayed or cancelled. Pick one or two workplaces, and the map colours each neighbourhood by its door-to-door time, monthly rent, street crime or delay fragility.
+Most commute maps assume every train runs on time. This one models what happens when trains and buses are delayed or cancelled. Pick one or two workplaces, and the map colours each neighbourhood by its door-to-door time, monthly rent, street crime or delay risk.
 
 ![P90 weekday morning commute times to King's Cross with Tube and DLR lines overlaid and the Cutty Sark for Maritime Greenwich journey breakdown open](https://github.com/user-attachments/assets/a1d35e20-a2d5-47d9-afec-99bd095a59f0)
 
 > [!NOTE]
-> The live site runs the Rust/WebAssembly routing engine in your browser on real Tube, DLR and Greater London TfL bus timetables, 2026 TfL delay profiles (powering P50, P90 and Reliability Fragility), OpenStreetMap walking and cycling times, and ONS/HM Land Registry rents and sold prices (currently snapshot `2026-12-29-v4`). Street crime (`crime.bin`) and neighbourhood context (`neighbourhood.bin`) are built into the data pipeline and web UI and activate automatically once included in a published snapshot. Elizabeth line, Overground and National Rail trains appear once a snapshot built with them is published; until then, a badge on the map says they aren't loaded. Running `npm run dev` locally defaults to a built-in demo network for zero-setup startup. See [Project Status](#project-status) for details.
+> The live site runs the Rust/WebAssembly routing engine in your browser on real Tube, DLR and Greater London TfL bus timetables, 2026 TfL delay profiles (powering the typical day, bad day and delay risk), OpenStreetMap walking and cycling times, and ONS/HM Land Registry rents and sold prices (currently snapshot `2026-12-29-v4`). Street crime (`crime.bin`) and neighbourhood context (`neighbourhood.bin`) are built into the data pipeline and web UI and activate automatically once included in a published snapshot. Elizabeth line, Overground and National Rail trains appear once a snapshot built with them is published; until then, a badge on the map says they aren't loaded. Running `npm run dev` locally defaults to a built-in demo network for zero-setup startup. See [Project Status](#project-status) for details.
 
 **Contents:** [Features](#features) · [Screenshots](#screenshots) · [How Commute Times Are Calculated](#how-commute-times-are-calculated) · [Engineering Challenges](#engineering-challenges) · [Run It Locally](#run-it-locally) · [How It Works](#how-it-works) · [Project Status](#project-status) · [Data Sources](#data-sources)
 
@@ -24,12 +24,12 @@ Most commute maps assume every train runs on time. This one models what happens 
   | View | What it shows |
   | --- | --- |
   | Scheduled | On a weekday, if every service runs on time |
-  | P50 | A typical day – half of journeys take this long or less |
-  | P90 | A bad day – 9 in 10 journeys take this long or less |
+  | Typical day (P50) | Half of journeys take this long or less |
+  | Bad day (P90) | 9 in 10 journeys take this long or less |
 
 - **Flexible commute times** – switch weekday views between arriving at work (`Arrive by` 07:30–10:00, default 09:00) and leaving the office (`Leave at` 16:30–19:30, default 17:30)
 - **Walk, cycle, drive, buses and transit lines** – pick `Walk`, `Cycle` or `Both` station access (5–45 minutes for Walk, 5–30 for Cycle or Both, default 30), or [`Drive`](web/README.md#how-results-are-calculated) to a station outside London (up to 20 minutes, with 5 to park and walk in), toggle Greater London TfL buses (`Include buses`) and Southeastern's dearer `High-speed trains`, limit each commute to `Direct only`, `Up to 1` or `Up to 2` changes, and overlay colour-coded `Transport lines` from the active timetable
-- **Four map overlays** – colour neighbourhoods by `Commute`, `Rent` (`1-bed`, `2-bed`, `3-bed` or `All` monthly rents with a max-budget slider), `Fragility` (`P90 - Scheduled` minutes, showing where delays hit hardest), or `Crime` (annualised residential street crime per 1,000 residents, activating once `crime.bin` is included in a published snapshot)
+- **Four map overlays** – colour neighbourhoods by `Commute`, `Rent` (`1-bed`, `2-bed`, `3-bed` or `All` monthly rents with a max-budget slider), `Delay risk` (minutes a bad day adds, showing where delays hit hardest), or `Crime` (annualised residential street crime per 1,000 residents, activating once `crime.bin` is included in a published snapshot)
 - **Journey breakdown and quick trips** – click any hexagon to draw its route on the map, inspect every walk, station entry, ride, transfer, exit and the biggest delay risk, check a walk-only alternative (up to 35 minutes by default), and view Saturday times to Soho, Shoreditch, Heathrow, Gatwick and up to three places you choose, arriving by 14:00, plus the trip home from Soho at 23:30
 - **Neighbourhood context and property links** – when `neighbourhood.bin` is included in a published snapshot, the card also adds borough, Council Tax Band D (included in an estimated monthly total with rent and travel), walk times to parks, supermarkets and gyms (plus GPs, hospitals and schools by minimum Ofsted rating and type), gigabit broadband, air quality, road and rail noise, flood risk, and pre-filled Rightmove, Zoopla and OpenRent search links
 - **`Top areas` shortlist and comparison** – rank matching areas by `Best match`, `Cheapest` or `Fastest`, pin up to 3 neighbourhoods into the `Compare` tray, and filter by `Max crime` (`Any`, `≤50`, `≤80`, `≤110`, activating once `crime.bin` is included in a published snapshot)
@@ -39,9 +39,9 @@ Most commute maps assume every train runs on time. This one models what happens 
 ## Screenshots
 
 <details>
-<summary>Reliability Fragility overlay (P90 minus Scheduled) with Tube and DLR lines</summary>
+<summary>Delay risk overlay (minutes a bad day adds) with Tube and DLR lines</summary>
 
-![Reliability Fragility map showing where P90 bad-day commutes diverge most from scheduled times across Greater London](https://github.com/user-attachments/assets/9fe92629-ad45-4488-ae3b-5f9b77d31e72)
+![Delay risk map showing where P90 bad-day commutes diverge most from scheduled times across Greater London](https://github.com/user-attachments/assets/9fe92629-ad45-4488-ae3b-5f9b77d31e72)
 
 </details>
 
@@ -222,7 +222,7 @@ The data pipeline does the slow work ahead of time, so the map needs no server. 
 
 | Part | Status |
 | --- | --- |
-| Map | Live at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/) on Cloudflare Pages and R2, with three commute views, `Commute`, `Rent` and `Fragility` overlays, `Transport lines`, `Top areas` shortlist (`Best match`), side-by-side comparison tray, dual workplaces, postcode/place search, Soho/Shoreditch/Heathrow/Gatwick quick-checks, mobile bottom sheets and shareable URLs (`Crime` overlay and `Max crime` filter activate once `crime.bin` is included in a published snapshot; neighbourhood metrics and outcode-gated property links activate once `neighbourhood.bin` is included) |
+| Map | Live at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/) on Cloudflare Pages and R2, with three commute views, `Commute`, `Rent` and `Delay risk` overlays, `Transport lines`, `Top areas` shortlist (`Best match`), side-by-side comparison tray, dual workplaces, postcode/place search, Soho/Shoreditch/Heathrow/Gatwick quick-checks, mobile bottom sheets and shareable URLs (`Crime` overlay and `Max crime` filter activate once `crime.bin` is included in a published snapshot; neighbourhood metrics and outcode-gated property links activate once `neighbourhood.bin` is included) |
 | Routing engine | Rust/WASM engine bundled with the Pages deploy and checked against a 150 KiB gzip size budget in CI; core formats (`LCMT`, `LCMD`, `LCMW`, `LCMR`) have shared cross-language golden tests |
 | Tube, DLR, Tram, River Bus and bus timetables | Built from TfL TransXChange data (Tram and River Bus from the next published snapshot) for weekday mornings, weekday evenings, Saturday afternoons and late Saturdays, with realistic 1–5 minute station entry/exit times and H3-clustered Greater London bus routing; automated via [`snapshot-refresh.yml`](.github/workflows/snapshot-refresh.yml) |
 | Walking and cycling sheds | Built from OpenStreetMap footpaths and cycleways onto H3 resolution-9 cells (`h3_walks.bin`, `h3_cycles.bin`, `h3_walks_buses.bin`) |

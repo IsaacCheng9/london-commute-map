@@ -2244,7 +2244,7 @@ export class WasmEngine {
                   : "another route, but the station and legs don't follow it, as it saves"
               } no time in this view.`
             : "Station and legs follow the scheduled route."
-        } P50 and P90 come from ${this.numDraws} simulated journeys. Each sets off at the scheduled time. When something goes wrong, it may use other stations${maskShift > 0 ? " or high-speed trains" : ""}.`,
+        } Typical day (P50) and bad day (P90) times come from ${this.numDraws} simulated journeys. Each sets off at the scheduled time. When something goes wrong, it may use other stations${maskShift > 0 ? " or high-speed trains" : ""}.`,
     };
   }
 }

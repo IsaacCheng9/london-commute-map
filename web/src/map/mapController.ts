@@ -1494,9 +1494,9 @@ export class CommuteMapController {
     } else if (this.overlayMode === "fragility") {
       const fragilityText =
         hex.fragilityMins >= 0
-          ? `+${hex.fragilityMins}m (P90 - Sched)`
+          ? `+${hex.fragilityMins}m on a bad day`
           : "No data";
-      overlaySuffix = ` \u00b7 Delay spread: ${fragilityText}`;
+      overlaySuffix = ` \u00b7 Delay risk: ${fragilityText}`;
     }
     const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}${overlaySuffix}${lineStatusSuffix}`;
     this.showTooltipText(x, y, nextText);

@@ -190,7 +190,7 @@ describe("CostChart", () => {
   it("names the view and says when it waits for or lacks totals", () => {
     toggle();
     update({ mode: "p50", coupleMode: true });
-    expect(text("x")).toBe("Longer Commute in Minutes (P50)");
+    expect(text("x")).toBe("Longer Commute in Minutes (Typical Day)");
     update({}, null);
     expect(text("summary")).toContain("Working out");
     update({ cells: [], loading: true });

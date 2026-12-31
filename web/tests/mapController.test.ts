@@ -542,7 +542,7 @@ describe("CommuteMapController attribution and scale controls", () => {
     });
     expect(tooltip.hidden).toBe(false);
     expect(tooltip.textContent).toContain("42 min");
-    expect(tooltip.textContent).toContain("Delay spread: +14m (P90 - Sched)");
+    expect(tooltip.textContent).toContain("Delay risk: +14m on a bad day");
 
     mockState.onListeners.get("mousemove")?.({
       point: { x: 100, y: 120 },
@@ -555,7 +555,7 @@ describe("CommuteMapController attribution and scale controls", () => {
         }),
       ],
     });
-    expect(tooltip.textContent).toContain("Delay spread: No data");
+    expect(tooltip.textContent).toContain("Delay risk: No data");
 
     controller.dispose();
   });
