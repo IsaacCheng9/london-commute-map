@@ -2,6 +2,7 @@
 import type { CommuteMapController } from "../map/mapController";
 import type { ControlPanel } from "../ui/controlPanel";
 import { CoverageBadge } from "../ui/coverageBadge";
+import { viewLines } from "../ui/figureInfo";
 import type { ShortlistPanel } from "../ui/shortlistPanel";
 import { TflStatusPoller, type TflStatusSnapshot } from "../ui/tflStatus";
 import { TflStatusControl } from "../ui/tflStatusControl";
@@ -44,7 +45,10 @@ export function createStatusPills({
   demoPill.className = "pill pill--demo";
   demoPill.textContent = "Demo mode: made-up figures";
   demoPill.hidden = true;
-  topPillsHost.append(demoPill);
+  const viewLine = document.createElement("p");
+  viewLine.className = "map-view-line";
+  viewLine.hidden = true;
+  topPillsHost.append(viewLine, demoPill);
 
   const coverageBadge = new CoverageBadge(topPillsHost, {
     onPopoverOpenChange: (open: boolean) => {
@@ -109,6 +113,11 @@ export function createStatusPills({
       tflStatusControl.closePopover();
     },
     refreshStatusPills(): void {
+      viewLine.textContent = viewLines[state.mode];
+      viewLine.hidden =
+        state.overlayMode !== "commute" ||
+        state.interactionMode !== "inspect" ||
+        state.cells.length === 0;
       // The source starts as the demo, so wait until its areas are drawn.
       demoPill.hidden =
         state.engineSource !== "demo" || state.cells.length === 0;

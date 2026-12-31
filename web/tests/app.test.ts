@@ -276,6 +276,19 @@ describe("application routing and map interactions", () => {
     vi.unstubAllGlobals();
   });
 
+  it("says over the map what its times allow for", async () => {
+    const line = el(".map-view-line");
+    expect(line.hidden).toBe(false);
+    expect(line.textContent).toBe(
+      "Showing a bad day: 9 in 10 journeys are quicker",
+    );
+    document.querySelectorAll<HTMLElement>(".horizon-pill")[0]!.click();
+    expect(line.textContent).toBe("Showing the timetable, with no delays");
+    // The line is about times, so leave it out when the colours are not.
+    el('[data-overlay-mode="rent"]').click();
+    expect(line.hidden).toBe(true);
+  });
+
   it("says over the map when its figures are made up", async () => {
     const pill = el(".map-top-pills > .pill--demo");
     expect(pill.hidden).toBe(false);

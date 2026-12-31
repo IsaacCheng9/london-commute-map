@@ -81,6 +81,13 @@ export const hints = {
   p90: "P90",
 };
 
+/** Say over the map what its times allow for. */
+export const viewLines = {
+  scheduled: "Showing the timetable, with no delays",
+  p50: "Showing a typical day: half of journeys are quicker",
+  p90: "Showing a bad day: 9 in 10 journeys are quicker",
+};
+
 /**
  * Say which view quick trips are shown in, when they are for and how to write
  * them, as these can differ from the commute times.
