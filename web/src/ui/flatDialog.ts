@@ -14,8 +14,8 @@ import {
 } from "../state/flats";
 
 export interface FlatDialogHandlers {
-  /** Store a flat, or return false if the browser refused. */
-  readonly onSave: (flat: Flat) => boolean;
+  /** Store what changed since opening, or return false if refused. */
+  readonly onSave: (flat: Flat, opened: Partial<Flat>) => boolean;
   /** Show it, once the focus is back where it was. */
   readonly onSaved: (flat: Flat) => void;
   readonly onRemove: (flat: Flat) => void;
@@ -32,6 +32,8 @@ export class FlatDialog {
   private readonly dialog = document.createElement("dialog");
   private readonly form: HTMLFormElement;
   private flat: Omit<Flat, "rentGbp"> | undefined;
+  /** The flat before any changes, which another tab may have made too. */
+  private opened: Partial<Flat> = {};
 
   constructor(private readonly handlers: FlatDialogHandlers) {
     this.dialog.className = "flat-dialog";
@@ -77,9 +79,14 @@ export class FlatDialog {
     document.body.append(this.dialog);
   }
 
-  /** Open a saved flat, or a new one that still needs its rent. */
-  public open(flat: Omit<Flat, "rentGbp"> & { readonly rentGbp?: number }): void {
+  /** Open a saved flat, perhaps to move it, or one that still needs its rent. */
+  public open(
+    opened: Omit<Flat, "rentGbp"> & { readonly rentGbp?: number },
+    place?: Pick<Flat, "lat" | "lng">,
+  ): void {
     if (this.dialog.open) return;
+    const flat = { ...opened, ...place };
+    this.opened = opened;
     this.flat = flat;
     const saved = flat.rentGbp !== undefined;
     this.dialog.querySelector("h2")!.textContent = saved
@@ -145,7 +152,8 @@ export class FlatDialog {
 
   private save(move: boolean): void {
     const flat = { ...this.flat!, ...this.check() } as Flat;
-    const stored = this.handlers.onSave(flat);
+    const stored = this.handlers.onSave(flat, this.opened);
+    this.opened = flat;
     if (stored) this.dialog.close();
     this.handlers.onSaved(flat);
     if (!stored) {

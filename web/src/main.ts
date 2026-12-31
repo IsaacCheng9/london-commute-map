@@ -763,10 +763,10 @@ function bootstrap(): void {
   const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
   let newPlace = false;
   const flatDialog = new FlatDialog({
-    onSave: (flat) => {
-      const old = flatStore.flats.find(({ id }) => id === flat.id);
-      newPlace = old?.lat !== flat.lat || old.lng !== flat.lng;
-      return flatStore.put(flat);
+    onSave: (flat, opened) => {
+      newPlace =
+        !opened.rentGbp || opened.lat !== flat.lat || opened.lng !== flat.lng;
+      return flatStore.put(flat, opened);
     },
     onSaved: () => {
       // Show a flat in a new place beside the others straight away.
@@ -778,7 +778,8 @@ function bootstrap(): void {
       flatStore.remove(id);
       showFlats();
     },
-    onMove: (flat) => searchForPlace("flat", flat),
+    onMove: (moved) =>
+      searchForPlace("flat", flatStore.flats.find(({ id }) => id === moved.id)),
     onClose: () => {
       // The button that opened it may have gone, or be covered by now.
       const active = document.activeElement;
@@ -1328,7 +1329,7 @@ function bootstrap(): void {
         locationSearch.setFeedback(`${label} is too far from London to compare.`);
         return;
       }
-      if (movingFlat) flatDialog.open({ ...movingFlat, lat, lng });
+      if (movingFlat) flatDialog.open(movingFlat, { lat, lng });
       else openNewFlat(place);
     },
   });

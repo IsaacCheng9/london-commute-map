@@ -198,6 +198,14 @@ function limitCompared(flats: readonly Flat[], keepId = ""): readonly Flat[] {
   );
 }
 
+/** Fields that only make sense together, such as a size and its unit. */
+const PAIRED: Partial<Record<keyof Flat, keyof Flat>> = {
+  lat: "lng",
+  lng: "lat",
+  size: "sizeUnit",
+  sizeUnit: "size",
+};
+
 /** Saved flats, kept in this browser and followed across its tabs. */
 export class FlatStore {
   public flats: readonly Flat[] = [];
@@ -233,15 +241,26 @@ export class FlatStore {
     return this.saved;
   }
 
-  /** Add a flat, or replace the one it was edited from. */
-  public put(edited: Flat): boolean {
+  /**
+   * Add a flat, or change only what differs from when it was opened, as
+   * another tab may have changed the rest. If that tab removed it, saving it
+   * here puts it back, so that nothing typed is lost.
+   */
+  public put(edited: Flat, opened: Partial<Flat> = {}): boolean {
     this.refresh();
-    const flat = { ...edited, savedAt: Date.now() };
-    const known = this.flats.some(({ id }) => id === flat.id);
+    const differs = (key?: keyof Flat) => key && edited[key] !== opened[key];
+    const changes = Object.entries(edited).filter(([name]) => {
+      const key = name as keyof Flat;
+      return differs(key) || differs(PAIRED[key]);
+    });
+    const known = this.flats.find(({ id }) => id === edited.id);
+    const flat: Flat = {
+      ...(known ?? edited),
+      ...Object.fromEntries(changes),
+      savedAt: Date.now(),
+    };
     const flats = known
-      ? this.flats.map((old) =>
-          old.id === flat.id ? { ...flat, compared: old.compared } : old,
-        )
+      ? this.flats.map((old) => (old === known ? flat : old))
       : [...this.flats, flat];
     return this.save(limitCompared(flats, flat.id));
   }

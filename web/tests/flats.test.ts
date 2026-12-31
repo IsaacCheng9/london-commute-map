@@ -230,6 +230,31 @@ describe("flat storage", () => {
     expect(stored().map(({ id }) => id)).toEqual(["b"]);
   });
 
+  it("changes only the fields that were edited", () => {
+    const opened = flatIn(hexA, { id: "a", size: 50, notes: "Old" });
+    const one = new FlatStore();
+    one.put(opened);
+    const two = new FlatStore();
+    one.put({ ...opened, rentGbp: 1700, notes: "One", size: 60 }, opened);
+    one.compare(["a"], false);
+    two.put(
+      { ...opened, name: "Two", notes: "Two", size: 500, sizeUnit: "sqft" },
+      opened,
+    );
+    const both = {
+      name: "Two",
+      rentGbp: 1700,
+      notes: "Two",
+      size: 500,
+      sizeUnit: "sqft",
+      compared: false,
+    };
+    expect(stored()).toMatchObject([both]);
+    // A size typed in one unit never joins a unit chosen in the other tab.
+    one.put({ ...opened, size: 70 }, opened);
+    expect(stored()).toMatchObject([{ ...both, size: 70, sizeUnit: "sqm" }]);
+  });
+
   it("says when storage is full and loses nothing until a reload", () => {
     const flats = new FlatStore();
     flats.put(flatIn(hexA, { id: "a" }));
@@ -574,6 +599,29 @@ describe("flats in the app", () => {
     el('[data-action="remove"]').click();
     expect(stored()).toEqual([]);
     expect(trayOpen()).toBe(false);
+  });
+
+  it("keeps another tab's edit, and saves one it removed", async () => {
+    const flat = flatIn(hexA, { id: "a", name: "Mine" });
+    store([flat]);
+    await start();
+    el(".comparison-toggle").click();
+    await answerAll();
+    const change = (flats: Flat[]) => {
+      store(flats);
+      const key = FLATS_STORAGE_KEY;
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    };
+    editButton().click();
+    change([{ ...flat, rentGbp: 1700, lat: 51.54, lng: -0.003 }]);
+    fill({ notes: "Typed here" });
+    const both = { rentGbp: 1700, lat: 51.54, notes: "Typed here" };
+    expect(stored()).toMatchObject([both]);
+
+    editButton().click();
+    change([]);
+    fill({ notes: "Still here" });
+    expect(stored()).toMatchObject([{ ...both, notes: "Still here" }]);
   });
 
   it("moves a flat to another place", async () => {
