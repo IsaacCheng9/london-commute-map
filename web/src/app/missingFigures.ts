@@ -18,7 +18,7 @@ export function withoutTotals({
 > {
   return {
     overlayMode: overlayMode === "total" ? "commute" : overlayMode,
-    shortlistSort: shortlistSort === "total" ? "rent" : shortlistSort,
+    shortlistSort: shortlistSort === "total" ? "best" : shortlistSort,
   };
 }
 

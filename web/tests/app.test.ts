@@ -2665,7 +2665,7 @@ describe("application routing and map interactions", () => {
       el("#control-panel").classList.contains("control-panel--expanded"),
     ).toBe(false);
 
-    // 3. Reset collapses the shortlist and restores default Cheapest sorting.
+    // 3. Reset collapses the shortlist and restores default Best match sorting.
     const [bestBtn, cheapestBtn, fastestBtn] = [
       ...document.querySelectorAll<HTMLButtonElement>(".shortlist-sort__btn"),
     ];
@@ -2681,8 +2681,8 @@ describe("application routing and map interactions", () => {
     el(".header-action-btn--reset").click();
     expect(drawer.hidden).toBe(true);
     expect(shortlistPanel.hidden).toBe(false);
-    expect(bestBtn!.getAttribute("aria-pressed")).toBe("false");
-    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(bestBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
     await route();
   });
@@ -8292,12 +8292,12 @@ describe("station access mode and max access time app wiring", () => {
     );
   });
 
-  it("wires Best match sort and Max crime filter across URL state, hexagon properties, reachability summary, mobile Filters dot, and Reset", async () => {
+  it("wires Cheapest sort and Max crime filter across URL state, hexagon properties, reachability summary, mobile Filters dot, and Reset", async () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
     onceListeners.clear();
-    window.history.replaceState(null, "", "/?maxCrime=80&sort=best");
+    window.history.replaceState(null, "", "/?maxCrime=80&sort=rent");
 
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
@@ -8349,15 +8349,15 @@ describe("station access mode and max access time app wiring", () => {
     });
     listeners.get("style.load")?.({});
 
-    const bestBtn = el('[data-shortlist-sort="best"]') as HTMLButtonElement;
+    const cheapestBtn = el('[data-shortlist-sort="rent"]') as HTMLButtonElement;
     const crime80Btn = el('[data-max-crime="80"]') as HTMLButtonElement;
     const crimeAnyBtn = el('[data-max-crime="any"]') as HTMLButtonElement;
     const filtersDot = el(".mobile-chip__dot");
     const shortlistChip = el('[data-mobile-chip="shortlist"]');
 
-    // Booted from ?maxCrime=80&sort=best: active buttons, filtered map/summary/shortlist, and mobile Filters dot.
-    expect(window.location.search).toBe("?maxCrime=80&sort=best");
-    expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
+    // Booted from ?maxCrime=80&sort=rent: active buttons, filtered map/summary/shortlist, and mobile Filters dot.
+    expect(window.location.search).toBe("?maxCrime=80&sort=rent");
+    expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
     expect(crime80Btn.getAttribute("aria-pressed")).toBe("true");
     expect(filtersDot.hidden).toBe(false);
     expect(shortlistChip.textContent).toBe("Top areas (1)");
@@ -8371,7 +8371,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // Clearing Max crime to Any updates URL, hexagon properties, reachability count, shortlist count, and mobile Filters dot.
     crimeAnyBtn.click();
-    expect(window.location.search).toBe("?sort=best");
+    expect(window.location.search).toBe("?sort=rent");
     expect(filtersDot.hidden).toBe(true);
     expect(shortlistChip.textContent).toBe("Top areas (2)");
     expect(el(".reach-stat__value").textContent).toBe("2");
@@ -8382,7 +8382,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // Re-applying <=80 and clicking Reset restores defaults for both maxCrime and sort.
     crime80Btn.click();
-    expect(window.location.search).toBe("?maxCrime=80&sort=best");
+    expect(window.location.search).toBe("?maxCrime=80&sort=rent");
     expect(filtersDot.hidden).toBe(false);
 
     el(".header-action-btn--reset").click();
@@ -8392,8 +8392,8 @@ describe("station access mode and max access time app wiring", () => {
       payload: { ...full, requestId: resetIso.payload.requestId, cells: customCells },
     });
     expect(window.location.search).toBe("");
-    expect(bestBtn.getAttribute("aria-pressed")).toBe("false");
-    expect(el('[data-shortlist-sort="rent"]').getAttribute("aria-pressed")).toBe(
+    expect(cheapestBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(el('[data-shortlist-sort="best"]').getAttribute("aria-pressed")).toBe(
       "true",
     );
     expect(crimeAnyBtn.getAttribute("aria-pressed")).toBe("true");
@@ -8406,7 +8406,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     onceListeners.clear();
-    window.history.replaceState(null, "", "/?maxCrime=80&sort=best");
+    window.history.replaceState(null, "", "/?maxCrime=80&sort=rent");
 
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
@@ -8443,8 +8443,8 @@ describe("station access mode and max access time app wiring", () => {
       payload: { ...full, engineSource: "wasm", cells: cellsNoCrime },
     });
 
-    // maxCrime is dropped from URL while sort=best persists; crime filter row is hidden and hexes remain visible.
-    expect(window.location.search).toBe("?sort=best");
+    // maxCrime is dropped from URL while sort=rent persists; crime filter row is hidden and hexes remain visible.
+    expect(window.location.search).toBe("?sort=rent");
     expect(el(".shortlist-crime-filter").hidden).toBe(true);
     expect(el(".mobile-chip__dot").hidden).toBe(true);
     expect(el(".reach-stat__value").textContent).toBe("2");
@@ -8493,22 +8493,22 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(window.location.search).toBe("");
     expect(resetBtn.disabled).toBe(true);
-    expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
-
-    // Clicking Best match updates URL, enables Reset on a sort-only change, and survives a rent filter update.
-    bestBtn.click();
-    expect(window.location.search).toBe("?sort=best");
-    expect(resetBtn.disabled).toBe(false);
     expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Clicking Cheapest updates URL, enables Reset on a sort-only change, and survives a rent filter update.
+    cheapestBtn.click();
+    expect(window.location.search).toBe("?sort=rent");
+    expect(resetBtn.disabled).toBe(false);
+    expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
 
     rentSlider.value = "2100";
     rentSlider.dispatchEvent(new Event("input"));
-    expect(window.location.search).toBe("?rent=2100&sort=best");
-    expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(window.location.search).toBe("?rent=2100&sort=rent");
+    expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
 
     rentSlider.value = "4000";
     rentSlider.dispatchEvent(new Event("input"));
-    expect(window.location.search).toBe("?sort=best");
+    expect(window.location.search).toBe("?sort=rent");
     expect(resetBtn.disabled).toBe(false);
 
     // Clicking Fastest updates URL, keeps Reset enabled on a sort-only change, and survives a cutoff filter update.
@@ -8527,10 +8527,10 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe("?sort=commute");
     expect(resetBtn.disabled).toBe(false);
 
-    // Clicking Cheapest omits sort from the URL and disables Reset once all state is back at defaults.
-    cheapestBtn.click();
+    // Clicking Best match omits sort from the URL and disables Reset once all state is back at defaults.
+    bestBtn.click();
     expect(window.location.search).toBe("");
-    expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
     expect(resetBtn.disabled).toBe(true);
   });
 });
@@ -9538,18 +9538,18 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(rentSlider.value).toBe("30");
     expect(crimeSlider.value).toBe("10");
 
-    // Clicking a named preset updates the URL to ?sort=best&w=budget.
+    // Clicking a named preset updates the URL to ?w=budget.
     const budgetBtn = el(
       '[data-weight-preset="budget"]',
     ) as HTMLButtonElement;
     budgetBtn.click();
-    expect(window.location.search).toBe("?sort=best&w=budget");
+    expect(window.location.search).toBe("?w=budget");
     expect(budgetBtn.getAttribute("aria-pressed")).toBe("true");
 
     // Tuning a slider updates URL to a custom triple.
     commuteSlider.value = "50";
     commuteSlider.dispatchEvent(new Event("input"));
-    expect(window.location.search).toBe("?sort=best&w=50,60,15");
+    expect(window.location.search).toBe("?w=50,60,15");
 
     // Reset restores Balanced and clears URL query string.
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
@@ -9558,7 +9558,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     await route("demo", [h3Index, secondH3Index]);
     expect(window.location.search).toBe("");
     expect(resetBtn.disabled).toBe(true);
-    expect(el(".shortlist-weights").hidden).toBe(true);
+    expect(el(".shortlist-weights").hidden).toBe(false);
   });
 
   it("coerces w=safety to Balanced and hides Low crime when hasCrime is false", async () => {
@@ -9573,7 +9573,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     });
     await route("demo", [h3Index, secondH3Index]);
 
-    expect(window.location.search).toBe("?sort=best");
+    expect(window.location.search).toBe("");
     el(".shortlist-toggle").click();
     const safetyBtn = el(
       '[data-weight-preset="safety"]',
@@ -9694,10 +9694,9 @@ describe("Best match weights, export, and saved searches integration", () => {
     cutoffSlider.dispatchEvent(new Event("input"));
 
     el(".shortlist-toggle").click();
-    el('[data-shortlist-sort="best"]').click();
     el('[data-weight-preset="budget"]').click();
     expect(window.location.search).toBe(
-      "?cutoff=45&sort=best&w=budget&a=bank_monument",
+      "?cutoff=45&w=budget&a=bank_monument",
     );
 
     // Open Saved popover, save current search with custom name.
@@ -9740,7 +9739,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     await route("demo", [h3Index, secondH3Index]);
     expect(popover.hidden).toBe(true);
     expect(window.location.search).toBe(
-      "?cutoff=45&sort=best&w=budget&a=bank_monument",
+      "?cutoff=45&w=budget&a=bank_monument",
     );
 
     // Re-open Saved popover and delete the saved search.
@@ -10378,7 +10377,7 @@ describe("Best match weights, export, and saved searches integration", () => {
   });
 
   it("falls back when an applied search needs crime or cycling data that is missing", async () => {
-    storeSearch("?access=cycle&overlay=crime&maxCrime=50&sort=best&w=safety");
+    storeSearch("?access=cycle&overlay=crime&maxCrime=50&sort=commute&w=safety");
     await import("../src/main");
     const { requestId } = next("INIT");
     await reply({
@@ -10391,7 +10390,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     await route("demo", [h3Index, secondH3Index]);
 
     applyStoredSearch();
-    expect(window.location.search).toBe("?sort=best");
+    expect(window.location.search).toBe("?sort=commute");
     expect(requests[0]).toMatchObject({
       type: "COMPUTE_ISOCHRONE",
       payload: { accessMode: "walk" },

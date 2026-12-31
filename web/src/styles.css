@@ -4486,6 +4486,9 @@ select:focus-visible {
       calc(14px + env(safe-area-inset-left, 0px));
     gap: 8px;
     box-shadow: 0 -8px 28px rgba(20, 29, 38, 0.18);
+    /* Large text or a short screen can leave the list no height. */
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
@@ -4506,7 +4509,7 @@ select:focus-visible {
 
   .shortlist-list {
     gap: 5px;
-    overscroll-behavior-y: contain;
+    min-height: 6rem;
   }
 
   .shortlist-sort__btn {
@@ -5310,6 +5313,11 @@ select:focus-visible {
   .comparison-tray,
   .inspector-card {
     --sheet-low: 70dvh;
+  }
+
+  /* Scroll the whole sheet, as the controls fill most of it. */
+  .shortlist-list {
+    flex-shrink: 0;
   }
 }
 

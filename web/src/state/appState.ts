@@ -142,7 +142,7 @@ export function createInitialAppState(): AppState {
     officeDays: DEFAULT_OFFICE_DAYS,
     railcard: DEFAULT_RAILCARD,
     parkingGbp: DEFAULT_PARKING_GBP,
-    shortlistSort: "rent",
+    shortlistSort: "best",
     shortlistWeights: DEFAULT_SHORTLIST_WEIGHTS,
     overlayMode: "commute",
     showTransitLines: false,

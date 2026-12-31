@@ -629,7 +629,7 @@ export class ShortlistPanel {
   private expanded = false;
   private itemCount = 0;
   private lastItems: ShortlistArea[] = [];
-  private sortBy: ShortlistSortBy = "rent";
+  private sortBy: ShortlistSortBy = "best";
   private weights: ShortlistWeights = DEFAULT_SHORTLIST_WEIGHTS;
   private tuneExpanded = false;
   private maxCrimePer1k: number | null = null;
@@ -714,18 +714,18 @@ export class ShortlistPanel {
 
     this.sortBestBtn = document.createElement("button");
     this.sortBestBtn.type = "button";
-    this.sortBestBtn.className = "shortlist-sort__btn";
+    this.sortBestBtn.className = "shortlist-sort__btn is-active";
     this.sortBestBtn.dataset.shortlistSort = "best";
     this.sortBestBtn.textContent = "Best match";
-    this.sortBestBtn.setAttribute("aria-pressed", "false");
+    this.sortBestBtn.setAttribute("aria-pressed", "true");
     this.sortBestBtn.addEventListener("click", () => this.setSortBy("best"));
 
     this.sortCheapestBtn = document.createElement("button");
     this.sortCheapestBtn.type = "button";
-    this.sortCheapestBtn.className = "shortlist-sort__btn is-active";
+    this.sortCheapestBtn.className = "shortlist-sort__btn";
     this.sortCheapestBtn.dataset.shortlistSort = "rent";
     this.sortCheapestBtn.textContent = "Cheapest";
-    this.sortCheapestBtn.setAttribute("aria-pressed", "true");
+    this.sortCheapestBtn.setAttribute("aria-pressed", "false");
     this.sortCheapestBtn.addEventListener("click", () =>
       this.setSortBy("rent"),
     );
@@ -1063,7 +1063,7 @@ export class ShortlistPanel {
   }
 
   public reset(): void {
-    this.sortBy = "rent";
+    this.sortBy = "best";
     this.weights = DEFAULT_SHORTLIST_WEIGHTS;
     this.tuneExpanded = false;
     this.maxCrimePer1k = null;

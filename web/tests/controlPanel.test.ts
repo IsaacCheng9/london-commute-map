@@ -1716,9 +1716,9 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     // shortlistSort enables Reset without lighting up the Filters badge.
     expect(
-      hasNonDefaultFilters({ ...state, shortlistSort: "best" }),
+      hasNonDefaultFilters({ ...state, shortlistSort: "rent" }),
     ).toBe(false);
-    expect(hasNonDefaultState({ ...state, shortlistSort: "best" })).toBe(true);
+    expect(hasNonDefaultState({ ...state, shortlistSort: "rent" })).toBe(true);
 
     // School options relabel figures without filtering the map.
     expect(
