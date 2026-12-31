@@ -37,7 +37,7 @@ from commute_etl.neighbourhood import (
     read_neighbourhood_bin,
     serialize_neighbourhood_binary,
 )
-from commute_etl.places import Place, parse_places, serialize_places
+from commute_etl.places import parse_places, serialize_places
 from commute_etl.r2 import R2Config, R2Store
 from commute_etl.rents import RENTS_SCHEMA, read_rents_bin, write_rents_bin
 from commute_etl.snapshot import (
@@ -4526,6 +4526,11 @@ def test_places_file_must_match_its_neighbourhood_file(
     """Leave out a stale places.bin when copying, and refuse to publish one."""
     stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
     osm = _write_sample_osm(tmp_path / "mini.osm")
+    shop = (
+        '<node id="90" lat="51.5300" lon="-0.1250">'
+        '<tag k="shop" v="supermarket"/><tag k="name" v="Lidl"/></node></osm>'
+    )
+    osm.write_text(osm.read_text(encoding="utf-8").replace("</osm>", shop))
     nb_inputs = _write_sample_neighbourhood_inputs(tmp_path)
     snap_dir = tmp_path / "snap"
     built = build_snapshot(
@@ -4554,10 +4559,11 @@ def test_places_file_must_match_its_neighbourhood_file(
 
     # Change the names but no walking time, as when a school is renamed.
     places = parse_places(places_path.read_bytes(), nb_path.read_bytes())
-    renamed = {
-        column: [Place(51.5, -0.1, "New Name")] * len(row)
-        for column, row in places.items()
+    kinds = {
+        name: [place._replace(name="New Name") for place in kind]
+        for name, kind in places.kinds.items()
     }
+    renamed = places._replace(kinds=kinds)
     places_path.write_bytes(serialize_places(renamed, nb_path.read_bytes()))
     with pytest.raises(ValueError, match="does not match manifest placesSha256"):
         publish_snapshot(snapshot_dir=snap_dir, dry_run=True)
@@ -4573,6 +4579,17 @@ def test_places_file_must_match_its_neighbourhood_file(
     assert copy("no-manifest").places_sha256 == (
         hashlib.sha256(places_path.read_bytes()).hexdigest()
     )
+
+    # Lose a place, so that the names no longer lead to the walking times.
+    good = places_path.read_bytes()
+    kinds["supermarket_walk_mins"].clear()
+    bad = serialize_places(places._replace(kinds=kinds), nb_path.read_bytes())
+    places_path.write_bytes(bad)
+    manifest["placesSha256"] = hashlib.sha256(bad).hexdigest()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="another supermarket_walk_mins: 255"):
+        validate_snapshot_dir(snap_dir)
+    places_path.write_bytes(good)
 
     # Change neighbourhood.bin alone, as if it came from another build.
     manifest["placesSha256"] = hashlib.sha256(places_path.read_bytes()).hexdigest()

@@ -57,9 +57,10 @@ from commute_etl.nhs import (
 )
 from commute_etl.noise_flood import load_noise_flood
 from commute_etl.places import (
-    PLACE_COLUMNS,
+    NUM_NEAREST,
     SCHOOL_PHASES,
     Place,
+    PlaceTable,
     clean_name,
     osm_place,
     serialize_places,
@@ -529,6 +530,8 @@ class ParkPolygon:
     outer_ring: tuple[tuple[float, float], ...]
     inner_rings: tuple[tuple[tuple[float, float], ...], ...]
     place: Place
+    # Shared by the parts of a park that is mapped as one.
+    osm_id: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -583,6 +586,24 @@ class _SpatialPointGrid[T]:
         self._buckets[
             (math.floor(lat / self._lat_step), math.floor(lon / self._lon_step))
         ].append((lat, lon, payload))
+
+    def payloads(self) -> list[T]:
+        """Return every payload, in the order added for those at one point."""
+        return [payload for points in self._buckets.values() for *_, payload in points]
+
+    def nearest_each(self, lat: float, lon: float) -> list[tuple[T, float]]:
+        """Return each payload in range with its distance, nearest first."""
+        gx, gy = math.floor(lat / self._lat_step), math.floor(lon / self._lon_step)
+        best: dict[T, float] = {}
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for p_lat, p_lon, payload in self._buckets.get((gx + dx, gy + dy), ()):
+                    dist = haversine_m(lat, lon, p_lat, p_lon)
+                    if dist <= best.get(payload, self._max_dist_m):
+                        # Move it to the end, as `nearest` prefers later points.
+                        best.pop(payload, None)
+                        best[payload] = dist
+        return sorted(reversed(best.items()), key=lambda item: item[1])
 
     def nearest(self, lat: float, lon: float) -> tuple[float, T] | None:
         """Return `(distance_m, payload)` for the closest point in range."""
@@ -1783,6 +1804,7 @@ class _OsmAmenityHandler(osmium.SimpleHandler):
                         outer_ring=tuple(ring),
                         inner_rings=tuple(tuple(hole) for hole in inner_rings),
                         place=place,
+                        osm_id=osm_area.id,
                     )
                 )
         if shop or is_gym or is_gp or going_out:
@@ -2763,9 +2785,89 @@ def _build_point_grid[T](
 
 def _build_place_grid(places: Iterable[Place]) -> _SpatialPointGrid[Place]:
     """Index places by location, each carrying its own identity."""
+    exact = [place.rounded() for place in places]
     return _build_point_grid(
-        ((place.lat, place.lon, place) for place in places), OSM_MAX_DIST_M
+        ((place.lat, place.lon, place) for place in exact), OSM_MAX_DIST_M
     )
+
+
+# In December 2026 the parts of a common with one name had their middles up to
+# 2.6 km apart, and the nearest two parks with one name were 3.3 km apart.
+SAME_PARK_DIST_M = 3_000.0
+
+
+def _is_same_park(first: ParkPolygon, second: ParkPolygon) -> bool:
+    """Tell whether two outlines are of one park, so that it is listed once."""
+    if first.osm_id == second.osm_id:
+        return True
+    pins = first.place[:2], second.place[:2]
+    names = _plain_words(first.place.name), _plain_words(second.place.name)
+    if names[0] == names[1] and first.place.name:
+        # Some commons are mapped as several parks, with roads between them.
+        return haversine_m(*pins[0], *pins[1]) <= SAME_PARK_DIST_M
+    # A field with no name, or the park's in its own, is part of the park
+    # around it.
+    return (
+        not first.place.name
+        or not second.place.name
+        or names[0] in names[1]
+        or names[1] in names[0]
+    ) and (
+        _point_in_ring(*pins[0], second.outer_ring)
+        or _point_in_ring(*pins[1], first.outer_ring)
+    )
+
+
+def _nearest_parks(
+    lat: float,
+    lon: float,
+    grid: _SpatialPointGrid[Place],
+    parks: Mapping[Place, ParkPolygon],
+) -> list[tuple[int, Place]]:
+    """Return walking minutes and pins of the nearest parks, nearest first."""
+    parks_here = [
+        park
+        for park in parks.values()
+        if park.min_lat <= lat <= park.max_lat
+        and park.min_lon <= lon <= park.max_lon
+        and _point_in_ring(lat, lon, park.outer_ring)
+        and not any(_point_in_ring(lat, lon, hole) for hole in park.inner_rings)
+    ]
+    # Prefer a name when parks overlap, such as a wood in a common.
+    parks_here.sort(key=lambda park: not park.place.name)
+    found = [(park, 0.0) for park in parks_here]
+    found += [(parks[pin], dist) for pin, dist in grid.nearest_each(lat, lon)]
+    chosen: list[tuple[int, Place]] = []
+    for park, dist in found:
+        if not any(_is_same_park(park, parks[pin]) for _, pin in chosen):
+            chosen.append((_distance_to_walk_mins(dist), park.place))
+            if len(chosen) == NUM_NEAREST:
+                break
+    return chosen
+
+
+def check_places(table: NeighbourhoodTable, places: PlaceTable) -> None:
+    """Check that the nearest places give the published walking times.
+
+    Args:
+        table: The neighbourhood figures.
+        places: The places built with them.
+
+    Raises:
+        ValueError: If a place would contradict a figure.
+    """
+    for park_mins, parks in zip(table.park_walk_mins, places.parks, strict=False):
+        mins = [mins for mins, _ in parks] or [NO_DATA_U8]
+        if mins[0] != park_mins or mins != sorted(mins):
+            raise ValueError(f"places.bin has parks {mins} mins away, not {park_mins}")
+    for name, kind in places.kinds.items():
+        grid = _build_place_grid(kind)
+        # Looking up every area would take most of a minute.
+        for row in range(0, table.num_hexes, 10):
+            nearest = grid.nearest(*h3_int.cell_to_latlng(table.hex_h3_indices[row]))
+            mins = _distance_to_walk_mins(nearest[0]) if nearest else NO_DATA_U8
+            if mins != getattr(table, name)[row]:
+                raise ValueError(f"places.bin gives another {name}: {mins}")
 
 
 def load_nhs_lists(
@@ -2844,7 +2946,7 @@ def build_neighbourhood_table(
     broadband_performance_source: str | Path | None = DEFAULT_BROADBAND_PERFORMANCE_URL,
     cache_dir: Path | None = None,
     client: httpx.Client | None = None,
-) -> tuple[NeighbourhoodTable, dict[str, int], dict[str, list[Place | None]]]:
+) -> tuple[NeighbourhoodTable, dict[str, int], PlaceTable]:
     """Build an LCMN NeighbourhoodTable for target H3 Res-9 hexes.
 
     Args:
@@ -2863,7 +2965,7 @@ def build_neighbourhood_table(
 
     Returns:
         Tuple of `(NeighbourhoodTable, coverage_stats, places)`, where
-        `places` gives the place behind each walking time in the table.
+        `places` holds the places behind the walking times in the table.
 
     Raises:
         FileNotFoundError: If a configured local input file does not exist.
@@ -2894,9 +2996,8 @@ def build_neighbourhood_table(
             "hospital_hexes",
         )
     }
-    nearest_places: dict[str, list[Place | None]] = {name: [] for name in PLACE_COLUMNS}
     if not sorted_hexes:
-        return NeighbourhoodTable.empty(), stats, nearest_places
+        return NeighbourhoodTable.empty(), stats, PlaceTable({}, [])
 
     bounds = _hex_bounds(sorted_hexes)
     all_postcodes = (
@@ -2950,7 +3051,7 @@ def build_neighbourhood_table(
     )
     gp_grid = _build_place_grid(gps)
     hospital_grid = _build_place_grid(hospitals)
-    park_polys = amenities.park_polygons if amenities else ()
+    parks = {park.place: park for park in amenities.park_polygons} if amenities else {}
 
     schools = (
         load_ofsted_schools(
@@ -3052,7 +3153,6 @@ def build_neighbourhood_table(
     going_out_counts: dict[str, list[int]] = {name: [] for name in _V7_COLUMNS}
 
     place_layers: list[tuple[str, _SpatialPointGrid[Place], list[int], str | None]] = [
-        ("park_walk_mins", park_grid, park_mins, "park_hexes"),
         ("supermarket_walk_mins", super_grid, supermarket_mins, "supermarket_hexes"),
         ("gym_walk_mins", gym_grid, gym_mins, "gym_hexes"),
         ("school_walk_mins", school_grid, school_mins, "school_hexes"),
@@ -3064,6 +3164,7 @@ def build_neighbourhood_table(
         ),
         ("convenience_walk_mins", convenience_grid, convenience_mins, None),
     ]
+    places = PlaceTable({name: grid.payloads() for name, grid, *_ in place_layers}, [])
     for cell in sorted_hexes:
         lat, lon = h3_int.cell_to_latlng(cell)
         borough = ""
@@ -3083,22 +3184,12 @@ def build_neighbourhood_table(
         outcodes.append(outcode)
         council_tax_values.append(council_tax_gbp)
 
-        parks_here = [
-            poly.place
-            for poly in park_polys
-            if poly.min_lat <= lat <= poly.max_lat
-            and poly.min_lon <= lon <= poly.max_lon
-            and _point_in_ring(lat, lon, poly.outer_ring)
-            and not any(_point_in_ring(lat, lon, hole) for hole in poly.inner_rings)
-        ]
-        for column, grid, dest_mins, stat_key in place_layers:
+        nearest_parks = _nearest_parks(lat, lon, park_grid, parks)
+        places.parks.append(nearest_parks)
+        park_mins.append(nearest_parks[0][0] if nearest_parks else NO_DATA_U8)
+        stats["park_hexes"] += bool(nearest_parks)
+        for _, grid, dest_mins, stat_key in place_layers:
             nearest_place = grid.nearest(lat, lon)
-            if parks_here and column == "park_walk_mins":
-                # Prefer a name when parks overlap, such as a wood in a common.
-                named_first = max(parks_here, key=lambda place: bool(place.name))
-                nearest_place = (0.0, named_first)
-            # Take the name and the minutes from one result, so they agree.
-            nearest_places[column].append(nearest_place and nearest_place[1])
             dest_mins.append(
                 _distance_to_walk_mins(nearest_place[0])
                 if nearest_place is not None
@@ -3170,7 +3261,7 @@ def build_neighbourhood_table(
             **{name: tuple(counts) for name, counts in going_out_counts.items()},
         ),
         stats,
-        nearest_places,
+        places,
     )
 
 
@@ -3323,8 +3414,8 @@ def build_neighbourhood_snapshot(
             name: (_NO_DATA_BY_COLUMN[name],) * table.num_hexes for name in dropped
         }
         table = replace(table, **masked)
-        for name in places.keys() & set(dropped):
-            places[name] = [None] * table.num_hexes
+        for name in dropped:
+            places.kinds.pop(name, None)
     if resolved_version == NEIGHBOURHOOD_BIN_VERSION_V1:
         stats["school_hexes"] = 0
         stats["gp_hexes"] = 0

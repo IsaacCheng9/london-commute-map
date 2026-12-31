@@ -1,8 +1,10 @@
-"""Name the exact place behind each neighbourhood walking time (LCMP v2).
+"""Name the places behind each neighbourhood walking time (LCMP v3).
 
-`places.bin` holds one gzipped table of places, plus an index into it for each
-area and figure. It lists areas in the order of the `neighbourhood.bin` built
-with it, and carries that file's SHA-256 so that a stale pair is never used.
+`places.bin` holds one gzipped table of places, from which the website finds
+the nearest three of each kind. Parks need their boundaries for that, so it
+also holds each area's nearest three. It lists areas in the order of the
+`neighbourhood.bin` built with it, and carries that file's SHA-256 so that a
+stale pair is never used.
 The manifest carries the SHA-256 of `places.bin` itself, because two builds can
 have the same walking times but different names.
 """
@@ -14,16 +16,16 @@ import hashlib
 import struct
 import unicodedata
 import zlib
-from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
 PLACES_BIN_MAGIC = b"LCMP"
-PLACES_BIN_VERSION = 2
+PLACES_BIN_VERSION = 3
 # Magic, version, flags, areas, places, and neighbourhood.bin's SHA-256.
 PLACES_HEADER_STRUCT = struct.Struct("<4sHHII32s")
 MAX_PLACES_BYTES = 16 * 1024 * 1024
 
-# Follow the order of the walking times in neighbourhood.bin.
+# Follow the order of the walking times in neighbourhood.bin. Each place in the
+# table has a bit for every one that it counts for, by position here.
 PLACE_COLUMNS: tuple[str, ...] = (
     "park_walk_mins",
     "supermarket_walk_mins",
@@ -41,8 +43,9 @@ PLACE_COLUMNS: tuple[str, ...] = (
     "school_expected_secondary_walk_mins",
     "convenience_walk_mins",
 )
-# Later versions only append columns, so each version reads the first few.
+# Versions 1 and 2 have one place for each area and walking time instead.
 _NUM_COLUMNS_BY_VERSION = {1: 14, 2: 15}
+NUM_NEAREST = 3
 # Store a school's phase as its position here, where 0 means unknown.
 SCHOOL_PHASES: tuple[str, ...] = (
     "",
@@ -54,7 +57,8 @@ SCHOOL_PHASES: tuple[str, ...] = (
     "Special",
     "Alternative provision",
 )
-_COORD_SCALE = 100_000
+# OpenStreetMap's own precision, so that a walk is the same from the file.
+_COORD_DECIMALS = 7
 _MAX_NAME_BYTES = 255
 
 
@@ -70,6 +74,24 @@ class Place(NamedTuple):
     lon: float
     name: str = ""
     detail: int = 0
+
+    def rounded(self) -> Place:
+        """Move the place to where `places.bin` will say that it is."""
+        lat, lon = (round(coord, _COORD_DECIMALS) for coord in self[:2])
+        return self._replace(lat=lat, lon=lon)
+
+
+class PlaceTable(NamedTuple):
+    """Every place, by the walking times it counts for, and the nearest parks.
+
+    `kinds` has a list for each of `PLACE_COLUMNS` except the parks. Among
+    places at one point, such as schools with one postcode, the last is the
+    nearest. `parks` has up to `NUM_NEAREST` for each area, nearest first, each
+    with its walking minutes.
+    """
+
+    kinds: dict[str, list[Place]]
+    parks: list[list[tuple[int, Place]]]
 
 
 def clean_name(raw: str | None) -> str:
@@ -98,34 +120,35 @@ def osm_place(lat: float, lon: float, tags: Any, *, is_park: bool = False) -> Pl
     return Place(lat, lon, next(filter(None, names), ""))
 
 
-def serialize_places(
-    columns: Mapping[str, Sequence[Place | None]], neighbourhood_bytes: bytes
-) -> bytes:
-    """Serialise the place behind each walking time into `places.bin`.
+def serialize_places(table: PlaceTable, neighbourhood_bytes: bytes) -> bytes:
+    """Serialise places into `places.bin`.
 
     Args:
-        columns: Place for each area, or None, for each of `PLACE_COLUMNS`.
+        table: Places found for the areas of `neighbourhood_bytes`, in order.
         neighbourhood_bytes: The `neighbourhood.bin` built from the same
-            lookup, in the same area order.
+            places.
 
     Returns:
         Gzipped LCMP bytes, which are the same on every run.
 
     Raises:
-        ValueError: If the columns differ in length or list too many places.
+        ValueError: If there are too many places.
     """
-    rows = [columns[name] for name in PLACE_COLUMNS]
-    num_hexes = len(rows[0])
-    if any(len(row) != num_hexes for row in rows):
-        raise ValueError("LCMP columns differ in length")
-    places = sorted({place for row in rows for place in row if place is not None})
+    kinds: dict[Place, int] = {}
+    # Start with the longest list, as it has every school in its first order.
+    for name in sorted(table.kinds, key=lambda name: -len(table.kinds[name])):
+        for place in reversed(table.kinds[name]):
+            kinds[place] = kinds.get(place, 0) | 1 << PLACE_COLUMNS.index(name)
+    for nearest in table.parks:
+        for _, park in nearest:
+            kinds.setdefault(park, 0)
+    # Keep the order of places at one point, so that the nearest comes first.
+    places = sorted(kinds, key=lambda place: place[:2])
     if len(places) > 0xFFFF:
         raise ValueError(f"LCMP cannot index {len(places)} places")
-    index: dict[Place | None, int] = {
-        place: position for position, place in enumerate(places, start=1)
-    }
-    index[None] = 0
+    index = {place: position for position, place in enumerate(places, start=1)}
 
+    num_hexes = len(table.parks)
     out = bytearray(
         PLACES_HEADER_STRUCT.pack(
             PLACES_BIN_MAGIC,
@@ -136,13 +159,21 @@ def serialize_places(
             hashlib.sha256(neighbourhood_bytes).digest(),
         )
     )
-    for row in rows:
-        out += struct.pack(f"<{num_hexes}H", *(index[place] for place in row))
+    positions: list[int] = []
+    minutes: list[int] = []
+    for nearest in table.parks:
+        # Some areas have fewer parks in range.
+        gap = [0] * (NUM_NEAREST - len(nearest))
+        positions += [*(index[park] for _, park in nearest), *gap]
+        minutes += [*(mins for mins, _ in nearest), *gap]
+    out += struct.pack(f"<{len(positions)}H", *positions) + bytes(minutes)
     for coords in ([place.lat for place in places], [place.lon for place in places]):
         out += struct.pack(
-            f"<{len(places)}i", *(round(coord * _COORD_SCALE) for coord in coords)
+            f"<{len(places)}i",
+            *(round(coord * 10**_COORD_DECIMALS) for coord in coords),
         )
     out += bytes(place.detail for place in places)
+    out += struct.pack(f"<{len(places)}H", *(kinds[place] for place in places))
     for place in places:
         encoded = place.name.encode("utf-8")
         out.append(len(encoded))
@@ -151,9 +182,7 @@ def serialize_places(
     return gzip.compress(bytes(out), mtime=0)
 
 
-def parse_places(
-    data: bytes, neighbourhood_bytes: bytes
-) -> dict[str, tuple[Place | None, ...]]:
+def parse_places(data: bytes, neighbourhood_bytes: bytes) -> PlaceTable:
     """Parse and check a `places.bin` against its `neighbourhood.bin`.
 
     Args:
@@ -161,8 +190,8 @@ def parse_places(
         neighbourhood_bytes: Bytes of the `neighbourhood.bin` it names.
 
     Returns:
-        Place for each area, or None, for each of `PLACE_COLUMNS` that the
-        file's version has.
+        The places in the file. Versions 1 and 2 are checked too, but give an
+        empty table, because only the website still reads them.
 
     Raises:
         ValueError: If the file is malformed, or was built with a different
@@ -177,31 +206,59 @@ def parse_places(
         magic, version, flags, num_hexes, num_places, digest = (
             PLACES_HEADER_STRUCT.unpack_from(raw)
         )
-        num_columns = _NUM_COLUMNS_BY_VERSION.get(version)
-        if (magic, flags) != (PLACES_BIN_MAGIC, 0) or num_columns is None:
+        is_older = version in _NUM_COLUMNS_BY_VERSION
+        if (magic, flags) != (PLACES_BIN_MAGIC, 0) or not (
+            is_older or version == PLACES_BIN_VERSION
+        ):
             raise ValueError(f"Unsupported LCMP header: {magic!r} v{version}")
         if digest != hashlib.sha256(neighbourhood_bytes).digest():
             raise ValueError("places.bin belongs to a different neighbourhood.bin")
         offset = PLACES_HEADER_STRUCT.size
-        rows = []
-        for _ in range(num_columns):
-            rows.append(struct.unpack_from(f"<{num_hexes}H", raw, offset))
-            offset += 2 * num_hexes
-        lats = struct.unpack_from(f"<{num_places}i", raw, offset)
-        lons = struct.unpack_from(f"<{num_places}i", raw, offset + 4 * num_places)
-        details = struct.unpack_from(f"<{num_places}B", raw, offset + 8 * num_places)
-        offset += 9 * num_places
-        places: list[Place | None] = [None]
+
+        def read(count: int, code: str) -> tuple[int, ...]:
+            nonlocal offset
+            values = struct.unpack_from(f"<{count}{code}", raw, offset)
+            offset += struct.calcsize(f"<{count}{code}")
+            return values
+
+        per_hex = _NUM_COLUMNS_BY_VERSION.get(version, NUM_NEAREST)
+        positions = read(num_hexes * per_hex, "H")
+        minutes = () if is_older else read(num_hexes * per_hex, "B")
+        lats, lons = read(num_places, "i"), read(num_places, "i")
+        details = read(num_places, "B")
+        kinds = (0,) * num_places if is_older else read(num_places, "H")
+        places: list[Place] = []
         for lat, lon, detail in zip(lats, lons, details, strict=True):
             end = offset + 1 + raw[offset]
             name = raw[offset + 1 : end].decode("utf-8")
-            places.append(Place(lat / _COORD_SCALE, lon / _COORD_SCALE, name, detail))
+            lat, lon = (coord / 10**_COORD_DECIMALS for coord in (lat, lon))
+            places.append(Place(lat, lon, name, detail))
             offset = end
         if offset != len(raw):
             raise ValueError("LCMP length does not match its header")
-        return {
-            column: tuple(places[position] for position in row)
-            for column, row in zip(PLACE_COLUMNS, rows, strict=False)
-        }
+        if max(positions, default=0) > num_places:
+            raise ValueError("LCMP lists a place that it does not have")
+        if is_older:
+            return PlaceTable({}, [])
+        return PlaceTable(
+            {
+                # The first at one point is the nearest, so put it last.
+                name: [
+                    place
+                    for place, kind in zip(places[::-1], kinds[::-1], strict=True)
+                    if kind >> bit & 1
+                ]
+                for bit, name in enumerate(PLACE_COLUMNS)
+                if name != "park_walk_mins"
+            },
+            [
+                [
+                    (minutes[i], places[positions[i] - 1])
+                    for i in range(start, start + NUM_NEAREST)
+                    if positions[i]
+                ]
+                for start in range(0, len(positions), NUM_NEAREST)
+            ],
+        )
     except (struct.error, zlib.error, IndexError, UnicodeDecodeError) as exc:
         raise ValueError(f"Malformed LCMP data: {exc}") from exc

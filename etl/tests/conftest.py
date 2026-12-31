@@ -6,8 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from h3.api import basic_int as h3_int
 
 from commute_etl import neighbourhood, nhs
+from commute_etl.places import Place, PlaceTable
 
 
 def _row(width: int, cells: dict[int, str]) -> str:
@@ -86,3 +88,17 @@ def nhs_files(
     ):
         monkeypatch.setattr(nhs, minimum, 1)
     return files
+
+
+def nearest_place(
+    table: neighbourhood.NeighbourhoodTable,
+    places: PlaceTable,
+    name: str,
+    row: int = 0,
+) -> Place | None:
+    """Return the place that one of an area's walking times leads to."""
+    if name == "park_walk_mins":
+        return places.parks[row][0][1] if places.parks[row] else None
+    grid = neighbourhood._build_place_grid(places.kinds[name])
+    nearest = grid.nearest(*h3_int.cell_to_latlng(table.hex_h3_indices[row]))
+    return nearest[1] if nearest else None
