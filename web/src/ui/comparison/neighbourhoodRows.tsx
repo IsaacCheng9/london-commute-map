@@ -1,12 +1,15 @@
 /** List the rows for what each column's surroundings are like. */
-import type {
-  CrimeSummary,
-  NearestPlaces,
-  NeighbourhoodSummary,
-  PlaceKey,
+import { Fragment } from "react";
+import {
+  DEFAULT_SCHOOL_KEY,
+  type CrimeSummary,
+  type NearestPlaces,
+  type NeighbourhoodSummary,
+  type PlaceKey,
+  type SchoolKey,
 } from "../../worker/types";
 import type { Figure } from "../figure";
-import { airReading, explain, notes } from "../figureInfo";
+import { airReading, notes } from "../figureInfo";
 import { formatCrimeRank } from "../crime";
 import {
   floodNote,
@@ -14,10 +17,8 @@ import {
   noiseNote,
   noiseReading,
 } from "../noiseFlood";
-import { formatPlaceMins, placeFigure, showPlaces } from "../placeFigure";
-import { hold, make } from "../redraw";
-import { describeSchool, type SchoolTrigger } from "../schoolOptions";
-import { Built } from "./bridge";
+import { PlaceFigure, formatPlaceMins } from "../placeFigure";
+import { SchoolOptions, describeSchool } from "../schoolOptions";
 import type { Column } from "./columns";
 import type { ComparisonPanelViewState } from "./panel";
 import type { Row } from "./rows";
@@ -61,17 +62,20 @@ function Walks({
   readonly places: NearestPlaces | undefined;
 }) {
   return (
-    <Built
-      as="span"
-      className="comparison-cell__value"
-      build={(value) => {
-        walks.forEach(([key, text, spokenName], index) => {
-          if (index > 0) value.append(" / ");
-          value.append(placeFigure(key, text, `${spokenName} ${text}`));
-        });
-        showPlaces(value, places);
-      }}
-    />
+    <span className="comparison-cell__value">
+      {walks.map(([id, text, spokenName], index) => (
+        // The order never changes, even when another kind of school is shown.
+        <Fragment key={index}>
+          {index > 0 && " / "}
+          <PlaceFigure
+            id={id}
+            text={text}
+            spokenName={`${spokenName} ${text}`}
+            places={places}
+          />
+        </Fragment>
+      ))}
+    </span>
   );
 }
 
@@ -144,14 +148,15 @@ export function getNeighbourhoodNote(columns: readonly Column[]): string {
 export function listNeighbourhoodRows(
   view: ComparisonPanelViewState,
   columns: readonly Column[],
-  schoolTrigger: SchoolTrigger | undefined,
+  onSchoolChange: ((key: SchoolKey) => void) | undefined,
   getPlaces: GetPlaces | undefined,
 ): readonly (Row | false)[] {
+  const { schoolKey = DEFAULT_SCHOOL_KEY } = view;
   const schoolWalks = columns
     .map(({ exp }) => exp?.neighbourhood?.schoolWalks)
     .find(Boolean);
   const schoolLabel =
-    describeSchool(schoolWalks, view.schoolKey)?.label ?? "School";
+    describeSchool(schoolWalks, schoolKey)?.label ?? "School";
   const broadbandAndAir = columns.map(({ exp }) =>
     describeBroadbandAndAir(exp?.neighbourhood),
   );
@@ -189,20 +194,25 @@ export function listNeighbourhoodRows(
       {
         metric: "school-health",
         label: `${schoolLabel} / GP / Hospital`,
-        buildLabel: (label) => {
-          const button = schoolWalks && schoolTrigger?.(schoolWalks);
-          label.append(
-            make("span", "", schoolLabel),
-            button ? hold(button) : "",
-            " / GP / Hospital",
-          );
-          explain(label, notes.services);
-        },
+        note: notes.services,
+        labelContent: (
+          <>
+            <span>{schoolLabel}</span>
+            {schoolWalks && onSchoolChange && (
+              <SchoolOptions
+                walks={schoolWalks}
+                schoolKey={schoolKey}
+                onChange={onSchoolChange}
+              />
+            )}
+            {" / GP / Hospital"}
+          </>
+        ),
       },
       columns,
       ["schoolWalks", "gpWalkMins", "hospitalWalkMins"],
       (area) => {
-        const school = describeSchool(area.schoolWalks, view.schoolKey);
+        const school = describeSchool(area.schoolWalks, schoolKey);
         return [
           [school?.key, school?.value ?? "\u2014", `${school?.label}`],
           ["gp", formatWalk(area.gpWalkMins), "GP"],
