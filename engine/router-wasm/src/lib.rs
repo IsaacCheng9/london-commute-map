@@ -71,8 +71,8 @@ impl SearchKey {
     }
 }
 
-/// Keep enough searches for two workplaces and every quick trip at once.
-const MAX_KEPT_SEARCHES: usize = 24;
+/// Keep enough for two workplaces at every time, and for every quick trip.
+const MAX_KEPT_SEARCHES: usize = 48;
 
 /// The journeys planned from every station, and how long they take.
 type SearchResult = (RaptorResult, MonteCarloStationResult);
@@ -154,7 +154,7 @@ impl WasmRouter {
     }
 
     /// Find the time from every station, unless a recent search did. Drop the
-    /// least recent search to make room.
+    /// least recent to make room, but first the quick ones without delays.
     fn search(&self, key: SearchKey) -> Result<Rc<SearchResult>, String> {
         let mut kept = self.searches.borrow_mut();
         let entry = if let Some(found) = kept.iter().position(|(other, _)| *other == key) {
@@ -171,7 +171,8 @@ impl WasmRouter {
             )
             .map_err(|e| e.to_string())?;
             if kept.len() == MAX_KEPT_SEARCHES {
-                kept.remove(0);
+                let quick = kept.iter().position(|(other, _)| other.num_draws == 0);
+                kept.remove(quick.unwrap_or(0));
             }
             (key, Rc::new(result))
         };
@@ -989,7 +990,7 @@ mod tests {
         WINDOW_WEEKDAY_PM, WalkTable,
     };
 
-    use super::{MAX_KEPT_SEARCHES, WasmRouter};
+    use super::{MAX_KEPT_SEARCHES, SearchKey, WasmRouter};
 
     #[test]
     fn kept_searches_match_fresh_ones() {
@@ -1059,6 +1060,23 @@ mod tests {
         }
         // A new walking limit needs no search, so only these four are kept.
         assert_eq!(router.searches.borrow().len(), 4);
+
+        // Drop the quick searches first, so an area's own stay ready.
+        let kept_draws = || -> Vec<u16> {
+            let kept = router.searches.borrow();
+            kept.iter().map(|(key, _)| key.num_draws).collect()
+        };
+        let (slow, _) = router.searches.borrow()[0];
+        for time_mins in 541..541 + MAX_KEPT_SEARCHES as u16 {
+            let key = SearchKey {
+                time_mins,
+                num_draws: 0,
+                ..slow
+            };
+            router.search(key).unwrap();
+        }
+        assert_eq!(kept_draws().len(), MAX_KEPT_SEARCHES);
+        assert_eq!(kept_draws().iter().filter(|draws| **draws > 0).count(), 4);
 
         for time in 541..541 + MAX_KEPT_SEARCHES as u16 {
             map(&router, kgx, time, 30);
