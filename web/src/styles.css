@@ -250,6 +250,11 @@ body {
   border: 1px solid var(--border-hairline);
 }
 
+/* Phones hide the panel's own pill inside the filters. */
+.map-top-pills > .pill--demo {
+  display: none;
+}
+
 .pill--status {
   background: transparent;
   color: var(--ink-subtle);
@@ -4965,6 +4970,15 @@ select:focus-visible {
     align-items: flex-start;
     gap: 6px;
     max-width: none;
+  }
+
+  .map-top-pills > .pill--demo:not([hidden]) {
+    display: inline-flex;
+    padding: 6px 12px;
+    background: var(--bg-surface);
+    box-shadow: 0 6px 20px rgba(20, 29, 38, 0.12);
+    font-size: 0.74rem;
+    letter-spacing: normal;
   }
 
   .app-shell--inspector-open .map-top-pills {

@@ -276,6 +276,15 @@ describe("application routing and map interactions", () => {
     vi.unstubAllGlobals();
   });
 
+  it("says over the map when its figures are made up", async () => {
+    const pill = el(".map-top-pills > .pill--demo");
+    expect(pill.hidden).toBe(false);
+    expect(pill.textContent).toBe("Demo mode: made-up figures");
+    el(".horizon-pill[data-mode=\"p50\"], .mobile-chip--horizon").click();
+    await route("wasm");
+    expect(pill.hidden).toBe(true);
+  });
+
   it("draws the hexes once when the basemap never finishes loading", () => {
     expect(addLayer).toHaveBeenCalledTimes(11);
     expect(features()[0]?.h3Index).toBe(h3Index);
