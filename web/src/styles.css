@@ -4391,15 +4391,24 @@ select:focus-visible {
 
   .comparison-col__select {
     white-space: normal;
+    overflow-wrap: normal;
     margin: 0;
     padding: 0;
   }
 
-  /* Give the name the full width, so it doesn't break in the middle. */
-  .comparison-col__head {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
+  /* Clip a long word or name, as the cross beside it needs room to tap. */
+  .comparison-col__select > span {
+    display: -webkit-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  .comparison-col__remove {
+    width: 24px;
+    height: 32px;
+    margin-right: -3px;
   }
 
   /* The buttons beside it leave too little room for one line. */
@@ -4451,6 +4460,16 @@ select:focus-visible {
   .header-action-btn {
     padding: 4px 9px;
     min-height: 28px;
+  }
+}
+
+/* Too narrow to fit three names beside their crosses without clipping them. */
+@media (max-width: 359px) {
+  tr:has(.comparison-col ~ .comparison-col ~ .comparison-col)
+    .comparison-col__head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
   }
 }
 

@@ -641,9 +641,7 @@ export class ComparisonPanel {
 
     const subtitleParts: string[] = [
       ...(flats ? [`${flats} ${flats === 1 ? "flat" : "flats"}`] : []),
-      ...(areas || !flats
-        ? [`${areas} of ${MAX_COMPARED_HEXES} ${flats ? "areas" : "pinned"}`]
-        : []),
+      ...(areas && flats ? [`${areas} of ${MAX_COMPARED_HEXES} areas`] : []),
       formatRentBedroomShortLabel(view.rentBedrooms),
       view.trip === "evening" ? "Weekday Evening" : "Weekday Morning",
     ];
@@ -861,7 +859,9 @@ export class ComparisonPanel {
       selectBtn.className = "comparison-col__select";
       selectBtn.dataset.hexId = entry.hexId;
       selectBtn.id = `column-select-${id}`;
-      selectBtn.textContent = entry.name;
+      const nameEl = document.createElement("span");
+      nameEl.textContent = entry.name;
+      selectBtn.append(nameEl);
       selectBtn.title = `Inspect ${label}`;
       if (repeated) selectBtn.setAttribute("aria-label", label);
       if (view.selectedHexId === entry.hexId) {

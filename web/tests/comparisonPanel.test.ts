@@ -247,6 +247,10 @@ describe("ComparisonPanel", () => {
     );
     const tray = root.querySelector<HTMLElement>("#comparison-tray")!;
     expect(tray.hidden).toBe(false);
+    // The button above already counts the areas.
+    expect(tray.querySelector(".comparison-tray__subtitle")!.textContent).toBe(
+      "1-bed \u00b7 Weekday Morning",
+    );
 
     // P90 row is marked active and Stratford (26 min) is highlighted best.
     const p90Row = tray.querySelector('tr[data-metric="p90"]')!;
@@ -758,6 +762,9 @@ describe("ComparisonPanel", () => {
       onToggleOpen: vi.fn(),
     });
     panel.update(view);
+    expect(root.querySelector(".comparison-tray__subtitle")!.textContent).toBe(
+      "1 flat \u00b7 1 of 3 areas \u00b7 1-bed \u00b7 Weekday Morning",
+    );
     const area = () =>
       root.querySelectorAll<HTMLElement>(".comparison-col__select")[1]!;
     area().focus();

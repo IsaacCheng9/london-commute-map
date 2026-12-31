@@ -58,6 +58,13 @@ describe("WelcomeGuide", () => {
     return new WelcomeGuide(document.body, onExample);
   }
 
+  it("names every kind of transport, as the filters don't", () => {
+    mount();
+    expect(guide().textContent).toContain(
+      "the Tube, Elizabeth line, Overground, DLR, National Rail, high-speed trains, trams, River Bus and buses",
+    );
+  });
+
   it("labels the dialog and focuses its title first", () => {
     mount();
     const title = document.getElementById(

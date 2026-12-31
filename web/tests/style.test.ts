@@ -92,6 +92,15 @@ it("leaves controls that do nothing on paper off the printed page", async () => 
   );
 });
 
+it("clips long names beside a cross that is easy to tap on phones", async () => {
+  const css = await readStylesCss();
+  const phone = css.split("  .comparison-col__remove {")[1];
+  expect(phone).toMatch(/^\s*width: 24px;\s*height: 32px;/);
+  expect(css).toMatch(
+    /\.comparison-col__select > span \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*-webkit-line-clamp: 3;/,
+  );
+});
+
 it("keeps the comparison where it was after printing", async () => {
   expect(await readStylesCss()).toMatch(
     /\.comparison-table-wrap \{[^}]*overflow-anchor: none;/,
