@@ -5893,12 +5893,17 @@ select:focus-visible {
 
 .welcome-guide__footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 10px 28px;
   border-top: 1px solid var(--border-hairline);
   color: var(--ink-secondary);
+}
+
+.welcome-guide__footer a {
+  color: inherit;
 }
 
 .welcome-guide__open {

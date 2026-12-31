@@ -5,6 +5,7 @@ import maplibregl, {
 } from "maplibre-gl";
 import { tidyAreaName } from "../ui/areaName";
 import { formatHousing } from "../ui/housing";
+import { MADE_BY_HTML } from "../ui/madeBy";
 import { matchLineLiveStatus, type LineLiveStatus } from "../ui/tflStatus";
 import {
   EMPTY_TRANSIT_NETWORK,
@@ -930,7 +931,13 @@ export class CommuteMapController {
       this.map.removeControl(this.scaleControl);
     }
 
-    this.attributionControl = new maplibregl.AttributionControl({ compact });
+    this.attributionControl = new maplibregl.AttributionControl({
+      compact,
+      // In between, the longer line would run further under the buttons beside
+      // it.
+      customAttribution:
+        compact || window.innerWidth >= 1100 ? MADE_BY_HTML : undefined,
+    });
     this.map.addControl(this.attributionControl, "bottom-right");
     if (compact) {
       this.scheduleCompactAttributionCollapse();

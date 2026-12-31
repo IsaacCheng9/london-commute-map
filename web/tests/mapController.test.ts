@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommuteMapController } from "../src/map/mapController";
+import { MADE_BY_HTML } from "../src/ui/madeBy";
 import {
   buildTflStatusSnapshot,
   parseTflStatusResponse,
@@ -9,7 +10,7 @@ import type { HexFeatureProperties } from "../src/map/hexLayer";
 import type { TransitMode } from "../src/worker/types";
 
 const mockState = vi.hoisted(() => {
-  const attributionCalls: Array<{ compact?: boolean } | undefined> = [];
+  const attributionCalls: unknown[] = [];
   const scaleCalls: Array<{ maxWidth?: number; unit?: string } | undefined> =
     [];
   const removedControls: unknown[] = [];
@@ -265,7 +266,12 @@ describe("CommuteMapController attribution and scale controls", () => {
       onPinDropped: vi.fn(),
     });
 
-    expect(mockState.attributionCalls).toEqual([{ compact: true }]);
+    expect(mockState.attributionCalls).toMatchObject([
+      {
+        compact: true,
+        customAttribution: expect.stringContaining("Isaac Cheng</a>"),
+      },
+    ]);
     expect(mockState.scaleCalls).toEqual([{ maxWidth: 72, unit: "metric" }]);
 
     const attrib = container.querySelector<HTMLElement>(
@@ -335,7 +341,7 @@ describe("CommuteMapController attribution and scale controls", () => {
       onPinDropped: vi.fn(),
     });
 
-    expect(mockState.attributionCalls).toEqual([{ compact: false }]);
+    expect(mockState.attributionCalls).toMatchObject([{ compact: false }]);
     expect(mockState.scaleCalls).toEqual([{ maxWidth: 110, unit: "metric" }]);
 
     const attrib = container.querySelector<HTMLElement>(
@@ -343,6 +349,26 @@ describe("CommuteMapController attribution and scale controls", () => {
     )!;
     expect(attrib.hasAttribute("open")).toBe(true);
 
+    controller.dispose();
+  });
+
+  it.each([
+    { width: 769, credit: undefined },
+    { width: 1099, credit: undefined },
+    { width: 1100, credit: MADE_BY_HTML },
+  ])("credits the developer beside the map's sources only where the line fits: $width px", ({
+    width,
+    credit,
+  }) => {
+    vi.stubGlobal("innerWidth", width);
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+
+    expect(mockState.attributionCalls).toEqual([
+      { compact: false, customAttribution: credit },
+    ]);
     controller.dispose();
   });
 
@@ -381,7 +407,7 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(queriedMedia).toContain(
       "(max-width: 768px), (hover: none) and (pointer: coarse)",
     );
-    expect(mockState.attributionCalls).toEqual([{ compact: false }]);
+    expect(mockState.attributionCalls).toMatchObject([{ compact: false }]);
     expect(mockState.scaleCalls).toEqual([{ maxWidth: 110, unit: "metric" }]);
 
     // Rotating to portrait / matching compact query swaps to compact attribution and collapses immediately.
@@ -390,7 +416,7 @@ describe("CommuteMapController attribution and scale controls", () => {
       cb({ matches: true } as MediaQueryListEvent);
     }
     expect(mockState.removedControls).toHaveLength(2);
-    expect(mockState.attributionCalls).toEqual([
+    expect(mockState.attributionCalls).toMatchObject([
       { compact: false },
       { compact: true },
     ]);
@@ -412,7 +438,7 @@ describe("CommuteMapController attribution and scale controls", () => {
     for (const cb of changeListeners) {
       cb({ matches: false } as MediaQueryListEvent);
     }
-    expect(mockState.attributionCalls).toEqual([
+    expect(mockState.attributionCalls).toMatchObject([
       { compact: false },
       { compact: true },
       { compact: false },

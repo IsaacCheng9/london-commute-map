@@ -1,4 +1,5 @@
 import { COMMUTE_LEGEND_STOPS } from "../map/hexLayer";
+import { MADE_BY_HTML } from "./madeBy";
 
 export const WELCOME_SEEN_STORAGE_KEY = "lcm.welcomeSeen.v1";
 
@@ -113,6 +114,7 @@ function guideHtml(): string {
       </div>
     </div>
     <footer class="welcome-guide__footer">
+      <small>${MADE_BY_HTML}</small>
       <button type="button" class="welcome-guide__open">Back to the map</button>
     </footer>`;
 }

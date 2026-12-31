@@ -58,6 +58,15 @@ describe("WelcomeGuide", () => {
     return new WelcomeGuide(document.body, onExample);
   }
 
+  it("credits the developer beside the way back to the map", () => {
+    mount();
+    const credit = el(".welcome-guide__footer small");
+    expect(credit.textContent).toBe("Made by Isaac Cheng");
+    expect(credit.querySelector("a")!.href).toBe(
+      "https://github.com/IsaacCheng9",
+    );
+  });
+
   it("names every kind of transport, as the filters don't", () => {
     mount();
     expect(guide().textContent).toContain(
