@@ -30,9 +30,11 @@ function ask(controller = new AbortController()) {
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 /** Load the list of tiles, which shows how fast the connection is. */
-async function loadList(duration: number) {
+async function loadList(duration?: number) {
   vi.spyOn(performance, "getEntriesByName").mockImplementation((name) =>
-    name === ARCHIVE ? [{ duration } as PerformanceEntry] : [],
+    name === ARCHIVE && duration !== undefined
+      ? [{ duration } as PerformanceEntry]
+      : [],
   );
   await load({ url: `pmtiles://${ARCHIVE}`, type: "json" }, new AbortController());
   fetched.mockClear();
@@ -81,7 +83,7 @@ beforeEach(async () => {
 
 it("fetches the street map after the first map's data on a slow connection", async () => {
   const worker = await start();
-  await loadList(690);
+  await loadList(500);
   const tile = ask();
   await settle();
   expect(fetched).not.toHaveBeenCalled();
@@ -94,8 +96,16 @@ it("fetches the street map after the first map's data on a slow connection", asy
 
 it("fetches the street map at once on a fast connection", async () => {
   await start();
-  await loadList(180);
+  await loadList(499);
   await expect(ask()).resolves.toEqual({ data: TILE });
+});
+
+it("waits when the browser didn't time the connection", async () => {
+  await start();
+  await loadList();
+  void ask();
+  await settle();
+  expect(fetched).not.toHaveBeenCalled();
 });
 
 it("shows the streets when the worker fails", async () => {

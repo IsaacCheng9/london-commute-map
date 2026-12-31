@@ -57,7 +57,7 @@ The first map waits only for the engine, `manifest.json` and the [four core file
 
 - Until the first three arrive, panels say that they are loading, and a map that needs them says `Updating…`.
 - A snapshot whose manifest has no usable `stationAreas` loads the first three before the first map, because cycling times help to place its stations.
-- On a slow connection, the street map waits for the core files and the engine, so that it doesn't slow them down. A connection counts as slow if the small file that lists the map's tiles takes 400 ms or more. The tiles then load as soon as the core files arrive or fail, or after 10 seconds, whichever comes first. OpenStreetMap's tiles don't wait.
+- On a slow connection, the street map waits for the core files and the engine, so that it doesn't slow them down. A connection counts as slow if the small file that lists the map's tiles takes 500 ms or more. The tiles then load as soon as the core files arrive or fail, or after 10 seconds, whichever comes first. OpenStreetMap's tiles don't wait.
 - The cycling, crime and neighbourhood files have 30 seconds to arrive, and the page goes without any that take longer.
 - When the manifest lists `compactFiles`, the worker downloads the smaller [compact copies](../etl/README.md#compact-copies), restores them and checks their SHA-256. If one is missing or wrong, it downloads the original, and if that is wrong too, the file counts as failed.
 - Who lives near each area comes with the site instead ([`people.json`](../etl/README.md#who-lives-nearby), about 300 KB), so any snapshot works with it. It loads when an area is opened or compared. If that fails, the figures are left out and the next drawing tries again.

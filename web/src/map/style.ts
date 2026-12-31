@@ -16,8 +16,11 @@ const IS_CITY_OR_TOWN: ExpressionSpecification = [
   false,
 ];
 
-/** The list of tiles takes about 180 ms at 12 Mbit/s, and 690 on slow 4G. */
-const SLOW_LIST_MS = 400;
+/**
+ * The list of tiles takes about 100 ms on home broadband, 410 at 50 Mbit/s with
+ * long delays, and 690 on slow 4G.
+ */
+const SLOW_LIST_MS = 500;
 /** Longer than the first map's data takes on slow 4G, in milliseconds. */
 const LONGEST_TILE_WAIT_MS = 10_000;
 
