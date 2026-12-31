@@ -1081,6 +1081,10 @@ export type WorkerResponse =
       readonly notice?: string;
     })
   | {
+      /** Sent once the first map's files are here, before the engine starts. */
+      readonly type: "FILES_READY";
+    }
+  | {
       readonly type: "EXTRAS_READY";
       /** Missing if the engine failed, so the page starts again. */
       readonly extras?: SnapshotExtras;

@@ -3,6 +3,7 @@ import maplibregl, {
   type StyleSpecification,
 } from "maplibre-gl";
 import { Protocol } from "pmtiles";
+import { loadStreetTiles, streetTilesAllowed } from "./streetTiles";
 
 /** The names of towns and districts, which the map's colours go under. */
 export const PLACE_NAMES_LAYER_ID = "places-labels";
@@ -15,6 +16,9 @@ const IS_CITY_OR_TOWN: ExpressionSpecification = [
   false,
 ];
 
+/** Longer than the first map's data takes on slow 4G, in milliseconds. */
+const LONGEST_TILE_WAIT_MS = 10_000;
+
 let pmtilesProtocolRegistered = false;
 
 /**
@@ -25,7 +29,15 @@ export function registerPmtilesProtocol(): void {
     return;
   }
   const protocol = new Protocol();
-  maplibregl.addProtocol("pmtiles", protocol.tile);
+  maplibregl.addProtocol("pmtiles", async (request, controller) => {
+    // Let the list of tiles through, as it is small and they need it first.
+    if (request.type !== "json") await streetTilesAllowed;
+    // Skip any tile that the map moved away from in the meantime.
+    controller.signal.throwIfAborted();
+    return protocol.tile(request, controller);
+  });
+  // Show the streets even if the data stalls.
+  setTimeout(loadStreetTiles, LONGEST_TILE_WAIT_MS);
   pmtilesProtocolRegistered = true;
 }
 

@@ -1,4 +1,5 @@
 import type { CommuteMapController } from "../map/mapController";
+import { loadStreetTiles } from "../map/streetTiles";
 import { chooseAccess, type SnapshotExtras } from "../worker/types";
 import type { RouterWorkerClient } from "../worker/workerClient";
 import type { RecomputeOptions } from "./areaDetails";
@@ -31,7 +32,7 @@ export interface StartUpNeeds {
   >;
   readonly workerClient: Pick<
     RouterWorkerClient,
-    "init" | "onBusesReady" | "onExtrasReady"
+    "init" | "onBusesReady" | "onExtrasReady" | "onFilesReady"
   >;
   readonly mapController: Pick<
     CommuteMapController,
@@ -67,6 +68,7 @@ export function createStartUp({
   // Whether the cycling, crime and neighbourhood files are still on their way.
   let extrasLoading = false;
 
+  workerClient.onFilesReady(loadStreetTiles);
   workerClient.onBusesReady((available: boolean) => {
     if (available) {
       setState({
@@ -169,6 +171,9 @@ export function createStartUp({
         routingError: `Routing engine unavailable: ${detail}`,
       });
       refreshControlPanel();
+    } finally {
+      // The demo and failures have no files to wait for.
+      loadStreetTiles();
     }
   }
 
