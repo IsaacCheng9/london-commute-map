@@ -5,9 +5,9 @@
 use router_core::fixtures::TimetableBuilder;
 use router_core::monte_carlo::{Xoshiro256StarStar, plan_and_simulate};
 use router_core::raptor::{
-    CHOICE_MINS, DEFAULT_MAX_ROUNDS, QueryMode, RaptorQuery, SAME_STOP_BUS_TRANSFER_MINS,
-    SAME_STOP_RAIL_TRANSFER_MINS, TRIP_CANCELLED, UNREACHABLE, run_raptor,
-    run_raptor_first_arrival, time_day,
+    CHOICE_MINS, DEFAULT_MAX_ROUNDS, JourneyLeg, LegKind, QueryMode, RaptorQuery,
+    SAME_STOP_BUS_TRANSFER_MINS, SAME_STOP_RAIL_TRANSFER_MINS, TRIP_CANCELLED, UNREACHABLE,
+    run_raptor, run_raptor_first_arrival, time_day,
 };
 use router_core::snapshot::{
     DelayTable, NO_DELAY_PROFILE, NOT_SERVED, Timetable, TransitMode, WINDOW_WEEKDAY_AM,
@@ -441,9 +441,34 @@ fn a_late_journey_can_use_a_stop_that_nobody_could_start_from() {
     assert_eq!(late[usize::from(home)], 65);
 }
 
+/// Return when the legs of a journey leave its first stop and reach its last,
+/// after checking that each ride leaves once people can be there.
+fn leg_times(legs: &[JourneyLeg]) -> (u16, u16) {
+    let mut leave = None;
+    let (mut now, mut walked) = (0, 0);
+    for leg in legs {
+        if let (Some(departure), Some(arrival)) = (leg.departure_mins, leg.arrival_mins) {
+            leave = leave.or(Some(departure - walked));
+            assert!(
+                now + walked <= departure && departure <= arrival,
+                "{legs:?}"
+            );
+            (now, walked) = (arrival, 0);
+        } else {
+            walked += leg.duration_mins;
+        }
+    }
+    (leave.expect("a ride"), now + walked)
+}
+
 #[test]
 fn a_day_without_delays_goes_as_planned() {
     let mut rng = Xoshiro256StarStar::seed_from_u64(11);
+    let delays = DelayTable {
+        flags: 0,
+        p_cancel_bps: vec![],
+        delay_quantiles_s: vec![],
+    };
     for network in 0..DELAY_FREE_NETWORKS {
         let tt = build_random_network(&mut rng);
         let target = [rng.next_bounded_u16(STOPS)];
@@ -456,9 +481,18 @@ fn a_day_without_delays_goes_as_planned() {
                     max_rounds,
                     window_mask: WINDOW_WEEKDAY_AM,
                 };
-                let planned = run_raptor(&tt, &query).unwrap().durations;
+                let planned = run_raptor(&tt, &query).unwrap();
                 let day = time_day(&tt, &query, &vec![0; tt.num_trips()]).unwrap();
-                assert_eq!(day, planned, "network {network}, {mode:?}, {max_rounds}");
+                let context = format!("network {network}, {mode:?}, {max_rounds} rides");
+                assert_eq!(day, planned.durations, "{context}");
+                for stop in 0..STOPS {
+                    let legs = planned.reconstruct_legs(stop, &tt, &delays);
+                    if legs.iter().any(|leg| leg.kind == LegKind::Transit) {
+                        let leave = planned.departures[usize::from(stop)];
+                        let arrive = leave + planned.durations[usize::from(stop)];
+                        assert_eq!(leg_times(&legs), (leave, arrive), "{context}");
+                    }
+                }
             }
         }
     }
