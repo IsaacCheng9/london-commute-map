@@ -227,8 +227,8 @@ beforeEach(() => {
       };
       if (message.type === "INIT") {
         const { requestId } = message;
-        const ready = { engineSource, hasBuses, hasDrives: true, ...extras };
-        reply({ type: "INIT_READY", requestId, ...ready });
+        const has = { hasBuses, hasDrives: true, hasPlaces: true };
+        reply({ type: "INIT_READY", requestId, engineSource, ...has, ...extras });
       } else if (message.type === "COMPUTE_ISOCHRONE") {
         const found = engine.computeIsochrone(message.payload);
         const payload = { ...found, engineSource };
@@ -245,7 +245,7 @@ beforeEach(() => {
         reply({ type: "BACKUPS_RESULT", requestId, workplaces: [], edgeMins: 360 });
       } else if (message.type === "NEAREST_PLACES") {
         const { requestId, h3Indexes } = message;
-        const near = { park: { name: "Green Park", lat: 51.5, lng: -0.14 } };
+        const near = { park: { name: "Green Park", lat: 51.5, lng: -0.14, mins: 20 } };
         const places = Object.fromEntries(h3Indexes.map((id) => [id, near]));
         reply({ type: "NEAREST_PLACES_RESULT", requestId, places });
       } else if (message.type === "LAST_TRAINS") {
@@ -871,14 +871,30 @@ it("leaves unfolded filters alone when adding a place", async () => {
 
 const COMPARING = `&cmp=${hatfield},${stratford}`;
 it.each([
-  ["walk", "Gym 6m", "3m / 6m", "16m / 4m / 30m", false],
-  ["walk,drive", "Gym 6m", "3m / 6m", "9m drive / 4m / 12m drive", true],
-] as const)("times places nearby for access by %s", async (access, gym, parks, health, drives) => {
+  {
+    access: "walk",
+    amenities: "Park 20m \u00b7 Supermarket 25m \u00b7 Convenience store 1m \u00b7 Gym 6m",
+    services: "School (Good+) 16m",
+    hospital: "Hospital 30m",
+    cells: ["20m / 6m", "25m / 1m", "16m / 4m / 30m"],
+    box: "Hyde Park 20m",
+    drives: false,
+  },
+  {
+    access: "walk,drive",
+    amenities: "Park 10m drive \u00b7 Supermarket 11m drive \u00b7 Convenience store 1m \u00b7 Gym 6m",
+    services: "School (Good+) 9m drive",
+    hospital: "Hospital 12m drive",
+    cells: ["10m drive / 6m", "11m drive / 1m", "9m drive / 4m / 12m drive"],
+    box: "Hyde Park 20m walk \u00b7 10m drive",
+    drives: true,
+  },
+])("times places nearby for access by $access", async ({ access, amenities, services, hospital, cells, box, drives }) => {
   const explain = engine.explainHex.bind(engine);
   const neighbourhood = {
-    parkWalkMins: 3,
+    parkWalkMins: 20,
     gymWalkMins: 6,
-    supermarketWalkMins: 2,
+    supermarketWalkMins: 25,
     convenienceWalkMins: 1,
     schoolWalks: { good_any: 16 },
     gpWalkMins: 4,
@@ -890,16 +906,22 @@ it.each([
   }));
   await open(`?hex=${hatfield}${COMPARING}&access=${access}`);
   const details = el('[data-section="neighbourhood"]').textContent;
-  expect(details).toContain(gym);
-  expect(details!.includes("Hospital 12m drive")).toBe(drives);
-  const cells = (metric: string) =>
+  for (const text of [amenities, services, hospital]) expect(details).toContain(text);
+  const read = (metric: string) =>
     [...document.querySelectorAll(`tr[data-metric="${metric}"] td`)].map(
       (cell) => cell.textContent,
     );
-  expect(cells("amenities")).toEqual([parks, parks]);
-  expect(cells("school-health")).toEqual([health, health]);
-  const note = el('[data-metric="group-Neighbourhood"] .figure-info');
-  expect(note.getAttribute("aria-description")!.includes("driving")).toBe(drives);
+  expect(["amenities", "shops", "school-health"].map(read)).toEqual(
+    cells.map((cell) => [cell, cell]),
+  );
+  for (const metric of ["group-Neighbourhood", "school-health"]) {
+    const note = el(`[data-metric="${metric}"] .figure-info`);
+    expect(note.getAttribute("aria-description")!.includes("driving")).toBe(drives);
+  }
+  for (const panel of ["#inspector-card", ".comparison-tray"]) {
+    el(`${panel} [data-place="park"] button`).click();
+    expect(el(".figure-tip--place li").textContent).toBe(box);
+  }
   spy.mockRestore();
 });
 

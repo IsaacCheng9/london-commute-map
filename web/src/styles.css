@@ -600,8 +600,8 @@ body {
 
 .figure-tip--place li {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   column-gap: 16px;
   padding: 6px 0;
 }
@@ -610,7 +610,9 @@ body {
   border-top: 1px solid #fff3;
 }
 
+/* Drop the times below a name that large text would leave no room for. */
 .figure-tip--place a {
+  flex: 1 1 8em;
   color: inherit;
   overflow-wrap: anywhere;
 }
@@ -623,7 +625,7 @@ body {
 }
 
 .figure-tip--place small {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
   font-size: 12px;
   opacity: 0.8;
 }
