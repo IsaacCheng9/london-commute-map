@@ -30,6 +30,12 @@ describe("the words of a journey", () => {
       "District, Piccadilly",
     ],
     ["Bank DLR (DLR)", "Bank", "DLR"],
+    [
+      "Poplar Recreation Ground / DLR (Bus)",
+      "Poplar Recreation Ground / DLR",
+      "Bus",
+    ],
+    ["Shepherd's Bush (Central Line) (Bus)", "Shepherd's Bush", "Bus"],
   ])("splits what runs at %s from its name", (stop, place, service) => {
     expect(splitStop(stop)).toEqual([place, service]);
   });

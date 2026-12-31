@@ -9,7 +9,9 @@ export function splitStop(
   stop: string,
 ): readonly [place: string, service: string | undefined] {
   const [, name = stop, service] = /^(.+) \(([^()]+)\)$/.exec(stop) ?? [];
-  return [dropLineName(name), service];
+  // On a bus, "Shadwell DLR" says which stop it is, not what the ride is on.
+  const isDlrBusStop = service === "Bus" && name.endsWith(" DLR");
+  return [isDlrBusStop ? name : dropLineName(name), service];
 }
 
 /** Drop a line that tells two stations apart, once the ride's line is known. */
