@@ -16,11 +16,9 @@ import {
 } from "../src/map/mapController";
 import { describeArea } from "../src/map/areaDescription";
 import { createInitialAppState, type AppState } from "../src/state/appState";
-import {
-  ControlPanel,
-  hasNonDefaultState,
-  type ControlPanelHandlers,
-} from "../src/ui/controlPanel";
+import { ControlPanel } from "../src/ui/controlPanel";
+import { hasNonDefaultState } from "../src/ui/filters/changed";
+import type { ControlPanelHandlers } from "../src/ui/filters/view";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
@@ -9840,7 +9838,7 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     el(".header-action-btn--saved").click();
     el(".saved-searches-form").dispatchEvent(
-      new Event("submit", { cancelable: true }),
+      new Event("submit", { bubbles: true, cancelable: true }),
     );
     el(".header-action-btn--reset").click();
     await route("demo", [h3Index, secondH3Index]);
@@ -9998,7 +9996,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     const input = el(".saved-searches-form__input") as HTMLInputElement;
     input.value = "Bank Budget 45m";
     el(".saved-searches-form").dispatchEvent(
-      new Event("submit", { cancelable: true }),
+      new Event("submit", { bubbles: true, cancelable: true }),
     );
     expect(
       [...document.querySelectorAll(".saved-searches-item__apply")].map(
@@ -10391,7 +10389,7 @@ describe("Best match weights, export, and saved searches integration", () => {
 
       el(".header-action-btn--saved").click();
       el(".saved-searches-form").dispatchEvent(
-        new Event("submit", { cancelable: true }),
+        new Event("submit", { bubbles: true, cancelable: true }),
       );
       const reset = el(".header-action-btn--reset") as HTMLButtonElement;
       reset.click();
@@ -10515,7 +10513,7 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     el(".header-action-btn--saved").click();
     el(".saved-searches-form").dispatchEvent(
-      new Event("submit", { cancelable: true }),
+      new Event("submit", { bubbles: true, cancelable: true }),
     );
     el(".header-action-btn--reset").click();
     await route("demo", hexes);
@@ -10608,7 +10606,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     const save = (name: string) => {
       (el(".saved-searches-form__input") as HTMLInputElement).value = name;
       el(".saved-searches-form").dispatchEvent(
-        new Event("submit", { cancelable: true }),
+        new Event("submit", { bubbles: true, cancelable: true }),
       );
     };
 

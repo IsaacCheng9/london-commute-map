@@ -558,7 +558,7 @@ describe("current home in the app", () => {
     const seen = await start(`?hex=${hexA}`);
     typeCost("987.65");
     el<HTMLFormElement>(".saved-searches-form").dispatchEvent(
-      new Event("submit", { cancelable: true }),
+      new Event("submit", { bubbles: true, cancelable: true }),
     );
     typeCost("876.54");
     const [lat] = cellToLatLng(hexB);
