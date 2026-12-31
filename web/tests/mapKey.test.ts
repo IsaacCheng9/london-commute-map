@@ -258,32 +258,24 @@ it("makes way for sheets on phones, and for the opening screen", async () => {
   expect(css).toMatch(/:has\(~ \.opening-screen\) :is\([^)]*\.map-key/);
 });
 
-it.each([
-  ["max-width: 1467px", ".comparison-panel--expanded"],
-  [
-    "max-width: 1280px",
-    ".shortlist-panel--expanded:not(.shortlist-panel--inspector-open)",
-  ],
-  ["max-width: 1840px", ".comparison-panel--inspector-open.comparison-panel--expanded"],
-  ["max-width: 1875px", ".shortlist-panel--inspector-open.shortlist-panel--expanded"],
-  [
-    "max-width: 1946px",
-    ".app-shell--has-comparison .shortlist-panel--inspector-open.shortlist-panel--expanded",
-  ],
-])("makes way up to %s for %s", async (width, panel) => {
+it("stacks the filters and the map key at the same edge and width", async () => {
   const css = (await readStylesCss()).replace(/\s+/g, " ");
-  const rule = `${panel} ~ .map-key { visibility: hidden; }`;
-  const before = css.slice(0, css.indexOf(rule));
-  expect(css).toContain(rule);
-  expect(before.slice(before.lastIndexOf("@media"))).toContain(width);
+  const rule = (name: string) => css.match(new RegExp(`\\.${name} \\{[^}]*`))![0];
+  for (const name of ["control-panel", "map-key"]) {
+    expect(rule(name)).toContain("left: calc(16px + env(safe-area-inset-left, 0px));");
+    expect(rule(name)).toContain(" width: 372px;");
+  }
+  expect(rule("control-panel")).toContain(
+    "max-height: calc(100dvh - 44px - var(--map-key, 0px));",
+  );
 });
 
-it("keeps the comparison to the right of the map key on wide windows", async () => {
+it("makes way for a comparison only where both do not fit", async () => {
   const css = (await readStylesCss()).replace(/\s+/g, " ");
   expect(css).toContain(
-    "@media (min-width: 1640px) { /* Move the comparison beside the map key. */ .comparison-panel:not(.comparison-panel--inspector-open) .comparison-tray { left: max(50% + 186px, 1072px); } }",
+    "@media (min-width: 769px) and (max-width: 1039px) { .comparison-panel--expanded ~ .map-key { visibility: hidden; } }",
   );
   expect(css).toContain(
-    "@media (min-width: 1841px) { .comparison-panel--inspector-open .comparison-tray { left: max(50% - 21px, 1072px); } }",
+    "@media (min-width: 1040px) and (max-width: 1639px) and (min-height: 501px) { .comparison-panel .comparison-tray { left: calc(50% + 194px); width: min(720px, calc(100vw - 420px)); } }",
   );
 });
