@@ -57,6 +57,11 @@ def drive_speed_kmh(tags: Mapping[str, str] | Any, built_up: bool) -> float | No
     access = next((v for key in _CAR_ACCESS_KEYS if (v := tags.get(key))), None)
     if highway not in _DRIVABLE_HIGHWAYS or access in NO_PUBLIC_ACCESS:
         return None
+    # The map can't show a toll. Keep roads that only lead to one, as they often
+    # have the tag too.
+    crossing = {tags.get("bridge"), tags.get("tunnel")} - {None, "no"}
+    if tags.get("toll") == "yes" and crossing:
+        return None
     if highway == "motorway":
         return _MOTORWAY_KMH
     mapped = re.match(r"\d+", tags.get("maxspeed") or "")

@@ -33,6 +33,11 @@ KINGS_CROSS = (51.5308, -0.1238)
         ({"highway": "residential", "motor_vehicle": "no"}, True, None),
         ({"highway": "service", "access": "no", "bus": "yes"}, True, None),
         ({"highway": "primary", "access": "no", "motorcar": "yes"}, True, 25.0),
+        ({"highway": "trunk", "toll": "yes", "bridge": "yes"}, True, None),
+        ({"highway": "trunk", "toll": "yes", "tunnel": "yes"}, True, None),
+        # This only leads to a toll, and the next is free.
+        ({"highway": "trunk", "toll": "yes", "bridge": "no"}, True, 25.0),
+        ({"highway": "trunk", "bridge": "yes"}, True, 25.0),
         ({"highway": "busway"}, True, None),
         ({"highway": "cycleway"}, True, None),
         ({"highway": "track"}, False, None),
