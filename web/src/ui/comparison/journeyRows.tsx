@@ -13,7 +13,7 @@ import {
 } from "../trainFrequency";
 import { useCrowding } from "../useCrowding";
 import { resolveColumnAccess, type ComparisonModePill } from "./access";
-import { classNames } from "./classNames";
+import { classNames } from "../classNames";
 import type { Column } from "./columns";
 import type { ComparisonPanelViewState } from "./panel";
 import { FigureText, type Row } from "./rows";

@@ -3,7 +3,7 @@ import { useReducer, type ReactNode } from "react";
 import { Explain } from "../explain";
 import type { Figure } from "../figure";
 import { readOpenFolds, saveFold } from "../fold";
-import { classNames } from "./classNames";
+import { classNames } from "../classNames";
 import { findBestMin, type Column } from "./columns";
 
 /** To add a row to the table, add one of these to its group. */

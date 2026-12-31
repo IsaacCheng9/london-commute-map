@@ -6,7 +6,7 @@ import {
   type SchoolKey,
   type SchoolWalks,
 } from "../worker/types";
-import { classNames } from "./comparison/classNames";
+import { classNames } from "./classNames";
 import { formatPlaceMins } from "./placeFigure";
 
 // Follow the two halves of a SchoolKey. Offer each choice only when the data

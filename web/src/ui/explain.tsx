@@ -1,6 +1,6 @@
 /** The button that explains a figure, for panels drawn with React. */
 import { useLayoutEffect, useRef } from "react";
-import { classNames } from "./comparison/classNames";
+import { classNames } from "./classNames";
 import { attachNote, closeTip, describeNote } from "./figureInfo";
 
 export function Explain({

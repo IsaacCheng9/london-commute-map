@@ -1,6 +1,6 @@
 /** Draw a section that opens and closes. The other files say what is in it. */
 import { useState, type ReactNode } from "react";
-import { classNames } from "../comparison/classNames";
+import { classNames } from "../classNames";
 import { Explain } from "../explain";
 import { closedKey, readOpenFolds, saveFold } from "../fold";
 

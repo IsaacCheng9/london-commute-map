@@ -9,7 +9,7 @@ import {
 import { hints } from "../figureInfo";
 import { describeHome } from "../homeComparison";
 import { describeWorkplaces } from "./access";
-import { classNames } from "./classNames";
+import { classNames } from "../classNames";
 import type { Column } from "./columns";
 import { getRouteOptions } from "./costRows";
 import type { ComparisonPanelViewState } from "./panel";

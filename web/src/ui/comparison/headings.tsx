@@ -2,7 +2,7 @@
 import type { Flat } from "../../state/flats";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
-import { classNames } from "./classNames";
+import { classNames } from "../classNames";
 import type { Column } from "./columns";
 
 export interface HeadingActions {

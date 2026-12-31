@@ -11,7 +11,7 @@ import {
   type HexExplanation,
   type ReliabilityMode,
 } from "../../worker/types";
-import { classNames } from "../comparison/classNames";
+import { classNames } from "../classNames";
 import { Explain } from "../explain";
 import { hints, notes, tooLateNote } from "../figureInfo";
 import { formatLastTrain } from "../lastTrainLine";

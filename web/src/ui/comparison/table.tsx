@@ -1,6 +1,6 @@
 /** Lay out the comparison: a heading for each column, then groups of rows. */
 import type { CSSProperties } from "react";
-import { classNames } from "./classNames";
+import { classNames } from "../classNames";
 import { listCommuteRows } from "./commuteRows";
 import type { Column } from "./columns";
 import { getCostNote, listCostRows } from "./costRows";

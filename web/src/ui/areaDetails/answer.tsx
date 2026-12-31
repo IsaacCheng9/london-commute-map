@@ -1,6 +1,6 @@
 /** Answer first: the main facts about an area, above all of its figures. */
 import type { AreaDetailsView } from "../../app/areaDetails";
-import { classNames } from "../comparison/classNames";
+import { classNames } from "../classNames";
 import {
   describeCommute,
   describeCost,

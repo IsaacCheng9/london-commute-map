@@ -24,7 +24,7 @@ import type {
 import type { HomeView } from "../homeComparison";
 import type { Railcard } from "../railcard";
 import type { TravelOptions } from "../travelMenus";
-import { classNames } from "./classNames";
+import { classNames } from "../classNames";
 import { Frame } from "./frame";
 import type { HeadingActions } from "./headings";
 

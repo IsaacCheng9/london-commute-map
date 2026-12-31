@@ -7,7 +7,7 @@ import {
   createSheetHandle,
   type SheetSwipeDismissHandle,
 } from "../sheetSwipe";
-import { classNames } from "./classNames";
+import { classNames } from "../classNames";
 import { formatCompareLabel, getColumns } from "./columns";
 import type { HeadingActions } from "./headings";
 import { KeepNote } from "./keepNote";

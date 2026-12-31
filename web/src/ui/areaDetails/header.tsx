@@ -2,7 +2,7 @@
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { isHomebound } from "../../worker/types";
 import { isBusStop, tidyAreaName } from "../areaName";
-import { classNames } from "../comparison/classNames";
+import { classNames } from "../classNames";
 import { formatHomeZone } from "../monthlyCost";
 import { getAreaNames, isShownWalkOnly } from "./figures";
 import { LOADING } from "./fold";

@@ -9,7 +9,7 @@ import {
   type RouteLeg,
 } from "../../worker/types";
 import { airConditioningNote, describeAirConditioning } from "../airConditioning";
-import { classNames } from "../comparison/classNames";
+import { classNames } from "../classNames";
 import { crowdingNote, describeBusiest } from "../crowding";
 import { lineNote, notes } from "../figureInfo";
 import { getJourneys, type Journey } from "../journeys";
