@@ -7,7 +7,7 @@ const KINDS: Partial<Record<PlaceKey, string>> = {
   shop: "supermarket",
   convenience: "convenience store",
   gym: "gym",
-  gp: "GP or clinic",
+  gp: "GP",
   hospital: "hospital",
 };
 const RATINGS = {
@@ -16,10 +16,12 @@ const RATINGS = {
   outstanding: "Outstanding",
 };
 
-/** Say what a place is, or how a school is rated. */
-function describePlace(key: PlaceKey, { phase, rating }: NearbyPlace): string {
-  const kind = KINDS[key];
-  if (kind) return `Nearest ${kind}`;
+const namePlace = (key: PlaceKey, { name }: NearbyPlace): string =>
+  name || `Unnamed ${KINDS[key] ?? "school"}`;
+
+/** Say what a school is for and how it is rated. Other places need no more. */
+function describeSchool(key: PlaceKey, { phase, rating }: NearbyPlace): string {
+  if (KINDS[key]) return "";
   return [phase ?? "School", rating && `Ofsted: ${RATINGS[rating]}`]
     .filter(Boolean)
     .join(" \u00b7 ");
@@ -31,21 +33,36 @@ export function formatPlaceMins(mins: number | null): string {
   return mins === 0 ? "<1m" : `${mins}m`;
 }
 
-/** Fill the box that names a place and links to a map of it. */
-function fillPlaceTip(
-  tip: HTMLElement,
-  { name, detail, at }: { name: string; detail: string; at: string },
-): void {
+/** List a place and the next nearest ones, each linked to a map of it. */
+function fillPlaceTip(tip: HTMLElement, key: PlaceKey, nearest: NearbyPlace): void {
+  const places = [nearest, ...(nearest.alternatives ?? [])];
   const title = document.createElement("strong");
-  title.textContent = name;
-  const link = document.createElement("a");
-  link.href = `https://www.google.com/maps/search/?api=1&query=${at}`;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  link.textContent = "Open in Google Maps";
+  const kind = KINDS[key] ?? "school";
+  title.textContent = `Nearest ${kind}${places.length > 1 ? "s" : ""} on Google Maps`;
+  const list = document.createElement("ol");
+  // Safari stops calling it a list once its numbers are hidden.
+  list.setAttribute("role", "list");
+  for (const place of places) {
+    const link = document.createElement("a");
+    link.href = `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}`;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = namePlace(key, place);
+    const item = document.createElement("li");
+    item.append(link);
+    // Older data has one place, and its time is already on the page.
+    if (place.mins !== undefined) item.append(" ", formatPlaceMins(place.mins));
+    const detail = describeSchool(key, place);
+    if (detail) {
+      const small = document.createElement("small");
+      small.textContent = detail;
+      item.append(" ", small);
+    }
+    list.append(item);
+  }
   tip.classList.add("figure-tip--place");
   tip.setAttribute("role", "group");
-  tip.replaceChildren(title, detail, link);
+  tip.replaceChildren(title, list);
 }
 
 function PlaceButton({
@@ -60,15 +77,14 @@ function PlaceButton({
   readonly spokenName: string;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const name = place.name || `Unnamed ${KINDS[id] ?? "school"}`;
-  const detail = describePlace(id, place);
-  const at = `${place.lat},${place.lng}`;
-  // Keep the latest place here, as the box is filled when it opens.
-  const words = useRef({ name, detail, at });
+  const name = namePlace(id, place);
+  // Keep the latest places here, as the box is filled when it opens.
+  const latest = useRef({ id, place });
+  const contents = JSON.stringify([id, place]);
   useLayoutEffect(() => {
     const button = ref.current!;
     attachTip(button, (tip) => {
-      fillPlaceTip(tip, words.current);
+      fillPlaceTip(tip, latest.current.id, latest.current.place);
       // Follow the button, so Tab leads to the link. Old browsers can't lift
       // the box above the panel, so keep it out of the panel there.
       if ("showPopover" in tip) button.after(tip);
@@ -76,11 +92,11 @@ function PlaceButton({
     });
   }, []);
   useLayoutEffect(() => {
-    words.current = { name, detail, at };
-    // Close an open box rather than leave the last place in it. This does
+    latest.current = { id, place };
+    // Close an open box rather than leave the last places in it. This does
     // nothing at first, as no box starts open.
     if (ref.current!.hasAttribute("aria-describedby")) closeTip();
-  }, [name, detail, at]);
+  }, [contents]);
   return (
     <button
       ref={ref}
@@ -89,7 +105,7 @@ function PlaceButton({
       // Print shows this name after the figure.
       data-name={name}
       aria-label={spokenName}
-      aria-description={`${name}, ${detail}`}
+      aria-description={`${name}, ${describeSchool(id, place) || `nearest ${KINDS[id]}`}`}
     >
       {text}
     </button>

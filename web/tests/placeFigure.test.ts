@@ -17,6 +17,26 @@ const PLACES: NearestPlaces = {
     rating: "good",
   },
 };
+const THREE: NearestPlaces = {
+  park: {
+    name: "",
+    lat: 51.5,
+    lng: -0.16,
+    mins: 0,
+    alternatives: [
+      { name: "Green Park", lat: 51.504, lng: -0.144, mins: 9 },
+      { name: "Regent's Park", lat: 51.53, lng: -0.15, mins: 21 },
+    ],
+  },
+  good_any: {
+    ...PLACES.good_any!,
+    mins: 5,
+    alternatives: [
+      { name: "Hill Academy", lat: 51.53, lng: -0.13, phase: "Secondary", rating: "outstanding", mins: 8 },
+      { name: "Third School", lat: 51.54, lng: -0.13, mins: 12 },
+    ],
+  },
+};
 const FIGURES = [
   { id: "park", text: "Park 6m" },
   { id: "gym", text: "2m", spokenName: "Gym 2m" },
@@ -33,6 +53,7 @@ let panel: HTMLElement;
 let showPlaces: (places: NearestPlaces | undefined) => void;
 let unmount: () => void;
 const tips = () => document.querySelectorAll<HTMLElement>(".figure-tip");
+const items = () => [...tips()[0]!.querySelectorAll('ol[role="list"] > li')].map((item) => item.textContent);
 const button = (key: string) =>
   panel.querySelector<HTMLButtonElement>(`[data-place="${key}"] button`)!;
 const press = (key: string) =>
@@ -70,13 +91,45 @@ it("keeps plain text until names arrive, and for places without one", () => {
   expect(button("gym").getAttribute("aria-label")).toBe("Gym 2m");
 });
 
-it("shows the name as text, a detail and a safe link on tap, one at a time", () => {
+it("lists three places in order, each with its link and minutes", () => {
+  showPlaces(THREE);
+  button("park").click();
+  const [tip] = tips();
+  expect(tip!.querySelector("strong")!.textContent).toBe("Nearest parks on Google Maps");
+  expect(items()).toEqual(["Unnamed park <1m", "Green Park 9m", "Regent's Park 21m"]);
+  expect(
+    [...tip!.querySelectorAll("a")].map((link) => [link.textContent, link.href.split("query=")[1]]),
+  ).toEqual([
+    ["Unnamed park", "51.5,-0.16"],
+    ["Green Park", "51.504,-0.144"],
+    ["Regent's Park", "51.53,-0.15"],
+  ]);
+  // The figure on the page is still the nearest park's.
+  expect(button("park").textContent).toBe("Park 6m");
+  expect(button("park").getAttribute("aria-description")).toBe("Unnamed park, nearest park");
+});
+
+it("gives each school its own type and rating", () => {
+  showPlaces(THREE);
+  button("good_any").click();
+  expect(items()).toEqual([
+    "Argyle Primary School 5m Primary \u00b7 Ofsted: Good or better",
+    "Hill Academy 8m Secondary \u00b7 Ofsted: Outstanding",
+    "Third School 12m School",
+  ]);
+  expect(button("good_any").getAttribute("aria-description")).toBe(
+    "Argyle Primary School, Primary \u00b7 Ofsted: Good or better",
+  );
+});
+
+it("shows the name as text and a safe link on tap, one at a time", () => {
   showPlaces(PLACES);
   button("park").click();
   expect(tips()).toHaveLength(1);
-  expect(tips()[0]!.querySelector("strong")!.textContent).toBe("<b>Hyde</b> Park");
+  // Older data has one place, without its minutes.
+  expect(tips()[0]!.querySelector("strong")!.textContent).toBe("Nearest park on Google Maps");
+  expect(items()).toEqual(["<b>Hyde</b> Park"]);
   expect(tips()[0]!.querySelector("b")).toBeNull();
-  expect(tips()[0]!.textContent).toContain("Nearest park");
   const link = tips()[0]!.querySelector("a")!;
   expect(link.href).toBe("https://www.google.com/maps/search/?api=1&query=51.5,-0.16");
   expect([link.target, link.rel]).toEqual(["_blank", "noopener noreferrer"]);
@@ -106,9 +159,9 @@ it.each([
   vi.restoreAllMocks();
 });
 
-it("lets the pointer and the keyboard reach the link", () => {
+it("lets the pointer and the keyboard reach every link", () => {
   vi.useFakeTimers();
-  showPlaces(PLACES);
+  showPlaces(THREE);
   const park = button("park");
   point(park, "pointerenter");
   point(park, "pointerleave");
@@ -121,8 +174,10 @@ it("lets the pointer and the keyboard reach the link", () => {
 
   park.focus();
   expect(park.nextElementSibling).toBe(tips()[0]);
-  tips()[0]!.querySelector("a")!.focus();
-  expect(tips()).toHaveLength(1);
+  for (const link of tips()[0]!.querySelectorAll("a")) {
+    link.focus();
+    expect(tips()).toHaveLength(1);
+  }
   press("Escape");
   expect(tips()).toHaveLength(0);
   expect(document.activeElement).toBe(park);
@@ -144,5 +199,16 @@ it("keeps its box open when redrawn, but not once it names another place", () =>
   expect(tips()).toHaveLength(0);
   expect(button("park")).toBe(park);
   park.click();
-  expect(tips()[0]!.textContent).toContain("Regent's Park");
+  expect(items()).toEqual(["Regent's Park"]);
+
+  // The nearest can stay the same while the others change.
+  showPlaces(THREE);
+  park.click();
+  showPlaces(structuredClone(THREE));
+  expect(tips()).toHaveLength(1);
+  const { alternatives, ...nearest } = THREE.park!;
+  showPlaces({ park: { ...nearest, alternatives: alternatives!.slice(1) } });
+  expect(tips()).toHaveLength(0);
+  park.click();
+  expect(items()).toEqual(["Unnamed park <1m", "Regent's Park 21m"]);
 });

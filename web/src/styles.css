@@ -580,18 +580,58 @@ body {
 }
 
 .figure-tip--place {
-  display: grid;
-  justify-items: start;
   width: max-content;
-  max-width: min(260px, 100vw - 16px);
-  padding-bottom: 5px;
-  overflow-wrap: anywhere;
+  max-width: min(290px, 100vw - 16px);
+  padding-bottom: 4px;
   text-align: left;
 }
 
+.figure-tip--place strong {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+.figure-tip--place ol {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.figure-tip--place li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  padding: 6px 0;
+}
+
+.figure-tip--place li + li {
+  border-top: 1px solid #fff3;
+}
+
 .figure-tip--place a {
-  padding: 4px 0;
   color: inherit;
+  overflow-wrap: anywhere;
+}
+
+/* Let a tap anywhere on a place open its map. */
+.figure-tip--place a::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.figure-tip--place small {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+@media (pointer: coarse) {
+  .figure-tip--place li {
+    padding-block: 12px;
+  }
 }
 
 /* Give each walking time that names its place enough room to tap. */
