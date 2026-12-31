@@ -326,6 +326,16 @@ describe("trip home from Soho text", () => {
     ).toBeNull();
   });
 
+  it("waits for the trip home before giving the last train", () => {
+    const timing = {
+      ...explanation(48),
+      quickTrips: undefined,
+      quickTripsStatus: "timing" as const,
+    };
+    const card = renderCard(timing, "p90", { leaveMins: 1464 })!;
+    expect(card.querySelector(".inspector-quick-trips__last")).toBeNull();
+  });
+
   it("keeps the section when only the trip home is known", () => {
     const none = presetTimes({});
     expect(

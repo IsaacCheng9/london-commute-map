@@ -9,7 +9,7 @@ import type { LastTrain, LastTrainSearch, LastTrains } from "./types";
 import type { LateTrainsRouter, WasmEngine, WasmRouterBindings } from "./wasmEngine";
 
 const TIMEOUT_MS = 20_000;
-/** The WINDOW_WEEKDAY_PM mask, which timetable_late.bin uses for the night. */
+/** The WINDOW_WEEKDAY_PM mask, which timetable_late.bin uses for the weeknight. */
 const WEEKNIGHT_MASK = 4;
 /** Skip a last train that takes this much longer than the usual late one. */
 const MAX_EXTRA_MINS = 30;
@@ -102,8 +102,13 @@ export async function loadLastTrains(
   };
   return ({ weeknight, saturday }, search) => ({
     weeknight: find(weeknight, WEEKNIGHT_MASK, search),
+    // Match the 23:30 trip shown above it, which also ignores these settings.
     saturday: hasSaturday
-      ? find(saturday, SATURDAY_LATE_MASK, search)
+      ? find(saturday, SATURDAY_LATE_MASK, {
+          ...search,
+          maxChanges: null,
+          includeHighSpeed: true,
+        })
       : undefined,
   });
 }

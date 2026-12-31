@@ -300,7 +300,11 @@ describe("finding last trains in the worker", () => {
         Uint16Array.from(night([mask === saturday ? "00:50" : "00:10", 40])),
       );
       const [lat, lng] = cellToLatLng(between);
-      expect(await ask([home], { pin: { label: "Work", lat, lng } })).toMatchObject({
+      const answer = await ask([home], {
+        pin: { label: "Work", lat, lng },
+        includeHighSpeed: false,
+      });
+      expect(answer).toMatchObject({
         lastTrains: {
           [home]: {
             weeknight: { leaveMins: at("00:07") },
@@ -309,9 +313,11 @@ describe("finding last trains in the worker", () => {
           },
         },
       });
-      expect(journeys_home.mock.calls.map(([, from, mask]) => [from, mask])).toEqual([
-        [2, 2 * saturday],
-        [3, saturday],
+      // Like the trip above it, Saturday ignores the settings for changes and
+      // high-speed trains.
+      expect(journeys_home.mock.calls.map(([, ...rest]) => rest)).toEqual([
+        [2, 4, 2],
+        [3, saturday, undefined],
       ]);
     }
   });
