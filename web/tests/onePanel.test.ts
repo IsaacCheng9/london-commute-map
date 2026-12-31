@@ -1529,6 +1529,24 @@ it("ranks Top areas by what matters as soon as it is ticked", async () => {
   expect(window.location.search).toBe("?sort=rent");
 });
 
+it("ranks Top areas by the chosen kind of school", async () => {
+  compact = false;
+  // Each area is the best one for only one of the two kinds.
+  extras = {
+    areaFigures: {
+      h3Indexes: [hatfield, stratford],
+      schoolWalkMins: {
+        good_any: Uint8Array.of(30, 2),
+        good_primary: Uint8Array.of(3, 40),
+      },
+    },
+  };
+  await open("?matters=schools&school=good_primary");
+  el(".shortlist-toggle").click();
+  expect(listNames()[0]).toBe("Hatfield");
+  expect(texts(".shortlist-row__matters")[0]).toBe("good primary school 3 min");
+});
+
 it("follows the ranking and settings in the expanded Top areas, but not once it shrinks", async () => {
   compact = false;
   await open("");
