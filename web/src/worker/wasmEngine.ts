@@ -16,7 +16,6 @@ import {
   findViaStops,
   SATURDAY_AFTERNOON_MASK,
   SATURDAY_LATE_MASK,
-  hasHighSpeedTrips,
   hasTripsInWindow,
   readRouteStops,
   type PassedStop,
@@ -496,7 +495,7 @@ export class WasmEngine {
   ) {
     this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
     this.timetableBytes = snapshots.timetableBytes;
-    this.hasHighSpeed = hasHighSpeedTrips(this.timetableBytes);
+    this.hasHighSpeed = this.runsIn(0xff << HIGH_SPEED_SHIFT);
     this.rents = snapshots.rents;
     this.crime = snapshots.crime;
     this.neighbourhood = snapshots.neighbourhood;
@@ -1566,16 +1565,14 @@ export class WasmEngine {
     if (!this.router.hex_routes_with_access) {
       throw new Error("This version of the engine cannot list routes.");
     }
-    // Start with the route for areas that have none.
-    const routes: AreaRoute[] = [{ legs: null, officeWalkMins: 0 }];
-    const findRoutes = (results: readonly TargetTimes[]): Uint32Array => {
+    const findRoutes = (results: readonly TargetTimes[], shift: number) => {
       const options = results.map(({ target, result }) => {
         const [direction, time, mask] = queryArgs(
           trip,
           target.snapWalkMins,
           timeForTrip(trip, times),
           this.numDraws,
-          maskShift,
+          shift,
         );
         const { hex_routes: hexRoutes, routes: legLists } =
           this.router.hex_routes_with_access!(
@@ -1588,26 +1585,12 @@ export class WasmEngine {
         if (hexRoutes.length !== table.indices.length) {
           throw new Error("Router routes do not match the walk table.");
         }
-        const officeWalkMins = target.snapWalkMins;
-        const walkRoute = routes.push({ legs: [], officeWalkMins }) - 1;
-        for (const legs of legLists) {
-          routes.push({
-            legs: legs.map((leg) =>
-              routeLeg(
-                leg,
-                undefined,
-                undefined,
-                this.describePassedStops(leg, mask),
-              ),
-            ),
-            officeWalkMins,
-          });
-        }
         const legMins = legLists.map(sumLegMins);
-        return { target, result, hexRoutes, walkRoute, legMins };
+        const walkLegs: readonly JourneyLeg[] = [];
+        return { target, result, hexRoutes, legLists, legMins, walkLegs, mask };
       });
-      return Uint32Array.from(table.indices, (_, id) => {
-        const { walkOnly, option } = pickTarget(
+      return table.indices.map((_, id) => {
+        const { walkOnly, option, total } = pickTarget(
           options.map((option) => ({
             option,
             legMins: option.legMins[option.hexRoutes[id]!] ?? 0,
@@ -1624,12 +1607,61 @@ export class WasmEngine {
             ),
           })),
         );
-        if (walkOnly) return option.walkRoute;
-        const route = option.hexRoutes[id]!;
-        return route === NO_ROUTE ? 0 : option.walkRoute + 1 + route;
+        const { target, mask, walkLegs, legLists, hexRoutes } = option;
+        const route = hexRoutes[id]!;
+        const legs = walkOnly
+          ? walkLegs
+          : route === NO_ROUTE
+            ? null
+            : legLists[route]!;
+        return { legs, total, mask, officeWalkMins: target.snapWalkMins };
       });
     };
-    const [pinA, pinB] = pins.map(findRoutes);
+
+    // Start with the route for areas that have none, then describe only the
+    // routes that areas use, as each one takes time to describe and price.
+    const routes: AreaRoute[] = [{ legs: null, officeWalkMins: 0 }];
+    const indexes = new Map<readonly JourneyLeg[], number>();
+    const addRoute = ({
+      legs,
+      mask,
+      officeWalkMins,
+    }: ReturnType<typeof findRoutes>[number]): number => {
+      if (!legs) return 0;
+      const known = indexes.get(legs);
+      if (known !== undefined) return known;
+      const described = legs.map((leg) =>
+        routeLeg(leg, undefined, undefined, this.describePassedStops(leg, mask)),
+      );
+      const index = routes.push({ legs: described, officeWalkMins }) - 1;
+      indexes.set(legs, index);
+      return index;
+    };
+    const [pinA, pinB] = pins.map((results) => {
+      const best = findRoutes(results, maskShift);
+      const isFast = best.map(
+        ({ legs }) =>
+          maskShift > 0 &&
+          (legs ?? []).some((leg) => isHighSpeed(leg.route_name)),
+      );
+      if (!isFast.includes(true)) return Uint32Array.from(best, addRoute);
+      // The engine always searches for every area, so only do it if needed.
+      const { results: normalResults } = this.queryPin(
+        results.map(({ target }) => target),
+        trip,
+        timeForTrip(trip, times),
+        accessMode,
+        maxAccessMins,
+        maxChanges,
+        0,
+      );
+      const normal = findRoutes(normalResults, 0);
+      return Uint32Array.from(best, (route, id) =>
+        addRoute(
+          isFast[id] && normal[id]!.total <= route.total ? normal[id]! : route,
+        ),
+      );
+    });
     return { h3Indexes: table.indices, routes, pinA: pinA!, pinB: pinB ?? null };
   }
 
@@ -1720,13 +1752,36 @@ export class WasmEngine {
             ) || fallbackDriver,
       };
     };
-    const explainPin = (targets: readonly Target[], shift = maskShift) =>
+    const explainPin = (targets: readonly Target[], shift: number) =>
       pickTarget(targets.map((target) => explainTarget(target, shift)));
-    const left = explainPin(targetsA);
-    const right = targetsB && explainPin(targetsB);
-    const usesHighSpeed = [left, right].some((pin) => pin?.legs.some(isHighSpeed));
-    const normalA = usesHighSpeed ? explainPin(targetsA, 0) : null;
-    const normalB = normalA && targetsB && explainPin(targetsB, 0);
+    // Avoid high-speed trains that save no time, as they cost more. Decide for
+    // each workplace, as areaRoutes does.
+    const choosePin = (targets: readonly Target[]) => {
+      const best = explainPin(targets, maskShift);
+      if (
+        maskShift === 0 ||
+        !best.legs.some((leg) => isHighSpeed(leg.routeName))
+      ) {
+        return { pin: best };
+      }
+      const normal = explainPin(targets, 0);
+      return best.total < normal.total
+        ? { pin: best, normal }
+        : {
+            pin: normal,
+            isTimeByOtherRoute: best.scheduledTotal < normal.scheduledTotal,
+          };
+    };
+    const chosenA = choosePin(targetsA);
+    const chosenB = targetsB && choosePin(targetsB);
+    const left = chosenA.pin;
+    const right = chosenB && chosenB.pin;
+    const usesHighSpeed = Boolean(chosenA.normal ?? chosenB?.normal);
+    const normalA = usesHighSpeed
+      ? (chosenA.normal ?? explainPin(targetsA, 0))
+      : null;
+    const normalB =
+      normalA && targetsB && (chosenB?.normal ?? explainPin(targetsB, 0));
     const normalMins = Math.max(normalA?.total ?? Infinity, normalB?.total ?? 0);
     const useB = right && right.total > left.total;
     const primary = useB ? right : left;
@@ -1804,7 +1859,11 @@ export class WasmEngine {
         ? `The longer commute is for ${useB ? primaryB.label : primaryA.label}. ${primary.driver}`
         : left.driver,
       reliabilityNotice:
-        `${RELIABILITY_DATA_NOTICE} Station and legs follow the scheduled route. P50 and P90 come from ${this.numDraws} simulated journeys, which may use other stations.`,
+        `${RELIABILITY_DATA_NOTICE} ${
+          chosenA.isTimeByOtherRoute || chosenB?.isTimeByOtherRoute
+            ? "The Scheduled time is by high-speed train, but the station and legs avoid it, as it saves no time in this view."
+            : "Station and legs follow the scheduled route."
+        } P50 and P90 come from ${this.numDraws} simulated journeys, which may use other stations.`,
     };
   }
 }

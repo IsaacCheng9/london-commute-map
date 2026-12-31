@@ -38,6 +38,7 @@ Hover over, focus or tap an ‘i’ beside a heading to see how to read the figu
   - A change means boarding another train, tram, bus or boat, so a bus to the station and then a train is one change. A walk between two stations is part of a change, and walking or cycling all the way is always allowed.
   - With two workplaces, the limit applies to each commute. Quick trips ignore it, as they are occasional.
 - **High-speed trains** – `High-speed trains` under `More options` includes Southeastern's trains to and from St Pancras (on by default, `highspeed=0` in the URL to avoid them). They are quicker but cost more. It only appears when the snapshot has them.
+  - An area's route uses one only if it saves time in the view chosen, `Scheduled`, `P50` or `P90`. With two workplaces, each commute is decided by itself.
   - When an area's route uses one, its details also give the quickest route on other trains, such as `Without high-speed trains: 33 min, travel £171.70/mo` for East Village to King's Cross. With them, that trip takes 26 minutes and travel costs up to £320.67 a month.
   - The map, total cost limit and ranking use the route shown, so an area near Stratford can go over a limit that the other route would meet. Turn the setting off to use the other route everywhere.
   - Quick trips always include these trains, as they are occasional.

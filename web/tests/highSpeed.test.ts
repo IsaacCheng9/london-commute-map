@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { getRouteTravelCost, type RouteCostOptions } from "../src/ui/monthlyCost";
 import { describeNormalRoute } from "../src/ui/normalRoute";
-import { hasHighSpeedTrips } from "../src/worker/routeStops";
+import { HIGH_SPEED_SHIFT } from "../src/worker/highSpeed";
+import { hasTripsInWindow } from "../src/worker/routeStops";
 import type { HexExplanation, RouteLeg } from "../src/worker/types";
 import { readGoldenTimetable } from "./goldenTimetable";
 
@@ -116,8 +117,10 @@ describe("the route without high-speed trains", () => {
 });
 
 it("finds high-speed trains by the masks above every window", async () => {
-  expect(hasHighSpeedTrips(await readGoldenTimetable())).toBe(false);
-  expect(hasHighSpeedTrips(await readGoldenTimetable([7, 7]))).toBe(false);
-  expect(hasHighSpeedTrips(await readGoldenTimetable([1, 16]))).toBe(true);
-  expect(hasHighSpeedTrips(await readGoldenTimetable([1, 64]))).toBe(true);
+  const hasHighSpeed = async (masks?: readonly [number, number]) =>
+    hasTripsInWindow(await readGoldenTimetable(masks), 0xff << HIGH_SPEED_SHIFT);
+  expect(await hasHighSpeed()).toBe(false);
+  expect(await hasHighSpeed([15, 15])).toBe(false);
+  expect(await hasHighSpeed([1, 16])).toBe(true);
+  expect(await hasHighSpeed([1, 128])).toBe(true);
 });

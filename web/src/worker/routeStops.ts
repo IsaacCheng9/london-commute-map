@@ -1,4 +1,3 @@
-import { HIGH_SPEED_SHIFT } from "./highSpeed";
 import { LCMT_HEADER_BYTES, parseTimetableHeader } from "./snapshotClient";
 
 /** The stops that some of a route's trains call at, in order. */
@@ -91,16 +90,6 @@ export function readRouteStops(bytes: Uint8Array): RouteStops {
     routes.set(name, [...(routes.get(name) ?? []), pattern]);
   }
   return routes;
-}
-
-/** Return whether a timetable has high-speed trains, which searches can avoid. */
-export function hasHighSpeedTrips(bytes: Uint8Array): boolean {
-  try {
-    return hasTripsInWindow(bytes, 0xff << HIGH_SPEED_SHIFT);
-  } catch {
-    // Search as for older timetables, and let the engine check the file.
-    return false;
-  }
 }
 
 /** Return whether a valid LCMT timetable has any trips in a time window. */

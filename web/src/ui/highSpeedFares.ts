@@ -26,7 +26,7 @@ export function hasHighSpeedFare(leg: RouteLeg): boolean {
   const ends = [leg.fromStop, leg.toStop].map(stationKey).sort();
   return (
     leg.mode !== undefined &&
-    isHighSpeed(leg) &&
+    isHighSpeed(leg.routeName) &&
     ends.every((end, i) => end === ENDS[i])
   );
 }

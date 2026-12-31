@@ -5,7 +5,11 @@
  */
 export const HIGH_SPEED_SHIFT = 4;
 
-/** Return whether a ride is on Southeastern's trains to or from St Pancras. */
-export function isHighSpeed(ride: { readonly routeName?: string }): boolean {
-  return ride.routeName?.startsWith("Southeastern High Speed ") ?? false;
+/**
+ * Return whether a ride is on one of Southeastern's trains to or from St
+ * Pancras. This includes rides within Kent, which searches that avoid
+ * high-speed trains can use too.
+ */
+export function isHighSpeed(routeName: string | undefined): boolean {
+  return routeName?.startsWith("Southeastern High Speed ") ?? false;
 }

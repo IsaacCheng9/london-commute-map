@@ -23,6 +23,7 @@ import {
   type WorkerResponse,
 } from "../src/worker/types";
 import { WasmEngine } from "../src/worker/wasmEngine";
+import { readGoldenTimetable } from "./goldenTimetable";
 
 const kingsCross = hubToPinInput(getOfficeHub("kings_cross"));
 const canaryWharf = hubToPinInput(getOfficeHub("canary_wharf"));
@@ -69,6 +70,7 @@ function priceDetails(
     request.maxAccessMins,
     [],
     request.maxChanges,
+    request.includeHighSpeed,
   );
   const cost = getTravelCost(explanation, Boolean(request.pinB), {
     ...options,
@@ -168,6 +170,112 @@ describe("travel for every area", () => {
         ),
       );
     }
+  });
+});
+
+describe("high-speed trains", () => {
+  /**
+   * Minutes saved in the timetable and on a bad day by the high-speed route
+   * from each area to Canary Wharf, then King's Cross. The rest have none.
+   */
+  const SAVED: Savings = [
+    [[3, 3], [0, 0], undefined, undefined, [3, 3]],
+    [[0, 0], [3, 0], [0, 3], [3, 3]],
+  ];
+  const isFast = (legs?: readonly RouteLeg[] | null) =>
+    legs?.some((leg) => leg.routeName?.startsWith("Southeastern High Speed "));
+
+  it.each(
+    (["scheduled", "p90"] as const).flatMap((mode) =>
+      (["morning", "evening"] as const).flatMap((trip) =>
+        [
+          [kingsCross, null] as const,
+          [canaryWharf, kingsCross] as const,
+          [kingsCross, canaryWharf] as const,
+        ].map(([pinA, pinB]) => ({ mode, trip, pinA, pinB })),
+      ),
+    ),
+  )("are only used where they save time (%#)", async (request) => {
+    const { mode, trip, pinA, pinB } = request;
+    const { engine, hexes, router } = makeEngine(
+      await readGoldenTimetable([17, 16]),
+      SAVED,
+    );
+    const saves = (hex: number, pin: typeof pinA | null) =>
+      pin !== null &&
+      (SAVED[pin === kingsCross ? 1 : 0][hex]?.[mode === "p90" ? 1 : 0] ?? 0) >
+        0;
+    const { routes, ...areas } = engine.areaRoutes(request);
+    const travel = priceAreas(engine, request);
+    const avoid = { ...request, includeHighSpeed: false };
+    const avoided = priceAreas(engine, avoid);
+    for (const [i, hex] of hexes.entries()) {
+      const { explanation, travelGbp } = priceDetails(engine, hex, request);
+      const { normalRoute, legs, pinBLegs } = explanation;
+      const [a, b] = [saves(i, pinA), saves(i, pinB)];
+      // Decide for each workplace, and show the same route in both places.
+      expect([hex, !!isFast(legs), !!isFast(pinBLegs)]).toEqual([hex, a, b]);
+      expect(!!isFast(routes[areas.pinA[i]!]!.legs)).toBe(a);
+      if (pinB) expect(!!isFast(routes[areas.pinB![i]!]!.legs)).toBe(b);
+      expect(travel.travelGbp[i]).toBe(travelGbp ?? NaN);
+
+      // Say when the timetabled time is by a train that the route avoids.
+      const isTimetableOnly = [
+        [pinA, legs] as const,
+        [pinB, pinBLegs] as const,
+      ].some(
+        ([pin, shown]) =>
+          pin &&
+          // Leave out an area whose whole route is a walk.
+          shown!.length > 0 &&
+          !saves(i, pin) &&
+          (SAVED[pin === kingsCross ? 1 : 0][i]?.[0] ?? 0) > 0,
+      );
+      expect(
+        explanation.reliabilityNotice.includes("is by high-speed train"),
+      ).toBe(isTimetableOnly);
+
+      const without = priceDetails(engine, hex, avoid);
+      expect(without.explanation).not.toHaveProperty("normalRoute");
+      expect(avoided.travelGbp[i]).toBe(without.travelGbp ?? NaN);
+      if (!a && !b) {
+        // Cost the same as when avoiding these trains, with nothing to compare.
+        expect(explanation).not.toHaveProperty("normalRoute");
+        expect(travelGbp).toBe(without.travelGbp);
+        continue;
+      }
+      expect(normalRoute).toMatchObject({
+        mins: without.explanation[mode === "p90" ? "p90Mins" : "scheduledMins"],
+        legs: without.explanation.legs,
+      });
+      expect(normalRoute!.pinBLegs).toEqual(without.explanation.pinBLegs);
+    }
+    // Ask for the same kind of trip with and without these trains.
+    const window = trip === "morning" ? 1 : 4;
+    const masks = [window * 16, window];
+    expect(
+      router.hex_routes_with_access.mock.calls
+        .slice(0, pinB ? 4 : 2)
+        .map(([, , , mask]) => mask),
+    ).toEqual(pinB ? [...masks, ...masks] : masks);
+  });
+
+  it("need a second search only when an area's route uses them", async () => {
+    const timetable = await readGoldenTimetable([17, 16]);
+    const request = REQUESTS[0]!;
+    const countSearches = (
+      { engine, router }: ReturnType<typeof makeEngine>,
+      includeHighSpeed?: boolean,
+    ) => {
+      engine.areaRoutes({ ...request, includeHighSpeed });
+      return router.query_isochrone_with_access.mock.calls.map(
+        ([, , , mask]) => mask,
+      );
+    };
+    expect(countSearches(makeEngine(timetable, SAVED))).toEqual([16, 1]);
+    expect(countSearches(makeEngine(timetable, [[], []]))).toEqual([16]);
+    expect(countSearches(makeEngine(timetable, SAVED), false)).toEqual([1]);
+    expect(countSearches(makeEngine())).toEqual([1]);
   });
 });
 
@@ -423,8 +531,20 @@ async function startWorker(
   return { messages, ask, finishBuses: () => finishBuses() };
 }
 
-/** Build an engine whose routes differ by area, station and direction. */
-function makeEngine() {
+/** Minutes saved by workplace stop, then area: timetabled and on a bad day. */
+type Savings = readonly [
+  readonly (readonly [number, number] | undefined)[],
+  readonly (readonly [number, number] | undefined)[],
+];
+
+/**
+ * Build an engine whose routes differ by area, station and direction. Searches
+ * that allow high-speed trains use one wherever `saved` has an entry.
+ */
+function makeEngine(timetableBytes?: Uint8Array, saved?: Savings) {
+  const savingOf = (hex: number, stop: number, mask: number) =>
+    mask >= 16 ? saved?.[stop]?.[hex] : undefined;
+  const HIGH_SPEED = 3;
   const hexes = [
     "89194ad1683ffff",
     "89194ad329bffff",
@@ -437,17 +557,23 @@ function makeEngine() {
     ["Tube", "Brixton", "King's Cross St. Pancras"],
     ["Tube", "Morden", "Bank"],
     ["Bus", "Hackney", "Bank"],
+    ["NationalRail", "Stratford International", "King's Cross St. Pancras"],
   ] as const;
   // Leave the last area without a route, and share routes between others.
   const NONE = 65535;
-  const routeOf = (hex: number, stop: number, direction: number) =>
-    hex === hexes.length - 1 ? NONE : (hex + stop + direction) % rides.length;
+  const routeOf = (hex: number, stop: number, direction: number, mask: number) =>
+    hex === hexes.length - 1
+      ? NONE
+      : savingOf(hex, stop, mask)
+        ? HIGH_SPEED
+        : (hex + stop + direction) % HIGH_SPEED;
   const legsOf = (route: number) => {
     const [mode, from, to] = rides[route]!;
     return [
       {
         kind: "Transit" as const,
-        route_name: "Ride",
+        route_name:
+          route === HIGH_SPEED ? "Southeastern High Speed to Kent" : "Ride",
         mode,
         from_stop_name: from,
         to_stop_name: to,
@@ -463,8 +589,15 @@ function makeEngine() {
     hex === hexes.length - 1
       ? NONE
       : 25 + ((hex * 7 + (stop ^ direction) * 5) % 11);
-  const timesFor = (stop: number, direction: number) =>
-    hexes.map((_, hex) => minsOf(hex, stop, direction));
+  const timesOf = (hex: number, stop: number, direction: number, mask: number) => {
+    const mins = minsOf(hex, stop, direction);
+    const [scheduled, badDay] = savingOf(hex, stop, mask) ?? [0, 0];
+    return {
+      scheduled_mins: mins - scheduled,
+      p50_mins: mins - scheduled,
+      p90_mins: mins - badDay,
+    };
+  };
   const router = {
     num_stops: () => 3,
     num_hexes: () => hexes.length,
@@ -474,38 +607,54 @@ function makeEngine() {
     has_cycles: () => false,
     hex_h3_indices_for_access: () =>
       BigUint64Array.from(hexes, (hex) => BigInt(`0x${hex}`)),
-    query_isochrone_with_access: (stop: number, direction: number) => ({
-      num_hexes: hexes.length,
-      scheduled_mins: timesFor(stop, direction),
-      p50_mins: timesFor(stop, direction),
-      p90_mins: timesFor(stop, direction),
-    }),
+    query_isochrone_with_access: vi.fn(
+      (stop: number, direction: number, _time: number, mask: number) => {
+        const times = hexes.map((_, hex) => timesOf(hex, stop, direction, mask));
+        return {
+          num_hexes: hexes.length,
+          scheduled_mins: times.map((time) => time.scheduled_mins),
+          p50_mins: times.map((time) => time.p50_mins),
+          p90_mins: times.map((time) => time.p90_mins),
+        };
+      },
+    ),
     explain_hex_with_access: vi.fn(
-      (hex: number, stop: number, direction: number, ..._rest: unknown[]) => {
-        const route = routeOf(hex, stop, direction);
-        const mins = minsOf(hex, stop, direction);
+      (
+        hex: number,
+        stop: number,
+        direction: number,
+        _time: number,
+        mask: number,
+        ..._rest: unknown[]
+      ) => {
+        const route = routeOf(hex, stop, direction, mask);
         return {
           hex_index: BigInt(hex),
           h3_index: BigInt(`0x${hexes[hex]!}`),
           ...(route === NONE
             ? {}
             : { best_station_name: "Home", walk_mins: 5 }),
-          scheduled_mins: mins,
-          p50_mins: mins,
-          p90_mins: mins,
+          ...timesOf(hex, stop, direction, mask),
           legs: route === NONE ? [] : legsOf(route),
         };
       },
     ),
     hex_routes_with_access: vi.fn(
-      (stop: number, direction: number, ..._rest: unknown[]) => ({
-        hex_routes: hexes.map((_, hex) => routeOf(hex, stop, direction)),
+      (
+        stop: number,
+        direction: number,
+        _time: number,
+        mask: number,
+        ..._rest: unknown[]
+      ) => ({
+        hex_routes: hexes.map((_, hex) => routeOf(hex, stop, direction, mask)),
         routes: rides.map((_, route) => legsOf(route)),
       }),
     ),
   };
   const none = new Uint16Array(0);
   const bundle = {
+    timetableBytes,
     timetable: { numStops: 3 },
     delays: { numProfiles: 1 },
     walks: {
