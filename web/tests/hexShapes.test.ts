@@ -122,6 +122,8 @@ describe("HexShapes", () => {
       { url: `${protocol}://10/511/340` },
       new AbortController(),
     );
+    // No spare room is sent along with it.
+    expect(data.buffer.byteLength).toBe(data.byteLength);
     expect(make).toHaveBeenCalledExactlyOnceWith(10, 511, 340);
     expect(data).toEqual(make.mock.results[0]!.value);
     make.mockRestore();
@@ -197,7 +199,7 @@ describe("HexShapes", () => {
     shapes.update([area(A)]);
     values.clear();
     shapes.restore();
-    // MapLibre still has the shapes, and loading them again would freeze it.
+    // The worker still has the shapes.
     expect(setTiles).toHaveBeenCalledTimes(1);
     expect(drawn()).toEqual({ [A]: colours(area(A)), [B]: undefined });
   });

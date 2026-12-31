@@ -56,7 +56,7 @@ export class HexShapes {
   /**
    * Send every value again after the drawing context was lost.
    *
-   * MapLibre keeps the shapes it had, but not any that were due meanwhile.
+   * The worker keeps the shapes it had, but not any that were due meanwhile.
    */
   restore(): void {
     this.loadShapes();

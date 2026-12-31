@@ -11,6 +11,8 @@ self.onmessage = ({ data, ports }: MessageEvent<HexTileRequest>) => {
   if ("corners" in data) {
     tiles.add(data.h3Indexes, data.corners);
   } else {
-    ports[0]!.postMessage(tiles.make(data.z, data.x, data.y));
+    // Copy the tile out, as sending it whole would send its spare room too.
+    const tile = tiles.make(data.z, data.x, data.y).slice();
+    ports[0]!.postMessage(tile, [tile.buffer]);
   }
 };
