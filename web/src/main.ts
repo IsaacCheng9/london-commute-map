@@ -11,6 +11,7 @@ import { createPlaceSearch } from "./app/placeSearch";
 import { createStatusPills } from "./app/statusPills";
 import { createSavedFlats } from "./app/savedFlats";
 import { createSheets } from "./app/sheets";
+import { createTopAreas } from "./app/topAreas";
 import {
   changesTravelPrices,
   onStateChange,
@@ -19,13 +20,11 @@ import {
 } from "./app/store";
 import { isCompactViewport, isMobileViewport, isShown } from "./app/viewport";
 import {
-  describeAreaLimits,
   findAllowedAreas,
   lacksTotals,
   type AreaLimits,
 } from "./map/areaLimits";
 import {
-  MAX_RENT_UNCAPPED_GBP,
   buildHexProperties,
   computeReachabilitySummary,
   type MapOverlayMode,
@@ -45,11 +44,10 @@ import {
   writeUrlState,
 } from "./state/urlState";
 import { ControlPanel } from "./ui/controlPanel";
-import { CostChart } from "./ui/costChart";
 import { copyTextToClipboard } from "./ui/exportData";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import { getAreaTotals } from "./ui/monthlyCost";
-import { formatWorkplaceWithWalk, withOfficeWalk } from "./ui/officeWalk";
+import { withOfficeWalk } from "./ui/officeWalk";
 import { createSchoolOptions } from "./ui/schoolOptions";
 import {
   createUnsyncedSearches,
@@ -63,12 +61,7 @@ import { setRideSource } from "./ui/trainFrequency";
 import { createTravelMenus, type TravelOptions } from "./ui/travelMenus";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
-  ShortlistPanel,
-  areShortlistWeightsEqual,
   getShortlistWeightPresetId,
-  sanitizeShortlistWeights,
-  type ShortlistArea,
-  type ShortlistSortBy,
   type ShortlistWeights,
 } from "./ui/shortlistPanel";
 import { buildLocalPlaces } from "./ui/search";
@@ -626,68 +619,35 @@ function bootstrap(): void {
     getLastTrain,
   );
 
-  const shortlistPanel = new ShortlistPanel(shortlistEl, {
-    onSelectArea: (area: ShortlistArea) => {
-      setState({ interactionMode: "inspect", mobileSheetExpanded: false });
-      mapController.setInteractionMode("inspect");
-      flyTo(area.lon, area.lat, 12);
-      void selectHex(area.hexId, { focusInspectorOnNarrow: true });
+  /** Which areas the limits allow, and what they cost in total. */
+  const totals = {
+    get allowedAreas() {
+      return allowedAreas;
     },
-    onSortChange: (shortlistSort: ShortlistSortBy) => {
-      if (shortlistSort === state.shortlistSort) {
-        return;
-      }
-      setState({ shortlistSort });
-      refreshControlPanel();
-      void refreshTotals();
+    get areaTotals() {
+      return areaTotals;
     },
-    onWeightsChange: (nextWeights: ShortlistWeights) => {
-      const sanitized = sanitizeShortlistWeights(nextWeights);
-      if (areShortlistWeightsEqual(sanitized, state.shortlistWeights)) {
-        return;
-      }
-      setState({ shortlistWeights: sanitized });
-      refreshControlPanel();
-    },
-    onMaxCrimeChange: (maxCrimePer1k: number | null) => {
-      const effectiveCap = state.hasCrime ? maxCrimePer1k : null;
-      if (effectiveCap === state.maxCrimePer1k) {
-        return;
-      }
-      setState({ maxCrimePer1k: effectiveCap });
-      refreshVisualLayers();
-    },
-    onExpandChange: (expanded: boolean) => {
-      if (expanded) {
-        controlPanel.closeSavedPopover(false);
-        closePopovers();
-        dismissInspectorForMobileSheet();
-        sheets.closeSheets();
-      }
-      refreshMobileChrome();
-      if (expanded) {
-        refreshControlPanel();
-        costChart.show();
-      }
-    },
-    onRestoreFocus: () => {
-      if (!isMobileViewport()) {
-        return false;
-      }
-      phoneBar.focusChip("shortlist");
-      return true;
-    },
+    areasPending,
+  };
+  const { shortlistPanel, costChart, refreshShortlistPanel } = createTopAreas({
+    shortlistEl,
+    inspectorEl,
+    setState,
+    mapController,
+    flyTo,
+    controlPanel,
+    focusChip: (chip) => phoneBar.focusChip(chip),
+    totals,
+    areExtrasLoading: () => extrasLoading,
+    selectHex,
+    dismissInspectorForMobileSheet,
+    closePopovers: () => statusPills.closePopovers(),
+    closeSheets: () => sheets.closeSheets(),
+    refreshMobileChrome: () => phoneBar.refreshMobileChrome(),
+    refreshControlPanel,
+    refreshVisualLayers,
+    refreshTotals,
   });
-  const costChart = new CostChart(
-    shortlistEl.querySelector<HTMLElement>(".shortlist-drawer")!,
-    () => void refreshTotals(),
-    (hexId) => {
-      shortlistPanel.collapse(true);
-      const [lat, lng] = cellToLatLng(hexId);
-      flyTo(lng, lat, 12);
-      void selectHex(hexId, { focusInspectorOnNarrow: true });
-    },
-  );
 
   /** Which settings the areas on the map were worked out for. */
   const times = {
@@ -1121,53 +1081,6 @@ function bootstrap(): void {
     if (!areaTravel) return;
     setState({ areaTravel });
     refreshVisualLayers("totals");
-  }
-
-  function refreshShortlistPanel(): void {
-    // Its rows, ranking and exports all show crime.
-    const pending = extrasLoading || areasPending();
-    shortlistPanel.update({
-      cells: pending ? [] : state.cells,
-      mode: state.mode,
-      maxCutoffMins: state.maxCutoffMins,
-      maxChanges: state.maxChanges,
-      maxRentGbp:
-        state.maxRentGbp >= MAX_RENT_UNCAPPED_GBP ? null : state.maxRentGbp,
-      rentBedrooms: state.rentBedrooms,
-      maxCrimePer1k: state.hasCrime ? state.maxCrimePer1k : null,
-      hasCrime: state.hasCrime,
-      allowedAreas,
-      areaTotals,
-      upTo: state.areaTravel?.upTo,
-      findAreasIgnoringTotal: () =>
-        findAllowedAreas(
-          state.areaFigures,
-          { ...state.areaLimits, maxTotal: undefined },
-          state.schoolKey,
-        ),
-      totalsUnavailable: lacksTotals(state.areaFigures),
-      parkingGbp: state.accessMode === "drive" ? state.parkingGbp : undefined,
-      areaLimitsLabel: allowedAreas
-        ? describeAreaLimits(
-            state.areaFigures,
-            state.areaLimits,
-            state.schoolKey,
-          )
-        : undefined,
-      sortBy: state.shortlistSort,
-      weights: state.shortlistWeights,
-      officeDays: state.officeDays,
-      railcard: state.railcard,
-      coupleMode: state.coupleMode,
-      workplaceLabel: formatWorkplaceWithWalk(state.pinA),
-      secondWorkplaceLabel: state.coupleMode
-        ? formatWorkplaceWithWalk(state.pinB)
-        : undefined,
-      loading: state.loading || pending,
-      selectedHexId: state.selectedHexId,
-      inspectorOpen: !inspectorEl.hidden,
-      mapPickActive: state.interactionMode !== "inspect",
-    });
   }
 
   function refreshFilterControls(): void {
