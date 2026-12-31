@@ -149,7 +149,9 @@ export function createRouterWorkerHandler(
     if (!bindings.WasmRouter?.from_snapshots) {
       throw new Error("Loaded module lacks WasmRouter.from_snapshots.");
     }
-    await bindings.default();
+    // wasm-bindgen looks beside its script but drops the version after the "?".
+    const engine = url.replace(/[^/]*\?/, "router_wasm_bg.wasm?");
+    await bindings.default(engine === url ? undefined : { module_or_path: engine });
     return bindings;
   }
 

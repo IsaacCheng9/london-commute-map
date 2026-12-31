@@ -65,6 +65,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      # Name the engine's address and its cache by the same version, so that a
+      # new page never runs an old engine that the browser kept.
+      - name: Hash the engine's code
+        id: engine-version
+        run: echo "hash=${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/**', 'engine/**', '.github/workflows/pages-deploy.yml') }}" >> "${GITHUB_OUTPUT}"
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -85,7 +91,7 @@ jobs:
         working-directory: web
         env:
           VITE_SNAPSHOT_BASE_URL: ${{ vars.VITE_SNAPSHOT_BASE_URL }}
-          VITE_WASM_URL: ${{ vars.VITE_WASM_URL || '/wasm/router_wasm.js' }}
+          VITE_WASM_URL: ${{ vars.VITE_WASM_URL || format('/wasm/router_wasm.js?v={0}', steps.engine-version.outputs.hash) }}
           VITE_PMTILES_URL: ${{ vars.VITE_PMTILES_URL }}
           VITE_NOMINATIM_URL: ${{ vars.VITE_NOMINATIM_URL }}
           VITE_TFL_STATUS_URL: ${{ vars.VITE_TFL_STATUS_URL }}
@@ -98,7 +104,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: web/dist/wasm
-          key: engine-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/**', 'engine/**', '.github/workflows/pages-deploy.yml') }}
+          key: engine-${{ steps.engine-version.outputs.hash }}
 
       - name: Install the pinned toolchain from rust-toolchain.toml
         if: steps.engine.outputs.cache-hit != 'true'

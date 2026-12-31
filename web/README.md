@@ -30,7 +30,7 @@ To use real data files or another base map, copy `.env.example` to `.env.local` 
 | Variable | Purpose |
 | --- | --- |
 | `VITE_SNAPSHOT_BASE_URL` | Folder with the data files below |
-| `VITE_WASM_URL` | The compiled engine's JavaScript file. Cloudflare Pages deploys default to `/wasm/router_wasm.js`, and local development to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js` |
+| `VITE_WASM_URL` | The compiled engine's JavaScript file. Cloudflare Pages deploys default to `/wasm/router_wasm.js?v=<version>`, and local development to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js` |
 | `VITE_PMTILES_URL` | A self-hosted [Protomaps](https://protomaps.com) base map, using tile schema v4 |
 | `VITE_NOMINATIM_URL` | Another [Nominatim](https://nominatim.org) `/search` address for place search |
 | `VITE_TFL_STATUS_URL` | Another TfL `/Line/Mode/.../Status` address for live disruption |

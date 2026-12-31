@@ -806,6 +806,31 @@ describe("routerWorker message handler", () => {
     });
   });
 
+  it.each([
+    ["/wasm/router_wasm.js?v=abc", "/wasm/router_wasm_bg.wasm?v=abc"],
+    ["https://a.test/x/router_wasm.js?v=a/b", "https://a.test/x/router_wasm_bg.wasm?v=a/b"],
+    // Leave wasm-bindgen to find the engine beside its script.
+    ["/wasm/router_wasm.js", undefined],
+    [undefined, undefined],
+  ])("loads both engine files for %s by the same version", async (wasmUrl, engine) => {
+    const load = vi.fn(async () => undefined);
+    const importWasm = vi.fn(async () => ({
+      default: load,
+      WasmRouter: { from_snapshots: vi.fn() },
+    }));
+    const handler = createRouterWorkerHandler({
+      postMessage: () => {},
+      loadSnapshots: async () => makeMockBundle(),
+      importWasm,
+    });
+    const config = { snapshotBaseUrl: "https://r2.example.test/v1/", wasmUrl };
+    await handler({ type: "INIT", requestId: 1, config });
+    expect(importWasm).toHaveBeenCalledWith(
+      wasmUrl ?? "https://r2.example.test/v1/router_wasm.js",
+    );
+    expect(load).toHaveBeenCalledWith(engine && { module_or_path: engine });
+  });
+
   it("falls back gracefully to LondonDemoEngine when WASM import fails", async () => {
     const messages: WorkerResponse[] = [];
     const handler = createRouterWorkerHandler({

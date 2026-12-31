@@ -252,7 +252,7 @@ export interface LateTrainsRouter {
 }
 
 export interface WasmRouterBindings {
-  default(): Promise<unknown>;
+  default(from?: { module_or_path: string }): Promise<unknown>;
   /** Missing from engines built before the last trains home. */
   LateTrains?: new (timetable: Uint8Array) => LateTrainsRouter;
   WasmRouter: {
