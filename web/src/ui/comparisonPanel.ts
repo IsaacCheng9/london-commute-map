@@ -7,6 +7,7 @@ import {
   RELIABILITY_MODES,
   SATURDAY_HOME_LABEL,
   formatQuickTripLabel,
+  formatCommuteMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
@@ -163,10 +164,6 @@ const COMPACT_MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   tram: "Tram",
   river_bus: "River",
 };
-
-function formatCommuteMinutes(value: number | null): string {
-  return value === null ? "Unreachable" : `${value} min`;
-}
 
 function formatCompactMinutes(value: number | null): string {
   return value === null ? "\u2014" : `${value}m`;
@@ -957,7 +954,7 @@ export class ComparisonPanel {
           main.textContent = missingLabel;
           main.classList.add("is-muted");
         } else {
-          main.textContent = formatCommuteMinutes(val);
+          main.textContent = formatCommuteMins(val, source.scheduledMins);
           if (val === null) {
             main.classList.add("is-muted");
           } else if (bestMin !== null && val === bestMin) {
@@ -974,7 +971,7 @@ export class ComparisonPanel {
             const sub = document.createElement("span");
             sub.className = "comparison-cell__sub comparison-cell__couple";
             sub.textContent = `Pin A ${formatCompactMinutes(cell.pinAMins ?? null)} / Pin B ${formatCompactMinutes(cell.pinBMins ?? null)}`;
-            sub.title = `${view.pinALabel}: ${formatCommuteMinutes(cell.pinAMins ?? null)} / ${view.pinBLabel}: ${formatCommuteMinutes(cell.pinBMins ?? null)}`;
+            sub.title = `${view.pinALabel}: ${formatCommuteMins(cell.pinAMins)} / ${view.pinBLabel}: ${formatCommuteMins(cell.pinBMins)}`;
             td.append(sub);
           } else if (exp && (exp.pinAStationName || exp.pinBStationName)) {
             const sub = document.createElement("span");

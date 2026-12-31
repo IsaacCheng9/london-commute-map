@@ -223,7 +223,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     let rows = [
         measure("snapshot_decode", samples, decode)?,
         measure("scheduled_route", samples, || {
-            run_raptor(&tt, &query_a, None).map_err(query_err)
+            run_raptor(&tt, &query_a).map_err(query_err)
         })?,
         measure("hex_projection", samples, || {
             Ok(project_monte_carlo_to_hexes(&stations, &walks))
@@ -317,13 +317,13 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
             };
             let sat_target = [sat_origin];
             let sat_q = RaptorQuery::depart_after(&sat_target, depart_mins, WINDOW_SATURDAY_LATE);
-            let sat_res = run_raptor(&fx.timetable, &sat_q, None)
+            let sat_res = run_raptor(&fx.timetable, &sat_q)
                 .map_err(|e| format!("sat late query failed: {e}"))?;
             let dur = sat_res.durations[usize::from(sat_dest)];
             if dur == UNREACHABLE {
                 "N/A".to_owned()
             } else {
-                let arr = sat_res.best_times[usize::from(sat_dest)];
+                let arr = sat_res.departures[usize::from(sat_dest)] + dur;
                 format!("{dur}m ({})", format_clock(arr))
             }
         } else {

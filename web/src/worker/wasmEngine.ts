@@ -167,6 +167,8 @@ interface Explanation {
   scheduled_mins: number;
   p50_mins: number;
   p90_mins: number;
+  /** When to leave home, or on the way back, the workplace station. */
+  departure_mins?: number;
   legs: JourneyLeg[];
   dominant_risk?: { summary: string };
 }
@@ -1776,7 +1778,12 @@ export class WasmEngine {
         this.directWalkMinsFor(id, target, table),
         walkCap,
       );
-      const { directWalk, walkOnly } = timing;
+      const { directWalk, walkOnly, scheduledTotal } = timing;
+      const { departure_mins: departure } = exp;
+      const leaveMins =
+        walkOnly || departure === undefined
+          ? undefined
+          : departure - (homebound ? target.snapWalkMins : 0);
       const resolvedAccessMode: ResolvedAccessMode | undefined = walkOnly
         ? "walk"
         : parseResolvedAccessMode(exp.access_mode);
@@ -1798,6 +1805,10 @@ export class WasmEngine {
         accessMode: resolvedAccessMode,
         directWalkAlt: getDirectWalkAlternative(directWalk, walkCap),
         legMins: sumLegMins(exp.legs),
+        leaveArriveMins:
+          leaveMins === undefined
+            ? undefined
+            : ([leaveMins, leaveMins + scheduledTotal] as const),
         legs: walkOnly ? [] : this.mapLegs(exp.legs, args[2]),
         driver: walkOnly
           ? formatDirectWalkDriver(nameOffice(target), directWalk, homebound)
@@ -1807,25 +1818,31 @@ export class WasmEngine {
             ) || fallbackDriver,
       };
     };
-    const explainPin = (targets: readonly Target[], shift: number) =>
-      pickTarget(targets.map((target) => explainTarget(target, shift)));
+    const explainPin = (targets: readonly Target[], shift: number) => {
+      const timings = targets.map((target) => explainTarget(target, shift));
+      const shortest = Math.min(
+        ...timings.map(({ scheduledTotal }) => scheduledTotal),
+      );
+      return { ...pickTarget(timings), shortest };
+    };
     // Avoid high-speed trains that save no time, as they cost more. Decide for
     // each workplace, as areaRoutes does.
     const choosePin = (targets: readonly Target[]) => {
       const best = explainPin(targets, maskShift);
-      if (
-        maskShift === 0 ||
-        !best.legs.some((leg) => isHighSpeed(leg.routeName))
-      ) {
-        return { pin: best };
-      }
-      const normal = explainPin(targets, 0);
-      return best.total < normal.total
-        ? { pin: best, normal }
-        : {
-            pin: normal,
-            isTimeByOtherRoute: best.scheduledTotal < normal.scheduledTotal,
-          };
+      const isFast =
+        maskShift > 0 && best.legs.some((leg) => isHighSpeed(leg.routeName));
+      const normal = isFast ? explainPin(targets, 0) : null;
+      const avoidsHighSpeed = normal !== null && best.total >= normal.total;
+      const pin = avoidsHighSpeed ? normal : best;
+      const shownMins = pin.walkOnly ? pin.directWalk : pin.scheduledTotal;
+      return {
+        pin,
+        normal: avoidsHighSpeed ? null : normal,
+        avoidsHighSpeed,
+        // Another station near work, or a high-speed train, can be quicker by
+        // the timetable but not in this view.
+        isTimeByOtherRoute: shownMins > best.shortest,
+      };
     };
     const chosenA = choosePin(targetsA);
     const chosenB = targetsB && choosePin(targetsB);
@@ -1905,6 +1922,10 @@ export class WasmEngine {
       ...(left.accessMode ? { pinAAccessMode: left.accessMode } : {}),
       pinAOfficeStationName: left.target.snappedStationName,
       pinAOfficeWalkMins: left.target.snapWalkMins,
+      // Leave these out where they would contradict the Scheduled time.
+      ...(left.leaveArriveMins && !chosenA.isTimeByOtherRoute
+        ? { leaveArriveMins: left.leaveArriveMins }
+        : {}),
       legs: left.legs,
       pinBStationName: right?.stationName,
       pinBWalkMins: right?.walkMins,
@@ -1918,6 +1939,9 @@ export class WasmEngine {
       ...(right?.directWalkAlt !== undefined
         ? { pinBDirectWalkMins: right.directWalkAlt }
         : {}),
+      ...(right?.leaveArriveMins && !chosenB?.isTimeByOtherRoute
+        ? { pinBLeaveArriveMins: right.leaveArriveMins }
+        : {}),
       pinBLegs: right?.legs,
       degradationDriver: primaryB
         ? `The longer commute is for ${useB ? primaryB.label : primaryA.label}. ${primary.driver}`
@@ -1925,9 +1949,15 @@ export class WasmEngine {
       reliabilityNotice:
         `${RELIABILITY_DATA_NOTICE} ${
           otherRouteLabels.length > 0
-            ? `${otherRoutePrefix} Scheduled time is by high-speed train, but the station and legs avoid it, as it saves no time in this view.`
+            ? `${otherRoutePrefix} Scheduled time is by ${
+                [chosenA, chosenB].some(
+                  (pin) => pin?.avoidsHighSpeed && pin.isTimeByOtherRoute,
+                )
+                  ? "high-speed train, but the station and legs avoid it, as it saves"
+                  : "another route, but the station and legs don't follow it, as it saves"
+              } no time in this view.`
             : "Station and legs follow the scheduled route."
-        } P50 and P90 come from ${this.numDraws} simulated journeys, which may use other stations${maskShift > 0 ? " or high-speed trains" : ""}.`,
+        } P50 and P90 come from ${this.numDraws} simulated journeys. Each sets off at the scheduled time. When something goes wrong, it may use other stations${maskShift > 0 ? " or high-speed trains" : ""}.`,
     };
   }
 }

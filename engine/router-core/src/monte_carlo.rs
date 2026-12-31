@@ -7,8 +7,8 @@ use rayon::prelude::*;
 use std::cmp::Ordering;
 
 use crate::raptor::{
-    JourneyLeg, LegKind, QueryError, RaptorQuery, RaptorResult, RaptorScratch, TRIP_CANCELLED,
-    UNREACHABLE, run_raptor, run_raptor_durations_into,
+    CHOICE_MINS, JourneyLeg, LegKind, QueryError, RaptorQuery, RaptorResult, Search,
+    TRIP_CANCELLED, UNREACHABLE, run_raptor,
 };
 use crate::snapshot::{
     DelayTable, MAX_CANCEL_BPS, MAX_WALK_MINS, NO_DELAY_PROFILE, RentTable, Timetable, TransitMode,
@@ -32,6 +32,11 @@ pub const DELAY_PROFILE_CORRELATION: f64 = 0.75;
 
 /// Quantile probability knots corresponding to the 9 stored delay quantiles.
 const QUANTILE_PROBS: [f64; 9] = [0.10, 0.25, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95, 0.99];
+
+/// Normal values just under each of [`QUANTILE_PROBS`], rounded down.
+const QUANTILE_NORMALS: [f64; 9] = [
+    -1.282, -0.675, -0.001, 0.253, 0.524, 0.841, 1.281, 1.644, 2.326,
+];
 
 /// `SplitMix64` mixing function used to derive independent per-draw seeds.
 #[inline]
@@ -129,26 +134,32 @@ pub fn sample_delay_mins(quantiles_s: &[i16], u: f64) -> u16 {
 /// across consecutive draws.
 #[derive(Default)]
 struct PolarNormal {
-    spare: Option<f64>,
+    spare: Option<(f64, f64, Option<f64>)>,
 }
 
 impl PolarNormal {
-    /// Draw an independent `N(0, 1)` variate without trigonometric calls.
+    /// Draw the next value, or only use up its random numbers unless `is_used`.
     #[inline]
-    fn next(&mut self, rng: &mut Xoshiro256StarStar) -> f64 {
-        if let Some(z) = self.spare.take() {
-            return z;
-        }
-        loop {
-            let u = 2.0 * rng.next_f64() - 1.0;
-            let v = 2.0 * rng.next_f64() - 1.0;
-            let s = u * u + v * v;
-            if s > 0.0 && s < 1.0 {
-                let scale = (-2.0 * s.ln() / s).sqrt();
-                self.spare = Some(v * scale);
-                return u * scale;
+    fn next(&mut self, rng: &mut Xoshiro256StarStar, is_used: bool) -> f64 {
+        let (x, s, scale) = self.spare.take().unwrap_or_else(|| {
+            loop {
+                let u = 2.0 * rng.next_f64() - 1.0;
+                let v = 2.0 * rng.next_f64() - 1.0;
+                let s = u * u + v * v;
+                if s > 0.0 && s < 1.0 {
+                    self.spare = Some((v, s, None));
+                    break (u, s, None);
+                }
             }
+        });
+        if !is_used {
+            return 0.0;
         }
+        let scale = scale.unwrap_or_else(|| (-2.0 * s.ln() / s).sqrt());
+        if let Some(spare) = &mut self.spare {
+            spare.2 = Some(scale);
+        }
+        x * scale
     }
 }
 
@@ -184,6 +195,30 @@ pub fn sample_trip_perturbation(
     rng: &mut Xoshiro256StarStar,
     out_delays: &mut [u16],
 ) {
+    sample_used_trips(timetable, delays, window_mask, |_| true, rng, out_delays);
+}
+
+/// Return the normal value under which a trip's delay rounds to nothing. Most
+/// trips run on time, and this saves the slow maths for the others.
+fn on_time_below(quantiles_s: &[i16]) -> f64 {
+    let on_time = quantiles_s.iter().take_while(|&&delay_s| delay_s < 30);
+    match on_time.count() {
+        0 => f64::NEG_INFINITY,
+        count => QUANTILE_NORMALS[count - 1],
+    }
+}
+
+/// Sample trips like [`sample_trip_perturbation`], but leave out the slow maths
+/// for unused ones. They still take their random numbers, so that each trip's
+/// delay is the same in every search.
+fn sample_used_trips(
+    timetable: &Timetable,
+    delays: &DelayTable,
+    window_mask: u8,
+    is_used: impl Fn(usize) -> bool,
+    rng: &mut Xoshiro256StarStar,
+    out_delays: &mut [u16],
+) {
     let num_profiles = delays.num_profiles();
     debug_assert_eq!(out_delays.len(), timetable.num_trips());
 
@@ -194,8 +229,12 @@ pub fn sample_trip_perturbation(
     let mut normal = PolarNormal::default();
     let mut scaled_profile_shocks = Vec::with_capacity(num_profiles);
     for _ in 0..num_profiles {
-        scaled_profile_shocks.push(rho_sqrt * normal.next(rng));
+        scaled_profile_shocks.push(rho_sqrt * normal.next(rng, true));
     }
+
+    let on_time_below: Vec<f64> = (0..num_profiles)
+        .map(|profile_id| on_time_below(delays.quantiles(profile_id)))
+        .collect();
 
     for (trip_id, slot) in out_delays.iter_mut().enumerate() {
         if (timetable.trip_window_mask[trip_id] & window_mask) == 0 {
@@ -219,8 +258,16 @@ pub fn sample_trip_perturbation(
             *slot = TRIP_CANCELLED;
             continue;
         }
-        let eps = normal.next(rng);
+        let is_used = is_used(trip_id);
+        let eps = normal.next(rng, is_used);
+        if !is_used {
+            continue;
+        }
         let x = scaled_profile_shocks[profile_id] + one_minus_rho_sqrt * eps;
+        if x < on_time_below[profile_id] {
+            *slot = 0;
+            continue;
+        }
         let u = normal_cdf(x);
         *slot = sample_delay_mins(delays.quantiles(profile_id), u);
     }
@@ -373,6 +420,9 @@ pub struct HexExplanation {
     pub best_station_name: Option<String>,
     /// Station access time in minutes (holds cycling minutes when `access_mode` is `"cycle"`).
     pub walk_mins: Option<u8>,
+    /// Minute the scheduled journey leaves home, or the target station on the
+    /// way back.
+    pub departure_mins: Option<u16>,
     /// Selected access mode (`"walk"` or `"cycle"`) for access-aware queries,
     /// or `None` for legacy queries and unreachable hexes.
     #[cfg_attr(
@@ -454,45 +504,64 @@ pub fn run_monte_carlo_sequential(
     num_draws: u16,
     seed: u64,
 ) -> Result<MonteCarloStationResult, QueryError> {
+    plan_and_simulate(timetable, delays, query, num_draws, seed).map(|(_, times)| times)
+}
+
+/// Plan every journey, then time it on `num_draws` simulated days.
+pub fn plan_and_simulate(
+    timetable: &Timetable,
+    delays: &DelayTable,
+    query: &RaptorQuery<'_>,
+    num_draws: u16,
+    seed: u64,
+) -> Result<(RaptorResult, MonteCarloStationResult), QueryError> {
     query.validate(timetable)?;
     timetable.validate_against_delays(delays)?;
 
     let num_stops = timetable.num_stops();
-    let num_trips = timetable.num_trips();
-    let draws = usize::from(num_draws);
-
-    let mut scratch = RaptorScratch::new(timetable);
-    let mut scheduled_mins = vec![UNREACHABLE; num_stops];
-    run_raptor_durations_into(timetable, query, None, &mut scratch, &mut scheduled_mins)?;
-
-    if draws == 0 {
-        return Ok(aggregate_draws(num_stops, scheduled_mins, &[], 0, seed));
-    }
-
-    let mut draw_matrix = vec![UNREACHABLE; draws * num_stops];
-    let mut trip_delays = vec![0u16; num_trips];
-
-    for draw_idx in 0..draws {
-        let draw_seed = splitmix64(seed.wrapping_add(draw_idx as u64));
-        let mut rng = Xoshiro256StarStar::seed_from_u64(draw_seed);
-        sample_trip_perturbation(
+    let (search, plan) = Search::plan(timetable, query, Some(CHOICE_MINS), num_draws > 0);
+    let (mask, used) = (query.window_mask, search.used_trips());
+    let mut draw_matrix = vec![UNREACHABLE; usize::from(num_draws) * num_stops];
+    let mut pass = search.day_pass();
+    let mut trip_delays = vec![0u16; timetable.num_trips()];
+    for (draw_idx, row) in draw_matrix.chunks_mut(num_stops).enumerate() {
+        sample_draw(
             timetable,
             delays,
-            query.window_mask,
-            &mut rng,
+            mask,
+            &used,
+            seed,
+            draw_idx,
             &mut trip_delays,
         );
-        let row = &mut draw_matrix[draw_idx * num_stops..(draw_idx + 1) * num_stops];
-        run_raptor_durations_into(timetable, query, Some(&trip_delays), &mut scratch, row)?;
+        search.time_day(&mut pass, &trip_delays, row);
     }
+    let scheduled_mins = plan.durations.clone();
+    let times = aggregate_draws(num_stops, scheduled_mins, &draw_matrix, num_draws, seed);
+    Ok((plan, times))
+}
 
-    Ok(aggregate_draws(
-        num_stops,
-        scheduled_mins,
-        &draw_matrix,
-        num_draws,
-        seed,
-    ))
+/// Sample the delays for one draw, independently of the other draws.
+fn sample_draw(
+    timetable: &Timetable,
+    delays: &DelayTable,
+    window_mask: u8,
+    used: &[bool],
+    seed: u64,
+    draw_idx: usize,
+    trip_delays: &mut [u16],
+) {
+    let draw_seed = splitmix64(seed.wrapping_add(draw_idx as u64));
+    let mut rng = Xoshiro256StarStar::seed_from_u64(draw_seed);
+    let is_used = |trip: usize| used[trip];
+    sample_used_trips(
+        timetable,
+        delays,
+        window_mask,
+        is_used,
+        &mut rng,
+        trip_delays,
+    );
 }
 
 /// Runs parallel (`rayon`) Monte Carlo RAPTOR with bit-for-bit identical results
@@ -509,47 +578,22 @@ pub fn run_monte_carlo_parallel(
     timetable.validate_against_delays(delays)?;
 
     let num_stops = timetable.num_stops();
-    let num_trips = timetable.num_trips();
-    let draws = usize::from(num_draws);
-
-    let mut scheduled_scratch = RaptorScratch::new(timetable);
-    let mut scheduled_mins = vec![UNREACHABLE; num_stops];
-    run_raptor_durations_into(
-        timetable,
-        query,
-        None,
-        &mut scheduled_scratch,
-        &mut scheduled_mins,
-    )?;
-
-    if draws == 0 {
-        return Ok(aggregate_draws(num_stops, scheduled_mins, &[], 0, seed));
-    }
-
-    let mut draw_matrix = vec![UNREACHABLE; draws * num_stops];
-
+    let (search, plan) = Search::plan(timetable, query, Some(CHOICE_MINS), true);
+    let (mask, used) = (query.window_mask, search.used_trips());
+    let mut draw_matrix = vec![UNREACHABLE; usize::from(num_draws) * num_stops];
     draw_matrix
         .par_chunks_mut(num_stops)
         .enumerate()
-        .try_for_each_init(
-            || (RaptorScratch::new(timetable), vec![0u16; num_trips]),
-            |(scratch, trip_delays), (draw_idx, row)| {
-                let draw_seed = splitmix64(seed.wrapping_add(draw_idx as u64));
-                let mut rng = Xoshiro256StarStar::seed_from_u64(draw_seed);
-                sample_trip_perturbation(
-                    timetable,
-                    delays,
-                    query.window_mask,
-                    &mut rng,
-                    trip_delays,
-                );
-                run_raptor_durations_into(timetable, query, Some(trip_delays), scratch, row)
+        .for_each_init(
+            || (search.day_pass(), vec![0u16; timetable.num_trips()]),
+            |(pass, trip_delays), (draw_idx, row)| {
+                sample_draw(timetable, delays, mask, &used, seed, draw_idx, trip_delays);
+                search.time_day(pass, trip_delays, row);
             },
-        )?;
-
+        );
     Ok(aggregate_draws(
         num_stops,
-        scheduled_mins,
+        plan.durations,
         &draw_matrix,
         num_draws,
         seed,
@@ -575,13 +619,20 @@ pub fn run_monte_carlo(
     }
 }
 
+/// Rank a journey by its real minutes from door to door. Unlike the search,
+/// leave out any wait before the 30 minutes that people choose from. Between
+/// equal ones, prefer the last to reach work or the first to leave it.
+fn rank_journey(mins: u16, station_id: u16, run: &RaptorResult) -> (u16, u16) {
+    (mins, run.tie_rank(station_id))
+}
+
 fn project_table_into(
     station_mins: &[u16],
     table: &WalkTable,
     max_access_mins: u8,
     hex_remap: Option<&[usize]>,
     out_hex_mins: &mut [u16],
-    mut out_stations: Option<&mut [Option<u16>]>,
+    mut out_stations: Option<(&mut [Option<u16>], &RaptorResult)>,
 ) {
     let station_count = table.num_stations().min(station_mins.len());
 
@@ -602,12 +653,15 @@ fn project_table_into(
                 None => usize::from(hex_id),
             };
             let slot = &mut out_hex_mins[dst_idx];
-            if total < *slot {
-                *slot = total;
-                if let Some(stations) = out_stations.as_deref_mut() {
-                    stations[dst_idx] = Some(station_id as u16);
+            if let Some((stations, run)) = &mut out_stations {
+                let rank = |station_id: u16, mins: u16| rank_journey(mins, station_id, run);
+                let station = &mut stations[dst_idx];
+                let new = station_id as u16;
+                if station.is_none_or(|old| rank(new, total) < rank(old, *slot)) {
+                    *station = Some(new);
                 }
             }
+            *slot = total.min(*slot);
         }
     }
 }
@@ -810,7 +864,8 @@ pub fn identify_dominant_risk(legs: &[JourneyLeg]) -> Option<ReliabilityRisk> {
 #[derive(Debug, Clone, Copy)]
 struct HexAccessBest {
     best_station: Option<(u16, u8)>,
-    scheduled_mins: u16,
+    /// Scheduled minutes, then the order between equal ones.
+    rank: (u16, u16),
     p50_mins: u16,
     p90_mins: u16,
 }
@@ -818,7 +873,7 @@ struct HexAccessBest {
 impl HexAccessBest {
     const UNREACHABLE: Self = Self {
         best_station: None,
-        scheduled_mins: UNREACHABLE,
+        rank: (UNREACHABLE, 0),
         p50_mins: UNREACHABLE,
         p90_mins: UNREACHABLE,
     };
@@ -827,64 +882,32 @@ impl HexAccessBest {
 fn best_access_for_hex(
     target_hex: u16,
     table: &WalkTable,
+    run: &RaptorResult,
     mc: &MonteCarloStationResult,
     max_access_mins: u8,
 ) -> HexAccessBest {
     let station_count = table.num_stations().min(mc.scheduled_mins.len());
-
-    let mut best_station: Option<(u16, u8)> = None;
-    let mut best_sched_total = UNREACHABLE;
-    let mut best_p50_total = UNREACHABLE;
-    let mut best_p90_total = UNREACHABLE;
-
+    let mut best = HexAccessBest::UNREACHABLE;
     for station_id in 0..station_count {
         let (hex_ids, access_mins) = table.station_edges(station_id);
         for (&hid, &access) in hex_ids.iter().zip(access_mins.iter()) {
             if hid != target_hex || access > max_access_mins {
                 continue;
             }
-            let w = u16::from(access);
-            let s_total = if mc.scheduled_mins[station_id] == UNREACHABLE {
-                UNREACHABLE
-            } else {
-                mc.scheduled_mins[station_id]
-                    .saturating_add(w)
-                    .min(UNREACHABLE - 1)
+            let total = |mins: &[u16]| match mins[station_id] {
+                UNREACHABLE => UNREACHABLE,
+                mins => mins.saturating_add(access.into()).min(UNREACHABLE - 1),
             };
-            let p50_total = if mc.p50_mins[station_id] == UNREACHABLE {
-                UNREACHABLE
-            } else {
-                mc.p50_mins[station_id]
-                    .saturating_add(w)
-                    .min(UNREACHABLE - 1)
-            };
-            let p90_total = if mc.p90_mins[station_id] == UNREACHABLE {
-                UNREACHABLE
-            } else {
-                mc.p90_mins[station_id]
-                    .saturating_add(w)
-                    .min(UNREACHABLE - 1)
-            };
-
-            if p50_total < best_p50_total {
-                best_p50_total = p50_total;
+            let rank = rank_journey(total(&mc.scheduled_mins), station_id as u16, run);
+            if rank < best.rank {
+                best.rank = rank;
+                best.best_station = Some((station_id as u16, access));
             }
-            if p90_total < best_p90_total {
-                best_p90_total = p90_total;
-            }
-            if s_total < best_sched_total {
-                best_sched_total = s_total;
-                best_station = Some((station_id as u16, access));
-            }
+            best.p50_mins = best.p50_mins.min(total(&mc.p50_mins));
+            best.p90_mins = best.p90_mins.min(total(&mc.p90_mins));
         }
     }
-
-    HexAccessBest {
-        best_station,
-        scheduled_mins: best_sched_total,
-        p50_mins: best_p50_total,
-        p90_mins: best_p90_total,
-    }
+    best
 }
 
 fn build_hex_explanation(
@@ -909,17 +932,18 @@ fn build_hex_explanation(
     let price_sales_count = rent_record.and_then(|r| r.price_sales_count);
     let last_sold_days = rent_record.and_then(|r| r.last_sold_days);
 
-    let (best_station_id, best_station_name, walk_mins, legs) = match best_station {
+    let (best_station_id, best_station_name, walk_mins, departure_mins, legs) = match best_station {
         Some((station_id, walk)) => {
             let legs = scheduled_run.reconstruct_legs(station_id, timetable, delays);
             (
                 Some(station_id),
                 Some(timetable.stop_name(usize::from(station_id)).to_owned()),
                 Some(walk),
+                scheduled_run.departure_mins(station_id, walk),
                 legs,
             )
         }
-        None => (None, None, None, Vec::new()),
+        None => (None, None, None, None, Vec::new()),
     };
 
     let dominant_risk = identify_dominant_risk(&legs);
@@ -930,6 +954,7 @@ fn build_hex_explanation(
         best_station_id,
         best_station_name,
         walk_mins,
+        departure_mins,
         access_mode,
         scheduled_mins,
         p50_mins,
@@ -967,8 +992,7 @@ pub fn explain_hex_with_max_walk(
         });
     }
 
-    let scheduled_run = run_raptor(timetable, query, None)?;
-    let mc = run_monte_carlo(timetable, delays, query, num_draws, seed)?;
+    let (scheduled_run, mc) = plan_and_simulate(timetable, delays, query, num_draws, seed)?;
     Ok(explain_hex_from_results_with_max_walk(
         hex_index,
         timetable,
@@ -1019,13 +1043,13 @@ pub fn explain_hex_from_results_with_max_walk(
     max_walk_mins: u8,
 ) -> HexExplanation {
     let h3_index = walks.hex_h3_indices[hex_index];
-    let best = best_access_for_hex(hex_index as u16, walks, mc, max_walk_mins);
+    let best = best_access_for_hex(hex_index as u16, walks, scheduled_run, mc, max_walk_mins);
     build_hex_explanation(
         hex_index,
         h3_index,
         best.best_station,
         None,
-        best.scheduled_mins,
+        best.rank.0,
         best.p50_mins,
         best.p90_mins,
         timetable,
@@ -1058,7 +1082,7 @@ pub fn explain_hex_from_results(
 }
 
 /// Explain a single hex in the walk-and-cycle union, selecting the faster of
-/// walk vs cycle (breaking ties in favour of walk) and populating `access_mode`.
+/// walk vs cycle (preferring to walk to the same journey) and populating `access_mode`.
 pub fn explain_union_hex(
     union_hex_index: usize,
     timetable: &Timetable,
@@ -1080,8 +1104,7 @@ pub fn explain_union_hex(
         });
     }
 
-    let scheduled_run = run_raptor(timetable, query, None)?;
-    let mc = run_monte_carlo(timetable, delays, query, num_draws, seed)?;
+    let (scheduled_run, mc) = plan_and_simulate(timetable, delays, query, num_draws, seed)?;
     Ok(explain_union_hex_from_results(
         union_hex_index,
         timetable,
@@ -1116,20 +1139,20 @@ pub fn explain_union_hex_from_results(
     let walk_best = walks
         .find_hex_index(h3_index)
         .map_or(HexAccessBest::UNREACHABLE, |id| {
-            best_access_for_hex(id as u16, walks, mc, max_walk_mins)
+            best_access_for_hex(id as u16, walks, scheduled_run, mc, max_walk_mins)
         });
     let cycle_best = cycles
         .find_hex_index(h3_index)
         .map_or(HexAccessBest::UNREACHABLE, |id| {
-            best_access_for_hex(id as u16, cycles, mc, max_cycle_mins)
+            best_access_for_hex(id as u16, cycles, scheduled_run, mc, max_cycle_mins)
         });
 
-    let scheduled_mins = walk_best.scheduled_mins.min(cycle_best.scheduled_mins);
+    let scheduled_mins = walk_best.rank.0.min(cycle_best.rank.0);
     let p50_mins = walk_best.p50_mins.min(cycle_best.p50_mins);
     let p90_mins = walk_best.p90_mins.min(cycle_best.p90_mins);
 
-    // Prefer walking when walk and cycle achieve the exact same scheduled total.
-    let (best_station, access_mode) = if cycle_best.scheduled_mins < walk_best.scheduled_mins {
+    // Prefer walking to the same journey.
+    let (best_station, access_mode) = if cycle_best.rank < walk_best.rank {
         (
             cycle_best.best_station,
             Some(AccessMode::Cycle.as_str().to_owned()),
@@ -1183,7 +1206,7 @@ pub fn collect_hex_routes(
     query: &RaptorQuery<'_>,
     max_access_mins: u8,
 ) -> Result<HexRoutes, QueryError> {
-    let run = run_raptor(timetable, query, None)?;
+    let run = run_raptor(timetable, query)?;
     let mut hex_mins = vec![UNREACHABLE; num_hexes];
     let mut stations = vec![None; num_hexes];
     for &(table, hex_remap) in tables {
@@ -1193,7 +1216,7 @@ pub fn collect_hex_routes(
             max_access_mins,
             hex_remap,
             &mut hex_mins,
-            Some(&mut stations),
+            Some((&mut stations, &run)),
         );
     }
 
@@ -1218,7 +1241,40 @@ pub fn collect_hex_routes(
 
 #[cfg(test)]
 mod tests {
-    use super::normal_cdf;
+    use super::{
+        QUANTILE_NORMALS, QUANTILE_PROBS, Xoshiro256StarStar, normal_cdf, on_time_below,
+        sample_delay_mins, sample_used_trips,
+    };
+    use crate::fixtures::build_london_validation_fixture;
+    use crate::snapshot::WINDOW_WEEKDAY_AM;
+
+    #[test]
+    fn leaving_out_unused_trips_keeps_the_delays_of_the_others() {
+        let fixture = build_london_validation_fixture();
+        let (timetable, delays) = (&fixture.timetable, &fixture.delays);
+        let sample = |is_used: fn(usize) -> bool| {
+            let mut rng = Xoshiro256StarStar::seed_from_u64(3);
+            let mut out = vec![0; timetable.num_trips()];
+            let mask = WINDOW_WEEKDAY_AM;
+            sample_used_trips(timetable, delays, mask, is_used, &mut rng, &mut out);
+            out
+        };
+        let (every, some) = (sample(|_| true), sample(|trip| trip % 3 == 0));
+        assert!(every.iter().step_by(3).any(|&delay| delay > 0));
+        assert!(every.iter().step_by(3).eq(some.iter().step_by(3)));
+    }
+
+    #[test]
+    fn trips_count_as_on_time_only_when_the_slow_maths_agrees() {
+        for (normal, prob) in QUANTILE_NORMALS.into_iter().zip(QUANTILE_PROBS) {
+            assert!((prob - 0.001..prob).contains(&normal_cdf(normal)));
+        }
+        let quantiles_s = [-60, 0, 29, 30, 60, 90, 120, 180, 240];
+        assert_eq!(on_time_below(&quantiles_s), QUANTILE_NORMALS[2]);
+        assert_eq!(sample_delay_mins(&quantiles_s, 0.5), 0);
+        assert_eq!(sample_delay_mins(&quantiles_s, 0.6), 1);
+        assert_eq!(on_time_below(&[30; 9]), f64::NEG_INFINITY);
+    }
 
     #[test]
     fn normal_cdf_matches_reference_quantiles_and_extremes() {

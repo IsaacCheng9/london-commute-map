@@ -8,13 +8,11 @@ use std::rc::Rc;
 use router_core::monte_carlo::{
     AccessMode, AccessUnionIndex, HexExplanation, HexRoutes, MonteCarloHexResult,
     MonteCarloStationResult, collect_hex_routes, combine_dual_hex_results, explain_hex,
-    explain_hex_from_results_with_max_walk, explain_union_hex_from_results,
+    explain_hex_from_results_with_max_walk, explain_union_hex_from_results, plan_and_simulate,
     project_monte_carlo_to_hexes, project_monte_carlo_to_hexes_with_max_walk,
     project_monte_carlo_to_union_hexes, run_monte_carlo_sequential,
 };
-use router_core::raptor::{
-    DEFAULT_MAX_ROUNDS, QueryError, QueryMode, RaptorQuery, RaptorResult, run_raptor,
-};
+use router_core::raptor::{DEFAULT_MAX_ROUNDS, QueryError, QueryMode, RaptorQuery, RaptorResult};
 use router_core::snapshot::{DelayTable, MAX_WALK_MINS, RentTable, Timetable, WalkTable};
 use wasm_bindgen::prelude::*;
 
@@ -63,35 +61,8 @@ impl SearchKey {
 /// Keep enough searches for two workplaces and every quick trip at once.
 const MAX_KEPT_SEARCHES: usize = 24;
 
-/// Keep routes only for the stations near two workplaces, as each search's
-/// routes take a few megabytes with buses.
-const MAX_KEPT_ROUTES: usize = 8;
-
-/// Recent results by search, with the latest used last.
-struct Recent<T, const MAX: usize>(RefCell<Vec<(SearchKey, Rc<T>)>>);
-
-impl<T, const MAX: usize> Recent<T, MAX> {
-    /// Return a kept result, or find and keep it, dropping the least recent.
-    fn get(
-        &self,
-        key: SearchKey,
-        find: impl FnOnce() -> Result<T, String>,
-    ) -> Result<Rc<T>, String> {
-        let mut kept = self.0.borrow_mut();
-        let entry = if let Some(found) = kept.iter().position(|(other, _)| *other == key) {
-            kept.remove(found)
-        } else {
-            let result = Rc::new(find()?);
-            if kept.len() == MAX {
-                kept.remove(0);
-            }
-            (key, result)
-        };
-        let result = Rc::clone(&entry.1);
-        kept.push(entry);
-        Ok(result)
-    }
-}
+/// The journeys planned from every station, and how long they take.
+type SearchResult = (RaptorResult, MonteCarloStationResult);
 
 /// Convert an optional limit on changes into RAPTOR rounds, one per ride.
 ///
@@ -133,8 +104,8 @@ pub struct WasmRouter {
     walks: WalkTable,
     rents: RentTable,
     cycles: Option<CycleAccess>,
-    searches: Recent<MonteCarloStationResult, MAX_KEPT_SEARCHES>,
-    routes: Recent<RaptorResult, MAX_KEPT_ROUTES>,
+    /// Recent searches, with the latest used last.
+    searches: RefCell<Vec<(SearchKey, Rc<SearchResult>)>>,
 }
 
 impl WasmRouter {
@@ -163,25 +134,35 @@ impl WasmRouter {
             walks,
             rents,
             cycles: None,
-            searches: Recent(RefCell::default()),
-            routes: Recent(RefCell::default()),
+            searches: RefCell::default(),
         })
     }
 
-    /// Find the time from every station, unless a recent search did.
-    fn search(&self, key: SearchKey) -> Result<Rc<MonteCarloStationResult>, String> {
-        self.searches.get(key, || {
+    /// Find the time from every station, unless a recent search did. Drop the
+    /// least recent search to make room.
+    fn search(&self, key: SearchKey) -> Result<Rc<SearchResult>, String> {
+        let mut kept = self.searches.borrow_mut();
+        let entry = if let Some(found) = kept.iter().position(|(other, _)| *other == key) {
+            kept.remove(found)
+        } else {
             let target_stops = [key.target_stop_id];
             let query = key.query(&target_stops)?;
-            run_monte_carlo_sequential(
+            let result = plan_and_simulate(
                 &self.timetable,
                 &self.delays,
                 &query,
                 key.num_draws,
                 key.seed,
             )
-            .map_err(|e| e.to_string())
-        })
+            .map_err(|e| e.to_string())?;
+            if kept.len() == MAX_KEPT_SEARCHES {
+                kept.remove(0);
+            }
+            (key, Rc::new(result))
+        };
+        let result = Rc::clone(&entry.1);
+        kept.push(entry);
+        Ok(result)
     }
 
     /// Decode and validate an optional `h3_cycles.bin` table and precompute the
@@ -276,7 +257,7 @@ impl WasmRouter {
         max_changes: Option<u8>,
     ) -> Result<MonteCarloHexResult, String> {
         let access = self.resolve_access_and_max(access_mode, max_access_mins)?;
-        let times = self.search(SearchKey {
+        let search = self.search(SearchKey {
             target_stop_id,
             mode,
             time_mins,
@@ -285,10 +266,11 @@ impl WasmRouter {
             seed,
             max_changes,
         })?;
+        let (_, times) = search.as_ref();
 
         match access {
             ResolvedAccess::Single { table, .. } => Ok(project_monte_carlo_to_hexes_with_max_walk(
-                &times,
+                times,
                 table,
                 max_access_mins,
             )),
@@ -297,7 +279,7 @@ impl WasmRouter {
                 cycles,
                 union_index,
             } => Ok(project_monte_carlo_to_union_hexes(
-                &times,
+                times,
                 walks,
                 cycles,
                 union_index,
@@ -383,11 +365,8 @@ impl WasmRouter {
             seed,
             max_changes,
         };
-        let times = self.search(key)?;
-        let scheduled_run = self.routes.get(key, || {
-            let target_stops = [target_stop_id];
-            run_raptor(&self.timetable, &key.query(&target_stops)?, None).map_err(|e| e.to_string())
-        })?;
+        let search = self.search(key)?;
+        let (plan, times) = search.as_ref();
 
         Ok(match access {
             ResolvedAccess::Single { mode, table } => {
@@ -397,8 +376,8 @@ impl WasmRouter {
                     &self.delays,
                     table,
                     Some(&self.rents),
-                    &scheduled_run,
-                    &times,
+                    plan,
+                    times,
                     max_access_mins,
                 );
                 if exp.best_station_id.is_some() {
@@ -418,8 +397,8 @@ impl WasmRouter {
                 cycles,
                 union_index,
                 Some(&self.rents),
-                &scheduled_run,
-                &times,
+                plan,
+                times,
                 max_access_mins,
                 max_access_mins,
             ),
@@ -817,7 +796,7 @@ mod tests {
     use router_core::raptor::UNREACHABLE;
     use router_core::snapshot::{DelayTable, RentTable, TransitMode, WINDOW_WEEKDAY_AM, WalkTable};
 
-    use super::{MAX_KEPT_ROUTES, MAX_KEPT_SEARCHES, WasmRouter};
+    use super::{MAX_KEPT_SEARCHES, WasmRouter};
 
     #[test]
     fn kept_searches_match_fresh_ones() {
@@ -886,18 +865,12 @@ mod tests {
             }
         }
         // A new walking limit needs no search, so only these four are kept.
-        assert_eq!(router.searches.0.borrow().len(), 4);
+        assert_eq!(router.searches.borrow().len(), 4);
 
         for time in 541..541 + MAX_KEPT_SEARCHES as u16 {
             map(&router, kgx, time, 30);
         }
-        assert_eq!(router.searches.0.borrow().len(), MAX_KEPT_SEARCHES);
-        for changes in [None, Some(0), Some(1), Some(2), Some(3)] {
-            for stop in [kgx, pad] {
-                explain(&router, 0, stop, changes).unwrap();
-            }
-        }
-        assert_eq!(router.routes.0.borrow().len(), MAX_KEPT_ROUTES);
+        assert_eq!(router.searches.borrow().len(), MAX_KEPT_SEARCHES);
         assert!(explain(&router, fx.walks.num_hexes() as u32, kgx, None).is_err());
     }
 
@@ -1527,7 +1500,7 @@ mod tests {
         )
         .unwrap();
 
-        for (max_changes, mins, rides) in [(None, 35, 2), (Some(1), 35, 2), (Some(0), 65, 1)] {
+        for (max_changes, mins, rides) in [(None, 30, 2), (Some(1), 30, 2), (Some(0), 60, 1)] {
             let iso = router
                 .compute_isochrone_with_access(
                     hub,

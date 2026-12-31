@@ -77,6 +77,11 @@ describe("WelcomeGuide", () => {
     expect(text).toContain("averages for each train operator");
   });
 
+  it("says that grey areas can be too late to time", () => {
+    mount();
+    expect(guide().textContent).toContain("a bad day makes them too late to time");
+  });
+
   it("reopens from About and remembers that it was closed", () => {
     mount();
     expect(guide().open).toBe(false);

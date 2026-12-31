@@ -598,7 +598,10 @@ describe("Gatwick text", () => {
       expect(
         loading.querySelector('[data-section="quick-trips"] h3')!.textContent,
       ).toBe("Quick Trips");
-      const line = tripLine("Soho 12m", "Shoreditch 18m", "Heathrow 12m", "Gatwick 2h+");
+      const line = tripLine(
+        ...["Soho 12m", "Shoreditch 18m", "Heathrow 12m"],
+        "Gatwick No trip after 12:00",
+      );
       expect(
         section.querySelector(".inspector-quick-trips__value")!.textContent,
       ).toBe(line);
@@ -606,15 +609,15 @@ describe("Gatwick text", () => {
         [...section.querySelectorAll(".inspector-quick-trips__place")].map(
           (row) => row.textContent,
         ),
-      ).toEqual(["Flight2h+", "Gatwick Road19m"]);
+      ).toEqual(["FlightNo trip after 12:00", "Gatwick Road19m"]);
 
       const { root, rows } = renderTable(saturday, mode);
       expect([...rows("quick-trips"), ...rows("quick-trip-place")]).toEqual([
         [
           "Soho / Shoreditch / Heathrow / Gatwick (Scheduled)",
-          "12m / 18m / 12m / 2h+",
+          "12m / 18m / 12m / No trip after 12:00",
         ],
-        ["Flight (Scheduled)", "2h+"],
+        ["Flight (Scheduled)", "No trip after 12:00"],
         ["Gatwick Road (Scheduled)", "19m"],
       ]);
       expect(root.querySelectorAll('[data-hint="Saturday by 14:00"]')).toHaveLength(1);
@@ -632,7 +635,7 @@ describe("Gatwick text", () => {
     expect(renderTable(saturday).rows("quick-trip-place")[0]![1]).toBe("120m");
     const { weekdayQuickTrips: _none, ...unreachable } = explanation(null);
     expect(renderTable(unreachable).rows("quick-trip-place")[0]![1]).toBe(
-      "No route within 2h",
+      "No trip after 12:00",
     );
   });
 

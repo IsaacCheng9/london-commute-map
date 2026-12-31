@@ -82,7 +82,14 @@ try {
     // Exercise non-default morning (08:30) and evening (18:00) target times.
     const morning0830 = assertReachableHatfield([0, 0, 510, 1, 10, 42n]);
     assert.ok(morning0830.detail.legs.at(-1).arrival_mins <= 510);
-    assert.notDeepEqual(morning0830.result.scheduled_mins, iso.scheduled_mins);
+    // Compare trains, not times: the wait before the chosen time is not
+    // counted, and the sample trains repeat, so 08:30 and 09:00 can take equally
+    // long.
+    assert.ok(morning0830.detail.legs.at(-1).arrival_mins > 480);
+    assert.notEqual(
+        morning0830.detail.legs[0].departure_mins,
+        explanation.legs[0].departure_mins,
+    );
 
     for (const [pin, baselineResult, baselineDetail] of [
         [0, eveningA, eveningDetailA],

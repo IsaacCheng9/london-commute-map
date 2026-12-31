@@ -440,6 +440,102 @@ describe("routerWorker message handler", () => {
     expect(normal).not.toHaveProperty("normalRoute");
   });
 
+  it("says when each scheduled journey leaves and arrives, counting the office walk", async () => {
+    const { handler, messages, router } = await setupWasm();
+    const explain = router.explain_hex_with_access.getMockImplementation()!;
+    // Hubs have no walk, so drop the workplace a few minutes from a station.
+    const [lat, lng] = cellToLatLng(first);
+    const pinA = { label: "Custom", lat, lng };
+    const ask = async (
+      trip: "morning" | "evening",
+      times: { departure_mins?: number; scheduled_mins: number },
+      h3Index = second,
+    ) => {
+      router.explain_hex_with_access.mockImplementation((...args) => ({
+        ...explain(...args),
+        h3_index: BigInt("0x" + h3Index),
+        ...times,
+      }));
+      await handler({
+        type: "EXPLAIN_HEX",
+        requestId: 4,
+        h3Index,
+        mode: "p90",
+        trip,
+        pinA,
+        pinB: kingsCrossPin,
+      });
+      const last = messages.at(-1)!;
+      if (last.type !== "EXPLAIN_RESULT") throw new Error("No explanation");
+      const { leaveArriveMins, pinBLeaveArriveMins, legs } = last.explanation;
+      return { a: leaveArriveMins, b: pinBLeaveArriveMins, legs: legs.length };
+    };
+    // Leave home at 08:09 and reach the station at 08:39, 4 minutes away.
+    expect(
+      await ask("morning", { departure_mins: 489, scheduled_mins: 30 }),
+    ).toEqual({ a: [489, 523], b: [489, 519], legs: 1 });
+    // A train leaving at 17:40 means leaving the office at 17:36.
+    expect(
+      await ask("evening", { departure_mins: 1060, scheduled_mins: 30 }),
+    ).toEqual({ a: [1056, 1090], b: [1060, 1090], legs: 1 });
+    // Give no times where walking all the way is quicker.
+    expect(
+      await ask("morning", { departure_mins: 489, scheduled_mins: 30 }, first),
+    ).toMatchObject({ a: undefined, b: [489, 519] });
+    // Give no times without a train to take.
+    expect(await ask("morning", { scheduled_mins: 65535 })).toMatchObject({
+      a: undefined,
+      b: undefined,
+    });
+  });
+
+  it("gives no leaving time where Scheduled is by another station near work", async () => {
+    const { handler, messages, router } = await setupWasm();
+    const explain = router.explain_hex_with_access.getMockImplementation()!;
+    // The nearer station is quicker by the timetable, and slower on a bad day.
+    router.explain_hex_with_access.mockImplementation((id, stop, direction) => ({
+      ...explain(id, stop, direction),
+      h3_index: BigInt("0x" + first),
+      departure_mins: 480,
+      ...(stop
+        ? { scheduled_mins: 40, p50_mins: 42, p90_mins: 45 }
+        : { scheduled_mins: 30, p50_mins: 35, p90_mins: 60 }),
+    }));
+    const [lat, lng] = cellToLatLng(second);
+    const ask = async (mode: "scheduled" | "p90", pinB: typeof kingsCrossPin | null) => {
+      await handler({
+        type: "EXPLAIN_HEX",
+        requestId: 4,
+        h3Index: first,
+        mode,
+        trip: "morning",
+        pinA: { label: "Custom", lat, lng },
+        pinB,
+      });
+      const last = messages.at(-1)!;
+      if (last.type !== "EXPLAIN_RESULT") throw new Error("No explanation");
+      return last.explanation;
+    };
+    const timetabled = await ask("scheduled", null);
+    expect(timetabled.leaveArriveMins).toEqual([480, 514]);
+    expect(timetabled.reliabilityNotice).toContain(
+      "Station and legs follow the scheduled route.",
+    );
+    const badDay = await ask("p90", null);
+    expect(badDay.pinAOfficeStationName).toBe("King's Cross St. Pancras");
+    expect(badDay).not.toHaveProperty("leaveArriveMins");
+    expect(badDay.reliabilityNotice).toContain(
+      "The Scheduled time is by another route, but the station and legs don't follow it, as it saves no time in this view.",
+    );
+    // Name the workplace it is true of, and keep the other one's times.
+    const both = await ask("p90", kingsCrossPin);
+    expect(both).not.toHaveProperty("leaveArriveMins");
+    expect(both.pinBLeaveArriveMins).toEqual([480, 520]);
+    expect(both.reliabilityNotice).toContain(
+      "For Custom, the Scheduled time is by another route",
+    );
+  });
+
   it("leaves the office at 17:30 for evening trips, after the walk to the station", async () => {
     const { handler, messages, router } = await setupWasm();
     const [lat, lng] = cellToLatLng(first);

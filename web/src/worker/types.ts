@@ -470,6 +470,18 @@ export function formatQuickTripLabel(
   return `${name} (${formatReliabilityLabel(mode)})`;
 }
 
+/**
+ * Format a commute time. Where one is missing but the Scheduled time is known,
+ * delays make the journey too late rather than impossible.
+ */
+export function formatCommuteMins(
+  mins: number | null | undefined,
+  scheduledMins: number | null = null,
+): string {
+  if (typeof mins === "number") return `${mins} min`;
+  return scheduledMins === null ? "Unreachable" : "Too late to time";
+}
+
 /** Format a quick trip time, stating plainly when no route exists. */
 export function formatQuickTripMins(mins: number | null): string {
   return mins === null ? "No route" : `${mins}m`;
@@ -479,12 +491,13 @@ export function formatQuickTripMins(mins: number | null): string {
 export const SATURDAY_TRIPS_ARRIVE_MINS = 840;
 
 /**
- * Format a Saturday quick trip. The timetable starts at 12:00, so a longer trip
- * can miss its first train or bus. Never quote a time that could be wrong.
+ * Format a Saturday quick trip. The timetable starts at 12:00, so a trip of
+ * over 2 hours means leaving before then, when there may be a quicker one.
  */
 export function formatSaturdayTripMins(mins: number | null): string {
-  if (mins === null) return "No route within 2h";
-  return mins > 120 ? "2h+" : formatQuickTripMins(mins);
+  return mins === null || mins > 120
+    ? "No trip after 12:00"
+    : formatQuickTripMins(mins);
 }
 
 /** Leave Soho at 23:30 for the quick trip home late on a Saturday. */
@@ -659,6 +672,9 @@ export interface HexExplanation {
   readonly homeCoords?: readonly [number, number];
   readonly officeCoords?: readonly [number, number];
   readonly pinBOfficeCoords?: readonly [number, number];
+  /** When the scheduled journey leaves and arrives, if it has set times. */
+  readonly leaveArriveMins?: readonly [number, number];
+  readonly pinBLeaveArriveMins?: readonly [number, number];
   readonly legs: readonly RouteLeg[];
   readonly pinAStationName?: string;
   readonly pinAWalkMins?: number;

@@ -12,6 +12,7 @@ import {
   type TransitNetworkOverlay,
 } from "../worker/transitNetwork";
 import {
+  formatCommuteMins,
   formatRentBedroomShortLabel,
   type HexExplanation,
   type PinInput,
@@ -1465,7 +1466,10 @@ export class CommuteMapController {
     lineStatusSuffix = "",
   ): void {
     const { activeMins, bestStationName: station, walkMins } = hex;
-    const minsText = activeMins >= 0 ? `${activeMins} min` : "Unreachable";
+    const minsText = formatCommuteMins(
+      activeMins >= 0 ? activeMins : null,
+      hex.scheduledMins >= 0 ? hex.scheduledMins : null,
+    );
     const rentLabel = `Rent (${formatRentBedroomShortLabel(hex.rentBedrooms)})`;
     const rentText = formatHousing(hex.medianRentGbp, "/mo");
     const priceText = formatHousing(hex.medianPriceKGbp, "k");

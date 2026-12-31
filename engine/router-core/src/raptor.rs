@@ -1,30 +1,38 @@
-//! Flat `Vec`-indexed Forward-RAPTOR and Reverse-RAPTOR routing engine.
+//! Finds the shortest journey to work or home, and times it door to door.
 //!
-//! Supports both Arrive-By (Reverse-RAPTOR) and Depart-After (Forward-RAPTOR)
-//! queries, per-draw trip cancellations and delays (without assuming FIFO trip
-//! order after perturbation), midnight rollover times, and parent-pointer
-//! journey reconstruction.
+//! Of the journeys that reach work in the 30 minutes up to the chosen time,
+//! people take the shortest, or the one that arrives last if two are equal.
+//! They also take one that arrives sooner if it still saves time after waiting
+//! at work for those minutes to start, though that wait counts for nothing.
+//! With none of either, they take the last one to leave. Trips home mirror
+//! this: the shortest that leaves work in the 30 minutes from the chosen time,
+//! or later if it saves time, or else the first one home. On a simulated day
+//! people set off when they planned to, then take whatever gets them there
+//! first, so a delay counts in full.
 //!
-//! Trips and interchanges always use effective (delayed) times. Arrive-By
-//! results additionally assume the traveller turns up for the scheduled
-//! departure of their first trip, so a late first trip never shortens the
-//! reported duration. Same-stop transit-to-transit interchanges enforce
-//! minimum transfer buffers ([`SAME_STOP_RAIL_TRANSFER_MINS`] between
-//! rail/tram routes, [`SAME_STOP_BUS_TRANSFER_MINS`] when either leg is a
-//! surface-boarding mode such as `Bus` or `RiverBus`), whereas Round 0 target
-//! seeding and explicit footpath transfers incur no extra buffer.
+//! The time counts from leaving to arriving, which a search that keeps only the
+//! latest departure from each stop cannot tell. So go through every train from
+//! the last to the first, noting how soon each stop can reach the workplace
+//! from that minute on. A trip home is the same search with the clock and every
+//! train running backwards.
+//!
+//! Changing at a stop needs a minimum time ([`SAME_STOP_RAIL_TRANSFER_MINS`]
+//! between rail or tram routes, [`SAME_STOP_BUS_TRANSFER_MINS`] when either
+//! service is a `Bus` or `RiverBus`). Walks between stops, the start and the
+//! end need no extra time, and one walk never follows another.
 
 use std::fmt;
+use std::ops::{BitAnd, BitOr, Not};
 
 use crate::snapshot::{
-    DelayTable, NO_DELAY_PROFILE, NOT_SERVED, SnapshotError, Timetable, TransitMode,
+    DelayTable, MAX_STOP_TIME_MINS, NOT_SERVED, SnapshotError, Timetable, TransitMode,
 };
 
 /// Sentinel duration or timestamp indicating a stop or hex is unreachable.
 pub const UNREACHABLE: u16 = u16::MAX;
-/// Sentinel in [`TripPerturbation`] indicating a trip is cancelled in a draw.
+/// Sentinel delay indicating a trip is cancelled in a draw.
 pub const TRIP_CANCELLED: u16 = u16::MAX;
-/// Default maximum number of transit rounds (legs) explored by RAPTOR.
+/// Default and largest number of rides (rounds) in a journey.
 pub const DEFAULT_MAX_ROUNDS: u8 = 4;
 /// Minimum same-stop transit-to-transit interchange buffer in minutes between
 /// rail-like routes (`Tube`, `Elizabeth`, `Overground`, `Dlr`, `NationalRail`,
@@ -51,11 +59,11 @@ const fn uses_surface_boarding_buffer(mode: TransitMode) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum QueryMode {
-    /// Reverse-RAPTOR: find the latest departure from every origin stop that
-    /// reaches a target destination stop on or before `time_mins`.
+    /// From every stop, find the best journey that reaches a target stop by
+    /// `time_mins`.
     ArriveBy,
-    /// Forward-RAPTOR: find the earliest arrival at every destination stop
-    /// departing a target origin stop on or after `time_mins`.
+    /// To every stop, find the best journey that leaves a target stop from
+    /// `time_mins` on.
     DepartAfter,
 }
 
@@ -79,7 +87,6 @@ pub enum QueryError {
     InvalidQueryMode { mode: u8 },
     PinLengthMismatch { left_len: usize, right_len: usize },
     InvalidPerturbationLength { expected: usize, actual: usize },
-    InvalidOutputLength { expected: usize, actual: usize },
     IncompatibleSnapshots(SnapshotError),
 }
 
@@ -122,10 +129,6 @@ impl fmt::Display for QueryError {
             Self::InvalidPerturbationLength { expected, actual } => write!(
                 f,
                 "trip perturbation length mismatch: expected {expected}, got {actual}"
-            ),
-            Self::InvalidOutputLength { expected, actual } => write!(
-                f,
-                "output duration length mismatch: expected {expected}, got {actual}"
             ),
             Self::IncompatibleSnapshots(err) => write!(f, "incompatible snapshots: {err}"),
         }
@@ -182,118 +185,6 @@ impl<'a> RaptorQuery<'a> {
     }
 }
 
-/// Per-trip delay or cancellation state for a single Monte Carlo draw.
-///
-/// Each entry is either [`TRIP_CANCELLED`] or a non-negative delay in minutes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TripPerturbation {
-    pub trip_delay_mins: Vec<u16>,
-}
-
-impl TripPerturbation {
-    /// Creates an unperturbed (zero-delay, zero-cancellation) state for `num_trips`.
-    pub fn unperturbed(num_trips: usize) -> Self {
-        Self {
-            trip_delay_mins: vec![0; num_trips],
-        }
-    }
-}
-
-/// Channel through which a stop's label was reached, determining which
-/// same-stop interchange buffer applies to a subsequent transit leg.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReachChannel {
-    /// Round 0 target seed or explicit footpath transfer (0 min extra buffer).
-    WalkOrSeed,
-    /// Rail or tram transit leg (1 min buffer to rail/tram, 3 min to
-    /// bus/river bus).
-    RailTransit,
-    /// Surface-boarding transit leg (`Bus` or `RiverBus`: 3 min buffer to
-    /// any mode).
-    BusTransit,
-}
-
-/// Transit-or-seed source at a transfer peer stop within the same round.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TransitSource {
-    None,
-    Seed,
-    Rail,
-    Bus,
-}
-
-/// Round and channel that supplied an effective connection limit at a stop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ConnectSource {
-    round: u8,
-    channel: ReachChannel,
-}
-
-impl ConnectSource {
-    const NONE: Self = Self {
-        round: 0,
-        channel: ReachChannel::WalkOrSeed,
-    };
-}
-
-/// Parent of the best transit arrival or departure on one mode channel at a
-/// stop in one round.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TransitParent {
-    None,
-    Transit {
-        route_id: u16,
-        trip_id: u32,
-        board_stop: u16,
-        alight_stop: u16,
-        dep_mins: u16,
-        arr_mins: u16,
-        prev_round: u8,
-        prev_channel: ReachChannel,
-    },
-}
-
-/// Parent of the best `WalkOrSeed` time at a stop in one round.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WalkOrSeedParent {
-    /// The `WalkOrSeed` channel did not improve in this round.
-    None,
-    /// Round 0 target stop seed.
-    Seed,
-    /// Walk to or from `peer_stop`, then follow `peer_source` at `peer_stop`
-    /// in the same round so that footpaths never chain.
-    Transfer {
-        peer_stop: u16,
-        walk_mins: u8,
-        peer_source: TransitSource,
-    },
-}
-
-/// Parent pointers for one set of [`Labels`], indexed by round then stop.
-#[derive(Debug, Clone)]
-struct ParentTables {
-    walk_or_seed: Vec<WalkOrSeedParent>,
-    rail_transit: Vec<TransitParent>,
-    bus_transit: Vec<TransitParent>,
-    best_round: Vec<u8>,
-    best_channel: Vec<ReachChannel>,
-    transit_source: Vec<TransitSource>,
-}
-
-impl ParentTables {
-    fn new(num_stops: usize, max_rounds: u8) -> Self {
-        let slots = (usize::from(max_rounds) + 1) * num_stops;
-        Self {
-            walk_or_seed: vec![WalkOrSeedParent::None; slots],
-            rail_transit: vec![TransitParent::None; slots],
-            bus_transit: vec![TransitParent::None; slots],
-            best_round: vec![0; num_stops],
-            best_channel: vec![ReachChannel::WalkOrSeed; num_stops],
-            transit_source: vec![TransitSource::None; num_stops],
-        }
-    }
-}
-
 /// Leg type in a reconstructed journey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -322,981 +213,1343 @@ pub struct JourneyLeg {
     pub p90_delay_s: i16,
 }
 
-/// Full result of a RAPTOR run with parent pointers enabled.
+/// Largest number of rides, as an array length.
+const RIDES: usize = DEFAULT_MAX_ROUNDS as usize;
+/// Look for the shortest journey among those that reach work in this many
+/// minutes up to the chosen time, or leave it in this many minutes after. Half
+/// an hour always holds a train on a line with two an hour.
+pub const CHOICE_MINS: u16 = 30;
+/// Look this much further for a journey without an avoidable wait. Trips home
+/// look less far, as each minute that people leave work slows simulated days.
+const EXTRA_TO_WORK_MINS: u16 = 30;
+const EXTRA_HOME_MINS: u16 = 15;
+/// Longest journey considered in the timetable.
+const MAX_JOURNEY_MINS: u16 = 240;
+/// Latest arrival considered on a simulated day, in minutes after the chosen
+/// time, or after the planned arrival at home. A journey that takes longer
+/// counts as unreachable that day. Trips home need the longer limit, as
+/// evening services run less often.
+const MAX_LATE_TO_WORK_MINS: u16 = 45;
+const MAX_LATE_HOME_MINS: u16 = 90;
+/// Longest delay after which a missed train can still be caught. Leaving out
+/// later ones saves time and moves almost no station's figures.
+const MAX_CATCH_UP_MINS: u16 = 30;
+/// Subtract a time from this to run the clock backwards.
+const MIRROR: u16 = MINUTE;
+
+/// Add this to arrivals before the minutes that the search looks at. Every
+/// minute on the clock is smaller.
+const EARLY: u16 = 1 << 13;
+/// Stands for every arrival after the chosen time while planning.
+const LATE: u16 = 1 << 14;
+/// Stands for no arrival at all, which is later than any other.
+const NEVER: u16 = LATE + 1;
+
+/// Mark a call where people can get on, or off.
+const BOARD: u16 = 1 << 15;
+const ALIGHT: u16 = 1 << 14;
+/// Mark a call to get off at that is within a walk of the workplace.
+const FINISH: u16 = 1 << 13;
+const MINUTE: u16 = FINISH - 1;
+
+/// A trip stopping at `stop` in minute `at`, with flags in the top bits.
+#[derive(Debug, Clone, Copy)]
+struct Call {
+    stop: u16,
+    at: u16,
+}
+
+/// A trip whose calls start at `start` in the search's list, last stop first,
+/// and run up to where the next trip starts.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    trip: u32,
+    start: u32,
+    /// Whether this is a bus or boat, as an index.
+    kind: u32,
+}
+
+/// The best arrival at the workplace from a trip or a stop, by the number of
+/// rides left. The last entry allows the most. On simulated days the soonest is
+/// best, while planning first prefers those that people choose from.
+trait Labels: Copy + PartialEq {
+    const NEVER: Self;
+    /// Alight at `stop` and finish at minute `at`, which ranks as `end`, unless
+    /// these labels arrive before that.
+    fn finish(&mut self, at: u16, end: u16, stop: u16);
+    /// Alight at `stop` to follow these labels from there, which takes a ride.
+    fn alight(self, stop: u16) -> Self;
+    /// The arrival with the most rides allowed.
+    fn arrival(self) -> u16;
+    /// Keep the sooner of each pair.
+    fn lower(&mut self, other: Self);
+    /// Lower labels for boarding to those of a trip, where `now` is no earlier
+    /// than `open`. Return whether any fell, and whether one of those allows a
+    /// change before it.
+    fn board(
+        &mut self,
+        riding: Self,
+        open: impl Fn() -> Self,
+        now: u16,
+        ride: impl Fn() -> Ride,
+        rides: &mut Vec<Ride>,
+    ) -> (bool, bool);
+}
+
+/// Labels for simulated days, which hold nothing but arrivals. They pack 16
+/// bits for each number of rides into one integer, as comparing all of them at
+/// once makes those days much faster.
+trait DayLabels: Labels + Not<Output = Self> + BitAnd<Output = Self> + BitOr<Output = Self> {
+    /// Set every entry to the same minute.
+    fn all(at: u16) -> Self;
+    /// Set each entry from the number of rides already taken.
+    fn by_rides(entry: impl Fn(usize) -> u16) -> Self;
+    /// Set the entries for fewer than `rides` rides taken to `at`.
+    fn within(at: u16, rides: usize) -> Self {
+        Self::by_rides(|taken| if taken < rides { at } else { NEVER })
+    }
+    /// Fill each entry with ones where `self` is no sooner than `other`.
+    fn at_least(self, other: Self) -> Self;
+    /// Take `other` where `mask` is ones.
+    fn or(self, mask: Self, other: Self) -> Self;
+    /// Whether any entry of a mask is set, and any that is for later rides.
+    fn is_set(self) -> (bool, bool);
+    /// Minutes from `at` to each entry, or 0 for those already past.
+    fn since(self, at: u16) -> Self;
+    /// Entries as many minutes after `at`.
+    fn after(self, at: u16) -> Self;
+    /// Entries after taking one more ride.
+    fn ridden(self) -> Self;
+}
+
+macro_rules! day_labels {
+    ($type:ty, $change:expr, $ridden:expr) => {
+        impl Labels for $type {
+            const NEVER: Self = <$type>::MAX / 0xffff * NEVER as $type;
+            #[inline]
+            fn finish(&mut self, _: u16, end: u16, _: u16) {
+                self.lower(Self::all(end));
+            }
+            #[inline]
+            fn alight(self, _: u16) -> Self {
+                $change(self)
+            }
+            #[inline]
+            fn arrival(self) -> u16 {
+                (self >> (<$type>::BITS - 16)) as u16
+            }
+            #[inline]
+            fn lower(&mut self, other: Self) {
+                *self = self.or(self.at_least(other), other);
+            }
+            #[inline]
+            fn board(
+                &mut self,
+                riding: Self,
+                open: impl Fn() -> Self,
+                now: u16,
+                _: impl Fn() -> Ride,
+                _: &mut Vec<Ride>,
+            ) -> (bool, bool) {
+                let is_sooner = !riding.at_least(*self);
+                // Most calls change nothing, so look no further for those.
+                if is_sooner == 0 {
+                    return (false, false);
+                }
+                let is_sooner = is_sooner & Self::all(now).at_least(open());
+                *self = self.or(is_sooner, riding);
+                is_sooner.is_set()
+            }
+        }
+
+        impl DayLabels for $type {
+            #[inline]
+            fn all(at: u16) -> Self {
+                <$type>::MAX / 0xffff * at as $type
+            }
+            fn by_rides(entry: impl Fn(usize) -> u16) -> Self {
+                (0..<$type>::BITS / 16).fold(0, |labels, taken| {
+                    let shift = <$type>::BITS - 16 * (taken + 1);
+                    labels | (entry(taken as usize) as $type) << shift
+                })
+            }
+            #[inline]
+            fn at_least(self, other: Self) -> Self {
+                // Every entry is under 1 << 15, so set its top bit to borrow
+                // from, and see whether the subtraction needed it.
+                const TOP: $type = <$type>::MAX / 0xffff * 0x8000;
+                let kept = ((self | TOP) - other) & TOP;
+                kept | (kept - (kept >> 15))
+            }
+            #[inline]
+            fn or(self, mask: Self, other: Self) -> Self {
+                self ^ ((self ^ other) & mask)
+            }
+            #[inline]
+            fn is_set(self) -> (bool, bool) {
+                (self != 0, $change(self) & !$change(0) != 0)
+            }
+            #[inline]
+            fn since(self, at: u16) -> Self {
+                let at = Self::all(at);
+                let mins = at.or(self.at_least(at), self) - at;
+                mins.or(self.at_least(Self::NEVER), self)
+            }
+            #[inline]
+            fn after(self, at: u16) -> Self {
+                self + Self::all(at)
+            }
+            #[inline]
+            fn ridden(self) -> Self {
+                $ridden(self)
+            }
+        }
+    };
+}
+
+// One entry stands for any number of rides.
+day_labels!(u16, |labels: u16| labels, |labels: u16| labels);
+// Entries allow 1 to 4 rides.
+day_labels!(
+    u64,
+    |labels: u64| labels << 16 | u64::from(NEVER),
+    |labels: u64| labels >> 16 | u64::from(NEVER) << 48
+);
+
+/// The arrival, the stop to alight at, and the ride to take next, from the top
+/// bits down. One integer is quicker to copy than three.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Planned(u64);
+
+impl Planned {
+    const NEVER: Self = Self::new(NEVER, 0, NO_RIDE);
+
+    #[inline]
+    const fn new(arrive: u16, alight: u16, ride: u32) -> Self {
+        Self((arrive as u64) << 48 | (alight as u64) << 32 | ride as u64)
+    }
+    #[inline]
+    const fn arrive(self) -> u16 {
+        (self.0 >> 48) as u16
+    }
+    #[inline]
+    const fn alight(self) -> u16 {
+        (self.0 >> 32) as u16
+    }
+    #[inline]
+    const fn ride(self) -> u32 {
+        self.0 as u32
+    }
+}
+
+impl<const N: usize> Labels for [Planned; N] {
+    const NEVER: Self = [Planned::NEVER; N];
+    #[inline]
+    fn finish(&mut self, at: u16, end: u16, stop: u16) {
+        let mut fewer = Planned::NEVER;
+        for label in self {
+            // Nobody rides on just to arrive in the minutes that rank higher.
+            if label.arrive() >= end || (at..EARLY).contains(&label.arrive()) {
+                *label = Planned::new(end, stop, NO_RIDE);
+            }
+            // That can leave a journey with fewer rides ranked first, which
+            // people allowed more rides can take too.
+            if fewer.arrive() < label.arrive() {
+                *label = fewer;
+            }
+            fewer = *label;
+        }
+    }
+    #[inline]
+    fn alight(self, stop: u16) -> Self {
+        std::array::from_fn(|i| match i {
+            0 => Planned::NEVER,
+            _ => Planned(self[i - 1].0 | u64::from(stop) << 32),
+        })
+    }
+    #[inline]
+    fn arrival(self) -> u16 {
+        self[N - 1].arrive()
+    }
+    #[inline]
+    fn lower(&mut self, other: Self) {
+        for (old, new) in self.iter_mut().zip(other) {
+            // Store either way, as guessing which wins would take longer.
+            *old = if new.arrive() < old.arrive() {
+                new
+            } else {
+                *old
+            };
+        }
+    }
+    #[inline]
+    fn board(
+        &mut self,
+        riding: Self,
+        _: impl Fn() -> Self,
+        _: u16,
+        ride: impl Fn() -> Ride,
+        rides: &mut Vec<Ride>,
+    ) -> (bool, bool) {
+        let mut falls = (false, false);
+        for (i, (old, new)) in self.iter_mut().zip(riding).enumerate() {
+            if new.arrive() < old.arrive() {
+                // Leave out the stop, which alighting fills in.
+                *old = Planned::new(new.arrive(), 0, rides.len() as u32);
+                rides.push(Ride {
+                    next: new.ride(),
+                    alight: new.alight(),
+                    ..ride()
+                });
+                falls = (true, falls.1 || i + 1 < N);
+            }
+        }
+        falls
+    }
+}
+
+const NO_RIDE: u32 = u32::MAX;
+/// Marks a queued walk, which is ready for a ride of either kind.
+const WALK: u16 = 2;
+
+/// How soon a stop reaches the workplace in the current minute, by rail (0) or
+/// by bus or boat (1).
+#[derive(Debug, Clone, Copy)]
+struct StopLabels<L> {
+    /// By boarding here.
+    board: [L; 2],
+    /// After alighting here and waiting to change, or walking on.
+    onward: [L; 2],
+}
+
+/// A call in the order that a pass goes through them, with the position of its
+/// run and flags in the top bits of `run`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Step {
+    run: u32,
+    stop: u16,
+    at: u16,
+}
+
+const RUN_BOARD: u32 = 1 << 31;
+const RUN_ALIGHT: u32 = 1 << 30;
+const RUN_FINISH: u32 = 1 << 29;
+const RUN_SURFACE: u32 = 1 << 28;
+const RUN: u32 = RUN_SURFACE - 1;
+
+/// Buffers for one pass over the trips, reused between simulated days.
+#[derive(Debug, Clone)]
+struct Pass<L> {
+    stops: Vec<StopLabels<L>>,
+    /// How soon each trip reaches the workplace for people already on it.
+    riding: Vec<L>,
+    /// Labels that start to apply in a later step, by minute. The longest walk
+    /// or change sets its length, so that the minutes never overlap.
+    due: Vec<Vec<(u16, u16, L)>>,
+}
+
+impl<L: Labels> Pass<L> {
+    fn new(timetable: &Timetable) -> Self {
+        let walks = timetable.transfer_walk_mins.iter().copied();
+        let longest = u16::from(walks.max().unwrap_or(0)).max(SAME_STOP_BUS_TRANSFER_MINS);
+        Self {
+            stops: Vec::new(),
+            riding: Vec::new(),
+            due: vec![Vec::new(); usize::from(longest) + 1],
+        }
+    }
+}
+
+/// One ride of a planned journey, on the search's clock.
+#[derive(Debug, Clone, Copy)]
+struct Ride {
+    trip: u32,
+    next: u32,
+    board: u16,
+    alight: u16,
+    leave: u16,
+}
+
+/// A journey chosen for one stop, on the search's clock.
+#[derive(Debug, Clone, Copy)]
+struct Choice {
+    leave: u16,
+    arrive: u16,
+    /// Position of its number of rides in each set of labels.
+    rides: u8,
+    ride: u32,
+}
+
+/// Planned journeys, with the trips that matter on simulated days.
+#[derive(Debug)]
+pub(crate) struct Search<'a> {
+    timetable: &'a Timetable,
+    mode: QueryMode,
+    /// First and last minutes that the search looks at.
+    first: u16,
+    limit: u16,
+    /// Walk from each stop to the nearest target stop.
+    finish: Vec<u16>,
+    /// Whether each stop has rail trips, and buses or boats.
+    kinds: Vec<[bool; 2]>,
+    calls: Vec<Call>,
+    runs: Vec<Run>,
+    /// Planned minutes on the search's clock.
+    leave: Vec<u16>,
+    arrive: Vec<u16>,
+    /// First minute that anyone could board at each stop on a simulated day.
+    open: Open,
+}
+
+/// Minutes by the number of rides left, or for any number of them.
+#[derive(Debug)]
+enum Open {
+    AnyRides(Vec<u16>),
+    UpTo(Vec<u64>),
+}
+
+/// Buffers for timing simulated days.
+#[derive(Debug, Clone)]
+pub(crate) struct DayPass {
+    steps: Vec<Step>,
+    labels: AnyPass,
+}
+
+#[derive(Debug, Clone)]
+enum AnyPass {
+    AnyRides(Pass<u16>),
+    UpTo(Pass<u64>),
+}
+
+impl<'a> Search<'a> {
+    /// Plan the journey from (or to) every stop: the shortest within
+    /// `choice_mins` of the chosen time, or without them the first to arrive
+    /// (or the last to leave). Set `has_days` to time simulated days afterwards.
+    pub(crate) fn plan(
+        timetable: &'a Timetable,
+        query: &RaptorQuery<'_>,
+        choice_mins: Option<u16>,
+        has_days: bool,
+    ) -> (Self, RaptorResult) {
+        match query.max_rounds {
+            0 | 1 => Self::plan_rides::<1>(timetable, query, choice_mins, has_days),
+            2 => Self::plan_rides::<2>(timetable, query, choice_mins, has_days),
+            3 => Self::plan_rides::<3>(timetable, query, choice_mins, has_days),
+            _ => Self::plan_rides::<RIDES>(timetable, query, choice_mins, has_days),
+        }
+    }
+
+    /// Plan with up to `N` rides.
+    fn plan_rides<const N: usize>(
+        timetable: &'a Timetable,
+        query: &RaptorQuery<'_>,
+        choice_mins: Option<u16>,
+        has_days: bool,
+    ) -> (Self, RaptorResult) {
+        let num_stops = timetable.num_stops();
+        let to_work = query.mode == QueryMode::ArriveBy;
+        let goal = if to_work {
+            query.time_mins.min(MAX_STOP_TIME_MINS)
+        } else {
+            MIRROR.saturating_sub(query.time_mins)
+        };
+        // A train home due before people leave can still be late enough.
+        let spare = match has_days {
+            false => 0,
+            true if to_work => MAX_LATE_TO_WORK_MINS,
+            true => MAX_CATCH_UP_MINS,
+        };
+        let mut search = Self {
+            timetable,
+            mode: query.mode,
+            first: goal.saturating_sub(MAX_JOURNEY_MINS),
+            limit: goal + spare,
+            finish: vec![UNREACHABLE; num_stops],
+            kinds: vec![[false; 2]; num_stops],
+            calls: Vec::new(),
+            runs: Vec::new(),
+            leave: vec![UNREACHABLE; num_stops],
+            arrive: vec![0; num_stops],
+            open: Open::AnyRides(Vec::new()),
+        };
+        for &target in query.target_stops {
+            search.finish[usize::from(target)] = 0;
+            let (stops, walks) = search.walks_to(target);
+            for (&stop, &walk) in stops.iter().zip(walks) {
+                let finish = &mut search.finish[usize::from(stop)];
+                *finish = (*finish).min(walk.into());
+            }
+        }
+        search.collect_calls(query.window_mask, N);
+
+        let mut steps = Vec::new();
+        search.sort_calls(None, &mut steps);
+        let mut pass = Pass::<[Planned; N]>::new(timetable);
+        let mut rides = Vec::new();
+        let earliest = choice_mins.map_or(goal + 1, |mins| goal.saturating_sub(mins));
+        // Put the shortest journey first. One that arrives before `earliest`
+        // must save time even after a wait until then, or people who could
+        // leave later would set off for the quickest train of the day. Count
+        // one that arrives at `earliest` as early too, or it would beat a
+        // quicker one that leaves with it.
+        let rank = |c: &Choice| {
+            let arrive = c.arrive % EARLY;
+            let is_early = arrive <= earliest;
+            let tie = if is_early { arrive } else { !arrive };
+            (arrive.max(earliest) - c.leave, is_early, tie, c.rides)
+        };
+        let extra = if to_work {
+            EXTRA_TO_WORK_MINS
+        } else {
+            EXTRA_HOME_MINS
+        };
+        let soonest = choice_mins.map_or(0, |_| earliest.saturating_sub(extra));
+        // Rank arrivals before `soonest` behind the others, as nobody needs one
+        // where a later arrival is possible. Rank those after the chosen time
+        // last, which only show the trips that matter on simulated days.
+        let rank_end = |at: u16| match at {
+            _ if at < soonest => at + EARLY,
+            _ if at > goal => LATE,
+            _ => at,
+        };
+        let mut choices: Vec<Option<Choice>> = search
+            .finish
+            .iter()
+            .map(|&walk| {
+                (walk != UNREACHABLE).then_some(Choice {
+                    leave: goal.saturating_sub(walk),
+                    arrive: rank_end(goal),
+                    rides: 0,
+                    ride: NO_RIDE,
+                })
+            })
+            .collect();
+        let ends: Vec<u16> = (0..=search.limit).map(rank_end).collect();
+        // The last minute to leave each stop and arrive by the chosen time.
+        let mut latest = vec![0; num_stops];
+        search.offer_journeys(&steps, &mut pass, &mut rides, &ends, |stop, new| {
+            let stop = usize::from(stop);
+            latest[stop] = new.leave.max(latest[stop]);
+            let old = &mut choices[stop];
+            if old.as_ref().is_none_or(|old| rank(&new) < rank(old)) {
+                *old = Some(new);
+            }
+        });
+
+        let mut result = RaptorResult {
+            mode: query.mode,
+            durations: vec![UNREACHABLE; num_stops],
+            departures: vec![UNREACHABLE; num_stops],
+            target_stops: query.target_stops.to_vec(),
+            first_rides: vec![NO_RIDE; num_stops],
+            rides: Vec::new(),
+        };
+        let mut moved = vec![NO_RIDE; rides.len()];
+        for (stop, choice) in choices.iter().enumerate() {
+            let Some(choice) = choice else { continue };
+            let arrive = choice.arrive % EARLY;
+            search.leave[stop] = choice.leave;
+            search.arrive[stop] = arrive;
+            result.durations[stop] = arrive - choice.leave;
+            result.departures[stop] = if to_work {
+                choice.leave
+            } else {
+                MIRROR - arrive
+            };
+            result.first_rides[stop] = result.keep_rides(&rides, &mut moved, choice.ride);
+        }
+        result.rides.shrink_to_fit();
+        if has_days {
+            search.open = if N == RIDES {
+                Open::AnyRides(search.keep_useful_calls(&steps, &pass, &latest))
+            } else {
+                Open::UpTo(search.keep_useful_calls(&steps, &pass, &latest))
+            };
+            if !to_work {
+                search.limit = goal;
+            }
+        }
+        (search, result)
+    }
+
+    /// Pass every journey that could be the best one to `offer`, with the stop
+    /// that it is for. See [`Self::sweep`] for `ends`.
+    fn offer_journeys<const N: usize>(
+        &self,
+        steps: &[Step],
+        pass: &mut Pass<[Planned; N]>,
+        rides: &mut Vec<Ride>,
+        ends: &[u16],
+        mut offer: impl FnMut(u16, Choice),
+    ) {
+        let first = self.first;
+        let open = |_| Labels::NEVER;
+        self.sweep(
+            steps,
+            pass,
+            ends,
+            first,
+            open,
+            rides,
+            |stop, now, labels| {
+                let arrive = labels.arrival();
+                if arrive == LATE {
+                    return;
+                }
+                let fewest = labels
+                    .iter()
+                    .take_while(|label| label.arrive() > arrive)
+                    .count();
+                let journey = Choice {
+                    leave: now,
+                    arrive,
+                    rides: fewest as u8,
+                    ride: labels[fewest].ride(),
+                };
+                offer(stop, journey);
+            },
+        );
+    }
+
+    /// Return the stops with a walk to `stop`, in the direction of the search.
+    fn walks_to(&self, stop: u16) -> (&'a [u16], &'a [u8]) {
+        match self.mode {
+            QueryMode::ArriveBy => self.timetable.transfers_to(stop.into()),
+            QueryMode::DepartAfter => self.timetable.transfers_from(stop.into()),
+        }
+    }
+
+    /// Return the routes that lead to the workplace within `rides` rides,
+    /// whatever the time.
+    fn useful_routes(&self, rides: usize) -> Vec<usize> {
+        let to_work = self.mode == QueryMode::ArriveBy;
+        let mut can_finish: Vec<bool> = self.finish.iter().map(|&at| at != UNREACHABLE).collect();
+        let mut boarded = vec![false; can_finish.len()];
+        let mut is_useful = vec![false; self.timetable.num_routes()];
+        for _ in 0..rides {
+            let mut reached = can_finish.clone();
+            for (route, is_useful) in is_useful.iter_mut().enumerate() {
+                let stops = self.timetable.stops_of_route(route);
+                let can_finish = |&stop: &u16| can_finish[usize::from(stop)];
+                // Getting on is possible anywhere before the last useful stop.
+                let boards = if to_work {
+                    &stops[..stops.iter().rposition(can_finish).unwrap_or(0)]
+                } else {
+                    let first = stops.iter().position(can_finish);
+                    &stops[first.map_or(stops.len(), |first| first + 1)..]
+                };
+                *is_useful |= !boards.is_empty();
+                for &stop in boards {
+                    if !boarded[usize::from(stop)] {
+                        boarded[usize::from(stop)] = true;
+                        reached[usize::from(stop)] = true;
+                        for &peer in self.walks_to(stop).0 {
+                            reached[usize::from(peer)] = true;
+                        }
+                    }
+                }
+            }
+            can_finish = reached;
+        }
+        (0..is_useful.len())
+            .filter(|&route| is_useful[route])
+            .collect()
+    }
+
+    /// List the calls of every trip that could be part of a journey.
+    fn collect_calls(&mut self, window_mask: u8, rides: usize) {
+        let to_work = self.mode == QueryMode::ArriveBy;
+        for route in self.useful_routes(rides) {
+            let stops = self.timetable.stops_of_route(route);
+            let is_surface = uses_surface_boarding_buffer(self.timetable.route_transit_mode(route));
+            for &stop in stops {
+                self.kinds[usize::from(stop)][usize::from(is_surface)] = true;
+            }
+            for trip in self.timetable.trips_of_route(route) {
+                if self.timetable.trip_window_mask[trip] & window_mask == 0 {
+                    continue;
+                }
+                let start = self.calls.len() as u32;
+                let (arrivals, departures) = self.timetable.trip_stop_times(trip);
+                for i in 0..stops.len() {
+                    let (pos, board, alight) = if to_work {
+                        let pos = stops.len() - 1 - i;
+                        (pos, departures[pos], arrivals[pos])
+                    } else {
+                        (i, arrivals[i], departures[i])
+                    };
+                    let mut push = |flags: u16, time_mins: u16| {
+                        if time_mins == NOT_SERVED {
+                            return;
+                        }
+                        let at = if to_work {
+                            time_mins
+                        } else {
+                            MIRROR.saturating_sub(time_mins)
+                        };
+                        let finish = self.finish[usize::from(stops[pos])] != UNREACHABLE;
+                        let finish = if finish { FINISH } else { 0 };
+                        if (self.first..=self.limit).contains(&at) {
+                            self.calls.push(Call {
+                                stop: stops[pos],
+                                at: at | flags | finish,
+                            });
+                        }
+                    };
+                    // Most calls last under a minute, so save a step on those.
+                    if board == alight {
+                        push(BOARD | ALIGHT, board);
+                    } else {
+                        push(BOARD, board);
+                        push(ALIGHT, alight);
+                    }
+                }
+                if self.calls.len() as u32 > start {
+                    self.runs.push(Run {
+                        trip: trip as u32,
+                        start,
+                        kind: is_surface.into(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Return where the calls of the trip at `index` end.
+    #[inline]
+    fn end_of(&self, index: usize) -> usize {
+        let next = self.runs.get(index + 1);
+        next.map_or(self.calls.len(), |run| run.start as usize)
+    }
+
+    /// Drop calls that nobody could use on a simulated day: those of trips that
+    /// never lead to the workplace, and those too early or too late for
+    /// everyone who sets off as planned. Return the first minute that anyone
+    /// could board at each stop.
+    fn keep_useful_calls<L: DayLabels, const N: usize>(
+        &mut self,
+        steps: &[Step],
+        pass: &Pass<[Planned; N]>,
+        latest: &[u16],
+    ) -> Vec<L> {
+        let to_work = self.mode == QueryMode::ArriveBy;
+        let allowed = L::within(0, N);
+        // Whether each trip reaches the workplace after each number of rides.
+        let leads: Vec<L> = pass
+            .riding
+            .iter()
+            .map(|riding| {
+                L::by_rides(|taken| {
+                    let can_ride = taken < N && riding[N - 1 - taken].arrive() != NEVER;
+                    if can_ride { 0xffff } else { 0 }
+                })
+            })
+            .collect();
+
+        let mut open = vec![L::NEVER; self.leave.len()];
+        for (stop, &leave) in self.leave.iter().enumerate() {
+            if leave != UNREACHABLE {
+                self.reach_from(&mut open, stop as u16, L::within(leave, 1));
+            }
+        }
+        if !to_work {
+            // People can get home this late.
+            for open in &mut open {
+                *open = open.since(MAX_LATE_HOME_MINS);
+            }
+        }
+        self.follow(steps, &mut open, &leads, allowed);
+        let spare = if to_work { MAX_CATCH_UP_MINS } else { 0 };
+
+        // Whether people can change after getting off a trip of each kind.
+        let can_change = |stop: usize, kind: u32| {
+            pass.stops[stop].onward[kind as usize].alight(0).arrival() != NEVER
+        };
+        let mut kept = 0;
+        let mut runs = Vec::with_capacity(self.runs.len());
+        self.kinds.fill([false; 2]);
+        for (index, &leads) in leads.iter().enumerate() {
+            if !leads.is_set().0 {
+                continue;
+            }
+            let run = self.runs[index];
+            let (start, mut end) = (kept, kept);
+            for i in run.start as usize..self.end_of(index) {
+                let Call { stop, at: flags } = self.calls[i];
+                let (id, at) = (usize::from(stop), flags & MINUTE);
+                let can_board = flags & BOARD != 0
+                    && (to_work || at <= latest[id] + MAX_CATCH_UP_MINS)
+                    && (L::all(at + spare).at_least(open[id]) & leads).is_set().0;
+                let can_alight =
+                    flags & ALIGHT != 0 && (flags & FINISH != 0 || can_change(id, run.kind));
+                // A ride needs somewhere to get off, which comes first here.
+                if !can_alight && (kept == start || !can_board) {
+                    continue;
+                }
+                let flag = |is_set: bool, flag: u16| if is_set { flag } else { 0 };
+                self.calls[kept] = Call {
+                    stop,
+                    at: at | flags & FINISH | flag(can_board, BOARD) | flag(can_alight, ALIGHT),
+                };
+                kept += 1;
+                if can_board {
+                    end = kept;
+                }
+            }
+            kept = end;
+            if kept > start {
+                for call in self.calls[start..kept]
+                    .iter()
+                    .filter(|c| c.at & ALIGHT != 0)
+                {
+                    self.kinds[usize::from(call.stop)][run.kind as usize] = true;
+                }
+                runs.push(Run {
+                    start: start as u32,
+                    ..run
+                });
+            }
+        }
+        self.calls.truncate(kept);
+        self.calls.shrink_to_fit();
+        self.runs = runs;
+        open
+    }
+
+    /// Lower the first minute that people could be at `stop`, and at each stop
+    /// within a walk of it.
+    fn reach_from<L: DayLabels>(&self, open: &mut [L], stop: u16, at: L) {
+        let (peers, walks) = match self.mode {
+            QueryMode::ArriveBy => self.timetable.transfers_from(stop.into()),
+            QueryMode::DepartAfter => self.timetable.transfers_to(stop.into()),
+        };
+        open[usize::from(stop)].lower(at);
+        for (&peer, &walk) in peers.iter().zip(walks) {
+            open[usize::from(peer)].lower(at.after(walk.into()));
+        }
+    }
+
+    /// Lower `open` to the first minute that anyone could be at each stop by
+    /// riding trips that lead to the workplace, up to [`MAX_CATCH_UP_MINS`]
+    /// late.
+    fn follow<L: DayLabels>(&self, steps: &[Step], open: &mut [L], leads: &[L], allowed: L) {
+        // How late each trip must run for someone to be on it.
+        let mut late = vec![L::NEVER; self.runs.len()];
+        for step in steps.iter().rev() {
+            let (run, stop) = ((step.run & RUN) as usize, usize::from(step.stop));
+            if step.run & RUN_ALIGHT != 0 && late[run] != L::NEVER {
+                // Go on even if someone could already be here sooner. They may
+                // have walked, and one walk never follows another, so only
+                // people getting off can walk on from here.
+                let at = late[run].ridden().after(step.at) | allowed;
+                self.reach_from(open, step.stop, at);
+            }
+            if step.run & RUN_BOARD != 0 && leads[run].is_set().0 {
+                let can_catch = L::all(step.at + MAX_CATCH_UP_MINS).at_least(open[stop]);
+                let wait = open[stop].since(step.at);
+                let is_sooner = !wait.at_least(late[run]);
+                late[run] = late[run].or(can_catch & leads[run] & is_sooner, wait);
+            }
+        }
+    }
+
+    /// Return whether each trip matters on simulated days.
+    pub(crate) fn used_trips(&self) -> Vec<bool> {
+        let mut used = vec![false; self.timetable.num_trips()];
+        self.runs
+            .iter()
+            .for_each(|run| used[run.trip as usize] = true);
+        used
+    }
+
+    /// Create the buffers for [`Self::time_day`].
+    pub(crate) fn day_pass(&self) -> DayPass {
+        DayPass {
+            steps: Vec::new(),
+            labels: match self.open {
+                Open::AnyRides(_) => AnyPass::AnyRides(Pass::new(self.timetable)),
+                Open::UpTo(_) => AnyPass::UpTo(Pass::new(self.timetable)),
+            },
+        }
+    }
+
+    /// Time every planned journey on a day with these delays, into `durations`.
+    ///
+    /// Never count less than planned. A late express could beat the slower
+    /// train someone chose, but a bad day should not look better for it.
+    pub(crate) fn time_day(&self, pass: &mut DayPass, delays: &[u16], durations: &mut [u16]) {
+        let DayPass { steps, labels } = pass;
+        self.sort_calls(Some(delays), steps);
+        match (labels, &self.open) {
+            (AnyPass::AnyRides(pass), Open::AnyRides(open)) => {
+                self.run_day(steps, pass, open, durations);
+            }
+            (AnyPass::UpTo(pass), Open::UpTo(open)) => self.run_day(steps, pass, open, durations),
+            _ => unreachable!("the buffers belong to another search"),
+        }
+    }
+
+    fn run_day<L: DayLabels>(
+        &self,
+        steps: &[Step],
+        pass: &mut Pass<L>,
+        open: &[L],
+        found: &mut [u16],
+    ) {
+        let (leave, arrive) = (&self.leave[..], &self.arrive[..]);
+        let open = |stop: usize| open[stop];
+        let rides = &mut Vec::new();
+        let last = leave.iter().copied().min().unwrap_or(0);
+        let mut ends: Vec<u16> = (0..=self.limit).collect();
+        if self.mode == QueryMode::ArriveBy {
+            // Find when people who leave as planned arrive.
+            found.fill(UNREACHABLE);
+            self.sweep(
+                steps,
+                pass,
+                &ends,
+                last,
+                open,
+                rides,
+                |stop, now, labels| {
+                    let stop = usize::from(stop);
+                    if leave[stop] <= now {
+                        found[stop] = found[stop].min(labels.arrival());
+                    }
+                },
+            );
+            for (stop, found) in found.iter_mut().enumerate() {
+                let (leave, walk) = (leave[stop], self.finish[stop]);
+                *found = match (*found).min(leave.saturating_add(walk)) {
+                    _ if leave == UNREACHABLE => UNREACHABLE,
+                    NEVER.. => UNREACHABLE,
+                    at => at.max(arrive[stop]) - leave,
+                };
+            }
+        } else {
+            // On the mirrored clock, find the last minute to leave home and
+            // still reach the workplace when people really left it. Only the
+            // minutes when someone did matter.
+            ends.fill(NEVER);
+            for (&leave, &arrive) in leave.iter().zip(arrive) {
+                if leave != UNREACHABLE {
+                    ends[usize::from(arrive)] = arrive;
+                }
+            }
+            for at in (1..ends.len()).rev() {
+                ends[at - 1] = ends[at - 1].min(ends[at]);
+            }
+            found.fill(0);
+            let last = last.saturating_sub(MAX_LATE_HOME_MINS);
+            self.sweep(
+                steps,
+                pass,
+                &ends,
+                last,
+                open,
+                rides,
+                |stop, now, labels| {
+                    let stop = usize::from(stop);
+                    if labels.arrival() <= arrive[stop] {
+                        found[stop] = found[stop].max(now);
+                    }
+                },
+            );
+            for (stop, found) in found.iter_mut().enumerate() {
+                let (leave, arrive) = (leave[stop], arrive[stop]);
+                let at = (*found).max(arrive.saturating_sub(self.finish[stop]));
+                *found = if leave == UNREACHABLE || at + MAX_LATE_HOME_MINS < leave {
+                    UNREACHABLE
+                } else {
+                    arrive - at.min(leave)
+                };
+            }
+        }
+    }
+
+    /// Sort the calls that run on this day from the last to the first, keeping
+    /// each trip's own calls in order within a minute.
+    fn sort_calls(&self, delays: Option<&[u16]>, steps: &mut Vec<Step>) {
+        // Minutes to add to each call of a trip, which wrap to move them
+        // earlier. A train that is very late is no better than a cancelled one.
+        let shift = |run: &Run| {
+            let delay = delays.map_or(0, |delays| delays[run.trip as usize]);
+            (delay <= MAX_JOURNEY_MINS).then_some(match self.mode {
+                QueryMode::ArriveBy => delay,
+                QueryMode::DepartAfter => delay.wrapping_neg(),
+            })
+        };
+        let mut next = vec![0u32; (1 << 14) + 1];
+        for (index, run) in self.runs.iter().enumerate() {
+            let Some(shift) = shift(run) else { continue };
+            for call in &self.calls[run.start as usize..self.end_of(index)] {
+                next[usize::from((call.at & MINUTE).wrapping_add(shift) & MINUTE)] += 1;
+            }
+        }
+        let mut total = 0;
+        for next in next[..=usize::from(self.limit)].iter_mut().rev() {
+            total += std::mem::replace(next, total);
+        }
+        steps.clear();
+        steps.resize(total as usize, Step::default());
+        for (index, run) in self.runs.iter().enumerate() {
+            let Some(shift) = shift(run) else { continue };
+            let surface = if run.kind == 1 { RUN_SURFACE } else { 0 };
+            for call in &self.calls[run.start as usize..self.end_of(index)] {
+                let at = (call.at & MINUTE).wrapping_add(shift);
+                if at <= self.limit {
+                    let flags = u32::from(call.at & !MINUTE) << 16;
+                    let next = &mut next[usize::from(at)];
+                    steps[*next as usize] = Step {
+                        run: index as u32 | flags | surface,
+                        stop: call.stop,
+                        at,
+                    };
+                    *next += 1;
+                }
+            }
+        }
+    }
+
+    /// Go through sorted calls from the last minute to the first, stopping
+    /// after minute `last`. Reaching the workplace at minute `i` counts as
+    /// `ends[i]`, or not at all when that is [`NEVER`] or missing.
+    ///
+    /// Pass the labels of a stop where people could leave this minute to
+    /// `reached`. On a simulated day, `open` gives the first minute when
+    /// boarding at a stop matters. Planning adds every ride to `rides`.
+    #[inline]
+    fn sweep<L: Labels>(
+        &self,
+        steps: &[Step],
+        pass: &mut Pass<L>,
+        ends: &[u16],
+        last: u16,
+        open: impl Fn(usize) -> L,
+        rides: &mut Vec<Ride>,
+        mut reached: impl FnMut(u16, u16, &L),
+    ) {
+        let Pass { stops, riding, due } = pass;
+        let limit = ends.len() as u16 - 1;
+        let never = StopLabels {
+            board: [L::NEVER; 2],
+            onward: [L::NEVER; 2],
+        };
+        stops.clear();
+        stops.resize(self.finish.len(), never);
+        riding.clear();
+        riding.resize(self.runs.len(), L::NEVER);
+        due.iter_mut().for_each(Vec::clear);
+
+        let minutes = due.len() as u16;
+        let start = steps.partition_point(|step| step.at > limit);
+        let end = steps.partition_point(|step| step.at >= last);
+        let mut now = limit + 1;
+        for step in &steps[start..end] {
+            while now > step.at {
+                now -= 1;
+                settle(
+                    now,
+                    &mut due[usize::from(now % minutes)],
+                    stops,
+                    &mut reached,
+                );
+            }
+            let here = &mut stops[usize::from(step.stop)];
+            let run = (step.run & RUN) as usize;
+            let kind = usize::from(step.run & RUN_SURFACE != 0);
+            let riding = &mut riding[run];
+            if step.run & RUN_BOARD != 0 {
+                let ride = || Ride {
+                    trip: self.runs[run].trip,
+                    next: NO_RIDE,
+                    board: step.stop,
+                    alight: 0,
+                    leave: now,
+                };
+                let open = || open(usize::from(step.stop));
+                let board = &mut here.board[kind];
+                let (is_lower, spreads) = board.board(*riding, open, now, ride, rides);
+                if is_lower {
+                    let labels = *board;
+                    reached(step.stop, now, &labels);
+                    // This minute's list is done, so round up a walk of no
+                    // minutes. The snapshots have none.
+                    let mut offer = |to: u16, slot: u16, wait: u16| {
+                        match now.checked_sub(wait.max(1)) {
+                            Some(at) if at < last => {}
+                            Some(at) if spreads => {
+                                due[usize::from(at % minutes)].push((to, slot, labels));
+                            }
+                            // Nobody can change here, so only people who set
+                            // off nearby can use it.
+                            Some(at) => reached(to, at, &labels),
+                            None => {}
+                        }
+                    };
+                    let (peers, walks) = self.walks_to(step.stop);
+                    for (&peer, &walk) in peers.iter().zip(walks) {
+                        offer(peer, WALK, walk.into());
+                    }
+                    if spreads {
+                        let kinds = self.kinds[usize::from(step.stop)];
+                        for (slot, _) in kinds.iter().enumerate().filter(|(_, has)| **has) {
+                            offer(step.stop, slot as u16, change_mins(kind + slot == 0));
+                        }
+                    }
+                }
+            }
+            if step.run & RUN_ALIGHT != 0 {
+                riding.lower(here.onward[kind].alight(step.stop));
+                if step.run & RUN_FINISH != 0 {
+                    let done = now + self.finish[usize::from(step.stop)];
+                    if let Some(&end) = ends.get(usize::from(done)) {
+                        riding.finish(done, end, step.stop);
+                    }
+                }
+            }
+        }
+        while now > last {
+            now -= 1;
+            settle(
+                now,
+                &mut due[usize::from(now % minutes)],
+                stops,
+                &mut reached,
+            );
+        }
+    }
+}
+
+/// Apply the labels that start to hold at `now`.
+#[inline]
+fn settle<L: Labels>(
+    now: u16,
+    due: &mut Vec<(u16, u16, L)>,
+    stops: &mut [StopLabels<L>],
+    reached: &mut impl FnMut(u16, u16, &L),
+) {
+    for (stop, slot, labels) in due.drain(..) {
+        let onward = &mut stops[usize::from(stop)].onward;
+        if slot == WALK {
+            onward[0].lower(labels);
+            onward[1].lower(labels);
+            reached(stop, now, &labels);
+        } else {
+            onward[usize::from(slot)].lower(labels);
+        }
+    }
+}
+
+/// Return the shortest time to change at one stop.
+const fn change_mins(both_rail: bool) -> u16 {
+    if both_rail {
+        SAME_STOP_RAIL_TRANSFER_MINS
+    } else {
+        SAME_STOP_BUS_TRANSFER_MINS
+    }
+}
+
+/// The journey planned from (or to) every stop.
 #[derive(Debug, Clone)]
 pub struct RaptorResult {
-    pub mode: QueryMode,
-    pub time_mins: u16,
-    pub max_rounds: u8,
-    /// Earliest effective arrival (Forward) or latest scheduled departure
-    /// (Reverse) timestamp per stop.
-    pub best_times: Vec<u16>,
-    /// Optimal transit duration per stop (`UNREACHABLE` if unreachable).
+    mode: QueryMode,
+    /// Minutes from leaving to arriving per stop, or [`UNREACHABLE`].
     pub durations: Vec<u16>,
-    routing_parents: ParentTables,
-    /// Parents for the first leg of Arrive-By journeys, whose reported time
-    /// uses the scheduled rather than the effective departure.
-    reported_parents: Option<ParentTables>,
-    num_stops: usize,
+    /// Minute each journey leaves its first stop, or [`UNREACHABLE`].
+    pub departures: Vec<u16>,
+    target_stops: Vec<u16>,
+    first_rides: Vec<u32>,
+    rides: Vec<Ride>,
 }
 
 impl RaptorResult {
-    /// Reconstructs the chronological sequence of legs for `stop_id`.
-    ///
-    /// - For [`QueryMode::ArriveBy`], `stop_id` is the origin stop and legs run
-    ///   from `stop_id` to the reached target destination stop.
-    /// - For [`QueryMode::DepartAfter`], `stop_id` is the destination stop and
-    ///   legs run from the target origin stop to `stop_id`.
+    /// Copy a ride and the ones after it from `found`, once each, and return
+    /// its new position.
+    fn keep_rides(&mut self, found: &[Ride], moved: &mut [u32], first: u32) -> u32 {
+        if first == NO_RIDE {
+            return NO_RIDE;
+        }
+        let index = first as usize;
+        if moved[index] == NO_RIDE {
+            let next = self.keep_rides(found, moved, found[index].next);
+            moved[index] = self.rides.len() as u32;
+            self.rides.push(Ride {
+                next,
+                ..found[index]
+            });
+        }
+        moved[index]
+    }
+
+    /// Return the minute the journey planned for `stop_id` leaves home, or a
+    /// target stop on the way back.
+    pub fn departure_mins(&self, stop_id: u16, home_walk_mins: u8) -> Option<u16> {
+        let departure = self.departures[usize::from(stop_id)];
+        if departure == UNREACHABLE || self.mode == QueryMode::DepartAfter {
+            return (departure != UNREACHABLE).then_some(departure);
+        }
+        departure.checked_sub(home_walk_mins.into())
+    }
+
+    /// Rank the journey planned for `stop_id` against others that take as long
+    /// from door to door, with the last to reach work or the first home lowest.
+    pub(crate) fn tie_rank(&self, stop_id: u16) -> u16 {
+        let stop = usize::from(stop_id);
+        match self.mode {
+            QueryMode::ArriveBy => !self.departures[stop].wrapping_add(self.durations[stop]),
+            QueryMode::DepartAfter => self.departures[stop],
+        }
+    }
+
+    /// List the legs of the journey planned for `stop_id`, in the order people
+    /// travel: towards a target stop for [`QueryMode::ArriveBy`], or from one
+    /// for [`QueryMode::DepartAfter`].
     pub fn reconstruct_legs(
         &self,
         stop_id: u16,
         timetable: &Timetable,
         delays: &DelayTable,
     ) -> Vec<JourneyLeg> {
-        let stop_idx = usize::from(stop_id);
-        if stop_idx >= self.num_stops || self.durations[stop_idx] == UNREACHABLE {
-            return Vec::new();
-        }
-
+        let to_work = self.mode == QueryMode::ArriveBy;
         let mut legs = Vec::new();
-        let mut parents = self
-            .reported_parents
-            .as_ref()
-            .unwrap_or(&self.routing_parents);
-        let mut round = usize::from(parents.best_round[stop_idx]);
-        let mut channel = parents.best_channel[stop_idx];
-        let mut current = stop_id;
-        let max_steps = usize::from(self.max_rounds) + 1;
-
-        for _ in 0..max_steps {
-            let transit_parent = match channel {
-                ReachChannel::WalkOrSeed => {
-                    let slot = round * self.num_stops + usize::from(current);
-                    match parents.walk_or_seed[slot] {
-                        WalkOrSeedParent::None | WalkOrSeedParent::Seed => break,
-                        WalkOrSeedParent::Transfer {
-                            peer_stop,
-                            walk_mins,
-                            peer_source,
-                        } => {
-                            let (from_stop, to_stop) = match self.mode {
-                                QueryMode::ArriveBy => (current, peer_stop),
-                                QueryMode::DepartAfter => (peer_stop, current),
-                            };
-                            legs.push(JourneyLeg {
-                                kind: LegKind::Transfer,
-                                route_name: None,
-                                mode: None,
-                                from_stop_id: from_stop,
-                                from_stop_name: timetable
-                                    .stop_name(usize::from(from_stop))
-                                    .to_owned(),
-                                to_stop_id: to_stop,
-                                to_stop_name: timetable.stop_name(usize::from(to_stop)).to_owned(),
-                                departure_mins: None,
-                                arrival_mins: None,
-                                duration_mins: u16::from(walk_mins),
-                                delay_profile_id: None,
-                                p_cancel_bps: 0,
-                                p50_delay_s: 0,
-                                p90_delay_s: 0,
-                            });
-                            current = peer_stop;
-                            // Resolve `current` strictly from its same-round transit
-                            // parent so footpaths never chain within a round.
-                            let peer_slot = round * self.num_stops + usize::from(current);
-                            match peer_source {
-                                TransitSource::None | TransitSource::Seed => break,
-                                TransitSource::Rail => parents.rail_transit[peer_slot],
-                                TransitSource::Bus => parents.bus_transit[peer_slot],
-                            }
-                        }
-                    }
-                }
-                ReachChannel::RailTransit => {
-                    let slot = round * self.num_stops + usize::from(current);
-                    parents.rail_transit[slot]
-                }
-                ReachChannel::BusTransit => {
-                    let slot = round * self.num_stops + usize::from(current);
-                    parents.bus_transit[slot]
-                }
-            };
-
-            match transit_parent {
-                TransitParent::None => break,
-                TransitParent::Transit {
-                    route_id,
-                    trip_id,
-                    board_stop,
-                    alight_stop,
-                    dep_mins,
-                    arr_mins,
-                    prev_round,
-                    prev_channel,
-                } => {
-                    let profile_raw = timetable.trip_delay_profile_id[trip_id as usize];
-                    let (delay_profile_id, p_cancel_bps, p50_delay_s, p90_delay_s) = if profile_raw
-                        == NO_DELAY_PROFILE
-                        || usize::from(profile_raw) >= delays.num_profiles()
-                    {
-                        (None, 0, 0, 0)
-                    } else {
-                        let pid = usize::from(profile_raw);
-                        (
-                            Some(profile_raw),
-                            delays.p_cancel_bps[pid],
-                            delays.p50_delay_s(pid),
-                            delays.p90_delay_s(pid),
-                        )
-                    };
-                    legs.push(JourneyLeg {
-                        kind: LegKind::Transit,
-                        route_name: Some(timetable.route_name(usize::from(route_id)).to_owned()),
-                        mode: Some(timetable.route_transit_mode(usize::from(route_id))),
-                        from_stop_id: board_stop,
-                        from_stop_name: timetable.stop_name(usize::from(board_stop)).to_owned(),
-                        to_stop_id: alight_stop,
-                        to_stop_name: timetable.stop_name(usize::from(alight_stop)).to_owned(),
-                        departure_mins: Some(dep_mins),
-                        arrival_mins: Some(arr_mins),
-                        duration_mins: arr_mins.saturating_sub(dep_mins),
-                        delay_profile_id,
-                        p_cancel_bps,
-                        p50_delay_s,
-                        p90_delay_s,
-                    });
-                    if round == 0 {
-                        break;
-                    }
-                    let next_stop = match self.mode {
-                        QueryMode::ArriveBy => alight_stop,
-                        QueryMode::DepartAfter => board_stop,
-                    };
-                    // Only the first leg can follow the scheduled departure. The
-                    // rest follow the exact routing round and channel that
-                    // satisfied the interchange buffer.
-                    parents = &self.routing_parents;
-                    round = usize::from(prev_round);
-                    channel = prev_channel;
-                    current = next_stop;
-                }
-            }
+        let Some(&(mut ride)) = self.first_rides.get(usize::from(stop_id)) else {
+            return legs;
+        };
+        if self.durations[usize::from(stop_id)] == UNREACHABLE {
+            return legs;
         }
-
-        if self.mode == QueryMode::DepartAfter {
+        let mut at = stop_id;
+        while ride != NO_RIDE {
+            let current = &self.rides[ride as usize];
+            legs.extend(self.walk_leg(at, &[current.board], timetable));
+            legs.push(self.ride_leg(current, timetable, delays));
+            at = current.alight;
+            ride = current.next;
+        }
+        legs.extend(self.walk_leg(at, &self.target_stops, timetable));
+        if !to_work {
             legs.reverse();
         }
         legs
     }
-}
 
-/// Return whether `candidate` beats `current` in the direction of `mode`.
-///
-/// Callers must ensure `candidate != UNREACHABLE`.
-#[inline]
-fn improves(mode: QueryMode, candidate: u16, current: u16) -> bool {
-    current == UNREACHABLE
-        || match mode {
-            QueryMode::ArriveBy => candidate > current,
-            QueryMode::DepartAfter => candidate < current,
+    /// Describe the shortest walk from `stop` to one of `ends`, if any.
+    fn walk_leg(&self, stop: u16, ends: &[u16], timetable: &Timetable) -> Option<JourneyLeg> {
+        if ends.contains(&stop) {
+            return None;
         }
-}
-
-/// Return whether `candidate` is reachable and beats `current` in the
-/// direction of `mode`.
-#[inline]
-fn improves_reachable(mode: QueryMode, candidate: u16, current: u16) -> bool {
-    candidate != UNREACHABLE && improves(mode, candidate, current)
-}
-
-/// Shift `time_mins` by `buffer` minutes away from the connection point
-/// (earlier for `ArriveBy`, later for `DepartAfter`), returning `UNREACHABLE`
-/// on underflow, overflow, or `UNREACHABLE` input.
-#[inline]
-fn apply_buffer(mode: QueryMode, time_mins: u16, buffer: u16) -> u16 {
-    if time_mins == UNREACHABLE {
-        return UNREACHABLE;
-    }
-    match mode {
-        QueryMode::ArriveBy => time_mins.checked_sub(buffer).unwrap_or(UNREACHABLE),
-        QueryMode::DepartAfter => time_mins
-            .checked_add(buffer)
-            .filter(|&t| t < UNREACHABLE)
-            .unwrap_or(UNREACHABLE),
-    }
-}
-
-/// Best known times per stop, separating unbuffered walks/seeds from rail and
-/// bus transit channels so same-stop interchange buffers never introduce
-/// dominance errors.
-///
-/// A walk may only follow a trip or a target stop, never another walk. A
-/// faster walk to a stop must therefore not hide the slower trip there that
-/// can still precede an onward walk. Similarly, a faster buffered transit
-/// arrival must not hide a slightly slower unbuffered footpath transfer (or a
-/// rail arrival with a 1-min buffer must not be hidden by a bus arrival with a
-/// 3-min buffer).
-#[derive(Debug, Clone)]
-struct Labels {
-    best: Vec<u16>,
-    walk_or_seed: Vec<u16>,
-    rail_transit: Vec<u16>,
-    bus_transit: Vec<u16>,
-    transit: Vec<u16>,
-    /// Round tag of the last `transit` improvement, used to queue each stop once.
-    transit_round: Vec<u16>,
-    transit_updates: Vec<u16>,
-    /// Round tag of the last channel improvement, used to recompute limits once.
-    channel_round: Vec<u16>,
-    channel_updates: Vec<u16>,
-    parents: Option<ParentTables>,
-}
-
-impl Labels {
-    fn new(num_stops: usize) -> Self {
-        Self {
-            best: vec![UNREACHABLE; num_stops],
-            walk_or_seed: vec![UNREACHABLE; num_stops],
-            rail_transit: vec![UNREACHABLE; num_stops],
-            bus_transit: vec![UNREACHABLE; num_stops],
-            transit: vec![UNREACHABLE; num_stops],
-            transit_round: vec![u16::MAX; num_stops],
-            transit_updates: Vec::with_capacity(num_stops),
-            channel_round: vec![u16::MAX; num_stops],
-            channel_updates: Vec::with_capacity(num_stops),
-            parents: None,
-        }
-    }
-
-    /// Clear all times, then seed `target_stops` at `time_mins` in round 0.
-    fn seed(&mut self, target_stops: &[u16], time_mins: u16) {
-        self.best.fill(UNREACHABLE);
-        self.walk_or_seed.fill(UNREACHABLE);
-        self.rail_transit.fill(UNREACHABLE);
-        self.bus_transit.fill(UNREACHABLE);
-        self.transit.fill(UNREACHABLE);
-        self.transit_round.fill(u16::MAX);
-        self.channel_round.fill(u16::MAX);
-        self.transit_updates.clear();
-        self.channel_updates.clear();
-        for &stop_id in target_stops {
-            let stop = usize::from(stop_id);
-            self.best[stop] = time_mins;
-            self.walk_or_seed[stop] = time_mins;
-            self.transit[stop] = time_mins;
-            if self.transit_round[stop] != 0 {
-                self.transit_round[stop] = 0;
-                self.transit_updates.push(stop_id);
-            }
-            if self.channel_round[stop] != 0 {
-                self.channel_round[stop] = 0;
-                self.channel_updates.push(stop_id);
-            }
-            if let Some(parents) = &mut self.parents {
-                parents.walk_or_seed[stop] = WalkOrSeedParent::Seed;
-                parents.best_round[stop] = 0;
-                parents.best_channel[stop] = ReachChannel::WalkOrSeed;
-                parents.transit_source[stop] = TransitSource::Seed;
-            }
-        }
-    }
-
-    /// Record a trip reaching `stop_id` on either the rail/tram or
-    /// surface-boarding (`Bus` / `RiverBus`) channel.
-    #[inline]
-    fn offer_transit(
-        &mut self,
-        mode: QueryMode,
-        round: u8,
-        stop_id: u16,
-        is_surface_boarding: bool,
-        time_mins: u16,
-        parent: impl FnOnce() -> TransitParent,
-    ) {
-        let stop = usize::from(stop_id);
-        let channel_best = if is_surface_boarding {
-            &mut self.bus_transit[stop]
+        let to_work = self.mode == QueryMode::ArriveBy;
+        let (peers, walks) = if to_work {
+            timetable.transfers_from(stop.into())
         } else {
-            &mut self.rail_transit[stop]
+            timetable.transfers_to(stop.into())
         };
-        if !improves(mode, time_mins, *channel_best) {
-            return;
-        }
-        *channel_best = time_mins;
-
-        let r_tag = u16::from(round);
-        if self.channel_round[stop] != r_tag {
-            self.channel_round[stop] = r_tag;
-            self.channel_updates.push(stop_id);
-        }
-
-        let transit_improved = improves(mode, time_mins, self.transit[stop]);
-        if transit_improved {
-            self.transit[stop] = time_mins;
-            if self.transit_round[stop] != r_tag {
-                self.transit_round[stop] = r_tag;
-                self.transit_updates.push(stop_id);
-            }
-        }
-
-        let best_improved = improves(mode, time_mins, self.best[stop]);
-        if best_improved {
-            self.best[stop] = time_mins;
-        }
-
-        if let Some(parents) = &mut self.parents {
-            let slot = usize::from(round) * self.best.len() + stop;
-            let (reach_channel, transit_source) = if is_surface_boarding {
-                parents.bus_transit[slot] = parent();
-                (ReachChannel::BusTransit, TransitSource::Bus)
-            } else {
-                parents.rail_transit[slot] = parent();
-                (ReachChannel::RailTransit, TransitSource::Rail)
-            };
-            if transit_improved {
-                parents.transit_source[stop] = transit_source;
-            }
-            if best_improved {
-                parents.best_round[stop] = round;
-                parents.best_channel[stop] = reach_channel;
-            }
-        }
+        let (&end, &walk) = peers
+            .iter()
+            .zip(walks)
+            .filter(|(peer, _)| ends.contains(peer))
+            .min_by_key(|&(_, walk)| walk)?;
+        let (from, to) = if to_work { (stop, end) } else { (end, stop) };
+        Some(JourneyLeg {
+            kind: LegKind::Transfer,
+            route_name: None,
+            mode: None,
+            from_stop_id: from,
+            from_stop_name: timetable.stop_name(from.into()).to_owned(),
+            to_stop_id: to,
+            to_stop_name: timetable.stop_name(to.into()).to_owned(),
+            departure_mins: None,
+            arrival_mins: None,
+            duration_mins: walk.into(),
+            delay_profile_id: None,
+            p_cancel_bps: 0,
+            p50_delay_s: 0,
+            p90_delay_s: 0,
+        })
     }
 
-    /// Relax footpaths from the transit-only times improved in `round`.
-    fn relax_footpaths(&mut self, timetable: &Timetable, mode: QueryMode, round: u8) {
-        let round_offset = usize::from(round) * self.best.len();
-        let r_tag = u16::from(round);
-        for &peer_stop in &self.transit_updates {
-            let peer = usize::from(peer_stop);
-            let peer_time = self.transit[peer];
-            let peer_source = self
-                .parents
-                .as_ref()
-                .map_or(TransitSource::None, |p| p.transit_source[peer]);
-            let (stops, walks) = match mode {
-                QueryMode::ArriveBy => timetable.transfers_to(peer),
-                QueryMode::DepartAfter => timetable.transfers_from(peer),
-            };
-            for (&stop_id, &walk_mins) in stops.iter().zip(walks) {
-                let walk = u16::from(walk_mins);
-                let candidate = match mode {
-                    QueryMode::ArriveBy => peer_time.checked_sub(walk),
-                    QueryMode::DepartAfter => peer_time.checked_add(walk),
-                };
-                let Some(time_mins) = candidate.filter(|&time| time != UNREACHABLE) else {
-                    continue;
-                };
-                let stop = usize::from(stop_id);
-                if !improves(mode, time_mins, self.walk_or_seed[stop]) {
-                    continue;
-                }
-                self.walk_or_seed[stop] = time_mins;
-                if self.channel_round[stop] != r_tag {
-                    self.channel_round[stop] = r_tag;
-                    self.channel_updates.push(stop_id);
-                }
-                let best_improved = improves(mode, time_mins, self.best[stop]);
-                if best_improved {
-                    self.best[stop] = time_mins;
-                }
-                if let Some(parents) = &mut self.parents {
-                    parents.walk_or_seed[round_offset + stop] = WalkOrSeedParent::Transfer {
-                        peer_stop,
-                        walk_mins,
-                        peer_source,
-                    };
-                    if best_improved {
-                        parents.best_round[stop] = round;
-                        parents.best_channel[stop] = ReachChannel::WalkOrSeed;
-                    }
-                }
-            }
+    fn ride_leg(&self, ride: &Ride, timetable: &Timetable, delays: &DelayTable) -> JourneyLeg {
+        let trip = ride.trip as usize;
+        let route = timetable
+            .route_trip_offsets
+            .partition_point(|&start| start <= ride.trip)
+            - 1;
+        let stops = timetable.stops_of_route(route);
+        let (arrivals, departures) = timetable.trip_stop_times(trip);
+        // A looping trip can call at a stop twice, so match the time as well.
+        let (from, to) = if self.mode == QueryMode::ArriveBy {
+            let from = (0..stops.len())
+                .find(|&i| stops[i] == ride.board && departures[i] == ride.leave)
+                .expect("a ride starts at one of its trip's calls");
+            let to = (from + 1..stops.len())
+                .find(|&i| stops[i] == ride.alight && arrivals[i] != NOT_SERVED);
+            (from, to.expect("a ride ends at a later call"))
+        } else {
+            let to = (0..stops.len())
+                .rfind(|&i| stops[i] == ride.board && arrivals[i] == MIRROR - ride.leave)
+                .expect("a ride ends at one of its trip's calls");
+            let from = (0..to).rfind(|&i| stops[i] == ride.alight && departures[i] != NOT_SERVED);
+            (from.expect("a ride starts at an earlier call"), to)
+        };
+        let profile = timetable.trip_delay_profile_id[trip];
+        let known = (usize::from(profile) < delays.num_profiles()).then_some(usize::from(profile));
+        JourneyLeg {
+            kind: LegKind::Transit,
+            route_name: Some(timetable.route_name(route).to_owned()),
+            mode: Some(timetable.route_transit_mode(route)),
+            from_stop_id: stops[from],
+            from_stop_name: timetable.stop_name(stops[from].into()).to_owned(),
+            to_stop_id: stops[to],
+            to_stop_name: timetable.stop_name(stops[to].into()).to_owned(),
+            departure_mins: Some(departures[from]),
+            arrival_mins: Some(arrivals[to]),
+            duration_mins: arrivals[to] - departures[from],
+            delay_profile_id: known.map(|_| profile),
+            p_cancel_bps: known.map_or(0, |id| delays.p_cancel_bps[id]),
+            p50_delay_s: known.map_or(0, |id| delays.p50_delay_s(id)),
+            p90_delay_s: known.map_or(0, |id| delays.p90_delay_s(id)),
         }
-        self.transit_updates.clear();
     }
 }
 
-/// Reusable scratch buffers for zero-allocation RAPTOR execution across Monte Carlo draws.
-#[derive(Debug, Clone)]
-pub struct RaptorScratch {
-    /// Times that decide which trips and interchanges are feasible.
-    routing: Labels,
-    /// Arrive-By only: times reported to the traveller, which use the
-    /// scheduled departure of the first trip and never affect feasibility.
-    reported: Labels,
-    /// Effective connection limit at each stop for a connecting rail/tram
-    /// route (modes where `uses_surface_boarding_buffer` is false).
-    prev_rail_limit: Vec<u16>,
-    /// Effective connection limit at each stop for a connecting
-    /// surface-boarding route (`Bus` or `RiverBus`).
-    prev_bus_limit: Vec<u16>,
-    /// Parent source for `prev_rail_limit` (used only when parents are tracked).
-    prev_rail_source: Vec<ConnectSource>,
-    /// Parent source for `prev_bus_limit` (used only when parents are tracked).
-    prev_bus_source: Vec<ConnectSource>,
-    marked_stops: Vec<u16>,
-    next_marked: Vec<u16>,
-    prev_stop_mark_gen: Vec<u32>,
-    route_touch_gen: Vec<u32>,
-    touched_routes: Vec<u16>,
-    gen_counter: u32,
-}
-
-impl RaptorScratch {
-    /// Allocates scratch buffers sized for `timetable`.
-    pub fn new(timetable: &Timetable) -> Self {
-        let num_stops = timetable.num_stops();
-        let num_routes = timetable.num_routes();
-        Self {
-            routing: Labels::new(num_stops),
-            reported: Labels::new(num_stops),
-            prev_rail_limit: vec![UNREACHABLE; num_stops],
-            prev_bus_limit: vec![UNREACHABLE; num_stops],
-            prev_rail_source: Vec::new(),
-            prev_bus_source: Vec::new(),
-            marked_stops: Vec::with_capacity(num_stops),
-            next_marked: Vec::with_capacity(num_stops),
-            prev_stop_mark_gen: vec![0; num_stops],
-            route_touch_gen: vec![0; num_routes],
-            touched_routes: Vec::with_capacity(num_routes),
-            gen_counter: 0,
-        }
-    }
-
-    fn ensure_capacity(&mut self, num_stops: usize, num_routes: usize) {
-        if self.prev_rail_limit.len() != num_stops {
-            self.routing = Labels::new(num_stops);
-            self.reported = Labels::new(num_stops);
-            self.prev_rail_limit.resize(num_stops, UNREACHABLE);
-            self.prev_bus_limit.resize(num_stops, UNREACHABLE);
-            self.prev_stop_mark_gen.resize(num_stops, 0);
-        }
-        if self.route_touch_gen.len() != num_routes {
-            self.route_touch_gen.resize(num_routes, 0);
-        }
-    }
-
-    fn reset_generations_if_needed(&mut self, max_rounds: u8) {
-        // Reserve 1 generation for round 0 plus 2 per transit round so
-        // `gen_counter` cannot wrap while `prev_stop_mark_gen` is live.
-        let needed = 1u32 + 2u32 * u32::from(max_rounds);
-        if self.gen_counter > u32::MAX - needed {
-            self.prev_stop_mark_gen.fill(0);
-            self.route_touch_gen.fill(0);
-            self.gen_counter = 0;
-        }
-    }
-
-    fn next_generation(&mut self) -> u32 {
-        self.gen_counter = self.gen_counter.wrapping_add(1);
-        if self.gen_counter == 0 {
-            self.prev_stop_mark_gen.fill(0);
-            self.route_touch_gen.fill(0);
-            self.gen_counter = 1;
-        }
-        self.gen_counter
-    }
-
-    /// Recompute buffered rail and bus connection limits for stops whose
-    /// channels changed in `round`, marking every stop whose effective rail
-    /// or bus limit improved for the next round.
-    fn commit_round_limits(&mut self, mode: QueryMode, round: u8, mark_gen: u32) {
-        self.next_marked.clear();
-        let track_parents = self.routing.parents.is_some();
-        for &stop_id in &self.routing.channel_updates {
-            let stop = usize::from(stop_id);
-            let w = self.routing.walk_or_seed[stop];
-            let rt = self.routing.rail_transit[stop];
-            let bt = self.routing.bus_transit[stop];
-
-            let rt_rail = apply_buffer(mode, rt, SAME_STOP_RAIL_TRANSFER_MINS);
-            let rt_bus = apply_buffer(mode, rt, SAME_STOP_BUS_TRANSFER_MINS);
-            let bt_any = apply_buffer(mode, bt, SAME_STOP_BUS_TRANSFER_MINS);
-
-            let mut rail_lim = w;
-            let mut rail_ch = ReachChannel::WalkOrSeed;
-            if improves_reachable(mode, rt_rail, rail_lim) {
-                rail_lim = rt_rail;
-                rail_ch = ReachChannel::RailTransit;
-            }
-            if improves_reachable(mode, bt_any, rail_lim) {
-                rail_lim = bt_any;
-                rail_ch = ReachChannel::BusTransit;
-            }
-
-            let mut bus_lim = w;
-            let mut bus_ch = ReachChannel::WalkOrSeed;
-            if improves_reachable(mode, rt_bus, bus_lim) {
-                bus_lim = rt_bus;
-                bus_ch = ReachChannel::RailTransit;
-            }
-            if improves_reachable(mode, bt_any, bus_lim) {
-                bus_lim = bt_any;
-                bus_ch = ReachChannel::BusTransit;
-            }
-
-            let rail_improved = improves_reachable(mode, rail_lim, self.prev_rail_limit[stop]);
-            let bus_improved = improves_reachable(mode, bus_lim, self.prev_bus_limit[stop]);
-            // Earlier channel values were already folded into prev_*_limit, so
-            // any strict improvement must come from a channel written in `round`.
-            if rail_improved {
-                self.prev_rail_limit[stop] = rail_lim;
-                if track_parents {
-                    self.prev_rail_source[stop] = ConnectSource {
-                        round,
-                        channel: rail_ch,
-                    };
-                }
-            }
-            if bus_improved {
-                self.prev_bus_limit[stop] = bus_lim;
-                if track_parents {
-                    self.prev_bus_source[stop] = ConnectSource {
-                        round,
-                        channel: bus_ch,
-                    };
-                }
-            }
-            if rail_improved || bus_improved {
-                self.prev_stop_mark_gen[stop] = mark_gen;
-                self.next_marked.push(stop_id);
-            }
-        }
-        self.routing.channel_updates.clear();
-        std::mem::swap(&mut self.marked_stops, &mut self.next_marked);
-    }
-}
-
-/// Runs a full RAPTOR query with parent tracking enabled (for scheduled baseline
-/// and journey explainability).
+/// Plan the journey from (or to) every stop by the timetable.
 pub fn run_raptor(
     timetable: &Timetable,
     query: &RaptorQuery<'_>,
-    perturbation: Option<&[u16]>,
 ) -> Result<RaptorResult, QueryError> {
     query.validate(timetable)?;
-    if let Some(delays) = perturbation
-        && delays.len() != timetable.num_trips()
-    {
-        return Err(QueryError::InvalidPerturbationLength {
-            expected: timetable.num_trips(),
-            actual: delays.len(),
-        });
-    }
-
-    let num_stops = timetable.num_stops();
-    let mut scratch = RaptorScratch::new(timetable);
-    scratch.routing.parents = Some(ParentTables::new(num_stops, query.max_rounds));
-    if query.mode == QueryMode::ArriveBy {
-        scratch.reported.parents = Some(ParentTables::new(num_stops, query.max_rounds));
-    }
-    let mut durations = vec![UNREACHABLE; num_stops];
-    run_raptor_core(timetable, query, perturbation, &mut scratch, &mut durations);
-
-    let RaptorScratch {
-        routing, reported, ..
-    } = scratch;
-    Ok(RaptorResult {
-        mode: query.mode,
-        time_mins: query.time_mins,
-        max_rounds: query.max_rounds,
-        best_times: match query.mode {
-            QueryMode::ArriveBy => reported.best,
-            QueryMode::DepartAfter => routing.best,
-        },
-        durations,
-        routing_parents: routing.parents.expect("parents were enabled above"),
-        reported_parents: reported.parents,
-        num_stops,
-    })
+    Ok(Search::plan(timetable, query, Some(CHOICE_MINS), false).1)
 }
 
-/// Runs a fast, zero-allocation RAPTOR pass writing per-stop durations into `out_durations`.
-pub fn run_raptor_durations_into(
+/// Plan the first journey to arrive at every stop after leaving a target stop
+/// from the chosen time on, within four hours of it. With
+/// [`QueryMode::ArriveBy`], plan the last one to leave in the four hours before
+/// the chosen time that still arrives by then.
+pub fn run_raptor_first_arrival(
     timetable: &Timetable,
     query: &RaptorQuery<'_>,
-    perturbation: Option<&[u16]>,
-    scratch: &mut RaptorScratch,
-    out_durations: &mut [u16],
-) -> Result<(), QueryError> {
+) -> Result<RaptorResult, QueryError> {
     query.validate(timetable)?;
-    if let Some(delays) = perturbation
-        && delays.len() != timetable.num_trips()
-    {
-        return Err(QueryError::InvalidPerturbationLength {
-            expected: timetable.num_trips(),
-            actual: delays.len(),
-        });
-    }
-    if out_durations.len() != timetable.num_stops() {
-        return Err(QueryError::InvalidOutputLength {
-            expected: timetable.num_stops(),
-            actual: out_durations.len(),
-        });
-    }
-    run_raptor_core(timetable, query, perturbation, scratch, out_durations);
-    Ok(())
+    Ok(Search::plan(timetable, query, None, false).1)
 }
 
-fn run_raptor_core(
+/// Time every planned journey on one day, from each trip's delay in minutes or
+/// [`TRIP_CANCELLED`].
+pub fn time_day(
     timetable: &Timetable,
     query: &RaptorQuery<'_>,
-    perturbation: Option<&[u16]>,
-    scratch: &mut RaptorScratch,
-    out_durations: &mut [u16],
-) {
-    let num_stops = timetable.num_stops();
-    let num_routes = timetable.num_routes();
-    scratch.ensure_capacity(num_stops, num_routes);
-    scratch.reset_generations_if_needed(query.max_rounds);
-
-    scratch.prev_rail_limit.fill(UNREACHABLE);
-    scratch.prev_bus_limit.fill(UNREACHABLE);
-    let track_parents = scratch.routing.parents.is_some();
-    if track_parents {
-        scratch
-            .prev_rail_source
-            .resize(num_stops, ConnectSource::NONE);
-        scratch
-            .prev_bus_source
-            .resize(num_stops, ConnectSource::NONE);
-        scratch.prev_rail_source.fill(ConnectSource::NONE);
-        scratch.prev_bus_source.fill(ConnectSource::NONE);
+    trip_delays: &[u16],
+) -> Result<Vec<u16>, QueryError> {
+    query.validate(timetable)?;
+    if trip_delays.len() != timetable.num_trips() {
+        return Err(QueryError::InvalidPerturbationLength {
+            expected: timetable.num_trips(),
+            actual: trip_delays.len(),
+        });
     }
-
-    scratch.marked_stops.clear();
-    scratch.next_marked.clear();
-
-    // Round 0: seed target stops and relax initial footpaths.
-    let mut prev_mark_gen = scratch.next_generation();
-    scratch.routing.seed(query.target_stops, query.time_mins);
-    scratch.routing.relax_footpaths(timetable, query.mode, 0);
-    if query.mode == QueryMode::ArriveBy {
-        scratch.reported.seed(query.target_stops, query.time_mins);
-        scratch.reported.relax_footpaths(timetable, query.mode, 0);
-        scratch.reported.channel_updates.clear();
-    }
-    scratch.commit_round_limits(query.mode, 0, prev_mark_gen);
-
-    // Transit rounds 1..=max_rounds.
-    for round in 1..=query.max_rounds {
-        if scratch.marked_stops.is_empty() {
-            break;
-        }
-
-        // Collect all routes serving any stop marked in the previous round.
-        let route_gen = scratch.next_generation();
-        scratch.touched_routes.clear();
-        for &stop_id in &scratch.marked_stops {
-            for &route_id in timetable.routes_at_stop(usize::from(stop_id)) {
-                let r = usize::from(route_id);
-                if scratch.route_touch_gen[r] != route_gen {
-                    scratch.route_touch_gen[r] = route_gen;
-                    scratch.touched_routes.push(route_id);
-                }
-            }
-        }
-
-        for route_idx in 0..scratch.touched_routes.len() {
-            let route_id = scratch.touched_routes[route_idx];
-            let r = usize::from(route_id);
-            let route_stops = timetable.stops_of_route(r);
-            if route_stops.len() < 2 {
-                continue;
-            }
-            let is_surface_boarding = uses_surface_boarding_buffer(timetable.route_transit_mode(r));
-            let (prev_limits, prev_sources) = if is_surface_boarding {
-                (&scratch.prev_bus_limit, &scratch.prev_bus_source)
-            } else {
-                (&scratch.prev_rail_limit, &scratch.prev_rail_source)
-            };
-
-            match query.mode {
-                QueryMode::ArriveBy => {
-                    // Find the latest stop position on this route marked in the previous round.
-                    let Some(latest_pos) = route_stops.iter().rposition(|&s| {
-                        scratch.prev_stop_mark_gen[usize::from(s)] == prev_mark_gen
-                    }) else {
-                        continue;
-                    };
-                    if latest_pos == 0 {
-                        continue;
-                    }
-
-                    // Scan every active trip independently so delay-induced trip
-                    // reordering never misses an optimal journey.
-                    for trip_id in timetable.trips_of_route(r) {
-                        if (timetable.trip_window_mask[trip_id] & query.window_mask) == 0 {
-                            continue;
-                        }
-                        let delay = perturbation.map_or(0, |d| d[trip_id]);
-                        if delay == TRIP_CANCELLED {
-                            continue;
-                        }
-                        let (arrs, deps) = timetable.trip_stop_times(trip_id);
-                        let mut alight_pos: Option<usize> = None;
-                        let mut alight_arr: u16 = 0;
-                        let mut alight_source = ConnectSource::NONE;
-
-                        for pos in (0..=latest_pos).rev() {
-                            let stop_u16 = route_stops[pos];
-                            let stop = usize::from(stop_u16);
-
-                            if let Some(ap) = alight_pos
-                                && deps[pos] != NOT_SERVED
-                            {
-                                let sched_dep = deps[pos];
-                                let eff_dep = sched_dep.saturating_add(delay);
-                                if eff_dep < UNREACHABLE && eff_dep <= query.time_mins {
-                                    let parent = |dep_mins| TransitParent::Transit {
-                                        route_id,
-                                        trip_id: trip_id as u32,
-                                        board_stop: stop_u16,
-                                        alight_stop: route_stops[ap],
-                                        dep_mins,
-                                        arr_mins: alight_arr,
-                                        prev_round: alight_source.round,
-                                        prev_channel: alight_source.channel,
-                                    };
-                                    scratch.reported.offer_transit(
-                                        query.mode,
-                                        round,
-                                        stop_u16,
-                                        is_surface_boarding,
-                                        sched_dep,
-                                        || parent(sched_dep),
-                                    );
-                                    scratch.routing.offer_transit(
-                                        query.mode,
-                                        round,
-                                        stop_u16,
-                                        is_surface_boarding,
-                                        eff_dep,
-                                        || parent(eff_dep),
-                                    );
-                                }
-                            }
-
-                            if alight_pos.is_none() {
-                                let limit = prev_limits[stop];
-                                let raw_arr = arrs[pos];
-                                if limit != UNREACHABLE && raw_arr != NOT_SERVED {
-                                    let eff_arr = raw_arr.saturating_add(delay);
-                                    if eff_arr < UNREACHABLE && eff_arr <= limit {
-                                        alight_pos = Some(pos);
-                                        alight_arr = eff_arr;
-                                        if track_parents {
-                                            alight_source = prev_sources[stop];
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                QueryMode::DepartAfter => {
-                    // Find the earliest stop position on this route marked in the previous round.
-                    let Some(earliest_pos) = route_stops
-                        .iter()
-                        .position(|&s| scratch.prev_stop_mark_gen[usize::from(s)] == prev_mark_gen)
-                    else {
-                        continue;
-                    };
-                    if earliest_pos + 1 >= route_stops.len() {
-                        continue;
-                    }
-
-                    // Scan every active trip independently so delay-induced trip
-                    // reordering never misses an optimal journey.
-                    for trip_id in timetable.trips_of_route(r) {
-                        if (timetable.trip_window_mask[trip_id] & query.window_mask) == 0 {
-                            continue;
-                        }
-                        let delay = perturbation.map_or(0, |d| d[trip_id]);
-                        if delay == TRIP_CANCELLED {
-                            continue;
-                        }
-                        let (arrs, deps) = timetable.trip_stop_times(trip_id);
-                        let mut board_pos: Option<usize> = None;
-                        let mut board_dep: u16 = 0;
-                        let mut board_source = ConnectSource::NONE;
-
-                        for pos in earliest_pos..route_stops.len() {
-                            let stop_u16 = route_stops[pos];
-                            let stop = usize::from(stop_u16);
-
-                            if let Some(bp) = board_pos
-                                && arrs[pos] != NOT_SERVED
-                            {
-                                let eff_arr = arrs[pos].saturating_add(delay);
-                                if eff_arr < UNREACHABLE {
-                                    scratch.routing.offer_transit(
-                                        query.mode,
-                                        round,
-                                        stop_u16,
-                                        is_surface_boarding,
-                                        eff_arr,
-                                        || TransitParent::Transit {
-                                            route_id,
-                                            trip_id: trip_id as u32,
-                                            board_stop: route_stops[bp],
-                                            alight_stop: stop_u16,
-                                            dep_mins: board_dep,
-                                            arr_mins: eff_arr,
-                                            prev_round: board_source.round,
-                                            prev_channel: board_source.channel,
-                                        },
-                                    );
-                                }
-                            }
-
-                            if board_pos.is_none() {
-                                let avail = prev_limits[stop];
-                                let raw_dep = deps[pos];
-                                if avail != UNREACHABLE && raw_dep != NOT_SERVED {
-                                    let eff_dep = raw_dep.saturating_add(delay);
-                                    if eff_dep < UNREACHABLE && avail <= eff_dep {
-                                        board_pos = Some(pos);
-                                        board_dep = eff_dep;
-                                        if track_parents {
-                                            board_source = prev_sources[stop];
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        scratch
-            .routing
-            .relax_footpaths(timetable, query.mode, round);
-        if query.mode == QueryMode::ArriveBy {
-            scratch
-                .reported
-                .relax_footpaths(timetable, query.mode, round);
-            scratch.reported.channel_updates.clear();
-        }
-
-        let curr_mark_gen = scratch.next_generation();
-        scratch.commit_round_limits(query.mode, round, curr_mark_gen);
-        prev_mark_gen = curr_mark_gen;
-    }
-
-    // Convert optimal timestamps to durations relative to query.time_mins.
-    match query.mode {
-        QueryMode::ArriveBy => {
-            for (dst, &best_dep) in out_durations.iter_mut().zip(&scratch.reported.best) {
-                *dst = if best_dep == UNREACHABLE || best_dep > query.time_mins {
-                    UNREACHABLE
-                } else {
-                    query.time_mins - best_dep
-                };
-            }
-        }
-        QueryMode::DepartAfter => {
-            for (dst, &best_arr) in out_durations.iter_mut().zip(&scratch.routing.best) {
-                *dst = if best_arr == UNREACHABLE || best_arr < query.time_mins {
-                    UNREACHABLE
-                } else {
-                    best_arr - query.time_mins
-                };
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::fixtures::TimetableBuilder;
-    use crate::snapshot::WINDOW_WEEKDAY_AM;
-
-    #[test]
-    fn scratch_generation_wraparound_stays_synchronized() {
-        let mut b = TimetableBuilder::new();
-        let a = b.add_stop("A");
-        let b_stop = b.add_stop("B");
-        let c = b.add_stop("C");
-        let r1 = b.add_route("R1", TransitMode::Tube, 1, vec![a, b_stop]);
-        b.add_trip(
-            r1,
-            WINDOW_WEEKDAY_AM,
-            NO_DELAY_PROFILE,
-            vec![480, 490],
-            vec![480, 490],
-        );
-        let r2 = b.add_route("R2", TransitMode::Tube, 2, vec![b_stop, c]);
-        b.add_trip(
-            r2,
-            WINDOW_WEEKDAY_AM,
-            NO_DELAY_PROFILE,
-            vec![495, 505],
-            vec![495, 505],
-        );
-        let tt = b.build().unwrap();
-
-        let mut scratch = RaptorScratch::new(&tt);
-        scratch.gen_counter = u32::MAX - 2;
-        let mut durations = vec![UNREACHABLE; tt.num_stops()];
-        let target = [a];
-        let query = RaptorQuery::depart_after(&target, 480, WINDOW_WEEKDAY_AM);
-
-        run_raptor_durations_into(&tt, &query, None, &mut scratch, &mut durations).unwrap();
-        assert_eq!(durations[usize::from(a)], 0);
-        assert_eq!(durations[usize::from(b_stop)], 10);
-        assert_eq!(durations[usize::from(c)], 25);
-    }
-
-    #[test]
-    fn apply_buffer_handles_underflow_overflow_and_unreachable() {
-        // ArriveBy underflow bounds.
-        assert_eq!(
-            apply_buffer(QueryMode::ArriveBy, UNREACHABLE, 0),
-            UNREACHABLE
-        );
-        assert_eq!(
-            apply_buffer(QueryMode::ArriveBy, UNREACHABLE, 1),
-            UNREACHABLE
-        );
-        assert_eq!(apply_buffer(QueryMode::ArriveBy, 0, 0), 0);
-        assert_eq!(apply_buffer(QueryMode::ArriveBy, 0, 1), UNREACHABLE);
-        assert_eq!(apply_buffer(QueryMode::ArriveBy, 1, 1), 0);
-        assert_eq!(apply_buffer(QueryMode::ArriveBy, 2, 3), UNREACHABLE);
-        assert_eq!(apply_buffer(QueryMode::ArriveBy, 3, 3), 0);
-
-        // DepartAfter overflow and UNREACHABLE sentinel bounds.
-        assert_eq!(
-            apply_buffer(QueryMode::DepartAfter, UNREACHABLE, 0),
-            UNREACHABLE
-        );
-        assert_eq!(
-            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 1, 0),
-            UNREACHABLE - 1
-        );
-        assert_eq!(
-            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 1, 1),
-            UNREACHABLE
-        );
-        assert_eq!(
-            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 2, 1),
-            UNREACHABLE - 1
-        );
-        assert_eq!(
-            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 3, 3),
-            UNREACHABLE
-        );
-        assert_eq!(
-            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 2, 3),
-            UNREACHABLE
-        );
-        assert_eq!(
-            apply_buffer(QueryMode::DepartAfter, UNREACHABLE - 4, 3),
-            UNREACHABLE - 1
-        );
-    }
+    let (search, _) = Search::plan(timetable, query, Some(CHOICE_MINS), true);
+    let mut durations = vec![UNREACHABLE; timetable.num_stops()];
+    search.time_day(&mut search.day_pass(), trip_delays, &mut durations);
+    Ok(durations)
 }

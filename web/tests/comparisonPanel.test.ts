@@ -624,6 +624,36 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
+  it("says when a bad day is too late to time, not unreachable", () => {
+    const root = document.createElement("aside");
+    const panel = new ComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    panel.update(
+      makeViewState({
+        comparedExplanations: {
+          [HEX_A]: makeExplanation(HEX_A, { p90Mins: null }),
+          [HEX_B]: makeExplanation(HEX_B, {
+            scheduledMins: null,
+            p50Mins: null,
+            p90Mins: null,
+          }),
+        },
+      }),
+    );
+    const cells = root.querySelectorAll(
+      'tr[data-metric="p90"] .comparison-cell__value',
+    );
+    expect([...cells].map((node) => node.textContent)).toEqual([
+      "Too late to time",
+      "Unreachable",
+    ]);
+    panel.dispose();
+  });
+
   it("shows Unavailable instead of ellipsis in metric cells after a routing failure when not loading", () => {
     const root = document.createElement("aside");
     const panel = new ComparisonPanel(root, {

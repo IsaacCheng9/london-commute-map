@@ -80,24 +80,24 @@ fn validate_reports_scheduled_and_saturday_late_times_for_every_journey() {
     // Scheduled times and the Saturday column do not depend on the seed. The
     // last row also pins the seed-42 P50, P90, and delta, which all differ.
     let expected = [
-        ("1 Hatfield -> King's Cross ArriveBy 30m ", " 55m (24:25)"),
-        ("2 Stratford -> King's Cross ArriveBy 7m ", " 15m (23:45)"),
+        ("1 Hatfield -> King's Cross ArriveBy 24m ", " 30m (24:25)"),
+        ("2 Stratford -> King's Cross ArriveBy 7m ", " 7m (23:45)"),
         (
-            "3 West Hampstead -> King's Cross ArriveBy 18m ",
-            " 17m (23:47)",
+            "3 West Hampstead -> King's Cross ArriveBy 9m ",
+            " 9m (23:47)",
         ),
         (
-            "4 Canary Wharf -> King's Cross ArriveBy 16m ",
-            " 29m (23:59)",
+            "4 Canary Wharf -> King's Cross ArriveBy 15m ",
+            " 18m (24:08)",
         ),
-        ("5 Paddington -> Bank ArriveBy 18m ", " 23m (23:53)"),
-        ("6 Victoria -> Canary Wharf ArriveBy 18m ", " 27m (23:57)"),
-        ("7 Old Street -> Paddington ArriveBy 17m ", " 44m (24:14)"),
-        ("8 St Albans -> King's Cross ArriveBy 30m ", " 29m (23:59)"),
-        ("9 Reading -> Paddington ArriveBy 30m ", " 35m (24:05)"),
+        ("5 Paddington -> Bank ArriveBy 14m ", " 14m (23:53)"),
+        ("6 Victoria -> Canary Wharf ArriveBy 18m ", " 18m (23:57)"),
+        ("7 Old Street -> Paddington ArriveBy 15m ", " 24m (24:14)"),
+        ("8 St Albans -> King's Cross ArriveBy 21m ", " 21m (23:59)"),
+        ("9 Reading -> Paddington ArriveBy 24m ", " 25m (24:05)"),
         (
-            "10 Leicester Square -> Hatfield (Sat 23:30) DepartAfter 55m 57m 77m +22m ",
-            " 55m (24:25)",
+            "10 Leicester Square -> Hatfield (Sat 23:30) DepartAfter 39m 42m 69m +30m ",
+            " 39m (24:25)",
         ),
     ];
 
@@ -120,7 +120,7 @@ fn explain_defaults_to_the_first_arrive_by_journey() {
         &[
             "Journey Explanation: Hatfield -> King's Cross\n",
             "Best station: Hatfield (walk: 5m)",
-            "Door-to-door: Scheduled 35m, ",
+            "Door-to-door: Scheduled 29m, ",
             "1. [National Rail] Great Northern (Hatfield -> King's Cross St. Pancras) 08:30 -> 08:54 (24m ",
         ],
     );
@@ -134,8 +134,8 @@ fn explain_selects_the_saturday_late_depart_after_journey_by_index() {
         &[
             "Journey Explanation: Leicester Square -> Hatfield (Sat 23:30)\n",
             "Best station: Hatfield (walk: 5m)",
-            "Door-to-door: Scheduled 60m, P50 62m, P90 82m\n",
-            "1. [Tube] Piccadilly Line (Leicester Square -> King's Cross St. Pancras) 23:36 -> 23:44 (8m ",
+            "Door-to-door: Scheduled 44m, P50 47m, P90 74m\n",
+            "1. [Tube] Piccadilly Line (Leicester Square -> King's Cross St. Pancras) 23:46 -> 23:54 (8m ",
             "2. [National Rail] Great Northern (King's Cross St. Pancras -> Hatfield) 23:55 -> 24:25 (30m ",
         ],
     );
@@ -149,18 +149,9 @@ fn explain_selects_a_journey_by_case_insensitive_name() {
         &[
             "Journey Explanation: Old Street -> Paddington\n",
             "Best station: Old Street (walk: 5m)",
-            "1. [Tube] Northern Line (Old Street -> King's Cross St. Pancras) 08:43 -> 08:47 (4m ",
-            "2. [Tube] Circle & H&C Line (King's Cross St. Pancras -> Paddington) 08:49 -> 08:59 (10m ",
+            "1. [Tube] Northern Line (Old Street -> King's Cross St. Pancras) 08:34 -> 08:38 (4m ",
+            "2. [Tube] Circle & H&C Line (King's Cross St. Pancras -> Paddington) 08:39 -> 08:49 (10m ",
         ],
-    );
-}
-
-#[test]
-fn explain_prints_transfer_endpoints_in_travel_order() {
-    let output = run_cli(&["explain", "--journey", "5"]);
-    assert_contains_all(
-        &output,
-        &["2. [Transfer] Liverpool Street -> Bank (6m walk)\n"],
     );
 }
 
