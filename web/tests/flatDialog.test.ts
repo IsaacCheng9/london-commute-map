@@ -17,13 +17,15 @@ const saved: Flat = {
 let events: string[];
 let isStored: boolean;
 let unchanged: Partial<Flat>;
+let sent: Flat;
 /** Note what happened, and whether the form was closed by then. */
 const note = (event: string) =>
   events.push(`${event} ${dialog()?.open ? "open" : "closed"}`);
 const open = (flat: Parameters<typeof openFlatDialog>[0] = saved) =>
   openFlatDialog(flat, undefined, {
-    onSave: (_flat, opened) => {
+    onSave: (flat, opened) => {
       note("save");
+      sent = flat;
       unchanged = opened;
       return isStored;
     },
@@ -65,6 +67,24 @@ describe("flat form", () => {
     open({ ...saved, notes: "Quiet street" });
     const notes = dialog()!.querySelector("textarea")!;
     expect([notes.value, notes.selectionStart]).toEqual(["Quiet street", 12]);
+  });
+
+  it("keeps every detail of a flat that is saved unchanged", () => {
+    // Give each field a value other than the one it has when left empty.
+    const full: Flat = {
+      ...saved,
+      bedrooms: 4,
+      name: "Top floor",
+      link: "https://www.example.com/flat?id=1",
+      size: 484.5,
+      sizeUnit: "sqft",
+      councilTaxBand: "E",
+      notes: "Quiet street\nNo lift",
+      compared: true,
+    };
+    open(full);
+    press("Save");
+    expect(sent).toEqual(full);
   });
 
   it("offers to move or remove only a flat that is saved", () => {

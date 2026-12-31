@@ -1146,4 +1146,66 @@ describe("flats in the app", () => {
     el('.flats-section [type="checkbox"]').click();
     expect(text('.flats-section [role="status"]')).toContain("Tick up to");
   });
+
+  it("stops adding flats once the list is full, and says why", async () => {
+    store(
+      Array.from({ length: MAX_FLATS - 1 }, (_, i) =>
+        flatIn(hexA, { id: `${i}`, compared: false }),
+      ),
+    );
+    await start(`?hex=${hexA}`);
+    const add = el<HTMLButtonElement>(".flats-section .pin-drop-btn");
+    expect(add.disabled).toBe(false);
+    expect(add.title).toBe("Search for a flat's postcode");
+    saveHere().click();
+    fill({ rent: "1500" });
+    expect(stored()).toHaveLength(MAX_FLATS);
+    expect(add.disabled).toBe(true);
+    expect(add.title).toBe(
+      "50 flats are saved, which is the most the map keeps. Remove one to add another.",
+    );
+  });
+
+  it("names each tick box by what it does", async () => {
+    store([flatIn(hexA, { name: "Mine" })]);
+    await start();
+    expect(
+      el('.flats-section [type="checkbox"]').getAttribute("aria-label"),
+    ).toBe("Compare Mine");
+  });
+
+  it("picks a file, even the same one twice, and allows for none", async () => {
+    await start();
+    const input = el<HTMLInputElement>('.flats-section [type="file"]');
+    const pick = vi.spyOn(input, "click").mockReturnValue();
+    [...document.querySelectorAll<HTMLElement>(".flats-section .home-link")]
+      .find(({ textContent }) => textContent === "Load from a file")!
+      .click();
+    expect(pick).toHaveBeenCalledOnce();
+
+    const empty = vi.spyOn(input, "value", "set");
+    const note = () => text('.flats-section [role="status"]');
+    const choose = (...files: Blob[]) => {
+      Object.defineProperty(input, "files", {
+        value: files,
+        configurable: true,
+      });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    // Browsers only report a new choice, so forget the last one each time.
+    for (const times of [1, 2]) {
+      choose(new Blob(["Not flats"]));
+      await vi.waitFor(() => expect(empty).toHaveBeenCalledTimes(times));
+      expect(empty).toHaveBeenLastCalledWith("");
+    }
+    await vi.waitFor(() => expect(note()).toContain("No saved flats"));
+
+    const [flat] = [flatIn(hexA, { name: "Mine" })];
+    choose(new Blob([JSON.stringify({ flats: [flat] })]));
+    await vi.waitFor(() => expect(note()).toContain("Loaded 1 flat"));
+    choose();
+    await vi.waitFor(() => expect(empty).toHaveBeenCalledTimes(4));
+    await Promise.resolve();
+    expect(note()).toContain("Loaded 1 flat");
+  });
 });

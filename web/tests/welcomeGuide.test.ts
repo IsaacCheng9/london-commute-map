@@ -122,6 +122,27 @@ describe("WelcomeGuide", () => {
     );
   });
 
+  it("has a part for each question, starting with what to do", () => {
+    mount();
+    const parts = [...guide().querySelectorAll("section")];
+    expect(parts.map((part) => part.querySelector("h3")!.textContent)).toEqual([
+      "How to use it",
+      "Try an example",
+      "How to read it",
+      "Where the numbers come from",
+    ]);
+    expect(parts[0]!.textContent).toContain(
+      "Compare areas. Put up to three side by side with Compare, or open Top areas for a ranked list.",
+    );
+  });
+
+  it("shows the map's colours in a bar", () => {
+    mount();
+    const { background } = guide().querySelector<HTMLElement>(".legend-bar")!
+      .style;
+    expect(background).toMatch(/^linear-gradient\(90deg, .+, .+\)$/);
+  });
+
   it("says that grey areas can be too late to time", () => {
     mount();
     expect(guide().textContent).toContain("a bad day makes them too late to time");

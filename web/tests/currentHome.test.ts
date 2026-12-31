@@ -725,13 +725,37 @@ describe("current home in the app", () => {
     expect(row().querySelector(".is-best")).toBeNull();
   });
 
-  it("opens the cost field from Edit on phones", async () => {
+  it("brings the cost of a new home into view on phones", async () => {
     window.matchMedia = (query) => matchWidth(query, 390);
-    store(homeAt(hexB));
+    // Stand in for the method, which jsdom leaves out.
+    const shown: [Element, unknown][] = [];
+    Element.prototype.scrollIntoView = function (options) {
+      if (this === cost()) shown.push([this, options]);
+    };
+    try {
+      await start();
+      el(".current-home .pin-drop-btn").click();
+      const input = el<HTMLInputElement>(".search-input");
+      input.value = "Victoria";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      el(".search-result__main").click();
+      expect(document.activeElement).toBe(cost());
+      expect(shown).toEqual([[cost(), { block: "center" }]]);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("opens the cost field from Edit on phones, with the amount selected", async () => {
+    window.matchMedia = (query) => matchWidth(query, 390);
+    store(homeAt(hexB, 1200));
     await start(`?hex=${hexA}`);
     el(".home-line .home-link").click();
     expect(el(".control-panel--expanded")).not.toBeNull();
     expect(document.activeElement).toBe(cost());
+    // Select the amount, ready to type over.
+    expect(cost().value).toBe("1,200");
+    expect([cost().selectionStart, cost().selectionEnd]).toEqual([0, 5]);
   });
 
   it("asks for home only while an area or the comparison is open", async () => {
