@@ -1,210 +1,327 @@
 # Map
 
-The map itself: a static TypeScript site using [MapLibre](https://maplibre.org) for the map and the [H3 grid](https://h3geo.org) for the hexagons. Routing runs in a Web Worker, so the page stays responsive.
+The map itself: a static TypeScript site using [MapLibre](https://maplibre.org) for the map and the [H3 grid](https://h3geo.org) for the hexagons, which this guide calls areas. Routes are worked out in a Web Worker, so the page stays responsive.
 
 To run it, follow [Run It Locally](../README.md#run-it-locally) in the main README.
 
+**Contents:** [Code Layout](#code-layout) · [Demo and Real Data](#demo-and-real-data) · [How Results Are Calculated](#how-results-are-calculated) · [How the Page Works](#how-the-page-works) · [Speed Checks](#speed-checks) · [Deployment](#deployment)
+
+## Code Layout
+
+| Path | Contents |
+| --- | --- |
+| [`src/main.ts`](src/main.ts) | Creates the parts below and connects them |
+| `src/app/` | What the app does: one file for each job, such as opening an area (`areaDetails.ts`), working out the map's times (`mapTimes.ts`) or deciding which panels are open (`sheets.ts`). They share the state in `store.ts` |
+| `src/ui/` | What people see: panels, sections and wording, plus the fares and other typed-in figures |
+| `src/map/` | Drawing the map, its colours, the routes and the area limits |
+| `src/state/` | The settings, links, and what the browser stores |
+| `src/worker/` | Loading the data and running the engine, away from the page |
+| `tests/` | Vitest tests |
+| `bench/` | [Speed checks](#speed-checks) |
+
+Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. Use `redraw` in [`redraw.ts`](src/ui/redraw.ts) to update a panel, as it changes only what differs and so keeps focus and open boxes.
+
 ## Demo and Real Data
 
-By default the map uses a small built-in network with made-up delays, rents, prices and crime rates. It needs no API keys, only an internet connection for the base map. Dropped pins must be within about a 25-minute walk of a demo station.
+By default the map uses a small built-in network with made-up figures. It needs no API keys, only an internet connection for the base map. Dropped pins must be within about a 25-minute walk of a demo station. The demo has no timetable, so it uses fixed times, assumes that evening trips match morning ones, and leaves out anything that depends on real trains.
 
 To use real data files or another base map, copy `.env.example` to `.env.local` and set:
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_SNAPSHOT_BASE_URL` | Folder URL with all four [data files](../engine/README.md#data-file-formats), plus optional `manifest.json`, `h3_cycles.bin` (`"hasCycles": true`), `h3_drives.bin` (`"hasDrives": true`), `timetable_buses.bin` / `h3_walks_buses.bin` (`"hasBuses": true`), `crime.bin` (`"hasCrime": true`), `neighbourhood.bin` (`"hasNeighbourhood": true`), `places.bin` (`"placesSha256"`, its SHA-256) and `timetable_late.bin` (`"hasLateTrains": true`) |
-| `VITE_WASM_URL` | The compiled engine's JavaScript file. Cloudflare Pages deploys default to `/wasm/router_wasm.js`; local dev defaults to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js` |
+| `VITE_SNAPSHOT_BASE_URL` | Folder with the data files below |
+| `VITE_WASM_URL` | The compiled engine's JavaScript file. Cloudflare Pages deploys default to `/wasm/router_wasm.js`, and local development to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js` |
 | `VITE_PMTILES_URL` | A self-hosted [Protomaps](https://protomaps.com) base map, using tile schema v4 |
-| `VITE_NOMINATIM_URL` | Custom [Nominatim](https://nominatim.org) `/search` endpoint for location search; defaults to OpenStreetMap's public Nominatim service (queried on explicit submit only) |
-| `VITE_TFL_STATUS_URL` | Custom TfL Unified API `/Line/Mode/.../Status` endpoint for live Tube & DLR disruption status; defaults to `https://api.tfl.gov.uk/Line/Mode/tube,dlr/Status` (queried in live WASM mode only) |
+| `VITE_NOMINATIM_URL` | Another [Nominatim](https://nominatim.org) `/search` address for place search |
+| `VITE_TFL_STATUS_URL` | Another TfL `/Line/Mode/.../Status` address for live disruption |
 
-When `manifest.json` is present alongside the snapshots, the panel footer shows the date of the data. A missing or unreadable manifest does not block loading the binary files. When the manifest lists `compactFiles`, the worker downloads the smaller [compact copies](../etl/README.md#packaging-and-publishing-snapshots) of the timetable, walking, cycling and delay files, restores them and checks their SHA-256. If one is missing or doesn't match, it downloads the original. If that doesn't match either, the file counts as failed. If the map can't load, the worker tries once more without the browser's cache, in case its manifest was out of date. The first map waits only for the engine, the four data files and the manifest. The worker then fetches `h3_cycles.bin`, `crime.bin` and `neighbourhood.bin` together, followed by the bus files. Until those three arrive, area details, the comparison and `Top areas` say that they are loading, and a map that uses cycling, crime, total cost or an area limit stays empty and says `Updating...`. A snapshot whose manifest has no usable `stationAreas` loads everything before the first map, because cycling times help to place its stations. When `manifest.json` sets `"hasCycles": true`, the worker also fetches `h3_cycles.bin` (with a 30-second timeout) for cycling access; if cycling data is absent, times out or fails to load, the UI stays in walk-only mode. When it sets `"hasDrives": true`, the panel offers `Drive`, and the worker fetches `h3_drives.bin` the first time someone chooses it. If that fails or takes more than 20 seconds, the panel says so and goes back to the previous choice, and choosing `Drive` again retries. When `manifest.json` sets `"hasBuses": true`, the rail map renders immediately and the worker fetches `timetable_buses.bin` and `h3_walks_buses.bin` asynchronously in the background before silently refreshing the map with bus routes (controlled by the `Include buses` toggle); if bus files fail to load, rail-only routing stays active. When `manifest.json` sets `"hasCrime": true`, the worker also fetches `crime.bin` (with a timeout) for the `Crime` overlay and inspector breakdown; if crime data is absent, empty, times out or fails to load, the map loads normally with the `Crime` overlay disabled. When `manifest.json` sets `"hasNeighbourhood": true`, the worker also fetches `neighbourhood.bin` (with a timeout) for neighbourhood details and outcode-gated property links in the inspector and comparison tray; if neighbourhood data is absent, times out or fails to load, the map loads normally with those sections omitted. If the core data files or engine can't be loaded, the map falls back to the demo and says so in the panel, and over the map on phones.
+Without `VITE_PMTILES_URL`, the base map comes from OpenStreetMap's public tiles. Their [usage policy](https://operations.osmfoundation.org/policies/tiles/) allows light use, so host your own before publishing the site. The [hosting guide](../docs/hosting.md) explains how.
 
-Without `VITE_PMTILES_URL`, the base map comes from OpenStreetMap's public tiles. Their [usage policy](https://operations.osmfoundation.org/policies/tiles/) allows light use, so host your own before publishing the site – see [the hosting guide](../docs/hosting.md).
+### Which Files Load When
+
+The first map waits only for the engine, `manifest.json` and the [four core files](../engine/README.md#data-file-formats). The rest arrive later, if the manifest says they exist:
+
+| File | Manifest entry | Loaded | If it fails |
+| --- | --- | --- | --- |
+| `h3_cycles.bin` | `hasCycles` | After the first map | No cycling |
+| `crime.bin` | `hasCrime` | After the first map | No crime figures |
+| `neighbourhood.bin` | `hasNeighbourhood` | After the first map | No neighbourhood figures, council tax or listing links |
+| `timetable_buses.bin`, `h3_walks_buses.bin` | `hasBuses` | After those three | Trains only |
+| `h3_drives.bin` | `hasDrives` | When someone chooses `Drive` | Goes back to the previous choice and says so. Choosing `Drive` again retries |
+| `places.bin` | `placesSha256` | When an area is opened or compared | Walking times without place names. It tries again at the next drawing |
+| `timetable_late.bin` | `hasLateTrains` | When an area is opened or compared | No last train home |
+
+- Until the first three arrive, panels say that they are loading, and a map that needs them says `Updating…`.
+- A snapshot whose manifest has no usable `stationAreas` loads the first three before the first map, because cycling times help to place its stations.
+- When the manifest lists `compactFiles`, the worker downloads the smaller [compact copies](../etl/README.md#compact-copies), restores them and checks their SHA-256. If one is missing or wrong, it downloads the original, and if that is wrong too, the file counts as failed.
+- The panel's footer shows the date of the data. A missing or unreadable manifest doesn't stop the core files from loading.
+
+### When Something Can't Load
+
+- **The data or engine:** if the data can't be loaded, the worker tries once more without the browser's cache, in case its manifest was out of date. If that fails too, or the engine can't start, the map falls back to the demo and says so.
+- **The site's own files:** after an update, a saved copy of the page can ask for scripts that are gone. A short script in [`index.html`](index.html) then reloads the page once. If that doesn't help, it asks the reader to reload in a minute. It relies on missing files returning a 404, which [`public/404.html`](public/404.html) makes sure of.
 
 ## How Results Are Calculated
 
-The published data covers London and towns within about 60 km of Charing Cross, such as St Albans, Reading, Guildford and Southend, leaving out open countryside. `Max commute` goes up to 120 minutes, and the map can be zoomed out far enough to show the whole area on a phone. The panel footer says when the data was updated, and older data covers only London.
+The published data covers London and towns within about 60 km of Charing Cross, such as Reading, Guildford and Southend, leaving out open countryside. Hover over, focus or tap an 'i' beside a heading on the page for a short note on the figures under it.
 
-Hover over, focus or tap an ‘i’ beside a heading for a short note on how to read the figures under it. The details are below. Press Escape or tap elsewhere to dismiss it. Air quality labels compare annual estimates with [WHO guidelines](https://www.who.int/news/item/07-09-2022-who-releases-new-repository-of-resources-for-air-quality-management), [UK limits](https://www.gov.uk/government/publications/air-pollution-in-the-uk-2025/methods-for-compliance-assessment-against-the-air-quality-standards-regulations-2010) and [England’s 2040 target](https://uk-air.defra.gov.uk/air-pollution/uk-policy-context.php). They do not indicate a safe level of exposure.
+### Commute Times
 
-- **Commute times** – the trip menu switches between arriving at work (`Arrive by` 07:30–10:00 in 15-minute steps, default 09:00) and leaving the office (`Leave at` 16:30–19:30 in 15-minute steps, default 17:30). To work, of the journeys that arrive in the 30 minutes up to your chosen time, the map takes the shortest from door to desk: from Hatfield to King's Cross by 09:00, leaving at 08:06 takes 38 minutes, while the 08:09 is slower and takes 51. Trips home mirror this, with the shortest that leaves work in the 30 minutes after your chosen time. It also takes a journey that arrives sooner, or leaves work later, if that saves time, so it rarely counts a wait at a change just to arrive within the 30 minutes. Area details show both ends, such as `Leave 08:06, arrive 08:44 with no delays`. Old links and saved searches that used the late Saturday trip open as the default trip to work. The demo has no timetable, so it uses fixed synthetic times and assumes evening trips match morning trips.
-- **Typical day and bad day** – `P50` and `P90` in small text, and in links (`mode=p50`). The card at the bottom of the map says what the view allows for, such as `Time to King's Cross on a bad day` and `9 in 10 journeys are quicker`. The times depend on the engine. The demo adds fixed delays for each line, while the Rust engine simulates 100 days for rail alone and 50 with buses, both with a fixed seed so that the map stays the same each time. `P50` is the middle day, and 9 in 10 days take no longer than `P90`. Each day sets off when the scheduled journey does and counts until arrival, even if that is late. Missing a connection means waiting for the next service or taking another route, so `P90` can be much longer where trains or buses are infrequent. It shows `Too late to time`, and the area details say why, if a bad day means reaching work over 45 minutes after the chosen time, getting home over 90 minutes later than planned, or not getting there at all. The map leaves out trains that start late in the evening, so a later one may get you home.
-- **Switching view** – choose the kind of day on the card at the bottom of the map, press `Scheduled`, `Typical day` or `Bad day` under `When you travel`, or press the times themselves in an area's details. Any of them recolours the map and updates the details without closing them.
-- **Direct-walk capping and alternatives** – door-to-door commute times are capped by a direct walk (4.8 km/h unless you change `Walking`, with a 1.3x street detour) whenever that walk is 30 minutes or less. Direct walks up to 35 minutes also appear as a walk-only alternative in the journey card. Raising Max Walk above 30 raises the cap to the selected limit and extends the alternative if that limit exceeds 35. This also works with older snapshots where station walks stop at 30.
-- **How close to TfL's planner** – the map is usually quicker. In a December 2026 check of 354 journeys, both choosing the shortest that arrives or leaves within the same 30 minutes, half of its `Scheduled` times were at least 7 minutes quicker than TfL's Journey Planner, with 33% of journeys within 5 minutes and 79% within 10. TfL also walks more slowly and carries on past the station to the exact workplace, which a preset does only once you set its `Walk from station to office`. `Slower` under `Walking` matches its speed. In 353 of those journeys, using TfL's own last walk as the `Walk from station to office` leaves no middle gap, with 82% within 5 minutes and 97% within 10. With `Slower` as well, in 346 journeys, the map is 1 minute slower, with 81% within 5 minutes and 97% within 10. Without that walk, trips to and from King's Cross and Victoria are furthest out.
-- **Station access** – choose 5–45 minutes for `Walk` (default 30). Switching to `Cycle` or `Both` caps the slider at 30 so the same limit applies to either mode. Dropped workplaces still need a station within a 30-minute walk. Cycling options are disabled automatically when a snapshot has no `h3_cycles.bin`.
-  - `Drive` uses whichever gives the shorter commute: a drive to a station outside London or a walk to any station. For example, a home on the east side of Welwyn Garden City is an 11-minute drive from Welwyn North, but too far to walk. The limit of up to 20 minutes covers the drive and 5 minutes to park and walk in. It doesn't limit walks, which can take up to 30 minutes, so no commute is longer than with a 30-minute `Walk`.
-  - Drive times are estimates. They leave out traffic on the day, even in the `Bad day` view, and whether the car park is full.
-- **Walking speed** – `Walking` under `Getting to the station` offers `Slower` (4.2 km/h, the average speed in the TfL answers checked above), `Normal` (4.8 km/h) and `Faster` (5.5 km/h), or `speed=slower` or `faster` in the URL. It changes the walks from home to a station, from a station to a searched or dropped workplace, and all the way on foot, including for quick trips. The demo has one speed.
-  - Changing trains, walking between nearby stations or from a bus stop to a station, and getting from the street to a platform keep their usual times. So do a `Walk from station to office` you set yourself, and the walks to parks, shops, schools and doctors.
-  - The data holds whole minutes, which are scaled and rounded again, so a walk can be a minute out either way. Walks of up to 3 minutes don't change.
-  - `Max Walk` counts minutes at your speed, so slower walkers see fewer areas. The data stops at 45 minutes at normal speed, so with `Faster` and a limit over 39 minutes, some areas you could reach are missing. Walks to buses stop at 15 minutes at normal speed, which is 13 for `Faster` and 17 for `Slower`.
-- **Changes** – `Changes` under `Trains and buses` limits how many changes each commute may have: `Any` (default, up to 3 with real timetables), `Direct only`, `Up to 1` or `Up to 2` (`changes=0`, `1` or `2` in the URL). The engine looks for the best route within the limit, so an area whose quickest route has two changes shows its quickest route with one. It turns grey if it has no such route. On a bad day (`P90`), delays or cancellations can also rule out a route that is in the timetable.
-  - A change means boarding another train, tram, bus or boat, so a bus to the station and then a train is one change. A walk between two stations is part of a change, and walking or cycling all the way is always allowed.
-  - With two workplaces, the limit applies to each commute. Quick trips ignore it, as they are occasional.
-- **High-speed trains** – `High-speed trains` under `Trains and buses` includes Southeastern's trains to and from St Pancras (on by default, `highspeed=0` in the URL to avoid them). They are quicker but cost more. It only appears when the snapshot has them.
-  - An area's route uses one only if it saves time in the view chosen, `Scheduled`, `Typical day` or `Bad day`. With two workplaces, each commute is decided by itself.
-  - When an area's route uses one, its details also give the quickest route on other trains, such as `Without high-speed trains: 33 min, travel £171.70/mo` for East Village to King's Cross. With them, that trip takes 26 minutes and travel costs up to £320.67 a month.
-  - The map, total cost limit and ranking use the route shown, so an area near Stratford can go over a limit that the other route would meet. Turn the setting off to use the other route everywhere.
-  - Quick trips always include these trains, as they are occasional.
-- **Bedroom rent bands** – rents switch between `1-bed` (default), `2-bed`, `3-bed` and `All`, read from `LCMR` v2 or v3 `rents.bin` files (legacy v1 files populate overall rents only; v3 also supplies the sales count and last sold date shown under `Typical Sold Price` in area details).
-- **Crime overlay** – switch the map overlay to `Crime` (also supported via `overlay=crime` in the URL) to shade hexagons by annualised residential crime rate per 1,000 residents, read from `LCMC` v1 `crime.bin` files (area details show how the rate compares with areas in London, such as `Above 98% of London`, a category breakdown and a `Busy area` warning where visitors can raise it). The `Crime` button is disabled automatically when a snapshot has no crime data.
-- **Delay risk overlay** – switch the map overlay to `Delay risk` (also supported via `overlay=fragility` in the URL) to shade hexagons by the minutes a bad day adds (`Bad day` minus `Scheduled`), highlighting areas where worst-case delays diverge most from the scheduled timetable.
-- **Transport lines overlay** – toggle `Transport lines` (also supported via `lines=1` in the URL) to draw lines and stations on top of the hex map, for whichever of Tube, DLR, Elizabeth line, Overground, Tram, River Bus and National Rail the timetable snapshot contains. TfL lines use their own colours. All National Rail operators share one thin slate line, drawn underneath. Where a fast train skips stations, the map shows the route of the stopping trains instead of a straight line, as long as that route is at most 1.3 times as long. Fast trains beside a Tube line, such as from Barking to Upminster, keep their straight line. National Rail tracks shared with the Elizabeth line or Overground show only the TfL line, and lines stop at the last station the snapshot covers.
-- **Live TfL disruption status** – in live WASM mode, the map polls TfL's public Tube & DLR status feed at most every 5 minutes while the tab is visible, showing a floating status pill and popover (`TfL Live: All good` or `TfL Live: N disrupted`), inline disruption badges on affected route legs, `Disrupted now` on the closed journey section, and live status cues on Tube and DLR lines in the `Transport lines` overlay. Demo mode skips the live fetch, and offline or API errors fail silently with the pill hidden.
-- **Workplaces and dropped pins** – with real data, each preset office maps to a station name in `timetable.bin` (for example, Soho maps to Tottenham Court Road, Mayfair to Oxford Circus and King's Cross to King's Cross St. Pancras). A searched address or dropped pin uses whichever station within a 30-minute walk of its hexagon, or bus stop within 15, makes the journey shortest, and counts that walk. Different homes can therefore use different stations for the same workplace, and area details name the one used.
-- **Walk from station to office** – times to a preset stop at its station until you choose this walk, from 1 to 30 minutes, under the preset's name (`aw=6` in the URL, or `bw=6` for a second workplace). It then counts everywhere, in both directions, and counts like the walk to a searched address.
-  - A preset always uses its own station. A searched address can use any station or bus stop nearby, so the two can differ. For example, an address near Bank may use Cannon Street or Moorgate.
-  - Walking all the way from home goes to the preset first and then adds the office walk, because the map doesn't know which side of the station the office is on.
-  - Choosing another preset starts again without a walk.
-- **Location search** – matches preset office areas and loaded stations instantaneously, resolves UK postcodes and outcodes via `postcodes.io`, and searches neighbourhoods and addresses in and around London via OpenStreetMap Nominatim on explicit submit (`Enter` or clicking the search action row). Results can be inspected on the map or set directly as a workplace.
-- **Limits on outside requests** – each visitor's browser calls these public services directly, with no API key. Each open tab sends at most one request per second to `postcodes.io` and one to Nominatim, reuses recent answers, and waits 30 seconds between manual TfL refreshes. These limits stop accidental flooding; they can't stop someone calling a service outside the app.
-- **Top areas shortlist** – the collapsible `Top areas` drawer ranks matching neighbourhoods as `Best match` (combining normalised commute time, rent and residential crime rate), `Cheapest` (rent), `Fastest` or `Total cost` with one row per station under the active filters, and includes a `Max crime` cap (`Any`, `≤50`, `≤80`, `≤110` per 1,000 residents/yr) that filters both the shortlist and the map. In `Best match` mode, choose between `Balanced` (45/35/20, or 55/45 without crime data), `Budget`, `Commute` and `Low crime` presets or open `Tune` to adjust exact commute, rent and crime weights (`w=` in the URL). Export the current shortlist with `Export CSV` or copy a Markdown table with `Copy MD`. On live WASM snapshots (and direct-walk areas) rows use a `Near <station>` approximate-station label; click a row to see the routed station in the inspector.
-- **Time against cost** – `Show chart` in `Top areas` plots every area on the map by commute and total monthly cost. A sentence above it says what a longer commute saves, such as '20 more minutes saves about £450 a month: 25 min near Blackhorse Road, against 5 min near King's Cross St. Pancras.' It follows the workplace, view, limits, bedrooms, office days and railcard, and counts the areas left out because a cost isn't known.
-  - Up to five numbered best deals are the quickest places at each price, listed below the chart as buttons. Press one, or a dot, to open that area. On a touchscreen, pressing the chart opens the nearest best deal. On a phone, the chart fills the screen below the top bar.
-  - A best deal needs at least three areas around the same station that do as well, so one hexagon just inside a cheaper borough doesn't count. Each longer commute must save at least £50 a month, and £5 for every extra minute. Deals are at least five minutes apart. The rules are at the top of `src/ui/costChart.ts`.
-  - Rents are estimates for a whole borough or postcode district, so savings are only a rough guide.
-- **Side-by-side comparison** – pin up to 3 neighbourhoods from the inspector (`+ Compare`) to open the `Compare` tray and compare commutes, rents, sold prices, crime and neighbourhood metrics side by side (`cmp=` in the URL). Saved flats can sit beside them (see below).
-  - The commute times, total cost, rent, crime rate, notes on flats and comparison with your current home always show. The other rows open under `Journey`, `Monthly cost`, `Neighbourhood` and `Quick trips`, and each closed heading lists what it holds.
-  - Open groups are remembered in `localStorage`, and a printed page includes every row.
-- **Full-screen comparison** – `Full screen` in the comparison's heading fills the window with the same table, with larger text and area names that stay in view, on phones too. `Exit full screen` or Escape goes back, and choosing an area's name opens its details. It isn't part of the link or saved searches, so a reload returns to the normal view.
-- **Monthly cost and fare zones** – area details and the comparison tray show the home station's fare zone, the cheapest way for an adult to pay for the commute on the route shown, and a total of rent, Council Tax (`Band D / 12`, or a saved flat's own band) and travel. For example, Brixton to Victoria costs £156 a month with pay as you go, because a Zones 1-2 Travelcard is £171.70.
-  - Prices assume five days a week in the office. Choose `1` to `5` from the travel cost label in either place, and both, the totals, shared links (`days=3` in the URL), saved searches and `Copy MD` headings follow. A closed `Monthly cost` section names the days unless they are five. Brixton to Victoria is £93.60 for three days. Two workplaces share one setting.
-  - The price is whichever is cheapest: pay as you go for two trips on each office day, a day return ticket with some railcards, or a monthly Travelcard (a Bus & Tram Pass if the route only uses buses or trams). A month is 52/12 weeks, and walking or cycling the whole way costs nothing.
-  - With `Drive`, travel includes parking for areas whose best route uses the car. It starts at a typical £8 for each office day. Enter your own price under `Access` (`parking=7.5` in the URL), or 0 if someone drops you off. For example, £7.50 a day for three days adds £97.50 a month. Two workplaces pay for parking once a day, as if you share the car. Petrol isn't included. If the route shown starts with a walk but the `Typical day` or `Bad day` time needs a drive to another station, that view includes parking too, and the note under the price says why.
-  - Each pay as you go trip is charged a peak or off-peak fare from the time you would touch in, worked out from the weekday arrival and leaving times you chose. Peak fares run from 06:30 to 09:29 and 16:00 to 18:59. With the default 09:00 and 17:30, most trips are peak both ways. An evening trip into Zone 1 is off-peak, even if it goes through and ends on the edge, such as at Vauxhall. However, Tube trips between Heathrow and Zone 1 cost the peak fare all day.
-  - Choose a railcard from the travel cost label too. It is shared like the days (`railcard=anytime`, `railcard=senior` or `railcard=disabled` in the URL).
-    - `anytime` covers the 16-25, 26-30 and Veterans railcards. With an Oyster card, these cut off-peak train fares and off-peak daily caps by a third, so they save nothing on most commutes at peak times, and the note under the price says so.
-    - They also cut ordinary train tickets at peak times, though not below £12 before 10:00 on weekdays (some drop that minimum in July and August, which isn't counted). So an Anytime Day Return can beat Oyster on a direct National Rail train from Zone 5 or 6 into or across Zone 1. For journeys with a change, only pay as you go and a monthly Travelcard are compared, because day returns aren't valid on all of them. For example, Surbiton to Waterloo is £12.30 a day instead of £16.30, or £266.50 a month instead of £313.40 for a Travelcard. Other day tickets, such as Day Travelcards, aren't included, though a few can cost slightly less.
-    - `senior` is the Senior Railcard and Annual Gold Card. They cut the same Oyster fares, but can't be used on these tickets in the morning peak.
-    - `disabled` is the Disabled Persons Railcard, which cuts peak train fares and caps too.
-    - None of them cut buses, trams or monthly Travelcards, and the pay as you go discount needs an Oyster card. Network, Two Together and Family & Friends railcards don't work on Oyster, and the HM Forces Railcard can't be used for commuting, so they aren't offered. Two workplaces share one railcard setting.
-    - For example, Uxbridge to Victoria with a 19:00 finish costs £215 a month, or £185 with a railcard.
-  - Fares cover every zone the route passes through, a station on a boundary such as 2/3 counts as whichever zone is cheaper, a Travelcard for a route with a tram needs at least one of Zones 3-6, and buses and trams within an hour share one Hopper fare.
-  - Some short trips into Zone 1, such as Camden Town to Tottenham Court Road, use TfL's cheaper fare for that pair of stations.
-  - Changing trains counts as one fare within a station, or on foot between [stations that TfL links](https://content.tfl.gov.uk/out-of-station-interchanges.xlsx), such as Euston Square and Warren Street. Any other walk between stations, such as Great Portland Street to Warren Street, starts a second fare. On a route that avoids Zone 1, you may need to touch a pink card reader to get the lower fare.
-  - A few trips cost less than shown: Hatton Cross to Heathrow is free, and some routes that ride out and back through the same stations are priced slightly high.
-  - Two workplaces add up the cheaper option for each, because the rent is for the whole home.
-  - The trip home is assumed to run the same route in reverse, and buses and trams stop at their £5.55 daily cap.
-  - Weekly caps are left out within the zones, because a monthly ticket is already cheaper by the time one covers the whole trip.
-  - Most National Rail trains use their own fares, and a trip that also uses the Tube, DLR or central Elizabeth line in Zone 1 usually costs more again. For example, at peak times Balham to Victoria is £4.60 by train, while Balham to Oxford Circus is £6.60 by train and Tube, or £3.90 by Tube alone. Some lines, such as Stratford to Liverpool Street, charge TfL's own fares instead.
-  - Changing at the edge of Zone 1, such as Vauxhall, to a Tube ride that stays in Zone 1 can cost less than changing further in, mostly at peak times. That rule and a few cheaper fares around the City come from [TfL's fare finder](https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares/single-fare-finder) and not from a published table.
-  - Travelcards cost the same on National Rail in Zones 1-9. Season tickets between two National Rail stations can be cheaper but aren't included, because their prices are only in a large licensed data feed.
-  - Southeastern's high-speed trains between Stratford International and St Pancras cost £7.40 each way at peak times and £5.10 off-peak. No cap or Travelcard covers them, so any Tube, bus or DLR ride is added on top.
-    - For example, five days a week from East Village to King's Cross is `Up to £320.67` a month, against £171.70 by bus and Tube. It says `Up to` at four or five days, because a season ticket may cost less.
-    - Railcards on an Oyster card cut these fares as they do on the Tube: off-peak only, or at any time for the Disabled Persons Railcard.
-  - These have no price, because zone fares don't apply or can't be relied on, and the total then becomes a `Partial monthly cost` and says what it leaves out:
-    - River Bus, the Heathrow Express and the Gatwick Express, plus Southeastern's high-speed trains to or from Ebbsfleet and the rest of Kent, where stations don't take contactless
-    - The Elizabeth line to Heathrow, stations outside the zones without contactless, such as Guildford and Woking, and some routes from the others
-    - A few mixes of National Rail and TfL, mostly those that avoid Zone 1
-    - Routes on East Midlands Railway, such as its trains from Luton Airport Parkway to St Pancras, because we haven't confirmed that it accepts contactless
-  - Stations beyond Zone 6 use the contactless fare for that exact trip from TfL's fare finder. The note under the price gives the fare each way, so St Albans City to Oxford Circus shows `Contactless, £16.40 each way` and `Up to £710.67` a month for five days.
-    - The fare is for a direct train, or for a change in Zone 1 to the Tube or Elizabeth line. Most Zone 1 stations share one fare. Fares further out often change by station, so only Canary Wharf and Hammersmith have one.
-    - Other routes have no price unless TfL charges the same whichever way you go. Nor do Tube trips from a few towns where fares are irregular, such as Sevenoaks and High Wycombe, or those to Barbican and Southwark.
-    - Peak times depend on the direction. Trips into Zone 1 cost more in the morning and trips out of it in the evening, but trips that avoid Zone 1 often do both, and a few from London don't, such as Liverpool Street to Chelmsford.
-    - TfL publishes daily and weekly caps for stations that take Oyster, such as Epsom and Potters Bar, and for Iver to Reading, so those prices stop at the cap. The lower off-peak daily cap covers trips from 09:30, even ones home in the evening peak.
-    - National Rail lists caps for the rest, but [its terms](https://www.nationalrail.co.uk/terms-and-conditions/) don't allow copying them. At four or five days a week, the note then says that the weekly cap isn't included.
-    - Hertford East, Broxbourne and stations between them use cheaper Zones 2-8 tickets on trips that avoid Zone 1.
-    - Season ticket prices aren't included, and often cost less if you travel most days. So every price from outside the zones says `Up to` at four or five days a week, such as `Up to £468` for Slough to Paddington, or on fewer days if it has reached its weekly cap, as Reading does at three. So do totals, differences from home, `Top areas` and exports. Limits, map colours and ranking use the figure shown.
-    - Contactless takes no railcards. A few Anytime Day Returns with a railcard are included for direct trains from Hatfield, St Albans City and Welwyn Garden City. For example, Hatfield to King's Cross is £14.85 a day instead of £22. Elsewhere, the note says that a day return may cost less.
-    - Run [`scripts/outer_fares.py`](../scripts/outer_fares.py) to read the fares again, usually each March. It takes over two hours, because it asks TfL for less than one price a second.
-  - Prices, sources and start dates are in [`monthlyCost.ts`](src/ui/monthlyCost.ts), National Rail fares are in [`nationalRailFares.ts`](src/ui/nationalRailFares.ts), fares and caps beyond Zone 6 are in [`outerFares.json`](src/ui/outerFares.json) and [`outerFares.ts`](src/ui/outerFares.ts), and station zones are in [`fareZones.ts`](src/ui/fareZones.ts). TfL usually changes fares each March. A weekly check [fails when they are due another look](../docs/hosting.md#6-figures-that-need-checking).
-- **Check on TfL** – `Check this journey on TfL` ends the steps of the journey, under `Commute` in area details. It opens TfL's Journey Planner in a new tab, from the middle of the area to the workplace, or back again in the evening, with your `Arrive by` or `Leave at` time. For example, on New Year's Eve 2026, Welwyn Garden City to King's Cross opens for 09:00 on Tuesday 5 January. Two workplaces have a link each.
-  - It asks for the next Tuesday, Wednesday or Thursday, as the map's timetable is normally for one of those. It skips 24 December to 1 January, which has every regular bank holiday in England that falls on those days. It can't know about one-off bank holidays.
-  - If the journey starts with a cycle or a drive, the link starts at the station instead, or ends there in the evening, and says so. TfL then checks the same trains, rather than choosing another station.
-  - If you added a `Walk from station to office`, the link leaves it out, says so and moves the time to match. For example, with an 8-minute walk and `Arrive by` 09:00, it asks to reach the workplace's station by 08:52.
-  - TfL gets only those two places, the date and the time, and only when you select the link. Areas with no route, or within walking distance of work, have no link.
-- **How often trains run** – the `Journey` section of area details and the comparison say how often you could leave around the time of the journey shown, and how much later you would arrive if you just missed it. For example, Hatfield to King's Cross for 09:00 says `4 an hour, up to 23 min apart · 16 min later if missed`. Hatfield to Canary Wharf adds `to Farringdon`, as the figures are for the train to there.
-  - It counts trains and buses from the same station to the same stop, half an hour either side, on any line. It leaves out slow ones that a later one overtakes, and gives a single figure only if the gaps are about equal.
-  - `Later if missed` takes the earliest you could arrive, by any route, from that platform a minute after the train leaves, less the arrival time shown. It is left out if another route gets there by then, and for trains at most 10 minutes apart that cost 10 minutes or less to miss.
-  - Of a journey's trains, it shows the one that costs the most time to miss, or if none costs over 10 minutes, the one with the longest gap. Two workplaces mark it `A` or `B`.
-  - Nothing is shown where the timetable data stops, which is before 06:00, from 10:00 to 16:00 and after 22:30. The demo and the map leave it out.
-- **How busy trains are** – the `Journey` section of area details and the comparison name the fullest part of the journey shown, at the time you would be there. For example, a 09:00 arrival at Holborn from Leyton says `Very busy between Bethnal Green and Liverpool Street, about 600 people on a train with 272 seats`.
-  - Figures are averages for a typical autumn 2025 day from TfL, estimated from ticket data. They don't predict one train, and people rarely spread out evenly along it.
-  - The five labels depend on seats and standing room. The cut-offs are this project's own, not official ones:
+Times run from door to door: the walk, cycle or drive to a station, getting to the platform, each ride and change, and the way out.
 
-    | Label | Average train |
-    | --- | --- |
-    | `Seats usually free` | Under three quarters of the seats taken |
-    | `Standing likely` | From there up to 1 person standing in each square metre |
-    | `Busy` | 1 to 2 people standing in each square metre |
-    | `Very busy` | 2 to 3 people |
-    | `Packed` | 3 or more people |
+- **To work:** `Arrive by` runs from 07:30 to 10:00 (09:00 by default). Of the journeys that arrive in the 30 minutes up to that time, the map takes the shortest, so a slow train that leaves a few minutes later doesn't win.
+- **Home:** `Leave at` runs from 16:30 to 19:30 (17:30 by default), and the map takes the shortest journey that leaves in the 30 minutes after it.
+- **Avoiding waits:** it takes a journey that arrives sooner, or leaves work later, if that saves time. It therefore rarely counts a wait at a change just to fit the 30 minutes.
+- **On foot:** walking all the way is estimated at 4.8 km/h over 1.3 times the straight line. If that takes 30 minutes or less, no commute shows as longer. Walks of up to 35 minutes also appear as an alternative. Raising `Max Walk` past either number raises it too.
+- **Two workplaces:** each area shows the longer of the two commutes.
 
-  - It covers the Tube, the Elizabeth line and the Mildmay, Suffragette and Windrush lines. National Rail, buses, trams, River Bus, the DLR and the Liberty, Lioness and Weaver lines have no reliable figures, so the text says which part is not known, or `Not known` if that is the whole journey.
-  - Stretches with fewer than three trains an hour are not known either, such as Stratford to Liverpool Street on the Elizabeth line, where most trains take another route.
-  - Evening trips use the evening route and direction. Two workplaces show the busier commute, marked `A` or `B`.
-  - It doesn't change the map, filters or `Top areas`, and the demo leaves it out.
-  - Seats, standing room and their sources are in [`crowding.ts`](src/ui/crowding.ts). See [how to update the figures each year](../etl/README.md#train-crowding).
-- **Air conditioning** – the `Journey` section of area details says which trains in the journey have it, such as `Yes on Thameslink, no on Victoria line`. The box beside the section's title explains the answer.
-  - `Some trains` means the timetable can't tell which train will come, as on some DLR routes, Chiltern and most of Southeastern. Fans and air cooling don't count, so the Victoria line and Great Western Railway's branch lines say no.
-  - Buses, River Bus and the comparison leave it out. A line that isn't in the table says `not known`, or nothing if that is the whole journey.
-  - Answers and their sources are in [`airConditioning.ts`](src/ui/airConditioning.ts). Look again by 31 March 2027, when new Piccadilly line and DLR trains may have started, and after each May and December timetable change. The [weekly check](../docs/hosting.md#6-figures-that-need-checking) fails once the date in that file has passed.
-- **Neighbourhood context and property links** – when `neighbourhood.bin` is present, the inspector shows borough, outcode, Council Tax Band D, walk times to parks, supermarkets and gyms (plus Ofsted-rated schools, NHS GP surgeries and NHS hospitals in `LCMN` v2 and later files), gigabit broadband coverage, NO₂ and PM2.5 air quality, road and rail noise and flood risk (in `LCMN` v4 files), and pre-filled Rightmove, Zoopla and OpenRent search links (gated on the outcode); the comparison tray shows Council Tax Band D, amenity, school, GP and hospital walk times, gigabit broadband, NO₂, noise and flood risk and the outcode-gated property links (without borough, outcode or PM2.5). Where the NHS list has no hospital nearby, both say `none within 5 km`. Data from before that list, and any other missing figure, still shows as missing.
-- **Noise and flood risk** – each is shown as `Low`, `Medium` or `High`. Noise is the level that at least half the area reaches from roads and railways (`Medium` from 55 dB, `High` from 60 dB) and leaves out aircraft. Flood risk is the share of land with at least a 1 in 100 chance of flooding each year (`Medium` from 10%, `High` from 30%). The flood cut-offs are this project's own, not official ones. An area without data says `Unavailable`, and older files leave both out. See [the sources and limits](../etl/README.md#noise-and-flood-risk).
-- **Nearest places by name** – in area details and the comparison, hover over, tap or tab to a walking time with a dotted underline, such as `Park 6m`, to see which park, supermarket, gym, school, GP or hospital it leads to. Schools show their type and minimum Ofsted rating, and follow your school options. `Open in Google Maps` shows the place in a new tab, and printed pages add the names. The names come from OpenStreetMap, Ofsted and the NHS, and a place without one says so (`Unnamed park`). The worker fetches `places.bin` (about 250 KB) only once an area is opened or compared. The walking times stay as plain text in demo mode, or if the file is missing or doesn't match `manifest.json` and `neighbourhood.bin`. If the download fails, the page tries again the next time it draws an area's details or the comparison.
-- **Borough rent changes** – beside the rent, area details and the comparison tray show how private rents have moved across the whole borough, or district outside London, over five years and one year, such as `+39% in 5 years · +4% in a year (to Nov 2026)` for Camden.
-  - The figures come from the ONS [Price Index of Private Rents](https://www.ons.gov.uk/economy/inflationandpriceindices/datasets/priceindexofprivaterentsukmonthlypricestatistics), which covers new and existing tenancies, and are stored as `rentTrends` in `manifest.json`.
-  - ONS advises using longer-term trends for local areas. A borough's one-year figure can swing by several points in a few months: Camden went from +8.8% to −7.8% between October 2025 and January 2026. So the five-year figure comes first, both are rounded to whole percentages, and no borough is marked as best.
-  - The City of London says `Not available`. It is left out for older snapshots, snapshots without borough names, and the demo.
-- **Last train home** – area details and the comparison say when to leave work for the last train home on a weeknight, such as `Last weeknight train home: leave by about 01:35`. The time is from the workplace's door, allows for your walks, changes and high-speed trains, and is rounded down to 5 minutes. From a searched address or dropped pin, any station within a 30-minute walk counts. Buses don't. With `Drive`, only stations you can walk home from count, as your car may be parked at another one.
-  - It comes from one weeknight's timetable, Monday to Thursday, so engineering work can make the real last train earlier or later. Check before you travel.
-  - A last train that takes over 30 minutes longer than the usual late one is skipped for the one before.
-  - Where trains keep running after 02:15, area details say how far apart they are instead, such as `Weeknight trains home run all night, up to 60 min apart`, and the comparison says `All night`. With two workplaces, it covers the first.
-  - Nothing is shown within walking distance of work, near the same station as work, in the demo, or if the snapshot or engine is too old. The timetable is downloaded the first time area details or the comparison open.
-- **Quick Trips** – choose `Add a place` under `Home, flats and quick trips`, search for a station, postcode or place, then edit its name. Add up to three places alongside Soho, Shoreditch, Heathrow and Gatwick. The inspector and comparison table show timetabled times for arriving by 14:00 on a Saturday, whichever view is selected, because Saturday daytime delays aren't known. Like commutes, they are the shortest journey that arrives in the 30 minutes before. The Saturday timetable starts at 12:00, so places that need an earlier start, or are out of reach, show `No trip after 12:00`. A trip of over 90 minutes can miss a shorter one that starts before then. Data built before the Saturday afternoon timetable was added, and the demo, use a weekday 09:00 arrival instead, in the selected view, and the heading says so. Added places within a 20-minute walk of either Gatwick terminal use the time to Gatwick Airport station. Shoreditch is Great Eastern Street at Curtain Road, by the quickest of Shoreditch High Street, Old Street and Liverpool Street plus the walk from there (`src/worker/quickTripPresets.ts`). Opening an area calculates and caches all the times together, independently of `neighbourhood.bin`, so changing view needs no new search. The first area opened after a change of station access, buses or places shows its other details straight away and says `Timing trips…` until these times are ready, or `Could not time trips` if the search fails. Later areas show everything at once. `Home from Soho, Saturday 23:30` times the shortest trip home that leaves between then and around midnight, after a night out, to the area from the Soho point above, within the same station access and bus settings. It is always the timetabled time, as there are no delay figures that late. Like the other quick trips, it ignores the limit on changes. It says `No route` when there is no way home, or `No Saturday timetable` when the snapshot has no late Saturday trips. Shared links and saved searches include each name and location (`qt=lat,lng,name`). Use the cross to remove a place or `Reset` to clear all three.
-- **Current home** – choose `Set as home` in an area's details, or `Set home` under `Home, flats and quick trips` to search for it. Area details then show one line such as `25 min quicker and £900 a month more than home`, and the comparison tray gets one row. It doesn't change the map colours or the ranking.
-  - Home uses the same settings as the area: view, trip, times, workplaces, station access, changes, buses, bedrooms, office days and railcard. With two workplaces, both sides use the longer commute.
-  - Enter the rent and council tax you pay now for a fair cost comparison, or `0` if you pay nothing. Travel is added for you. If you leave it empty, home uses the typical figures for its area, and the line says so.
-  - Differences under 3 minutes or £50 a month are shown as `about the same`, because commute times and typical rents are estimates. Larger ones are the exact difference between the two areas' own details.
-  - If a figure isn't known, the line says which one instead of guessing. A home that the map doesn't cover can't be compared.
-  - Home and its cost are kept only in this browser's `localStorage`. They are never part of the page link, exports or saved searches, and a printed page shows the comparison but not home's name or cost. Looking up a home sends the same request as any other search. `Reset` keeps them, because home isn't a filter. Use the cross beside its name to remove it.
-- **Saved flats** – search for a listing's postcode, choose `Save a flat here` in the area's details and enter its rent and bedrooms. The flat gets its own column in the comparison tray, beside other flats and any pinned areas. For example, a £1,650 one-bedroom flat near Clapham Common comes to £1,977 a month, with £171 council tax and £156 travel.
-  - A name, link, size and notes are optional. The size, in square metres or square feet, gives the rent per m². `Flats` under `Home, flats and quick trips` lists every flat, with a tick for each one to compare. It keeps up to 50 flats and compares up to 5 at once, so a sixth takes the oldest off the comparison without deleting it.
-  - A flat's total, difference from home and lowest-cost highlights use its own rent and council tax band. The walk and commute are for the area around the postcode, not the exact door. The typical rent for the same number of bedrooms is shown under the flat's rent, except for studios and four or more bedrooms, which have no typical figure.
-  - The council tax band, A to H, is optional. The bill is worked out from the council's Band D bill using the [proportions set in law](https://www.legislation.gov.uk/ukpga/1992/14/section/5), so the flat above in Band C costs £152 instead of £171, or £1,958 in total. Without a band, the flat uses the typical Band D bill and the column says `Band not set, so Band D`. Discounts, such as 25% off for living alone, aren't included. `Look it up on GOV.UK` opens the official band checker without sending it anything about the flat.
-  - Map colours, area details, `Top areas`, the rent and total cost limits, and exports keep using typical rents and Band D, because one listing says little about its whole area.
-  - Rents must be numbers from £100 to £20,000 a month, sizes from 5 to 300 m², and links must be web pages. The map never opens or reads the listing's page. A link opens in a new tab, without telling the site where you came from.
-  - A flat that the map doesn't cover still shows its rent, size, link and notes, and says `Commute not known`.
-  - Flats are kept only in this browser's `localStorage`, never in the page link, exports or saved searches, and `Reset` keeps them. Clearing the browser's data deletes them, and Safari can do so after seven days of use without a visit. `Save to a file` makes a copy, and `Load from a file` adds it back here or on another device, keeping the newest version of each flat and saying if any entry couldn't be read.
-  - Editing the same flat in two tabs keeps both sets of changes, and the last save wins where both changed the same thing. Saving a flat that another tab removed puts it back.
-  - A printed comparison includes each flat's name, rent and notes.
-  - Rents entered with the earlier `Add a listing's rent` become flats named `Listing 1`, `Listing 2` and so on, in the middle of their areas, with no bedrooms set.
-- **School options** – a small button beside the schools figure, in the inspector and the comparison tray, opens a pop-out for the minimum Ofsted rating (`Expected standard or better`, `Good or better` or `Outstanding only`) and school type (`Any`, `Primary` or `Secondary`). `Any` leaves out special schools and pupil referral units. `Good+` means Good or Outstanding, or `Strong standard` or `Exceptional` for teaching on Ofsted's newer report cards. `Outstanding` leaves out [some schools with older grades](../etl/README.md#school-ratings-and-types). Both places share the setting (`school=outstanding_primary` in the URL) and update without recalculating routes. The label always names the schools shown, areas with no match say `none within 5 km`, and only choices the loaded data can answer are offered, so the button appears with `LCMN` v3 files and demo data. The minimum rating also applies to the school limits below, but the type doesn't, and neither changes how `Top areas` are ranked.
-- **Cost, school, park and air limits** – `Cost, schools, parks and air` under `More options` hides areas that cost too much in total (see below), are too far from a primary school, secondary school or sizeable park (5, 10, 15, 20 or 30 minutes' walk), or have too much NO₂ (22, 20, 18 or 15 µg/m³). For example, `maxTotal=2000&maxPark=10` in the URL keeps areas that cost up to £2,000 a month and are within 10 minutes of a park.
-  - Areas over a limit fade like those over the rent limit, and drop out of the area count, `Top areas` and its exports. `Reset` clears the limits.
-  - School limits use the minimum rating from the school options, or `Good or better` if the data lacks it.
-  - An area without a figure for a limit is hidden, as one without a rent is.
-  - A limit the data can't answer is shown as unavailable and isn't applied. It stays in the link in case a later visit can use it.
-  - There is no choice for the WHO guideline of 10 µg/m³, because only about 5% of mapped areas meet it and none are near the centre.
-- **Total cost for every area** – `Max total cost` (`maxTotal=` in the URL, from £1,750 to £3,500 a month), `Total cost` on the map's card (`overlay=total`) and `Total cost` in `Top areas` (`sort=total`) use the same total as area details: typical rent for the chosen bedrooms, Council Tax and travel with the chosen office days and railcard. Bills aren't included.
-  - Totals are worked out only while one of these, or the chart in `Top areas`, is in use, after the map is drawn. The worker finds the route behind every area in one go and prices each different route once, so changing the days, railcard or bedrooms doesn't recalculate routes.
-  - An area where any part isn't known has no total. It is hidden by the limit, marked `Total not known` on the map and left out of the ranking. For King's Cross in December 2026 that was about 560 of the 7,500 areas within an hour, mostly because they have no one-bedroom rent.
-  - `Top areas` rows, `Export CSV` and `Copy MD` include the total whenever it has been worked out.
-  - All three are unavailable when the data has no Council Tax.
-- **First visit** – a short screen over the map asks `Where do you work?`. It offers the search box, the workplace buttons, the longest commute, the bedrooms and the highest rent. For example, choosing `Bank` and 45 minutes opens the map with both set.
-  - These are the panel's own controls, moved there while the screen is open, so each choice reaches the map straight away and stays however the screen is closed. `Just show me the map` keeps King's Cross if nothing was chosen.
-  - Closing it is remembered in `localStorage`, and a link with any map setting skips it. The wording lives in `src/ui/openingScreen.ts`.
-- **Guide** – `About` (under the zoom buttons on desktop, above the map's card on phones) opens a guide to the map: what it does, how to use it, what `Typical day` and `Bad day` mean, three example setups and where the figures come from. The wording lives in `src/ui/welcomeGuide.ts`.
-- **More options** – the filters ask where you work (with a second workplace if you add one), when you travel and what your limits are, with the number of areas that fit beside `Your limits`. A closed `More options` section holds four closed groups: `Getting to the station`, `Trains and buses`, `Cost, schools, parks and air`, and `Home, flats and quick trips`. Each says what it is set to, such as `Walk, up to 30 min`. The section's heading counts the settings that differ from the defaults, such as `2 changed`, so a shared link or saved search never hides one.
-- **Area details answer first** – choosing an area says how long the commute takes on a typical and a bad day, what a month costs and whether it fits your limits. For example, `30 min to King's Cross on a typical day, 35 min on a bad day. £1,803 a month for a 1-bed, council tax and travel. ✓ Within your 60 min limit on a bad day.`
-  - An area that misses a limit says by how much, such as `£165 over your £1,500 rent limit`, or `Greyed out on the map by your other limits` for crime, total cost, schools, parks and air.
-  - If a council tax or fare isn't known, the total covers the rest and says what is missing. Without a rent, there is no total.
-- **Area details sections** – below the answer, everything else is in four groups: `Commute` (the times for each kind of day, the last train, the journey, `Other arrival times` and `Delays`), `Monthly cost`, `Neighbourhood` (including `Crime`) and `Quick Trips`. Links to homes for rent and your saved flats come last. Each group has a one-line summary while closed. The sections you open or close are remembered between areas and in `localStorage`, and a printed page includes every section in full, without the buttons and menus. If the comparison is open too, it prints on the next page. The panel stays open and keeps its place when you choose another area. If the map is busy, such as while it times quick trips, an area opens with the commute times and rent already on the map, and says `Loading…` for the rest. It doesn't say whether the area fits your limits until then, or while the figures behind a limit, such as total costs, are on their way.
-- **One panel at a time** – in windows from 769 to 1639 px wide, such as half of a 4K screen, opening area details or the comparison folds the filters into a small bar with the site's name, a summary of the main settings and the search box. `Limits on` in the summary means that rent, total cost, school, park, air or crime limits are hiding areas. Select the summary to reopen them, then `Back to details` or Escape to return. Area details and the comparison take turns too: `Compare` opens one, and `Back to details` or a column's name opens the other. The map moves only if a panel would cover the selected area or a workplace. From 1640 px, every panel fits side by side with half the window left for the map.
-- **Map card** – a card at the bottom of the map holds the five colours, says what they show, and explains the scale and the grey areas. Its last line says that any area can be chosen to see its details. Once someone has opened one in this browser (`lcm.areaOpened.v1` in local storage), it counts the areas that fit the limits instead. The card makes way where a panel needs its space. The code is in `src/ui/mapKey.ts`.
-- **Mobile layout** – on narrow viewports (`≤768 px`), the panel collapses into a floating top search bar, a single row of buttons (`Filters`, `Top areas`, `Compare` once used, and `Train lines`) and swipeable bottom sheets for filters, shortlist, inspector and comparison. If a journey search fails, the message shows above the map's card. Pull area details, `Top areas` or the comparison up, or tap the bar at its top, to make it reach just below the live TfL status. Pull it down once to go back and again to close it. In area details, swiping up in the content makes it taller before it scrolls.
-- **Route and station overlay** – clicking a neighbourhood draws its scheduled walk, transit legs and interchange stops on the map alongside the journey breakdown card.
-- **Two workplaces** – when a second workplace is enabled, each area shows the longer of the two commutes.
-- **Shareable URLs, saved searches and reset** – active filters, clock times, station access (`access`, `walk`, `parking`, `buses=0` and `highspeed=0` query parameters), the limit on changes (`changes=`), crime cap (`maxCrime=50`, `80` or `110`), total cost, school, park and air limits (`maxTotal`, `maxPrimary`, `maxSecondary`, `maxPark` and `maxNo2`), school options (`school=`), office days (`days=`), railcard (`railcard=`), shortlist sort and `Best match` weights (`sort=best`, `commute` or `total`, `w=budget`, `commute`, `safety`, or `commute,rent,crime`), workplaces, bedroom band, overlay mode and selected hexagon stay synced in the URL query string. `Saved` stores up to 10 named searches locally in `localStorage` so you can jump back to previous setups, `Share link` copies the current link and `Reset` restores defaults.
-- **Commute at other times** – the `Other arrival times` section, or `Other leaving times` on the way home, charts an area's commute for every time in the `Arrive by` or `Leave at` menu. One sentence above it says what to do, such as 'Quickest if you leave at 18:15: 27 min, against 38 min at 17:30', or that times are about the same if they differ by under 5 minutes.
-  - It suggests the time closest to yours that is within 2 minutes of the quickest, and says 'Quickest' only for the quickest itself: 'Quicker if you leave at 18:00: 83 min, against 95 min at 17:30'.
-  - Each bar is the `Scheduled` time that the area would show if you chose that time. It stays `Scheduled` when the map shows `Typical day` or `Bad day`, because simulating delays for every time takes over ten times as long.
-  - With two workplaces, it shows the longer commute at each time, as the rest of the map does.
-  - A time with no journey is a gap. The timetable starts at 06:00, and stops in the evening at a time read from the data (22:30, or 21:00 in older data), so long commutes can look too slow, or have no journey, close to those times. The section names any such times and never suggests them. If you chose one, it says so instead of comparing with it. For example, arriving at King's Cross from Swanley by 07:30 says '07:30 may look too slow. Among the quickest if you arrive by 07:45: 63 min', where 'Among the quickest' means within 2 minutes of the best.
-  - It loads after the rest of the details, and the demo has no chart.
-- **Reliability granularity** – with real data, National Rail reliability is an estimate per operator, Tube and DLR reliability is per line, and TfL bus legs use calibrated network-level congestion profiles. The Elizabeth line and Overground use line data where TfL provides it and operator estimates otherwise. Tram and River Bus legs use fixed mode-wide estimates unless TfL performance data is available. The `Reliability` section explains this.
+### Typical and Bad Days
+
+The page calls the three kinds of day `Scheduled`, `Typical day` and `Bad day`. The last two are `P50` and `P90` in small text, in links (`mode=p50`) and in the code.
+
+- The engine simulates 100 days for trains alone and 50 with buses, always with the same random numbers so that the map doesn't change by itself. `P50` is the middle day, and 9 in 10 days take no longer than `P90`.
+- Each day sets off when the scheduled journey does, and counts until arrival. Missing a connection means waiting for the next service or taking another route, so `P90` can be much longer where services are infrequent.
+- An area shows `Too late to time` if such a day means reaching work over 45 minutes late, getting home over 90 minutes late, or not getting there. The map leaves out trains that start late in the evening, so a later one may get you home.
+- `Delay risk` is `Bad day` minus `Scheduled`.
+- National Rail delays are averages for each train company, and Tube and DLR ones for each line. The Elizabeth line and Overground use line figures where TfL has them, buses share one network-wide pattern, and trams and river buses use fixed estimates. The [pipeline guide](../etl/README.md#delays-and-cancellations) lists the sources.
+
+### Getting to the Station
+
+- **`Walk`** allows 5 to 45 minutes (30 by default). `Cycle` and `Both` stop at 30.
+- **`Drive`** takes whichever is shorter: a drive to a station outside London that has a car park, or a walk of up to 30 minutes to any station. The limit of up to 20 minutes covers the drive and 5 minutes to park and walk in. Drive times leave out traffic on the day, even on a `Bad day`, and whether the car park is full.
+- **Parking** starts at a typical £8 for each office day, and is added to the travel cost of areas whose route uses the car. Enter your own price under `Drive` (`parking=7.5` in the URL), or 0 if someone drops you off. Two workplaces pay once a day, as if you share the car. Petrol isn't included. If only the `Typical day` or `Bad day` time needs a drive, that view includes parking and says why.
+- **`Walking`** offers `Slower` (4.2 km/h, the average in TfL's answers), `Normal` (4.8 km/h) and `Faster` (5.5 km/h). It changes the walks from home to a station, from a station to a searched or dropped workplace, and all the way on foot. Changes, platform times, a `Walk from station to office` and walks to parks or shops keep their usual times.
+- The data holds whole minutes and stops at 45 minutes, or 15 for buses, at normal speed. So a changed speed can be a minute out, and with `Faster` and a limit over 39 minutes, some areas you could reach are missing.
+
+### Trains and Buses
+
+- **`Changes`** can be limited to none, one or two. The engine finds the best route within the limit, and an area without one turns grey. Any bus, tram or boat counts as boarding again, a walk between stations is part of a change, and with two workplaces the limit applies to each. Up to three changes are possible.
+- **`Include buses`** turns off the buses in TfL's timetables. Walks to and from a bus stop can take up to 15 minutes.
+- **`High-speed trains`** turns off Southeastern's trains to and from St Pancras, which are quicker but cost more. An area uses one only if it saves time in the chosen view, and its details then also give the quickest route without them. The map, limits and ranking use the route shown.
+- **`Transport lines`** (`Train lines` on phones) draws the lines and stations in the timetable. National Rail companies share one thin line. Where a fast train skips stations, the map draws the stopping trains' route if it is at most 1.3 times as long.
+
+### Workplaces
+
+- Each of the seven office buttons stands for one station, such as Tottenham Court Road for Soho. Times stop at that station until you choose a `Walk from station to office` of 1 to 30 minutes, which then counts both ways and everywhere.
+- A searched or dropped workplace uses whichever station within a 30-minute walk, or bus stop within 15, makes the journey shortest. Different homes can therefore use different stations. This also means that a button and a nearby address can differ.
+- Walking all the way from home to an office button goes to its station first and then adds the office walk, because the map doesn't know which side of the station the office is on.
+
+### How Close to TfL's Planner
+
+The map is usually quicker. In December 2026 we compared 354 journeys with TfL's Journey Planner, both choosing the shortest in the same 30 minutes:
+
+| Settings | Middle gap | Within 5 min | Within 10 min |
+| --- | --- | ---: | ---: |
+| As they come | At least 7 min quicker | 33% | 79% |
+| With TfL's own walk to the office (353 journeys) | None | 82% | 97% |
+| With that walk and `Slower` (346 journeys) | 1 min slower | 81% | 97% |
+
+TfL walks more slowly, and carries on past the station to the exact workplace. Trips to and from King's Cross and Victoria are furthest out without that walk. A [monthly check](../docs/hosting.md#7-journey-times-against-tfl) looks for journeys that have moved since.
+
+### How Often Trains Run
+
+For example, `4 an hour, up to 23 min apart · 16 min later if missed`.
+
+- It counts services from the same station to the same stop, half an hour either side of the journey shown, on any line. It leaves out slow ones that a later one overtakes, and gives a single figure only if the gaps are about equal.
+- `Later if missed` compares your arrival with the earliest possible by any route from that platform a minute after the train leaves. It is left out if another route gets there by then, and for frequent trains that cost 10 minutes or less to miss.
+- Of a journey's trains, it shows the one that costs the most to miss, or if none costs over 10 minutes, the one with the longest gap.
+- Nothing shows where the timetable stops: before 06:00, from 10:00 to 16:00 and after 22:30.
+
+### How Busy Trains Are
+
+Area details name the fullest part of the journey at the time you would be there, such as `Very busy between Bethnal Green and Liverpool Street, about 600 people on a train with 272 seats`. The figures are TfL's averages for a typical autumn 2025 day, estimated from ticket data. The cut-offs are this project's own:
+
+| Label | Average train |
+| --- | --- |
+| `Seats usually free` | Under three quarters of the seats taken |
+| `Standing likely` | From there up to 1 person standing in each square metre |
+| `Busy` | 1 to 2 people standing in each square metre |
+| `Very busy` | 2 to 3 people |
+| `Packed` | 3 or more people |
+
+They cover the Tube, the Elizabeth line and the Mildmay, Suffragette and Windrush lines. Everything else says `not known`, and so do stretches with fewer than three trains an hour. Two workplaces show the busier commute. Seats, standing room and sources are in [`crowding.ts`](src/ui/crowding.ts), and the pipeline guide explains the [yearly update](../etl/README.md#train-crowding).
+
+### Air Conditioning
+
+Area details say which trains in the journey have it. `Some trains` means that the timetable can't tell which train will come. Fans and air cooling don't count, and buses, river buses and the comparison leave it out. Answers and sources are in [`airConditioning.ts`](src/ui/airConditioning.ts). Look again by 31 March 2027, when new Piccadilly line and DLR trains may have started, and after each May and December timetable change.
+
+### Last Train Home
+
+Area details and the comparison say when to leave work for the last train on a weeknight, rounded down to 5 minutes and allowing for your walks and changes.
+
+- It comes from one night's timetable, Monday to Thursday, so engineering work can move the real one. Buses don't count.
+- From a searched or dropped workplace, any station within a 30-minute walk counts. With `Drive`, only stations you can walk home from do, as your car may be parked at another one.
+- A last train that takes over 30 minutes longer than the usual late one is skipped for the one before.
+- Where trains keep running after 02:15, it says how far apart they are instead. With two workplaces, it covers the first.
+- Nothing shows within walking distance of work or near the same station.
+
+### Other Arrival Times
+
+`Other arrival times`, or `Other leaving times` on the way home, charts the commute for every time in the menu, under one sentence of advice.
+
+- It suggests the time closest to yours within 2 minutes of the quickest. Differences under 5 minutes count as about the same.
+- The bars are always `Scheduled` times, because simulating delays for each one takes over ten times as long.
+- Near the start of the timetable at 06:00, or its end in the evening, long commutes can look too slow or have no journey. The section names those times and never suggests them.
+
+### Check This Journey on TfL
+
+The link opens TfL's Journey Planner in a new tab, from the middle of the area to the workplace or back, for the next Tuesday, Wednesday or Thursday. It skips 24 December to 1 January, but can't know about one-off bank holidays.
+
+- If the journey starts with a cycle or a drive, the link starts at the station, so that TfL checks the same trains.
+- It leaves out a `Walk from station to office` and moves the time to match.
+- TfL gets only the two places, the date and the time, and only when you select the link. Areas with no route, or within walking distance of work, have no link.
+
+### Monthly Cost
+
+The total is typical rent for the chosen bedrooms, Council Tax for a Band D home and travel. Bills aren't included. Travel is the cheapest way for an adult to pay for the route shown:
+
+- **What it compares:** pay as you go, a day return with some railcards, and a monthly Travelcard, or a Bus & Tram Pass if the route uses nothing else. A month is 52/12 weeks. For example, Brixton to Victoria costs £156 a month with pay as you go, because a Zones 1–2 Travelcard is £171.70.
+- **Office days:** 1 to 5 a week (5 by default). Brixton to Victoria is £93.60 for three. Two workplaces share the setting, and their travel is added up.
+- **Peak times:** 06:30 to 09:29 and 16:00 to 18:59, from when you would touch in. An evening trip into Zone 1 is off-peak, but Tube trips between Heathrow and Zone 1 are always peak. The trip home is assumed to reverse the way there.
+- **Zones and changes:** fares cover every zone passed through, and a station on a boundary counts as whichever is cheaper. Changing on foot is one fare only between [stations that TfL links](https://content.tfl.gov.uk/out-of-station-interchanges.xlsx). Buses and trams within an hour share one Hopper fare, up to £5.55 a day.
+- **National Rail in the zones:** most trains use their own fares, and cost more again with a Tube, DLR or central Elizabeth line ride in Zone 1. For example, Balham to Oxford Circus at peak times is £6.60 by train and Tube, or £3.90 by Tube alone.
+- **High-speed trains:** £7.40 each way between Stratford International and St Pancras at peak times, and £5.10 off-peak. No cap or Travelcard covers them.
+- **Known small errors:** Hatton Cross to Heathrow is free but has a price, and some routes that ride out and back through the same stations are priced slightly high. A route that avoids Zone 1 may need a touch on a pink reader. Weekly caps in the zones are left out, as a monthly ticket is already cheaper by then.
+
+#### Railcards
+
+| Choice | Covers | What it cuts |
+| --- | --- | --- |
+| `railcard=anytime` | 16-25, 26-30 and Veterans | Off-peak Oyster train fares and caps by a third, and ordinary day returns at peak times, though not below £12 before 10:00 |
+| `railcard=senior` | Senior Railcard and Annual Gold Card | The same Oyster fares, but not day returns in the morning peak |
+| `railcard=disabled` | Disabled Persons Railcard | Oyster train fares and caps at any time |
+
+- None cut buses, trams or monthly Travelcards, and the pay as you go discount needs an Oyster card. Two workplaces share one railcard.
+- Within the zones, `anytime` day returns are compared only for direct National Rail trains from Zones 5 and 6 into or across Zone 1. For example, Surbiton to Waterloo is £12.30 a day instead of £16.30.
+- Network, Two Together and Family & Friends railcards don't work on Oyster, and the HM Forces Railcard can't be used for commuting, so they aren't offered.
+
+#### Stations Beyond Zone 6
+
+These use the contactless fare for that exact trip, from [TfL's fare finder](https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares/single-fare-finder).
+
+- They cover a direct train, or a change in Zone 1 to the Tube or Elizabeth line. Fares further out often change by station, so only Canary Wharf and Hammersmith have one. Other routes have a price only if TfL charges the same whichever way you go.
+- Peak times depend on the direction, and the lower off-peak daily cap covers trips from 09:30.
+- TfL publishes daily and weekly caps for stations that take Oyster, such as Epsom and Potters Bar, and for Iver to Reading. National Rail lists the rest, but [its terms](https://www.nationalrail.co.uk/terms-and-conditions/) don't allow copying them, so the note says that the weekly cap isn't included.
+- Contactless takes no railcards. `anytime` and `disabled` day returns are included for direct trains from three stations, listed in [`outerFares.ts`](src/ui/outerFares.ts). Elsewhere, the note says that one may cost less.
+
+#### `Up to` and Missing Prices
+
+- **Season tickets aren't included**, because their prices are only in a large licensed data feed. They often cost less if you travel most days, so prices from outside the zones and for high-speed trains say `Up to` at four or five days a week, or on fewer days once they reach a weekly cap. For example, Slough to Paddington is `Up to £468`. Totals, `Top areas` and exports say so too, while limits, colours and ranking use the figure shown.
+- **These have no price**, so the total becomes a `Partial monthly cost`:
+  - River Bus, the Heathrow Express, the Gatwick Express and high-speed trains to or from Kent
+  - The Elizabeth line to Heathrow, and stations without contactless, such as Guildford and Woking
+  - East Midlands Railway, because we haven't confirmed that it accepts contactless
+  - A few mixes of National Rail and TfL, mostly those that avoid Zone 1
+  - Tube trips from a few towns with irregular fares, such as Sevenoaks and High Wycombe, and from outside the zones to Barbican and Southwark
+
+#### Updating Fares
+
+| File | Holds |
+| --- | --- |
+| [`monthlyCost.ts`](src/ui/monthlyCost.ts) | TfL prices, caps, sources and start dates |
+| [`nationalRailFares.ts`](src/ui/nationalRailFares.ts) | National Rail fares in the zones |
+| [`outerFares.json`](src/ui/outerFares.json), [`outerFares.ts`](src/ui/outerFares.ts) | Fares and caps beyond Zone 6 |
+| [`fareZones.ts`](src/ui/fareZones.ts) | Station zones |
+
+TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-figures-that-need-checking) fails when they are due another look. [`scripts/outer_fares.py`](../scripts/outer_fares.py) reads the outer fares again. It takes over two hours, because it asks TfL for less than one price a second.
+
+### Totals for Every Area
+
+`Max total cost`, the `Total cost` colour, the `Total cost` ranking and the chart use the same total as area details. The map works them out only while one of these is in use. It finds the route behind every area in one go and prices each different route once, so changing the days, railcard or bedrooms finds no new routes. An area where any part isn't known has no total. The limit hides it, the colour marks it `Total not known`, and the ranking and chart leave it out.
+
+### Rents and Sold Prices
+
+- Rents come from ONS estimates for a borough or district, for `1-bed` (the default), `2-bed`, `3-bed` or `All`. Sold prices are the median nearby, with the number of sales and the latest date.
+- Borough rents show the change over five years and one year from the ONS [Price Index of Private Rents](https://www.ons.gov.uk/economy/inflationandpriceindices/datasets/priceindexofprivaterentsukmonthlypricestatistics). ONS advises using longer trends for local areas, because a one-year figure can swing by several points in a few months. So the five-year one comes first, both are whole percentages, and none is marked as best. The City of London has no figure.
+
+### Neighbourhood
+
+- **Crime** is the police-recorded rate for each 1,000 residents a year, compared with areas in London. `Busy area` warns that visitors can raise it.
+- **Noise and flood risk** are `Low`, `Medium` or `High`. Noise is what at least half the area reaches from roads and railways (`Medium` from 55 dB, `High` from 60 dB), without aircraft. Flood risk is the share of land with at least a 1 in 100 chance of flooding each year (`Medium` from 10%, `High` from 30%, which are this project's own cut-offs). See [the sources and limits](../etl/README.md#noise-and-flood-risk).
+- **Air quality** labels compare yearly estimates with [WHO guidelines](https://www.who.int/news/item/07-09-2022-who-releases-new-repository-of-resources-for-air-quality-management), [UK limits](https://www.gov.uk/government/publications/air-pollution-in-the-uk-2025/methods-for-compliance-assessment-against-the-air-quality-standards-regulations-2010) and [England's 2040 target](https://uk-air.defra.gov.uk/air-pollution/uk-policy-context.php). They don't indicate a safe level.
+- **Nearest places:** hover over, tap or tab to a walking time with a dotted underline to see which park, shop, gym, school, GP or hospital it leads to. Names come from `places.bin` (about 480 KB), and are left out if it doesn't match `manifest.json` and `neighbourhood.bin`.
+- **Schools:** the button beside the figure sets the minimum Ofsted rating and the type. `Any` leaves out special schools and pupil referral units, and [some schools with older grades](../etl/README.md#school-ratings-and-types) are missing from `Outstanding only`. The rating also applies to the school limits, but the type doesn't.
+- `none within 5 km` means that a school or hospital isn't near. A missing figure stays blank or says `Unavailable`, and is never treated as zero.
+
+### Quick Trips
+
+- Times to Soho, Shoreditch, Heathrow, Gatwick and up to three places of your own are for arriving by 14:00 on a Saturday. They are always `Scheduled`, because Saturday delays aren't known. They ignore the limit on changes and always include high-speed trains.
+- The timetable starts at 12:00, so a trip of over 90 minutes can miss a shorter one that starts earlier, and some say `No trip after 12:00`.
+- `Home from Soho, Saturday 23:30` is the shortest trip that leaves between then and around midnight.
+- Data without a Saturday afternoon timetable, and the demo, use a weekday 09:00 arrival in the chosen view, and the heading says so.
+- Shoreditch is Great Eastern Street at Curtain Road, by the quickest of three stations. A place within a 20-minute walk of a Gatwick terminal uses Gatwick Airport station. Both are in `src/worker/quickTripPresets.ts` and `gatwick.ts`.
+- One search times them all, and the results are kept until station access, buses or places change.
+
+## How the Page Works
+
+### First Visit and Guide
+
+- The opening screen moves the panel's own controls onto itself while it is open, so each choice reaches the map straight away and stays however the screen is closed. A link with any map setting skips it. Its wording is in `src/ui/openingScreen.ts`.
+- The guide behind `About` is in `src/ui/welcomeGuide.ts`. When a feature changes, check both.
+
+### Filters and Limits
+
+- `More options` counts the settings that differ from the defaults, such as `2 changed`, so that a link or saved search never hides one.
+- The limits on cost, schools, parks, air, rent and crime all fade an area on the map and remove it from the count, `Top areas` and its exports. An area without a figure for a limit is hidden too.
+- A limit that the data can't answer is shown as unavailable and isn't applied. It stays in the link in case a later visit can use it.
+- There is no choice for the WHO nitrogen dioxide guideline, because few areas meet it and none are near the centre.
+
+### Area Details and the Map's Card
+
+- The answer comes first: the time on a typical and a bad day, the monthly cost, and whether the area fits your limits or how far over it is. It also says if a commute needs a drive, including the shorter of two. Everything else is in `Commute`, `Monthly cost`, `Neighbourhood` and `Quick Trips`, which say their main figure while closed.
+- If the worker is busy, an area opens with the figures already on the map and says `Loading…` for the rest.
+- The map's card tells first-time visitors to choose an area. Once they have, it counts the areas that fit the limits instead.
+- A printed page opens every section and leaves out the buttons.
+
+### Top Areas and the Chart
+
+- `Top areas` has one row for each station. `Best match` combines commute, rent and crime: `Balanced` weighs them 45/35/20, or 55/45 without crime data.
+- `Show chart` plots commute against total cost. A numbered best deal needs at least three areas around one station that do as well, so one area just inside a cheaper borough doesn't count. The other rules are at the top of `src/ui/costChart.ts`.
+- `Export CSV` and `Copy MD` include totals once they have been worked out.
+
+### Comparison, Home and Flats
+
+- The comparison holds up to 3 areas and 5 of the 50 flats that can be saved. Ticking a sixth flat takes the oldest off the comparison without deleting it.
+- Home uses the same settings as the area. Differences under 3 minutes or £50 a month say `about the same`, because both sides are estimates. If you don't enter your own rent and council tax, it uses typical ones and says so.
+- A flat uses its own rent and council tax band, worked out from the Band D bill by the [proportions set in law](https://www.legislation.gov.uk/ukpga/1992/14/section/5), and without discounts. Its commute is for the area around its postcode. Map colours, limits and rankings keep using typical figures.
+- The page never opens a flat's link itself. If two tabs edit the same flat, both changes are kept, and the last save wins where they clash.
+
+### Links and What the Browser Stores
+
+Settings that differ from the defaults go into the page's address, and [`urlState.ts`](src/state/urlState.ts) reads and writes them. For example, `?mode=p50&cutoff=45&maxTotal=2000&maxPark=10` shows a typical day, up to 45 minutes and £2,000 a month, within a 10-minute walk of a park.
+
+These stay in `localStorage`, and home and flats never go into links, exports or saved searches:
+
+| Key | Holds |
+| --- | --- |
+| `lcm.savedSearches.v1` | Up to 10 named searches |
+| `lcm.currentHome.v1` | Home and what it costs |
+| `lcm.flats.v1`, `lcm.flatBands.v1` | Saved flats and their council tax bands |
+| `lcm.listingRents.v1` | Rents from an older version, which become flats |
+| `lcm.openSections.v1` | Which sections are open |
+| `lcm.welcomeSeen.v1`, `lcm.areaOpened.v1` | Whether someone has seen the opening screen and opened an area |
+
+`Reset` keeps home and flats. Safari can delete all of this after seven days of use without a visit, which is why flats have `Save to a file`.
+
+### Screen Sizes
+
+- **Up to 768 px wide:** a search bar, a row of buttons, and sheets that swipe up and down.
+- **769 to 1639 px:** one panel at a time. Opening an area or the comparison folds the filters into a small bar.
+- **From 1640 px:** every panel fits side by side.
+
+The widths are in both `src/styles.css` and [`viewport.ts`](src/app/viewport.ts), so change them together.
+
+### Outside Services
+
+Each visitor's browser calls these directly, without a key:
+
+| Service | Used for | Limit in each tab |
+| --- | --- | --- |
+| [postcodes.io](https://postcodes.io) | Postcodes | One request a second |
+| Nominatim | Addresses and places, only when the search is submitted | One request a second |
+| TfL line status | Live Tube and DLR disruption | Every 5 minutes while the tab is visible, and 30 seconds between manual refreshes |
+
+Recent answers are reused. These limits stop accidental flooding, not someone calling a service outside the app. If the status can't be loaded, it is hidden, and the demo doesn't ask for it.
 
 ## Speed Checks
 
@@ -215,7 +332,7 @@ npm ci
 node bench/compare.mjs main HEAD
 ```
 
-It takes 1 to 4 minutes. It builds both commits under `target/bench`, then uses each in turn in Chrome with the live map data: the first map, opening areas, quick trips, new workplaces, `P50` and `P90`, and a slider. It also counts requests to the engine and map redraws, and weighs the downloads. The browser cannot reach any website, so TfL and National Rail are never called. Times leave out painting, which depends on the graphics card.
+It takes 1 to 4 minutes. The script builds both commits under `target/bench`, then uses each in turn in Chrome with the live map data: the first map, opening areas, quick trips, new workplaces, `P50` and `P90`, and a slider. It also counts requests to the engine and map redraws, and weighs the downloads. The browser cannot reach any website, so TfL and National Rail are never called. Times leave out painting, which depends on the graphics card.
 
 The [Benchmarks workflow](../.github/workflows/benchmarks.yml) compares `main` every day with the commit in [`bench/starting-commit.txt`](bench/starting-commit.txt), so that small slowdowns fail once they add up. Move it to a newer commit to accept a slowdown or a feature's extra request, or to keep a speed-up. That accepts every other change since the last move too, so check the other rows first. Days without a change that affects speed are skipped, unless the last run failed. GitHub emails whoever last changed the schedule when a run fails.
 
@@ -239,6 +356,4 @@ If a change renames something that the check clicks, update [`bench/page.mjs`](b
 
 ## Deployment
 
-Production deploys run via [`.github/workflows/pages-deploy.yml`](../.github/workflows/pages-deploy.yml), which builds `web/dist`, compiles `router-wasm` for `wasm32-unknown-unknown`, bundles `router_wasm.js` and `router_wasm_bg.wasm` under `/wasm/`, and deploys to Cloudflare Pages with `VITE_WASM_URL` defaulting to `/wasm/router_wasm.js`.
-
-For Cloudflare Pages, R2 CORS and Protomaps PMTiles setup, see [the hosting guide](../docs/hosting.md).
+[`pages-deploy.yml`](../.github/workflows/pages-deploy.yml) builds the site and the engine, puts the engine under `/wasm/` and deploys both to Cloudflare Pages. The [hosting guide](../docs/hosting.md) covers setting up Pages, R2 and the base map.
