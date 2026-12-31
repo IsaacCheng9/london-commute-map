@@ -2100,7 +2100,7 @@ fn access_union_index_and_walk_or_cycle_projection_and_explanation() {
             }
 
             let proj = project_monte_carlo_to_union_hexes(
-                &mc, &walks, &cycles, &union, max_walk, max_cycle,
+                &mc, &walks, &cycles, &union, max_walk, max_cycle, 0,
             );
             assert_eq!(proj.num_hexes, 6);
             assert_eq!(proj.scheduled_mins, expected_sched);

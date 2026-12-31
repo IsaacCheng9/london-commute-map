@@ -216,7 +216,8 @@ try {
         [0, 'walk', 5],
         [1, 'cycle', 2],
         [2, 'cycle', 2],
-        [3, 'drive', 2],
+        // Driving saves only 3 minutes here, which isn't worth the parking.
+        [3, 'walk', 5],
     ];
     for (const [accessMode, expectedModeName, expectedAccessMins] of expectedModes) {
         assert.equal(router.num_hexes_for_access(accessMode), numHexes);

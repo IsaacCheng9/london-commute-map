@@ -299,7 +299,7 @@ pub enum AccessMode {
     Cycle = 1,
     /// Best of walking or cycling per hex using both tables.
     WalkOrCycle = 2,
-    /// Best of walking or driving per hex, using `h3_drives.bin`.
+    /// Walk, or drive where that saves enough, using `h3_drives.bin`.
     WalkOrDrive = 3,
 }
 
@@ -325,6 +325,12 @@ impl AccessMode {
             Self::WalkOrDrive => "walk_or_drive",
         }
     }
+}
+
+/// Decide by the scheduled minutes whether a second way to a station saves
+/// enough over walking. With no route on foot, any other is worth it.
+const fn is_worth_it(walk_mins: u16, extra_mins: u16, min_saving_mins: u16) -> bool {
+    walk_mins.saturating_sub(extra_mins) >= min_saving_mins
 }
 
 /// Precomputed sorted H3 union index mapping two access tables (`walks` and
@@ -712,41 +718,59 @@ pub fn project_to_union_hexes(
     hex_mins
 }
 
-/// Project scheduled, P50, and P90 station times onto the walk-and-cycle union.
+/// Project scheduled, P50, and P90 station times onto the union of walking and
+/// a second table.
+///
+/// With no least saving, take the quicker way in each view. Otherwise use the
+/// second way for all three only where it saves that much by the timetable,
+/// because people can't tell in the morning whether it will be a bad day.
 pub fn project_monte_carlo_to_union_hexes(
     station_result: &MonteCarloStationResult,
     walks: &WalkTable,
-    cycles: &WalkTable,
+    extra: &WalkTable,
     union_index: &AccessUnionIndex,
     max_walk_mins: u8,
-    max_cycle_mins: u8,
+    max_extra_mins: u8,
+    min_saving_mins: u16,
 ) -> MonteCarloHexResult {
-    MonteCarloHexResult {
-        scheduled_mins: project_to_union_hexes(
+    let num_hexes = union_index.num_hexes();
+    let project = |table: &WalkTable, hex_remap: &[usize], max_access_mins: u8| {
+        [
             &station_result.scheduled_mins,
-            walks,
-            cycles,
-            union_index,
-            max_walk_mins,
-            max_cycle_mins,
-        ),
-        p50_mins: project_to_union_hexes(
             &station_result.p50_mins,
-            walks,
-            cycles,
-            union_index,
-            max_walk_mins,
-            max_cycle_mins,
-        ),
-        p90_mins: project_to_union_hexes(
             &station_result.p90_mins,
-            walks,
-            cycles,
-            union_index,
-            max_walk_mins,
-            max_cycle_mins,
-        ),
-        num_hexes: union_index.num_hexes(),
+        ]
+        .map(|station_mins| {
+            let mut hex_mins = vec![UNREACHABLE; num_hexes];
+            project_table_into(
+                station_mins,
+                table,
+                max_access_mins,
+                Some(hex_remap),
+                &mut hex_mins,
+                None,
+            );
+            hex_mins
+        })
+    };
+    let mut times = project(walks, &union_index.walk_hex_to_union, max_walk_mins);
+    let others = project(extra, &union_index.cycle_hex_to_union, max_extra_mins);
+    for hex in 0..num_hexes {
+        let is_chosen = is_worth_it(times[0][hex], others[0][hex], min_saving_mins);
+        for (mins, other) in times.iter_mut().zip(&others) {
+            if min_saving_mins == 0 {
+                mins[hex] = mins[hex].min(other[hex]);
+            } else if is_chosen {
+                mins[hex] = other[hex];
+            }
+        }
+    }
+    let [scheduled_mins, p50_mins, p90_mins] = times;
+    MonteCarloHexResult {
+        scheduled_mins,
+        p50_mins,
+        p90_mins,
+        num_hexes,
     }
 }
 
@@ -1080,64 +1104,64 @@ pub fn explain_union_hex(
         &mc,
         max_walk_mins,
         max_cycle_mins,
+        0,
     ))
 }
 
-/// Explain a single hex in the walk-and-cycle union using precomputed scheduled
-/// RAPTOR and Monte Carlo results.
+/// Explain a single hex in the union of walking and a second table, which it
+/// calls cycling, using precomputed scheduled RAPTOR and Monte Carlo results.
+/// Treat `min_saving_mins` as [`project_monte_carlo_to_union_hexes`] does.
 pub fn explain_union_hex_from_results(
     union_hex_index: usize,
     timetable: &Timetable,
     delays: &DelayTable,
     walks: &WalkTable,
-    cycles: &WalkTable,
+    extra: &WalkTable,
     union_index: &AccessUnionIndex,
     rents: Option<&RentTable>,
     scheduled_run: &RaptorResult,
     mc: &MonteCarloStationResult,
     max_walk_mins: u8,
-    max_cycle_mins: u8,
+    max_extra_mins: u8,
+    min_saving_mins: u16,
 ) -> HexExplanation {
     let h3_index = union_index.hex_h3_indices[union_hex_index];
-    let walk_best = walks
-        .find_hex_index(h3_index)
-        .map_or(HexAccessBest::UNREACHABLE, |id| {
-            best_access_for_hex(id as u16, walks, scheduled_run, mc, max_walk_mins)
-        });
-    let cycle_best = cycles
-        .find_hex_index(h3_index)
-        .map_or(HexAccessBest::UNREACHABLE, |id| {
-            best_access_for_hex(id as u16, cycles, scheduled_run, mc, max_cycle_mins)
+    let [walk_best, extra_best] =
+        [(walks, max_walk_mins), (extra, max_extra_mins)].map(|(table, max_access_mins)| {
+            table
+                .find_hex_index(h3_index)
+                .map_or(HexAccessBest::UNREACHABLE, |id| {
+                    best_access_for_hex(id as u16, table, scheduled_run, mc, max_access_mins)
+                })
         });
 
-    let scheduled_mins = walk_best.rank.0.min(cycle_best.rank.0);
-    let p50_mins = walk_best.p50_mins.min(cycle_best.p50_mins);
-    let p90_mins = walk_best.p90_mins.min(cycle_best.p90_mins);
-
-    // Prefer walking to the same journey, however short the ride.
-    let journey = |best: &HexAccessBest| (best.rank.0, best.rank.2);
-    let (best_station, access_mode) = if journey(&cycle_best) < journey(&walk_best) {
-        (
-            cycle_best.best_station,
-            Some(AccessMode::Cycle.as_str().to_owned()),
-        )
-    } else if walk_best.best_station.is_some() {
-        (
-            walk_best.best_station,
-            Some(AccessMode::Walk.as_str().to_owned()),
-        )
+    let uses_extra = if min_saving_mins > 0 {
+        is_worth_it(walk_best.rank.0, extra_best.rank.0, min_saving_mins)
     } else {
-        (None, None)
+        // Prefer walking to the same journey, however short the ride.
+        let journey = |best: &HexAccessBest| (best.rank.0, best.rank.2);
+        journey(&extra_best) < journey(&walk_best)
     };
+    let mut best = if uses_extra { extra_best } else { walk_best };
+    if min_saving_mins == 0 {
+        best.p50_mins = walk_best.p50_mins.min(extra_best.p50_mins);
+        best.p90_mins = walk_best.p90_mins.min(extra_best.p90_mins);
+    }
+    let mode = if uses_extra {
+        AccessMode::Cycle
+    } else {
+        AccessMode::Walk
+    };
+    let access_mode = best.best_station.map(|_| mode.as_str().to_owned());
 
     build_hex_explanation(
         union_hex_index,
         h3_index,
-        best_station,
+        best.best_station,
         access_mode,
-        scheduled_mins,
-        p50_mins,
-        p90_mins,
+        best.rank.0,
+        best.p50_mins,
+        best.p90_mins,
         timetable,
         delays,
         rents,
@@ -1163,18 +1187,19 @@ pub const NO_ROUTE: u16 = u16::MAX;
 /// would return for every hex, from one scheduled run.
 ///
 /// Give the walking table before any other, each with its map to the shared
-/// hexes and its longest access time, because an earlier table wins a tie.
+/// hexes, its longest access time and the least it must save, because an earlier
+/// table wins a tie.
 pub fn collect_hex_routes(
     timetable: &Timetable,
     delays: &DelayTable,
-    tables: &[(&WalkTable, Option<&[usize]>, u8)],
+    tables: &[(&WalkTable, Option<&[usize]>, u8, u16)],
     num_hexes: usize,
     query: &RaptorQuery<'_>,
 ) -> Result<HexRoutes, QueryError> {
     let run = run_raptor(timetable, query)?;
     let (mut hex_mins, mut stations) = (Vec::new(), Vec::new());
     let mut uses_extra = Vec::new();
-    for &(table, hex_remap, max_access_mins) in tables {
+    for &(table, hex_remap, max_access_mins, min_saving_mins) in tables {
         let mut new_mins = vec![UNREACHABLE; num_hexes];
         let mut new_stations = vec![None; num_hexes];
         project_table_into(
@@ -1194,8 +1219,13 @@ pub fn collect_hex_routes(
         uses_extra = vec![false; num_hexes];
         for (hex, new) in new_stations.into_iter().enumerate() {
             let Some(new) = new else { continue };
-            let new_rank = rank(new, new_mins[hex]);
-            if stations[hex].is_none_or(|old| new_rank < rank(old, hex_mins[hex])) {
+            let is_better = if min_saving_mins > 0 {
+                is_worth_it(hex_mins[hex], new_mins[hex], min_saving_mins)
+            } else {
+                let new_rank = rank(new, new_mins[hex]);
+                stations[hex].is_none_or(|old| new_rank < rank(old, hex_mins[hex]))
+            };
+            if is_better {
                 stations[hex] = Some(new);
                 hex_mins[hex] = new_mins[hex];
                 uses_extra[hex] = true;
