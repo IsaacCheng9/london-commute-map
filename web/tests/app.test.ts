@@ -134,9 +134,16 @@ vi.mock("maplibre-gl", () => ({
   },
 }));
 
+const byTimeRequests: Extract<
+  WorkerRequest,
+  { type: "COMMUTE_BY_TIME" }
+>[] = [];
+
 class TestWorker extends EventTarget {
   postMessage(message: WorkerRequest) {
-    requests.push(message);
+    // These follow any details on real data, so keep them apart.
+    if (message.type === "COMMUTE_BY_TIME") byTimeRequests.push(message);
+    else requests.push(message);
   }
 }
 
@@ -3366,6 +3373,106 @@ describe("station access mode and max access time app wiring", () => {
     expect(resetIso.payload.accessMode).toBe("walk");
     expect(resetIso.payload.maxAccessMins).toBe(30);
     expect(window.location.search).toBe("");
+  });
+
+  /** Start on real data and open an area, which loads its times last. */
+  async function openForTimes(engineSource: "demo" | "wasm" = "wasm") {
+    byTimeRequests.length = 0;
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource });
+    await route(engineSource, [h3Index, secondH3Index]);
+    listeners.get("style.load")?.({});
+    clickMap();
+  }
+  async function answerDetails() {
+    const asked = next("EXPLAIN_HEX");
+    const { h3Index: id, mode, trip, pinA, pinB } = asked;
+    await reply({
+      ...{ type: "EXPLAIN_RESULT", requestId: asked.requestId },
+      explanation: engine.explainHex(id, mode, trip, pinA, pinB),
+    });
+  }
+  const byTimeSection = () =>
+    document.querySelector<HTMLElement>('[data-section="by-time"]');
+  const sendTimes = (mins: number, requestId = byTimeRequests.at(-1)!.requestId) =>
+    reply({
+      ...{ type: "COMMUTE_BY_TIME_RESULT", requestId },
+      ...{ times: Array<number>(11).fill(mins), edgeMins: 360 },
+    });
+
+  it("charts other times once an area's details show, and once for each area", async () => {
+    await openForTimes();
+    const waitForLoading = () =>
+      vi.waitFor(() =>
+        expect(byTimeSection()?.textContent).toContain("Loading"),
+      );
+    await waitForLoading();
+    expect(byTimeRequests).toHaveLength(0);
+    await answerDetails();
+    expect(byTimeRequests).toMatchObject([
+      { h3Index, request: { trip: "morning" } },
+    ]);
+    expect(byTimeSection()?.textContent).toContain("Loading");
+    await sendTimes(41);
+    expect(byTimeSection()?.textContent).toContain("Other arrival times");
+    expect(byTimeSection()?.textContent).toContain(
+      "About the same whenever you travel: 41 min",
+    );
+    expect(byTimeSection()?.querySelector('[aria-current="true"]')?.textContent)
+      .toContain("09:00: 41 min");
+
+    // Keep the chart for another kind of day, as it is always Scheduled.
+    el(".horizon-pill").click();
+    expect(byTimeSection()?.textContent).toContain("41 min");
+    await route("wasm", [h3Index, secondH3Index]);
+    await answerDetails();
+    expect(byTimeRequests).toHaveLength(1);
+    expect(byTimeSection()?.textContent).toContain("41 min");
+
+    // Never show one area's times for another.
+    clickedH3Index = secondH3Index;
+    clickMap();
+    await waitForLoading();
+    await answerDetails();
+    expect(byTimeSection()?.textContent).toContain("Loading");
+    expect(byTimeRequests.map((asked) => asked.h3Index)).toEqual([
+      h3Index,
+      secondH3Index,
+    ]);
+    clickedH3Index = h3Index;
+  });
+
+  it("asks for the times again after a new map interrupts them", async () => {
+    await openForTimes();
+    await answerDetails();
+    expect(byTimeRequests).toHaveLength(1);
+    // The worker drops the first request when the trip changes.
+    chooseTrip("evening");
+    chooseTrip("morning");
+    requests.splice(0, requests.length - 1);
+    await route("wasm", [h3Index, secondH3Index]);
+    await answerDetails();
+    expect(byTimeRequests).toHaveLength(2);
+    await sendTimes(33);
+    expect(byTimeSection()?.textContent).toContain("33 min");
+  });
+
+  it("leaves the chart out after a failure and for the demo network", async () => {
+    await openForTimes();
+    await answerDetails();
+    const { requestId } = byTimeRequests[0]!;
+    await reply({ type: "ERROR", requestId, message: "Broken." });
+    await vi.waitFor(() => expect(byTimeSection()).toBeNull());
+    expect(el("#inspector-card").textContent).not.toContain("Broken.");
+
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    requests.length = 0;
+    await openForTimes("demo");
+    await answerDetails();
+    expect(byTimeSection()).toBeNull();
+    expect(byTimeRequests).toHaveLength(0);
   });
 
   it("walks up to 45 minutes from a link and drops to 30 when switching to cycling", async () => {
