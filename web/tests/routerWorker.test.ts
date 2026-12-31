@@ -14,6 +14,7 @@ import {
   type RemoteSnapshotBundle,
 } from "../src/worker/snapshotClient";
 import {
+  COMMUTE_TIME_OPTIONS,
   DEFAULT_COMMUTE_TIMES,
   SCHOOL_KEYS,
   getMonthlyCouncilTaxGbp,
@@ -3010,6 +3011,160 @@ describe("routerWorker message handler", () => {
       "ISOCHRONE_RESULT",
       "ISOCHRONE_RESULT",
     ]);
+  });
+
+  /** Start real data where each search takes as long as `getMins` says. */
+  async function setupByTime(
+    getMins: (stop: number, time: number) => number,
+  ) {
+    const query = vi.fn((...args: unknown[]) => {
+      const mins = getMins(args[0] as number, args[2] as number);
+      return {
+        num_hexes: 2,
+        scheduled_mins: [mins, 65535],
+        p50_mins: [mins + 5, 65535],
+        p90_mins: [mins + 20, 65535],
+      };
+    });
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: () =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      query_isochrone_with_access: query,
+      explain_hex_with_access: vi.fn(),
+    };
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => ({
+        ...makeMockBundle(),
+        // Run a morning and an evening trip for people who allow high-speed
+        // trains (16 and 64) and for those who don't (1 and 4).
+        timetableBytes: await readGoldenTimetable([1 | 16, 4 | 64]),
+      }),
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      }),
+    });
+    await handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    expect(messages.splice(0)).toMatchObject([{ engineSource: "wasm" }]);
+    return { handler, messages, query };
+  }
+
+  it("charts the Scheduled time that the map shows for each time on offer", async () => {
+    // Make each workplace the longer commute at some of the times.
+    const { handler, messages, query } = await setupByTime((stop, time) =>
+      time === 480 && stop === 0 ? 65535 : stop ? (time % 60) + 20 : 45,
+    );
+    const pinA = { ...kingsCrossPin, officeWalkMins: 7 };
+    const canaryWharf = hubToPinInput(getOfficeHub("canary_wharf"));
+    for (const [trip, pinB, includeHighSpeed, mask] of [
+      ["morning", null, false, 1],
+      ["morning", canaryWharf, true, 16],
+      ["evening", canaryWharf, false, 4],
+    ] as const) {
+      const request = {
+        ...({ mode: "p90", accessMode: "walk", maxChanges: 1 } as const),
+        ...{ trip, pinA, pinB, includeBuses: false },
+        ...{ includeHighSpeed, maxAccessMins: 20 },
+      };
+      await handler({
+        ...{ type: "COMMUTE_BY_TIME", requestId: 2, h3Index: first, request },
+      });
+      const charted = messages.pop();
+      const searches = query.mock.calls.splice(0);
+      const shown: unknown[] = [];
+      for (const time of COMMUTE_TIME_OPTIONS[trip]) {
+        await handler({
+          type: "COMPUTE_ISOCHRONE",
+          payload: {
+            ...{ ...request, requestId: 3, maxCutoffMins: 90 },
+            ...{ morningArriveMins: time, eveningDepartMins: time },
+          },
+        });
+        const answer = messages.pop();
+        if (answer?.type !== "ISOCHRONE_RESULT") throw new Error("No map.");
+        const cell = answer.payload.cells.find((c) => c.h3Index === first);
+        shown.push(cell?.scheduledMins ?? null);
+      }
+      expect(charted).toEqual({
+        ...{ type: "COMMUTE_BY_TIME_RESULT", requestId: 2, times: shown },
+        // The golden timetable's last evening train starts at 16:41.
+        edgeMins: trip === "morning" ? 360 : 1001,
+      });
+      expect(new Set(shown).size).toBeGreaterThan(2);
+      expect(shown.includes(null)).toBe(trip === "morning" && pinB !== null);
+      // Ask the same as the map does, except for the simulated days.
+      const withoutDays = (args: unknown[]) => args.filter((_, i) => i !== 4);
+      expect(searches.map(withoutDays)).toEqual(
+        query.mock.calls.splice(0).map(withoutDays),
+      );
+      expect(new Set(searches.map((args) => args[3]))).toEqual(new Set([mask]));
+      expect(new Set(searches.map((args) => args[4]))).toEqual(new Set([0]));
+    }
+  });
+
+  it("stops an unfinished chart for another area or a new map", async () => {
+    const { handler, messages, query } = await setupByTime(() => 30);
+    const request = {
+      ...({ mode: "p90", trip: "morning", accessMode: "walk" } as const),
+      ...{ pinA: kingsCrossPin, pinB: null, includeBuses: false },
+      ...{ maxAccessMins: 30 },
+    };
+    const chart = (requestId: number) =>
+      handler({
+        ...{ type: "COMMUTE_BY_TIME", requestId, h3Index: first, request },
+      });
+    const replaced = chart(2);
+    expect(query).toHaveBeenCalledTimes(1);
+    await Promise.all([replaced, chart(3)]);
+    expect(messages).toMatchObject([{ requestId: 3 }]);
+    expect(query).toHaveBeenCalledTimes(1 + 11);
+
+    messages.length = 0;
+    query.mockClear();
+    const old = chart(4);
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...request, requestId: 5, maxCutoffMins: 60 },
+    });
+    await old;
+    expect(messages.map(({ type }) => type)).toEqual(["ISOCHRONE_RESULT"]);
+    expect(query).toHaveBeenCalledTimes(2);
+
+    // Let other work in between two workplaces too, not only between times.
+    query.mockClear();
+    const pinB = hubToPinInput(getOfficeHub("canary_wharf"));
+    const both = handler({
+      ...{ type: "COMMUTE_BY_TIME", requestId: 6, h3Index: first },
+      request: { ...request, pinB },
+    });
+    expect(query).toHaveBeenCalledTimes(1);
+    await Promise.all([both, chart(7)]);
+    expect(query).toHaveBeenCalledTimes(1 + 11);
+  });
+
+  it("has no chart for the demo network", async () => {
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+    });
+    await handler({ type: "INIT", requestId: 1, config: {} });
+    await handler({
+      ...{ type: "COMMUTE_BY_TIME", requestId: 2, h3Index: first },
+      request: { mode: "p90", trip: "morning", pinA: kingsCrossPin, pinB: null },
+    });
+    expect(messages.at(-1)).toMatchObject({ type: "ERROR", requestId: 2 });
   });
 
   it("passes a limit on changes to every commute query, but not to quick trips", async () => {

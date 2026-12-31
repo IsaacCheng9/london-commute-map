@@ -99,6 +99,7 @@ import {
   type AccessMode,
   type AreaRoutesRequest,
   type AreaTravel,
+  type CommuteByTime,
   type HexExplanation,
   type LastTrain,
   type LastTrainSearch,
@@ -282,6 +283,8 @@ function bootstrap(): void {
   const lastTrains = new Map<string, LastTrain | undefined>();
   let hasLateTrains = false;
   let lastTrainsRequest = "";
+  /** The open area's Scheduled times, which are missing while they load. */
+  let byTime: { key: string; times?: CommuteByTime | null } | undefined;
   let homeRequest = "";
   let frontPanel: string | null = null;
   let destination: readonly [number, number] | null = null;
@@ -2469,6 +2472,34 @@ function bootstrap(): void {
     comparisonPanel.showPlaces();
   }
 
+  /** Name what the open area's times depend on, whichever time is chosen. */
+  function getByTimeKey(): string {
+    const { selectedHexId, walkSpeed, busesReady } = state;
+    const anyTime = { mode: 0, morningArriveMins: 0, eveningDepartMins: 0 };
+    const request = { ...getRouteRequest(), ...anyTime };
+    return JSON.stringify([selectedHexId, walkSpeed, busesReady, request]);
+  }
+
+  /** Chart the open area's commute at other times, once its details show. */
+  async function loadCommuteByTime(): Promise<void> {
+    const key = getByTimeKey();
+    const isOld = selectedExplanationRevision !== revision;
+    if (state.engineSource === "demo" || isOld || key === byTime?.key) return;
+    byTime = { key };
+    // After a failure, leave the chart out, as the details work without it.
+    const times = await workerClient
+      .commuteByTime(state.selectedHexId!, getRouteRequest())
+      .catch((error) => (error instanceof SupersededRequestError ? undefined : null));
+    if (times === undefined) return;
+    byTime = { key, times };
+    if (!inspectorCard.holdRedraw(refreshOpenInspector)) showCommuteByTime();
+  }
+
+  function showCommuteByTime(): void {
+    const times = byTime?.key === getByTimeKey() ? byTime.times : undefined;
+    inspectorCard.setCommuteByTime(state.engineSource === "demo" ? null : times);
+  }
+
   /** Return an open area's details, or what the map knows until they arrive. */
   function getShownDetails(): HexExplanation | null {
     if (state.explanation) return withCurrentPlaces(state.explanation);
@@ -2488,6 +2519,7 @@ function bootstrap(): void {
     inspectorCard.setSchoolKey(state.schoolKey);
     inspectorCard.setTravelOptions(state);
     inspectorCard.setHome(state);
+    showCommuteByTime();
     flatsHere.update(flatStore, details.h3Index);
     inspectorCard.render(
       details,
@@ -2510,6 +2542,7 @@ function bootstrap(): void {
       liveTflStatus?.byLine,
     );
     void loadNearestPlaces();
+    void loadCommuteByTime();
   }
 
   /** Switch between Scheduled, P50 and P90, keeping open details in place. */
@@ -2535,6 +2568,8 @@ function bootstrap(): void {
     }
     const current = ++revision;
     homeRequest = "";
+    // The worker drops an unfinished chart for a new map, so ask again.
+    if (byTime?.times === undefined) byTime = undefined;
     isochroneInFlight = true;
     comparisonExplainSeq += 1;
     // Keep the selected area open, so that someone can go on typing in it, but

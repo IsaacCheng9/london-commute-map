@@ -26,6 +26,7 @@ const BUS_MODE_CODE = 5;
 /** Masks of the two Saturday windows, matching router-core. */
 export const SATURDAY_LATE_MASK = 2;
 export const SATURDAY_AFTERNOON_MASK = 8;
+export const WEEKDAY_EVENING_MASK = 4;
 /** Mark a time at which a trip doesn't pick up or set down. */
 const NOT_SERVED = 65535;
 
@@ -107,6 +108,19 @@ export function hasTripsInWindow(bytes: Uint8Array, window: number): boolean {
   return bytes
     .subarray(start, start + header.numTrips)
     .some((mask) => (mask & window) !== 0);
+}
+
+/** Return when a window ends, as it holds every train that starts by then. */
+export function findWindowEnd(routes: RouteStops, window: number): number {
+  let end = 0;
+  for (const pattern of [...routes.values()].flat()) {
+    for (let trip = 0; trip < pattern.numTrips; trip += 1) {
+      const [, start] = pattern.readTimes(trip, 0);
+      const isIn = (pattern.readWindows(trip) & window) !== 0;
+      if (isIn && start !== NOT_SERVED) end = Math.max(end, start);
+    }
+  }
+  return end;
 }
 
 /**

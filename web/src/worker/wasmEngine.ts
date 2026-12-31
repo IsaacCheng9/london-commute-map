@@ -16,8 +16,10 @@ import type { RideFigures, RidesRequest, RideTimingArgs } from "./rideTiming";
 import {
   findTripStops,
   findViaStops,
+  findWindowEnd,
   SATURDAY_AFTERNOON_MASK,
   SATURDAY_LATE_MASK,
+  WEEKDAY_EVENING_MASK,
   hasTripsInWindow,
   readRouteStops,
   type PassedStop,
@@ -40,6 +42,7 @@ import {
   type TransitNetworkOverlay,
 } from "./transitNetwork";
 import {
+  COMMUTE_TIME_OPTIONS,
   DEFAULT_ACCESS_MODE,
   DEFAULT_COMMUTE_TIMES,
   DEFAULT_MAX_ACCESS_MINS,
@@ -48,6 +51,7 @@ import {
   SATURDAY_HOME_DEPART_MINS,
   SATURDAY_TRIPS_ARRIVE_MINS,
   SCHOOL_KEYS,
+  TIMETABLE_START_MINS,
   clampMaxAccessMins,
   describeAccessLimit,
   describeAllowedRoute,
@@ -1867,6 +1871,42 @@ export class WasmEngine {
       pinB: pinB ?? null,
       drives,
     };
+  }
+
+  /** Find where the timetable stops short of a trip, as new data can differ. */
+  public findTimetableEdge(trip: WeekdayTrip): number {
+    return trip === "morning"
+      ? TIMETABLE_START_MINS
+      : findWindowEnd(readRouteStops(this.timetableBytes), WEEKDAY_EVENING_MASK);
+  }
+
+  /**
+   * Find the Scheduled time that an area would show at each time on offer,
+   * pausing after each search.
+   */
+  public *commuteByTime(
+    h3Index: string,
+    request: AreaRoutesRequest,
+  ): Generator<void, (number | null)[]> {
+    const { trip, pinA, pinB, maxChanges = null } = request;
+    const accessMode = this.resolveEffectiveAccessMode(request.accessMode);
+    const maxAccessMins = clampMaxAccessMins(request.maxAccessMins, accessMode);
+    const id = this.getCellTable(accessMode).hexIds.get(h3Index)!;
+    const shift = this.maskShift(request.includeHighSpeed);
+    // Leave out delays, as they take ten times as long.
+    const args = [accessMode, maxAccessMins, maxChanges, shift, 0] as const;
+    const times: (number | null)[] = [];
+    for (const time of COMMUTE_TIME_OPTIONS[trip]) {
+      let longest = 0;
+      for (const pin of pinB ? [pinA, pinB] : [pinA]) {
+        const targets = this.resolveTargets(pin);
+        const { lookup } = this.queryPin(targets, trip, time, ...args);
+        longest = Math.max(longest, lookup(id).scheduledMins ?? Infinity);
+        yield;
+      }
+      times.push(Number.isFinite(longest) ? longest : null);
+    }
+    return times;
   }
 
   public explainHex(

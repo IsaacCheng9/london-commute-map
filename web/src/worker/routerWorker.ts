@@ -117,6 +117,7 @@ export function createRouterWorkerHandler(
     | undefined;
   let latestQuickTrips = 0;
   let ridesTimed = 0;
+  let latestByTime = 0;
   let snapshotNotice: string | undefined;
   let snapshotModes: readonly string[] | undefined;
   let drives: AccessTable | undefined;
@@ -269,7 +270,7 @@ export function createRouterWorkerHandler(
     const request =
       message.type === "COMPUTE_ISOCHRONE"
         ? message.payload
-        : message.type === "AREA_TRAVEL"
+        : "request" in message
           ? message.request
           : message;
     return "accessMode" in request ? request.accessMode : undefined;
@@ -292,6 +293,7 @@ export function createRouterWorkerHandler(
       const isochroneId =
         message.type === "COMPUTE_ISOCHRONE" ? message.payload.requestId : 0;
       latestIsochrone = isochroneId || latestIsochrone;
+      if (isochroneId) latestByTime = 0;
       const awaitsExtras = extras && needsExtras(message);
       const awaitsDrives =
         railEngine && !drives && getAccessMode(message) === "drive";
@@ -517,6 +519,24 @@ export function createRouterWorkerHandler(
           const figures = engine?.timeRide(args) ?? [];
           ridesTimed += 1;
           deps.postMessage({ type: "RIDE_TIMING_RESULT", requestId, figures });
+          return;
+        }
+
+        case "COMMUTE_BY_TIME": {
+          const { requestId, h3Index, request } = message;
+          const engine = selectEngine(request);
+          if (!(engine instanceof WasmEngine)) throw new Error("No timetable.");
+          latestByTime = requestId;
+          const searches = engine.commuteByTime(h3Index, request);
+          let step = searches.next();
+          for (; !step.done; step = searches.next()) {
+            // Answer other requests in between, and stop once out of date.
+            await new Promise((resolve) => setTimeout(resolve));
+            if (requestId !== latestByTime) return;
+          }
+          const times = step.value;
+          const edgeMins = engine.findTimetableEdge(request.trip);
+          deps.postMessage({ type: "COMMUTE_BY_TIME_RESULT", requestId, times, edgeMins });
           return;
         }
 

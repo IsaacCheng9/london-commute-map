@@ -3,6 +3,7 @@ import type { RideFigures, RideTimingArgs } from "./rideTiming";
 import type {
   AccessMode,
   AreaRoutesRequest,
+  CommuteByTime,
   AreaTravel,
   EngineSource,
   HexExplanation,
@@ -163,6 +164,7 @@ export class RouterWorkerClient {
     number,
     (figures: RideFigures) => void
   >();
+  private readonly byTimeSeq = new LatestWinsSequencer<CommuteByTime>();
   private readonly busesReadyListeners = new Set<(available: boolean) => void>();
   private extrasReadyListener?: ExtrasReadyListener;
 
@@ -326,6 +328,17 @@ export class RouterWorkerClient {
     return promise;
   }
 
+  /** Time an area's commute at each time on offer for the trip. */
+  public commuteByTime(
+    h3Index: string,
+    request: AreaRoutesRequest,
+  ): Promise<CommuteByTime> {
+    const requestId = this.allocateId();
+    const promise = this.byTimeSeq.enqueue(requestId);
+    this.worker.postMessage({ type: "COMMUTE_BY_TIME", requestId, h3Index, request });
+    return promise;
+  }
+
   /** Set what to do once the files left out of the first map are ready. */
   public onExtrasReady(listener: ExtrasReadyListener): void {
     this.extrasReadyListener = listener;
@@ -357,6 +370,7 @@ export class RouterWorkerClient {
     this.placesSeq.clear(err);
     this.lastTrainsSeq.clear(err);
     for (const id of [...this.ridePending.keys()]) this.finishRide(id);
+    this.byTimeSeq.clear(err);
   }
 
   private allocateId(): number {
@@ -447,6 +461,11 @@ export class RouterWorkerClient {
         return;
       }
 
+      case "COMMUTE_BY_TIME_RESULT": {
+        this.byTimeSeq.resolve(message.requestId, message);
+        return;
+      }
+
       case "ERROR": {
         const err = new Error(message.message);
         const initEntry = this.initPending.get(message.requestId);
@@ -465,6 +484,7 @@ export class RouterWorkerClient {
         this.placesSeq.reject(message.requestId, err);
         this.lastTrainsSeq.reject(message.requestId, err);
         this.finishRide(message.requestId);
+        this.byTimeSeq.reject(message.requestId, err);
       }
     }
   }

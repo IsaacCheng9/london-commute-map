@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   findTripStops,
   findViaStops,
+  findWindowEnd,
   hasTripsInWindow,
   readRouteStops,
   type RoutePattern,
@@ -47,6 +48,17 @@ describe("route stops", () => {
     ]);
 
     expect(findViaStops(routes, "R", 0, 2)).toEqual([1]);
+  });
+
+  it("finds when a window ends from the last train to start in it", async () => {
+    const routes = readRouteStops(await readGoldenTimetable());
+    expect(findWindowEnd(routes, MORNING)).toBe(481);
+    expect(findWindowEnd(routes, EVENING)).toBe(1001);
+    expect(findWindowEnd(routes, SATURDAY)).toBe(0);
+    // The last train here doesn't call at its first stop, and none starts later.
+    const trains = pattern([0, 1], [1190, 1300], [1260, 1300], [NONE, 1290]);
+    const mixed = new Map([["R", [trains, pattern([0, 1], [1255, 1299])]]]);
+    expect(findWindowEnd(mixed, MORNING)).toBe(1260);
   });
 
   it("finds trips by their window alone", async () => {

@@ -24,6 +24,7 @@ import {
   getRentForBand,
   isHomebound,
   resolveCommuteTimes,
+  type CommuteByTime,
   type CommuteTimes,
   type CrimeSummary,
   type EngineSource,
@@ -42,6 +43,7 @@ import {
   type TransitMode,
   type WeekdayTrip,
 } from "../worker/types";
+import { buildCommuteByTime } from "./commuteByTime";
 import { describeHome, type HomeView } from "./homeComparison";
 import {
   formatHousing,
@@ -260,6 +262,8 @@ export class HexInspectorCard {
   private readonly lastTrain = document.createElement("p");
   private homeView: HomeView = { home: null };
   private redrawHome?: () => void;
+  private commuteByTime: CommuteByTime | null | undefined = null;
+  private redrawByTime?: () => void;
   private readonly body = document.createElement("div");
   /** Keep these in the body too, so redrawing never loses a press or focus. */
   private readonly times = document.createElement("section");
@@ -452,6 +456,12 @@ export class HexInspectorCard {
   public setHome({ home, homeDetails }: HomeView): void {
     this.homeView = { home, homeDetails };
     this.redrawHome?.();
+  }
+
+  /** Chart these times in place, or none, or show that they are loading. */
+  public setCommuteByTime(times?: CommuteByTime | null): void {
+    this.commuteByTime = times;
+    this.redrawByTime?.();
   }
 
   public render(
@@ -880,6 +890,22 @@ export class HexInspectorCard {
     notice.textContent = explanation.reliabilityNotice;
     driverSection.append(notice);
 
+    const drawByTime = () => {
+      const title = `Other ${homebound ? "leaving" : "arrival"} times`;
+      const byTime = this.commuteByTime;
+      const hasNone = byTime?.times.every((mins) => mins === null);
+      if (byTime === null || hasNone) return new Text();
+      if (loading || !byTime) return this.loadingFold("by-time", title);
+      const chosen = resolvedTimes[homebound ? "eveningDepartMins" : "morningArriveMins"];
+      const parts = buildCommuteByTime(byTime, trip, chosen, pinB !== null);
+      return this.fold("by-time", title, parts);
+    };
+    let byTimeSection = drawByTime();
+    this.redrawByTime = () => {
+      const old = byTimeSection;
+      old.replaceWith((byTimeSection = drawByTime()));
+    };
+
     const { legs, pinBLegs = [], p90Mins, scheduledMins } = explanation;
     const isTooLate = p90Mins === null && scheduledMins !== null;
     if (isTooLate) {
@@ -904,6 +930,7 @@ export class HexInspectorCard {
       ? [
           this.loadingListings(),
           this.loadingFold("journey", journeysTitle),
+          byTimeSection,
           this.loadingFold("reliability", "Reliability", reliabilityLine),
           this.loadingFold("neighbourhood", "Neighbourhood"),
           this.loadingFold("crime", "Crime"),
@@ -926,6 +953,7 @@ export class HexInspectorCard {
               ...journeys,
             ],
           }),
+          byTimeSection,
           this.fold("reliability", "Reliability", {
             line: reliabilityLine,
             value: demo ? "Illustrative" : "",

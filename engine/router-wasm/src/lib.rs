@@ -71,8 +71,13 @@ impl SearchKey {
     }
 }
 
-/// Keep enough searches for two workplaces and every quick trip at once.
-const MAX_KEPT_SEARCHES: usize = 24;
+/// Keep enough for two dropped pins, each with a station and a bus stop, at all
+/// 13 times home, and for every quick trip.
+const MAX_KEPT_SEARCHES: usize = 72;
+
+/// Let searches with delays take room from quick ones only up to this many,
+/// enough for two such pins at 5 times of day.
+const MAX_DELAYED_SEARCHES: usize = 20;
 
 /// The journeys planned from every station, and how long they take.
 type SearchResult = (RaptorResult, MonteCarloStationResult);
@@ -153,8 +158,10 @@ impl WasmRouter {
         })
     }
 
-    /// Find the time from every station, unless a recent search did. Drop the
-    /// least recent search to make room.
+    /// Find the time from every station, unless a recent search did. To make
+    /// room, drop the oldest quick search without delays, as it is soon redone.
+    /// Once many have delays, drop the oldest of those, so that trying several
+    /// times of day leaves the quick ones ready.
     fn search(&self, key: SearchKey) -> Result<Rc<SearchResult>, String> {
         let mut kept = self.searches.borrow_mut();
         let entry = if let Some(found) = kept.iter().position(|(other, _)| *other == key) {
@@ -171,7 +178,13 @@ impl WasmRouter {
             )
             .map_err(|e| e.to_string())?;
             if kept.len() == MAX_KEPT_SEARCHES {
-                kept.remove(0);
+                let is_delayed = |(key, _): &(SearchKey, _)| key.num_draws > 0;
+                let delayed = kept.iter().filter(|search| is_delayed(search)).count();
+                let drop_delayed = delayed >= MAX_DELAYED_SEARCHES;
+                let oldest = kept
+                    .iter()
+                    .position(|search| is_delayed(search) == drop_delayed);
+                kept.remove(oldest.unwrap_or(0));
             }
             (key, Rc::new(result))
         };
@@ -989,7 +1002,7 @@ mod tests {
         WINDOW_WEEKDAY_PM, WalkTable,
     };
 
-    use super::{MAX_KEPT_SEARCHES, WasmRouter};
+    use super::{MAX_DELAYED_SEARCHES, MAX_KEPT_SEARCHES, SearchKey, WasmRouter};
 
     #[test]
     fn kept_searches_match_fresh_ones() {
@@ -1060,10 +1073,42 @@ mod tests {
         // A new walking limit needs no search, so only these four are kept.
         assert_eq!(router.searches.borrow().len(), 4);
 
-        for time in 541..541 + MAX_KEPT_SEARCHES as u16 {
+        // Fit two dropped pins at every time, and quick trips to 7 places with
+        // two stops each, beside these four.
+        const { assert!(MAX_KEPT_SEARCHES >= 4 + 2 * 2 * 13 + 7 * 2) };
+
+        // Drop the quick searches first, so an area's own stay ready.
+        let (slow, _) = router.searches.borrow()[0];
+        let quick_at = |time_mins| SearchKey {
+            time_mins,
+            num_draws: 0,
+            ..slow
+        };
+        let kept_keys = || -> Vec<SearchKey> {
+            let kept = router.searches.borrow();
+            kept.iter().map(|(key, _)| *key).collect()
+        };
+        let count_delayed = || kept_keys().iter().filter(|key| key.num_draws > 0).count();
+        for time_mins in 541..541 + MAX_KEPT_SEARCHES as u16 {
+            router.search(quick_at(time_mins)).unwrap();
+        }
+        assert_eq!(kept_keys().len(), MAX_KEPT_SEARCHES);
+        assert_eq!(count_delayed(), 4);
+
+        // Try 8 times of day with two dropped pins, then repeat a chart that
+        // was ready before. Nothing it needs may have gone.
+        let chart: Vec<SearchKey> = (0..2 * 2 * 13).map(|i| quick_at(700 + i)).collect();
+        for key in &chart {
+            router.search(*key).unwrap();
+        }
+        for time in 541..541 + 8 * 4 {
             map(&router, kgx, time, 30);
         }
-        assert_eq!(router.searches.borrow().len(), MAX_KEPT_SEARCHES);
+        assert_eq!(kept_keys().len(), MAX_KEPT_SEARCHES);
+        assert_eq!(count_delayed(), MAX_DELAYED_SEARCHES);
+        assert!(chart.iter().all(|key| kept_keys().contains(key)));
+        // Keep the latest with delays, as the map is showing them.
+        assert!((569..573).all(|time_mins| kept_keys().contains(&SearchKey { time_mins, ..slow })));
         assert!(explain(&router, fx.walks.num_hexes() as u32, kgx, None).is_err());
     }
 
