@@ -895,6 +895,37 @@ describe("area limits in the app", () => {
     expect(window.location.search).toBe("?access=drive&parking=0&overlay=total");
   });
 
+  it("uses the entered price in details and the comparison until Reset", async () => {
+    const { pinA, mode, trip } = createInitialAppState();
+    const driven = engine
+      .computeIsochrone({
+        ...{ requestId: 1, mode, trip, maxCutoffMins: 60 },
+        ...{ pinA, pinB: null, accessMode: "drive", maxAccessMins: 20 },
+      })
+      .cells.find((cell) => cell.accessMode === "drive")!.h3Index;
+    await start(`?access=drive&hex=${driven}&cmp=${driven}`);
+    el("#comparison-panel button").click();
+    await settle();
+    const shown = () =>
+      ["#inspector-card", "#comparison-panel"].map(
+        (id) => /Includes (\S+) parking/.exec(el(id).textContent!)?.[1],
+      );
+    expect(shown()).toEqual(["\u00a3173.33", "\u00a3173.33"]);
+    const box = [...document.querySelectorAll(".current-home__row")]
+      .find((row) => row.textContent.startsWith("Station parking"))!
+      .querySelector("input")!;
+    box.value = "6";
+    box.dispatchEvent(new Event("change"));
+    await settle();
+    expect(shown()).toEqual(["\u00a3130", "\u00a3130"]);
+
+    el(".header-action-btn--reset").click();
+    el('[data-access-mode="drive"]').click();
+    await settle();
+    expect(box.value).toBe("8");
+    expect(window.location.search).toBe("?access=drive");
+  });
+
   it("prices the routes that the limit on changes allows", async () => {
     await start("?overlay=total");
     const drawnTotals = () =>

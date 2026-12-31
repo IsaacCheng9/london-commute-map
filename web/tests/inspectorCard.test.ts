@@ -117,6 +117,24 @@ describe("HexInspectorCard access mode copy", () => {
 
   });
 
+  it("says what a drive includes and leaves out, in both directions", () => {
+    const container = document.createElement("aside");
+    const card = new HexInspectorCard(container, () => {});
+    const drive = { accessMode: "drive", pinAAccessMode: "drive" } as const;
+    const exp = makeExplanation({ ...drive, walkMins: 11 });
+    const rows = () =>
+      [...container.querySelectorAll(".leg-item")].map((row) => row.textContent);
+    const left = "Leaves out traffic on the day and whether the car park is full.";
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm");
+    expect(rows()[0]).toBe(
+      `Drive to Hatfield11 minIncludes 5 min to park and walk in. ${left}`,
+    );
+    card.render(exp, "p90", "evening", PIN_A, null, "wasm");
+    expect(rows().at(-1)).toBe(
+      `Drive home from Hatfield11 minIncludes 5 min to walk to the car. ${left}`,
+    );
+  });
+
   it("compares a high-speed route with the normal one", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});

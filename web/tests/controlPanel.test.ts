@@ -267,10 +267,21 @@ describe("ControlPanel mobile bottom sheet", () => {
         maxCutoffMins: 30,
         includeBuses: false,
         includeHighSpeed: false,
+        parkingGbp: 5,
       },
       EMPTY_SUMMARY,
     );
     expect(count.textContent).toBe("");
+    const drive = { accessMode: "drive", maxAccessMins: 20 } as const;
+    panel.update({ ...state, ...drive, parkingGbp: 5 }, EMPTY_SUMMARY);
+    expect(count.textContent).toBe("2 changed");
+    // Another setting that changes must not replace a half-typed price.
+    const box = [...container.querySelectorAll(".current-home__row")]
+      .find((row) => row.textContent.startsWith("Station parking"))!
+      .querySelector("input")!;
+    box.value = "7.";
+    panel.update({ ...state, ...drive, parkingGbp: 5, maxChanges: 1 }, EMPTY_SUMMARY);
+    expect(box.value).toBe("7.");
   });
 
   it("opens the section to name a quick trip place that was just added", () => {
