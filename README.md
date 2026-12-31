@@ -10,7 +10,7 @@ Try it at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/).
 
 Say where you work, and it colours every area by the journey from door to door. Choose an area to see the route, what a month there costs and what the neighbourhood is like.
 
-![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Blackheath are on the right: 42 minutes on a typical day, 49 on a bad day and £1,857 a month.](https://github.com/user-attachments/assets/f902971d-c364-4a91-881c-ffbc85553d60)
+![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Clapham Common are on the right, with its commute, monthly cost and neighbourhood open: 31 minutes on a typical day, 34 on a bad day and £2,242 a month.](https://github.com/user-attachments/assets/c34d7a32-9b17-4086-a113-2cff004edcb3)
 
 **Contents:**
 
