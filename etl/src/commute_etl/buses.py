@@ -46,25 +46,23 @@ from commute_etl.transxchange import (
 from commute_etl.walks import (
     H3_RESOLUTION,
     MAX_HEXES,
+    Station,
+    WalkGraph,
     WalksTable,
-    haversine_m,
+    compute_walks_between,
+    compute_walks_table,
+    extract_walk_graph,
     validate_walks_table,
     write_walks_bin,
 )
 
 BUS_MODE_CODE = MODES["bus"]
-BUS_OWN_HEX_WALK_MINS = 2
-BUS_NEIGHBOUR_HEX_WALK_MINS = 4
-BUS_RAIL_TRANSFER_MAX_M = 400.0
+# Longest walk from home to a bus, between buses, and between a bus and a train.
+BUS_MAX_WALK_MINS = 15
 BUS_RAIL_TRANSFER_MIN_MINS = 2
-BUS_BUS_TRANSFER_MAX_M = 300.0
 BUS_BUS_TRANSFER_MIN_MINS = 4
-BUS_BUS_MAX_NEIGHBOURS = 6
 
-_WALK_M_PER_MIN = 80.0
-_WALK_DETOUR = 1.3
 _MAX_TRANSFER_MINS = 255
-_EARTH_RADIUS_M = 6_371_008.8
 
 _SUNDAY_POST_MIDNIGHT_CUTOFF_S = 3 * 3600
 
@@ -1199,60 +1197,6 @@ def parse_tfl_bus_network(
     )
 
 
-class _SpatialBucketIndex:
-    """Fixed-grid spatial bucket index for fast bounded radius queries."""
-
-    def __init__(
-        self,
-        coords: Sequence[tuple[float, float]],
-        bucket_radius_m: float,
-    ) -> None:
-        self._coords = coords
-        self._cell_deg = math.degrees(max(bucket_radius_m, 1.0) / _EARTH_RADIUS_M)
-        self._inv_cell = 1.0 / self._cell_deg
-        self._buckets: dict[tuple[int, int], list[int]] = {}
-        for idx, (lat, lon) in enumerate(coords):
-            key = (
-                math.floor(lat * self._inv_cell),
-                math.floor(lon * self._inv_cell),
-            )
-            self._buckets.setdefault(key, []).append(idx)
-
-    def query_within(
-        self,
-        lat: float,
-        lon: float,
-        max_dist_m: float,
-    ) -> list[tuple[int, float]]:
-        """Return all `(index, distance_m)` entries within `max_dist_m`."""
-        if not self._buckets:
-            return []
-
-        lat_deg_radius = math.degrees(max_dist_m / _EARTH_RADIUS_M)
-        max_abs_lat = min(89.99, abs(lat) + lat_deg_radius)
-        cos_lat = max(math.cos(math.radians(max_abs_lat)), 1e-6)
-        lon_deg_radius = lat_deg_radius / cos_lat
-
-        d_lat = max(1, math.ceil(lat_deg_radius / self._cell_deg))
-        d_lon = max(1, math.ceil(lon_deg_radius / self._cell_deg))
-
-        center_lat = math.floor(lat * self._inv_cell)
-        center_lon = math.floor(lon * self._inv_cell)
-
-        matches: list[tuple[int, float]] = []
-        for c_lat in range(center_lat - d_lat, center_lat + d_lat + 1):
-            for c_lon in range(center_lon - d_lon, center_lon + d_lon + 1):
-                bucket = self._buckets.get((c_lat, c_lon))
-                if not bucket:
-                    continue
-                for idx in bucket:
-                    n_lat, n_lon = self._coords[idx]
-                    dist_m = haversine_m(lat, lon, n_lat, n_lon)
-                    if dist_m <= max_dist_m:
-                        matches.append((idx, dist_m))
-        return matches
-
-
 def _lookup_bus_delay_profile_id(
     window_mask: int,
     profiles: Mapping[tuple[str, int], int],
@@ -1269,9 +1213,52 @@ def _format_bus_route_name(line: str) -> str:
     return f"Bus {cleaned}"
 
 
+def _useful_walks(
+    walks: Sequence[Mapping[int, float]], first_bus_stop: int, routes: Sequence[Route]
+) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
+    """Choose one stop of each bus route for each place near it.
+
+    Walking to any other hardly ever saves time, and the search takes far longer
+    with all of those walks. Change between buses at the nearest stop. For a
+    train, allow for the ride too, as leaving the bus early and walking can beat
+    staying on in traffic. The times of the first trip will do, as they change
+    little through the day.
+
+    Args:
+        walks: For each bus stop, the seconds to each place near it.
+        first_bus_stop: Stop ID of the first bus stop. Lower ones are stations.
+        routes: Bus routes with their trips.
+
+    Returns:
+        Pairs of a place and the stop to board at, then of a place and the stop
+        to alight at.
+    """
+    to_board: set[tuple[int, int]] = set()
+    to_alight: set[tuple[int, int]] = set()
+    for route in routes:
+        trip = route.trips[0]
+        board: dict[int, tuple[float, float, int]] = {}
+        alight: dict[int, tuple[float, float, int]] = {}
+        for i, stop in enumerate(route.stops):
+            can_board = i < len(route.stops) - 1 and trip.departures[i] != NOT_SERVED
+            can_alight = i > 0 and trip.arrivals[i] != NOT_SERVED
+            for place, walk in walks[stop - first_bus_stop].items():
+                ride_secs = 60 if place < first_bus_stop else 0
+                if can_board:
+                    choice = (walk - ride_secs * trip.departures[i], walk, stop)
+                    board[place] = min(choice, board.get(place, choice))
+                if can_alight:
+                    choice = (walk + ride_secs * trip.arrivals[i], walk, stop)
+                    alight[place] = min(choice, alight.get(place, choice))
+        to_board.update((place, stop) for place, (_, _, stop) in board.items())
+        to_alight.update((place, stop) for place, (_, _, stop) in alight.items())
+    return to_board, to_alight
+
+
 def build_buses_timetable(
     rail_stop_times: pl.DataFrame,
     bus_network: ParsedBusNetwork,
+    graph: WalkGraph,
     *,
     delay_profiles: Mapping[tuple[str, int], int] | Mapping[str, int] | None = None,
 ) -> tuple[bytes, int, int, int]:
@@ -1284,16 +1271,17 @@ def build_buses_timetable(
 
     Transfers include:
       - All baseline rail transfers (with shifted rail platform stop IDs)
-      - Direct `bus <-> rail platform` (`<= 400 m`,
-        `max(2, ceil(d * 1.3 / 80)) + platform_access_mins`)
-      - Direct `bus <-> rail entrance` (`<= 400 m`,
-        `max(2, ceil(d * 1.3 / 80))`)
-      - `bus <-> bus` (`<= 300 m`, nearest 6 neighbours,
-        `max(4, ceil(d * 1.3 / 80))`)
+      - Direct `bus <-> rail entrance` (walk along real streets, at least 2 min)
+      - Direct `bus <-> rail platform` (the same walk plus platform access)
+      - `bus <-> bus` (walk along real streets, at least 4 min)
+
+    Leave out walks of more than 15 minutes, and those to or from a stop where
+    another on the same route is better.
 
     Args:
         rail_stop_times: Baseline rail stop times DataFrame.
         bus_network: Parsed H3-clustered London bus network.
+        graph: Streets and paths to walk along.
         delay_profiles: Optional `(line, window_mask) -> profile_id` mapping.
 
     Returns:
@@ -1375,42 +1363,25 @@ def build_buses_timetable(
     ]
     bus_coords = [(cluster.lat, cluster.lon) for cluster in clusters]
 
-    rail_index = _SpatialBucketIndex(rail_coords, BUS_RAIL_TRANSFER_MAX_M)
-    bus_index = _SpatialBucketIndex(bus_coords, BUS_BUS_TRANSFER_MAX_M)
-
-    for bus_idx, cluster in enumerate(clusters):
-        bus_stop = n_rail + bus_idx
-
-        # Bus <-> rail entrance and direct bus <-> rail platform transfers.
-        for rail_idx, dist_m in rail_index.query_within(
-            cluster.lat, cluster.lon, BUS_RAIL_TRANSFER_MAX_M
-        ):
-            base_mins = max(
-                BUS_RAIL_TRANSFER_MIN_MINS,
-                math.ceil(dist_m * _WALK_DETOUR / _WALK_M_PER_MIN),
-            )
-            _add_transfer(bus_stop, rail_idx, base_mins)
-            _add_transfer(rail_idx, bus_stop, base_mins)
-            for platform_stop, access_mins in rail.platforms[rail_idx]:
-                plat_mins = base_mins + access_mins
-                _add_transfer(bus_stop, platform_stop, plat_mins)
-                _add_transfer(platform_stop, bus_stop, plat_mins)
-
-        # Bus <-> bus transfers (nearest 6 neighbours within 300 m).
-        nearby_buses = [
-            (other_idx, dist_m)
-            for other_idx, dist_m in bus_index.query_within(
-                cluster.lat, cluster.lon, BUS_BUS_TRANSFER_MAX_M
-            )
-            if other_idx != bus_idx
-        ]
-        nearby_buses.sort(key=lambda pair: (pair[1], pair[0]))
-        for other_idx, dist_m in nearby_buses[:BUS_BUS_MAX_NEIGHBOURS]:
-            bus_mins = max(
-                BUS_BUS_TRANSFER_MIN_MINS,
-                math.ceil(dist_m * _WALK_DETOUR / _WALK_M_PER_MIN),
-            )
-            _add_transfer(bus_stop, n_rail + other_idx, bus_mins)
+    # List places in the order of their stop IDs.
+    walks = compute_walks_between(
+        graph, bus_coords, [*rail_coords, *bus_coords], BUS_MAX_WALK_MINS
+    )
+    to_board, to_alight = _useful_walks(walks, n_rail, bus_routes)
+    for bus_stop, reached in enumerate(walks, n_rail):
+        for place, secs in reached.items():
+            walk_mins = math.ceil(secs / 60)
+            if place >= n_rail:
+                if (place, bus_stop) in to_board and (bus_stop, place) in to_alight:
+                    mins = max(BUS_BUS_TRANSFER_MIN_MINS, walk_mins)
+                    _add_transfer(place, bus_stop, mins)
+                continue
+            walk_mins = max(BUS_RAIL_TRANSFER_MIN_MINS, walk_mins)
+            for rail_stop, access_mins in [(place, 0), *rail.platforms[place]]:
+                if (place, bus_stop) in to_alight:
+                    _add_transfer(bus_stop, rail_stop, walk_mins + access_mins)
+                if (place, bus_stop) in to_board:
+                    _add_transfer(rail_stop, bus_stop, walk_mins + access_mins)
 
     transfers = [
         (from_stop, to_stop, mins)
@@ -1421,81 +1392,38 @@ def build_buses_timetable(
     return payload, n_rail, len(bus_routes), len(ordered_bus_trips)
 
 
-def merge_bus_walks_table(
-    base_walks: WalksTable,
-    bus_h3_indices: Sequence[int],
-) -> WalksTable:
-    """Merge baseline rail `WalksTable` with H3 bus cluster 1-ring walks.
-
-    Preserves all baseline rail walk edges (`0..N_rail-1`) verbatim and appends
-    `N_bus` bus cluster station entries (`N_rail..N_rail+N_bus-1`), each with a
-    `2 min` edge to its own H3 hex and `4 min` edges to its immediate 1-ring H3
-    neighbours (`h3.grid_disk(cell, 1)`).
+def merge_bus_walks_table(base_walks: WalksTable, bus_walks: WalksTable) -> WalksTable:
+    """List the walks to bus stops after those to rail stations.
 
     Args:
-        base_walks: Baseline rail `WalksTable` (`num_stations == N_rail`).
-        bus_h3_indices: Strictly ascending H3 Res-9 integer indices for the bus
-            clusters (`len == N_bus`).
+        base_walks: Walks to each rail station, which stay the same.
+        bus_walks: Walks to each bus stop cluster.
 
     Returns:
-        Validated merged `WalksTable` with `num_stations = N_rail + N_bus`.
+        One table with the stations first and then the bus stops.
 
     Raises:
-        ValueError: If `bus_h3_indices` is not strictly ascending or the merged
-            hex union exceeds `MAX_HEXES` (65535).
+        ValueError: If the two cover more than `MAX_HEXES` (65535) hexes.
     """
-    prev = -1
-    for idx, cell_int in enumerate(bus_h3_indices):
-        if cell_int <= prev:
-            raise ValueError(
-                "bus_h3_indices must be strictly ascending and unique "
-                f"(index {idx}: {cell_int} <= {prev})"
-            )
-        prev = cell_int
-
-    bus_disks: list[list[tuple[int, int]]] = []
-    all_hexes_set = set(base_walks.hex_h3_indices)
-    for cell_int in bus_h3_indices:
-        cell_str = h3.int_to_str(cell_int)
-        ring_edges: list[tuple[int, int]] = []
-        for neighbour_str in h3.grid_disk(cell_str, 1):
-            nb_int = h3.str_to_int(neighbour_str)
-            mins = (
-                BUS_OWN_HEX_WALK_MINS
-                if nb_int == cell_int
-                else BUS_NEIGHBOUR_HEX_WALK_MINS
-            )
-            ring_edges.append((nb_int, mins))
-            all_hexes_set.add(nb_int)
-        bus_disks.append(ring_edges)
-
-    if len(all_hexes_set) > MAX_HEXES:
+    tables = (base_walks, bus_walks)
+    hexes = sorted({cell for table in tables for cell in table.hex_h3_indices})
+    if len(hexes) > MAX_HEXES:
         raise ValueError(
-            f"Merged bus walk H3 hex count {len(all_hexes_set)} exceeds "
-            f"u16 limit ({MAX_HEXES})"
+            f"Merged bus walk H3 hex count {len(hexes)} exceeds u16 limit ({MAX_HEXES})"
         )
-
-    all_hexes = tuple(sorted(all_hexes_set))
-    hex_to_id = {cell_int: idx for idx, cell_int in enumerate(all_hexes)}
-
-    # Baseline hex_h3_indices is strictly ascending, so IDs stay sorted.
-    old_to_new = [hex_to_id[cell_int] for cell_int in base_walks.hex_h3_indices]
-    edge_hex_ids: list[int] = [old_to_new[hex_id] for hex_id in base_walks.edge_hex_ids]
-    edge_walk_mins: list[int] = list(base_walks.edge_walk_mins)
-    offsets: list[int] = list(base_walks.station_edge_offsets)
-
-    for ring_edges in bus_disks:
-        mapped = sorted((hex_to_id[nb_int], mins) for nb_int, mins in ring_edges)
-        for hex_id, mins in mapped:
-            edge_hex_ids.append(hex_id)
-            edge_walk_mins.append(mins)
-        offsets.append(len(edge_hex_ids))
-
+    new_ids = {cell: idx for idx, cell in enumerate(hexes)}
     merged = WalksTable(
-        hex_h3_indices=all_hexes,
-        station_edge_offsets=tuple(offsets),
-        edge_hex_ids=tuple(edge_hex_ids),
-        edge_walk_mins=tuple(edge_walk_mins),
+        hex_h3_indices=tuple(hexes),
+        station_edge_offsets=(
+            *base_walks.station_edge_offsets,
+            *(base_walks.num_edges + end for end in bus_walks.station_edge_offsets[1:]),
+        ),
+        edge_hex_ids=tuple(
+            new_ids[table.hex_h3_indices[old_id]]
+            for table in tables
+            for old_id in table.edge_hex_ids
+        ),
+        edge_walk_mins=base_walks.edge_walk_mins + bus_walks.edge_walk_mins,
     )
     validate_walks_table(merged)
     return merged
@@ -1508,6 +1436,7 @@ def build_buses_snapshot(
     saturday: date,
     rail_stop_times: pl.DataFrame,
     base_walks: WalksTable,
+    osm_path: Path | Sequence[Path],
     delay_profiles: Mapping[tuple[str, int], int] | Mapping[str, int] | None = None,
     timetable_out: Path | None = None,
     walks_out: Path | None = None,
@@ -1522,6 +1451,7 @@ def build_buses_snapshot(
         saturday: Ordinary Saturday date.
         rail_stop_times: Baseline rail stop-times DataFrame.
         base_walks: Baseline rail `WalksTable` (`num_stations == N_rail`).
+        osm_path: OSM file or files with the streets to walk along.
         delay_profiles: Optional `(line, window_mask) -> profile_id` mapping.
         timetable_out: Optional output file path for `timetable_buses.bin`.
         walks_out: Optional output file path for `h3_walks_buses.bin`.
@@ -1537,9 +1467,11 @@ def build_buses_snapshot(
         saturday=saturday,
         max_workers=max_workers,
     )
+    graph = extract_walk_graph(osm_path)
     timetable_bytes, n_rail, num_bus_routes, num_bus_trips = build_buses_timetable(
         rail_stop_times,
         bus_network,
+        graph,
         delay_profiles=delay_profiles,
     )
     if base_walks.num_stations != n_rail:
@@ -1547,10 +1479,17 @@ def build_buses_snapshot(
             f"Baseline walks station count ({base_walks.num_stations}) does not "
             f"match rail entrance count ({n_rail})"
         )
-    walks_table = merge_bus_walks_table(
-        base_walks,
-        [cluster.h3_index for cluster in bus_network.clusters],
+    bus_stops = [
+        Station(idx, cluster.lat, cluster.lon)
+        for idx, cluster in enumerate(bus_network.clusters)
+    ]
+    bus_walks = compute_walks_table(
+        graph,
+        bus_stops,
+        max_walk_mins=BUS_MAX_WALK_MINS,
+        mapped_cells=base_walks.hex_h3_indices,
     )
+    walks_table = merge_bus_walks_table(base_walks, bus_walks.table)
     if timetable_out is not None:
         timetable_out.parent.mkdir(parents=True, exist_ok=True)
         timetable_out.write_bytes(timetable_bytes)

@@ -6,6 +6,7 @@ import io
 import math
 import struct
 import zipfile
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -16,11 +17,9 @@ import pytest
 
 from commute_etl import buses
 from commute_etl.buses import (
-    BUS_BUS_MAX_NEIGHBOURS,
     BUS_BUS_TRANSFER_MIN_MINS,
+    BUS_MAX_WALK_MINS,
     BUS_MODE_CODE,
-    BUS_NEIGHBOUR_HEX_WALK_MINS,
-    BUS_OWN_HEX_WALK_MINS,
     BUS_RAIL_TRANSFER_MIN_MINS,
     BusCluster,
     ClusteredBusTrip,
@@ -41,9 +40,10 @@ from commute_etl.snapshot import parse_timetable_binary
 from commute_etl.timetable import NO_DELAY_PROFILE, NOT_SERVED, build_timetable
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
 from commute_etl.walks import (
+    WalkGraph,
     WalksTable,
     deserialize_walks_bin,
-    haversine_m,
+    pack_walk_graph,
     serialize_walks_bin,
 )
 
@@ -267,6 +267,72 @@ def _decode_timetable_full(data: bytes) -> dict[str, Any]:
         "arrivals": arrivals,
         "departures": departures,
         "transfers": transfers,
+    }
+
+
+# King's Cross in `_sample_rail_stop_times`, where `_street` starts.
+_KX_LAT, _KX_LON = 51.5308, -0.1238
+
+
+def _north(metres: float) -> tuple[float, float]:
+    """Find the point this far north of King's Cross."""
+    return _KX_LAT + math.degrees(metres / 6_371_008.8), _KX_LON
+
+
+def _street(*links: tuple[float, float, float]) -> WalkGraph:
+    """Build streets from (start, end, minutes), in metres north of the station."""
+    ends = sorted({metres for start, end, _ in links for metres in (start, end)})
+    ids = {metres: idx for idx, metres in enumerate(ends)}
+    return pack_walk_graph(
+        pl.DataFrame(
+            [(ids[metres], *_north(metres), True) for metres in ends],
+            schema=["id", "lat", "lon", "street"],
+            orient="row",
+        ),
+        pl.DataFrame(
+            [
+                (ids[a], ids[b], mins * 60.0)
+                for start, end, mins in links
+                for a, b in ((start, end), (end, start))
+            ],
+            schema=["start", "end", "secs"],
+            orient="row",
+        ),
+        ways_parsed=1,
+    )
+
+
+def _bus_net(
+    stops_at: list[float], routes: dict[str, tuple[int, ...]]
+) -> ParsedBusNetwork:
+    """Build bus stops north of King's Cross, and one trip for each route."""
+    return ParsedBusNetwork(
+        clusters=tuple(
+            BusCluster(1000 + i, f"Stop {i} (Bus)", *_north(metres))
+            for i, metres in enumerate(stops_at)
+        ),
+        trips=tuple(
+            ClusteredBusTrip(
+                line=line,
+                window_mask=WINDOW_WEEKDAY_AM,
+                cluster_indices=stops,
+                arrivals=tuple(480 + 5 * i for i in range(len(stops))),
+                departures=tuple(480 + 5 * i for i in range(len(stops))),
+            )
+            for line, stops in routes.items()
+        ),
+        lines=tuple(routes),
+    )
+
+
+def _bus_walks(net: ParsedBusNetwork, graph: WalkGraph) -> dict[tuple[int, int], int]:
+    """Return the minutes between bus stops, numbered as in `net`."""
+    payload, n_rail, _, _ = build_buses_timetable(_sample_rail_stop_times(), net, graph)
+    bus_stops = range(n_rail, n_rail + len(net.clusters))
+    return {
+        (a - n_rail, b - n_rail): mins
+        for (a, b), mins in _decode_timetable_full(payload)["transfers"].items()
+        if a in bus_stops and b in bus_stops
     }
 
 
@@ -1046,18 +1112,17 @@ def test_build_buses_timetable_layout_transfers_and_delay_profiles() -> None:
     rail_bytes, _ = build_timetable(rail_stop_times)
     rail_decoded = _decode_timetable_full(rail_bytes)
 
-    # Create 3 bus clusters:
-    # - Near King's Cross (~50 m away -> <= 400 m)
-    # - Near Angel (~1.3 km from King's Cross -> > 400 m)
-    # - 150 m from the first bus cluster (<= 300 m bus<->bus AND <= 400 m to KX)
-    c_kx_1_hex = h3.str_to_int(h3.latlng_to_cell(51.5311, -0.1235, 9))
-    c_kx_2_hex = h3.str_to_int(h3.latlng_to_cell(51.5322, -0.1235, 9))
-    c_far_hex = h3.str_to_int(h3.latlng_to_cell(51.5450, -0.0750, 9))
+    # Put two stops up the street from King's Cross, and one far from it.
+    kx1, kx2, far = _north(50), _north(420), (51.5450, -0.0750)
+    c_kx_1_hex, c_kx_2_hex, c_far_hex = (
+        h3.str_to_int(h3.latlng_to_cell(*place, 9)) for place in (kx1, kx2, far)
+    )
+    graph = _street((0, 50, 0.7), (50, 420, 5.2))
     raw_clusters = sorted(
         [
-            BusCluster(c_kx_1_hex, "King's Cross Road (Bus)", 51.5311, -0.1235),
-            BusCluster(c_kx_2_hex, "Pentonville Road (Bus)", 51.5322, -0.1235),
-            BusCluster(c_far_hex, "Dalston (Bus)", 51.5450, -0.0750),
+            BusCluster(c_kx_1_hex, "King's Cross Road (Bus)", *kx1),
+            BusCluster(c_kx_2_hex, "Pentonville Road (Bus)", *kx2),
+            BusCluster(c_far_hex, "Dalston (Bus)", *far),
         ],
         key=lambda c: c.h3_index,
     )
@@ -1100,6 +1165,7 @@ def test_build_buses_timetable_layout_transfers_and_delay_profiles() -> None:
     payload, n_rail, num_bus_routes, num_bus_trips = build_buses_timetable(
         rail_stop_times,
         bus_net,
+        graph,
         delay_profiles=profile_map,
     )
     assert n_rail == 2
@@ -1145,154 +1211,173 @@ def test_build_buses_timetable_layout_transfers_and_delay_profiles() -> None:
     bus_far = 2 + far_idx
     transfers = dec["transfers"]
 
-    d_kx1 = haversine_m(51.5311, -0.1235, 51.5308, -0.1238)
-    expected_base = max(BUS_RAIL_TRANSFER_MIN_MINS, math.ceil(d_kx1 * 1.3 / 80.0))
-    # King's Cross Victoria platform access is 4 mins.
-    assert transfers[bus_kx1, kx_ent] == expected_base
-    assert transfers[kx_ent, bus_kx1] == expected_base
-    assert transfers[bus_kx1, kx_plat] == expected_base + 4
-    assert transfers[kx_plat, bus_kx1] == expected_base + 4
+    # Allow at least 2 minutes to the entrance, and 4 more to the Victoria line.
+    assert transfers[bus_kx1, kx_ent] == BUS_RAIL_TRANSFER_MIN_MINS
+    assert transfers[kx_ent, bus_kx1] == BUS_RAIL_TRANSFER_MIN_MINS
+    assert transfers[bus_kx1, kx_plat] == BUS_RAIL_TRANSFER_MIN_MINS + 4
+    assert transfers[kx_plat, bus_kx1] == BUS_RAIL_TRANSFER_MIN_MINS + 4
+    assert transfers[bus_kx2, kx_ent] == 6
+    assert transfers[bus_kx2, kx_plat] == 6 + 4
+    # Nobody walks on up the street to board a bus that stops nearer.
+    assert (kx_plat, bus_kx2) not in transfers
 
-    # Far bus cluster (> 400 m) must NOT transfer to King's Cross.
-    assert (bus_far, kx_ent) not in transfers
-    assert (bus_far, kx_plat) not in transfers
-
-    # Bus <-> bus transfer within 300 m.
-    d_bus = haversine_m(51.5311, -0.1235, 51.5322, -0.1235)
-    expected_bus_walk = max(BUS_BUS_TRANSFER_MIN_MINS, math.ceil(d_bus * 1.3 / 80.0))
-    assert transfers[bus_kx1, bus_kx2] == expected_bus_walk
-    assert transfers[bus_kx2, bus_kx1] == expected_bus_walk
-    assert (bus_kx1, bus_far) not in transfers
+    # No street links Dalston to the rest.
+    bus_transfers = {pair for pair in transfers if bus_far in pair}
+    assert bus_transfers == set()
 
     # Without delay profiles, bus trips fall back to NO_DELAY_PROFILE.
-    payload_no_delays, _, _, _ = build_buses_timetable(rail_stop_times, bus_net)
+    payload_no_delays, _, _, _ = build_buses_timetable(rail_stop_times, bus_net, graph)
     dec_no_delays = _decode_timetable_full(payload_no_delays)
     assert all(p == NO_DELAY_PROFILE for p in dec_no_delays["trip_delay_profiles"])
 
 
-def test_build_buses_timetable_caps_bus_to_bus_transfers_at_nearest_6() -> None:
-    """Cap outgoing bus->bus transfers at the nearest 6 neighbours within 300 m."""
-    rail_stop_times = _sample_rail_stop_times()
-    # Place 1 centre cluster + 8 nearby clusters all within 250 m (distinct coords).
-    center_lat, center_lon = 51.4500, -0.0500
-    coords: list[tuple[float, float]] = [(center_lat, center_lon)]
-    for k in range(8):
-        angle = (2.0 * math.pi * k) / 8.0
-        dist_m = 60.0 + k * 20.0
-        dlat = (dist_m * math.cos(angle)) / 111_111.0
-        dlon = (dist_m * math.sin(angle)) / (
-            111_111.0 * math.cos(math.radians(center_lat))
-        )
-        coords.append((center_lat + dlat, center_lon + dlon))
-
-    clusters = tuple(
-        BusCluster(
-            h3_index=1000 + i,
-            name=f"Stop {i} (Bus)",
-            lat=lat,
-            lon=lon,
-        )
-        for i, (lat, lon) in enumerate(coords)
-    )
-    bus_net = ParsedBusNetwork(
-        clusters=clusters,
-        trips=(
-            ClusteredBusTrip(
-                line="1",
-                window_mask=WINDOW_WEEKDAY_AM,
-                cluster_indices=(0, 1),
-                arrivals=(480, 485),
-                departures=(480, 485),
-            ),
-        ),
-        lines=("1",),
+def test_bus_changes_follow_real_streets() -> None:
+    """Time walks along streets, with a minimum of 4 minutes and a limit of 15."""
+    # Only a long way round links the first two stops, which are 50 m apart.
+    graph = _street((0, 50, 12), (0, 100, 1), (50, 150, 2), (150, 200, 14.5))
+    net = _bus_net(
+        [0, 50, 100, 200], {"1": (0, 1), "2": (1, 2), "3": (2, 3), "4": (3, 0)}
     )
 
-    payload, n_rail, _, _ = build_buses_timetable(rail_stop_times, bus_net)
-    dec = _decode_timetable_full(payload)
-    center_stop = n_rail
-    outgoing = [
-        to_stop
-        for (from_stop, to_stop) in dec["transfers"]
-        if from_stop == center_stop and n_rail <= to_stop < n_rail + len(clusters)
+    walks = _bus_walks(net, graph)
+
+    assert walks[0, 1] == walks[1, 0] == 12
+    assert walks[0, 2] == BUS_BUS_TRANSFER_MIN_MINS
+    assert walks[1, 2] == 13
+    assert not any(3 in pair for pair in walks)
+    assert max(walks.values()) <= BUS_MAX_WALK_MINS
+
+
+def test_bus_changes_skip_farther_stops_of_the_same_route() -> None:
+    """Keep the nearest stop of each route and direction, however many there are."""
+    graph = _street(*((100 * i, 100 * (i + 1), 1) for i in range(10)))
+    # Route A ends at stop 0. Route B calls at 1, 2 and 9, and 3 to 8 each have
+    # a route of their own.
+    own = {f"C{i}": (i, 9) for i in range(3, 9)}
+    net = _bus_net([100 * i for i in range(10)], {"A": (9, 0), "B": (1, 2, 9), **own})
+
+    walks = _bus_walks(net, graph)
+
+    # Board route B at stop 1, not 2. Only stop 9 has route A.
+    assert [stop for stop in range(1, 10) if (0, stop) in walks] == [1, *range(3, 10)]
+    assert walks[0, 8] == 8
+    # Nobody can leave a bus where its route starts.
+    assert (3, 4) not in walks
+
+
+def test_trains_connect_with_the_quickest_stop_of_each_route() -> None:
+    """Walk to or from a farther stop if that beats staying on in traffic."""
+    # Walk 1, 4 or 7 minutes to the station from stops 5 minutes apart by bus.
+    graph = _street((0, 100, 1), (100, 500, 3), (500, 900, 3))
+    net = _bus_net([100, 500, 900], {"In": (2, 1, 0), "Out": (0, 1, 2)})
+    # Don't go by the times of a trip that skips the quickest stop.
+    afternoon = [
+        replace(
+            trip,
+            window_mask=WINDOW_SATURDAY_AFTERNOON,
+            arrivals=(trip.arrivals[0], NOT_SERVED, trip.arrivals[2]),
+            departures=(trip.departures[0], NOT_SERVED, trip.departures[2]),
+        )
+        for trip in net.trips
     ]
-    assert len(outgoing) == BUS_BUS_MAX_NEIGHBOURS
-    # Must be the 6 closest clusters (indices 1..6, stop IDs n_rail+1..n_rail+6).
-    assert sorted(outgoing) == [n_rail + i for i in range(1, 7)]
+    net = replace(net, trips=(*net.trips, *afternoon))
+
+    payload, n_rail, _, _ = build_buses_timetable(_sample_rail_stop_times(), net, graph)
+
+    decoded = _decode_timetable_full(payload)
+    station = decoded["stop_names"].index("King's Cross St. Pancras")
+    quickest, bus_stops = n_rail + 1, range(n_rail, n_rail + 3)
+    walks = {
+        (start, end): mins
+        for (start, end), mins in decoded["transfers"].items()
+        if (start == station and end in bus_stops)
+        or (start in bus_stops and end == station)
+    }
+    assert walks == {(quickest, station): 4, (station, quickest): 4}
 
 
-def test_merge_bus_walks_table_preserves_rail_and_adds_bus_one_ring() -> None:
-    """Preserve baseline rail walk edges verbatim and add 2m/4m bus 1-ring."""
-    rail_hex_a = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
-    rail_hex_b = h3.str_to_int(h3.latlng_to_cell(51.5282, -0.1337, 9))
-    rail_hexes = tuple(sorted((rail_hex_a, rail_hex_b)))
-    base_walks = WalksTable(
-        hex_h3_indices=rail_hexes,
+def test_merge_bus_walks_table_lists_bus_stops_after_stations() -> None:
+    """Keep the walks to stations the same, and add those to bus stops."""
+    rail = WalksTable(
+        hex_h3_indices=(10, 30),
         station_edge_offsets=(0, 1, 2),
-        edge_hex_ids=(rail_hexes.index(rail_hex_a), rail_hexes.index(rail_hex_b)),
+        edge_hex_ids=(0, 1),
         edge_walk_mins=(0, 5),
     )
+    bus = WalksTable(
+        hex_h3_indices=(20, 30),
+        station_edge_offsets=(0, 2, 3),
+        edge_hex_ids=(0, 1, 1),
+        edge_walk_mins=(3, 14, 6),
+    )
 
-    bus_hex_1 = h3.str_to_int(h3.latlng_to_cell(51.5462, -0.0754, 9))
-    bus_hex_2 = h3.str_to_int(h3.latlng_to_cell(51.5014, -0.1419, 9))
-    bus_hexes = tuple(sorted((bus_hex_1, bus_hex_2)))
+    merged = merge_bus_walks_table(rail, bus)
 
-    merged = merge_bus_walks_table(base_walks, bus_hexes)
-    round_tripped = deserialize_walks_bin(serialize_walks_bin(merged))
-    assert round_tripped == merged
-
-    assert merged.num_stations == base_walks.num_stations + len(bus_hexes)
-    # Rail station edges preserved verbatim.
-    for sid in range(base_walks.num_stations):
-        assert merged.station_edges(sid) == base_walks.station_edges(sid)
-
-    # Each bus cluster has 2 min to own hex and 4 min to all 6 1-ring neighbours.
-    for idx, cell_int in enumerate(bus_hexes):
-        edges = dict(merged.station_edges(base_walks.num_stations + idx))
-        expected_disk = {
-            h3.str_to_int(nb) for nb in h3.grid_disk(h3.int_to_str(cell_int), 1)
-        }
-        assert set(edges) == expected_disk
-        assert edges[cell_int] == BUS_OWN_HEX_WALK_MINS
-        for nb in expected_disk - {cell_int}:
-            assert edges[nb] == BUS_NEIGHBOUR_HEX_WALK_MINS
-
-    # Reject unsorted bus_h3_indices.
-    with pytest.raises(ValueError, match="strictly ascending"):
-        merge_bus_walks_table(base_walks, (bus_hexes[1], bus_hexes[0]))
+    assert deserialize_walks_bin(serialize_walks_bin(merged)) == merged
+    assert merged.hex_h3_indices == (10, 20, 30)
+    assert [merged.station_edges(stop) for stop in range(merged.num_stations)] == [
+        [(10, 0)],
+        [(30, 5)],
+        [(20, 3), (30, 14)],
+        [(30, 6)],
+    ]
 
 
 def test_merge_bus_walks_table_rejects_exceeding_max_hexes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reject merged bus walks whose hex union exceeds MAX_HEXES."""
-    rail_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
-    base_walks = WalksTable(
-        hex_h3_indices=(rail_hex,),
-        station_edge_offsets=(0, 1),
-        edge_hex_ids=(0,),
-        edge_walk_mins=(0,),
+    rail, bus = (
+        WalksTable(
+            hex_h3_indices=(cell,),
+            station_edge_offsets=(0, 1),
+            edge_hex_ids=(0,),
+            edge_walk_mins=(0,),
+        )
+        for cell in (10, 20)
     )
-    bus_hex = h3.str_to_int(h3.latlng_to_cell(51.5462, -0.0754, 9))
-    monkeypatch.setattr(buses, "MAX_HEXES", 4)
+    monkeypatch.setattr(buses, "MAX_HEXES", 1)
 
     with pytest.raises(ValueError, match="exceeds u16 limit"):
-        merge_bus_walks_table(base_walks, (bus_hex,))
+        merge_bus_walks_table(rail, bus)
 
 
-def test_build_buses_snapshot_writes_validated_files(tmp_path: Path) -> None:
+def _write_osm(path: Path) -> Path:
+    """Write one street past the King's Cross stops, ending 2 km north."""
+    path.write_text(
+        '<osm version="0.6"><node id="1" lat="51.5308" lon="-0.1238"/>'
+        '<node id="2" lat="51.5322" lon="-0.1238"/>'
+        '<node id="3" lat="51.5372" lon="-0.1238"/>'
+        '<node id="4" lat="51.5488" lon="-0.1238"/>'
+        '<way id="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/>'
+        '<tag k="highway" v="residential"/></way></osm>',
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_build_buses_snapshot_writes_validated_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Build timetable_buses.bin and h3_walks_buses.bin end-to-end."""
+    # Outside London, areas are only mapped if they have homes or if the walks
+    # to stations cover them.
+    monkeypatch.setattr("commute_etl.walks.in_london", lambda *_: False)
     archive = _write_nested_tfl_archive(
         tmp_path / "tfl.zip",
         {"tfl_40-38-_-y05-1.xml": _bus_xml(line="38")},
     )
     rail_stop_times = _sample_rail_stop_times()
-    rail_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    rail_hex, north_hex, far_hex = (
+        h3.str_to_int(h3.latlng_to_cell(lat, -0.1238, 9))
+        for lat in (51.5308, 51.5372, 51.5488)
+    )
+    walk_mins = {rail_hex: 0, north_hex: 9, far_hex: 25}
     base_walks = WalksTable(
-        hex_h3_indices=(rail_hex,),
-        station_edge_offsets=(0, 1, 1),
-        edge_hex_ids=(0,),
-        edge_walk_mins=(0,),
+        hex_h3_indices=tuple(sorted(walk_mins)),
+        station_edge_offsets=(0, 3, 3),
+        edge_hex_ids=(0, 1, 2),
+        edge_walk_mins=tuple(walk_mins[cell] for cell in sorted(walk_mins)),
     )
     tt_out = tmp_path / "out" / "timetable_buses.bin"
     walks_out = tmp_path / "out" / "h3_walks_buses.bin"
@@ -1303,6 +1388,7 @@ def test_build_buses_snapshot_writes_validated_files(tmp_path: Path) -> None:
         saturday=SATURDAY,
         rail_stop_times=rail_stop_times,
         base_walks=base_walks,
+        osm_path=_write_osm(tmp_path / "map.osm"),
         timetable_out=tt_out,
         walks_out=walks_out,
     )
@@ -1313,6 +1399,9 @@ def test_build_buses_snapshot_writes_validated_files(tmp_path: Path) -> None:
     assert result.num_bus_lines == 1
     assert result.walks_table.num_stations == 2 + 3
     assert deserialize_walks_bin(walks_out.read_bytes()) == result.walks_table
+    bus_walks = [dict(result.walks_table.station_edges(stop)) for stop in (2, 3, 4)]
+    assert any(north_hex in walks for walks in bus_walks)
+    assert not any(far_hex in walks for walks in bus_walks)
     header = parse_timetable_binary(tt_out.read_bytes())
     assert header.num_stops == 2 + 3 + 2
     assert header.route_modes == (0, BUS_MODE_CODE)
@@ -1342,4 +1431,5 @@ def test_build_buses_snapshot_rejects_base_walks_station_count_mismatch(
             saturday=SATURDAY,
             rail_stop_times=_sample_rail_stop_times(),
             base_walks=wrong_walks,
+            osm_path=_write_osm(tmp_path / "map.osm"),
         )

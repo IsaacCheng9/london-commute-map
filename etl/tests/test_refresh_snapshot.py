@@ -2859,7 +2859,7 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
     assert f"`{SNAPSHOT_CYCLES_FILE}`" in summary
 
 
-@pytest.mark.parametrize("mode", ["cycles", "drives"])
+@pytest.mark.parametrize("mode", ["buses", "cycles", "drives"])
 def test_cli_build_flag_and_walks_bin_conflict(
     tmp_path: Path,
     mode: str,

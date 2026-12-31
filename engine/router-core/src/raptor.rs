@@ -3,7 +3,8 @@
 //! Of the journeys that reach work in the 30 minutes up to the chosen time,
 //! people take the shortest, or the one that arrives last if two are equal.
 //! They also take one that arrives sooner if it still saves time after waiting
-//! at work for those minutes to start, though that wait counts for nothing.
+//! at work for those minutes to start, or equals a journey that arrives exactly
+//! then, though that wait counts for nothing.
 //! With none of either, they take the last one to leave. Trips home mirror
 //! this: the shortest that leaves work in the 30 minutes from the chosen time,
 //! or later if it saves time, or else the first one home. On a simulated day
@@ -19,7 +20,9 @@
 //! Changing at a stop needs a minimum time ([`SAME_STOP_RAIL_TRANSFER_MINS`]
 //! between rail or tram routes, [`SAME_STOP_BUS_TRANSFER_MINS`] when either
 //! service is a `Bus` or `RiverBus`). Walks between stops, the start and the
-//! end need no extra time, and one walk never follows another.
+//! end need no extra time, and one walk never follows another. That includes
+//! the walk from home to a stop, which the caller adds: people can only walk on
+//! from a stop without services, such as a station entrance, to a train or boat.
 
 use std::fmt;
 use std::ops::{BitAnd, BitOr, Not};
@@ -512,8 +515,10 @@ impl<const N: usize> Labels for [Planned; N] {
 }
 
 const NO_RIDE: u32 = u32::MAX;
-/// Marks a queued walk, which is ready for a ride of either kind.
+/// Marks a queued walk between rides, which is ready for a ride of either kind.
 const WALK: u16 = 2;
+/// Marks a queued walk that people can also start (or end) their journey with.
+const FIRST_WALK: u16 = 3;
 
 /// How soon a stop reaches the workplace in the current minute, by rail (0) or
 /// by bus or boat (1).
@@ -595,6 +600,11 @@ pub(crate) struct Search<'a> {
     finish: Vec<u16>,
     /// Whether each stop has rail trips, and buses or boats.
     kinds: Vec<[bool; 2]>,
+    /// Walks that someone could take before boarding at each stop: where from,
+    /// the kind of walk and its minutes. The first list says where each stop's
+    /// start.
+    walk_starts: Vec<u32>,
+    walks: Vec<(u16, u16, u8)>,
     calls: Vec<Call>,
     runs: Vec<Run>,
     /// Planned minutes on the search's clock.
@@ -652,6 +662,8 @@ impl<'a> Search<'a> {
             limit,
             finish: vec![UNREACHABLE; num_stops],
             kinds: vec![[false; 2]; num_stops],
+            walk_starts: Vec::new(),
+            walks: Vec::new(),
             calls: Vec::new(),
             runs: Vec::new(),
             leave: vec![UNREACHABLE; num_stops],
@@ -670,6 +682,7 @@ impl<'a> Search<'a> {
             query.window_mask,
             query.max_rounds.clamp(1, DEFAULT_MAX_ROUNDS).into(),
         );
+        search.list_walks();
         search
     }
 
@@ -729,8 +742,8 @@ impl<'a> Search<'a> {
             .finish
             .iter()
             .map(|&walk| {
-                (walk != UNREACHABLE).then_some(Choice {
-                    leave: goal.saturating_sub(walk),
+                (walk == 0).then_some(Choice {
+                    leave: goal,
                     arrive: rank_end(goal),
                     rides: 0,
                     ride: NO_RIDE,
@@ -773,11 +786,20 @@ impl<'a> Search<'a> {
         }
         result.rides.shrink_to_fit();
         if has_days {
+            // Count walks from a stop too, or late trains to it are left out.
+            for (stop, at) in latest.clone().into_iter().enumerate() {
+                let (peers, walks) = search.walks_to(stop as u16);
+                for (&peer, &walk) in peers.iter().zip(walks) {
+                    let latest = &mut latest[usize::from(peer)];
+                    *latest = at.saturating_sub(walk.into()).max(*latest);
+                }
+            }
             search.open = if N == RIDES {
                 Open::AnyRides(search.keep_useful_calls(&steps, &pass, &latest))
             } else {
                 Open::UpTo(search.keep_useful_calls(&steps, &pass, &latest))
             };
+            search.list_walks();
             if !to_work {
                 search.limit = goal;
             }
@@ -822,6 +844,34 @@ impl<'a> Search<'a> {
                 offer(stop, journey);
             },
         );
+    }
+
+    /// Return whether people can walk between `home`, where their journey starts
+    /// (or ends), and `stop`, as well as between their home and `home`.
+    fn can_walk_on(&self, home: u16, stop: u16) -> bool {
+        let modes = |stop: u16| {
+            let routes = self.timetable.routes_at_stop(stop.into()).iter();
+            routes.map(|&route| self.timetable.route_transit_mode(route.into()))
+        };
+        modes(home).len() == 0 && modes(stop).all(|mode| mode != TransitMode::Bus)
+    }
+
+    /// List the walks to each stop, leaving out those from a stop where nobody
+    /// starts or gets off.
+    fn list_walks(&mut self) {
+        self.walks.clear();
+        self.walk_starts = vec![0];
+        for stop in 0..self.kinds.len() as u16 {
+            let (peers, walks) = self.walks_to(stop);
+            for (&peer, &walk) in peers.iter().zip(walks) {
+                if self.can_walk_on(peer, stop) {
+                    self.walks.push((peer, FIRST_WALK, walk));
+                } else if self.kinds[usize::from(peer)] != [false; 2] {
+                    self.walks.push((peer, WALK, walk));
+                }
+            }
+            self.walk_starts.push(self.walks.len() as u32);
+        }
     }
 
     /// Return the stops with a walk to `stop`, in the direction of the search.
@@ -962,7 +1012,8 @@ impl<'a> Search<'a> {
         let mut open = vec![L::NEVER; self.leave.len()];
         for (stop, &leave) in self.leave.iter().enumerate() {
             if leave != UNREACHABLE {
-                self.reach_from(&mut open, stop as u16, L::within(leave, 1));
+                let can_walk = |peer| self.can_walk_on(stop as u16, peer);
+                self.reach_from(&mut open, stop as u16, L::within(leave, 1), can_walk);
             }
         }
         if !to_work {
@@ -1030,15 +1081,23 @@ impl<'a> Search<'a> {
     }
 
     /// Lower the first minute that people could be at `stop`, and at each stop
-    /// within a walk of it.
-    fn reach_from<L: DayLabels>(&self, open: &mut [L], stop: u16, at: L) {
+    /// that they can walk on to.
+    fn reach_from<L: DayLabels>(
+        &self,
+        open: &mut [L],
+        stop: u16,
+        at: L,
+        can_walk: impl Fn(u16) -> bool,
+    ) {
         let (peers, walks) = match self.mode {
             QueryMode::ArriveBy => self.timetable.transfers_from(stop.into()),
             QueryMode::DepartAfter => self.timetable.transfers_to(stop.into()),
         };
         open[usize::from(stop)].lower(at);
         for (&peer, &walk) in peers.iter().zip(walks) {
-            open[usize::from(peer)].lower(at.after(walk.into()));
+            if can_walk(peer) {
+                open[usize::from(peer)].lower(at.after(walk.into()));
+            }
         }
     }
 
@@ -1055,7 +1114,7 @@ impl<'a> Search<'a> {
                 // have walked, and one walk never follows another, so only
                 // people getting off can walk on from here.
                 let at = late[run].ridden().after(step.at) | allowed;
-                self.reach_from(open, step.stop, at);
+                self.reach_from(open, step.stop, at, |_| true);
             }
             if step.run & RUN_BOARD != 0 && leads[run].is_set().0 {
                 let can_catch = L::all(step.at + MAX_CATCH_UP_MINS).at_least(open[stop]);
@@ -1115,7 +1174,16 @@ impl<'a> Search<'a> {
         let last = leave.iter().copied().min().unwrap_or(0);
         let mut ends: Vec<u16> = (0..=self.limit).collect();
         if self.mode == QueryMode::ArriveBy {
-            // Find when people who leave as planned arrive.
+            // Find when people who leave as planned arrive. Nobody planned to
+            // arrive before the first of them, so don't tell sooner times apart.
+            let planned = leave
+                .iter()
+                .zip(arrive)
+                .filter(|(at, _)| **at != UNREACHABLE);
+            let soonest = planned.map(|(_, &arrive)| arrive).min().unwrap_or(0);
+            for end in &mut ends {
+                *end = soonest.max(*end);
+            }
             found.fill(UNREACHABLE);
             self.sweep(
                 steps,
@@ -1132,8 +1200,9 @@ impl<'a> Search<'a> {
                 },
             );
             for (stop, found) in found.iter_mut().enumerate() {
-                let (leave, walk) = (leave[stop], self.finish[stop]);
-                *found = match (*found).min(leave.saturating_add(walk)) {
+                let leave = leave[stop];
+                *found = match *found {
+                    _ if self.finish[stop] == 0 => 0,
                     _ if leave == UNREACHABLE => UNREACHABLE,
                     NEVER.. => UNREACHABLE,
                     at => at.max(arrive[stop]) - leave,
@@ -1170,8 +1239,10 @@ impl<'a> Search<'a> {
             );
             for (stop, found) in found.iter_mut().enumerate() {
                 let (leave, arrive) = (leave[stop], arrive[stop]);
-                let at = (*found).max(arrive.saturating_sub(self.finish[stop]));
-                *found = if leave == UNREACHABLE || at + MAX_LATE_HOME_MINS < leave {
+                let at = *found;
+                *found = if self.finish[stop] == 0 {
+                    0
+                } else if leave == UNREACHABLE || at + MAX_LATE_HOME_MINS < leave {
                     UNREACHABLE
                 } else {
                     arrive - at.min(leave)
@@ -1296,13 +1367,14 @@ impl<'a> Search<'a> {
                             }
                             // Nobody can change here, so only people who set
                             // off nearby can use it.
-                            Some(at) => reached(to, at, &labels),
-                            None => {}
+                            Some(at) if slot == FIRST_WALK => reached(to, at, &labels),
+                            _ => {}
                         }
                     };
-                    let (peers, walks) = self.walks_to(step.stop);
-                    for (&peer, &walk) in peers.iter().zip(walks) {
-                        offer(peer, WALK, walk.into());
+                    let start = self.walk_starts[usize::from(step.stop)] as usize;
+                    let end = self.walk_starts[usize::from(step.stop) + 1] as usize;
+                    for &(peer, slot, walk) in &self.walks[start..end] {
+                        offer(peer, slot, walk.into());
                     }
                     if spreads {
                         let kinds = self.kinds[usize::from(step.stop)];
@@ -1344,10 +1416,12 @@ fn settle<L: Labels>(
 ) {
     for (stop, slot, labels) in due.drain(..) {
         let onward = &mut stops[usize::from(stop)].onward;
-        if slot == WALK {
+        if slot >= WALK {
             onward[0].lower(labels);
             onward[1].lower(labels);
-            reached(stop, now, &labels);
+            if slot == FIRST_WALK {
+                reached(stop, now, &labels);
+            }
         } else {
             onward[usize::from(slot)].lower(labels);
         }

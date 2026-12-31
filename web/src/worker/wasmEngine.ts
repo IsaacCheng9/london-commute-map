@@ -1895,7 +1895,7 @@ export class WasmEngine {
     const maxAccessMins = clampMaxAccessMins(request.maxAccessMins, accessMode);
     const id = this.getCellTable(accessMode).hexIds.get(h3Index)!;
     const shift = this.maskShift(request.includeHighSpeed);
-    // Leave out delays, as they take ten times as long.
+    // Leave out delays, as they take over ten times as long.
     const args = [accessMode, maxAccessMins, maxChanges, shift, 0] as const;
     const times: (number | null)[] = [];
     for (const time of COMMUTE_TIME_OPTIONS[trip]) {

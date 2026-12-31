@@ -2441,6 +2441,10 @@ def refresh_snapshot(
         raise ValueError(
             "--build-drives cannot be combined with --walks-bin (requires OSM input)"
         )
+    if build_buses and walks_bin is not None:
+        raise ValueError(
+            "--build-buses cannot be combined with --walks-bin (requires OSM input)"
+        )
     _parse_tfl_r2_fallback_spec(tfl_r2_fallback)
     resolved_tfl_r2_key = _normalize_tfl_r2_key(tfl_r2_key)
     tfl_archive_spec = (

@@ -1656,7 +1656,9 @@ class TestMultiOsmExtracts:
     ) -> None:
         """Keep London whole, but only places with homes elsewhere."""
 
-        def walk_north(lat: float, lon: float, road: str) -> tuple[set[int], int]:
+        def walk_north(
+            lat: float, lon: float, road: str, mapped_cells: Sequence[int] = ()
+        ) -> tuple[set[int], int]:
             """Map a station on a 2 km road, and find an area well along it."""
             nodes = [_offset_lat_m(lat, 100.0 * step) for step in range(21)]
             osm = _write_osm_xml(
@@ -1670,7 +1672,9 @@ class TestMultiOsmExtracts:
                 + f'<tag k="highway" v="{road}"/></way>',
             )
             table = walks.compute_walks_table(
-                walks.extract_walk_graph(osm), [walks.Station(0, lat, lon)]
+                walks.extract_walk_graph(osm),
+                [walks.Station(0, lat, lon)],
+                mapped_cells=mapped_cells,
             ).table
             along = h3.str_to_int(h3.latlng_to_cell(nodes[12], lon, 9))
             return set(table.hex_h3_indices), along
@@ -1681,8 +1685,12 @@ class TestMultiOsmExtracts:
         assert along in mapped
         mapped, along = walk_north(*hatfield, "residential")
         assert along in mapped
-        mapped, _ = walk_north(*hatfield, "tertiary")
-        assert mapped == {h3.str_to_int(h3.latlng_to_cell(*hatfield, 9))}
+        mapped, along = walk_north(*hatfield, "tertiary")
+        station = h3.str_to_int(h3.latlng_to_cell(*hatfield, 9))
+        assert mapped == {station}
+        # Keep the walk to a bus from an area that a London station put there.
+        mapped, _ = walk_north(*hatfield, "tertiary", mapped_cells=[along, 1])
+        assert mapped == {station, along}
 
         # A lone lane in a field is not a place to live, but a village is.
         lane, *around = h3.grid_disk(h3.latlng_to_cell(*hatfield, 9), 1)
@@ -2676,3 +2684,27 @@ class TestCycleMode:
         """Reject unsupported access_mode and invalid access_overhead_mins."""
         with pytest.raises(ValueError, match=match):
             walks._validate_parameters(**kwargs)  # type: ignore[arg-type]
+
+
+def test_compute_walks_between_times_real_streets_both_ways() -> None:
+    """Add the walk to the nearest street at each end, and leave out far places."""
+    # Points 1 and 3 are close, but the only street between them goes by 2.
+    graph = _graph(
+        {1: (51.5, -0.1), 2: (51.52, -0.1), 3: (51.5005, -0.1)},
+        {
+            1: [(2, 300.0)],
+            2: [(1, 300.0), (3, 240.0)],
+            3: [(2, 240.0)],
+        },
+    )
+    places = [(51.5, -0.1), (51.52, -0.1), (51.5005, -0.1), (51.52, -0.0995), (52, 0)]
+    speed_mps = walks.DEFAULT_WALK_SPEED_KMH / 3.6
+    aside = walks.haversine_m(*places[1], *places[3]) / speed_mps
+
+    found = walks.compute_walks_between(graph, places, places, 9)
+
+    assert found[0] == pytest.approx({0: 0, 1: 300, 2: 540, 3: 300 + aside})
+    assert found[2] == pytest.approx({0: 540, 1: 240, 2: 0, 3: 240 + aside})
+    assert found[3][0] == pytest.approx(found[0][3])
+    assert found[4] == {}
+    assert 2 not in walks.compute_walks_between(graph, places, places, 8)[0]
