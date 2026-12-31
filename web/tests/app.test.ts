@@ -27,6 +27,7 @@ import {
   type WorkerResponse,
 } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
+import { readStylesCss } from "./readStylesCss";
 
 const engine = new LondonDemoEngine();
 const h3Index = engine.getStationHex("hatfield")!;
@@ -555,6 +556,8 @@ describe("application routing and map interactions", () => {
     const { payload } = next("COMPUTE_ISOCHRONE");
     expect(payload.pinA).toMatchObject({ lat: 51.47, lng: -0.454 });
     expect(features()).toHaveLength(0);
+    // No button names a dropped pin, so its name stays in view.
+    expect(el(".snap-caption").className).toBe("snap-caption");
     expect(el("#inspector-card").hidden).toBe(true);
     await reply({
       type: "ERROR",
@@ -1310,11 +1313,14 @@ describe("application routing and map interactions", () => {
   });
 
   it("shows a caption for a preset only if its station has another name", async () => {
+    const repeated = () => el(".snap-caption").classList.contains("is-repeat");
     for (const [chip, caption, repeats] of [
       [1, "Bank", true],
       [3, "Soho (via Tottenham Court Road)", false],
     ] as const) {
       el(`.hub-chip:nth-child(${chip})`).click();
+      // Decide before the times arrive, so that nothing below moves.
+      expect(repeated()).toBe(repeats);
       const { payload } = next("COMPUTE_ISOCHRONE");
       const result = engine.computeIsochrone(payload);
       await reply({
@@ -1326,8 +1332,12 @@ describe("application routing and map interactions", () => {
         },
       });
       expect(el(".snap-caption").textContent).toBe(caption);
-      expect(el(".snap-caption").classList.contains("is-repeat")).toBe(repeats);
+      expect(repeated()).toBe(repeats);
     }
+    // Screen readers still need it, as the buttons only change colour.
+    expect(await readStylesCss()).toMatch(
+      /\.sr-only,\s*\.control-panel \.is-repeat \{/,
+    );
   });
 
   it("sets Workplace B from search in two-workplace mode and guards inspect while loading", async () => {

@@ -1431,11 +1431,14 @@ export class ControlPanel {
       state.resolvedPinA,
       state.coupleMode ? "Workplace A" : null,
     );
-    // The chosen button already names a preset.
+    // The chosen button already names a preset, unless its station is called
+    // something else. Go by the preset, so that nothing moves while it loads.
+    const hub = OFFICE_HUBS.find(({ id }) => id === state.pinA.hubId);
     this.pinASnapEl.classList.toggle(
       "is-repeat",
-      Boolean(state.pinA.hubId) &&
-        this.pinASnapEl.textContent === state.pinA.label,
+      hub !== undefined &&
+        this.pinASnapEl.textContent === hub.name &&
+        hub.timetableStation.startsWith(hub.name),
     );
 
     this.officeWalkA.update(state.pinA);
