@@ -1792,22 +1792,19 @@ function bootstrap(): void {
     if (retained.length === state.comparedHexIds.length) {
       return;
     }
-    const nextExplanations: Record<string, HexExplanation> = {};
-    for (const id of getComparedHexIds(retained)) {
-      const existing = state.comparedExplanations[id];
-      if (existing) {
-        nextExplanations[id] = existing;
-      }
-    }
+    keepComparedHexes(retained);
+  }
+
+  /** Drop details nothing shows now, so that they are asked for again later. */
+  function keepComparedHexes(comparedHexIds: readonly string[]): void {
+    const needed = getComparedHexIds(comparedHexIds);
     for (const id of comparedExplanationRevisions.keys()) {
-      if (!nextExplanations[id]) {
-        comparedExplanationRevisions.delete(id);
-      }
+      if (!needed.includes(id)) comparedExplanationRevisions.delete(id);
     }
-    setState({
-      comparedHexIds: retained,
-      comparedExplanations: nextExplanations,
-    });
+    const kept = Object.entries(state.comparedExplanations).filter(([id]) =>
+      needed.includes(id),
+    );
+    setState({ comparedHexIds, comparedExplanations: Object.fromEntries(kept) });
     if (countCompared() === 0) setState({ comparisonOpen: false });
     refreshOpenInspector();
   }
@@ -1816,21 +1813,7 @@ function bootstrap(): void {
     if (!state.comparedHexIds.includes(h3Index)) {
       return;
     }
-    const nextIds = state.comparedHexIds.filter((id) => id !== h3Index);
-    const nextExplanations: Record<string, HexExplanation> = {};
-    for (const id of getComparedHexIds(nextIds)) {
-      const existing = state.comparedExplanations[id];
-      if (existing) {
-        nextExplanations[id] = existing;
-      }
-    }
-    if (!nextExplanations[h3Index]) comparedExplanationRevisions.delete(h3Index);
-    setState({
-      comparedHexIds: nextIds,
-      comparedExplanations: nextExplanations,
-    });
-    if (countCompared() === 0) setState({ comparisonOpen: false });
-    refreshOpenInspector();
+    keepComparedHexes(state.comparedHexIds.filter((id) => id !== h3Index));
     refreshControlPanel();
   }
 

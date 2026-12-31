@@ -492,6 +492,21 @@ describe("flats in the app", () => {
     expect(row("est-total")[0]).toContain("travel");
   });
 
+  it("asks again for a flat's details after unpinning another area", async () => {
+    store([flatIn(hexA)]);
+    await start(`?hex=${hexB}&cmp=${hexB}`);
+    el(".comparison-toggle").click();
+    await answerAll();
+    const before = row("est-total")[0];
+    expect(before).toContain("travel");
+    el(".comparison-toggle").click();
+    // Unpin it from its details, while the comparison is closed.
+    el(".inspector-card__compare").click();
+    el(".comparison-toggle").click();
+    await answerAll();
+    expect(row("est-total")).toEqual([before]);
+  });
+
   it("adds a flat by searching for its place", async () => {
     await start();
     el(".flats-section .pin-drop-btn").click();
