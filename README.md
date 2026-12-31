@@ -79,7 +79,7 @@ Every hexagon on the map is an [H3 resolution-9](https://h3geo.org) cell (roughl
    - `5 min` for Hampstead (the deepest Tube station at 58.5 m, with lift-only access)
 
    The 4–5 minute deep-hub tiers apply from the next published snapshot; the current live snapshot (`2026-12-29-v4`) predates that change, so King's Cross exit still shows 3 minutes in the screenshot above.
-3. **Train and bus legs plus transfers** – the Rust RAPTOR engine searches the real timetable across weekday morning (06:00–10:00), weekday evening (16:00–21:00), Saturday afternoon (12:00–14:00) and late Saturday (22:30–03:00) windows, allowing up to 4 transit legs. Connections follow these transfer rules:
+3. **Train and bus legs plus transfers** – the Rust RAPTOR engine searches the real timetable across weekday morning (06:00–10:00), weekday evening (16:00–22:30), Saturday afternoon (12:00–14:00) and late Saturday (22:30–03:00) windows, allowing up to 4 transit legs. Connections follow these transfer rules:
 
    | Transfer type | Rule |
    | --- | --- |

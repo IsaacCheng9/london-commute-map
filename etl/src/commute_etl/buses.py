@@ -985,7 +985,7 @@ def parse_tfl_bus_network(
     directory of `.xml` files. Deduplicates each bus line separately for
     weekdays, Saturday afternoon, late Saturday, and Sunday post-midnight to
     its latest active XML file, filters trips to weekday AM (`06:00-10:00`),
-    weekday PM (`16:00-21:00`), Saturday afternoon (`12:00-14:00`), and
+    weekday PM (`16:00-22:30`), Saturday afternoon (`12:00-14:00`), and
     Saturday late (`22:30-03:00`, including Sunday `00:00-03:00` shifted
     `+1440`), snaps stops to H3 Res-9 cells, and collapses consecutive calls
     in the same H3 cell (keeping first arrival and last departure, dropping

@@ -54,13 +54,13 @@ MAX_STOP_TIME_MINS = 28 * 60
 
 # Time windows, matching the WINDOW_* constants in engine/router-core. A trip
 # belongs to a window if any of it runs between the two times. The evening
-# runs late so that journeys starting at 19:00 can finish. The afternoon only
-# has to cover quick trips of up to two hours that arrive by 14:00.
+# runs late so that long journeys home from 19:30 can finish on a bad day. The
+# afternoon only has to cover quick trips of up to two hours that arrive by 14:00.
 WINDOWS = (
     # (mask, service day, start, end)
     (WINDOW_WEEKDAY_AM, "weekday", 6 * 60, 10 * 60),
     (WINDOW_SATURDAY_LATE, "saturday", 22 * 60 + 30, 27 * 60),
-    (WINDOW_WEEKDAY_PM, "weekday", 16 * 60, 21 * 60),
+    (WINDOW_WEEKDAY_PM, "weekday", 16 * 60, 22 * 60 + 30),
     (WINDOW_SATURDAY_AFTERNOON, "saturday", 12 * 60, 14 * 60),
 )
 
