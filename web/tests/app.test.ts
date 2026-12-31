@@ -4167,7 +4167,7 @@ describe("station access mode and max access time app wiring", () => {
 
   describe("while the cycling, crime and neighbourhood files load", () => {
     /** Open the page, and return a way to answer its search if it is held. */
-    const start = async (query: string, hold = false) => {
+    const start = async (query: string, hold = false, change = {}) => {
       vi.resetModules();
       requests.length = 0;
       listeners.clear();
@@ -4202,7 +4202,7 @@ describe("station access mode and max access time app wiring", () => {
             engineSource: "wasm",
             cells: result.cells
               .filter((cell) => cell.h3Index === h3Index)
-              .map(({ crimeRatePer1k: _, ...cell }) => cell),
+              .map(({ crimeRatePer1k: _, ...cell }) => ({ ...cell, ...change })),
           },
         });
       };
@@ -4326,6 +4326,20 @@ describe("station access mode and max access time app wiring", () => {
       menu.value = "parks";
       menu.dispatchEvent(new Event("change"));
       expect(keys()).not.toContain("not known");
+    });
+
+    it.each([
+      ["is outside a limit", "&rent=800", {}],
+      [
+        "has no route",
+        "",
+        { scheduledMins: null, p50Mins: null, p90Mins: null },
+      ],
+    ])("leaves out 'not known' if the only area without a figure %s", async (_, limit, change) => {
+      await start(`?overlay=quiet${limit}`, false, change);
+      await arrive(42);
+      expect(features()[0]!.aspect).toBe(-1);
+      expect(el(".legend-keys").textContent).not.toContain("not known");
     });
 
     it("draws walking times once if the cycling file failed", async () => {
