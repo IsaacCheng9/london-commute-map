@@ -4468,7 +4468,7 @@ select:focus-visible {
   }
 }
 
-/* Put each cross under its name, so three long names fit without breaking. */
+/* Put each cross under its name, so three long names rarely break. */
 @media (max-width: 480px) {
   tr:has(.comparison-col ~ .comparison-col ~ .comparison-col) {
     .comparison-col__head {

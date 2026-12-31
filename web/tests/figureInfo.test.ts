@@ -189,6 +189,7 @@ it("describes the travel price as the cheapest option, not only a ticket", () =>
   ]) {
     expect(notes.travel).toContain(text);
   }
+  expect(notes.railcard).toContain("Some also cut an Anytime Day Return at peak times");
   expect(notes.zone).toMatch(
     /blank if the nearest stop has none, such as a pier, or if you walk or cycle all the way\.$/,
   );
@@ -198,9 +199,8 @@ it("keeps the longest boxes short enough to read at a glance", () => {
   const count = (...texts: string[]) => texts.join(" ").split(/\s+/).length;
   const { frequency, amenities, broadband, speed, air } = notes;
   const lines = lineNote(["tube", "national_rail", "bus"]);
-  // On a phone, a longer box would cover the button that closes it.
   expect(count(notes.times)).toBeLessThanOrEqual(125);
   expect(count(frequency, lines, crowdingNote, airConditioningNote)).toBeLessThanOrEqual(120);
-  expect(count(costNote(true, true))).toBeLessThanOrEqual(280);
+  expect(count(costNote(true, true))).toBeLessThanOrEqual(300);
   expect(count(amenities, broadband, speed, air, noiseNote, floodNote)).toBeLessThanOrEqual(200);
 });

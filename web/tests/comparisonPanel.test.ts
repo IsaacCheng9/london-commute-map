@@ -1785,6 +1785,7 @@ describe("ComparisonPanel explanations", () => {
     expect(group("Neighbourhood").textContent).toBe(
       "NeighbourhoodPark / Shop / Gym \u00b7 School / GP / Hospital \u00b7 Gigabit / Air",
     );
+    expect(group("Neighbourhood").getAttribute("aria-label")).toBe("Neighbourhood");
     expect(group("Journey").getAttribute("aria-expanded")).toBe("false");
 
     group("Journey").focus();
@@ -1816,6 +1817,10 @@ describe("ComparisonPanel explanations", () => {
     group("Journey").click();
     expect(shown()).toEqual(closed);
     expect(localStorage.getItem("lcm.openSections.v1")).toBe("[]");
+    // Once saving works again, follow what other tabs choose.
+    localStorage.setItem("lcm.openSections.v1", '["compare-group-Journey"]');
+    panel.update({ ...view });
+    expect(shown()).toContain("crowding");
     localStorage.clear();
     panel.dispose();
   });

@@ -120,6 +120,10 @@ it("wraps whole names beside a cross that is easy to tap on phones", async () =>
     /\n {2}\.comparison-col__select \{\s*white-space: normal;\s*overflow-wrap: anywhere;/,
   );
   expect(css).not.toMatch(/\.comparison-col__select > span \{/);
+  // With three or more names, put the cross underneath to leave them room.
+  expect(css).toMatch(
+    /@media \(max-width: 480px\) \{\s*tr:has\(\.comparison-col ~ \.comparison-col ~ \.comparison-col\) \{\s*\.comparison-col__head \{\s*flex-direction: column;/,
+  );
 });
 
 it("keeps the comparison where it was after printing", async () => {

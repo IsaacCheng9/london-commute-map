@@ -42,7 +42,7 @@ export const notes = {
   travel:
     "Travel is the cheapest way for an adult to pay on the days shown. Trains cost more if you touch in from 06:30 to 09:29 or 16:00 to 18:59, except on evening trips into Zone 1. A season ticket between two National Rail stations can be cheaper, but isn't included. 'Up to' means that a season ticket, and sometimes a weekly cap, is left out, so you will often pay less. Driving adds parking, but not petrol. Two workplaces add both people's costs.",
   railcard:
-    "Most railcards only cut Oyster train fares outside those peak times, so they often save nothing on a commute. The Disabled Persons Railcard covers peak times too. Add yours to your Oyster card first, as contactless gives no discount.",
+    "For pay as you go, most railcards only cut train fares outside those peak times, so they often save nothing on a commute. The Disabled Persons Railcard covers peak times too. Add yours to an Oyster card, as contactless gives no discount. Some also cut an Anytime Day Return at peak times, without Oyster, and the price then says so.",
   zone:
     "The zone is your home station's. 2/3 counts as either. It is blank if the nearest stop has none, such as a pier, or if you walk or cycle all the way.",
   crime:
