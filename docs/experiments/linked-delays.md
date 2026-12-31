@@ -1,6 +1,6 @@
 # Should a Line's Trains Be Late Together?
 
-**Not the way the map does it now. The link was added to make bad days longer, but today it makes them 0.5 to 0.8 minutes shorter on average.** Measured on 31 December 2026.
+**The published delay figures can't say, so the map is recording live trains to find out.** Until then, its simulated days assume that a line's trains tend to be late together. When that was added, it made bad days longer for trips to work, as intended. Since a later change made catching a train more realistic, it makes them 0.5 to 0.8 minutes shorter on average. Measured on 31 December 2026.
 
 ## The Question
 
@@ -30,7 +30,7 @@ The link shortened bad days for all six workplaces, both ways. For 7 to 10% of a
 
 By rail to work, that held for journeys with one train (6.3 minutes without the link, 5.9 with it) and with four (12.3 and 11.7). It also held whether or not another line was nearly as quick. It made no difference to single trains that run 25 or more times an hour.
 
-## Why It Backfires
+## Why It Shortens Bad Days
 
 In the simulation, a late train runs its whole route later. If all of a line's trains are 5 minutes late, they are still as frequent as ever, and the one due 5 minutes before yours turns up just as you do. You lose nothing.
 
@@ -55,7 +55,12 @@ Two other explanations didn't hold up. Journeys with changes have more ways to g
 
 ## Is It Worth Keeping?
 
-Not as it is. It does the opposite of its job, and nothing shows how strong it should be. But nothing shows that real delays are separate either, and switching would move the average by under a minute, so nothing has changed yet. The sensible order is to check bad days against real trains first, with the [script that already exists](../../etl/README.md#checking-the-maps-bad-days). It can show that they are badly wrong, and if they are too short, a bad day should have longer gaps or slower trains, not just later ones. It can't choose between linked and separate delays, which are too close together. For that, we need to see whether a line's trains really are late on the same days. If they aren't, remove the link.
+For now, yes. It no longer makes bad days longer, and nothing shows how strong it should be. But nothing shows that real delays are separate either, so removing it would swap one guess for another, and move the average bad day by under a minute.
+
+The recordings can settle it in two steps:
+
+1. **Check bad days against real trains**, with the [script that already exists](../../etl/README.md#checking-the-maps-bad-days). If the map's are too short, give them longer gaps or slower trains, not just later ones. This can't choose between linked and separate delays, as their results are too close together.
+2. **See whether a line's trains really are late on the same days.** If they aren't, remove the link.
 
 ## What This Doesn't Show
 
