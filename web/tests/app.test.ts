@@ -3410,6 +3410,18 @@ describe("station access mode and max access time app wiring", () => {
     const note = () =>
       el(".segmented-control--access").parentElement!.nextElementSibling!
         .textContent;
+    const failed =
+      "Drive times didn't load. To try again, choose Drive under More options.";
+    /**
+     * Return the alert if it is in view. Phones also show it while the filters
+     * are closed, but only as a direct part of the panel's header.
+     */
+    const alert = () => {
+      const line = el(".control-panel__header > .routing-error");
+      return line.closest("details:not([open]), [hidden]")
+        ? ""
+        : line.textContent;
+    };
     /** Fail the map's request, as when the drive times don't load. */
     const fail = () => {
       const { payload } = next("COMPUTE_ISOCHRONE");
@@ -3420,7 +3432,14 @@ describe("station access mode and max access time app wiring", () => {
       });
     };
 
-    it("opens a shared link, and walks if the drive times fail", async () => {
+    it.each([1920, 390])("opens a shared link, and walks if the drive times fail (%i px)", async (width) => {
+      const isPhone = width <= 768;
+      vi.stubGlobal("innerWidth", width);
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: isPhone && query === "(max-width: 768px)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
       await ready("?access=drive&parking=7.5");
       expect(window.location.search).toBe("?access=drive&parking=7.5");
       expect(note()).toBe("Loading drive times\u2026");
@@ -3429,7 +3448,8 @@ describe("station access mode and max access time app wiring", () => {
         payload: { accessMode: "walk", maxAccessMins: 30 },
       });
       await route("wasm");
-      expect(note()).toContain("Choose Drive to try again");
+      expect(alert()).toBe(failed);
+      expect(note()).toBe("");
       expect(parking().hidden).toBe(true);
       expect(button("walk").getAttribute("aria-pressed")).toBe("true");
       expect(window.location.search).toBe("");
@@ -3437,12 +3457,23 @@ describe("station access mode and max access time app wiring", () => {
       // Trying again works, and still has the price from the link.
       requests.length = 0;
       button("drive").click();
+      expect(alert()).toBe("");
       expect(note()).toBe("Loading drive times\u2026");
       await route("wasm");
-      expect(note()).toContain("whichever is quicker");
+      expect(note()).toContain("a drive to a station outside London");
       expect(window.location.search).toBe("?access=drive&parking=7.5");
       expect(parking().hidden).toBe(false);
       expect(parking().querySelector("input")!.value).toBe("7.50");
+    });
+
+    it.each(["reset", "cycle"])("clears the failure on %s", async (next) => {
+      await ready("?access=drive");
+      await fail();
+      await route("wasm");
+      expect(alert()).toBe(failed);
+      if (next === "cycle") button("cycle").click();
+      else el(".header-action-btn--reset").click();
+      expect(alert()).toBe("");
     });
 
     it("goes back to the choice and limit before", async () => {

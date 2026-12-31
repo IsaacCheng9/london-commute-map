@@ -419,6 +419,7 @@ function bootstrap(): void {
       eveningDepartMins: parsed.eveningDepartMins,
       maxCutoffMins: parsed.maxCutoffMins,
       ...chooseAccess(parsed, state),
+      drivesFailed: false,
       walkSpeed: parsed.walkSpeed,
       maxChanges: parsed.maxChanges,
       includeBuses: parsed.includeBuses,
@@ -536,7 +537,7 @@ function bootstrap(): void {
       if (access.accessMode === state.accessMode) {
         return;
       }
-      setState(access);
+      setState({ ...access, drivesFailed: false });
       void recomputeIsochrone();
     },
     onParkingChange: (parkingGbp) => onTravelChange({ parkingGbp }),
@@ -668,6 +669,7 @@ function bootstrap(): void {
         maxCutoffMins: defaults.maxCutoffMins,
         accessMode: defaults.accessMode,
         maxAccessMins: defaults.maxAccessMins,
+        drivesFailed: false,
         walkSpeed: defaults.walkSpeed,
         maxChanges: defaults.maxChanges,
         includeBuses: defaults.includeBuses,
@@ -2528,7 +2530,7 @@ function bootstrap(): void {
       hasValidIsochrone = true;
       const { accessMode, maxAccessMins } = state;
       lastAccess = { accessMode, maxAccessMins };
-      if (accessMode === "drive") setState({ drivesStatus: "ready" });
+      if (accessMode === "drive") setState({ drivesReady: true });
       comparedExplanationRevisions.clear();
       const explanationStale =
         state.explanation !== null && selectedExplanationRevision !== current;
@@ -2594,8 +2596,8 @@ function bootstrap(): void {
     } catch (error) {
       if (current !== revision || error instanceof SupersededRequestError)
         return;
-      if (state.accessMode === "drive" && state.drivesStatus !== "ready") {
-        setState({ ...lastAccess, drivesStatus: "failed" });
+      if (state.accessMode === "drive" && !state.drivesReady) {
+        setState({ ...lastAccess, drivesFailed: true });
         return recomputeIsochrone({ preservePendingFocus: true });
       }
       isochroneInFlight = false;

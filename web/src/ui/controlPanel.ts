@@ -1411,8 +1411,14 @@ export class ControlPanel {
       : "Door-to-door commute times, including bad days";
     this.demoBadge.hidden = !isDemo;
     this.demoBadge.textContent = isDemo ? "Demo mode" : "";
-    this.errorEl.hidden = !state.routingError;
-    this.errorEl.textContent = state.routingError ?? "";
+    // Show this at every width, as More options and the filters may be closed.
+    const error =
+      state.routingError ??
+      (state.drivesFailed
+        ? "Drive times didn't load. To try again, choose Drive under More options."
+        : "");
+    this.errorEl.hidden = !error;
+    this.errorEl.textContent = error;
     const statusText = state.loading
       ? "Updating..."
       : routingFailed
@@ -1432,7 +1438,7 @@ export class ControlPanel {
     this.moreOptions.querySelector(".fold__value")!.textContent =
       changed > 0 ? `${changed} changed` : "";
 
-    const canReset = hasNonDefaultState(state);
+    const canReset = hasNonDefaultState(state) || state.drivesFailed;
     this.resetBtn.disabled = !canReset;
     this.resetBtn.title = canReset
       ? "Reset filters, workplaces, and selection to defaults"
@@ -1563,12 +1569,10 @@ export class ControlPanel {
     }
     const isDrive = state.accessMode === "drive";
     this.driveNote.textContent = !isDrive
-      ? state.drivesStatus === "failed"
-        ? "Drive times didn't load. Choose Drive to try again."
-        : ""
-      : state.drivesStatus !== "ready"
-        ? "Loading drive times\u2026"
-        : `Uses whichever is quicker: a drive, with 5 min to park and walk in, or a walk of up to 30 min. \u00a3${DEFAULT_PARKING_GBP} a day is typical for parking, so enter your own price, or 0 if someone drops you off.`;
+      ? ""
+      : state.drivesReady
+        ? `Uses whichever is quicker: a drive to a station outside London, with 5 min to park and walk in, or a walk of up to 30 min. Parking is often about \u00a3${DEFAULT_PARKING_GBP} a day. Enter your own price, or 0 for a lift.`
+        : "Loading drive times\u2026";
     this.parkingRow.update(isDrive, state.parkingGbp);
     const [, limitName] = ACCESS_TEXT[state.accessMode];
     this.maxAccessLabelEl.textContent = limitName;

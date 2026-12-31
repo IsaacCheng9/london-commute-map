@@ -61,8 +61,10 @@ export interface AppState {
   readonly maxChanges: MaxChanges;
   readonly hasCycles: boolean;
   readonly hasDrives: boolean;
-  /** Undefined until someone first chooses to drive. */
-  readonly drivesStatus?: "ready" | "failed";
+  /** Whether the drive times have loaded, once someone chooses to drive. */
+  readonly drivesReady?: boolean;
+  /** Whether they failed to load, until someone resets or changes access. */
+  readonly drivesFailed?: boolean;
   readonly hasBuses: boolean;
   readonly hasHighSpeed: boolean;
   readonly hasCrime: boolean;
