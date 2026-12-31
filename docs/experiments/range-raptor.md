@@ -15,7 +15,7 @@ A version called range RAPTOR can do that too, and wasn't tested at the time. Th
 
 ## Where the Time Goes
 
-The engine plans every journey once from the timetable, then times it again on 100 simulated days with delays and cancellations, or 50 with buses. Planning takes only 3 to 4% of a rail search and 6 to 9% with buses, so range RAPTOR would have to be quicker at the simulated days to make a real difference. That's the part tested here.
+The engine plans every journey once from the timetable, then times it again on 100 simulated days with delays and cancellations, or 50 with buses. Planning takes only 3 to 4% of a rail search and 7 to 9% with buses, so range RAPTOR would have to be quicker at the simulated days to make a real difference. That's the part tested here.
 
 ## The Test
 
