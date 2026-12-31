@@ -8,6 +8,7 @@ import {
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
 import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
+import { compareFigures } from "./comparedFigures";
 import { nameService, splitStop } from "./services";
 import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
@@ -1415,7 +1416,8 @@ export class WasmEngine {
         ? { greenSpacePct: knownU8(nb.greenSpacePct[id]!) }
         : {}),
     };
-    return Object.keys(summary).length > 0 ? summary : undefined;
+    if (Object.keys(summary).length === 0) return undefined;
+    return { ...summary, compared: compareFigures(nb, id, this.schoolColumns) };
   }
 
   /** Collect the figures that limit, rank and colour areas. */

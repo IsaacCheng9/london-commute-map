@@ -47,14 +47,20 @@ export function listBroadband({
   gigabitPct,
   broadband100Pct,
   broadband30Pct,
-}: NeighbourhoodSummary): readonly (readonly [speed: string, pct: string])[] {
+}: NeighbourhoodSummary): readonly (readonly [
+  speed: string,
+  pct: string,
+  key: "gigabit" | "mbps100" | "mbps30",
+])[] {
   const shares = [
-    ["Gigabit", gigabitPct],
-    ["100 Mbps", broadband100Pct],
-    ["30 Mbps", broadband30Pct],
+    ["Gigabit", gigabitPct, "gigabit"],
+    ["100 Mbps", broadband100Pct, "mbps100"],
+    ["30 Mbps", broadband30Pct, "mbps30"],
   ] as const;
-  return shares.flatMap(([speed, pct]) =>
-    pct === null || pct === undefined ? [] : [[speed, `${pct}%`] as const],
+  return shares.flatMap(([speed, pct, key]) =>
+    pct === null || pct === undefined
+      ? []
+      : [[speed, `${pct}%`, key] as const],
   );
 }
 

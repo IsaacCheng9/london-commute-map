@@ -150,7 +150,9 @@ function describeBroadband(
   area: NeighbourhoodSummary,
   speeds: readonly string[],
 ): Figure | null {
-  const shares = new Map(listBroadband(area));
+  const shares = new Map(
+    listBroadband(area).map(([speed, pct]) => [speed, pct]),
+  );
   const median = formatMedianSpeed(area);
   if (shares.size === 0 && !median) return null;
   return {

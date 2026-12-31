@@ -329,3 +329,75 @@ it.each<[NeighbourhoodSummary, string]>([
 ])("says a rating once only if both pollutants share it", (area, text) => {
   expect(card(area).row("air")).toBe(text);
 });
+
+it("puts a dot beside each figure that it can compare", () => {
+  const best = { level: 1, matchesPct: 97 } as const;
+  const worst = { level: 5, matchesPct: 0 } as const;
+  const area: NeighbourhoodSummary = {
+    ...{ parkWalkMins: 3, gymWalkMins: 60, gpWalkMins: 4 },
+    schoolWalks: { good_any: 5 },
+    ...{ gigabitPct: 40, broadband100Pct: 95, broadband30Pct: 99 },
+    ...{ greenSpacePct: 30, no2Ugm3: 22, pm25Ugm3: 9 },
+    ...{ noiseDb: 65, floodPct: 0 },
+    goingOut: { pubs: 9, restaurants: 9, cafes: 9 },
+    compared: {
+      ...{ park: best, gym: worst, gp: best, good_any: best },
+      ...{ gigabit: worst, mbps100: best, green: best, no2: worst },
+      ...{ noise: worst, flood: best },
+    },
+  };
+  const list = ({ root }: ReturnType<typeof card>) =>
+    [...root.querySelectorAll<HTMLElement>(".neighbourhood-list .compared-dot")]
+      .map((dot) => `${dot.dataset.level} ${dot.parentElement!.textContent}`);
+  const onFoot = card(area);
+  expect(list(onFoot)).toEqual([
+    "1 Park 3m",
+    "5 Gym 60m",
+    "1 30% of nearby land",
+    "1 School (Good+) 5m",
+    "1 GP 4m",
+    "5 Gigabit 40%",
+    "1 100 Mbps 95%",
+    "5 NO\u2082 22.0",
+    "5 High (65 dB)",
+    "1 Low (<1% of land)",
+  ]);
+  const says = [...onFoot.root.querySelectorAll(".compared-dot")].map((dot) =>
+    dot.getAttribute("aria-label"),
+  );
+  expect(says[0]).toBe("As good as or better than 97% of the map");
+  expect(says[1]).toBe("As good as or better than under 1% of the map");
+  expect(onFoot.note).toContain(notes.compared);
+  // The colour of a long walk would be wrong beside a short drive.
+  expect(list(card(area, { drives: true }))).not.toContain("5 Gym 19m drive");
+  expect(card(area, { drives: true }).row("amenities")).toBe(
+    "Park 3m \u00b7 Gym 19m drive",
+  );
+  // Demo data can't compare these, so don't explain dots that aren't there.
+  const { compared: _, ...plain } = area;
+  expect(list(card(plain))).toEqual([]);
+  expect(card(plain).note).not.toContain(notes.compared);
+});
+
+it("compares crime with London, except where visitors raise it", () => {
+  const dot = (percentileRank: number, highFootfall: boolean) => {
+    const root = document.createElement("aside");
+    const exp = {
+      ...explain(OLD),
+      crime: {
+        ...{ residentialRatePer1k: 40, totalRatePer1k: 60 },
+        ...{ violenceRatePer1k: 9, asbOrderRatePer1k: 9 },
+        ...{ burglaryRobberyRatePer1k: 9, vehicleRatePer1k: 9 },
+        ...{ percentileRank, highFootfall },
+        ...{ monthsCovered: 12, latestYearMonth: 24322 },
+      },
+    };
+    new TestCard(root, () => {}).render(exp, "p90", "morning", PIN, null, "wasm");
+    return root.querySelector<HTMLElement>(".inspector-crime .compared-dot")
+      ?.dataset.level;
+  };
+  expect([1, 20, 21, 80, 100].map((rank) => dot(rank, false))).toEqual([
+    "1", "1", "2", "4", "5",
+  ]);
+  expect(dot(90, true)).toBeUndefined();
+});

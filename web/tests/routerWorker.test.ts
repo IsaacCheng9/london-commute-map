@@ -7904,6 +7904,12 @@ describe("routerWorker message handler", () => {
       gigabitPct: 92,
       no2Ugm3: 22.4,
       pm25Ugm3: 9.8,
+      compared: expect.objectContaining({
+        park: expect.objectContaining({ level: 1 }),
+        gigabit: expect.objectContaining({ level: 1 }),
+        // The best of a bad lot isn't good.
+        no2: expect.objectContaining({ level: 3 }),
+      }),
     });
     expect("medianDownloadMbps" in exp1.neighbourhood!).toBe(false);
     expect(exp1.quickTrips).toEqual({
@@ -7929,6 +7935,7 @@ describe("routerWorker message handler", () => {
       boroughName: "Westminster",
       outcode: "W1F",
       medianDownloadMbps: 180,
+      compared: expect.anything(),
     });
     expect(tripTo(exp2, "Soho").p90Mins).toBeLessThanOrEqual(10);
     expect(tripTo(exp2, "Heathrow").p90Mins).toBe(52 + 5);
