@@ -10,8 +10,8 @@ import type {
   HexExplanation,
   IsochroneRequest,
   IsochroneResponse,
-  LastTrain,
   LastTrainSearch,
+  LastTrains,
   MaxChanges,
   NearestPlaces,
   PinInput,
@@ -159,7 +159,7 @@ export class RouterWorkerClient {
     Readonly<Record<string, NearestPlaces>>
   >();
   private readonly lastTrainsSeq = new LatestWinsSequencer<
-    Readonly<Record<string, LastTrain | undefined>>
+    Readonly<Record<string, LastTrains | undefined>>
   >();
   private readonly ridePending = new Map<
     number,
@@ -323,7 +323,7 @@ export class RouterWorkerClient {
   public lastTrains(
     h3Indexes: readonly string[],
     search: LastTrainSearch,
-  ): Promise<Readonly<Record<string, LastTrain | undefined>>> {
+  ): Promise<Readonly<Record<string, LastTrains | undefined>>> {
     const requestId = this.allocateId();
     const promise = this.lastTrainsSeq.enqueue(requestId);
     this.worker.postMessage({ type: "LAST_TRAINS", requestId, h3Indexes, search });
