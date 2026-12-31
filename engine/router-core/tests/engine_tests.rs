@@ -973,6 +973,7 @@ fn in_round_stop_mark_does_not_skip_downstream_route_depart_after() {
         time_mins: 480,
         max_rounds: 1,
         window_mask: WINDOW_WEEKDAY_AM,
+        closed_routes: &[],
     };
     let res1 = run_raptor(&tt, &q1).unwrap();
     assert_eq!(arrival(&res1, stop_b), 485);
@@ -988,6 +989,7 @@ fn in_round_stop_mark_does_not_skip_downstream_route_depart_after() {
         time_mins: 480,
         max_rounds: DEFAULT_MAX_ROUNDS,
         window_mask: WINDOW_WEEKDAY_AM,
+        closed_routes: &[],
     };
     let res4 = run_raptor(&tt, &q4).unwrap();
     assert_eq!(arrival(&res4, stop_f), 530);
@@ -1079,6 +1081,7 @@ fn in_round_stop_mark_does_not_skip_downstream_route_arrive_by() {
         time_mins: 540,
         max_rounds: DEFAULT_MAX_ROUNDS,
         window_mask: WINDOW_WEEKDAY_AM,
+        closed_routes: &[],
     };
 
     let res = run_raptor(&tt, &query).unwrap();

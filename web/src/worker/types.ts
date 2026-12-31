@@ -879,6 +879,56 @@ export interface HexExplanation {
   readonly ridesRequest?: RidesRequest;
 }
 
+/** One journey by the timetable, in the same terms as the one on show. */
+export interface ScheduledJourney {
+  /**
+   * Null when nothing in the timetable gets there within the chosen limits. A
+   * train from outside the timetable still might: see `edgeMins` in `Backups`.
+   */
+  readonly mins: number | null;
+  /**
+   * When to leave, and when it arrives. Missing only when `mins` is null.
+   * A walk all the way ends at the chosen time, or going home, starts then.
+   */
+  readonly leaveArriveMins?: readonly [number, number];
+  readonly legs: readonly RouteLeg[];
+  readonly stationName?: string;
+  readonly walkMins?: number;
+  readonly directWalkMins?: number;
+  /** How to get to the station. */
+  readonly accessMode?: ResolvedAccessMode;
+  readonly officeStationName: string;
+  readonly officeWalkMins: number;
+}
+
+/**
+ * The best journey on a day when one service isn't running. It can take less
+ * time than the main journey, by driving to the station, or by leaving a good
+ * deal sooner. So say when it leaves (or gets home) as well as its minutes.
+ */
+export interface BackupJourney extends ScheduledJourney {
+  /** What isn't running, such as "Victoria line", "Thameslink" or "Bus 73". */
+  readonly service: string;
+}
+
+/** What losing each service would do to the journey to one workplace. */
+export interface WorkplaceBackups {
+  readonly main: ScheduledJourney;
+  /** In the order of the journey, without services whose loss costs little. */
+  readonly backups: readonly BackupJourney[];
+}
+
+/** The answer for each workplace, and where the timetable stops short. */
+export interface Backups {
+  readonly workplaces: readonly WorkplaceBackups[];
+  /**
+   * When the timetable starts in the morning, or ends in the evening. A longer
+   * way round can need a train from beyond it, so near here, a backup that is
+   * missing or slow may only look that way.
+   */
+  readonly edgeMins: number;
+}
+
 /** When to leave work for the last train home on one ordinary weeknight. */
 export interface LastTrain {
   /** Minutes past midnight, which go over 1440 after the next midnight. */
@@ -980,6 +1030,16 @@ export type WorkerRequest =
       readonly requestId: number;
       readonly h3Index: string;
       readonly request: AreaRoutesRequest;
+    }
+  | {
+      readonly type: "BACKUPS";
+      readonly requestId: number;
+      readonly h3Index: string;
+      readonly request: AreaRoutesRequest;
+    }
+  | {
+      /** Stops looking for backups, so it needs no answer. */
+      readonly type: "DROP_BACKUPS";
     };
 
 export type WorkerResponse =
@@ -1037,6 +1097,10 @@ export type WorkerResponse =
     }
   | (CommuteByTime & {
       readonly type: "COMMUTE_BY_TIME_RESULT";
+      readonly requestId: number;
+    })
+  | (Backups & {
+      readonly type: "BACKUPS_RESULT";
       readonly requestId: number;
     })
   | {

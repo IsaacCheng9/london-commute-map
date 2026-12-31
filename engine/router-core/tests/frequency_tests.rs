@@ -30,6 +30,7 @@ fn lost(
             time_mins,
             max_rounds,
             window_mask: window,
+            closed_routes: &[],
         };
         let found = run_raptor_first_arrival(timetable, &query)?;
         Ok::<_, QueryError>(

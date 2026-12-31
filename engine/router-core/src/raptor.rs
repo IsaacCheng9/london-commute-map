@@ -151,6 +151,8 @@ pub struct RaptorQuery<'a> {
     pub time_mins: u16,
     pub max_rounds: u8,
     pub window_mask: u8,
+    /// Routes to leave out, as if none of their trips ran that day.
+    pub closed_routes: &'a [u16],
 }
 
 impl<'a> RaptorQuery<'a> {
@@ -163,6 +165,7 @@ impl<'a> RaptorQuery<'a> {
             time_mins: arrival_mins,
             max_rounds: DEFAULT_MAX_ROUNDS,
             window_mask,
+            closed_routes: &[],
         }
     }
 
@@ -175,6 +178,7 @@ impl<'a> RaptorQuery<'a> {
             time_mins: depart_mins,
             max_rounds: DEFAULT_MAX_ROUNDS,
             window_mask,
+            closed_routes: &[],
         }
     }
 
@@ -695,10 +699,7 @@ impl<'a> Search<'a> {
                 }
             }
         }
-        search.collect_calls(
-            query.window_mask,
-            query.max_rounds.clamp(1, DEFAULT_MAX_ROUNDS).into(),
-        );
+        search.collect_calls(query);
         search.list_walks();
         search
     }
@@ -928,16 +929,20 @@ impl<'a> Search<'a> {
     }
 
     /// List the calls of every trip that could be part of a journey.
-    fn collect_calls(&mut self, window_mask: u8, rides: usize) {
+    fn collect_calls(&mut self, query: &RaptorQuery<'_>) {
         let to_work = self.mode == QueryMode::ArriveBy;
-        for route in self.useful_routes(rides) {
+        let rides = query.max_rounds.clamp(1, DEFAULT_MAX_ROUNDS);
+        for route in self.useful_routes(rides.into()) {
+            if query.closed_routes.contains(&(route as u16)) {
+                continue;
+            }
             let stops = self.timetable.stops_of_route(route);
             let is_surface = uses_surface_boarding_buffer(self.timetable.route_transit_mode(route));
             for &stop in stops {
                 self.kinds[usize::from(stop)][usize::from(is_surface)] = true;
             }
             for trip in self.timetable.trips_of_route(route) {
-                if self.timetable.trip_window_mask[trip] & window_mask == 0 {
+                if self.timetable.trip_window_mask[trip] & query.window_mask == 0 {
                     continue;
                 }
                 let start = self.calls.len() as u32;
