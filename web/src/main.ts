@@ -2180,6 +2180,7 @@ function bootstrap(): void {
           state.schoolKey,
         ),
       totalsUnavailable: lacksTotals(state.areaFigures),
+      parkingGbp: state.accessMode === "drive" ? state.parkingGbp : undefined,
       areaLimitsLabel: allowedAreas
         ? describeAreaLimits(
             state.areaFigures,

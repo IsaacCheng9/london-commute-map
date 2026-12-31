@@ -149,6 +149,8 @@ export interface ShortlistPanelViewState {
   readonly weights?: ShortlistWeights;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
+  /** Daily parking price, while driving is on. */
+  readonly parkingGbp?: number;
   readonly coupleMode: boolean;
   readonly workplaceLabel?: string;
   readonly secondWorkplaceLabel?: string;
@@ -1126,6 +1128,7 @@ export class ShortlistPanel {
       sortLabel,
       officeDays: view.officeDays,
       railcard: view.railcard,
+      parkingGbp: view.parkingGbp,
       maxCutoffMins: view.maxCutoffMins,
       maxChanges: view.maxChanges,
       maxRentGbp: view.maxRentGbp,

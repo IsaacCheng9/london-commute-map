@@ -5,6 +5,10 @@ import { DEFAULT_PARKING_GBP } from "./monthlyCost";
 export const parseParkingGbp = (text: string) =>
   parsePounds(text, 100) ?? undefined;
 
+/** Write 7.5 as 7.50, but keep 8 as 8. */
+export const formatParkingGbp = (gbp: number) =>
+  gbp.toFixed(2).replace(".00", "");
+
 /** Build the box for a daily parking price, shown only while driving is on. */
 export function buildParkingRow(onChange: (gbp: number) => void) {
   const root = document.createElement("label");
@@ -13,8 +17,7 @@ export function buildParkingRow(onChange: (gbp: number) => void) {
   const input = root.querySelector("input")!;
   let shown = DEFAULT_PARKING_GBP;
   const show = () => {
-    // Write 7.5 as 7.50, but keep 8 as 8.
-    input.value = shown.toFixed(2).replace(".00", "");
+    input.value = formatParkingGbp(shown);
   };
   show();
   input.addEventListener("change", () => {

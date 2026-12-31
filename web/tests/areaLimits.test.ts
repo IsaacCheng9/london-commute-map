@@ -276,7 +276,11 @@ describe("total cost in Top areas and exports", () => {
       "| 2 | Dear Travel | 20 | 1,400 | Up to 2,000 |",
       "| 3 | Cheap Travel | 20 | 1,500 | 1,850 |",
     ]);
+    const drive = { hasCrime: false, parkingGbp: 7.5 };
+    const parking = "### Top areas (Drive, parking \u00a37.50 a day)";
+    expect(formatShortlistMarkdown(listed, drive).split("\n")[0]).toBe(parking);
     const without = build("rent", null);
+    expect(formatShortlistMarkdown(without, drive)).not.toContain("parking");
     expect(formatShortlistCsv(without, context)).not.toContain("Total");
     expect(formatShortlistMarkdown(without, context)).not.toContain("railcard");
   });
@@ -849,6 +853,25 @@ describe("area limits in the app", () => {
     railcard.dispatchEvent(new Event("change"));
     await settle();
     expect(sentTypes()).toContain("AREA_TRAVEL");
+  });
+
+  it.each([
+    ["?access=drive&parking=7.5&overlay=total", true],
+    ["?overlay=total", false],
+  ])("names the parking price in the export of %s", async (query, isNamed) => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    await start(query);
+    el(".shortlist-toggle").click();
+    el('[data-shortlist-export="markdown"]').click();
+    await settle();
+    const [heading, , columns] = writeText.mock.lastCall![0].split("\n");
+    expect(columns).toContain("Total cost");
+    expect(heading!.includes("Drive, parking \u00a37.50 a day")).toBe(isNamed);
+    expect(heading!.includes("parking")).toBe(isNamed);
   });
 
   it("prices travel again for a new parking price", async () => {
