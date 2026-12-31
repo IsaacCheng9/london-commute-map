@@ -584,6 +584,10 @@ it("keeps the chosen area clear of the map key", async () => {
   map.project.mockImplementation(() => ({ x: 300, y: 950 }));
   await clickArea(hatfield);
   expect(lastFit().padding.bottom).toBe(190);
+
+  // Open filters stand above it, so the map beside both is free to the bottom.
+  toggle().click();
+  expect(lastFit().padding).toMatchObject({ bottom: 24, left: 452 });
 });
 
 it("keeps both workplaces in view for a couple", async () => {

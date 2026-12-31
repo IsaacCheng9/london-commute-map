@@ -258,32 +258,72 @@ it("makes way for sheets on phones, and for the opening screen", async () => {
   expect(css).toMatch(/:has\(~ \.opening-screen\) :is\([^)]*\.map-key/);
 });
 
-it.each([
-  ["max-width: 1467px", ".comparison-panel--expanded"],
-  [
-    "max-width: 1280px",
-    ".shortlist-panel--expanded:not(.shortlist-panel--inspector-open)",
-  ],
-  ["max-width: 1840px", ".comparison-panel--inspector-open.comparison-panel--expanded"],
-  ["max-width: 1875px", ".shortlist-panel--inspector-open.shortlist-panel--expanded"],
-  [
-    "max-width: 1946px",
-    ".app-shell--has-comparison .shortlist-panel--inspector-open.shortlist-panel--expanded",
-  ],
-])("makes way up to %s for %s", async (width, panel) => {
+it("stacks the filters and the map key at the same edge and width", async () => {
   const css = (await readStylesCss()).replace(/\s+/g, " ");
-  const rule = `${panel} ~ .map-key { visibility: hidden; }`;
-  const before = css.slice(0, css.indexOf(rule));
-  expect(css).toContain(rule);
-  expect(before.slice(before.lastIndexOf("@media"))).toContain(width);
+  const rule = (name: string) => css.match(new RegExp(`\\.${name} \\{[^}]*`))![0];
+  for (const name of ["control-panel", "map-key"]) {
+    expect(rule(name)).toContain("left: calc(16px + env(safe-area-inset-left, 0px));");
+    expect(rule(name)).toContain(" width: 372px;");
+  }
+  expect(rule("control-panel")).toContain(
+    "max-height: calc(100dvh - 44px - var(--map-key, 0px));",
+  );
 });
 
-it("keeps the comparison to the right of the map key on wide windows", async () => {
+it("shrinks the search results, not the way to reach them, in short windows", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  const rule = (name: string) => css.match(new RegExp(` \\.${name} \\{[^}]*`))![0];
+  expect(rule("control-panel__body")).toContain("flex-shrink: 9999;");
+  // The opening screen borrows this box, and its grid would close a row that
+  // can shrink to nothing.
+  expect(rule("control-panel__search")).toContain("display: flex;");
+  expect(rule("control-panel__search")).not.toMatch(/min-height|flex-shrink/);
+  expect(css).toContain(
+    ".control-panel > .control-panel__search { min-height: 0; }",
+  );
+  expect(rule("search-box")).toContain("min-height: 0;");
+  expect(rule("search-input-wrap")).toContain("flex-shrink: 0;");
+});
+
+it("narrows the map key with the folded filters", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  const folded =
+    ".app-shell--panel-open .control-panel:not(.control-panel--expanded)";
+  expect(css).toContain(
+    `${folded}, ${folded} ~ .map-key { width: min( 372px, 100vw - 462px`,
+  );
+});
+
+it("puts the map key beside the filters in windows too short to stack them", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  const short = css.slice(
+    css.indexOf("/* Too short to stack the filters and map key"),
+    css.indexOf("/* Lift Top areas above the map key"),
+  );
+  expect(short).toContain(
+    ".control-panel { max-height: calc(100dvh - 32px); }",
+  );
+  expect(short).toMatch(/\.map-key \{ left: calc\(404px [^}]* max-height: 60dvh;/);
+  expect(short).toContain(
+    ".shortlist-panel--expanded ~ .map-key { visibility: hidden; }",
+  );
+});
+
+it("keeps the comparison and its button clear of each other and the map key", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  expect(css).toMatch(/\.map-key \{ position: absolute; [^}]* max-height: calc\(100dvh \/ 3\);/);
+  expect(css).toMatch(/\.comparison-tray \{ position: absolute; [^}]*bottom: calc\(42px \+ 1rem\);/);
+  expect(css).toContain(
+    ".comparison-panel--inspector-open .comparison-toggle { left: max(50%, min(100vw - 423px, 411px) + 3.25rem); }",
+  );
+});
+
+it("makes way for a comparison only where both do not fit", async () => {
   const css = (await readStylesCss()).replace(/\s+/g, " ");
   expect(css).toContain(
-    "@media (min-width: 1640px) { /* Move the comparison beside the map key. */ .comparison-panel:not(.comparison-panel--inspector-open) .comparison-tray { left: max(50% + 186px, 1072px); } }",
+    "@media (min-width: 769px) and (max-width: 1039px) { .comparison-panel--expanded ~ .map-key { visibility: hidden; } }",
   );
   expect(css).toContain(
-    "@media (min-width: 1841px) { .comparison-panel--inspector-open .comparison-tray { left: max(50% - 21px, 1072px); } }",
+    "@media (min-width: 1040px) and (max-width: 1639px) and (min-height: 501px) { .comparison-panel .comparison-tray { left: calc(50% + 194px); width: min(720px, calc(100vw - 420px)); } }",
   );
 });

@@ -704,7 +704,7 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
-  it("wraps comparison metric labels on mobile, allows couple sub-lines to wrap, sets table min-width, and docks Top areas beside Compare below 1280px", async () => {
+  it("wraps comparison metric labels on mobile, allows couple sub-lines to wrap, sets table min-width, and docks Top areas beside Compare below 1640px", async () => {
     const nodeFsModule = "node:fs";
     const nodePathModule = "node:path";
     const nodeUrlModule = "node:url";
@@ -725,7 +725,7 @@ describe("ComparisonPanel", () => {
     const stylesCss = readFileSync(stylesPath, "utf8");
 
     expect(stylesCss).toMatch(
-      /@media\s*\(min-width:\s*769px\)\s*and\s*\(max-width:\s*1280px\)\s*\{[\s\S]*?\.app-shell--has-comparison\s+\.shortlist-panel:not\(\.shortlist-panel--inspector-open\)\s*\{[^}]*bottom:\s*16px/,
+      /@media\s*\(min-width:\s*769px\)\s*and\s*\(max-width:\s*1639px\)\s*and\s*\(min-height:\s*501px\),\s*\(min-width:\s*769px\)\s*and\s*\(max-width:\s*1280px\)\s*\{\s*\.app-shell--has-comparison\s+\.shortlist-panel:not\(\.shortlist-panel--inspector-open\)\s*\{[^}]*bottom:\s*16px/,
     );
     expect(stylesCss).toMatch(
       /\.comparison-table\s*\{[^}]*min-width\s*:/,
