@@ -1,5 +1,6 @@
 import {
   DEFAULT_SCHOOL_KEY,
+  findSchoolKey,
   type SchoolKey,
   type SchoolWalks,
 } from "../worker/types";
@@ -51,11 +52,9 @@ function resolveChoice(
   walks: SchoolWalks | undefined,
   wanted: SchoolKey,
 ): [string, string] | undefined {
-  const [rating, type] = wanted.split("_");
-  const key = (
-    [wanted, `${rating}_any`, `good_${type}`, DEFAULT_SCHOOL_KEY] as SchoolKey[]
-  ).find((option) => walks?.[option] !== undefined);
-  return key?.split("_") as [string, string] | undefined;
+  return findSchoolKey(walks, wanted)?.split("_") as
+    | [string, string]
+    | undefined;
 }
 
 /**

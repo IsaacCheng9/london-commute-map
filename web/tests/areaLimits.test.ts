@@ -564,8 +564,14 @@ describe("area limits in the app", () => {
     expect(note).not.toContain("parks");
   });
 
-  it("offers no choices, and says why, without the data", async () => {
-    await start("?maxPark=10", null);
+  it.each([
+    ["the data", null],
+    [
+      "a figure to limit",
+      { h3Indexes: [], schoolWalkMins: {}, noiseDb: new Uint8Array() },
+    ],
+  ])("offers no choices, and says why, without %s", async (_, figures) => {
+    await start("?maxPark=10", figures);
     expect(el(".area-limits .snap-caption").textContent).toBe(
       "Not available in this map's data",
     );

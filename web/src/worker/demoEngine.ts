@@ -3012,16 +3012,19 @@ export class LondonDemoEngine {
     return this.hexCells.length;
   }
 
-  /** Collect the made-up figures behind the area limits. */
+  /** Collect made-up figures that limit, rank and colour areas. */
   public getAreaFigures(): AreaFigures {
-    const walkMins = (
+    const orUnknown = (
       read: (nb?: NeighbourhoodSummary) => number | null | undefined,
     ) => Uint8Array.from(this.hexCells, (hex) => read(hex.neighbourhood) ?? 255);
     return {
       h3Indexes: this.hexCells.map((hex) => hex.h3Index),
-      parkWalkMins: walkMins((nb) => nb?.parkWalkMins),
+      parkWalkMins: orUnknown((nb) => nb?.parkWalkMins),
+      supermarketWalkMins: orUnknown((nb) => nb?.supermarketWalkMins),
+      gymWalkMins: orUnknown((nb) => nb?.gymWalkMins),
+      noiseDb: orUnknown((nb) => nb?.noiseDb),
       schoolWalkMins: Object.fromEntries(
-        SCHOOL_KEYS.map((key) => [key, walkMins((nb) => nb?.schoolWalks?.[key])]),
+        SCHOOL_KEYS.map((key) => [key, orUnknown((nb) => nb?.schoolWalks?.[key])]),
       ),
       no2Ugm3X10: Uint16Array.from(this.hexCells, (hex) =>
         Math.round((hex.neighbourhood?.no2Ugm3 ?? 0) * 10),

@@ -8207,10 +8207,17 @@ describe("routerWorker message handler", () => {
     expect(engineWith({ schoolOptionWalkMins: v3 }).getAreaFigures()).toEqual({
       h3Indexes: nb.hexH3Indices,
       parkWalkMins: nb.parkWalkMins,
+      supermarketWalkMins: nb.supermarketWalkMins,
+      gymWalkMins: nb.gymWalkMins,
       schoolWalkMins: { good_any: nb.schoolWalkMins, ...v3 },
       no2Ugm3X10: nb.no2Ugm3X10,
       councilTaxBandDGbp: nb.councilTaxBandDGbp,
     });
+    const noiseDb = minutes(0);
+    expect(engineWith({ noiseDb }).getAreaFigures()).toMatchObject({ noiseDb });
+    expect(engineWith({ noiseDb: blank }).getAreaFigures()).not.toHaveProperty(
+      "noiseDb",
+    );
     const noAir = { no2Ugm3X10: new Uint16Array(ordered.length) };
     expect(engineWith(noAir).getAreaFigures()).not.toHaveProperty("no2Ugm3X10");
     expect(
@@ -8218,6 +8225,8 @@ describe("routerWorker message handler", () => {
         ...noAir,
         councilTaxBandDGbp: new Uint16Array(ordered.length),
         parkWalkMins: blank,
+        supermarketWalkMins: blank,
+        gymWalkMins: blank,
         schoolWalkMins: blank,
       }).getAreaFigures(),
     ).toBeUndefined();
