@@ -79,8 +79,9 @@ function nameBand(density: number): string {
   return density < 3 ? "Very busy" : "Packed";
 }
 
-const stationName = (stop: string) => stripPlatformSuffix(stop) ?? stop;
-const lineName = (leg: RouteLeg) => leg.routeName.replace(/ to .*/, "");
+export const stationName = (stop: string) => stripPlatformSuffix(stop) ?? stop;
+/** Drop the destination, as in "Victoria line to Brixton". */
+export const lineName = (leg: RouteLeg) => leg.routeName.replace(/ to .*/, "");
 
 /** Name a ride that has no figures, for "National Rail part not known". */
 function nameRide(leg: RouteLeg): string {
