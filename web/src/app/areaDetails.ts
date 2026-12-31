@@ -48,6 +48,8 @@ import { isCompactViewport, isMobileViewport } from "./viewport";
 
 /** Longer than most details take, so that few areas are drawn twice. */
 const EARLY_DETAILS_MS = 50;
+/** Several times what a new map takes, even on a slow phone. */
+const OLD_DETAILS_MS = 3000;
 /** Everything that an open area's details show. */
 export interface AreaDetailsView {
   readonly details: HexExplanation;
@@ -202,6 +204,8 @@ export function createAreaDetails({
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
   /** What the card shows now, even if it is old, or null while it is hidden. */
   let view: AreaDetailsView | null = null;
+  /** Runs while the card shows dimmed details from before a new map. */
+  let oldTimer = 0;
   const panel = createAreaPanel(inspectorEl, {
     onClose: () => closeInspector(),
     onExpandChange,
@@ -224,8 +228,27 @@ export function createAreaDetails({
   });
 
   function hideCard(): void {
+    clearTimeout(oldTimer);
+    oldTimer = 0;
     panel.hide();
     view = null;
+  }
+
+  /** Dim the selected area's details until the new map brings new ones. */
+  function keepOldDetails(): void {
+    mapController.setRouteOverlay(null);
+    panel.markOld();
+    clearTimeout(oldTimer);
+    oldTimer = window.setTimeout(() => {
+      const old = view;
+      oldTimer = 0;
+      // Show what the map knows, if only the details are slow.
+      refreshOpenInspector();
+      if (view !== old) return;
+      hideCard();
+      // A drag holds back a redraw, but hiding the card has ended it.
+      refreshOpenInspector();
+    }, OLD_DETAILS_MS);
   }
 
   function hideSelected(): void {
@@ -378,6 +401,8 @@ export function createAreaDetails({
   function draw(next: AreaDetailsView): void {
     // Look up the details again afterwards, as another area can open first.
     if (panel.holdRedraw(refreshOpenInspector)) return;
+    clearTimeout(oldTimer);
+    oldTimer = 0;
     view = next;
     panel.draw(view);
   }
@@ -385,6 +410,9 @@ export function createAreaDetails({
   function refreshOpenInspector(): void {
     const next = getNextView();
     if (!next) return;
+    // Change old details in place, rather than blank them first.
+    const isSameArea = next.details.h3Index === view?.details.h3Index;
+    if (oldTimer && isSameArea && next.details.loading) return;
     draw(next);
     void loadNearestPlaces();
     void loadCommuteByTime();
@@ -394,7 +422,8 @@ export function createAreaDetails({
   /** Change one thing in the area details, as the rest may still load. */
   function updateDetails(only: DetailsPart): void {
     const isTrips = only === "quickTrips";
-    if (!view || (isTrips && !state.explanation)) return;
+    // Old details stay as they were, and new ones will have every change.
+    if (!view || oldTimer || (isTrips && !state.explanation)) return;
     const next = getNextView(isTrips ? undefined : view.details);
     // The map is drawn for more than its limits, and often while dragging.
     const isSame =
@@ -629,9 +658,10 @@ export function createAreaDetails({
     if (byTime?.times === undefined) byTime = undefined;
     // Keep the selected area open, so that someone can go on typing in it, but
     // not another area that was about to make way for it.
-    if (silent && view?.details.h3Index !== state.selectedHexId) {
-      hideCard();
-    }
+    const isOpen = view?.details.h3Index === state.selectedHexId;
+    if (silent && !isOpen) hideCard();
+    else if (!silent && isOpen) keepOldDetails();
+    else if (!silent) hideSelected();
     activeSelectedExplainSeq = null;
   }
 
@@ -656,9 +686,12 @@ export function createAreaDetails({
             : undefined;
         pendingSelectionFocus = null;
         void selectHex(state.selectedHexId, deferredFocusOptions);
-      } else if (!(state.busesLoading && state.includeBuses)) {
-        clearSelected();
-        refreshControlPanel();
+      } else {
+        hideSelected();
+        if (!(state.busesLoading && state.includeBuses)) {
+          clearSelected();
+          refreshControlPanel();
+        }
       }
     } else {
       pendingSelectionFocus = null;

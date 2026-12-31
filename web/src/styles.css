@@ -1542,6 +1542,8 @@ body {
   overflow-y: auto;
   /* Redrawing would move the content, as Chrome follows a pressed button. */
   overflow-anchor: none;
+  /* Leave room for the focus ring when a control scrolls into view. */
+  scroll-padding-block: 8px;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -6282,6 +6284,20 @@ select:focus-visible {
   }
 }
 
+/* Dim figures from before the latest change, but not for a quick one. The
+   body and its columns can have no box of their own to dim. */
+.inspector-card--old
+  :is(
+    .inspector-card__heading,
+    .inspector-card__compare,
+    .home-link--set,
+    .inspector-card__body > :not(.inspector-card__column),
+    .inspector-card__column > *
+  ) {
+  opacity: 0.5;
+  transition: opacity 150ms 150ms;
+}
+
 /* Expanded Panels */
 .expand-button {
   display: none;
@@ -6437,6 +6453,11 @@ select:focus-visible {
      front, with the comparison on a page of its own. */
   .app-shell > .inspector-card {
     visibility: visible;
+  }
+
+  /* Paper can't say that new figures are on their way. */
+  .inspector-card--old {
+    display: none;
   }
 
   .app-shell--mobile-sheet-active .map-key {

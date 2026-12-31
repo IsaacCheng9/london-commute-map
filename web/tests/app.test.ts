@@ -567,12 +567,15 @@ describe("application routing and map interactions", () => {
     expect(features()).toHaveLength(0);
     // No button names a dropped pin, so its name stays in view.
     expect(el(".snap-caption").className).toBe("snap-caption");
-    expect(el("#inspector-card").hidden).toBe(true);
+    // The old details wait, marked as out of date, and go if it fails.
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(el("#inspector-card").getAttribute("aria-busy")).toBe("true");
     await reply({
       type: "ERROR",
       requestId: payload.requestId,
       message: "Outside coverage",
     });
+    expect(el("#inspector-card").hidden).toBe(true);
     expect(el('[role="alert"]').textContent).toBe("Outside coverage");
     expect(el(".reach-stat__value").textContent).toBe("\u2014");
     expect(el(".snap-caption").textContent).not.toContain("via ");

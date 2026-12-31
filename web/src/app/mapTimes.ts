@@ -115,7 +115,6 @@ export function createMapTimes({
         explanation: null,
         comparedExplanations: {},
       });
-      areaDetails.hideSelected();
       totals.refreshVisualLayers();
     }
     mapController.setPins(state.pinA, state.coupleMode ? state.pinB : null);
