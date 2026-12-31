@@ -6482,28 +6482,6 @@ select:focus-visible {
   }
 }
 
-/* Put every control on one line. */
-@media screen and (min-width: 1600px) {
-  .app-shell > .shortlist-panel--expanded.expanded-panel {
-    .shortlist-drawer {
-      grid-template-columns: repeat(3, auto);
-      grid-template-rows: auto auto minmax(0, 1fr) auto;
-    }
-
-    .shortlist-crime-filter {
-      grid-column: 3;
-    }
-
-    .shortlist-drawer > :is(.comparison-table-wrap, .shortlist-empty, .cost-chart) {
-      grid-row: 3;
-    }
-
-    .shortlist-drawer__footer {
-      grid-row: 4;
-    }
-  }
-}
-
 /* Give the commute, which is the longest, two of three columns. */
 @media screen and (min-width: 1600px) {
   .expanded-panel .inspector-card__body {
