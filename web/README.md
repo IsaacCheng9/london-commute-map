@@ -165,6 +165,10 @@ Area details and the comparison say when to leave work for the last train on a w
 - The bars are always `Scheduled` times, because simulating delays for each one takes over ten times as long.
 - Near the start of the timetable at 06:00, or its end in the evening, long commutes can look too slow or have no journey. The section names those times and never suggests them.
 
+### Another Station
+
+Under the journey, a line such as `Or walk to Clapham North: 44 min, 7 longer` gives the quickest way by another station that costs at most 10 minutes more in the chosen view, counting any earlier start. It follows the same choices as the main journey, and a drive must still save 10 minutes. Other platforms or names for the same station, and bus stops, don't count.
+
 ### If a Line Stops
 
 `If a line stops`, in the area details and the comparison, closes each line, train company or bus on the journey in turn and gives the quickest way without it, by the timetable. A bus counts only if losing it costs at least 5 minutes, and near the timetable's edges a missing or slow way is marked as uncertain.

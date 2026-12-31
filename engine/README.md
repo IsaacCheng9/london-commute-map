@@ -160,6 +160,8 @@ In JavaScript, `explain_hex` and `explain_hex_with_access` return `h3_index` and
 
 `explain_hex_without_routes` explains an area by the timetable as if some routes weren't running, for a day when a line stops. Pass their positions in `route_names`. It skips their trips as it searches, so the timetable stays as it was, and it never keeps the search, so no map can use it.
 
+`explain_hex_by_other_station` explains an area's quickest journey by any home station except the stops in `left_out`. `view` says which time to choose by: `0` for scheduled, `1` for typical or `2` for bad day. It reuses the map's search if that is still kept, which takes about 0.1 ms, and otherwise runs it.
+
 `hex_routes_with_access` returns the scheduled legs that `explain_hex_with_access` would give for every hexagon, in one call without simulated delays. Its `routes` hold each home station's legs once, and `hex_routes` gives each hexagon's position in them, or 65535 when no station is in reach. `hex_ways` gives the way each hexagon uses, as its position among the ways that `access_mode` allows. With `6`, for example, `2` means driving.
 
 `ride_timing` says how often one ride of a scheduled journey leaves, and how much later than `arrival_mins`, when that journey ends, the rider would arrive if they just missed it. It returns the minutes lost, the services in the hour around it, then each gap between them. The minutes are 65535, or the rest is missing, where the timetable data can't tell. The definitions are in [`frequency.rs`](router-core/src/frequency.rs).

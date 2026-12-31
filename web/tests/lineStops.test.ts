@@ -22,7 +22,7 @@ const ride = (routeName: string, mode: RouteLeg["mode"] = "tube"): RouteLeg => (
 const VICTORIA = ride("Victoria line to Walthamstow Central");
 const JUBILEE = ride("Jubilee line to Stratford");
 const journey = (mins: number | null, more: Partial<ScheduledJourney> = {}) => ({
-  ...{ mins, legs: [VICTORIA], stationName: "Brixton", walkMins: 4 },
+  ...{ mins, dayMins: mins ?? Infinity, legs: [VICTORIA], stationName: "Brixton", walkMins: 4 },
   ...{ officeStationName: "Oxford Circus", officeWalkMins: 0, accessMode: "walk" as const },
   ...(mins !== null && { leaveArriveMins: [540 - mins, 540] as const }),
   ...more,
@@ -185,6 +185,7 @@ describe("the section in the area details", () => {
         (title) => `${title.tagName} ${title.textContent}`,
       ),
       pointer: root.querySelector(".normal-route")?.textContent,
+      stations: [...root.querySelectorAll('[data-section="journey"] .other-station')],
     };
   }
   const answer = (...workplaces: WorkplaceBackups[]): Backups => ({
@@ -204,6 +205,69 @@ describe("the section in the area details", () => {
     expect(none.line).toBe("No other way within your limits without the Victoria line");
     expect(none.fold!.querySelector("ol")).toBeNull();
     expect(show(answer(workplace())).line).toBe("Another way takes about as long");
+  });
+
+  describe("another station", () => {
+    const by = (mins: number, lossMins: number, more: Partial<ScheduledJourney> = {}) => ({
+      ...workplace(),
+      otherStation: {
+        ...{ ...journey(mins, { stationName: "Stockwell" }), dayMins: mins + 5, lossMins },
+        ...more,
+      },
+    });
+    const read = (...args: Parameters<typeof show>) =>
+      show(...args).stations.map((one) => one.querySelector("summary")?.textContent);
+
+    it.each<[string, WorkplaceBackups, Parameters<typeof show>[1], string]>([
+      ["takes longer", by(26, 4), {}, "Or walk to Stockwell: 31 min, 4 longer"],
+      ["leaves sooner", by(23, 8), {}, "Or walk to Stockwell: 28 min, leaving 8 min sooner"],
+      ["costs nothing", by(22, 0), {}, "Or walk to Stockwell: 27 min, about as long"],
+      [
+        ...(["is a drive home", by(23, 8, { accessMode: "drive" })] as const),
+        ...([{ trip: "evening" }, "Or drive from Stockwell: 28 min, getting home 8 min later"] as const),
+      ],
+      [
+        ...(["is near the start of the timetable", by(27, 5)] as const),
+        ...([{ am: 420 }, "Or walk to Stockwell: at most 32 min, 5 longer"] as const),
+      ],
+    ])("offers one that %s", (_, one, options, text) => {
+      expect(read(answer(one), options)).toEqual([text]);
+    });
+
+    it("opens to its steps, and closes for another area", () => {
+      const { stations } = show(answer(by(26, 4)));
+      const details = stations[0]!.querySelector("details")!;
+      expect(details.open).toBe(false);
+      details.open = true;
+      expect([...details.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+        "Walk to Stockwell4 min",
+        "TubeVictoria line to Walthamstow Central20 minBrixton \u2192 Oxford Circus",
+      ]);
+      const other = { h3Index: "89194adb463ffff" };
+      const next = show(answer(by(26, 4)), { details: other }).stations[0]!;
+      expect(next.querySelector("details")!.open).toBe(false);
+    });
+
+    it("keeps an empty line for it, but none without a train or in the demo", () => {
+      for (const backups of [undefined, null, answer(workplace())]) {
+        const { stations } = show(backups);
+        expect(stations.map((one) => one.childElementCount)).toEqual([0]);
+      }
+      expect(show(undefined, { details: { legs: [] } }).stations).toEqual([]);
+      expect(show(answer(by(26, 4)), { source: "demo" }).stations).toEqual([]);
+    });
+
+    it("shows under the workplace that it is for", () => {
+      const pinB = { ...PIN, label: "Bank" };
+      const details = { pinBLegs: [JUBILEE] };
+      const { stations } = show(answer(workplace(), by(26, 4)), { pinB, details });
+      expect(stations.map((one) => one.childElementCount)).toEqual([0, 1]);
+      expect(stations[1]!.closest("section")!.textContent).toMatch(/^Workplace B: Bank/);
+      // The other workplace has no route, so its part has no line at all.
+      const none = { main: journey(null, { legs: [] }), backups: [] };
+      const missing = show(answer(by(26, 4), none), { pinB, details: { pinBLegs: [] } });
+      expect(missing.stations.map((one) => one.childElementCount)).toEqual([1]);
+    });
   });
 
   it("draws the other way in steps, without its delays", () => {

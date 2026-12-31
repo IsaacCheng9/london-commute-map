@@ -416,7 +416,7 @@ impl WasmRouter {
             seed,
             max_changes,
         })?;
-        self.explain_search(hex_index, access_mode, max_access_mins, &search)
+        self.explain_search(hex_index, access_mode, max_access_mins, &search, None)
     }
 
     /// Explain a single hex by the timetable, as if no trips ran on
@@ -441,15 +441,18 @@ impl WasmRouter {
         // Don't keep this search, as the map must never use it.
         let search = plan_and_simulate(&self.timetable, &self.delays, &query, 0, 0)
             .map_err(|e| e.to_string())?;
-        self.explain_search(hex_index, access_mode, max_access_mins, &search)
+        self.explain_search(hex_index, access_mode, max_access_mins, &search, None)
     }
 
+    /// Explain a single hex from a search. With `other`, leave out some
+    /// stations, and go by one kind of day.
     fn explain_search(
         &self,
         hex_index: u32,
         access_mode: u8,
         max_access_mins: u8,
         (plan, times): &SearchResult,
+        other: Option<(&[u16], u8)>,
     ) -> Result<HexExplanation, String> {
         let access = self.resolve_access(access_mode, max_access_mins)?;
         let hex_index = hex_index as usize;
@@ -470,6 +473,7 @@ impl WasmRouter {
             Some(&self.rents),
             plan,
             times,
+            other,
         ))
     }
 
@@ -888,6 +892,47 @@ impl WasmRouter {
                 max_changes,
                 closed_routes,
             )
+            .map_err(|err| JsValue::from_str(&err))?;
+        let serializer =
+            serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);
+        serde::Serialize::serialize(&result, &serializer)
+            .map_err(|err| JsValue::from_str(&err.to_string()))
+    }
+
+    /// Explain a single hex as `explain_hex_with_access` does, by its quickest
+    /// journey from a station outside `left_out`. `view` says which times to
+    /// go by: scheduled `0`, P50 `1` or P90 `2`.
+    #[wasm_bindgen]
+    pub fn explain_hex_by_other_station(
+        &self,
+        hex_index: u32,
+        target_stop_id: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        num_draws: u16,
+        seed: u64,
+        access_mode: u8,
+        max_access_mins: u8,
+        max_changes: Option<u8>,
+        left_out: &[u16],
+        view: u8,
+    ) -> Result<JsValue, JsValue> {
+        let key = SearchKey {
+            target_stop_id,
+            mode,
+            time_mins,
+            window_mask,
+            num_draws,
+            seed,
+            max_changes,
+        };
+        let other = Some((left_out, view));
+        let result = self
+            .search(key)
+            .and_then(|found| {
+                self.explain_search(hex_index, access_mode, max_access_mins, &found, other)
+            })
             .map_err(|err| JsValue::from_str(&err))?;
         let serializer =
             serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);

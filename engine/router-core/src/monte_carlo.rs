@@ -787,6 +787,14 @@ impl HexAccessBest {
     };
 }
 
+/// Add the time to a station to a journey from it, if there is one.
+fn add_access(mins: u16, access: u8) -> u16 {
+    match mins {
+        UNREACHABLE => UNREACHABLE,
+        mins => mins.saturating_add(access.into()).min(UNREACHABLE - 1),
+    }
+}
+
 fn best_access_for_hex(
     target_hex: u16,
     table: &WalkTable,
@@ -802,10 +810,7 @@ fn best_access_for_hex(
             if hid != target_hex || access > max_access_mins {
                 continue;
             }
-            let total = |mins: &[u16]| match mins[station_id] {
-                UNREACHABLE => UNREACHABLE,
-                mins => mins.saturating_add(access.into()).min(UNREACHABLE - 1),
-            };
+            let total = |mins: &[u16]| add_access(mins[station_id], access);
             let mins = total(&mc.scheduled_mins);
             let rank = rank_journey(mins, access, station_id as u16, run);
             if rank < best.rank {
@@ -990,9 +995,65 @@ pub fn explain_hex_from_results(
     )
 }
 
+/// Find a hex's quickest journey from (or to) a station outside `left_out`, and
+/// its way there, on one kind of day: scheduled if `view` is 0, P50 if 1, or
+/// else P90. Give that station's own times on the others.
+///
+/// Allow only drives that [`explain_hex_by_ways`] could suggest, so each has to
+/// save enough over the best without driving, from any station at all.
+fn best_other_station(
+    h3_index: u64,
+    ways: &[AccessWay<'_>],
+    run: &RaptorResult,
+    mc: &MonteCarloStationResult,
+    left_out: &[u16],
+    view: u8,
+) -> (HexAccessBest, Option<&'static str>) {
+    let mut without_drive_mins = UNREACHABLE;
+    let mut best_rank = (UNREACHABLE, 0, 0);
+    let mut best = (HexAccessBest::UNREACHABLE, None);
+    for way in ways {
+        let Some(id) = way.table.find_hex_index(h3_index) else {
+            continue;
+        };
+        for station_id in 0..way.table.num_stations().min(mc.scheduled_mins.len()) {
+            let (hex_ids, access_mins) = way.table.station_edges(station_id);
+            let Ok(edge) = hex_ids.binary_search(&(id as u16)) else {
+                continue;
+            };
+            let access = access_mins[edge];
+            if access > way.max_mins {
+                continue;
+            }
+            let times = [&mc.scheduled_mins, &mc.p50_mins, &mc.p90_mins]
+                .map(|mins| add_access(mins[station_id], access));
+            if way.min_saving_mins == 0 {
+                without_drive_mins = without_drive_mins.min(times[0]);
+            } else if !way.is_better((times[0], 0), (without_drive_mins, 0)) {
+                continue;
+            }
+            let station_id = station_id as u16;
+            let rank = |mins| rank_journey(mins, access, station_id, run);
+            let new_rank = rank(times[usize::from(view.min(2))]);
+            if new_rank < best_rank && !left_out.contains(&station_id) {
+                best_rank = new_rank;
+                let new = HexAccessBest {
+                    best_station: Some((station_id, access)),
+                    rank: rank(times[0]),
+                    p50_mins: times[1],
+                    p90_mins: times[2],
+                };
+                best = (new, Some(way.name));
+            }
+        }
+    }
+    best
+}
+
 /// Explain a single hex by the best of `ways`, using precomputed scheduled
 /// RAPTOR and Monte Carlo results, and say which in `access_mode`. Match
-/// [`project_monte_carlo_by_ways`].
+/// [`project_monte_carlo_by_ways`], unless `other` asks for the best journey by
+/// another station, as the stops to leave out and the kind of day.
 pub fn explain_hex_by_ways(
     hex_index: usize,
     h3_index: u64,
@@ -1002,24 +1063,29 @@ pub fn explain_hex_by_ways(
     rents: Option<&RentTable>,
     scheduled_run: &RaptorResult,
     mc: &MonteCarloStationResult,
+    other: Option<(&[u16], u8)>,
 ) -> HexExplanation {
     let mut best = HexAccessBest::UNREACHABLE;
     let mut access_mode = None;
-    for way in ways {
-        let Some(id) = way.table.find_hex_index(h3_index) else {
-            continue;
-        };
-        let new = best_access_for_hex(id as u16, way.table, scheduled_run, mc, way.max_mins);
-        let old = best;
-        // Go by the journey alone here, as a short drive isn't a short walk.
-        let journey = |best: &HexAccessBest| (best.rank.0, best.rank.2);
-        if way.is_better(journey(&new), journey(&old)) {
-            best = new;
-            access_mode = Some(way.name.to_owned());
-        }
-        if way.min_saving_mins == 0 {
-            best.p50_mins = new.p50_mins.min(old.p50_mins);
-            best.p90_mins = new.p90_mins.min(old.p90_mins);
+    if let Some((left_out, view)) = other {
+        (best, access_mode) = best_other_station(h3_index, ways, scheduled_run, mc, left_out, view);
+    } else {
+        for way in ways {
+            let Some(id) = way.table.find_hex_index(h3_index) else {
+                continue;
+            };
+            let new = best_access_for_hex(id as u16, way.table, scheduled_run, mc, way.max_mins);
+            let old = best;
+            // Go by the journey alone here, as a short drive isn't a short walk.
+            let journey = |best: &HexAccessBest| (best.rank.0, best.rank.2);
+            if way.is_better(journey(&new), journey(&old)) {
+                best = new;
+                access_mode = Some(way.name);
+            }
+            if way.min_saving_mins == 0 {
+                best.p50_mins = new.p50_mins.min(old.p50_mins);
+                best.p90_mins = new.p90_mins.min(old.p90_mins);
+            }
         }
     }
 
@@ -1027,7 +1093,7 @@ pub fn explain_hex_by_ways(
         hex_index,
         h3_index,
         best.best_station,
-        access_mode,
+        access_mode.map(str::to_owned),
         best.rank.0,
         best.p50_mins,
         best.p90_mins,

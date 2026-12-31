@@ -11,6 +11,7 @@ import {
 import { airConditioningNote, describeAirConditioning } from "../airConditioning";
 import { classNames } from "../classNames";
 import { crowdingNote, describeBusiest } from "../crowding";
+import { describeOtherStation } from "../backupText";
 import { lineNote, notes } from "../figureInfo";
 import { getJourneys, type Journey } from "../journeys";
 import { nameOffice } from "../officeWalk";
@@ -91,7 +92,7 @@ function Ride({
   );
 }
 
-/** Draw a journey, or more quietly, what to do if a line on it stops. */
+/** Draw a journey, or more quietly, another way to go. */
 export function Steps({
   journey,
   homebound,
@@ -160,15 +161,56 @@ export function TflCheck({ journey }: { readonly journey: ShownJourney }) {
   );
 }
 
+/** Offer another station that costs little more, once that is known. */
+function OtherStationLine({
+  view,
+  journey: { legs, pin },
+  index,
+}: {
+  readonly view: AreaDetailsView;
+  readonly journey: Journey;
+  readonly index: number;
+}) {
+  const { backups, details } = view;
+  if (view.engineSource === "demo" || !legs.some(({ mode }) => mode)) return null;
+  const homebound = isHomebound(view.trip);
+  const { main, otherStation: other } = backups?.workplaces[index] ?? {};
+  const minsToEdge = getTripMins(view) - (backups?.edgeMins ?? 0);
+  const [name, time] =
+    main && other ? describeOtherStation(other, main, homebound, minsToEdge) : [];
+  return (
+    // Keep a line for it, so that nothing below moves when it arrives.
+    <div className="other-station">
+      {other && (
+        <details key={details.h3Index} className="backup">
+          <summary className="fold__summary">
+            <span>{name}</span>
+            <span className="sr-only">: </span>
+            <strong>{time}</strong>
+          </summary>
+          <Steps
+            journey={{ ...other, pin } as Journey}
+            homebound={homebound}
+            lineStatuses={view.lineStatuses}
+            isBackup
+          />
+        </details>
+      )}
+    </div>
+  );
+}
+
 /** Draw one workplace's route, ending with how to check it. */
 function Route({
   view,
   journey,
   title,
+  index,
 }: {
   readonly view: AreaDetailsView;
   readonly journey: Journey;
   readonly title: string | null;
+  readonly index: number;
 }) {
   const { pin, legs, directWalkMins } = journey;
   const homebound = isHomebound(view.trip);
@@ -194,6 +236,7 @@ function Route({
           homeCoords: view.details.homeCoords,
         }}
       />
+      <OtherStationLine view={view} journey={journey} index={index} />
     </section>
   );
 }
@@ -291,12 +334,14 @@ export function getJourneySection(view: AreaDetailsView): Section {
         <Route
           view={view}
           journey={first}
+          index={0}
           title={pinB && `Workplace A: ${first.pin.label}`}
         />
         {second && (
           <Route
             view={view}
             journey={second}
+            index={1}
             title={`Workplace B: ${second.pin.label}`}
           />
         )}
