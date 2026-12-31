@@ -222,13 +222,13 @@ For an engine that isn't live yet, [build it](../README.md#2-the-map-with-the-re
 
 Before a refresh replaces the live map, [compare_builds.py](../scripts/compare_builds.py) compares the two. If too much changed, nothing is uploaded, the live map stays as it was, and the run fails, so GitHub emails you. The run's summary lists what changed most, with example places. For example, a build without the Victoria line says:
 
-> **Too much: Trains on each line** – Victoria line, evening: 362 to 0
+> **Too much: Weekday trains on each line** – Victoria line, evening: 362 to 0
 
 It uses the live site's engine on both maps to work out scheduled and slow-day journeys between every area and Bank, Canary Wharf and Victoria. It also compares the trains on each line, bus routes, stations, walks, cycle rides, drives, rents, crime and neighbourhood figures. A figure that the live map doesn't have yet is ignored.
 
 ### What to do
 
-1. Read the summary. If the change is meant, such as a new way of counting walks, accept it as below. If a whole line is closed for weeks, accepting shows journeys without it.
+1. Read the summary. If the change is meant, such as a new way of counting walks, accept it as below. The end of the summary lists the days and sources used, so that you can look up planned work. If a whole line is closed for weeks, accepting shows journeys without it.
 2. If it isn't meant, leave the live map alone. Look for a warning about a missing or old source in the run's log, and compare with the last good run. The next Sunday refresh tries again, so a one-off fault clears by itself.
 3. If the summary says that the build **could not be compared**, the live map or the live site's engine couldn't be read, or the engine couldn't read the new data. Run it again. If the new data needs an engine that isn't live yet, deploy the website first.
 
@@ -244,34 +244,37 @@ The first map ever published has nothing to compare with, so it goes ahead and t
 
 ### Where the limits come from
 
-The limits are in one table at the top of the script. They were set on 31 December 2026 from the real and deliberate changes below. 'Journeys' is the largest share of areas whose scheduled time to or from one workplace moved by over 4 minutes, and 'No route' the largest share that lost their route.
+The limits are in one table at the top of the script. They were set on 31 December 2026 from the real and deliberate changes below. 'Journeys' and 'Slow days' are the largest share of areas whose time to or from one workplace moved by over 4 minutes, and 'No route' the largest share that lost their route.
 
-| Real change | Journeys (limit 20%) | No route (limit 2%) | Largest other change | Result |
-| --- | ---: | ---: | --- | --- |
-| Newer timetables, five pairs 6 to 46 days apart | 0–1.3% | 0% | 1.3% of departures gone (limit 25%) | Published |
-| New National Rail timetable, 13 December | 5.7% | 0% | 6.5% of departures gone | Published |
-| A month of new rents and crime | – | – | 1.7% of sale prices (limit 10%) | Published |
-| Letting walkers use trunk roads | 0.1% | under 0.1% | 0.3% of walks to a station (limit 10%) | Published |
-| A month of street map edits in London | 0% | 0% | 0.6% of supermarket walks (limit 20%) | Published |
-| Rail service on New Year's Eve | 35.0% | 3.5% | 28.1% of slow days (limit 20%) | Stopped |
+| Real change | Journeys (limit 30%) | Slow days (limit 30%) | No route (limit 2%) | Largest other change | Result |
+| --- | ---: | ---: | ---: | --- | --- |
+| Newer timetables, five pairs 6 to 46 days apart | 0–1.7% | 10–19% | 0% | 1.3% of departures gone (limit 25%) | Published |
+| New National Rail timetable, 13 December | 2.7% | 20.1% | 0% | 6.5% of departures gone | Published |
+| EMR closed on Saturday 27 February | 1.3% | 19.0% | 0% | 1.4% of Saturday lines (limit 10%) | Published |
+| A month of new rents and crime | – | – | – | 1.7% of sale prices (limit 10%) | Published |
+| Letting walkers use trunk roads | 0.1% | 0.1% | under 0.1% | 0.3% of walks to a station (limit 10%) | Published |
+| A month of street map edits in London | 0% | 0% | 0% | 0.6% of supermarket walks (limit 20%) | Published |
+| Rail service on New Year's Eve | 24.1% | 35.9% | 3.5% | 14.8% of departures gone | Stopped |
 
-| Deliberate fault | Journeys | No route | Stopped by |
-| --- | ---: | ---: | --- |
-| No Bakerloo, Circle, Victoria or Waterloo & City line | 1–18% | 0% | Trains on each line |
-| No c2c, Chiltern or Southeastern trains | 1–11% | 2.3–7.1% | No route, trains on each line |
-| Every train 5 minutes later | 71.1% | 0% | Journeys, departures (51.1% gone, limit 25%) |
-| No evening trains | 0.2% | 99.7% | No route, departures, trains on each line |
-| A quarter of bus routes missing | 3.0% | 0.5% | Bus routes (24.3% gone, limit 10%) |
-| Half of the areas missing | 0% | 50.0% | No route, walks |
-| Walks 25% slower | 25.4% | 15.1% | Journeys, no route, walks |
-| Delays missing, or three times as long | 0% | 0% | Slow days (36.6% and 25.0%, limit 20%) |
-| Rents ten times too high, or no crime figures | – | – | Rents, crime (100%) |
+| Deliberate fault | Journeys | Slow days | No route | Stopped by |
+| --- | ---: | ---: | ---: | --- |
+| No Bakerloo, Circle, Victoria or Waterloo & City line | 1–21% | 14–26% | 0% | Weekday trains on each line |
+| No c2c, Chiltern or Southeastern trains | 1–10% | 1–23% | 2.3–7.1% | No route, weekday trains on each line |
+| No Saturday trains on any line, or on the Tube | 0% | 0% | 0% | Saturday trains on each line (90.3% and 27.8%, limit 10%) |
+| Every train 5 minutes later | 4.3% | 9.4% | 0% | Departures (51.1% gone, limit 25%) |
+| No evening trains | 0.3% | 0.1% | 99.7% | No route, departures, weekday trains on each line |
+| A quarter of bus routes missing | 2.7% | – | 0.5% | Bus routes (24.3% gone, limit 10%) |
+| Half of the areas missing | 0% | 0% | 50.0% | No route, walks |
+| Walks 25% slower | 23.9% | 26.3% | 15.1% | No route, walks |
+| Delays missing, or three times as long | 0% | 88.7%, 42.1% | 0% | Slow days |
+| Rents ten times too high, or no crime figures | – | – | – | Rents, crime (100%) |
 
 Some changes can't be told apart:
 
-- **Part of a line missing** looks like engineering work, so both are published. Closing part of the Northern line moved 15.7% of journeys, and part of the Jubilee line 14.9%. A line is only stopped if it loses over 80% of its trains, and more than 9, in one part of the week
-- **A whole line closed for work** looks like a missing line, so it is stopped and you need to accept it
+- **Part of a line missing** looks like engineering work, so both are published. Closing part of the Jubilee line moved 21.5% of journeys, and part of the Northern line 12.4%. A line only counts as lost without over 80% of its trains, and more than 9, in one part of the week
+- **One line without its Saturday trains** also looks like engineering work, so it is published. Losing them on over a tenth of lines is stopped
+- **A whole line closed on weekdays** looks like a missing line, so it is stopped and you need to accept it
 - **Holiday trains** are stopped, but a refresh normally picks ordinary days
-- **Slow days** vary by up to 9% between ordinary builds, because their delays are random draws
+- **Slow days** use random delays, so 10–21% of areas move by over 4 minutes between ordinary builds, and 3–6% by over 9. Losing every measured TfL delay moved 54.9%, so that is stopped. Giving every TfL line a delay pattern from live recordings, as they build up, moved about 10%
 
-The limits rest on one National Rail timetable change and no real weekly pairs of whole maps, and the limit for drives is copied from walks. Look at them again if an ordinary refresh is stopped.
+The limits rest on one National Rail timetable change and no real weekly pairs of whole maps, and the limit for drives is copied from walks. Look at them again if an ordinary refresh is stopped, or if the engine changes which journey it counts.
