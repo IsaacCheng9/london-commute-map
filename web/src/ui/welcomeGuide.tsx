@@ -188,7 +188,8 @@ function Sources() {
           <OutsideLink href="https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/">
             Office of Rail and Road
           </OutsideLink>
-          . Buses, trams and River Bus mostly use one estimate each.
+          . Buses, trams and River Bus each share one estimate, unless TfL
+          publishes figures for them.
         </li>
         <li>
           <strong>Typical and bad days</strong> come from replaying each journey

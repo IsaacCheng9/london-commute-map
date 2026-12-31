@@ -115,6 +115,9 @@ describe("WelcomeGuide", () => {
     const text = guide().textContent!;
     expect(text).toContain("averages, not each train's own record");
     expect(text).toContain(
+      "Buses, trams and River Bus each share one estimate, unless TfL publishes figures for them.",
+    );
+    expect(text).toContain(
       `${BUS_WASM_NUM_DRAWS} or ${DEFAULT_WASM_NUM_DRAWS} times`,
     );
   });
