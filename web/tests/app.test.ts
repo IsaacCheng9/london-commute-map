@@ -3896,6 +3896,28 @@ describe("station access mode and max access time app wiring", () => {
       expect(window.location.search).toBe("");
     });
 
+    it("starts again with the demo if the engine failed", async () => {
+      await start("");
+      await reply({ type: "EXTRAS_READY", crimeRates: new Map() });
+      await reply({
+        type: "INIT_READY",
+        requestId: next("INIT").requestId,
+        engineSource: "demo",
+        hasCycles: true,
+        hasCrime: true,
+        areaFigures: figures,
+        notice: "Running the demo.",
+      });
+      const { payload } = next("COMPUTE_ISOCHRONE");
+      await reply({
+        type: "ISOCHRONE_RESULT",
+        payload: engine.computeIsochrone(payload),
+      });
+      expect(features().length).toBeGreaterThan(1);
+      expect(exportButtons()).toEqual([false, false]);
+      expect(document.body.textContent).toContain("Running the demo.");
+    });
+
     it("keeps an area that was opened early, with the focus inside it", async () => {
       await start("");
       clickMap();

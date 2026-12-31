@@ -759,7 +759,8 @@ export type WorkerResponse =
     })
   | {
       readonly type: "EXTRAS_READY";
-      readonly extras: SnapshotExtras;
+      /** Missing if the engine failed, so the page starts again. */
+      readonly extras?: SnapshotExtras;
       /** Yearly crimes per 1,000 residents by area, for cells already sent. */
       readonly crimeRates: ReadonlyMap<string, number>;
     }

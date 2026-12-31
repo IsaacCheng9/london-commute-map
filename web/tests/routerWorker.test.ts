@@ -6108,6 +6108,50 @@ describe("routerWorker message handler", () => {
     expect(maps.map(({ payload }) => payload.requestId)).toEqual([3]);
   });
 
+  it("switches to the demo if the engine can't be built with the late files", async () => {
+    const {
+      core,
+      arrive,
+      fromSnapshots,
+      loadBusSnapshots,
+      messages,
+      handler,
+      compute,
+      init,
+    } = await startEarly();
+    const waiting = compute(2, "cycle");
+    fromSnapshots.mockImplementation(() => {
+      throw new Error("Out of memory");
+    });
+    arrive({ ...core });
+    await Promise.all([init, waiting]);
+    expect(messages[1]).toEqual({ type: "EXTRAS_READY", crimeRates: new Map() });
+    expect(messages[2]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: { requestId: 2, engineSource: "demo" },
+    });
+
+    // The page then starts again, and hears why it has the demo. Never try the
+    // engine again, or it could fail and start again for ever.
+    fromSnapshots.mockClear();
+    await handler({
+      type: "INIT",
+      requestId: 3,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1" },
+    });
+    expect(messages[3]).toMatchObject({
+      type: "INIT_READY",
+      requestId: 3,
+      engineSource: "demo",
+      hasBuses: false,
+      notice: expect.stringContaining("Out of memory"),
+    });
+    expect(fromSnapshots).not.toHaveBeenCalled();
+    await compute(4, "walk");
+    expect(messages[4]).toMatchObject({ payload: { engineSource: "demo" } });
+    expect(loadBusSnapshots).not.toHaveBeenCalled();
+  });
+
   it("attaches LCMC crime data to both rail and bus WasmEngines and omits zero-rate cells", async () => {
     const baseBundle = makeMockBundle();
     const crimeSnapshot = {

@@ -126,7 +126,7 @@ export interface InitAck extends SnapshotExtras {
 }
 
 type ExtrasReadyListener = (
-  extras: SnapshotExtras,
+  extras: SnapshotExtras | undefined,
   crimeRates: ReadonlyMap<string, number>,
 ) => void;
 

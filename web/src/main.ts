@@ -2919,6 +2919,10 @@ function bootstrap(): void {
   }
 
   workerClient.onExtrasReady((extras, crimeRates) => {
+    if (!extras) {
+      void start();
+      return;
+    }
     useExtras(extras);
     // Add crime to the areas already on the map, without a new search.
     setState({

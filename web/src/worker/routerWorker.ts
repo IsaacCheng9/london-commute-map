@@ -93,6 +93,7 @@ export function createRouterWorkerHandler(
   let initGeneration = 0;
   let walkSpeed: WalkSpeed = "normal";
   let extras: Promise<void> | undefined;
+  let engineError: unknown;
   let latestIsochrone = 0;
   let activeSource: EngineSource = "demo";
   let areaRoutes:
@@ -136,6 +137,7 @@ export function createRouterWorkerHandler(
     }
 
     try {
+      if (engineError) throw engineError;
       const wasmJsUrl =
         config.wasmUrl?.trim() ||
         `${baseUrl.replace(/\/+$/, "")}/router_wasm.js`;
@@ -316,7 +318,15 @@ export function createRouterWorkerHandler(
               if (generation !== initGeneration || !railEngine) return;
               extras = undefined;
               snapshots = loaded;
-              railEngine = railEngine.atWalkSpeed(walkSpeed, loaded);
+              try {
+                railEngine = railEngine.atWalkSpeed(walkSpeed, loaded);
+              } catch (error) {
+                // The old engine is gone, so the page's new start gets the demo.
+                engineError = error;
+                railEngine = null;
+                deps.postMessage({ type: "EXTRAS_READY", crimeRates: new Map() });
+                return;
+              }
               deps.postMessage({
                 type: "EXTRAS_READY",
                 extras: getExtras(),
