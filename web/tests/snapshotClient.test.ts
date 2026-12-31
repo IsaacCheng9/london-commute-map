@@ -2225,6 +2225,47 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(older.bundle.cycles).toBeDefined();
   });
 
+  it("gives up on both copies of a stalled cycling file after 30 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const assets = makeBinaryAssets();
+      const signals: AbortSignal[] = [];
+      const bundle = await loadRemoteSnapshots(
+        "https://r2.example.test/v1",
+        async (input, init) => {
+          const url = String(input);
+          if (url.includes("h3_cycles")) {
+            signals.push(init!.signal!);
+            return new Promise<Response>(() => {});
+          }
+          if (url.endsWith("manifest.json")) {
+            return Response.json({
+              ...validManifestInput,
+              hasCycles: true,
+              hasCrime: true,
+              stationAreas: sortedHexes,
+              compactFiles: { "h3_cycles.bin": { sha256: "", steps: [] } },
+            });
+          }
+          const data = assets[url];
+          return new Response(data?.slice(0) ?? null, {
+            status: data ? 200 : 404,
+          });
+        },
+      );
+      const done = vi.fn();
+      void bundle.complete!.then(done);
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(done).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_010);
+      expect(done).toHaveBeenCalledOnce();
+      expect(done.mock.calls[0]![0].cycles).toBeUndefined();
+      expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("aborts stalled crime.bin fetch and body reads after timeout without blocking loadRemoteSnapshots", async () => {
     const assets = makeBinaryAssets();
 
