@@ -2,9 +2,8 @@
 import { cellToLatLng } from "h3-js";
 import { getHomeHex } from "../state/currentHome";
 import { FlatStore, createFlat, type Flat } from "../state/flats";
-import type { ControlPanel } from "../ui/controlPanel";
 import { FlatDialog } from "../ui/flatDialog";
-import { FlatsHere } from "../ui/flatsSection";
+import { FlatsHere, type FlatsSection } from "../ui/flatsSection";
 import type { SearchPlace } from "../ui/search";
 import type { HexExplanation } from "../worker/types";
 import { state, type SetState } from "./store";
@@ -12,7 +11,6 @@ import { isShown } from "./viewport";
 
 export interface SavedFlatsNeeds {
   readonly setState: SetState<"comparisonOpen">;
-  readonly controlPanel: Pick<ControlPanel, "flats">;
   /** Search for a flat's place, or for a new place for this one. */
   readonly searchForPlace: (kind: "flat", flat?: Flat) => void;
   readonly getSearchedPlace: () => SearchPlace | null;
@@ -28,7 +26,6 @@ export type SavedFlats = ReturnType<typeof createSavedFlats>;
 
 export function createSavedFlats({
   setState,
-  controlPanel,
   searchForPlace,
   getSearchedPlace,
   getShownDetails,
@@ -126,6 +123,6 @@ export function createSavedFlats({
     },
     showFlatsIn: (h3Index: string): void =>
       flatsHere.update(flatStore, h3Index),
-    refreshList: (): void => controlPanel.flats?.update(flatStore),
+    refreshList: (list?: FlatsSection): void => list?.update(flatStore),
   };
 }

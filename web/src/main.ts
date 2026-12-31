@@ -3,6 +3,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
 import { createComparedAreas } from "./app/comparedAreas";
+import { createFilters } from "./app/filters";
 import { createHome } from "./app/home";
 import { createMapPick } from "./app/mapPick";
 import { createMapView } from "./app/mapView";
@@ -21,16 +22,8 @@ import {
   state,
 } from "./app/store";
 import { isCompactViewport, isMobileViewport, isShown } from "./app/viewport";
-import {
-  findAllowedAreas,
-  lacksTotals,
-  type AreaLimits,
-} from "./map/areaLimits";
-import {
-  buildHexProperties,
-  computeReachabilitySummary,
-  type MapOverlayMode,
-} from "./map/hexLayer";
+import { findAllowedAreas, lacksTotals } from "./map/areaLimits";
+import { buildHexProperties } from "./map/hexLayer";
 import {
   MAX_COMPARED_HEXES,
   cleanQuickTripName,
@@ -38,25 +31,10 @@ import {
 } from "./state/appState";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
-import {
-  hasUrlState,
-  serializeUrlState,
-  writeUrlState,
-} from "./state/urlState";
-import { ControlPanel } from "./ui/controlPanel";
-import { copyTextToClipboard } from "./ui/exportData";
+import { hasUrlState } from "./state/urlState";
 import { HexInspectorCard } from "./ui/inspectorCard";
 import { getAreaTotals } from "./ui/monthlyCost";
-import { withOfficeWalk } from "./ui/officeWalk";
 import { createSchoolOptions } from "./ui/schoolOptions";
-import {
-  createUnsyncedSearches,
-  deleteSavedSearch,
-  formatDefaultSavedSearchName,
-  readSavedSearches,
-  saveSavedSearch,
-  type SavedSearch,
-} from "./ui/savedSearches";
 import { setRideSource } from "./ui/trainFrequency";
 import { createTravelMenus } from "./ui/travelMenus";
 import { buildLocalPlaces } from "./ui/search";
@@ -64,24 +42,18 @@ import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
 import {
   DEFAULT_MAX_ACCESS_MINS,
   chooseAccess,
-  hubToPinInput,
   type AccessChoice,
-  type AccessMode,
   type AreaRoutesRequest,
   type AreaTravel,
   type CommuteByTime,
   type HexExplanation,
   type LastTrain,
   type LastTrainSearch,
-  type MaxChanges,
   type NearestPlaces,
-  type OfficeHub,
   type PinInput,
   type QuickCheckTrips,
   type QuickTripPlaceTime,
-  type RentBedroomBand,
   type SnapshotExtras,
-  type WeekdayTrip,
 } from "./worker/types";
 import {
   RouterWorkerClient,
@@ -151,7 +123,6 @@ function bootstrap(): void {
   let lastTrainsRequest = "";
   /** The open area's Scheduled times, which are missing while they load. */
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
-  const unsyncedSearches = createUnsyncedSearches();
   const workerClient = new RouterWorkerClient();
   setRideSource((...ride) => workerClient.timeRide(...ride));
 
@@ -220,200 +191,8 @@ function bootstrap(): void {
   const { applySavedSearch, changeMode, changeOverlay } = settings;
   const { getSchoolKey, onSchoolChange, onTravelChange } = settings;
 
-  const controlPanel = new ControlPanel(panelEl, {
-    onModeChange: changeMode,
-    onTripChange: (trip: WeekdayTrip) => {
-      if (trip === state.trip) {
-        return;
-      }
-      setState({ trip });
-      void recomputeIsochrone();
-    },
-    onMorningArriveChange: (morningArriveMins: number) => {
-      if (morningArriveMins === state.morningArriveMins) {
-        return;
-      }
-      setState({ morningArriveMins });
-      void recomputeIsochrone();
-    },
-    onEveningDepartChange: (eveningDepartMins: number) => {
-      if (eveningDepartMins === state.eveningDepartMins) {
-        return;
-      }
-      setState({ eveningDepartMins });
-      void recomputeIsochrone();
-    },
-    onCutoffChange: (maxCutoffMins: number) => {
-      setState({ maxCutoffMins });
-      refreshVisualLayers();
-    },
-    onAccessModeChange: (accessMode: AccessMode) => {
-      const access = chooseAccess(state, state, accessMode);
-      if (access.accessMode === state.accessMode) {
-        return;
-      }
-      setState({ ...access, drivesFailed: false });
-      void recomputeIsochrone();
-    },
-    onParkingChange: (parkingGbp) => onTravelChange({ parkingGbp }),
-    onMaxAccessMinsChange: (maxAccessMins: number) => {
-      if (maxAccessMins === state.maxAccessMins) {
-        return;
-      }
-      setState({ maxAccessMins });
-      void recomputeIsochrone();
-    },
-    onWalkSpeedChange: (walkSpeed) => {
-      setState({ walkSpeed });
-      void recomputeIsochrone();
-    },
-    onMaxChangesChange: (maxChanges: MaxChanges) => {
-      setState({ maxChanges });
-      void recomputeIsochrone();
-    },
-    onToggleIncludeBuses: (includeBuses: boolean) => {
-      if (includeBuses === state.includeBuses) {
-        return;
-      }
-      setState({ includeBuses });
-      if (state.busesReady) {
-        void recomputeIsochrone();
-      } else {
-        if (!includeBuses) {
-          clearUnmatchedSelectedHex();
-          pruneUnmatchedComparedHexes();
-        } else if (state.homeDetails === "off-map") {
-          // Buses may still reach home once they have loaded.
-          setState({ homeDetails: undefined });
-          showHome();
-        }
-        void refreshHome();
-        refreshControlPanel();
-      }
-    },
-    onToggleIncludeHighSpeed: (includeHighSpeed: boolean) => {
-      setState({ includeHighSpeed });
-      void recomputeIsochrone();
-    },
-    onToggleTransitLines: (showTransitLines: boolean) => {
-      if (showTransitLines === state.showTransitLines) {
-        return;
-      }
-      setState({ showTransitLines });
-      mapController.setTransitLinesVisible(showTransitLines);
-      refreshControlPanel();
-    },
-    onMaxRentChange: (maxRentGbp: number) => {
-      setState({ maxRentGbp });
-      refreshVisualLayers();
-      refreshOpenInspector();
-    },
-    onRentBedroomsChange: (rentBedrooms: RentBedroomBand) => {
-      if (rentBedrooms === state.rentBedrooms) {
-        return;
-      }
-      setState({ rentBedrooms });
-      refreshVisualLayers();
-      refreshOpenInspector();
-    },
-    onOverlayModeChange: (overlayMode: MapOverlayMode) => {
-      changeOverlay(overlayMode);
-    },
-    onSelectHubA: (hub: OfficeHub) => {
-      if (!placeSearch.acceptWorkplace(hubToPinInput(hub))) return;
-      setState({
-        // Choosing the same preset again keeps its walk.
-        pinA: state.pinA.hubId === hub.id ? state.pinA : hubToPinInput(hub),
-        interactionMode: "inspect",
-      });
-      mapController.setInteractionMode("inspect");
-      flyTo(hub.lng, hub.lat);
-      void recomputeIsochrone();
-    },
-    onSelectHubB: (hub: OfficeHub) => {
-      setState({
-        pinB: state.pinB.hubId === hub.id ? state.pinB : hubToPinInput(hub),
-        interactionMode: "inspect",
-      });
-      mapController.setInteractionMode("inspect");
-      flyTo(hub.lng, hub.lat);
-      void recomputeIsochrone();
-    },
-    onOfficeWalkChange: (pin, mins) => {
-      setState({ [pin]: withOfficeWalk(state[pin], mins) });
-      void recomputeIsochrone();
-    },
-    onToggleCoupleMode: (coupleMode: boolean) => {
-      setState({
-        coupleMode,
-        interactionMode: "inspect",
-      });
-      mapController.setInteractionMode("inspect");
-      void recomputeIsochrone();
-    },
-    onToggleDropPin: (targetMode) => mapPick.onToggleDropPin(targetMode),
-    onToggleMobileSheet: () => {
-      toggleMobileFiltersSheet();
-    },
-    onShareLink: async () => {
-      writeUrlState(state);
-      return copyTextToClipboard(window.location.href);
-    },
-    onReset: () => settings.resetSettings(),
-    onSaveSearch: (name: string) => {
-      const result = saveSavedSearch(
-        {
-          name,
-          fallbackName: formatDefaultSavedSearchName(state),
-          query: serializeUrlState(state),
-        },
-        unsyncedSearches,
-      );
-      controlPanel.setSavedSearches(result.searches);
-      return result.persisted;
-    },
-    onApplySavedSearch: (search: SavedSearch) => {
-      applySavedSearch(search);
-    },
-    onDeleteSavedSearch: (id: string) => {
-      const result = deleteSavedSearch(id, unsyncedSearches);
-      controlPanel.setSavedSearches(result.searches);
-      return result.persisted;
-    },
-    onSavedPopoverOpenChange: (open: boolean) => {
-      if (open) {
-        // Pick up searches saved or deleted in another tab.
-        controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
-        closePopovers();
-      }
-    },
-    onStartAddPlace: () => searchForPlace("trip"),
-    onStartSetHome: () => searchForPlace("home"),
-    onHomeChange: (home) => setHome(home),
-    onAreaLimitsChange: (areaLimits: AreaLimits) => {
-      setState({ areaLimits });
-      refreshVisualLayers();
-      void refreshTotals();
-    },
-    onQuickTripsChange: (places) => setQuickTripPlaces(places),
-    flats: {
-      onAdd: () => searchForPlace("flat"),
-      onEdit: (flat) => openFlat(flat),
-      onCompare: (flat, compared) => {
-        savedFlats.compare([flat], compared);
-        showFlats();
-      },
-      onLoad: (text) => savedFlats.addFile(text),
-    },
-  });
-  controlPanel.setSavedSearches(readSavedSearches(unsyncedSearches));
-
-  const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
-  const getLastTrain = (h3Index: string) =>
-    lastTrains.get(getLastTrainKey(h3Index));
   const savedFlats = createSavedFlats({
     setState,
-    controlPanel,
     searchForPlace: (...place) => placeSearch.searchForPlace(...place),
     getSearchedPlace: () => placeSearch.getSearchedPlace(),
     getShownDetails,
@@ -424,7 +203,51 @@ function bootstrap(): void {
     focusShownPanel: () => sheets.focusShownPanel(),
     refreshControlPanel,
   });
-  const { openFlat, openNewFlat, showFlats } = savedFlats;
+
+  /** Which areas the limits allow, and what they cost in total. */
+  const totals = {
+    get allowedAreas() {
+      return allowedAreas;
+    },
+    get areaTotals() {
+      return areaTotals;
+    },
+    get totalsDrawn() {
+      return totalsDrawn;
+    },
+    areasPending,
+    awaitsExtras,
+  };
+  const { controlPanel, refreshFilterControls } = createFilters({
+    panelEl,
+    setState,
+    settings,
+    mapController,
+    flyTo,
+    savedFlats,
+    totals,
+    acceptWorkplace: (pin) => placeSearch.acceptWorkplace(pin),
+    searchForPlace: (kind) => placeSearch.searchForPlace(kind),
+    onToggleDropPin: (mode) => mapPick.onToggleDropPin(mode),
+    setHome: (place) => home.setHome(place),
+    showHome: () => home.showHome(),
+    refreshHome: () => home.refreshHome(),
+    setQuickTripPlaces,
+    clearUnmatchedSelectedHex,
+    pruneUnmatchedComparedHexes: () =>
+      comparedAreas.pruneUnmatchedComparedHexes(),
+    toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
+    closePopovers: () => statusPills.closePopovers(),
+    refreshControlPanel,
+    refreshOpenInspector,
+    refreshVisualLayers,
+    refreshTotals,
+    recomputeIsochrone,
+  });
+
+  const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
+  const getLastTrain = (h3Index: string) =>
+    lastTrains.get(getLastTrainKey(h3Index));
   const inspectorCard = new HexInspectorCard(
     inspectorEl,
     () => {
@@ -456,16 +279,6 @@ function bootstrap(): void {
     getLastTrain,
   );
 
-  /** Which areas the limits allow, and what they cost in total. */
-  const totals = {
-    get allowedAreas() {
-      return allowedAreas;
-    },
-    get areaTotals() {
-      return areaTotals;
-    },
-    areasPending,
-  };
   const { shortlistPanel, costChart, refreshShortlistPanel } = createTopAreas({
     shortlistEl,
     inspectorEl,
@@ -602,8 +415,7 @@ function bootstrap(): void {
     shortlistPanel,
     selectHex,
     setHome: (view) => setHome(view),
-    openFlat,
-    openNewFlat,
+    savedFlats,
     setQuickTripPlaces,
     setComparisonOpen,
     toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
@@ -611,7 +423,7 @@ function bootstrap(): void {
     recomputeIsochrone,
     refreshControlPanel,
   });
-  const { locationSearch, searchForPlace, syncSearchPlacement } = placeSearch;
+  const { locationSearch, syncSearchPlacement } = placeSearch;
 
   const home = createHome({
     setState,
@@ -622,7 +434,7 @@ function bootstrap(): void {
     showHomeInDetails: (view) => inspectorCard.setHome(view),
     refreshComparisonPanel,
   });
-  const { setHome, useHome, showHome, refreshHome } = home;
+  const { setHome, useHome, refreshHome } = home;
 
   // Follow other tabs, so that editing home here cannot bring back an old one.
   window.addEventListener("storage", ({ key }) => {
@@ -922,22 +734,6 @@ function bootstrap(): void {
     if (!areaTravel) return;
     setState({ areaTravel });
     refreshVisualLayers("totals");
-  }
-
-  function refreshFilterControls(): void {
-    const summary = computeReachabilitySummary(
-      state.cells,
-      state.mode,
-      state.maxCutoffMins,
-      state.maxRentGbp,
-      state.rentBedrooms,
-      state.maxCrimePer1k,
-      state.hasCrime,
-      allowedAreas,
-    );
-    const loading = state.loading || areasPending() || awaitsExtras();
-    controlPanel.update({ ...state, loading }, summary, totalsDrawn);
-    savedFlats.refreshList();
   }
 
   /**

@@ -42,8 +42,7 @@ export interface PlaceSearchNeeds {
   readonly shortlistPanel: Pick<ShortlistPanel, "collapse">;
   readonly selectHex: (h3Index: string) => Promise<void>;
   readonly setHome: ReturnType<typeof createHome>["setHome"];
-  readonly openFlat: SavedFlats["openFlat"];
-  readonly openNewFlat: SavedFlats["openNewFlat"];
+  readonly savedFlats: Pick<SavedFlats, "openFlat" | "openNewFlat">;
   readonly setQuickTripPlaces: (places: readonly PinInput[]) => void;
   readonly setComparisonOpen: (open: boolean) => void;
   readonly toggleMobileFiltersSheet: () => void;
@@ -62,8 +61,7 @@ export function createPlaceSearch({
   shortlistPanel,
   selectHex,
   setHome,
-  openFlat,
-  openNewFlat,
+  savedFlats,
   setQuickTripPlaces,
   setComparisonOpen,
   toggleMobileFiltersSheet,
@@ -197,8 +195,8 @@ export function createPlaceSearch({
         locationSearch.setFeedback(`${label} is too far from London to compare.`);
         return;
       }
-      if (movingFlat) openFlat(movingFlat, { lat, lng });
-      else openNewFlat(place);
+      if (movingFlat) savedFlats.openFlat(movingFlat, { lat, lng });
+      else savedFlats.openNewFlat(place);
     },
   });
 
