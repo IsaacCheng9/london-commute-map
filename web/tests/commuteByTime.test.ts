@@ -56,6 +56,60 @@ describe("commute by time", () => {
     );
   });
 
+  it("suggests the closest time that is nearly as quick as the best", () => {
+    const { line } = build(
+      [95, 95, 95, 95, 95, 95, 83, 83, 83, 83, 83, 82, 82],
+      { trip: "evening" },
+    );
+    expect(line).toBe(
+      "Quicker if you leave at 18:00: 83 min, against 95 min at 17:30",
+    );
+    // Go no closer for 3 minutes more.
+    expect(build(morning({ 450: 30, 525: 33 })).line).toContain(
+      "Quickest if you arrive by 07:30: 30 min",
+    );
+    // Take the quicker of two that are as close.
+    expect(build(morning({ 525: 31, 555: 30 })).line).toContain(
+      "Quickest if you arrive by 09:15: 30 min",
+    );
+    expect(build(morning({ 525: 30, 555: 31 })).line).toContain(
+      "Quickest if you arrive by 08:45: 30 min",
+    );
+  });
+
+  it("compares nothing with a chosen time that may look too slow", () => {
+    // A real area to King's Cross, whose 19:30 is 104 min in longer data.
+    const home = [101, 101, 101, 103, 114, 106, 106, 106, 114, 106, 106, 106, 112];
+    const old = { trip: "evening", chosen: 1170, edgeMins: 1260 } as const;
+    expect(build(home, old).line).toBe(
+      "19:30 may look too slow. Among the quickest if you leave at 17:15: 103 min",
+    );
+    expect(build(evening({ 1170: 95 }, 80), old).line).toBe(
+      "19:30 may look too slow. Quickest if you leave at 19:15: 80 min",
+    );
+    expect(build(morning({ 450: 85 }, 70), { chosen: 450 }).line).toBe(
+      "07:30 may look too slow. Quickest if you arrive by 07:45: 70 min",
+    );
+    // Never suggest another doubtful time, however close it is.
+    expect(build(evening({ 1155: 95, 1170: 96 }, 80), old).line).toContain(
+      "Quickest if you leave at 19:00: 80 min",
+    );
+    // The best time is never slow, so one is left even when the rest are not.
+    const far = COMMUTE_TIME_OPTIONS.morning.map((time) => 860 - time);
+    expect(build(far, { chosen: 540 }).line).toBe(
+      "09:00 may look too slow. Quickest if you arrive by 10:00: 260 min",
+    );
+    expect(build(far, { chosen: 600 }).line).toBe(
+      "10:00 is among the quickest: 260 min",
+    );
+  });
+
+  it("doesn't call every time the same when some have no journey", () => {
+    expect(build(evening({ 1155: null, 1170: null }), { trip: "evening" }).line).toBe(
+      "17:30 is among the quickest: 40 min",
+    );
+  });
+
   it("ignores differences too small to change plans for", () => {
     expect(build(morning({ 525: 36 })).line).toBe(
       "About the same whenever you travel: 36\u201340 min",
@@ -120,7 +174,7 @@ describe("commute by time", () => {
   it("does not present a slow time beside the timetable's edge as a fact", () => {
     // A quicker train may leave before 06:00.
     const edge = build(morning({ 450: 85 }, 70));
-    expect(edge.line).toBe("About the same whenever you travel: 70 min");
+    expect(edge.line).toBe("09:00 is among the quickest: 70 min");
     expect(edge.note).toContain("so 07:30 may be missing or look too slow.");
     // The same difference later on is real.
     const later = build(morning({ 510: 85 }, 70));
@@ -129,7 +183,7 @@ describe("commute by time", () => {
     // Doubt a slow last time home only while the data stops at 21:00.
     const slow = evening({ 1170: 95 }, 80);
     const old = build(slow, { trip: "evening", edgeMins: 1260 });
-    expect(old.line).toBe("About the same whenever you travel: 80 min");
+    expect(old.line).toBe("17:30 is among the quickest: 80 min");
     expect(old.note).toContain("ends at 21:00, so 19:30 may be missing");
     const current = build(slow, { trip: "evening" });
     expect(current.line).toContain("against 95 min at 19:30");

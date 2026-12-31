@@ -7,6 +7,8 @@ import {
 
 /** Smallest difference worth changing plans for. */
 const WORTH_MINS = 5;
+/** Extra time worth accepting to stay closer to the chosen time. */
+const NEAR_MINS = 2;
 const TALLEST_BAR_PX = 56;
 
 /** Chart an area's Scheduled time at each time on offer, and sum it up. */
@@ -31,22 +33,31 @@ export function buildCommuteByTime(
     return { time, clock: formatClockMins(time), mins, gap, isDoubtful };
   });
 
-  // Suggest the quickest time that is closest to the chosen one.
   const sure = bars
     .filter((bar) => bar.mins !== null && !bar.isDoubtful)
     .sort((a, b) => a.mins! - b.mins! || a.gap - b.gap);
   const slowest = sure.at(-1);
+  // Suggest the closest good time, or the quicker of two that are as close.
+  const pick = sure
+    .filter(({ mins }) => mins! - best <= NEAR_MINS)
+    .sort((a, b) => a.gap - b.gap)[0]!;
   const now = formatClockMins(chosen);
-  const nowMins = bars.find(({ gap }) => gap === 0)?.mins ?? null;
-  const advice = `Quickest if you ${homebound ? "leave at" : "arrive by"} ${sure[0]?.clock}: ${best} min`;
+  const { mins: nowMins, isDoubtful } = bars.find(({ gap }) => gap === 0)!;
+  const isAlone = nowMins === null || isDoubtful;
+  const rank = pick.mins === best ? "Quickest" : isAlone ? "Among the quickest" : "Quicker";
+  const advice = `${rank} if you ${homebound ? "leave at" : "arrive by"} ${pick.clock}: ${pick.mins} min`;
   const line =
     nowMins === null
       ? `No time for ${now}. ${advice}`
-      : isSlow(nowMins)
-        ? `${advice}, against ${nowMins} min at ${now}`
-        : isSlow(slowest!.mins!)
-          ? `${now} is among the quickest: ${nowMins} min, against ${slowest!.mins} min at ${slowest!.clock}`
-          : `About the same whenever you travel: ${[...new Set([best, slowest!.mins])].join("\u2013")} min`;
+      : isDoubtful
+        ? `${now} may look too slow. ${advice}`
+        : isSlow(nowMins)
+          ? `${advice}, against ${nowMins} min at ${now}`
+          : isSlow(slowest!.mins!)
+            ? `${now} is among the quickest: ${nowMins} min, against ${slowest!.mins} min at ${slowest!.clock}`
+            : sure.length < bars.length
+              ? `${now} is among the quickest: ${nowMins} min`
+              : `About the same whenever you travel: ${[...new Set([best, slowest!.mins])].join("\u2013")} min`;
 
   const list = (some: typeof bars) =>
     new Intl.ListFormat("en-GB").format(some.map(({ clock }) => clock));
