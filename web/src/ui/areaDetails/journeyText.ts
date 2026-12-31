@@ -67,7 +67,7 @@ export function describeStops({ mode, routeName, fromStop, toStop }: RouteLeg): 
   const [to, toService] = splitStop(toStop);
   if (mode || from !== to) return `${from} \u2192 ${to}`;
   if (fromService === toService) return to;
-  // Two stations can share a name, such as Canary Wharf's, so keep both ends.
+  // Without both services, only the two ends say which way the walk goes.
   return fromService && toService
     ? `${to}: ${fromService} \u2192 ${toService}`
     : `${nameStop(fromStop)} \u2192 ${nameStop(toStop)}`;

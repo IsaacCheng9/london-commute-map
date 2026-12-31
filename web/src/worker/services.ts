@@ -1,5 +1,5 @@
-/** Whether a name in brackets is a line's, as in "Hammersmith (H&C Line)". */
-const LINE_IN_BRACKETS = / \(([^()]* lines?|District and Piccadilly)\)$/i;
+/** Finds a line in a station's name, as in "Hammersmith (H&C Line)". */
+const LINE_IN_NAME = / (DLR|\(([^()]* lines?|District and Piccadilly)\))$/i;
 
 /**
  * Split a stop's name from what runs there, which the timetable adds in
@@ -14,7 +14,7 @@ export function splitStop(
 
 /** Drop a line that tells two stations apart, once the ride's line is known. */
 export const dropLineName = (name: string): string =>
-  name.replace(LINE_IN_BRACKETS, "");
+  name.replace(LINE_IN_NAME, "");
 
 const OVERGROUND = /^(Liberty|Lioness|Mildmay|Suffragette|Weaver|Windrush)$/;
 

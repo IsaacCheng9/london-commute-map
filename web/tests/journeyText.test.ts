@@ -29,6 +29,7 @@ describe("the words of a journey", () => {
       "Hammersmith",
       "District, Piccadilly",
     ],
+    ["Bank DLR (DLR)", "Bank", "DLR"],
   ])("splits what runs at %s from its name", (stop, place, service) => {
     expect(splitStop(stop)).toEqual([place, service]);
   });
@@ -44,6 +45,7 @@ describe("the words of a journey", () => {
       "Circle line to Edgware Road (Circle Line)",
       "Circle line to Edgware Road",
     ],
+    ["dlr", "DLR to Canary Wharf DLR", "To Canary Wharf"],
     ["national_rail", "Thameslink to Luton", "Thameslink to Luton"],
     [undefined, "Station entry", "Station entry"],
   ] as const)("names a %s route once: %s", (mode, routeName, expected) => {
