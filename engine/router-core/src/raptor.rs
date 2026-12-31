@@ -3,7 +3,8 @@
 //! Of the journeys that reach work in the 30 minutes up to the chosen time,
 //! people take the shortest, or the one that arrives last if two are equal.
 //! They also take one that arrives sooner if it still saves time after waiting
-//! at work for those minutes to start, though that wait counts for nothing.
+//! at work for those minutes to start, or equals a journey that arrives exactly
+//! then, though that wait counts for nothing.
 //! With none of either, they take the last one to leave. Trips home mirror
 //! this: the shortest that leaves work in the 30 minutes from the chosen time,
 //! or later if it saves time, or else the first one home. On a simulated day

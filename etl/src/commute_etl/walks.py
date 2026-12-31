@@ -164,7 +164,7 @@ _SIDEWALK_KEYS: tuple[str, ...] = (
     "sidewalk:right",
     "sidewalk:both",
 )
-# Homes front trunk roads this slow, but seldom faster ones.
+# Homes front trunk roads this slow more often than faster ones.
 _SLOW_SPEED_LIMITS: frozenset[str] = frozenset({"20 mph", "30 mph"})
 # Most trunk roads this slow have a pavement. Of those in and around London that
 # said either way in December 2026, 75% at 40 mph did, but only 10% at 60 mph.
@@ -452,8 +452,9 @@ def is_walkable_way(tags: Mapping[str, str] | Any) -> bool:
     Exclude ways with foot=no/private, and ways with access=no/private unless
     foot=yes/designated/permissive. Motorways need foot=yes/designated/sidewalk
     or a pavement tag. So do trunk roads, but assume that one of 40 mph or less
-    has a pavement when no tag says either way. Pedestrians are banned from
-    motorroad=yes unless foot says otherwise.
+    has a pavement when no tag says either way. Any other foot value keeps
+    walkers off these roads. Pedestrians are banned from motorroad=yes unless
+    foot says otherwise.
 
     Args:
         tags: Mapping or osmium TagList supporting .get(key).
