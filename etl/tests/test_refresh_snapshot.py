@@ -1930,7 +1930,12 @@ def _refresh_live_map(
     return result, [key for key, _ in client.upload_log]
 
 
-_LIVE = {"timetable.bin": b"live", "manifest.json": b"{}", "places.bin": b"p"}
+_LIVE = {
+    "timetable.bin": b"live",
+    "timetable.compact.bin": b"small",
+    "manifest.json": b"{}",
+    "places.bin": b"p",
+}
 
 
 def test_publishes_a_build_that_is_close_to_the_live_map(
@@ -1959,6 +1964,8 @@ def test_keeps_the_live_map_unless_the_changes_are_accepted(
     stopped, uploaded = _refresh_live_map(tmp_path, _LIVE)
     assert isinstance(stopped, rs.MapChangedError)
     assert reason in str(stopped) and "--accept-changes" in str(stopped)
+    # Say which days to look up planned work for.
+    assert "tfl.zip (weekday=2026-12-29, saturday=2027-01-02)" in str(stopped)
     assert uploaded == []
 
     trial, uploaded = _refresh_live_map(tmp_path, _LIVE, dry_run=True)

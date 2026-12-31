@@ -2157,7 +2157,12 @@ def _resolve_optional_r2_store(
 
 
 def _compare_with_live(
-    out_dir: Path, folder: str, store: R2Store, *, accept: bool
+    out_dir: Path,
+    folder: str,
+    store: R2Store,
+    *,
+    sources: Mapping[str, str],
+    accept: bool,
 ) -> str:
     """Return what changed from the live map, in Markdown.
 
@@ -2168,7 +2173,11 @@ def _compare_with_live(
     problem = "Too much changed from the live map"
     try:
         with tempfile.TemporaryDirectory() as live:
-            keys = [key for key in store.list_keys(f"{folder}/") if key[-4:] == ".bin"]
+            keys = [
+                key
+                for key in store.list_keys(f"{folder}/")
+                if key.endswith(".bin") and ".compact." not in key
+            ]
             if not keys:
                 return "\nThere was no live map to compare with.\n"
             for key in keys:
@@ -2180,10 +2189,12 @@ def _compare_with_live(
         passed, changes = False, f"{problem}: {exc}\n"
     if passed or accept:
         return f"\n{changes}"
+    used = "\n".join(f"- {name}: `{source}`" for name, source in sources.items())
     raise MapChangedError(
         f"## Not published\n\n{problem}, so the live map stays as it was. If the "
         "changes were meant, accept them with `--accept-changes`, or "
-        f"`accept_changes` on GitHub. See section 8 of docs/hosting.md.\n\n{changes}"
+        f"`accept_changes` on GitHub. See section 8 of docs/hosting.md.\n\n{changes}\n"
+        f"This build used:\n\n{used}\n"
     )
 
 
@@ -3375,6 +3386,7 @@ def refresh_snapshot(
                 out_dir,
                 f"{clean_prefix}/{_LATEST}",
                 active_store,
+                sources=sources,
                 accept=accept_changes or dry_run,
             )
         publish_result = publish_snapshot(
