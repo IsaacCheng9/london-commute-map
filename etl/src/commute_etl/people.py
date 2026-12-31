@@ -231,7 +231,7 @@ def summarise(
             for value, shown in zip(values, on_map, strict=True)
             if shown and value is not None
         )
-        # List the figure that each tenth of the map's areas reaches.
+        # List what each tenth of the map's areas with a figure reaches.
         tenths = [known[len(known) * tenth // 10] for tenth in range(1, 10)]
         summary[key] = {"tenths": tenths, "values": values}
     # Keep only the digits that differ (the middle nine of fifteen), as gaps,

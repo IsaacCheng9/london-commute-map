@@ -21,7 +21,7 @@ const fetchMock = vi.fn<typeof fetch>();
 
 beforeEach(() => void vi.stubGlobal("fetch", fetchMock));
 afterEach(() => {
-  setState({ explanation: null });
+  setState({ explanation: null, comparisonOpen: false });
   vi.unstubAllGlobals();
   fetchMock.mockReset();
 });
@@ -56,11 +56,11 @@ describe("loadPeople", () => {
 });
 
 describe("who lives in the areas shown", () => {
-  function createFacts() {
+  function createFacts(compared: readonly string[] = []) {
     const showPeople = vi.fn();
     const facts = createAreaFacts({
       workerClient: {} as never,
-      getComparedHexIds: () => [],
+      getComparedHexIds: () => compared,
       showPlaces: () => {},
       showLastTrains: () => {},
       showPeople,
@@ -84,6 +84,18 @@ describe("who lives in the areas shown", () => {
     open(second!);
     await facts.loadNearestPlaces();
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("downloads the file for a comparison without an open area", async () => {
+    fetchMock.mockImplementation(async () => answer(SMALL));
+    const { facts, showPeople } = createFacts([first!, second!]);
+    await facts.loadNearestPlaces();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    setState({ comparisonOpen: true });
+    await facts.loadNearestPlaces();
+    await vi.waitFor(() => expect(showPeople).toHaveBeenCalledOnce());
+    expect(facts.getPeople(second!)?.twenties?.value).toBe(5);
   });
 
   it.each([

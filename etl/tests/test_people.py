@@ -8,37 +8,58 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+import polars as pl
 import pytest
 from h3.api import basic_int as h3_int
 
 from commute_etl import people
-from commute_etl.people import PEOPLE_PATH, gather, main, median_age
+from commute_etl.people import (
+    PEOPLE_PATH,
+    count_by_cell,
+    gather,
+    main,
+    median_age,
+)
 
 _TOWN = h3_int.latlng_to_cell(51.5, -0.1, 9)
 _NEXT, _TWO_AWAY, _THREE_AWAY = (
     h3_int.grid_ring(_TOWN, distance)[0] for distance in (1, 2, 3)
 )
-_FAR = h3_int.latlng_to_cell(51.6, -0.1, 9)
+# Keep these too far apart to borrow from each other.
+_FAR, _FEW_PEOPLE, _FEW_HOMES = (
+    h3_int.latlng_to_cell(lat, -0.1, 9) for lat in (51.6, 51.4, 51.3)
+)
 
 
 def test_a_busy_area_counts_only_its_own_people() -> None:
     counts = {_TOWN: [300, 200], _NEXT: [0, 9000]}
-    assert gather(_TOWN, counts, 500) == [300, 200]
+    assert gather(_TOWN, counts, people._MIN_PEOPLE) == [300, 200]
 
 
 def test_a_quiet_area_borrows_only_the_people_it_lacks() -> None:
     counts = {_TOWN: [100, 0], _NEXT: [0, 9000]}
-    assert gather(_TOWN, counts, 500) == pytest.approx([100, 400])
+    assert gather(_TOWN, counts, people._MIN_PEOPLE) == pytest.approx([100, 400])
 
 
 def test_an_area_without_homes_describes_those_around_it() -> None:
     counts = {_TWO_AWAY: [100, 700]}
-    assert gather(_TOWN, counts, 500) == pytest.approx([62.5, 437.5])
+    assert gather(_TOWN, counts, people._MIN_PEOPLE) == pytest.approx([62.5, 437.5])
 
 
 def test_too_few_people_give_no_figure() -> None:
     counts = {_TOWN: [10, 5], _NEXT: [400, 80], _THREE_AWAY: [9000, 0]}
-    assert gather(_TOWN, counts, 500) is None
+    assert gather(_TOWN, counts, people._MIN_PEOPLE) is None
+
+
+def test_an_output_area_is_shared_among_its_postcodes() -> None:
+    table = pl.DataFrame(
+        {"geography code": ["E1", "E2"], "young": [100, 7], "old": [60, 3]}
+    )
+    homes = pl.DataFrame(
+        {"oa21cd": ["E1", "E1", "E2"], "cell": [_TOWN, _FAR, _FAR]},
+        schema_overrides={"cell": pl.UInt64},
+    )
+    assert count_by_cell(table, homes) == {_TOWN: [50, 30], _FAR: [57, 33]}
 
 
 def test_middle_age_falls_part_way_through_its_band() -> None:
@@ -66,24 +87,34 @@ def _table(headings: list[str], rows: dict[str, list[int]]) -> str:
 def _build(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, postcodes: list[str]
 ) -> dict:
-    """Run the command on two small Census areas and return the file it writes."""
-    ages = {"E1": [0] * 18, "E2": [0] * 18}
-    ages["E1"][0], ages["E1"][3], ages["E1"][5] = 150, 100, 350
-    ages["E2"][17] = 800
+    """Run the command on small Census areas and return the file it writes."""
+    ages = {
+        # Put people in every band, so that a group can't gain or lose one.
+        "E1": [50, 40, 30, 20, 60, 90, 100, 80, 70, 50, 60, 50, 40, 90, 70, 50, 30, 20],
+        "E2": [0] * 17 + [800],
+        # Fall one person short, then one household short.
+        "E3": [499] + [0] * 17,
+        "E4": [500] + [0] * 17,
+    }
     # Mix the two styles of heading that the real tables use.
     children = [f"{name}; measures: Value" for name in people._WITH_CHILDREN]
     tables = {
         "ts007a": _table([f"Age: {band}" for band in people._AGE_BANDS], ages),
         "ts003": _table(
             ["Household composition: Total; measures: Value", *children],
-            {"E1": [200, 20, 10, 5, 5], "E2": [400, 0, 0, 0, 0]},
+            {
+                "E1": [200, 20, 10, 5, 5],
+                "E2": [400, 0, 0, 0, 0],
+                "E3": [200, 50, 0, 0, 0],
+                "E4": [199, 50, 0, 0, 0],
+            },
         ),
         "ts054": _table(
             [
                 "Tenure of household: Total: All households",
                 "Tenure of household: Private rented",
             ],
-            {"E1": [200, 150], "E2": [400, 40]},
+            {"E1": [200, 150], "E2": [400, 40], "E3": [200, 20], "E4": [199, 20]},
         ),
     }
 
@@ -132,16 +163,40 @@ def test_the_command_describes_each_area(
     assert {
         key: (f["values"][town], f["values"][far]) for key, f in figures.items()
     } == {
-        "under15": (25, 0),
-        "twenties": (58, 0),
-        "thirtiesForties": (0, 0),
-        "over65": (0, 100),
-        "medianAge": (25, 87),
+        "under15": (12, 0),
+        "twenties": (15, 0),
+        "thirtiesForties": (30, 0),
+        "over65": (26, 100),
+        "medianAge": (42, 87),
         "children": (20, 0),
         "privateRent": (75, 10),
     }
     # Only the town is on the map, so the far area doesn't count here.
-    assert figures["twenties"]["tenths"] == [58] * 9
+    assert figures["twenties"]["tenths"] == [15] * 9
+
+
+def test_figures_need_500_people_or_200_households(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = _build(
+        tmp_path,
+        monkeypatch,
+        [_home("E1", _TOWN), _home("E3", _FEW_PEOPLE), _home("E4", _FEW_HOMES)],
+    )
+    cells = _cells(summary)
+    few_people, few_homes = cells.index(_FEW_PEOPLE), cells.index(_FEW_HOMES)
+    assert {
+        key: (f["values"][few_people], f["values"][few_homes])
+        for key, f in summary["figures"].items()
+    } == {
+        "under15": (None, 100),
+        "twenties": (None, 0),
+        "thirtiesForties": (None, 0),
+        "over65": (None, 0),
+        "medianAge": (None, 2),
+        "children": (25, None),
+        "privateRent": (10, None),
+    }
 
 
 @pytest.mark.parametrize(
@@ -159,7 +214,7 @@ def test_people_are_placed_at_homes_of_the_time(
     )
     cells = _cells(summary)
     twenties = summary["figures"]["twenties"]["values"]
-    assert twenties[cells.index(_TOWN)] == 58
+    assert twenties[cells.index(_TOWN)] == 15
     # An output area with no better postcode still counts somewhere.
     assert twenties[cells.index(_FAR)] == 0
 
