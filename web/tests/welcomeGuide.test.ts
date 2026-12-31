@@ -65,10 +65,17 @@ describe("WelcomeGuide", () => {
   it("credits the developer beside the way back to the map", () => {
     mount();
     const credit = el(".welcome-guide__footer small");
-    expect(credit.textContent).toBe("Made by Isaac Cheng");
-    expect(credit.querySelector("a")!.href).toBe(
-      "https://github.com/IsaacCheng9",
-    );
+    expect(credit.textContent).toBe("Developed by Isaac Cheng");
+    expect(
+      [...credit.querySelectorAll("a")].map((link) => [
+        link.getAttribute("aria-label"),
+        link.href,
+        link.querySelectorAll(".credit__logo").length,
+      ]),
+    ).toEqual([
+      ["Isaac Cheng on LinkedIn", "https://www.linkedin.com/in/isaaccheng9", 1],
+      ["Isaac Cheng on GitHub", "https://github.com/IsaacCheng9", 1],
+    ]);
   });
 
   it("names every kind of transport, as the filters don't", () => {
