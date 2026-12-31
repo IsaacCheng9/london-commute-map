@@ -270,6 +270,54 @@ it("stacks the filters and the map key at the same edge and width", async () => 
   );
 });
 
+it("shrinks the search results, not the way to reach them, in short windows", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  const rule = (name: string) => css.match(new RegExp(` \\.${name} \\{[^}]*`))![0];
+  expect(rule("control-panel__body")).toContain("flex-shrink: 9999;");
+  // The opening screen borrows this box, and its grid would close a row that
+  // can shrink to nothing.
+  expect(rule("control-panel__search")).toContain("display: flex;");
+  expect(rule("control-panel__search")).not.toMatch(/min-height|flex-shrink/);
+  expect(css).toContain(
+    ".control-panel > .control-panel__search { min-height: 0; }",
+  );
+  expect(rule("search-box")).toContain("min-height: 0;");
+  expect(rule("search-input-wrap")).toContain("flex-shrink: 0;");
+});
+
+it("narrows the map key with the folded filters", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  const folded =
+    ".app-shell--panel-open .control-panel:not(.control-panel--expanded)";
+  expect(css).toContain(
+    `${folded}, ${folded} ~ .map-key { width: min( 372px, 100vw - 462px`,
+  );
+});
+
+it("puts the map key beside the filters in windows too short to stack them", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  const short = css.slice(
+    css.indexOf("/* Too short to stack the filters and map key"),
+    css.indexOf("/* Lift Top areas above the map key"),
+  );
+  expect(short).toContain(
+    ".control-panel { max-height: calc(100dvh - 32px); }",
+  );
+  expect(short).toMatch(/\.map-key \{ left: calc\(404px [^}]* max-height: 60dvh;/);
+  expect(short).toContain(
+    ".shortlist-panel--expanded ~ .map-key { visibility: hidden; }",
+  );
+});
+
+it("keeps the comparison and its button clear of each other and the map key", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  expect(css).toMatch(/\.map-key \{ position: absolute; [^}]* max-height: calc\(100dvh \/ 3\);/);
+  expect(css).toMatch(/\.comparison-tray \{ position: absolute; [^}]*bottom: calc\(42px \+ 1rem\);/);
+  expect(css).toContain(
+    ".comparison-panel--inspector-open .comparison-toggle { left: max(50%, min(100vw - 423px, 411px) + 3.25rem); }",
+  );
+});
+
 it("makes way for a comparison only where both do not fit", async () => {
   const css = (await readStylesCss()).replace(/\s+/g, " ");
   expect(css).toContain(

@@ -279,18 +279,26 @@ body {
   padding: 7px 14px;
   border-bottom: 1px solid var(--border-hairline);
   background: rgba(251, 249, 244, 0.72);
-  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Let the results shrink here, but not in the opening screen's grid. */
+.control-panel > .control-panel__search {
+  min-height: 0;
 }
 
 .search-box {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-height: 0;
 }
 
 .search-input-wrap {
   position: relative;
   display: flex;
+  flex-shrink: 0;
   align-items: center;
 }
 
@@ -501,6 +509,8 @@ body {
 }
 
 .control-panel__body {
+  /* Give way to the search results first, so a short window shows them all. */
+  flex-shrink: 9999;
   overflow-y: auto;
   padding: 10px 14px 12px;
   display: flex;
