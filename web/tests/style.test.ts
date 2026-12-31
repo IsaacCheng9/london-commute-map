@@ -69,6 +69,15 @@ it("makes cities and towns stand out from smaller places", () => {
   const orders = [city, town, village].map((place) => read(order, "number", place));
   expect(orders).toEqual([...orders].sort((a, b) => a - b));
   expect(new Set(orders).size).toBe(3);
+
+  // The host has these fonts, but not Noto Sans Bold.
+  const font = (place: object) => read(names.layout!["text-font"], "array", place);
+  expect(font(town)).toEqual(["Noto Sans Medium"]);
+  expect(font(village)).toEqual(["Noto Sans Regular"]);
+  const { "text-color": color, "text-halo-width": outline } = names.paint!;
+  const shade = (place: object) => String(read(color, "color", place));
+  expect(shade(town)).not.toBe(shade(village));
+  expect(outline).toBeGreaterThan(0);
 });
 
 it("keeps touch-screen fields at 16px so iOS does not zoom on focus", async () => {

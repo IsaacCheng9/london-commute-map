@@ -185,7 +185,7 @@ export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
         paint: {
           "text-color": ["case", IS_CITY_OR_TOWN, "#1a222b", "#434952"],
           "text-halo-color": "rgba(248, 247, 243, 0.9)",
-          "text-halo-width": 1.4,
+          "text-halo-width": 1.8,
         },
       },
     ],
