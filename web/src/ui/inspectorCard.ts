@@ -202,13 +202,26 @@ function formatCrimePeriod(crime: CrimeSummary, demo: boolean): string | null {
 }
 
 /** Name the lines or modes ridden, in order, to summarise a route. */
-function describeRoute(legs: readonly RouteLeg[], walkMins?: number): string {
+function describeRoute(
+  legs: readonly RouteLeg[],
+  walkMins: number | undefined,
+  accessMode: ResolvedAccessMode,
+  officeWalkMins: number,
+  homebound: boolean,
+): string {
   if (walkMins === undefined) return "No route available";
   const rides = legs.flatMap(({ mode, routeName }) => {
     if (!mode) return [];
     return mode === "tube" ? routeName.replace(/ to .*/, "") : MODE_LABELS[mode];
   });
-  return rides.join(", then ") || "Walk all the way";
+  if (rides.length > 0) return rides.join(", then ");
+  const access = { walk: "Walk", cycle: "Cycle", drive: "Drive" }[accessMode];
+  // Any leg left here is a walk between two stops.
+  const alsoWalks = officeWalkMins > 0 || legs.length > 0;
+  if (accessMode === "walk" || !alsoWalks) return `${access} all the way`;
+  return homebound
+    ? `Walk, then ${access.toLowerCase()}`
+    : `${access}, then walk`;
 }
 
 const LOADING = "Loading\u2026";
@@ -869,7 +882,13 @@ export class HexInspectorCard {
     );
 
     const journeys = [legsSection];
-    let journeyLine = describeRoute(explanation.legs, pinAWalkMins);
+    let journeyLine = describeRoute(
+      explanation.legs,
+      pinAWalkMins,
+      pinAAccessMode,
+      explanation.pinAOfficeWalkMins ?? pinA.snapWalkMins,
+      homebound,
+    );
 
     // Optional Pin B Route Breakdown in Couple Overlap Mode
     if (pinB && explanation.pinBLegs) {
@@ -916,7 +935,14 @@ export class HexInspectorCard {
         }),
       );
       journeys.push(legsBSection);
-      journeyLine = `A: ${journeyLine} \u00b7 B: ${describeRoute(explanation.pinBLegs, explanation.pinBWalkMins)}`;
+      const lineB = describeRoute(
+        explanation.pinBLegs,
+        explanation.pinBWalkMins,
+        pinBAccessMode,
+        explanation.pinBOfficeWalkMins ?? pinB.snapWalkMins,
+        homebound,
+      );
+      journeyLine = `A: ${journeyLine} \u00b7 B: ${lineB}`;
     }
 
     const notice = document.createElement("p");

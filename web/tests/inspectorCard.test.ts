@@ -2652,6 +2652,30 @@ describe("HexInspectorCard sections", () => {
     return { root, card, render, section, open, toggle };
   }
 
+  it.each([
+    ["walk", 5, "morning", "Walk all the way"],
+    ["cycle", 0, "morning", "Cycle all the way"],
+    ["cycle", 5, "morning", "Cycle, then walk"],
+    ["cycle", 5, "evening", "Walk, then cycle"],
+    ["drive", 5, "morning", "Drive, then walk"],
+  ] as const)(
+    "sums up a route without a ride (%s, %i min walk, %s)",
+    (accessMode, pinAOfficeWalkMins, trip, line) => {
+      const root = document.createElement("aside");
+      const legs = { legs: [], pinAWalkMins: 9, pinAOfficeWalkMins };
+      new HexInspectorCard(root, () => {}).render(
+        makeExplanation({ ...legs, pinAAccessMode: accessMode }),
+        "p90",
+        trip,
+        PIN_A,
+        null,
+        "wasm",
+      );
+      const summary = root.querySelector('[data-section="journey"] > summary')!;
+      expect(summary.textContent).toContain(line);
+    },
+  );
+
   it("starts closed, with a summary in each heading and the listings in view", () => {
     const { root, card, open } = mount();
     expect(open()).toEqual([]);
