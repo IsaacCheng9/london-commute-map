@@ -132,6 +132,20 @@ def test_follows_a_train_as_it_slips(gone: dict[str, float]) -> None:
     assert arrivals.filter(stop_point_id="HOME")["at"].to_list() == [_at(14)]
 
 
+def test_follows_a_train_beside_other_kinds_of_train() -> None:
+    """Look for a missing train in the next recording of its own kind."""
+    due = [10.5, 20.5, 30.5, 40.5, 50.5]
+    # Each arrives between recordings, after TfL last lists it 90 seconds away.
+    trains = {str(n): {"HOME": at} for n, at in enumerate(due)}
+    gone = {str(n): at - 0.5 for n, at in enumerate(due)}
+    other = _record({}, line="mildmay", mode="overground")
+    arrivals = check_bad_days.find_arrivals(
+        pl.concat([_record(trains, gone=gone), other])
+    )
+    at_home = arrivals.filter(stop_point_id="HOME")["at"].to_list()
+    assert at_home == [_at(at) for at in due]
+
+
 def test_skips_a_train_that_turns_short() -> None:
     """Take the next train if the first never gets there, or only much later."""
     trains = {"1": {"HOME": 10, "WORK": 25}, "2": {"HOME": 18, "WORK": 33}}
