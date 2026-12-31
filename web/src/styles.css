@@ -2524,35 +2524,35 @@ body {
   color: #a15204;
 }
 
-/* TfL's colours for the Overground's lines, darkened to >= 4.5:1. */
+/* The map's colours for the Overground's lines, darkened to >= 4.5:1. */
 .mode-tag--overground-liberty {
-  background: rgba(96, 102, 103, 0.18);
-  color: #474d4e;
+  background: rgba(97, 104, 107, 0.16);
+  color: #555c5e;
 }
 
 .mode-tag--overground-lioness {
-  background: rgba(239, 150, 0, 0.2);
-  color: #7d4e00;
+  background: rgba(250, 166, 26, 0.2);
+  color: #82560e;
 }
 
 .mode-tag--overground-mildmay {
-  background: rgba(39, 116, 174, 0.16);
-  color: #1d5a89;
+  background: rgba(0, 111, 230, 0.16);
+  color: #0057b3;
 }
 
 .mode-tag--overground-suffragette {
-  background: rgba(91, 167, 99, 0.2);
-  color: #2f6637;
+  background: rgba(24, 169, 93, 0.2);
+  color: #0f6739;
 }
 
 .mode-tag--overground-weaver {
-  background: rgba(137, 59, 103, 0.16);
-  color: #76305a;
+  background: rgba(130, 58, 98, 0.16);
+  color: #823a62;
 }
 
 .mode-tag--overground-windrush {
-  background: rgba(210, 39, 48, 0.14);
-  color: #a81c24;
+  background: rgba(220, 36, 31, 0.16);
+  color: #ac1c18;
 }
 
 .mode-tag--dlr {

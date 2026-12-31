@@ -966,7 +966,9 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
     ]);
     expect(
       root.querySelector('[data-section="journey"] > summary')!.textContent,
-    ).toContain("Southeastern, then Victoria line, then Bus");
+    ).toContain(
+      "Southeastern, then Victoria line, then Bus, then Elizabeth line, then Mildmay line",
+    );
   });
 });
 

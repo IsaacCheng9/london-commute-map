@@ -20,7 +20,7 @@ import { isWalkOnly } from "./figures";
 export const MODE_LABELS: Readonly<Record<TransitMode, string>> = {
   national_rail: "National Rail",
   tube: "Tube",
-  elizabeth: "Elizabeth Line",
+  elizabeth: "Elizabeth line",
   overground: "Overground",
   dlr: "DLR",
   bus: "Bus",

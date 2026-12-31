@@ -49,7 +49,7 @@ describe("the words of a journey", () => {
     ["Circle line to Edgware Road (Circle Line)", "Circle line", "to Edgware Road"],
     ["DLR to Canary Wharf DLR", "DLR", "to Canary Wharf"],
     ["RB1 to Greenwich Pier", "RB1", "to Greenwich Pier"],
-    // Only delays count these as the same company.
+    // The steps keep these apart, though other places count them as one company.
     ["Southeastern High Speed to Dover", "Southeastern High Speed", "to Dover"],
     ["Station entry", "Station entry", undefined],
   ])("splits %s into its line and where it ends", (route, line, towards) => {

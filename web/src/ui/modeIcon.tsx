@@ -89,8 +89,8 @@ export function ModeIcon({
   readonly label: string;
 }) {
   const name = MODE_LABELS[mode];
-  // The comparison shortens names, such as Elizabeth for Elizabeth Line.
-  const isSaid = name.toLowerCase().startsWith(label.toLowerCase());
+  // The comparison shortens names, such as Elizabeth for Elizabeth line.
+  const isSaid = name.startsWith(label);
   return (
     <svg
       className="mode-icon"

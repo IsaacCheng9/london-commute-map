@@ -22,7 +22,7 @@ const OVERGROUND = /^(Liberty|Lioness|Mildmay|Suffragette|Weaver|Windrush)$/;
 
 /**
  * Split a route's name into its line and where it ends, as in "Victoria line"
- * and "to Brixton". Buses, and some lines in the demo, only have the first.
+ * and "to Brixton". Buses, and lines in the demo, only have the first.
  */
 export function splitRoute(
   routeName: string,
