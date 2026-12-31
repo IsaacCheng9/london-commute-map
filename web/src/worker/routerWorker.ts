@@ -527,13 +527,14 @@ export function createRouterWorkerHandler(
           const engine = selectEngine(request);
           if (!(engine instanceof WasmEngine)) throw new Error("No timetable.");
           latestByTime = requestId;
-          const times: (number | null)[] = [];
-          for (const mins of engine.commuteByTime(h3Index, request)) {
-            times.push(mins);
+          const searches = engine.commuteByTime(h3Index, request);
+          let step = searches.next();
+          for (; !step.done; step = searches.next()) {
             // Answer other requests in between, and stop once out of date.
             await new Promise((resolve) => setTimeout(resolve));
             if (requestId !== latestByTime) return;
           }
+          const times = step.value;
           const edgeMins = engine.findTimetableEdge(request.trip);
           deps.postMessage({ type: "COMMUTE_BY_TIME_RESULT", requestId, times, edgeMins });
           return;

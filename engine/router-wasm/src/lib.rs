@@ -71,8 +71,9 @@ impl SearchKey {
     }
 }
 
-/// Keep enough for two workplaces at every time, and for every quick trip.
-const MAX_KEPT_SEARCHES: usize = 48;
+/// Keep enough for two dropped pins, each with a station and a bus stop, at all
+/// 13 times home, and for every quick trip.
+const MAX_KEPT_SEARCHES: usize = 72;
 
 /// The journeys planned from every station, and how long they take.
 type SearchResult = (RaptorResult, MonteCarloStationResult);
@@ -1060,6 +1061,10 @@ mod tests {
         }
         // A new walking limit needs no search, so only these four are kept.
         assert_eq!(router.searches.borrow().len(), 4);
+
+        // Fit two dropped pins at every time, and quick trips to 7 places with
+        // two stops each, beside these four.
+        const { assert!(MAX_KEPT_SEARCHES >= 4 + 2 * 2 * 13 + 7 * 2) };
 
         // Drop the quick searches first, so an area's own stay ready.
         let kept_draws = || -> Vec<u16> {

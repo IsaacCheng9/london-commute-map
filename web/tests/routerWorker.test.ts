@@ -3138,6 +3138,17 @@ describe("routerWorker message handler", () => {
     await old;
     expect(messages.map(({ type }) => type)).toEqual(["ISOCHRONE_RESULT"]);
     expect(query).toHaveBeenCalledTimes(2);
+
+    // Let other work in between two workplaces too, not only between times.
+    query.mockClear();
+    const pinB = hubToPinInput(getOfficeHub("canary_wharf"));
+    const both = handler({
+      ...{ type: "COMMUTE_BY_TIME", requestId: 6, h3Index: first },
+      request: { ...request, pinB },
+    });
+    expect(query).toHaveBeenCalledTimes(1);
+    await Promise.all([both, chart(7)]);
+    expect(query).toHaveBeenCalledTimes(1 + 11);
   });
 
   it("has no chart for the demo network", async () => {

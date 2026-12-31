@@ -1880,11 +1880,14 @@ export class WasmEngine {
       : findWindowEnd(readRouteStops(this.timetableBytes), WEEKDAY_EVENING_MASK);
   }
 
-  /** Yield the Scheduled time that an area would show at each time on offer. */
+  /**
+   * Find the Scheduled time that an area would show at each time on offer,
+   * pausing after each search.
+   */
   public *commuteByTime(
     h3Index: string,
     request: AreaRoutesRequest,
-  ): Generator<number | null, void> {
+  ): Generator<void, (number | null)[]> {
     const { trip, pinA, pinB, maxChanges = null } = request;
     const accessMode = this.resolveEffectiveAccessMode(request.accessMode);
     const maxAccessMins = clampMaxAccessMins(request.maxAccessMins, accessMode);
@@ -1892,15 +1895,18 @@ export class WasmEngine {
     const shift = this.maskShift(request.includeHighSpeed);
     // Leave out delays, as they take ten times as long.
     const args = [accessMode, maxAccessMins, maxChanges, shift, 0] as const;
+    const times: (number | null)[] = [];
     for (const time of COMMUTE_TIME_OPTIONS[trip]) {
-      const mins = (pinB ? [pinA, pinB] : [pinA]).map((pin) => {
+      let longest = 0;
+      for (const pin of pinB ? [pinA, pinB] : [pinA]) {
         const targets = this.resolveTargets(pin);
         const { lookup } = this.queryPin(targets, trip, time, ...args);
-        return lookup(id).scheduledMins ?? Infinity;
-      });
-      const longest = Math.max(...mins);
-      yield Number.isFinite(longest) ? longest : null;
+        longest = Math.max(longest, lookup(id).scheduledMins ?? Infinity);
+        yield;
+      }
+      times.push(Number.isFinite(longest) ? longest : null);
     }
+    return times;
   }
 
   public explainHex(
