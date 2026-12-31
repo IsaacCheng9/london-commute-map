@@ -3777,7 +3777,8 @@ describe("station access mode and max access time app wiring", () => {
   });
 
   describe("while the cycling, crime and neighbourhood files load", () => {
-    const start = async (query: string) => {
+    /** Open the page, and return a way to answer its search if it is held. */
+    const start = async (query: string, hold = false) => {
       vi.resetModules();
       requests.length = 0;
       listeners.clear();
@@ -3803,18 +3804,22 @@ describe("station access mode and max access time app wiring", () => {
         extrasLoading: true,
       });
       const { payload } = next("COMPUTE_ISOCHRONE");
-      const result = engine.computeIsochrone(payload);
-      await reply({
-        type: "ISOCHRONE_RESULT",
-        payload: {
-          ...result,
-          engineSource: "wasm",
-          cells: result.cells
-            .filter((cell) => cell.h3Index === h3Index)
-            .map(({ crimeRatePer1k: _, ...cell }) => cell),
-        },
-      });
+      const answer = () => {
+        const result = engine.computeIsochrone(payload);
+        return reply({
+          type: "ISOCHRONE_RESULT",
+          payload: {
+            ...result,
+            engineSource: "wasm",
+            cells: result.cells
+              .filter((cell) => cell.h3Index === h3Index)
+              .map(({ crimeRatePer1k: _, ...cell }) => cell),
+          },
+        });
+      };
+      if (!hold) await answer();
       listeners.get("style.load")?.({});
+      return answer;
     };
     const figures = engine.getAreaFigures();
     const arrive = (crime: number | null) =>
@@ -3871,6 +3876,21 @@ describe("station access mode and max access time app wiring", () => {
       expect(features()).toEqual([]);
       expect(updating()).toBe(true);
       await arrive(null);
+      expect(features()).toHaveLength(1);
+      expect(updating()).toBe(false);
+      expect(window.location.search).toBe("");
+    });
+
+    it("draws walking times once if the cycling file failed", async () => {
+      const answer = await start("?access=cycle", true);
+      await reply({
+        type: "EXTRAS_READY",
+        extras: { hasCycles: false, hasCrime: true, areaFigures: figures },
+        crimeRates: new Map(),
+      });
+      // The worker answers the search it held with walking times.
+      expect(requests).toEqual([]);
+      await answer();
       expect(features()).toHaveLength(1);
       expect(updating()).toBe(false);
       expect(window.location.search).toBe("");

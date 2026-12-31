@@ -542,6 +542,26 @@ it("moves the map only when a panel would cover the area or workplace", async ()
   expect(low).toEqual(high);
 });
 
+it("moves the map once for an area whose details are still loading", async () => {
+  await open("");
+  placePanels();
+  const post = port.postMessage;
+  const held: WorkerRequest[] = [];
+  port.postMessage = (message) => {
+    if (message.type === "EXPLAIN_HEX") held.push(message);
+    else post(message);
+  };
+  await clickArea(hatfield);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+
+  // The full details keep the map where it is.
+  map.project.mockImplementation(() => ({ x: 200, y: 500 }));
+  held.forEach(post);
+  await settle();
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+});
+
 it("covers the sides that the comparison and open filters take", async () => {
   await open(`?hex=${hatfield}&cmp=${stratford}`);
   placePanels();

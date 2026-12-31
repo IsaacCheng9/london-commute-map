@@ -2265,7 +2265,7 @@ function bootstrap(): void {
     const comparing =
       state.comparisonOpen && state.interactionMode === "inspect";
     // Wait for the panel's figures, which set its final size.
-    if (state.loading || (selectedHexId !== null && !state.explanation)) return;
+    if (state.loading || (selectedHexId !== null && !getShownDetails())) return;
     // Leave the map alone while a full-screen comparison covers all of it, and
     // catch up with any resize afterwards.
     if (comparisonEl.classList.contains("comparison-panel--full")) {
@@ -2919,12 +2919,7 @@ function bootstrap(): void {
   }
 
   workerClient.onExtrasReady((extras, crimeRates) => {
-    const { accessMode } = state;
     useExtras(extras);
-    if (state.accessMode !== accessMode) {
-      void recomputeIsochrone();
-      return;
-    }
     // Add crime to the areas already on the map, without a new search.
     setState({
       cells: state.cells.map((cell) => {
