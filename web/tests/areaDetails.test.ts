@@ -3,7 +3,12 @@ import { cellToLatLng } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AreaDetailsNeeds, AreaDetailsView } from "../src/app/areaDetails";
 import type { SavedFlatsNeeds } from "../src/app/savedFlats";
-import { FLATS_STORAGE_KEY, createFlat, type Flat } from "../src/state/flats";
+import {
+  FLATS_STORAGE_KEY,
+  MAX_FLATS,
+  createFlat,
+  type Flat,
+} from "../src/state/flats";
 import type { LineLiveStatus } from "../src/ui/tflStatus";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import type { RidesRequest } from "../src/worker/rideTiming";
@@ -290,6 +295,24 @@ describe("what the area details say they show", () => {
     expect(card.querySelectorAll(".inspector-card__handle")).toHaveLength(1);
   });
 
+  it("drops a drag when the card closes under the finger", async () => {
+    const { card, choose, arrive, details } = await open();
+    choose(hexA);
+    await arrive();
+    const press = (target: EventTarget, type: string, clientY: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientY, button: 0 });
+      target.dispatchEvent(Object.assign(event, { pointerId: 1, isPrimary: true }));
+    };
+    press(card.querySelector(".inspector-card__handle")!, "pointerdown", 300);
+    press(window, "pointermove", 320);
+    expect(card.style.transform).toBe("translateY(20px)");
+    details.hideCard();
+    // Moving the finger on must not slide the closed card either.
+    press(window, "pointermove", 340);
+    expect(card.classList.contains("is-dragging")).toBe(false);
+    expect(card.style.transform).toBe("");
+  });
+
   it("closes on a drawing error, and draws the next area in full", async () => {
     let isBroken = false;
     vi.doMock("../src/ui/explain", async (load) => {
@@ -340,6 +363,34 @@ describe("what the area details say they show", () => {
       vi.doUnmock("../src/ui/explain");
       vi.unstubAllGlobals();
     }
+  });
+
+  it("offers no more flats to save once the map is full", async () => {
+    const { card, choose, arrive, fromOtherTab } = await open();
+    const flats = Array.from({ length: MAX_FLATS }, (_, index) => ({
+      ...flatIn(hexB, 1200),
+      id: String(index),
+    }));
+    const save = () => card.querySelector<HTMLButtonElement>(".flats-here button")!;
+    fromOtherTab(...flats.slice(1));
+    choose(hexA);
+    await arrive();
+    expect([save().disabled, save().title]).toEqual([false, ""]);
+    fromOtherTab(...flats);
+    expect(save().disabled).toBe(true);
+    expect(save().title).toContain("50 flats are saved");
+  });
+
+  it("says what each time assumes", async () => {
+    const { card, choose, arrive } = await open();
+    choose(hexA);
+    await arrive();
+    const labels = card.querySelectorAll<HTMLElement>(".horizon-stat__label");
+    expect([...labels].map((label) => label.dataset.hint)).toEqual([
+      "no delays",
+      "P50",
+      "P90",
+    ]);
   });
 
   it("keeps old details up while new times are worked out", async () => {

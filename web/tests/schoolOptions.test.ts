@@ -129,6 +129,8 @@ describe("SchoolOptions", () => {
     const button = mount(ALL);
     expect(button.getAttribute("aria-label")).toBe("School options");
     expect(isOpen()).toBe(false);
+    // The browser moves the focus into it on opening, which jsdom doesn't.
+    expect(panel().autofocus).toBe(true);
     button.click();
     expect(isOpen()).toBe(true);
     expect(offered()).toEqual(["Minimum rating", "Type"]);
