@@ -1068,6 +1068,7 @@ it.each(["wide", "phone"])("swaps the figures in place on a %s screen", async (s
   await sendAnswers();
   expect([card().hidden, isOld(), isBusy()]).toEqual([false, false, false]);
   expect(answer()).toContain("Victoria");
+  expect(card().querySelector("select[inert]")).toBeNull();
   // The limit on waiting has gone too, or the card would close and reopen.
   await vi.advanceTimersByTimeAsync(5000);
   expect(card().hidden).toBe(false);
@@ -1078,19 +1079,31 @@ it.each(["wide", "phone"])("swaps the figures in place on a %s screen", async (s
 it("takes no action from old details, but still folds and closes them", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
+  const menus = () => [...card().querySelectorAll("select")];
+  const areInert = () => menus().map((menu) => menu.hasAttribute("inert"));
+  expect(areInert()).toEqual([false, false]);
   held = ["ISOCHRONE_RESULT"];
   chooseWorkplace("Victoria");
+  expect(areInert()).toEqual([true, true]);
   el(".inspector-card__compare").click();
   el(".home-link--set").click();
   expect(window.location.search).not.toContain("cmp=");
   expect(window.localStorage.getItem("lcm.currentHome.v1")).toBeNull();
-  const link = new MouseEvent("click", { bubbles: true, cancelable: true });
-  el("#inspector-card a").dispatchEvent(link);
-  expect(link.defaultPrevented).toBe(true);
+  // A middle click opens a link too, and so can the right-click menu.
+  const isBlocked = (type: string) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+    return !el("#inspector-card a").dispatchEvent(event);
+  };
+  const presses = ["click", "auxclick", "contextmenu"];
+  expect(presses.map(isBlocked)).toEqual([true, true, true]);
   const fold = el('[data-section="cost"]') as HTMLDetailsElement;
   const wasOpen = fold.open;
   el('[data-section="cost"] > summary').click();
   expect(fold.open).toBe(!wasOpen);
+  expandButton().click();
+  expect(isExpanded()).toBe(true);
+  el(".inspector-card__handle").click();
+  expect(card().classList.contains("sheet--tall")).toBe(true);
   el(".inspector-card__close").click();
   expect(card().hidden).toBe(true);
 
@@ -1098,6 +1111,8 @@ it("takes no action from old details, but still folds and closes them", async ()
   await sendAnswers();
   held = [];
   await clickArea(hatfield);
+  expect(areInert()).toEqual([false, false]);
+  expect(["auxclick", "contextmenu"].map(isBlocked)).toEqual([false, false]);
   el(".inspector-card__compare").click();
   expect(window.location.search).toContain(`cmp=${hatfield}`);
 });

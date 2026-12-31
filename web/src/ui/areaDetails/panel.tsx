@@ -131,16 +131,25 @@ export function createAreaPanel(
   onTooNarrowToExpand(shrink, listening.signal);
 
   // Making the card inert would do this too, but would also drop the focus.
-  container.addEventListener(
-    "click",
-    (event) => {
-      const isOld = container.classList.contains(OLD_CLASS);
-      if (!isOld || (event.target as Element).closest(WORKS_WHEN_OLD)) return;
-      event.preventDefault();
-      event.stopPropagation();
-    },
-    { capture: true, signal: listening.signal },
-  );
+  const ignoreWhenOld = (event: Event): void => {
+    const isOld = container.classList.contains(OLD_CLASS);
+    if (!isOld || (event.target as Element).closest(WORKS_WHEN_OLD)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  // A middle click or the right-click menu can open an old journey's link.
+  for (const type of ["click", "auxclick", "contextmenu"]) {
+    container.addEventListener(type, ignoreWhenOld, {
+      capture: true,
+      signal: listening.signal,
+    });
+  }
+
+  /** Menus open before a click, and would go on showing their old choice. */
+  const setMenusInert = (isInert: boolean): void =>
+    container
+      .querySelectorAll("select")
+      .forEach((menu) => menu.toggleAttribute("inert", isInert));
 
   render();
   const swipe = attachSheetSwipeDismiss({
@@ -166,6 +175,7 @@ export function createAreaPanel(
       container.classList.toggle(EXPANDED_CLASS, isExpanded);
       container.hidden = false;
       container.classList.remove(OLD_CLASS);
+      setMenusInert(false);
       container.setAttribute("aria-busy", String(details.loading === true));
       // Start at the top, but stay put when moving from one area to another.
       if (isOpening) container.scrollTop = 0;
@@ -187,6 +197,7 @@ export function createAreaPanel(
     /** Dim the card until the next draw, as its figures are out of date. */
     markOld(): void {
       container.classList.add(OLD_CLASS);
+      setMenusInert(true);
       container.setAttribute("aria-busy", "true");
     },
     shrink,
