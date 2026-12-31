@@ -36,9 +36,9 @@ export function formatPlaceMins(mins: number | null): string {
 /**
  * Estimate the drive to a place from its walk, which covers 60 metres of the
  * straight line in a minute. A drive takes 3.5 minutes a straight kilometre and
- * 6 more, of which 5 are to park and walk in, as at stations. For places within
- * 4 km, that is within 2 minutes of the way by road for three in four areas, and
- * 3 for most others. It is rougher further out.
+ * 6 more, of which 5 are to park and walk in, as at stations. Within 4 km,
+ * that is 2 minutes or less from the time by road for about 7 in 10 places. It
+ * is rougher further out.
  */
 const estimateDrive = (walkMins: number): number =>
   Math.round(6 + 0.21 * walkMins);

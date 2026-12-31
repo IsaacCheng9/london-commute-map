@@ -613,6 +613,7 @@ body {
 /* Drop the times below a name that large text would leave no room for. */
 .figure-tip--place a {
   flex: 1 1 8em;
+  min-width: 8em;
   color: inherit;
   overflow-wrap: anywhere;
 }
