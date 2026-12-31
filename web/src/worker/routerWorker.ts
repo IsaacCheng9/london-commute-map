@@ -109,6 +109,15 @@ export function createRouterWorkerHandler(
     return railEngine ?? demoEngine;
   }
 
+  async function loadWasm(url: string): Promise<WasmRouterBindings> {
+    const bindings = await importWasm(url);
+    if (!bindings.WasmRouter?.from_snapshots) {
+      throw new Error("Loaded module lacks WasmRouter.from_snapshots.");
+    }
+    await bindings.default();
+    return bindings;
+  }
+
   async function tryInitWasmEngine(
     config: WorkerInitConfig,
   ): Promise<WasmInitResult> {
@@ -124,16 +133,14 @@ export function createRouterWorkerHandler(
     }
 
     try {
-      const snapshots: RemoteSnapshotBundle = await loadSnapshots(baseUrl);
       const wasmJsUrl =
         config.wasmUrl?.trim() ||
         `${baseUrl.replace(/\/+$/, "")}/router_wasm.js`;
-      const bindings = await importWasm(wasmJsUrl);
-
-      if (!bindings.WasmRouter?.from_snapshots) {
-        throw new Error("Loaded module lacks WasmRouter.from_snapshots.");
-      }
-      await bindings.default();
+      // Load the engine beside the data, as neither needs the other.
+      const [snapshots, bindings] = await Promise.all([
+        loadSnapshots(baseUrl),
+        loadWasm(wasmJsUrl),
+      ]);
       const nextRailEngine = new WasmEngine(bindings, snapshots);
 
       const modes =

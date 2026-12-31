@@ -740,6 +740,46 @@ describe("routerWorker message handler", () => {
     });
   });
 
+  it("loads the engine beside the data, and falls back once either fails", async () => {
+    const stuck = new Promise<never>(() => {});
+    const load = async (data: Promise<never>, engine: Promise<never>) => {
+      const started: string[] = [];
+      const messages: WorkerResponse[] = [];
+      const handler = createRouterWorkerHandler({
+        postMessage: (msg) => messages.push(msg),
+        loadSnapshots: () => {
+          started.push("data");
+          return data;
+        },
+        importWasm: () => {
+          started.push("engine");
+          return engine;
+        },
+      });
+      await handler({
+        type: "INIT",
+        requestId: 31,
+        config: { snapshotBaseUrl: "https://r2.example.test/v1" },
+      });
+      expect(started).toEqual(["data", "engine"]);
+      return messages;
+    };
+
+    // The other one is still loading, so neither can be waiting for it.
+    expect(await load(Promise.reject(new Error("No data")), stuck)).toEqual([
+      expect.objectContaining({
+        engineSource: "demo",
+        notice: expect.stringContaining("(No data)"),
+      }),
+    ]);
+    expect(await load(stuck, Promise.reject(new Error("No engine")))).toEqual([
+      expect.objectContaining({
+        engineSource: "demo",
+        notice: expect.stringContaining("(No engine)"),
+      }),
+    ]);
+  });
+
   it("emits ERROR responses when EXPLAIN_HEX throws", async () => {
     const messages: WorkerResponse[] = [];
     const handler = createRouterWorkerHandler({
