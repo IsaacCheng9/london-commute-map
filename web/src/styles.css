@@ -3695,8 +3695,9 @@ span:has(+ .school-options-btn) {
       min-height: 0;
     }
 
+    /* Match the height of a line, which grows with large text. */
     .school-options-btn {
-      height: 18px;
+      height: 1.12rem;
     }
   }
 }
