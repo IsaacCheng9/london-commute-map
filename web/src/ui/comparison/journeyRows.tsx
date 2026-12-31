@@ -22,7 +22,7 @@ import { useCrowding } from "../useCrowding";
 import { resolveColumnAccess, type ComparisonModePill } from "./access";
 import { classNames } from "../classNames";
 import type { Column } from "./columns";
-import type { ComparisonPanelHandlers, ComparisonPanelViewState } from "./panel";
+import type { ComparisonPanelViewState, TableHandlers } from "./panel";
 import { FigureText, type Row } from "./rows";
 
 const MAX_VISIBLE_MODE_PILLS = 3;
@@ -114,7 +114,7 @@ function describeWorst(
 export function listJourneyRows(
   view: ComparisonPanelViewState,
   columns: readonly Column[],
-  { getLastTrain, getBackups }: ComparisonPanelHandlers,
+  { getLastTrain, getBackups }: TableHandlers,
 ): readonly (Row | false)[] {
   const isDemo = view.engineSource === "demo";
   const lastTrains = columns.map(({ hexId }) => getLastTrain?.(hexId));

@@ -234,8 +234,14 @@ beforeEach(() => {
         reply(changeMap?.(payload) ?? { type: "ISOCHRONE_RESULT", payload });
       } else if (message.type === "EXPLAIN_HEX") {
         const { requestId, h3Index, mode, trip, pinA, pinB } = message;
-        const explanation = engine.explainHex(h3Index, mode, trip, pinA, pinB);
+        const found = engine.explainHex(h3Index, mode, trip, pinA, pinB);
+        // Only real data has trains to look up.
+        const ridesRequest = engineSource === "wasm" && { rides: [] };
+        const explanation = { ...found, ...(ridesRequest && { ridesRequest }) };
         reply({ type: "EXPLAIN_RESULT", requestId, explanation });
+      } else if (message.type === "BACKUPS") {
+        const { requestId } = message;
+        reply({ type: "BACKUPS_RESULT", requestId, workplaces: [], edgeMins: 360 });
       } else if (message.type === "NEAREST_PLACES") {
         const { requestId, h3Indexes } = message;
         const near = { park: { name: "Green Park", lat: 51.5, lng: -0.14 } };
@@ -1477,6 +1483,21 @@ it("adds who lives nearby to the expanded Top areas once the file arrives", asyn
   send(new Response(peopleFile));
   await vi.waitFor(() => expect(row()).toHaveLength(5));
   expect(row().some((text) => /\d+%/.test(text))).toBe(true);
+});
+
+it("finds backups for each of the best areas in turn", async () => {
+  compact = false;
+  engineSource = "wasm";
+  await open("");
+  // Answer only once every area's journey is on screen.
+  holding = ["BACKUPS"];
+  expandTopAreas();
+  await settle();
+  const row = () => texts(`${TOP} [data-metric="backups"] > td`);
+  expect(countAsked("BACKUPS")).toBe(1);
+  await sendHeld();
+  expect(countAsked("BACKUPS")).toBe(5);
+  expect(row()).toEqual(Array(5).fill("About as long"));
 });
 
 it("ranks Top areas by what matters as soon as it is ticked", async () => {

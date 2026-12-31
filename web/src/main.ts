@@ -132,8 +132,8 @@ function bootstrap(): void {
     },
     showBackups: () => {
       areaDetails.updateDetails("backups");
-      if (state.comparisonOpen) refreshComparisonPanel();
-      else shortlistPanel.refreshTable();
+      // This asks about the table's next area too, unlike a plain redraw.
+      if (comparedAreas.getTabledHexIds().length > 0) refreshComparisonPanel();
     },
   });
   const { getPlaces, getLastTrain, getPeople, getBackups, loadNearestPlaces } =
