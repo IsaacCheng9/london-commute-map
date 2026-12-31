@@ -199,7 +199,7 @@ const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
 const chooseTrip = (trip: "morning" | "evening") => {
   const select = el('select[aria-label="Trip"]') as HTMLSelectElement;
   select.value = trip;
-  select.dispatchEvent(new Event("change"));
+  select.dispatchEvent(new Event("change", { bubbles: true }));
 };
 /** Read each kind of day as its name, with '*' if selected. */
 const kindsOfDay = () =>
@@ -304,7 +304,7 @@ describe("application routing and map interactions", () => {
     // The area takes 34 minutes with no delays, and 55 on a bad day.
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
     cutoff.value = "45";
-    cutoff.dispatchEvent(new Event("input"));
+    cutoff.dispatchEvent(new Event("input", { bubbles: true }));
     expect(count.textContent).toBe("0");
     const days = [...document.querySelectorAll<HTMLElement>(".horizon-pill")];
     expect(
@@ -321,7 +321,7 @@ describe("application routing and map interactions", () => {
     expect(keys.textContent).toContain("Times come from the timetable.");
     expect(line.textContent).not.toBe("Updating\u2026");
     day.value = "p50";
-    day.dispatchEvent(new Event("change"));
+    day.dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toBe("?mode=p50&cutoff=45");
     await route();
     expect(keys.textContent).toContain("Half of journeys are quicker.");
@@ -458,7 +458,7 @@ describe("application routing and map interactions", () => {
     // Updating hex data while hovering hides the tooltip and resets the cursor.
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
     cutoff.value = "45";
-    cutoff.dispatchEvent(new Event("input"));
+    cutoff.dispatchEvent(new Event("input", { bubbles: true }));
     expect(tooltip.hidden).toBe(true);
     expect(document.body.style.cursor).toBe("");
 
@@ -514,7 +514,7 @@ describe("application routing and map interactions", () => {
       ["4000", "No route in time9 in 10 journeys are quicker."],
     ] as const) {
       rent.value = value;
-      rent.dispatchEvent(new Event("input"));
+      rent.dispatchEvent(new Event("input", { bubbles: true }));
       expect(el(".legend-keys").textContent).toBe(legend);
     }
     const toggle = el(".control-panel__mobile-toggle");
@@ -617,7 +617,7 @@ describe("application routing and map interactions", () => {
     ]);
     expect(el(".trip-note").hidden).toBe(true);
     tripSelect().value = "evening";
-    tripSelect().dispatchEvent(new Event("change"));
+    tripSelect().dispatchEvent(new Event("change", { bubbles: true }));
     expect(requests[0]).toMatchObject({ payload: { trip: "evening" } });
     await route();
     expect(tripSelect().value).toBe("evening");
@@ -648,7 +648,7 @@ describe("application routing and map interactions", () => {
     expect(el(".trip-note").hidden).toBe(true);
 
     tripSelect().value = "evening";
-    tripSelect().dispatchEvent(new Event("change"));
+    tripSelect().dispatchEvent(new Event("change", { bubbles: true }));
     expect(el(".trip-note").hidden).toBe(true);
     await route("wasm");
     expect(tripSelect().value).toBe("evening");
@@ -1009,7 +1009,7 @@ describe("application routing and map interactions", () => {
 
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
     cutoff.value = "45";
-    cutoff.dispatchEvent(new Event("input"));
+    cutoff.dispatchEvent(new Event("input", { bubbles: true }));
     expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
 
     el(".couple-toggle input").click();
@@ -1112,7 +1112,7 @@ describe("application routing and map interactions", () => {
 
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
     cutoff.value = "45";
-    cutoff.dispatchEvent(new Event("input"));
+    cutoff.dispatchEvent(new Event("input", { bubbles: true }));
     expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
   });
 
@@ -1451,7 +1451,7 @@ describe("application routing and map interactions", () => {
 
     // Change morning arrival to 08:30 (510).
     timeSelect().value = "510";
-    timeSelect().dispatchEvent(new Event("change"));
+    timeSelect().dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toBe(`?am=0830&hex=${h3Index}`);
     expect(requests[0]).toMatchObject({
       type: "COMPUTE_ISOCHRONE",
@@ -1489,7 +1489,7 @@ describe("application routing and map interactions", () => {
 
     // Switch to evening: Leave at 17:30, 13 options from 16:30 to 19:30.
     tripSelect().value = "evening";
-    tripSelect().dispatchEvent(new Event("change"));
+    tripSelect().dispatchEvent(new Event("change", { bubbles: true }));
     await route("wasm");
     const eveningExplain = next("EXPLAIN_HEX");
     await reply({
@@ -1511,7 +1511,7 @@ describe("application routing and map interactions", () => {
 
     // Change evening departure to 18:00 (1080) on WASM: demo caveat stays hidden.
     timeSelect().value = "1080";
-    timeSelect().dispatchEvent(new Event("change"));
+    timeSelect().dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toBe(
       `?trip=evening&am=0830&pm=1800&hex=${h3Index}`,
     );
@@ -1716,7 +1716,7 @@ describe("application routing and map interactions", () => {
         100,
     ) * 100;
     rentSlider.value = String(capBetween1And2);
-    rentSlider.dispatchEvent(new Event("input"));
+    rentSlider.dispatchEvent(new Event("input", { bubbles: true }));
     expect(el(".reach-stat__value").textContent).toBe("1");
 
     bedButtons()[1]!.click();
@@ -1846,7 +1846,7 @@ describe("application routing and map interactions", () => {
       // Mutate state so the shared URL includes active parameters.
       const cutoff = el("#cutoff-slider") as HTMLInputElement;
       cutoff.value = "45";
-      cutoff.dispatchEvent(new Event("input"));
+      cutoff.dispatchEvent(new Event("input", { bubbles: true }));
 
       shareBtn.click();
       await vi.advanceTimersByTimeAsync(0);
@@ -1935,11 +1935,11 @@ describe("application routing and map interactions", () => {
     // Change filters, bedroom band, overlay, couple mode, search query, map-pick, and selected hex.
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
     cutoff.value = "45";
-    cutoff.dispatchEvent(new Event("input"));
+    cutoff.dispatchEvent(new Event("input", { bubbles: true }));
 
     const rent = el("#rent-slider") as HTMLInputElement;
     rent.value = "2200";
-    rent.dispatchEvent(new Event("input"));
+    rent.dispatchEvent(new Event("input", { bubbles: true }));
 
     document
       .querySelectorAll<HTMLButtonElement>(
@@ -2123,7 +2123,7 @@ describe("application routing and map interactions", () => {
     ]);
 
     menu.value = "slower";
-    menu.dispatchEvent(new Event("change"));
+    menu.dispatchEvent(new Event("change", { bubbles: true }));
     expect(requests).toMatchObject([
       { type: "SET_WALK_SPEED", walkSpeed: "slower" },
       { type: "COMPUTE_ISOCHRONE" },
@@ -2154,7 +2154,7 @@ describe("application routing and map interactions", () => {
     ];
     const choose = (index: number, mins: string) => {
       walks()[index]!.value = mins;
-      walks()[index]!.dispatchEvent(new Event("change"));
+      walks()[index]!.dispatchEvent(new Event("change", { bubbles: true }));
     };
     const hidden = () => walks().map((menu) => menu.closest("[hidden]") !== null);
     expect(hidden()).toEqual([false, true]);
@@ -2449,7 +2449,7 @@ describe("application routing and map interactions", () => {
 
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
     cutoff.value = "45";
-    cutoff.dispatchEvent(new Event("input"));
+    cutoff.dispatchEvent(new Event("input", { bubbles: true }));
     const searchBeforeEscape = window.location.search;
 
     const badge = el(".coverage-badge");
@@ -2590,7 +2590,7 @@ describe("application routing and map interactions", () => {
 
     // Capping rent at GBP 2,000 filters out Stratford (GBP 4,200) and leaves Hatfield (GBP 1,650).
     rentSlider.value = "2000";
-    rentSlider.dispatchEvent(new Event("input"));
+    rentSlider.dispatchEvent(new Event("input", { bubbles: true }));
     expect(toggle.textContent).toContain("Top areas (1)");
     expect(
       [...document.querySelectorAll(".shortlist-row__station")].map(
@@ -2603,13 +2603,13 @@ describe("application routing and map interactions", () => {
 
     // Tightening cap below GBP 1,650 leaves 0 matching areas.
     rentSlider.value = "1200";
-    rentSlider.dispatchEvent(new Event("input"));
+    rentSlider.dispatchEvent(new Event("input", { bubbles: true }));
     expect(toggle.textContent).toContain("Top areas (0)");
     expect(el(".shortlist-empty").hidden).toBe(false);
 
     // Returning slider to 4000 restores uncapped null behaviour.
     rentSlider.value = "4000";
-    rentSlider.dispatchEvent(new Event("input"));
+    rentSlider.dispatchEvent(new Event("input", { bubbles: true }));
     expect(toggle.textContent).toContain("Top areas (2)");
   });
 
@@ -2686,7 +2686,7 @@ describe("application routing and map interactions", () => {
 
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
     cutoff.value = "45";
-    cutoff.dispatchEvent(new Event("input"));
+    cutoff.dispatchEvent(new Event("input", { bubbles: true }));
 
     el(".header-action-btn--reset").click();
     expect(drawer.hidden).toBe(true);
@@ -3404,7 +3404,7 @@ describe("station access mode and max access time app wiring", () => {
     // Scrub max access slider to 15 min.
     const slider = el("#max-access-slider") as HTMLInputElement;
     slider.value = "15";
-    slider.dispatchEvent(new Event("input"));
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
     const walk15Iso = next("COMPUTE_ISOCHRONE");
     expect(walk15Iso.payload.accessMode).toBe("cycle");
     expect(walk15Iso.payload.maxAccessMins).toBe(15);
@@ -3560,7 +3560,7 @@ describe("station access mode and max access time app wiring", () => {
     await sendTimes(41);
     const menu = el("#walk-speed-select") as HTMLSelectElement;
     menu.value = "slower";
-    menu.dispatchEvent(new Event("change"));
+    menu.dispatchEvent(new Event("change", { bubbles: true }));
     expect(requests.shift()).toMatchObject({ type: "SET_WALK_SPEED" });
     await route("wasm", [h3Index, secondH3Index]);
     await answerDetails();
@@ -4051,7 +4051,7 @@ describe("station access mode and max access time app wiring", () => {
     // Lower maxAccessMins to 15 while the cell remains in state.cells with null durations.
     const slider = el("#max-access-slider") as HTMLInputElement;
     slider.value = "15";
-    slider.dispatchEvent(new Event("input"));
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
     const walk15Iso = next("COMPUTE_ISOCHRONE");
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -4079,7 +4079,7 @@ describe("station access mode and max access time app wiring", () => {
     // With a limit on changes, a nearby station may only lack a direct route.
     const changesMenu = el("#max-changes-select") as HTMLSelectElement;
     changesMenu.value = "0";
-    changesMenu.dispatchEvent(new Event("change"));
+    changesMenu.dispatchEvent(new Event("change", { bubbles: true }));
     const directIso = next("COMPUTE_ISOCHRONE");
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -4119,7 +4119,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // At maxAccessMins = 30, a present cell with null duration still opens the inspector.
     slider.value = "30";
-    slider.dispatchEvent(new Event("input"));
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
     const walk30Iso = next("COMPUTE_ISOCHRONE");
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -4208,7 +4208,7 @@ describe("station access mode and max access time app wiring", () => {
     // Lower maxAccessMins to 15.
     const slider = el("#max-access-slider") as HTMLInputElement;
     slider.value = "15";
-    slider.dispatchEvent(new Event("input"));
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
     const shortIso = next("COMPUTE_ISOCHRONE");
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -4320,7 +4320,7 @@ describe("station access mode and max access time app wiring", () => {
 
     const slider = el("#max-access-slider") as HTMLInputElement;
     slider.value = "15";
-    slider.dispatchEvent(new Event("input"));
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
     const cycle15Iso = next("COMPUTE_ISOCHRONE");
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -4476,7 +4476,7 @@ describe("station access mode and max access time app wiring", () => {
         ["schools", figures.schoolWalkMins.good_any],
       ] as const) {
         menu.value = key;
-        menu.dispatchEvent(new Event("change"));
+        menu.dispatchEvent(new Event("change", { bubbles: true }));
         expect(features()[0]!.aspect).toBe(values![row]);
         expect(window.location.search).toBe(`?overlay=${key}`);
       }
@@ -4512,7 +4512,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(keys()).toContain("Noise not known");
       const menu = el(".map-key__more select") as HTMLSelectElement;
       menu.value = "parks";
-      menu.dispatchEvent(new Event("change"));
+      menu.dispatchEvent(new Event("change", { bubbles: true }));
       expect(keys()).not.toContain("not known");
     });
 
@@ -4740,7 +4740,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // Unchecking Include buses writes ?buses=0, enables Reset, and recomputes with includeBuses: false.
     busInput.checked = false;
-    busInput.dispatchEvent(new Event("change"));
+    busInput.dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toContain("buses=0");
     expect(
       (el(".header-action-btn--reset") as HTMLButtonElement).disabled,
@@ -4768,7 +4768,7 @@ describe("station access mode and max access time app wiring", () => {
     // Limiting changes routes the map and the open area again, and is shared.
     const changesMenu = el("#max-changes-select") as HTMLSelectElement;
     changesMenu.value = "1";
-    changesMenu.dispatchEvent(new Event("change"));
+    changesMenu.dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toContain("changes=1");
     const limitedIsoReq = next("COMPUTE_ISOCHRONE");
     expect(limitedIsoReq.payload.maxChanges).toBe(1);
@@ -5157,7 +5157,7 @@ describe("station access mode and max access time app wiring", () => {
     // Uncheck Include buses before BUSES_READY arrives.
     const busInput = el(".bus-toggle__input") as HTMLInputElement;
     busInput.checked = false;
-    busInput.dispatchEvent(new Event("change"));
+    busInput.dispatchEvent(new Event("change", { bubbles: true }));
 
     expect(window.location.search).toBe("?buses=0");
     expect(el("#inspector-card").hidden).toBe(true);
@@ -7036,7 +7036,7 @@ describe("station access mode and max access time app wiring", () => {
     // Uncheck Include buses before BUSES_READY arrives: busOnlyHex is pruned and inspector re-enables.
     const busInput = el(".bus-toggle__input") as HTMLInputElement;
     busInput.checked = false;
-    busInput.dispatchEvent(new Event("change"));
+    busInput.dispatchEvent(new Event("change", { bubbles: true }));
 
     const compareBtnAfter = el(
       ".inspector-card__compare",
@@ -7864,7 +7864,7 @@ describe("station access mode and max access time app wiring", () => {
     // Unchecking Include buses must NOT prune ?cmp= pins against the failed lookup's empty cells.
     const busInput = el(".bus-toggle__input") as HTMLInputElement;
     busInput.checked = false;
-    busInput.dispatchEvent(new Event("change"));
+    busInput.dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toContain(
       `cmp=${h3Index},${secondH3Index}`,
     );
@@ -7987,7 +7987,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // 3. The day menu switches P90 -> P50 and recomputes isochrone.
     day.value = "p50";
-    day.dispatchEvent(new Event("change"));
+    day.dispatchEvent(new Event("change", { bubbles: true }));
     const { payload: p50Payload } = next("COMPUTE_ISOCHRONE");
     expect(p50Payload.mode).toBe("p50");
     const p50Result = engine.computeIsochrone(p50Payload);
@@ -8772,12 +8772,12 @@ describe("station access mode and max access time app wiring", () => {
     expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
 
     rentSlider.value = "2100";
-    rentSlider.dispatchEvent(new Event("input"));
+    rentSlider.dispatchEvent(new Event("input", { bubbles: true }));
     expect(window.location.search).toBe("?rent=2100&sort=rent");
     expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
 
     rentSlider.value = "4000";
-    rentSlider.dispatchEvent(new Event("input"));
+    rentSlider.dispatchEvent(new Event("input", { bubbles: true }));
     expect(window.location.search).toBe("?sort=rent");
     expect(resetBtn.disabled).toBe(false);
 
@@ -8788,12 +8788,12 @@ describe("station access mode and max access time app wiring", () => {
     expect(fastestBtn.getAttribute("aria-pressed")).toBe("true");
 
     cutoffSlider.value = "45";
-    cutoffSlider.dispatchEvent(new Event("input"));
+    cutoffSlider.dispatchEvent(new Event("input", { bubbles: true }));
     expect(window.location.search).toBe("?cutoff=45&sort=commute");
     expect(fastestBtn.getAttribute("aria-pressed")).toBe("true");
 
     cutoffSlider.value = "60";
-    cutoffSlider.dispatchEvent(new Event("input"));
+    cutoffSlider.dispatchEvent(new Event("input", { bubbles: true }));
     expect(window.location.search).toBe("?sort=commute");
     expect(resetBtn.disabled).toBe(false);
 
@@ -9980,7 +9980,7 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     const cutoffSlider = el("#cutoff-slider") as HTMLInputElement;
     cutoffSlider.value = "45";
-    cutoffSlider.dispatchEvent(new Event("input"));
+    cutoffSlider.dispatchEvent(new Event("input", { bubbles: true }));
 
     el(".shortlist-toggle").click();
     el('[data-weight-preset="budget"]').click();
@@ -10165,7 +10165,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     const slider = el("#cutoff-slider") as HTMLInputElement;
     const drag = (mins: number) => {
       slider.value = String(mins);
-      slider.dispatchEvent(new Event("input"));
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
       return el(".area-answer__limits").textContent;
     };
     const mins = parseInt(el('.horizon-stat[aria-pressed="true"] strong').textContent!);
