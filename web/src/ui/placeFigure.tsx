@@ -5,6 +5,7 @@ import { attachTip, closeTip } from "./figureInfo";
 const KINDS: Partial<Record<PlaceKey, string>> = {
   park: "park",
   shop: "supermarket",
+  convenience: "convenience store",
   gym: "gym",
   gp: "GP or clinic",
   hospital: "hospital",

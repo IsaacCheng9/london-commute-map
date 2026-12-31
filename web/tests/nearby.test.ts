@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+import { expect, it, vi } from "vitest";
+import type { AreaDetailsView } from "../src/app/areaDetails";
+import { createInitialAppState } from "../src/state/appState";
+import { createComparisonPanel } from "../src/ui/comparison/panel";
+import { notes } from "../src/ui/figureInfo";
+import { roundCount } from "../src/ui/nearby";
+import type {
+  HexExplanation,
+  NearestPlaces,
+  NeighbourhoodSummary,
+  ResolvedPin,
+} from "../src/worker/types";
+import { TestCard } from "./areaCard";
+
+const PIN: ResolvedPin = {
+  lat: 51.5308,
+  lng: -0.1238,
+  label: "King's Cross",
+  snappedStationId: "kings_cross",
+  snappedStationName: "King's Cross St. Pancras",
+  snapWalkMins: 2,
+};
+const HEXES = ["89194ad1683ffff", "89194ad1687ffff"];
+
+const explain = (
+  neighbourhood: NeighbourhoodSummary,
+  h3Index = HEXES[0]!,
+): HexExplanation => ({
+  h3Index,
+  bestStationName: "Leyton",
+  walkMins: 4,
+  scheduledMins: 28,
+  p50Mins: 30,
+  p90Mins: 35,
+  medianRentGbp: 1700,
+  medianPriceKGbp: 451,
+  legs: [],
+  degradationDriver: "",
+  reliabilityNotice: "",
+  neighbourhood,
+});
+
+function card(
+  neighbourhood: NeighbourhoodSummary,
+  view: Partial<AreaDetailsView> = {},
+) {
+  const root = document.createElement("aside");
+  const shown = new TestCard(root, () => {});
+  shown.change(view);
+  shown.render(explain(neighbourhood), "p90", "morning", PIN, null, "wasm");
+  const read = (selector: string) => root.querySelector(selector)?.textContent;
+  return {
+    root,
+    row: (key: string) => read(`[data-neighbourhood-row="${key}"] dd`),
+    line: read('[data-section="neighbourhood"] .fold__line'),
+    note: root
+      .querySelector('[data-section="neighbourhood"] .figure-info')
+      ?.getAttribute("aria-description"),
+  };
+}
+
+/** Compare areas, and read a row's label and cells. */
+function compare(...areas: readonly NeighbourhoodSummary[]) {
+  const root = document.createElement("aside");
+  const ids = HEXES.slice(0, areas.length);
+  createComparisonPanel(root, {
+    onSelectHex: vi.fn(),
+    onRemoveHex: vi.fn(),
+    onClearAll: vi.fn(),
+    onToggleOpen: vi.fn(),
+  }).update({
+    ...createInitialAppState(),
+    comparedHexIds: ids,
+    comparedExplanations: Object.fromEntries(
+      ids.map((id, i) => [id, explain(areas[i]!, id)]),
+    ),
+    cells: [],
+    open: true,
+    activeMode: "p90",
+    trip: "morning",
+    times: { morningArriveMins: 540, eveningDepartMins: 1080 },
+    coupleMode: false,
+    pinALabel: "King's Cross",
+    pinBLabel: "",
+    inspectorOpen: false,
+    mapPickActive: false,
+    loading: false,
+    engineSource: "wasm",
+  });
+  return {
+    row: (metric: string) =>
+      root.querySelector(`tr[data-metric="${metric}"]`) &&
+      [...root.querySelectorAll(`tr[data-metric="${metric}"] > *`)].map(
+        (cell) => cell.textContent,
+      ),
+    note: root
+      .querySelector('[data-metric="group-Neighbourhood"] .figure-info')
+      ?.getAttribute("aria-description"),
+  };
+}
+
+const OLD = { parkWalkMins: 3, supermarketWalkMins: 2, gymWalkMins: 6 };
+
+it("tells supermarkets from convenience stores only where the data does", () => {
+  const old = card(OLD);
+  expect(old.row("amenities")).toBe("Park 3m \u00b7 Shop 2m \u00b7 Gym 6m");
+  expect(old.note).toBe(notes.amenities);
+
+  const text =
+    "Park 3m \u00b7 Supermarket 9m \u00b7 Convenience store 2m \u00b7 Gym 6m";
+  const area = { ...OLD, supermarketWalkMins: 9, convenienceWalkMins: 2 };
+  const now = card(area);
+  expect(now.row("amenities")).toBe(text);
+  expect(now.line).toBe(text);
+  expect(now.note).toBe(notes.amenities + notes.shops);
+});
+
+it("says when newer data found no shop within 5 km", () => {
+  const { row } = card({ parkWalkMins: 3, convenienceWalkMins: null });
+  expect(row("amenities")).toBe(
+    "Park 3m \u00b7 Supermarket none within 5\u00a0km \u00b7 Convenience store none within 5\u00a0km",
+  );
+  // Older data left both a far shop and an unknown one out.
+  expect(card({ parkWalkMins: 3 }).row("amenities")).toBe("Park 3m");
+});
+
+it("names the nearest convenience store", () => {
+  const place = { name: "", lat: 51.5, lng: -0.1 };
+  const places: NearestPlaces = { convenience: place };
+  const { root } = card({ ...OLD, convenienceWalkMins: 2 }, { places });
+  const button = root.querySelector('[data-place="convenience"] button')!;
+  expect(button.textContent).toBe("Convenience store 2m");
+  expect(button.getAttribute("aria-description")).toBe(
+    "Unnamed convenience store, Nearest convenience store",
+  );
+});
+
+it.each([
+  [0, 0],
+  [1, 1],
+  [9, 9],
+  [10, 10],
+  [12, 10],
+  [13, 15],
+  [97, 95],
+  [99, 100],
+  [124, 100],
+  [125, 150],
+  [896, 900],
+])("rounds %i places to %i", (count, rounded) => {
+  expect(roundCount(count)).toBe(rounded);
+});
+
+it("counts pubs, restaurants and caf\u00e9s, and says that some are missing", () => {
+  const going = (pubs: number, restaurants: number, cafes: number) =>
+    card({ goingOut: { pubs, restaurants, cafes } });
+  const { row, note } = going(1, 47, 0);
+  expect(row("going-out")).toBe("1 pub \u00b7 45 restaurants \u00b7 0 caf\u00e9s");
+  expect(note).toBe(notes.goingOut);
+  expect(notes.goingOut).toContain("OpenStreetMap misses some");
+  expect(going(0, 0, 0).row("going-out")).toBe("No pubs, restaurants or caf\u00e9s");
+  for (const goingOut of [null, undefined]) {
+    expect(card({ ...OLD, goingOut }).row("going-out")).toBeUndefined();
+  }
+});
+
+it.each<[string, NeighbourhoodSummary, string | undefined]>([
+  ["older data", { gigabitPct: 62 }, "Gigabit 62%"],
+  [
+    "30 Mbps for nearly everyone",
+    { gigabitPct: 62, broadband100Pct: 80, broadband30Pct: 95 },
+    "Gigabit 62% \u00b7 100 Mbps 80%",
+  ],
+  [
+    "30 Mbps for fewer",
+    { gigabitPct: 0, broadband100Pct: 0, broadband30Pct: 94 },
+    "Gigabit 0% \u00b7 100 Mbps 0% \u00b7 30 Mbps 94%",
+  ],
+  [
+    "a median speed",
+    { gigabitPct: 62, broadband100Pct: 80, broadband30Pct: 99, medianDownloadMbps: 1145 },
+    "Gigabit 62% \u00b7 100 Mbps 80% \u00b7 1,145 Mbps median",
+  ],
+  ["unknown shares", { broadband100Pct: null, broadband30Pct: null }, undefined],
+])("shows broadband with %s", (_, area, text) => {
+  expect(card({ ...OLD, ...area }).row("broadband")).toBe(text);
+});
+
+it("explains the broadband speeds that it shows", () => {
+  expect(card({ gigabitPct: 62 }).note).toBe(notes.broadband);
+  const area = { gigabitPct: 62, broadband100Pct: 80, broadband30Pct: 99 };
+  expect(card(area).note).toBe(notes.speeds);
+  expect(card({ ...area, medianDownloadMbps: 145 }).note).toBe(
+    notes.speeds + notes.median,
+  );
+});
+
+it("compares the new figures, with nothing for an unknown area", () => {
+  const { row, note } = compare(
+    {
+      ...OLD,
+      convenienceWalkMins: 1,
+      goingOut: { pubs: 4, restaurants: 47, cafes: 130 },
+      gigabitPct: 62,
+      broadband100Pct: 80,
+      broadband30Pct: 90,
+      medianDownloadMbps: 145,
+      no2Ugm3: 9,
+    },
+    { convenienceWalkMins: null, goingOut: null, broadband100Pct: null },
+  );
+  expect(row("amenities")).toEqual(["Park / Gym", "3m / 6m", "\u2014"]);
+  expect(row("shops")).toEqual([
+    "Supermarket / Convenience store",
+    "2m / 1m",
+    "none within 5\u00a0km / none within 5\u00a0km",
+  ]);
+  expect(row("going-out")).toEqual([
+    "Pubs / Restaurants / Caf\u00e9s",
+    "4 / 45 / 150",
+    "\u2014",
+  ]);
+  expect(row("broadband")).toEqual([
+    "Gigabit / 100 Mbps",
+    "62% / 80%30 Mbps 90% \u00b7 145 Mbps median",
+    "\u2014",
+  ]);
+  expect(row("air")).toEqual([
+    "Air (NO\u2082)",
+    "9.0 \u00b5g/m\u00b3 (Meets WHO guideline)",
+    "\u2014",
+  ]);
+  expect(note).toBe(
+    [
+      notes.amenities + notes.shops,
+      notes.goingOut,
+      notes.speeds + notes.median,
+      notes.no2,
+    ].join("\n\n"),
+  );
+});
+
+it("keeps the comparison's old rows for older data", () => {
+  const { row, note } = compare({ ...OLD, gigabitPct: 62 });
+  expect(row("amenities")).toEqual(["Park / Shop / Gym", "3m / 2m / 6m"]);
+  expect(row("broadband")).toEqual(["Gigabit", "62%"]);
+  for (const metric of ["shops", "going-out", "air"]) {
+    expect(row(metric)).toBeNull();
+  }
+  expect(note).toBe(
+    [notes.amenities, notes.broadband, notes.no2].join("\n\n"),
+  );
+});

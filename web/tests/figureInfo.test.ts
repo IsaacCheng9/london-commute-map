@@ -210,10 +210,12 @@ it("describes the travel price as the cheapest option, not only a ticket", () =>
 
 it("keeps the longest boxes short enough to read at a glance", () => {
   const count = (...texts: string[]) => texts.join(" ").split(/\s+/).length;
-  const { frequency, amenities, broadband, speed, air } = notes;
+  const { frequency, amenities, shops, goingOut, speeds, median, air } = notes;
   const lines = lineNote(["tube", "national_rail", "bus"]);
   expect(count(notes.times)).toBeLessThanOrEqual(125);
   expect(count(frequency, lines, crowdingNote, airConditioningNote)).toBeLessThanOrEqual(120);
   expect(count(costNote(true, true))).toBeLessThanOrEqual(300);
-  expect(count(amenities, broadband, speed, air, noiseNote, floodNote)).toBeLessThanOrEqual(200);
+  expect(
+    count(amenities, shops, goingOut, speeds, median, air, noiseNote, floodNote),
+  ).toBeLessThanOrEqual(250);
 });

@@ -2442,7 +2442,7 @@ describe("HexInspectorCard explanations", () => {
     ["Health", { gpWalkMins: 4 }, notes.health],
     ["Schools & Health", { schoolWalks: { good_any: 6 }, gpWalkMins: 4 }, notes.services],
     ["Neighbourhood", { gigabitPct: 92 }, notes.broadband],
-    ["Neighbourhood", { medianDownloadMbps: 145 }, notes.broadband + notes.speed],
+    ["Neighbourhood", { medianDownloadMbps: 145 }, notes.broadband + notes.median],
     [
       "Neighbourhood",
       { gymWalkMins: 6, gpWalkMins: 4, pm25Ugm3: 9.8 },

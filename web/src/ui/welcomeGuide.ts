@@ -109,6 +109,7 @@ function guideHtml(): string {
               <li><strong>Typical and bad days</strong> come from replaying each journey 50 or 100 times with those delays. When something goes wrong, a replay may use another station or train.</li>
               <li><strong>Rents</strong> are area estimates from official statistics, not live listings.</li>
               <li><strong>Crime</strong> is police-recorded crime per 1,000 residents. It covers offences such as violence, burglary and vehicle crime, but not shoplifting or drugs. Places with many visitors can look worse.</li>
+              <li><strong>Parks, shops, gyms, pubs, restaurants and caf\u00e9s</strong> come from OpenStreetMap, which misses some places. Broadband figures are from Ofcom.</li>
               <li><strong>Coverage varies.</strong> Some transport services and local details may be missing. If you see 'Demo mode', all the figures are made up.</li>
             </ul>
           </section>

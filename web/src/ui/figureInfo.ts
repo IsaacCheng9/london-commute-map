@@ -51,13 +51,19 @@ export const notes = {
     "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Each station appears once.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
+  shops:
+    " Supermarkets are large chains such as Tesco and Lidl. Their small shops, such as Tesco Express, count as convenience stores.",
+  goingOut:
+    "Pubs (with bars), restaurants and caf\u00e9s are those within about a 15-minute walk. Counts of 10 or more are rounded, and OpenStreetMap misses some places.",
   school: "Estimated walking time. " + school + range,
   health:
     "Estimated walking times to the nearest NHS GP surgery and NHS hospital. " + hospital + range,
   services:
     "Estimated walking times. " + school + " GPs and hospitals are NHS ones only. " + hospital + range,
   broadband: gigabit,
-  speed: " Mbps is the typical local download speed.",
+  speeds:
+    "Broadband shows the estimated share of homes and businesses that can get at least each speed. Gigabit is the fastest widely sold type.",
+  median: " The median is the typical local download speed.",
   air:
     "Estimated yearly averages, where lower is better. NO\u2082 is a gas from sources such as traffic, and PM2.5 is fine particles. World Health Organization (WHO) guidelines are 10 for NO\u2082 and 5 for PM2.5. UK limits are 40 and 20, and England aims to cut PM2.5 to 10 by 2040.",
   no2:
