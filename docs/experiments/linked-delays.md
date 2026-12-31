@@ -57,7 +57,7 @@ Two other explanations didn't hold up. Journeys with changes have more ways to g
 
 For now, yes. It no longer makes bad days longer, and nothing shows how strong it should be. But nothing shows that real delays are separate either, so removing it would swap one guess for another, and move the average bad day by under a minute.
 
-The recordings can settle it in two steps:
+The recordings can settle it for TfL's trains in two steps:
 
 1. **Check bad days against real trains**, with the [script that already exists](../../etl/README.md#checking-the-maps-bad-days). If the map's are too short, give them longer gaps or slower trains, not just later ones. This can't choose between linked and separate delays, as their results are too close together.
 2. **See whether a line's trains really are late on the same days.** If they aren't, remove the link.
