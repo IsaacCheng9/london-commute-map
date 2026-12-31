@@ -1330,6 +1330,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       "Second Workplace",
       "When you travel",
       "Your limits",
+      "What matters to you?",
       "More options",
       "Getting to the station",
       "Trains and buses",
@@ -1646,7 +1647,7 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     const stylesCss = await readStylesCss();
     const togglesRowBlock = stylesCss.match(
-      /(?:^|\n)\.panel-toggles-row,\s*\.access-ways__boxes\s*\{([^}]*)\}/,
+      /(?:^|\n)\.panel-toggles-row,\s*\.access-ways__boxes,\s*\.what-matters__boxes\s*\{([^}]*)\}/,
     );
     expect(togglesRowBlock?.[1]).toMatch(/\bdisplay\s*:\s*flex\b/);
     expect(togglesRowBlock?.[1]).toMatch(/\bflex-wrap\s*:\s*wrap\b/);

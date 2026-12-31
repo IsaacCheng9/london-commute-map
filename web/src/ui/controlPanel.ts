@@ -8,6 +8,7 @@ import {
 } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
 import { AreaLimitsSection } from "./areaLimitsSection";
+import type { AspectKey } from "../map/areaAspects";
 import { createInitialAppState, type AppState } from "../state/appState";
 import { MAX_CUTOFF_MINS } from "../state/urlState";
 import {
@@ -25,6 +26,7 @@ import { buildParkingRow, formatParkingGbp } from "./parkingRow";
 import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./topAreas/weights";
 import { buildWalkSpeedRow } from "./walkSpeedRow";
+import { buildWhatMatters } from "./whatMattersSection";
 import {
   DEFAULT_COMMUTE_TIMES,
   EVENING_DEPART_OPTIONS,
@@ -277,6 +279,7 @@ export interface ControlPanelHandlers {
   readonly onHomeChange?: (home: CurrentHome | null) => void;
   readonly flats?: FlatsSectionHandlers;
   readonly onAreaLimitsChange?: (limits: AreaLimits) => void;
+  readonly onWhatMattersChange?: (matters: readonly AspectKey[]) => void;
   readonly onQuickTripsChange?: (places: readonly PinInput[]) => void;
 }
 
@@ -391,6 +394,7 @@ export class ControlPanel {
   private readonly rentValueEl: HTMLElement;
 
   private readonly areaLimits: AreaLimitsSection;
+  private readonly whatMatters: ReturnType<typeof buildWhatMatters>;
   private readonly errorEl: HTMLElement;
   private readonly noticeEl: HTMLElement;
 
@@ -1011,6 +1015,10 @@ export class ControlPanel {
       rentField,
     );
 
+    this.whatMatters = buildWhatMatters((matters) =>
+      this.handlers.onWhatMattersChange?.(matters),
+    );
+
     this.essentials = [
       this.pinASnapEl,
       hubAGrid,
@@ -1057,6 +1065,7 @@ export class ControlPanel {
       hubsSection,
       reliabilitySection,
       filterSection,
+      this.whatMatters.root,
       this.moreOptions,
       this.noticeEl,
     );
@@ -1314,6 +1323,7 @@ export class ControlPanel {
 
     this.quickTrips.update(state.quickTripPlaces);
     this.currentHome.update(state);
+    this.whatMatters.update(state);
     const changed = countMoreOptions(state);
     this.moreOptions.querySelector(".fold__value")!.textContent =
       changed > 0 ? `${changed} changed` : "";

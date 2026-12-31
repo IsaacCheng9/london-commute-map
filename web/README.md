@@ -283,6 +283,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 ### Top Areas and the Chart
 
 - `Top areas` has one row for each station, and starts with `Best match`, which combines commute, rent and crime: `Balanced` weighs them 45/35/20, or 55/45 without crime data. A row also gives the walk to the nearest park and the road and rail noise, such as `park 6m · 54 dB`. Once expanded, the table asks the engine only for its own areas, and not at all while it is closed.
+- `What matters to you?` in the filters makes `Best match` count what is ticked for 40% of the score, both between stations and among the areas around each one. Ticking something switches back to `Best match`, as the other orders don't count it, and each row then gives those figures in place of the park and noise. The boxes come from `ASPECTS` in `src/map/areaAspects.ts`, leaving out any that the data can't answer. The opening screen doesn't ask, because on most phones and laptops the limits would no longer fit.
 - `Show chart` plots commute against total cost. A numbered best deal needs at least three areas around one station that do as well, so one area just inside a cheaper borough doesn't count. The other rules are at the top of `src/ui/topAreas/deals.ts`.
 - `Export CSV` and `Copy MD` include totals once they have been worked out.
 

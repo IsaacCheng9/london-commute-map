@@ -51,6 +51,8 @@ export interface FiltersNeeds {
     | "maxRentGbp"
     | "rentBedrooms"
     | "areaLimits"
+    | "whatMatters"
+    | "shortlistSort"
     | "coupleMode"
     | "pinA"
     | "pinB"
@@ -294,6 +296,12 @@ export function createFilters({
       setState({ areaLimits });
       refreshVisualLayers();
       void refreshTotals();
+    },
+    onWhatMattersChange: (whatMatters) => {
+      // Only Best match counts these, so a tick would otherwise do nothing.
+      const isNew = whatMatters.length > state.whatMatters.length;
+      setState({ whatMatters, ...(isNew && { shortlistSort: "best" }) });
+      refreshControlPanel();
     },
     onQuickTripsChange: setQuickTripPlaces,
     flats: {

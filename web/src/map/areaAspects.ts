@@ -32,6 +32,8 @@ export interface Claim {
 export interface Aspect {
   /** What people choose, as it reads in a list of things that matter. */
   readonly label: string;
+  /** What it leaves out, in a few words to put beside the label. */
+  readonly caveat?: string;
   readonly find: (figures: AreaFigures, school: SchoolKey) => Column | undefined;
   readonly good: Claim;
   readonly bad: Claim;
@@ -83,6 +85,7 @@ function describeSchoolKind(
 export const ASPECTS = {
   quiet: {
     label: "Quiet streets",
+    caveat: "aircraft not counted",
     find: ({ noiseDb: values }) => values && { values, unknown: 255 },
     // Match the Low and High that area details show. Don't say quiet, as they
     // leave out aircraft.

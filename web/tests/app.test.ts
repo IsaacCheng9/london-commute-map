@@ -1113,10 +1113,11 @@ describe("application routing and map interactions", () => {
     const sectionTitles = [
       ...document.querySelectorAll(".panel-section__title"),
     ].map((node) => node.textContent);
-    expect(sectionTitles.slice(0, 4)).toEqual([
+    expect(sectionTitles.slice(0, 5)).toEqual([
       "Where you work",
       "When you travel",
       "Your limits",
+      "What matters to you?",
       "Current Home",
     ]);
     expect(sectionTitles).not.toContain("Office Hub & Pins");
