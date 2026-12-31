@@ -1165,6 +1165,8 @@ describe("area limits in the app", () => {
       "?cutoff=20&rent=1500&maxCrime=50&maxNo2=15",
       "?cutoff=15&rent=1500&maxPark=5&maxPrimary=5",
       "?cutoff=20&maxTotal=1750",
+      "?a=canary_wharf&cutoff=20&changes=0&rent=1500",
+      "?a=canary_wharf&cutoff=20&changes=0&maxTotal=1750",
     ])("promises the count that each button then gives, for %s", async (search) => {
       await start(search);
       await settleAll();
@@ -1194,6 +1196,19 @@ describe("area limits in the app", () => {
       el(".shortlist-toggle").click();
       offered("#shortlist-panel")[0]!.click();
       expect(document.activeElement).toBe(el(".shortlist-row"));
+    });
+
+    it("asks the engine about changes once, however far a slider moves", async () => {
+      await start("?a=canary_wharf&cutoff=20&changes=0&rent=1500");
+      await settleAll();
+      const trials = () =>
+        sent.filter((m) => m.type === "COMPUTE_ISOCHRONE" && m.payload.isTrial);
+      expect(trials()).toHaveLength(1);
+      expect(trials()[0]).toMatchObject({ payload: { maxChanges: 1 } });
+      moveSlider(el<HTMLInputElement>("#cutoff-slider"), 15);
+      await settleAll();
+      expect(count()).toBe("0");
+      expect(trials()).toHaveLength(1);
     });
 
     it("asks the engine nothing while areas fit, or without that limit", async () => {

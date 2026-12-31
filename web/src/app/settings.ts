@@ -249,7 +249,8 @@ export function createSettings({
   /** Loosen one limit, with the same effects as its own control. */
   function loosen(settings: Partial<AppState>): void {
     setState(settings);
-    refreshVisualLayers();
+    if ("maxChanges" in settings) void recomputeIsochrone();
+    else refreshVisualLayers();
   }
 
   return {

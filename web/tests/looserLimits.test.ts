@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createInitialAppState, type AppState } from "../src/state/appState";
-import { findLooserLimits } from "../src/ui/findLooserLimits";
+import {
+  findLooserLimits,
+  findNextChanges,
+  type Trial,
+} from "../src/ui/findLooserLimits";
 import type { HexCommuteCell } from "../src/worker/types";
 
 type Group = readonly [
@@ -26,10 +30,11 @@ const makeCells = (...groups: readonly Group[]): HexCommuteCell[] =>
 
 const find = (
   settings: Partial<AppState>,
-  totals: ReadonlyMap<string, number> | null = null,
+  trial?: Trial,
+  totals: Trial["totals"] = null,
 ) => {
   const state = { ...createInitialAppState(), hasCrime: true, ...settings };
-  const { picks, pair } = findLooserLimits(state, totals);
+  const { picks, pair } = findLooserLimits(state, totals, trial);
   return { labels: picks.map(({ label }) => label), picks, pair };
 };
 
@@ -89,8 +94,8 @@ describe("findLooserLimits", () => {
       councilTaxBandDGbp: Uint16Array.of(0),
       schoolWalkMins: { good_primary: Uint8Array.of(12), good_any: Uint8Array.of(12) },
     };
-    const area = (areaLimits: AppState["areaLimits"], totals?: ReadonlyMap<string, number>) =>
-      find({ cells, areaFigures, areaLimits }, totals);
+    const area = (areaLimits: AppState["areaLimits"], totals?: Trial["totals"]) =>
+      find({ cells, areaFigures, areaLimits }, undefined, totals);
     expect(area({ maxPark: 30 }).labels).toEqual([
       "Any walk to a park: 2 areas with none in range",
     ]);
@@ -141,5 +146,43 @@ describe("findLooserLimits", () => {
     expect(find({ ...limits, cells: cells.slice(5) }).pair).toBeUndefined();
     // Nothing brings back an area without a route.
     expect(find({ ...limits, cells: makeCells([1, null, 1700]) }).pair).toBeUndefined();
+  });
+
+  it("counts areas by the times and totals of a trial with more changes", () => {
+    const cells = makeCells([3, 50, 1400]);
+    const settings = {
+      ...{ maxChanges: 0, maxCutoffMins: 30, cells } as const,
+      areaLimits: { maxTotal: 2000 },
+      areaFigures: {
+        h3Indexes: cells.map(({ h3Index }) => h3Index),
+        councilTaxBandDGbp: Uint16Array.of(1, 1, 1),
+        schoolWalkMins: {},
+      },
+    };
+    const totals = new Map([["area0", 1900], ["area1", 1900], ["area2", 1900]]);
+    const trial = {
+      mins: [25, 28, Infinity],
+      totals: new Map([["area0", 1950], ["area1", 2050]]),
+    };
+    expect(find(settings, trial, totals).labels).toEqual([
+      "Up to 1 change: 1 area",
+      "20 more minutes: 3 areas",
+    ]);
+    // A trial that failed has no times.
+    expect(find(settings, { mins: [], totals: null }, totals).labels).toEqual([
+      "20 more minutes: 3 areas",
+    ]);
+  });
+
+  it("allows one more change at a time", () => {
+    const next = ([0, 1, 2, null] as const).map(
+      (maxChanges) => findNextChanges({ ...createInitialAppState(), maxChanges })?.label,
+    );
+    expect(next).toEqual([
+      "Up to 1 change",
+      "Up to 2 changes",
+      "Any number of changes",
+      undefined,
+    ]);
   });
 });

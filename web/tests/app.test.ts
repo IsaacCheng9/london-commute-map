@@ -4072,6 +4072,16 @@ describe("station access mode and max access time app wiring", () => {
         cells: [nullCell],
       },
     });
+    // With no area left, the page also tries one more change.
+    const expectTrial = async () => {
+      // A new map cancels the last one, which takes a moment to be noticed.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
+        isTrial: true,
+        maxChanges: 1,
+      });
+    };
+    await expectTrial();
     await search();
     expect(el(".search-feedback").textContent).toBe(
       "No station within a 15-minute walk of SE15 4QN has a direct route.",
@@ -4092,6 +4102,7 @@ describe("station access mode and max access time app wiring", () => {
           cells: [nullCell],
         },
       });
+      await expectTrial();
     };
     await toggleCouple();
     await search();
@@ -4111,6 +4122,7 @@ describe("station access mode and max access time app wiring", () => {
         cells: [nullCell],
       },
     });
+    await expectTrial();
     await search();
 
     const explainReq = next("EXPLAIN_HEX");

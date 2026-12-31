@@ -104,7 +104,12 @@ function bootstrap(): void {
     refreshControlPanel,
   });
   const { recomputeIsochrone } = times;
-  const looserLimits = createLooserLimits({ totals });
+  const looserLimits = createLooserLimits({
+    workerClient,
+    times,
+    totals,
+    refreshControlPanel,
+  });
 
   const { setQuickTripPlaces, refreshQuickTrips } = createQuickTrips({
     setState,

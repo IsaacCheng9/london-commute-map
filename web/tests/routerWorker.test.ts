@@ -3112,6 +3112,31 @@ describe("routerWorker message handler", () => {
     return { handler, messages, query };
   }
 
+  it("keeps timing an open area while the page tries another limit", async () => {
+    const { handler, messages } = await setupByTime(() => 45);
+    const request = {
+      ...({ mode: "p90", trip: "morning", accessMode: "walk" } as const),
+      ...{ pinA: kingsCrossPin, pinB: null, maxAccessMins: 20 },
+      ...{ includeBuses: false },
+    };
+    const mapAfterTiming = async (isTrial: boolean) => {
+      const timing = handler({
+        ...{ type: "COMMUTE_BY_TIME", requestId: 2, h3Index: first, request },
+      });
+      await handler({
+        type: "COMPUTE_ISOCHRONE",
+        payload: { ...request, requestId: 3, maxCutoffMins: 90, isTrial },
+      });
+      await timing;
+      return messages.splice(0).map(({ type }) => type);
+    };
+    expect(await mapAfterTiming(false)).toEqual(["ISOCHRONE_RESULT"]);
+    expect(await mapAfterTiming(true)).toEqual([
+      "ISOCHRONE_RESULT",
+      "COMMUTE_BY_TIME_RESULT",
+    ]);
+  });
+
   it("charts the Scheduled time that the map shows for each time on offer", async () => {
     // Make each workplace the longer commute at some of the times.
     const { handler, messages, query } = await setupByTime((stop, time) =>

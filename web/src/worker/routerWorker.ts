@@ -308,10 +308,10 @@ export function createRouterWorkerHandler(
     if (message.type === "BACKUPS") latestBackups = message.requestId;
     else othersActive += 1;
     try {
-      const isochroneId =
-        message.type === "COMPUTE_ISOCHRONE" ? message.payload.requestId : 0;
+      const { requestId: isochroneId = 0, isTrial = false } =
+        message.type === "COMPUTE_ISOCHRONE" ? message.payload : {};
       latestIsochrone = isochroneId || latestIsochrone;
-      if (isochroneId) latestByTime = latestBackups = 0;
+      if (isochroneId && !isTrial) latestByTime = latestBackups = 0;
       const awaitsExtras = extras && needsExtras(message);
       const awaitsDrives =
         railEngine && !drives && usesWay(message, "drive");
