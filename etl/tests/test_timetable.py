@@ -553,7 +553,7 @@ def test_build_assigns_time_windows(
 
 
 def test_build_puts_saturday_afternoon_last(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the order of other trips, as the engine draws random delays in it."""
+    """Keep the places of other trips, which their random delays depend on."""
     usual = [
         _trip("T2", "Victoria", [("S1", 1400), ("S3", 1420)], day="saturday"),
         _trip("T3", "Victoria", [("S1", 500), ("S3", 520)]),

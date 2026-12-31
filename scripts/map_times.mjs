@@ -7,7 +7,7 @@
 // journey, or null for no route, each weekday departure, such as "Orpington
 // 07:20", how many trains each line has, and the name of each stop. For a
 // journey without an area, give the minutes from every area that has a route,
-// or the slowest of 10 days if it asks for random delays.
+// or the bad-day time (P90) if it asks for random delays.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
