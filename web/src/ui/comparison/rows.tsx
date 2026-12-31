@@ -1,10 +1,9 @@
 /** Draw rows of figures. The files ending in Rows say what is in them. */
-import { useReducer } from "react";
+import { useReducer, type ReactNode } from "react";
 import { Explain } from "../explain";
 import type { Figure } from "../figure";
 import { readOpenFolds, saveFold } from "../fold";
-import { Built } from "./bridge";
-import { classNames } from "./classNames";
+import { classNames } from "../classNames";
 import { findBestMin, type Column } from "./columns";
 
 /** To add a row to the table, add one of these to its group. */
@@ -18,8 +17,8 @@ export interface Row {
   readonly hint?: string;
   /** Explain the row behind an 'i' after its label. */
   readonly note?: string;
-  /** Write the label by hand, for one with menus or buttons in it. */
-  readonly buildLabel?: (label: HTMLElement) => void;
+  /** Show this in place of the label, for one with menus or buttons in it. */
+  readonly labelContent?: ReactNode;
   /** One figure for each column, or nothing where it isn't known. */
   readonly figures: readonly (Figure | null | undefined)[];
   /** Say this for a missing one once the area's details are here. */
@@ -53,28 +52,16 @@ export function FigureText({ value, sub, title, isMuted }: Figure) {
   );
 }
 
-function RowLabel({ label, hint, note, buildLabel }: Row) {
-  const className = "comparison-table__label";
-  if (buildLabel) {
-    // Name the row without reading out every choice in its menus.
-    return (
-      <Built
-        as="th"
-        scope="row"
-        className={className}
-        aria-label={label}
-        build={buildLabel}
-      />
-    );
-  }
+function RowLabel({ label, hint, note, labelContent }: Row) {
   return (
     <th
       scope="row"
-      className={className}
+      className="comparison-table__label"
       data-hint={hint}
-      aria-label={note && label}
+      // Name the row without reading out its note, or every choice in a menu.
+      aria-label={note || labelContent ? label : undefined}
     >
-      {label}
+      {labelContent ?? label}
       {note && <Explain name={label} note={note} />}
     </th>
   );

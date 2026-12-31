@@ -210,7 +210,6 @@ export function createSettings({
     void recomputeIsochrone();
   }
 
-  const getSchoolKey = () => state.schoolKey;
   // Every choice is already loaded, so redraw the figures without routing.
   const onSchoolChange = (schoolKey: SchoolKey) => {
     setState({ schoolKey });
@@ -250,7 +249,6 @@ export function createSettings({
   return {
     applySavedSearch,
     resetSettings,
-    getSchoolKey,
     onSchoolChange,
     onTravelChange,
     changeMode,

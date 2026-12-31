@@ -12,7 +12,6 @@ import {
 } from "../src/ui/comparison/panel";
 import { crowdingNote } from "../src/ui/crowding";
 import { costNote, notes } from "../src/ui/figureInfo";
-import { createTravelMenus } from "../src/ui/travelMenus";
 import {
   DEFAULT_COMMUTE_TIMES,
   type HexCommuteCell,
@@ -20,6 +19,7 @@ import {
   type LastTrain,
   type RouteLeg,
 } from "../src/worker/types";
+import { installPopovers, removePopovers } from "./popovers";
 import { presetTimes } from "./quickTripTimes";
 
 const HEX_A = "89194ad1683ffff";
@@ -203,6 +203,7 @@ describe("ComparisonPanel helpers", () => {
 
 describe("ComparisonPanel", () => {
   afterEach(() => {
+    removePopovers();
     document.body.innerHTML = "";
   });
 
@@ -1511,7 +1512,7 @@ describe("ComparisonPanel", () => {
   });
 
   it("leaves the menus and school button alone while the figures around them change", () => {
-    const schoolButton = document.createElement("button");
+    installPopovers();
     const root = document.createElement("aside");
     document.body.append(root);
     const panel = createComparisonPanel(root, {
@@ -1519,13 +1520,13 @@ describe("ComparisonPanel", () => {
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
       onToggleOpen: vi.fn(),
-      travelMenus: createTravelMenus(vi.fn()),
-      schoolTrigger: () => schoolButton,
+      onTravelChange: vi.fn(),
+      onSchoolChange: vi.fn(),
     });
     const neighbourhood = {
       parkWalkMins: 3,
       supermarketWalkMins: 2,
-      schoolWalks: { good_any: 6 },
+      schoolWalks: { good_any: 6, outstanding_any: 14 },
       councilTaxBandDGbp: 1200,
     };
     const view = makeViewState({
@@ -1539,6 +1540,7 @@ describe("ComparisonPanel", () => {
     const menu = root.querySelector<HTMLSelectElement>(
       '[data-metric="travel"] .label-menu select',
     )!;
+    const schoolButton = root.querySelector<HTMLElement>(".school-options-btn")!;
     // Moving a menu closes it, even when it goes straight back.
     const moves = new MutationObserver(() => {});
     for (const metric of ["travel", "school-health"]) {
@@ -1696,13 +1698,13 @@ describe("ComparisonPanel", () => {
 
   it("names the chosen schools and shows areas with none in range", () => {
     const root = document.createElement("aside");
-    const button = document.createElement("button");
+    installPopovers();
     const panel = createComparisonPanel(root, {
       onSelectHex: vi.fn(),
       onRemoveHex: vi.fn(),
       onClearAll: vi.fn(),
       onToggleOpen: vi.fn(),
-      schoolTrigger: () => button,
+      onSchoolChange: vi.fn(),
     });
     const view = makeViewState({
       comparedExplanations: {
@@ -1727,6 +1729,7 @@ describe("ComparisonPanel", () => {
     panel.update(view);
     // Keep the button with the school part, and out of the row's name.
     const label = row().querySelector("th")!;
+    const button = label.querySelector<HTMLElement>(".school-options-btn")!;
     expect(button.previousElementSibling!.textContent).toBe("School (Good+)");
     expect(button.nextSibling!.textContent).toBe(" / GP / Hospital");
     expect(label.getAttribute("aria-label")).toBe(

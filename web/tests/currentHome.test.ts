@@ -467,7 +467,7 @@ describe("current home in the app", () => {
 
   function typeCost(text: string) {
     cost().value = text;
-    cost().dispatchEvent(new Event("change"));
+    cost().dispatchEvent(new Event("change", { bubbles: true }));
   }
 
   beforeEach(() => {
@@ -613,7 +613,7 @@ describe("current home in the app", () => {
       ...document.querySelectorAll<HTMLSelectElement>(".control-panel select"),
     ].find((select) => [...select.options].some((o) => o.value === "evening"))!;
     trip.value = "evening";
-    trip.dispatchEvent(new Event("change"));
+    trip.dispatchEvent(new Event("change", { bubbles: true }));
     const seen = await answerAll();
     expect(types(seen)).toEqual([
       "COMPUTE_ISOCHRONE",
@@ -929,7 +929,7 @@ describe("current home in the app", () => {
         "#inspector-card select",
       )[index]!;
       menu.value = value;
-      menu.dispatchEvent(new Event("change"));
+      menu.dispatchEvent(new Event("change", { bubbles: true }));
       expect(line(), value).toMatch(/a month (more|less)/);
       expect(line(), value).not.toBe(before);
     };

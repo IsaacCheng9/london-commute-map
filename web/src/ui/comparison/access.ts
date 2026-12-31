@@ -7,7 +7,7 @@ import {
   type RouteLeg,
   type TransitMode,
 } from "../../worker/types";
-import { getTubeLineSlug, type TubeLineSlug } from "../inspectorCard";
+import { getTubeLineSlug, type TubeLineSlug } from "../tubeLines";
 import { isDirectWalkOnly } from "../journeys";
 import type { ComparisonPanelViewState } from "./panel";
 

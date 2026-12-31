@@ -202,25 +202,12 @@ export function withSummary(
     .then(finish);
 }
 
-/** Build the line in area details, or nothing for a journey without rides. */
-export function buildCrowdingLine(explanation: HexExplanation): HTMLElement | "" {
-  // Every ride counts as unknown without figures, so null means no rides.
-  if (!summariseCrowding(explanation, undefined)) return "";
-  const line = document.createElement("p");
-  line.className = "inspector-disclosure__text inspector-crowding";
-  line.textContent = "How busy: \u2026";
-  line.dataset.pending = "";
-  withSummary(explanation, (summary) => {
-    const { band, hop, gaps } = summary!;
-    delete line.dataset.pending;
-    const value = document.createElement("strong");
-    value.textContent = band;
-    const place = hop
-      ? ` between ${hop.from} and ${hop.to}, ${formatPeople(hop)} on a train with ${hop.seats} seats`
-      : "";
-    line.replaceChildren("How busy: ", value, `${place}.${gaps && ` ${gaps}.`}`);
-  });
-  return line;
+/** Say where the fullest stretch is, to follow its band in a sentence. */
+export function describeBusiest({ hop, gaps }: CrowdingSummary): string {
+  const place = hop
+    ? ` between ${hop.from} and ${hop.to}, ${formatPeople(hop)} on a train with ${hop.seats} seats`
+    : "";
+  return `${place}.${gaps && ` ${gaps}.`}`;
 }
 
 /** Give a comparison's band, and the figures behind it in smaller text. */

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { notes } from "../src/ui/figureInfo";
-import { createSchoolOptions, describeSchool } from "../src/ui/schoolOptions";
+import { SchoolOptions, describeSchool } from "../src/ui/schoolOptions";
 import type { SchoolKey, SchoolWalks } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
+import { renderElement } from "./renderElement";
 
 const ALL: SchoolWalks = {
   expected_any: 4,
@@ -71,11 +73,13 @@ describe("describeSchool", () => {
   });
 });
 
-describe("createSchoolOptions", () => {
+describe("SchoolOptions", () => {
   let key: SchoolKey;
+  let shown: { redraw: () => void; unmount: () => void } | undefined;
   let reportSizes: () => void;
   const onChange = vi.fn((next: SchoolKey) => {
     key = next;
+    shown!.redraw();
   });
   const panel = () => document.querySelector<HTMLElement>(".school-options")!;
   const isOpen = () => panel().matches(":popover-open");
@@ -88,24 +92,23 @@ describe("createSchoolOptions", () => {
       (button) => button.textContent,
     );
   const offered = () =>
-    [...panel().querySelectorAll<HTMLElement>('[role="group"]')]
-      .filter((group) => !group.hidden)
-      .map((group) => group.getAttribute("aria-label"));
+    [...panel().querySelectorAll('[role="group"]')].map((group) =>
+      group.getAttribute("aria-label"),
+    );
   const ratings = () =>
-    [
-      ...panel().querySelectorAll<HTMLElement>(
-        '[aria-label="Minimum rating"] button',
-      ),
-    ]
-      .filter((button) => !button.hidden)
-      .map((button) => button.textContent);
+    [...panel().querySelectorAll('[aria-label="Minimum rating"] button')].map(
+      (button) => button.textContent,
+    );
 
+  /** Draw the button in place of any earlier one, and return it if there. */
   function mount(walks: SchoolWalks): HTMLElement {
-    const button = createSchoolOptions(() => key, onChange)(walks)!;
-    const host = document.createElement("aside");
-    host.append(button);
-    document.body.append(host);
-    return button;
+    shown?.unmount();
+    const options = () =>
+      createElement(SchoolOptions, { walks, schoolKey: key, onChange });
+    const { root, draw, unmount } = renderElement(options());
+    document.body.append(root);
+    shown = { redraw: () => draw(options()), unmount };
+    return root.querySelector("button")!;
   }
 
   beforeEach(() => {
@@ -116,6 +119,8 @@ describe("createSchoolOptions", () => {
   });
 
   afterEach(() => {
+    shown?.unmount();
+    shown = undefined;
     removePopovers();
     vi.unstubAllGlobals();
   });
@@ -124,6 +129,8 @@ describe("createSchoolOptions", () => {
     const button = mount(ALL);
     expect(button.getAttribute("aria-label")).toBe("School options");
     expect(isOpen()).toBe(false);
+    // The browser moves the focus into it on opening, which jsdom doesn't.
+    expect(panel().autofocus).toBe(true);
     button.click();
     expect(isOpen()).toBe(true);
     expect(offered()).toEqual(["Minimum rating", "Type"]);
@@ -150,19 +157,17 @@ describe("createSchoolOptions", () => {
   it("shows a setting changed elsewhere, such as by Reset, on reopening", () => {
     const button = mount(ALL);
     key = "outstanding_secondary";
+    shown!.redraw();
     button.click();
     expect(pressed()).toEqual(["Outstanding only", "Secondary"]);
   });
 
   it("offers only choices the data can answer", () => {
-    const trigger = createSchoolOptions(() => key, onChange);
-    expect(trigger(OLD)).toBeNull();
-    expect(trigger({})).toBeNull();
-    document.body.replaceChildren();
+    expect(mount(OLD)).toBeNull();
+    expect(mount({})).toBeNull();
     mount(RATINGS_ONLY).click();
     expect(offered()).toEqual(["Minimum rating"]);
 
-    document.body.replaceChildren();
     mount(NO_EXPECTED).click();
     expect(offered()).toEqual(["Minimum rating", "Type"]);
     expect(ratings()).toEqual(["Good or better", "Outstanding only"]);
@@ -242,8 +247,22 @@ describe("createSchoolOptions", () => {
     expect(isOpen()).toBe(false);
   });
 
+  it("stays open while the figure is redrawn, and goes with its button", () => {
+    mount(ALL).click();
+    const opened = panel();
+    shown!.redraw();
+    expect(panel()).toBe(opened);
+    expect(isOpen()).toBe(true);
+    shown!.unmount();
+    expect(panel()).toBeNull();
+    // Nothing still listens for Escape.
+    const escape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(false);
+  });
+
   it("leaves out the button in browsers without pop-out support", () => {
     removePopovers();
-    expect(createSchoolOptions(() => key, onChange)(ALL)).toBeNull();
+    expect(mount(ALL)).toBeNull();
   });
 });

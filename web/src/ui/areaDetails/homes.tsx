@@ -1,0 +1,75 @@
+/** Links to homes to rent in an area, and the flats saved there. */
+import type { AreaDetailsView } from "../../app/areaDetails";
+import { FLATS_FULL, nameFlat } from "../flatsSection";
+import { buildPropertyLinks, normalizeOutcode } from "../propertyLinks";
+import type { AreaActions } from "./panel";
+
+export function Listings({ view }: { readonly view: AreaDetailsView }) {
+  const { details, rentBedrooms, limits } = view;
+  const outcode = details.neighbourhood?.outcode;
+  const cleaned = normalizeOutcode(outcode);
+  const links = buildPropertyLinks(outcode, rentBedrooms, limits.maxRentGbp);
+  if (!details.loading && links.length === 0) return null;
+  return (
+    <section className="inspector-section inspector-listings">
+      <span className="inspector-listings__label">
+        {cleaned && !details.loading ? `Rent in ${cleaned}` : "Homes to rent"}
+      </span>
+      {details.loading ? (
+        // Hold the space of the links, which need the postcode area.
+        <span className="listing-pill" style={{ visibility: "hidden" }}>
+          {"\u00a0"}
+        </span>
+      ) : (
+        <div className="inspector-listings__pills">
+          {links.map(({ label, href }) => (
+            <a
+              key={label}
+              className="listing-pill"
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {label}
+            </a>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Save a flat in the open area, or edit those already saved there. */
+export function FlatsHere({
+  view,
+  actions,
+}: {
+  readonly view: AreaDetailsView;
+  readonly actions: AreaActions;
+}) {
+  const { flats, full } = view.flatsHere;
+  return (
+    <div className="flats-here">
+      <button
+        type="button"
+        className="home-link"
+        disabled={full}
+        title={full ? FLATS_FULL : ""}
+        onClick={() => actions.onAddFlat(view.details.h3Index)}
+      >
+        Save a flat here
+      </button>
+      {flats.map((flat) => (
+        <button
+          key={flat.id}
+          type="button"
+          className="home-link"
+          title="Edit this flat"
+          onClick={() => actions.onEditFlat(flat)}
+        >
+          {nameFlat(flat)}
+        </button>
+      ))}
+    </div>
+  );
+}

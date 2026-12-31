@@ -1,13 +1,8 @@
 /** List the rows for how often trains run, how busy they are and the way in. */
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { RidesRequest, RideTiming } from "../../worker/rideTiming";
 import { formatClockMins, type HexExplanation, type LastTrain } from "../../worker/types";
-import {
-  crowdingNote,
-  describeCrowding,
-  withSummary,
-  type CrowdingSummary,
-} from "../crowding";
+import { crowdingNote, describeCrowding } from "../crowding";
 import type { Figure } from "../figure";
 import { notes } from "../figureInfo";
 import { roundLastTrain } from "../lastTrainLine";
@@ -16,8 +11,9 @@ import {
   getKnownTiming,
   getTiming,
 } from "../trainFrequency";
+import { useCrowding } from "../useCrowding";
 import { resolveColumnAccess, type ComparisonModePill } from "./access";
-import { classNames } from "./classNames";
+import { classNames } from "../classNames";
 import type { Column } from "./columns";
 import type { ComparisonPanelViewState } from "./panel";
 import { FigureText, type Row } from "./rows";
@@ -50,26 +46,9 @@ function Frequency({ exp }: { readonly exp: HexExplanation }) {
 
 /** Say how busy an area's trains are, once the figures have downloaded. */
 function Crowding({ exp }: { readonly exp: HexExplanation }) {
-  const [answer, setAnswer] = useState<{
-    readonly exp: HexExplanation;
-    readonly summary: CrowdingSummary | null;
-  }>();
-  // Do this before the page is painted, as the figures are often here already.
-  // Do it on every redraw, to try again if they could not be downloaded.
-  useLayoutEffect(() => {
-    let isWanted = true;
-    withSummary(exp, (summary) => {
-      if (isWanted) setAnswer({ exp, summary });
-    });
-    return () => {
-      isWanted = false;
-    };
-  }, [exp]);
-  // Drop an answer for the last route.
-  const isCurrent =
-    answer?.exp.legs === exp.legs && answer.exp.pinBLegs === exp.pinBLegs;
-  if (!isCurrent) return <FigureText value={"\u2026"} isMuted />;
-  return <FigureText {...describeCrowding(answer.summary)} />;
+  const summary = useCrowding(exp);
+  if (summary === undefined) return <FigureText value={"\u2026"} isMuted />;
+  return <FigureText {...describeCrowding(summary)} />;
 }
 
 function ModePills({ pills }: { readonly pills: readonly ComparisonModePill[] }) {

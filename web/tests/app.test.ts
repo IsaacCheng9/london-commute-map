@@ -9939,12 +9939,12 @@ describe("Best match weights, export, and saved searches integration", () => {
   function choose(selector: string, value: string) {
     const menu = el(selector) as HTMLSelectElement;
     menu.value = value;
-    menu.dispatchEvent(new Event("change"));
+    menu.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
   it("asks for last trains home once, and never shows one from old settings", async () => {
     const line = await openWithLateTrains();
-    expect(line().hidden).toBe(true);
+    expect(line()).toBeNull();
     expect(lastTrainRequests.at(-1)).toMatchObject({
       h3Indexes: [h3Index],
       search: { maxAccessMins: 30 },
@@ -9955,13 +9955,13 @@ describe("Best match weights, export, and saved searches integration", () => {
     // A redraw keeps the time without asking again.
     const count = lastTrainRequests.length;
     await chooseBedrooms("2-bed");
-    expect(line().hidden).toBe(false);
+    expect(line()).not.toBeNull();
     expect(lastTrainRequests).toHaveLength(count);
 
     // A new limit on changes hides it until the new answer arrives.
     choose("#max-changes-select", "0");
     await redrawLastTrains();
-    expect(line().hidden).toBe(true);
+    expect(line()).toBeNull();
     expect(lastTrainRequests.at(-1)!.search.maxChanges).toBe(0);
   });
 
@@ -9988,14 +9988,14 @@ describe("Best match weights, export, and saved searches integration", () => {
     // Going back to the slower speed must ask again, not use that answer.
     choose("#walk-speed-select", "slower");
     await redrawLastTrains();
-    expect(line().hidden).toBe(true);
+    expect(line()).toBeNull();
     expect(lastTrainRequests.at(-1)).not.toBe(first);
     await sendLastTrain(1471);
     expect(line().textContent).toContain("00:30");
 
     choose("#walk-speed-select", "faster");
     await redrawLastTrains();
-    expect(line().hidden).toBe(true);
+    expect(line()).toBeNull();
   });
 
   it("sends the walking speed before a linked comparison asks for last trains", async () => {
@@ -10018,7 +10018,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     await chooseBedrooms("2-bed");
     await redrawLastTrains();
     await sendLastTrain(1476);
-    expect(line().hidden).toBe(false);
+    expect(line()).not.toBeNull();
   });
 
   it("names the first workplace, and adds last trains to an open comparison", async () => {
@@ -10220,7 +10220,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     const choose = (panel: string, value: string, name?: string) => {
       menu(panel, name).focus();
       menu(panel, name).value = value;
-      menu(panel, name).dispatchEvent(new Event("change"));
+      menu(panel, name).dispatchEvent(new Event("change", { bubbles: true }));
     };
     const shown = () => [
       el(".tax-metric--travel .label-menu > span").textContent,

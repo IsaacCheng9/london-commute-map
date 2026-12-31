@@ -4,7 +4,7 @@ import {
   TUBE_LINE_SLUGS,
   getTubeLineSlug,
   type TubeLineSlug,
-} from "../src/ui/inspectorCard";
+} from "../src/ui/tubeLines";
 import { airConditioningNote } from "../src/ui/airConditioning";
 import { crowdingNote } from "../src/ui/crowding";
 import { costNote, lineNote, notes } from "../src/ui/figureInfo";
@@ -22,6 +22,7 @@ import type {
   TransitMode,
 } from "../src/worker/types";
 import { TestCard as HexInspectorCard } from "./areaCard";
+import { installPopovers, removePopovers } from "./popovers";
 import { presetTimes, tripLine } from "./quickTripTimes";
 
 const PIN_A: ResolvedPin = {
@@ -430,7 +431,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
   it("uses the short name, and says that the walk is to a bus stop", () => {
     const onSetHome = vi.fn();
     const root = document.createElement("aside");
-    const args = [undefined, undefined, undefined, undefined, { onSetHome }] as const;
+    const args = [undefined, undefined, { onSetHome }] as const;
     const card = new HexInspectorCard(root, () => {}, ...args);
     const details = makeExplanation({ bestStationName: "Goodge Street Station (Bus)" });
     card.render(details, "p90", "morning", PIN_A, null, "wasm");
@@ -1958,9 +1959,11 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
 
   it("changes the school figure in place and says when none is in range", () => {
     const container = document.createElement("aside");
-    const button = document.createElement("button");
-    const trigger = vi.fn(() => button);
-    const card = new HexInspectorCard(container, () => {}, undefined, trigger);
+    document.body.append(container);
+    installPopovers();
+    const onSchoolChange = vi.fn();
+    const actions = { onSchoolChange };
+    const card = new HexInspectorCard(container, () => {}, undefined, undefined, actions);
     const schoolWalks = {
       good_any: 5,
       good_primary: 5,
@@ -1986,7 +1989,17 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(value.textContent).toBe(
       "School (Outstanding, primary) 14m \u00b7 GP 4m",
     );
-    expect(trigger).toHaveBeenCalledWith(schoolWalks);
+    const button = container.querySelector(".school-options-btn")!;
+    const choices = [...document.querySelectorAll(".school-options .segmented-control__btn")];
+    expect(choices.map((choice) => choice.textContent)).toEqual([
+      "Good or better",
+      "Outstanding only",
+      "Any",
+      "Primary",
+      "Secondary",
+    ]);
+    (choices[4] as HTMLElement).click();
+    expect(onSchoolChange.mock.calls).toEqual([["outstanding_secondary"]]);
     expect(button.previousElementSibling!.textContent).toBe(
       "School (Outstanding, primary) 14m",
     );
@@ -2000,7 +2013,11 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     // A later redraw keeps the choice.
     render();
     expect(container.textContent).toContain("(Outstanding, secondary)");
+    expect(container.querySelector(".school-options-btn")).toBe(button);
     card.dispose();
+    expect(document.querySelector(".school-options")).toBeNull();
+    removePopovers();
+    container.remove();
   });
 
   it("names the school that matches the chosen options", () => {
@@ -2010,8 +2027,6 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     const card = new HexInspectorCard(
       container,
       () => {},
-      undefined,
-      undefined,
       undefined,
       (id) => (id === "89194ad1683ffff" ? places : undefined),
     );
@@ -2516,7 +2531,7 @@ describe("HexInspectorCard TfL link", () => {
       const [link] = draw({});
       expect(link!.href).toContain("Date=20270202");
       vi.setSystemTime(new Date("2027-02-08T12:00:00Z"));
-      link!.dispatchEvent(new MouseEvent("click", { cancelable: true }));
+      link!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
       expect(link!.href).toContain("Date=20270209");
     } finally {
       vi.useRealTimers();
@@ -2642,7 +2657,10 @@ describe("HexInspectorCard crowding", () => {
 });
 
 describe("HexInspectorCard from one area to the next", () => {
-  afterEach(() => document.body.replaceChildren());
+  afterEach(() => {
+    document.body.replaceChildren();
+    removePopovers();
+  });
 
   /** Open the first of two areas that differ in all that a control uses. */
   function mount() {
@@ -2650,7 +2668,7 @@ describe("HexInspectorCard from one area to the next", () => {
     document.body.append(root);
     const onToggleCompare = vi.fn();
     const onSetHome = vi.fn();
-    const school = document.createElement("button");
+    installPopovers();
     const places: Record<string, NearestPlaces> = {
       a: { park: { name: "Hyde Park", lat: 51.5, lng: -0.16 } },
       b: { park: { name: "Wardown Park", lat: 51.9, lng: -0.42 } },
@@ -2659,8 +2677,6 @@ describe("HexInspectorCard from one area to the next", () => {
       root,
       () => {},
       onToggleCompare,
-      () => school,
-      undefined,
       (h3Index) => places[h3Index],
       { onSetHome },
     );
@@ -2673,7 +2689,7 @@ describe("HexInspectorCard from one area to the next", () => {
       const neighbourhood = {
         outcode,
         parkWalkMins: 4,
-        schoolWalks: { good_any: 6 },
+        schoolWalks: { good_any: 6, good_primary: 8 },
       };
       card.render(
         makeExplanation({ h3Index, bestStationName, homeCoords, neighbourhood }),
@@ -2683,7 +2699,6 @@ describe("HexInspectorCard from one area to the next", () => {
     open("a", "Hatfield", "AL10", [-0.207, 51.801]);
     return {
       card,
-      school,
       onSetHome,
       onToggleCompare,
       openNext: () => open("b", "Luton", "LU1", [-0.414, 51.882]),
@@ -2712,7 +2727,7 @@ describe("HexInspectorCard from one area to the next", () => {
     expect(onToggleCompare.mock.calls).toEqual([["b"]]);
     home.click();
     expect(onSetHome.mock.calls).toEqual([["b", "Luton"]]);
-    tfl.dispatchEvent(new MouseEvent("click", { cancelable: true }));
+    tfl.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     expect(new URL(tfl.href).searchParams.get("InputFrom")).toBe("51.8820,-0.4140");
     park.click();
     const tip = document.querySelector(".figure-tip")!;
@@ -2755,7 +2770,8 @@ describe("HexInspectorCard from one area to the next", () => {
   });
 
   it("leaves the focus on the school options button", () => {
-    const { card, school, openNext } = mount();
+    const { card, find, openNext } = mount();
+    const school = find(".school-options-btn");
     school.focus();
     const blurred = vi.fn();
     school.addEventListener("blur", blurred);
@@ -2952,6 +2968,19 @@ describe("HexInspectorCard sections", () => {
     reloaded.card.dispose();
   });
 
+  it("saves only the section that someone opens or closes", async () => {
+    const save = vi.spyOn(Storage.prototype, "setItem");
+    const { card, render, toggle } = mount();
+    // The browser also says that sections which start open have opened, and
+    // React passes what it says on to the group around each one.
+    await new Promise((resolve) => setTimeout(resolve));
+    render({ h3Index: "89195da49b7ffff" });
+    expect(save).not.toHaveBeenCalled();
+    await toggle("crime");
+    expect(save.mock.calls).toEqual([[STORAGE_KEY, '["crime:closed"]']]);
+    card.dispose();
+  });
+
   it.each(["not json", "{}", "null"])("ignores a damaged saved value: %s", (saved) => {
     localStorage.setItem(STORAGE_KEY, saved);
     const { card, open } = mount();
@@ -3064,6 +3093,24 @@ describe("HexInspectorCard sections", () => {
     expect(status()).toBe("Disrupted now");
     report(10, "Good Service");
     expect(status()).toBe("");
+    card.dispose();
+  });
+});
+
+describe("HexInspectorCard last train home", () => {
+  it("shows nothing until a time is known, and then explains it", () => {
+    const root = document.createElement("aside");
+    const card = new HexInspectorCard(root, () => {});
+    card.render(makeExplanation(), "p90", "morning", PIN_A, null, "wasm");
+    const line = () => root.querySelector(".last-train");
+    expect(line()).toBeNull();
+    card.change({ lastTrain: { leaveMins: 1420 } });
+    expect(line()!.textContent).toBe(
+      "Last weeknight train home: leave by about 23:40",
+    );
+    expect(line()!.querySelector("button")!.getAttribute("aria-label")).toBe(
+      "Explain last train home",
+    );
     card.dispose();
   });
 });

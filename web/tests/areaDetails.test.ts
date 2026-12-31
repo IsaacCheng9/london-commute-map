@@ -3,7 +3,12 @@ import { cellToLatLng } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AreaDetailsNeeds, AreaDetailsView } from "../src/app/areaDetails";
 import type { SavedFlatsNeeds } from "../src/app/savedFlats";
-import { FLATS_STORAGE_KEY, createFlat, type Flat } from "../src/state/flats";
+import {
+  FLATS_STORAGE_KEY,
+  MAX_FLATS,
+  createFlat,
+  type Flat,
+} from "../src/state/flats";
 import type { LineLiveStatus } from "../src/ui/tflStatus";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import type { RidesRequest } from "../src/worker/rideTiming";
@@ -71,21 +76,22 @@ const rides = (board: number): RidesRequest => ({
  */
 async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
   vi.resetModules();
-  const { HexInspectorCard } = await import("../src/ui/inspectorCard");
-  const { FlatsHere } = await import("../src/ui/flatsSection");
+  const { createAreaPanel } = await import("../src/ui/areaDetails/panel");
   const noop = () => {};
   const root = document.createElement("aside");
   document.body.append(root);
-  const flats = new FlatsHere(noop, noop);
-  flats.update(view.flatsHere, view.details.h3Index);
   const actions = {
     onClose: noop,
     onToggleCompare: noop,
     onModeChange: noop,
     onSetHome: noop,
     onEditHome: noop,
+    onSchoolChange: noop,
+    onTravelChange: noop,
+    onAddFlat: noop,
+    onEditFlat: noop,
   };
-  new HexInspectorCard(root, actions, flats.root).draw(view);
+  createAreaPanel(root, actions).draw(view);
   // Let the download of how busy trains are finish.
   await vi.advanceTimersByTimeAsync(0);
   root.remove();
@@ -256,6 +262,135 @@ describe("what the area details say they show", () => {
     await arrive();
     expect(details.getView()!.details.h3Index).toBe(hexB);
     expect(details.getView()!.details.loading).toBeUndefined();
+  });
+
+  it("waits for a finger to lift before it shows what has arrived", async () => {
+    const { card, choose, arrive, details } = await open();
+    choose(hexA);
+    await vi.advanceTimersByTimeAsync(60);
+    const handle = card.querySelector(".inspector-card__handle")!;
+    const header = card.querySelector(".inspector-card__header")!;
+    const press = (target: EventTarget, type: string, clientY: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientY, button: 0 });
+      target.dispatchEvent(Object.assign(event, { pointerId: 1, isPrimary: true }));
+    };
+    press(handle, "pointerdown", 300);
+    press(window, "pointermove", 320);
+    expect(card.classList.contains("is-dragging")).toBe(true);
+    await arrive();
+    expect(details.getView()!.details.loading).toBe(true);
+    expect(card.getAttribute("aria-busy")).toBe("true");
+    press(window, "pointerup", 320);
+    expect(details.getView()!.details.loading).toBeUndefined();
+    expect(card.getAttribute("aria-busy")).toBe("false");
+    // Drawing the figures must leave what the finger was on where it was.
+    expect(card.firstElementChild).toBe(handle);
+    expect(handle.nextElementSibling).toBe(header);
+
+    details.hideCard();
+    expect([...card.children]).toEqual([handle]);
+    choose(hexB);
+    await arrive();
+    expect(card.firstElementChild).toBe(handle);
+    expect(card.querySelectorAll(".inspector-card__handle")).toHaveLength(1);
+  });
+
+  it("drops a drag when the card closes under the finger", async () => {
+    const { card, choose, arrive, details } = await open();
+    choose(hexA);
+    await arrive();
+    const press = (target: EventTarget, type: string, clientY: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientY, button: 0 });
+      target.dispatchEvent(Object.assign(event, { pointerId: 1, isPrimary: true }));
+    };
+    press(card.querySelector(".inspector-card__handle")!, "pointerdown", 300);
+    press(window, "pointermove", 320);
+    expect(card.style.transform).toBe("translateY(20px)");
+    details.hideCard();
+    // Moving the finger on must not slide the closed card either.
+    press(window, "pointermove", 340);
+    expect(card.classList.contains("is-dragging")).toBe(false);
+    expect(card.style.transform).toBe("");
+  });
+
+  it("closes on a drawing error, and draws the next area in full", async () => {
+    let isBroken = false;
+    vi.doMock("../src/ui/explain", async (load) => {
+      const real = await load<typeof import("../src/ui/explain")>();
+      const Explain: typeof real.Explain = (props) => {
+        if (isBroken) throw new Error("Broken");
+        return real.Explain(props);
+      };
+      return { ...real, Explain };
+    });
+    const report = vi.fn();
+    vi.stubGlobal("reportError", report);
+    try {
+      const { card, choose, arrive, details, store } = await open();
+      const handle = card.querySelector(".inspector-card__handle")!;
+      const expectDrawn = () => {
+        expect(card.hidden).toBe(false);
+        expect(card.querySelector(".inspector-card__title")).not.toBeNull();
+        expect(card.firstElementChild).toBe(handle);
+      };
+      choose(hexA);
+      await arrive();
+      isBroken = true;
+      choose(hexB);
+      await arrive();
+      expect(store.state.selectedHexId).toBeNull();
+      expect(store.state.routingError).toBe("Broken");
+      expect(card.hidden).toBe(true);
+      expect(report).not.toHaveBeenCalled();
+
+      isBroken = false;
+      choose(hexB);
+      await arrive();
+      expectDrawn();
+
+      // Nothing waits for an error between draws, so leave it to the browser.
+      isBroken = true;
+      const cost = card.querySelector<HTMLDetailsElement>('[data-section="cost"]')!;
+      cost.open = !cost.open;
+      cost.dispatchEvent(new Event("toggle"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(report).toHaveBeenCalledWith(new Error("Broken"));
+      isBroken = false;
+      details.updateDetails("limits");
+      details.refreshOpenInspector();
+      expectDrawn();
+    } finally {
+      vi.doUnmock("../src/ui/explain");
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("offers no more flats to save once the map is full", async () => {
+    const { card, choose, arrive, fromOtherTab } = await open();
+    const flats = Array.from({ length: MAX_FLATS }, (_, index) => ({
+      ...flatIn(hexB, 1200),
+      id: String(index),
+    }));
+    const save = () => card.querySelector<HTMLButtonElement>(".flats-here button")!;
+    fromOtherTab(...flats.slice(1));
+    choose(hexA);
+    await arrive();
+    expect([save().disabled, save().title]).toEqual([false, ""]);
+    fromOtherTab(...flats);
+    expect(save().disabled).toBe(true);
+    expect(save().title).toContain("50 flats are saved");
+  });
+
+  it("says what each time assumes", async () => {
+    const { card, choose, arrive } = await open();
+    choose(hexA);
+    await arrive();
+    const labels = card.querySelectorAll<HTMLElement>(".horizon-stat__label");
+    expect([...labels].map((label) => label.dataset.hint)).toEqual([
+      "no delays",
+      "P50",
+      "P90",
+    ]);
   });
 
   it("keeps old details up while new times are worked out", async () => {

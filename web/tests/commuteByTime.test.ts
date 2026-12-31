@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { buildCommuteByTime } from "../src/ui/commuteByTime";
+import { createElement } from "react";
+import { TimeChart } from "../src/ui/areaDetails/byTime";
+import { describeByTime } from "../src/ui/areaDetails/byTimeText";
 import {
   COMMUTE_TIME_OPTIONS,
   TIMETABLE_START_MINS,
   type WeekdayTrip,
 } from "../src/worker/types";
+import { renderElement } from "./renderElement";
 
 function build(
   times: readonly (number | null)[],
@@ -21,10 +24,10 @@ function build(
     edgeMins?: number;
   } = {},
 ) {
-  const { line, content } = buildCommuteByTime(
+  const { line, ...chart } = describeByTime(
     ...([{ times, edgeMins }, trip, chosen, twoWorkplaces] as const),
   );
-  const root = content[0]!;
+  const root = renderElement(createElement(TimeChart, chart)).root.firstElementChild!;
   const items = [...root.querySelectorAll("li")];
   return {
     line,

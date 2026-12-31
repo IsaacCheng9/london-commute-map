@@ -26,11 +26,10 @@ import {
 import { DEFAULT_OFFICE_DAYS } from "../officeDays";
 import { buildPropertyLinks } from "../propertyLinks";
 import { DEFAULT_RAILCARD } from "../railcard";
-import { hold } from "../redraw";
 import {
+  TravelMenus,
   formatTravelOptions,
   formatUnusualOptions,
-  type TravelMenus,
   type TravelOptions,
 } from "../travelMenus";
 import type { Column } from "./columns";
@@ -146,7 +145,7 @@ export const getCostNote = (
 export function listCostRows(
   view: ComparisonPanelViewState,
   columns: readonly Column[],
-  travelMenus: TravelMenus | undefined,
+  onTravelChange: ((options: Partial<TravelOptions>) => void) | undefined,
 ): readonly (Row | false)[] {
   const travelOptions = getTravelOptions(view);
   const routeOptions = getRouteOptions(view);
@@ -170,7 +169,7 @@ export function listCostRows(
   // Totals made of different parts cannot be ranked against each other.
   const canRankTotals =
     new Set(totals.flatMap((total) => total?.parts ?? [])).size === 1;
-  const travelLabel = `Travel${view.coupleMode ? " to both workplaces" : ""} (adult), ${formatTravelOptions(travelOptions)}`;
+  const travelLabel = `Travel${view.coupleMode ? " to both workplaces" : ""} (adult), `;
 
   const sizes = columns.map(({ flat }) => flat && describeFlatSize(flat));
   const trends = columns.map(({ exp }) => {
@@ -239,11 +238,13 @@ export function listCostRows(
     },
     travelCosts.some(Boolean) && {
       metric: "travel",
-      label: travelLabel,
-      buildLabel: (label) => {
-        label.textContent = travelLabel;
-        travelMenus?.(label, travelOptions, hold);
-      },
+      label: travelLabel + formatTravelOptions(travelOptions),
+      labelContent: onTravelChange && (
+        <>
+          {travelLabel}
+          <TravelMenus options={travelOptions} onChange={onTravelChange} />
+        </>
+      ),
       figures: travelCosts.map(
         (travel) =>
           travel && {

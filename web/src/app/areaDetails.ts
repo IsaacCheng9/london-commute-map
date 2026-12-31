@@ -4,16 +4,12 @@ import { meetsOtherLimits } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { MAX_COMPARED_HEXES, cleanQuickTripName } from "../state/appState";
 import type { FlatStore } from "../state/flats";
-import type { AnswerLimits } from "../ui/areaAnswer";
-import { FlatsHere } from "../ui/flatsSection";
+import type { AnswerLimits } from "../ui/areaDetails/answerText";
 import type { HomeView } from "../ui/homeComparison";
-import {
-  HexInspectorCard,
-  type InspectorCompareState,
-} from "../ui/inspectorCard";
-import type { SchoolTrigger } from "../ui/schoolOptions";
+import type { CompareState } from "../ui/areaDetails/header";
+import { createAreaPanel, type AreaActions } from "../ui/areaDetails/panel";
 import { getKnownTiming, getTiming } from "../ui/trainFrequency";
-import type { TravelMenus, TravelOptions } from "../ui/travelMenus";
+import type { TravelOptions } from "../ui/travelMenus";
 import type { RideTiming } from "../worker/rideTiming";
 import type {
   CommuteByTime,
@@ -59,7 +55,7 @@ export interface AreaDetailsView {
   readonly engineSource: EngineSource;
   readonly times: CommuteTimes;
   readonly rentBedrooms: RentBedroomBand;
-  readonly compare: InspectorCompareState;
+  readonly compare: CompareState;
   readonly limits: AnswerLimits;
   readonly lineStatuses?: LineStatuses;
   readonly schoolKey: SchoolKey;
@@ -141,8 +137,8 @@ export interface AreaDetailsNeeds {
     "addFlatIn" | "getFlatsIn" | "openFlat"
   >;
   readonly phoneBar: Pick<PhoneBar, "focusChip" | "isFocused" | "isShown">;
-  readonly schoolTrigger: SchoolTrigger;
-  readonly travelMenus: TravelMenus;
+  readonly onSchoolChange: AreaActions["onSchoolChange"];
+  readonly onTravelChange: AreaActions["onTravelChange"];
   readonly changeMode: (mode: ReliabilityMode) => void;
   readonly setHome: ReturnType<typeof createHome>["setHome"];
   readonly editHome: () => void;
@@ -169,8 +165,8 @@ export function createAreaDetails({
   totals,
   savedFlats,
   phoneBar,
-  schoolTrigger,
-  travelMenus,
+  onSchoolChange,
+  onTravelChange,
   changeMode,
   setHome,
   editHome,
@@ -195,31 +191,28 @@ export function createAreaDetails({
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
   /** What the card shows now, even if it is old, or null while it is hidden. */
   let view: AreaDetailsView | null = null;
-  const flatsHere = new FlatsHere(savedFlats.addFlatIn, savedFlats.openFlat);
-  const inspectorCard = new HexInspectorCard(
-    inspectorEl,
-    {
-      onClose: () => closeInspector(),
-      onToggleCompare: (h3Index) => comparedAreas.toggleComparedHex(h3Index),
-      onModeChange: changeMode,
-      onSetHome: (h3Index, name) => {
-        const [lat, lng] = cellToLatLng(h3Index);
-        setHome({
-          lat,
-          lng,
-          label: cleanQuickTripName(name),
-          housingGbp: null,
-        });
-      },
-      onEditHome: editHome,
-      schoolTrigger,
-      travelMenus,
+  const panel = createAreaPanel(inspectorEl, {
+    onClose: () => closeInspector(),
+    onToggleCompare: (h3Index) => comparedAreas.toggleComparedHex(h3Index),
+    onModeChange: changeMode,
+    onSetHome: (h3Index, name) => {
+      const [lat, lng] = cellToLatLng(h3Index);
+      setHome({
+        lat,
+        lng,
+        label: cleanQuickTripName(name),
+        housingGbp: null,
+      });
     },
-    flatsHere.root,
-  );
+    onEditHome: editHome,
+    onSchoolChange,
+    onTravelChange,
+    onAddFlat: savedFlats.addFlatIn,
+    onEditFlat: savedFlats.openFlat,
+  });
 
   function hideCard(): void {
-    inspectorCard.hide();
+    panel.hide();
     view = null;
   }
 
@@ -369,12 +362,10 @@ export function createAreaDetails({
 
   /** Draw the card, unless a finger is moving it. */
   function draw(next: AreaDetailsView): void {
-    // Safari can miss the end of a touch if what it is on goes away. Look up
-    // the details again afterwards, as another area can open first.
-    if (inspectorCard.holdRedraw(refreshOpenInspector)) return;
+    // Look up the details again afterwards, as another area can open first.
+    if (panel.holdRedraw(refreshOpenInspector)) return;
     view = next;
-    flatsHere.update(view.flatsHere, view.details.h3Index);
-    inspectorCard.draw(view);
+    panel.draw(view);
   }
 
   function refreshOpenInspector(): void {
@@ -686,6 +677,6 @@ export function createAreaDetails({
     },
     hideCard,
     /** Open the next area at the lower height, once this one is closed. */
-    resetHeight: (): void => inspectorCard.resetHeight(),
+    resetHeight: (): void => panel.resetHeight(),
   };
 }

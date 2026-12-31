@@ -253,21 +253,3 @@ export function describeAirConditioning({
       : ` on ${new Intl.ListFormat("en-GB").format(names)}`,
   ]);
 }
-
-/** Build the line in area details, or nothing for a journey without trains. */
-export function buildAirConditioningLine(
-  explanation: Journeys,
-): HTMLElement | "" {
-  const parts = describeAirConditioning(explanation);
-  if (parts.length === 0) return "";
-  const line = document.createElement("p");
-  line.className = "inspector-disclosure__text inspector-air-conditioning";
-  line.append("Air conditioning: ");
-  parts.forEach(([answer, lines], index) => {
-    const value = document.createElement("strong");
-    value.textContent = answer;
-    line.append(index > 0 ? ", " : "", value, lines);
-  });
-  line.append(".");
-  return line;
-}

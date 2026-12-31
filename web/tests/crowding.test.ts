@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
+import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  buildCrowdingLine,
   crowdingNote,
   describeCrowding,
   summariseCrowding,
@@ -11,6 +11,7 @@ import type { ComparisonPanelViewState } from "../src/ui/comparison/panel";
 import shipped from "../src/ui/crowding.json";
 import { getHomeZone } from "../src/ui/outerFares";
 import type { HexExplanation, RouteLeg, TransitMode } from "../src/worker/types";
+import { renderElement } from "./renderElement";
 
 function ride(
   mode: TransitMode,
@@ -215,17 +216,19 @@ describe("crowding in the panels", () => {
   async function loadWith(download: () => object) {
     vi.resetModules();
     vi.doMock("../src/ui/crowding.json", download);
-    const { buildCrowdingLine, describeCrowding, withSummary } = await import(
-      "../src/ui/crowding"
-    );
+    const { describeCrowding, withSummary } = await import("../src/ui/crowding");
+    const { CrowdingLine } = await import("../src/ui/areaDetails/journey");
     return (...legs: RouteLeg[]) => {
       const cell = { textContent: "\u2026" };
       withSummary(explanation(legs), (summary) => {
         const { value, sub = "" } = describeCrowding(summary);
         cell.textContent = value + sub;
       });
-      const line = buildCrowdingLine(explanation(legs));
-      return { cell, line: line as HTMLElement };
+      const line = createElement(CrowdingLine, { exp: explanation(legs) });
+      const { root, draw } = renderElement(line);
+      const redraw = () =>
+        draw(createElement(CrowdingLine, { exp: { ...line.props.exp } }));
+      return { cell, line: root, redraw };
     };
   }
 
@@ -271,7 +274,6 @@ describe("crowding in the panels", () => {
       expect(line.textContent).toBe("How busy: Not known.");
     }
     expect(show(walk).cell.textContent).toBe("No trains");
-    expect(show(walk).line).toBe("");
     // Let any download start before checking that none did.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(download).not.toHaveBeenCalled();
@@ -307,6 +309,19 @@ describe("crowding in the panels", () => {
     await vi.waitFor(() => expect(cell()).toContain("Very busy"));
   });
 
+  it("tries again in the area details too", async () => {
+    let online = false;
+    const show = await loadWith(() => {
+      if (!online) throw new Error("Offline");
+      return { default: figures };
+    });
+    const { line, redraw } = show(morning);
+    await vi.waitFor(() => expect(line.textContent).toContain("Not known"));
+    online = true;
+    redraw();
+    await vi.waitFor(() => expect(line.textContent).toContain("Very busy"));
+  });
+
   it("drops the old answer when the route changes", async () => {
     const { open } = await loadPanel(() => {
       throw new Error("Offline");
@@ -333,15 +348,14 @@ describe("crowding in the panels", () => {
   });
 
   it("names the place, a rounded load and the seats", async () => {
-    const line = buildCrowdingLine(explanation([train, morning])) as HTMLElement;
+    const show = await loadWith(() => ({ default: figures }));
+    const { line } = show(train, morning);
     await vi.waitFor(() =>
       expect(line.textContent).toMatch(
         /^How busy: Very busy between Bethnal Green and Liverpool Street, about \d+0 people on a train with 272 seats\. National Rail part not known\.$/,
       ),
     );
-    expect(buildCrowdingLine(explanation([]))).toBe("");
-    const none = buildCrowdingLine(explanation([train])) as HTMLElement;
-    expect(none.textContent).toBe("How busy: Not known.");
+    expect(show(train).line.textContent).toBe("How busy: Not known.");
   });
 
   it("describes a comparison cell", async () => {

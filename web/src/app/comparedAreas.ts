@@ -53,7 +53,7 @@ export interface ComparedAreasNeeds {
   /** The choices and facts that its table shares with the area details. */
   readonly shared: Pick<
     ComparisonPanelHandlers,
-    "schoolTrigger" | "travelMenus" | "getPlaces" | "getLastTrain"
+    "onSchoolChange" | "onTravelChange" | "getPlaces" | "getLastTrain"
   >;
   readonly times: Pick<
     MapTimes,

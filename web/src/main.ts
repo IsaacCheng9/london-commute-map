@@ -25,9 +25,7 @@ import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
 import { hasUrlState } from "./state/urlState";
 import { MapKey } from "./ui/mapKey";
-import { createSchoolOptions } from "./ui/schoolOptions";
 import { setRideSource } from "./ui/trainFrequency";
-import { createTravelMenus } from "./ui/travelMenus";
 import { WelcomeGuide, hasSeenWelcome } from "./ui/welcomeGuide";
 import { RouterWorkerClient } from "./worker/workerClient";
 
@@ -150,7 +148,7 @@ function bootstrap(): void {
     recomputeIsochrone,
   });
   const { applySavedSearch, changeMode, changeOverlay } = settings;
-  const { getSchoolKey, onSchoolChange, onTravelChange } = settings;
+  const { onSchoolChange, onTravelChange } = settings;
 
   const savedFlats = createSavedFlats({
     setState,
@@ -221,8 +219,8 @@ function bootstrap(): void {
       isFocused: (chip) => phoneBar.isFocused(chip),
       isShown: () => phoneBar.isShown(),
     },
-    schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
-    travelMenus: createTravelMenus(onTravelChange),
+    onSchoolChange,
+    onTravelChange,
     changeMode,
     setHome: (place) => home.setHome(place),
     editHome: () => {
@@ -273,8 +271,8 @@ function bootstrap(): void {
     focusChip: (chip) => phoneBar.focusChip(chip),
     savedFlats,
     shared: {
-      schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
-      travelMenus: createTravelMenus(onTravelChange),
+      onSchoolChange,
+      onTravelChange,
       getPlaces,
       getLastTrain,
     },

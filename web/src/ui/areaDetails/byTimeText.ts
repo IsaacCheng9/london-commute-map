@@ -1,23 +1,38 @@
+/** Work out when else to travel, and how to chart it. */
 import {
   COMMUTE_TIME_OPTIONS,
   formatClockMins,
   type CommuteByTime,
   type WeekdayTrip,
-} from "../worker/types";
+} from "../../worker/types";
 
 /** Smallest difference worth changing plans for. */
 const WORTH_MINS = 5;
 /** Extra time worth accepting to stay closer to the chosen time. */
 const NEAR_MINS = 2;
-const TALLEST_BAR_PX = 56;
 
-/** Chart an area's Scheduled time at each time on offer, and sum it up. */
-export function buildCommuteByTime(
+/** One bar of the chart, for one time on offer. */
+export interface TimeBar {
+  readonly clock: string;
+  readonly mins: number | null;
+  /** How tall it is, from 0 to 1 for the longest. */
+  readonly share: number;
+  readonly isChosen: boolean;
+  /** Whether there is room to write its time under it. */
+  readonly isNamed: boolean;
+}
+
+/** Compare an area's Scheduled time at each time on offer, and sum it up. */
+export function describeByTime(
   { times, edgeMins: edge }: CommuteByTime,
   trip: WeekdayTrip,
   chosen: number,
   twoWorkplaces: boolean,
-): { line: string; value: string; content: HTMLElement[] } {
+): {
+  readonly line: string;
+  readonly note: string;
+  readonly bars: readonly TimeBar[];
+} {
   const known = times.filter((mins) => mins !== null);
   const best = Math.min(...known);
   const longest = Math.max(...known);
@@ -69,15 +84,16 @@ export function buildCommuteByTime(
       `The map's timetable ${homebound ? "ends" : "starts"} at ${formatClockMins(edge)}, so ${list(doubtful)} may be missing or look too slow.`,
     missing.length > 0 && `No journey found for ${list(missing)}.`,
   ].filter(Boolean);
-  const items = bars.map(({ time, clock, mins, gap }) => {
-    // Name the hours, and the chosen time in place of an hour beside it.
-    const isNamed = gap === 0 || (time % 60 === 0 && gap > 15);
-    const height = ((mins ?? 0) / longest) * TALLEST_BAR_PX;
-    // Printing resets every height, but not a minimum.
-    return `<li${gap === 0 ? ' aria-current="true"' : ""}><span class="sr-only">${clock}: ${mins === null ? "no time" : `${mins} min`}</span><span aria-hidden="true">${mins ?? "\u2013"}<i style="min-height: ${height}px"></i>${isNamed ? clock : "\u00a0"}</span></li>`;
-  });
-  const root = document.createElement("div");
-  root.className = "inspector-section inspector-disclosure__text";
-  root.innerHTML = `<ol class="time-chart" role="list">${items.join("")}</ol><span>${notes.join(" ")}</span>`;
-  return { line, value: "Scheduled", content: [root] };
+  return {
+    line,
+    note: notes.join(" "),
+    bars: bars.map(({ time, clock, mins, gap }) => ({
+      clock,
+      mins,
+      share: (mins ?? 0) / longest,
+      isChosen: gap === 0,
+      // Name the hours, and the chosen time in place of an hour beside it.
+      isNamed: gap === 0 || (time % 60 === 0 && gap > 15),
+    })),
+  };
 }

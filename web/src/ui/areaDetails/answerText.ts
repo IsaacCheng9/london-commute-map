@@ -1,19 +1,15 @@
-/** Answer first: say how long an area takes, what it costs and if it fits. */
-import type { AreaDetailsView } from "../app/areaDetails";
-import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
+/** Say how long an area takes, what it costs and if it fits, in sentences. */
+import type { AreaDetailsView } from "../../app/areaDetails";
+import { MAX_RENT_UNCAPPED_GBP } from "../../map/hexLayer";
 import {
   formatRentBedroomShortLabel,
   getModeMinutes,
   getRentForBand,
   isHomebound,
   type HexExplanation,
-} from "../worker/types";
-import {
-  formatMonthlyGbp,
-  type MonthlyTotal,
-  type TravelCost,
-} from "./monthlyCost";
-import { make } from "./redraw";
+} from "../../worker/types";
+import { formatMonthlyGbp } from "../monthlyCost";
+import type { AreaCosts } from "./figures";
 
 /** The limits that someone set, to check the open area against. */
 export interface AnswerLimits {
@@ -25,13 +21,8 @@ export interface AnswerLimits {
   readonly pending: boolean;
 }
 
-/** What an area costs a month, with null for each part that is not known. */
-export interface AreaCosts {
-  readonly rent: number | null;
-  readonly monthlyTax: number | null;
-  readonly travel: TravelCost;
-  readonly total: MonthlyTotal | null;
-}
+/** Some words of a sentence, which are bold if they are its main figure. */
+export type Words = string | { readonly bold: string };
 
 /** Say which kind of day a time allows for. */
 const DAYS = {
@@ -55,16 +46,14 @@ function describeAccess({ accessMode, legs }: HexExplanation): string {
 }
 
 /** Say how long the commute takes on each kind of day that matters here. */
-function drawCommute(view: AreaDetailsView): HTMLElement {
+export function describeCommute(view: AreaDetailsView): readonly Words[] {
   const { details, mode, trip, pinA, pinB } = view;
   const { scheduledMins, p50Mins, p90Mins } = details;
   const homebound = isHomebound(trip);
-  const line = make("p", "area-answer__commute");
   const way = homebound ? "home from" : "to";
   if (scheduledMins === null) {
     const place = pinB ? "both workplaces" : pinA.label;
-    line.append(`No route ${way} ${place} with these settings.`);
-    return line;
+    return [`No route ${way} ${place} with these settings.`];
   }
   const where = pinB
     ? `for the longer of your two commutes${homebound ? " home" : ""}`
@@ -81,35 +70,31 @@ function drawCommute(view: AreaDetailsView): HTMLElement {
   for (const [mins, day] of times) {
     daysByTime.set(mins, [...(daysByTime.get(mins) ?? []), day]);
   }
-  [...daysByTime].forEach(([mins, days], i) => {
-    const time = make("strong", "", `${mins} min`);
+  const words: Words[] = [...daysByTime].flatMap(([mins, days], i) => {
     const when = LISTS.and.format(days);
-    line.append(i ? ", " : "", time, i ? ` ${when}` : ` ${where} ${when}`);
+    const time = { bold: `${mins} min` };
+    return i ? [", ", time, ` ${when}`] : [time, ` ${where} ${when}`];
   });
-  line.append(`${describeAccess(details)}.`);
+  words.push(`${describeAccess(details)}.`);
   if (
     details.accessMode !== "drive" &&
     [details.pinAAccessMode, details.pinBAccessMode].includes("drive")
   ) {
     // The monthly cost covers its parking.
-    line.append(" Your other commute includes a drive.");
+    words.push(" Your other commute includes a drive.");
   }
   if (p90Mins === null) {
     const days = p50Mins === null ? "Typical and bad days are" : "A bad day is";
-    line.append(` ${days} too late to time.`);
+    words.push(` ${days} too late to time.`);
   }
-  return line;
+  return words;
 }
 
 /** Say what a month costs, and what that covers. */
-function drawCost(
-  { details, rentBedrooms, pinB }: AreaDetailsView,
+export function describeCost(
+  { rentBedrooms, pinB }: AreaDetailsView,
   { rent, monthlyTax, travel, total }: AreaCosts,
-): HTMLElement {
-  const className = "area-answer__cost";
-  if (details.loading) {
-    return make("p", `${className} loading-mark`, "Loading\u2026");
-  }
+): readonly Words[] {
   const home =
     rentBedrooms === "all"
       ? "a typical home"
@@ -122,24 +107,26 @@ function drawCost(
   const unknown = parts.filter(([gbp]) => gbp === null).map((part) => part[2]);
   const missing =
     unknown.length > 0 && `no ${LISTS.or.format(unknown)} figure`;
-  if (!total) return make("p", className, `No monthly total, as there is ${missing}.`);
+  if (!total) return [`No monthly total, as there is ${missing}.`];
   const known = parts.filter(([gbp]) => gbp !== null).map((part) => part[1]);
   const gbp = formatMonthlyGbp(total.gbp, travel.upTo).replace("/mo", " a month");
-  return make(
-    "p",
-    className,
-    make("strong", "", gbp),
+  return [
+    { bold: gbp },
     ` for ${LISTS.and.format(known)}${missing ? `, with ${missing}` : ""}.`,
-  );
+  ];
 }
 
-/** Say whether the area meets the limits, or by how much it misses them. */
-function drawLimits(view: AreaDetailsView): HTMLElement | null {
+/**
+ * Say whether the area meets the limits, or by how much it misses them. Leave
+ * out whether it missed any until that is known.
+ */
+export function describeLimits(
+  view: AreaDetailsView,
+): { readonly text: string; readonly isMissed?: boolean } | null {
   const { details, mode, rentBedrooms, limits } = view;
   const { maxCutoffMins, maxRentGbp, fitsOthers, pending } = limits;
-  const className = "area-answer__limits";
   // Hold the space, as nothing is within a limit until its figures arrive.
-  if (details.loading || pending) return make("p", className, "\u00a0");
+  if (details.loading || pending) return { text: "\u00a0" };
   const mins = getModeMinutes(details, mode);
   const rent = getRentForBand(details, rentBedrooms);
   const hasRentLimit = maxRentGbp < MAX_RENT_UNCAPPED_GBP;
@@ -158,21 +145,9 @@ function drawLimits(view: AreaDetailsView): HTMLElement | null {
     // An area out of reach is grey for that reason instead.
     mins !== null && !fitsOthers && "Greyed out on the map by your other limits.",
   ].filter(Boolean);
-  if (misses.length > 0) {
-    return make("p", `${className} is-missed`, misses.join(" "));
-  }
-  // The lines above already say when there is no time to check.
+  if (misses.length > 0) return { text: misses.join(" "), isMissed: true };
+  // The other sentences already say when there is no time to check.
   if (mins === null) return null;
   const rentToo = hasRentLimit ? `, and your ${rentLimit} rent limit` : "";
-  return make("p", `${className} is-met`, `Within ${commuteLimit}${rentToo}.`);
+  return { text: `Within ${commuteLimit}${rentToo}.`, isMissed: false };
 }
-
-/** Put the main facts about an area in words, above all of its figures. */
-export const drawAnswer = (view: AreaDetailsView, costs: AreaCosts): HTMLElement =>
-  make(
-    "section",
-    "area-answer",
-    drawCommute(view),
-    drawCost(view, costs),
-    drawLimits(view),
-  );

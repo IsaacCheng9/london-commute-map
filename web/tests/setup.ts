@@ -1,4 +1,4 @@
-import { beforeEach } from "vitest";
+import { afterAll, beforeEach } from "vitest";
 import { WELCOME_SEEN_STORAGE_KEY } from "../src/ui/welcomeGuide";
 
 // Start every DOM test as a returning visitor so the map is not covered.
@@ -13,6 +13,17 @@ beforeEach(() => {
       unobserve() {}
       disconnect() {}
     };
+  }
+});
+
+// React finishes some work in later tasks. Let those run before the page goes,
+// as they fail without a window. A slow computer may do only one each turn.
+const nextTurn = (globalThis as { setImmediate?: (go: () => void) => void })
+  .setImmediate!; // Tests may fake it.
+afterAll(async () => {
+  if (typeof window === "undefined") return;
+  for (let turn = 0; turn < 100; turn += 1) {
+    await new Promise((resolve) => nextTurn(() => resolve(null)));
   }
 });
 

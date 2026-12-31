@@ -1137,6 +1137,8 @@ describe("monthly cost display", () => {
     const root = document.createElement("aside");
     const card = new HexInspectorCard(root, () => {});
     card.render(exp, "p90", trip, PIN_A, pinB, "wasm", times);
+    // Leave each menu's chosen words, but not its other choices.
+    for (const menu of root.querySelectorAll("select")) menu.remove();
     return {
       zone: root.querySelector(".inspector-card__zone")?.textContent,
       travel: root.querySelector(".tax-metric--travel")?.textContent,

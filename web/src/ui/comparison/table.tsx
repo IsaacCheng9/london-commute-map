@@ -1,6 +1,6 @@
 /** Lay out the comparison: a heading for each column, then groups of rows. */
 import type { CSSProperties } from "react";
-import { classNames } from "./classNames";
+import { classNames } from "../classNames";
 import { listCommuteRows } from "./commuteRows";
 import type { Column } from "./columns";
 import { getCostNote, listCostRows } from "./costRows";
@@ -28,7 +28,7 @@ export function Table({
   readonly handlers: ComparisonPanelHandlers;
   readonly headingActions: HeadingActions;
 }) {
-  const { getLastTrain, getPlaces, schoolTrigger, travelMenus } = handlers;
+  const { getLastTrain, getPlaces, onSchoolChange, onTravelChange } = handlers;
   return (
     <table
       className={classNames(
@@ -57,13 +57,13 @@ export function Table({
       <RowGroup
         title="Monthly cost"
         note={getCostNote(view, columns)}
-        rows={listCostRows(view, columns, travelMenus)}
+        rows={listCostRows(view, columns, onTravelChange)}
         columns={columns}
       />
       <RowGroup
         title="Neighbourhood"
         note={getNeighbourhoodNote(columns)}
-        rows={listNeighbourhoodRows(view, columns, schoolTrigger, getPlaces)}
+        rows={listNeighbourhoodRows(view, columns, onSchoolChange, getPlaces)}
         columns={columns}
       />
       <RowGroup

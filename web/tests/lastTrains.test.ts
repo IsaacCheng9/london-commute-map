@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cellToLatLng } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { showLastTrain } from "../src/ui/lastTrainLine";
+import { notes } from "../src/ui/figureInfo";
+import { formatLastTrain } from "../src/ui/lastTrainLine";
 import { chooseLastTrain } from "../src/worker/lastTrains";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import type {
@@ -80,18 +81,10 @@ describe("choosing the last train home", () => {
 });
 
 describe("the last train line", () => {
-  const show = (...[train, workplace]: [Parameters<typeof showLastTrain>[1], string?]) => {
-    const line = document.createElement("p");
-    showLastTrain(line, train, workplace);
-    return line;
-  };
-
   it("rounds down and writes times after midnight as people say them", () => {
-    const line = show({ leaveMins: at("00:39") });
-    expect(line.textContent).toBe(
-      "Last weeknight train home: leave by about 00:35",
-    );
-    const note = line.querySelector(".figure-info")!.getAttribute("aria-description");
+    const line = formatLastTrain({ leaveMins: at("00:39") }, undefined);
+    expect(line).toBe("Last weeknight train home: leave by about 00:35");
+    const note = notes.lastTrain;
     for (const text of [
       "skips a last journey that takes over 30 minutes longer than usual",
       "one weeknight's timetable",
@@ -102,22 +95,17 @@ describe("the last train line", () => {
     ]) {
       expect(note).toContain(text);
     }
-    expect(line.textContent + note!).not.toMatch(/Saturday/);
+    expect(line + note).not.toMatch(/Saturday/);
   });
 
   it("names the first of two workplaces, and says when trains run all night", () => {
-    expect(show({ leaveMins: at("23:42") }, "Bank").textContent).toBe(
+    expect(formatLastTrain({ leaveMins: at("23:42") }, "Bank")).toBe(
       "Last weeknight train home from Bank: leave by about 23:40",
     );
-    expect(show({ leaveMins: at("02:40"), nightGapMins: 57 }).textContent).toBe(
+    const allNight = { leaveMins: at("02:40"), nightGapMins: 57 };
+    expect(formatLastTrain(allNight, undefined)).toBe(
       "Weeknight trains home run all night, up to 60 min apart",
     );
-  });
-
-  it("shows nothing when no time is known", () => {
-    const line = show(undefined);
-    expect(line.hidden).toBe(true);
-    expect(line.textContent).toBe("");
   });
 });
 
