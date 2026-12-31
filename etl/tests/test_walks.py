@@ -1298,6 +1298,29 @@ class TestMultiOsmExtracts:
         assert dict(table.station_edges(0)) == {ldn_origin_h3: 0, ldn_north_h3: 5}
         assert dict(table.station_edges(1)) == {hat_origin_h3: 0, hat_north_h3: 10}
 
+    def test_first_extract_decides_where_a_shared_point_is(
+        self, tmp_path: Path
+    ) -> None:
+        """Keep the first file's position when two files disagree."""
+        lat, lon = 51.5308, -0.1238
+        paths = [
+            _write_osm_xml(
+                tmp_path / f"{metres}.osm",
+                f"""
+                <node id="1" lat="{lat:.7f}" lon="{lon:.7f}"/>
+                <node id="2" lat="{_offset_lat_m(lat, metres):.7f}" lon="{lon:.7f}"/>
+                <way id="10">
+                  <nd ref="1"/><nd ref="2"/>
+                  <tag k="highway" v="footway"/>
+                </way>
+                """,
+            )
+            for metres in (100.0, 200.0)
+        ]
+        for order, metres in ((paths, 100.0), (paths[::-1], 200.0)):
+            graph = walks.extract_walk_graph(order)
+            assert graph.points["lat"][1] == pytest.approx(_offset_lat_m(lat, metres))
+
     def test_overlapping_extracts_deduplicate_edges_and_match_single_extract(
         self,
         tmp_path: Path,
@@ -2274,6 +2297,24 @@ class TestCycleMode:
         walk_res = walks.compute_walks_table(walk_graph, stations, access_mode="walk")
         walk_edges = dict(walk_res.table.station_edges(0))
         assert {h3_2, h3_3, h3_4}.issubset(walk_edges)
+
+    def test_cycle_never_snaps_to_a_path_cut_off_from_the_streets(self) -> None:
+        """Leave a station out when only a cut-off path is close enough."""
+        lat, lon = 51.5308, -0.1238
+        coords = {
+            # A cut-off path beside the station, and streets 1 km away.
+            10: (_offset_lat_m(lat, 10.0), lon),
+            11: (_offset_lat_m(lat, 20.0), lon),
+            **{i: (_offset_lat_m(lat, -1000.0 - 300.0 * i), lon) for i in range(3)},
+        }
+        adj = {10: [(11, 60.0)], 11: [(10, 60.0)], 0: [(1, 60.0)], 2: [(1, 60.0)]}
+        adj[1] = [(0, 60.0), (2, 60.0)]
+        result = walks.compute_walks_table(
+            _graph(coords, adj),
+            [walks.Station(0, lat, lon, "Station")],
+            access_mode="cycle",
+        )
+        assert result.unsnapped_stations == 1
 
     def test_walk_prefers_streets_to_an_isolated_platform(self) -> None:
         """Reach the streets, but keep the only path when none are close."""
