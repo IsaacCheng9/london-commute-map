@@ -2476,12 +2476,29 @@ describe("HexInspectorCard TfL link", () => {
       "51.8010,-0.2070",
       "51.5308,-0.1238",
     ]);
-    expect(read(draw({}, "evening")[0]!)).toEqual([
+    const evening = draw({}, "evening")[0]!;
+    expect(evening.textContent).toBe(
+      "Check this journey on TfL from King's Cross",
+    );
+    expect(read(evening)).toEqual([
       "1815",
       "departing",
       "51.5308,-0.1238",
       "51.8010,-0.2070",
     ]);
+  });
+
+  it("moves the day on when clicked in a tab left open", () => {
+    vi.useFakeTimers({ now: new Date("2027-02-01T12:00:00Z") });
+    try {
+      const [link] = draw({});
+      expect(link!.href).toContain("Date=20270202");
+      vi.setSystemTime(new Date("2027-02-08T12:00:00Z"));
+      link!.dispatchEvent(new MouseEvent("click", { cancelable: true }));
+      expect(link!.href).toContain("Date=20270209");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("links each of two workplaces, except one within a walk", () => {
@@ -2504,6 +2521,13 @@ describe("HexInspectorCard TfL link", () => {
   it("starts from each workplace's own station when only one needs a drive", () => {
     const [leg] = makeExplanation().legs;
     const pinBLegs = [{ ...leg!, fromCoords: [-0.19, 51.82] as const }];
+    const [onlyA] = draw({
+      legs: pinBLegs,
+      pinAAccessMode: "drive",
+      bestStationName: "Hatfield",
+      pinBStationName: "Welwyn North",
+    });
+    expect(onlyA!.parentElement!.textContent).toContain("Starts at Hatfield,");
     const links = draw(
       {
         pinBLegs,

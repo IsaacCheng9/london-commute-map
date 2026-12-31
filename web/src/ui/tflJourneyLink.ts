@@ -97,6 +97,10 @@ export function buildTflLink(shown: ShownJourney): HTMLElement | string {
   const link = document.createElement("a");
   link.className = "home-link";
   link.href = check.href;
+  // Ask again for a tab left open, as TfL ignores a day that has passed.
+  link.addEventListener("click", () => {
+    link.href = describeTflCheck(shown, new Date())!.href;
+  });
   link.target = "_blank";
   // Leave out the referrer too, as property links do.
   link.rel = "noopener noreferrer";
