@@ -920,6 +920,11 @@ export interface ScheduledJourney {
 export interface BackupJourney extends ScheduledJourney {
   /** What isn't running, such as "Victoria line", "Thameslink" or "Bus 73". */
   readonly service: string;
+  /**
+   * How much worse it is, in minutes longer or in leaving sooner (or getting
+   * home later) less any minutes saved. Infinite if nothing gets there.
+   */
+  readonly lossMins: number;
 }
 
 /** What losing each service would do to the journey to one workplace. */

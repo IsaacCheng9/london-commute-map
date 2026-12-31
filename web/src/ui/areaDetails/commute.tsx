@@ -16,6 +16,7 @@ import { Explain } from "../explain";
 import { hints, notes, tooLateNote } from "../figureInfo";
 import { formatLastTrain } from "../lastTrainLine";
 import { describeNormalRoute } from "../normalRoute";
+import { StoppedLine, getBackupsSection } from "./backups";
 import { getByTimeSection } from "./byTime";
 import { getTravelOptions, getTripMins } from "./figures";
 import { loadingSection, type Section } from "./fold";
@@ -153,6 +154,7 @@ export function getCommuteSection(
     content: (
       <>
         <Times view={view} onModeChange={onModeChange} />
+        <StoppedLine view={view} />
         {normalRoute && <p className="normal-route">{normalRoute}</p>}
         {lastTrain && (
           <p className="last-train">
@@ -162,6 +164,11 @@ export function getCommuteSection(
         )}
       </>
     ),
-    sections: [journey, getByTimeSection(view), getDelaysSection(view)],
+    sections: [
+      journey,
+      getBackupsSection(view),
+      getByTimeSection(view),
+      getDelaysSection(view),
+    ],
   };
 }

@@ -76,7 +76,7 @@ function guideHtml(): string {
             <ol>
               <li><strong>Choose your workplace.</strong> Search for it, pick a preset or drop a pin. If you see a Filters button, tap it for presets, pins and limits. If there are two of you, add a second workplace below the first and each area shows the longer commute.</li>
               <li><strong>Set a time limit and budget.</strong> Areas over either limit fade.</li>
-              <li><strong>Click or tap an area.</strong> See the journey step by step, with rent and, where available, crime and council tax.</li>
+              <li><strong>Click or tap an area.</strong> See the journey step by step, another way to go if a line stops, rent and, where available, crime and council tax.</li>
               <li><strong>Compare areas.</strong> Put up to three side by side with Compare, or open Top areas for a ranked list.</li>
             </ol>
           </section>

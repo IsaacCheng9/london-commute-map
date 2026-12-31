@@ -2136,7 +2136,7 @@ export class WasmEngine {
           backup.accessMode === "drive" && main.accessMode !== "drive";
         const minLossMins = mode === "bus" ? MIN_BUS_LOSS_MINS : 1;
         if (lossMins < minLossMins && !startsDriving) continue;
-        backups.push({ service, ...backup });
+        backups.push({ service, lossMins, ...backup });
       }
       workplaces.push({ main, backups });
     }

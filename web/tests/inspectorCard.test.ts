@@ -2939,6 +2939,7 @@ describe("HexInspectorCard sections", () => {
     ).toEqual([
       ["Commute", "", "National Rail"],
       ["Journey to King's Cross", "", "National Rail"],
+      ["If a line stops", "", "Loading\u2026"],
       ["Delays", "", "A bad day (P90) adds 12 min"],
       [
         "Partial monthly cost",

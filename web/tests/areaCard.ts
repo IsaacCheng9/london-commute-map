@@ -81,6 +81,7 @@ export class TestCard {
       travel: { officeDays: 5, railcard: "none", parkingGbp: DEFAULT_PARKING_GBP },
       home: { home: null },
       commuteByTime: null,
+      backups: undefined,
       trainFrequency: getKnownTiming(details),
       flatsHere: { flats: [], full: false },
       places: this.getPlaces?.(details.h3Index),

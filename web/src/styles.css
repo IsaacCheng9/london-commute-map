@@ -1050,6 +1050,42 @@ body {
   white-space: normal;
 }
 
+/* Ways to Go If a Line Stops */
+.backup {
+  padding-top: 6px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.backup__title {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
+/* Keep these quieter than the journey itself, which has a box for each step. */
+.backup .leg-list {
+  gap: 3px;
+  margin-top: 3px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-hairline);
+}
+
+.backup .leg-item {
+  gap: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.backup :is(.leg-item__route, .leg-item__mins) {
+  font-size: 0.7rem;
+  font-weight: 400;
+}
+
 /* Commute at Other Times */
 .time-chart {
   display: grid;

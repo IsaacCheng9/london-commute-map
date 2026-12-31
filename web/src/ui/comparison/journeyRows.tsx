@@ -1,7 +1,14 @@
 /** List the rows for how often trains run, how busy they are and the way in. */
 import { useEffect, useState } from "react";
 import type { RidesRequest, RideTiming } from "../../worker/rideTiming";
-import { formatClockMins, type HexExplanation, type LastTrain } from "../../worker/types";
+import {
+  formatClockMins,
+  isHomebound,
+  type Backups,
+  type HexExplanation,
+  type LastTrain,
+} from "../../worker/types";
+import { findWorst, listLosses } from "../backupText";
 import { crowdingNote, describeCrowding } from "../crowding";
 import type { Figure } from "../figure";
 import { notes } from "../figureInfo";
@@ -15,7 +22,7 @@ import { useCrowding } from "../useCrowding";
 import { resolveColumnAccess, type ComparisonModePill } from "./access";
 import { classNames } from "../classNames";
 import type { Column } from "./columns";
-import type { ComparisonPanelViewState } from "./panel";
+import type { ComparisonPanelViewState, TableHandlers } from "./panel";
 import { FigureText, type Row } from "./rows";
 
 const MAX_VISIBLE_MODE_PILLS = 3;
@@ -78,10 +85,36 @@ function describeLastTrain(train: LastTrain | undefined): Figure | null {
   return { value: formatClockMins(mins), rank: -mins };
 }
 
+/** Give the worst that can happen if one line on an area's journey stops. */
+function describeWorst(
+  backups: Backups | null | undefined,
+  { trip, times }: ComparisonPanelViewState,
+): Figure {
+  if (backups === null) return { value: "Not known", isMuted: true };
+  // Keep room for the second line, so that the row does not grow.
+  if (!backups) return { value: "\u2026", sub: "\u00a0", isMuted: true };
+  const { workplaces, edgeMins } = backups;
+  const tripMins =
+    times[isHomebound(trip) ? "eveningDepartMins" : "morningArriveMins"];
+  const worst = findWorst(
+    workplaces.map((one) => listLosses(one, edgeMins, trip, tripMins)),
+  );
+  if (!worst) return { value: "About as long", rank: 0 };
+  const { workplace, without, time, change, longerMins, rank } = worst;
+  // Lead with the change, as another row has the usual time.
+  const [value, sub] =
+    longerMins !== undefined
+      ? [`+${longerMins} min`, `${time} ${without}`]
+      : change
+        ? [change[0]!.toUpperCase() + change.slice(1), `${time} ${without}`]
+        : [time, without];
+  return { value, sub: `${workplace}${sub}`, rank };
+}
+
 export function listJourneyRows(
   view: ComparisonPanelViewState,
   columns: readonly Column[],
-  getLastTrain: ((h3Index: string) => LastTrain | undefined) | undefined,
+  { getLastTrain, getBackups }: TableHandlers,
 ): readonly (Row | false)[] {
   const isDemo = view.engineSource === "demo";
   const lastTrains = columns.map(({ hexId }) => getLastTrain?.(hexId));
@@ -95,6 +128,17 @@ export function listJourneyRows(
           ({ exp }) => exp && { value: <Frequency exp={exp} /> },
         ),
       },
+    !isDemo && {
+      metric: "backups",
+      label: "If a line stops",
+      figures: columns.map(
+        ({ exp, hexId }) =>
+          exp &&
+          (exp.ridesRequest
+            ? describeWorst(getBackups?.(hexId), view)
+            : { value: "No trains", isMuted: true }),
+      ),
+    },
     !isDemo && {
       metric: "crowding",
       label: "How busy",

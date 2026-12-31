@@ -16,6 +16,7 @@ import { getKnownTiming, getTiming } from "../ui/trainFrequency";
 import type { TravelOptions } from "../ui/travelMenus";
 import type { RideTiming } from "../worker/rideTiming";
 import type {
+  Backups,
   CommuteByTime,
   CommuteTimes,
   EngineSource,
@@ -72,6 +73,8 @@ export interface AreaDetailsView {
   readonly home: HomeView;
   /** Undefined while it loads, and null if there is nothing to chart. */
   readonly commuteByTime: CommuteByTime | null | undefined;
+  /** Undefined while they load or without a ride, and null after a failure. */
+  readonly backups: Backups | null | undefined;
   /** Undefined while it loads, and null if unknown or for no train. */
   readonly trainFrequency: RideTiming | null | undefined;
   /** The flats saved in this area, and whether there is room for more. */
@@ -91,6 +94,7 @@ const PARTS = {
   lines: "lineStatuses",
   flats: "flatsHere",
   "by-time": "commuteByTime",
+  backups: "backups",
   "train-frequency": "trainFrequency",
   places: "places",
   "last-train": "lastTrain",
@@ -140,7 +144,11 @@ export interface AreaDetailsNeeds {
   >;
   readonly areaFacts: Pick<
     AreaFacts,
-    "getLastTrain" | "getPeople" | "getPlaces" | "loadNearestPlaces"
+    | "getBackups"
+    | "getLastTrain"
+    | "getPeople"
+    | "getPlaces"
+    | "loadNearestPlaces"
   >;
   readonly totals: Pick<MapTotals, "allowedAreas" | "areasPending" | "awaitsExtras">;
   readonly savedFlats: Pick<
@@ -173,7 +181,7 @@ export function createAreaDetails({
   times,
   recomputeIsochrone,
   comparedAreas,
-  areaFacts: { getPlaces, getLastTrain, getPeople, loadNearestPlaces },
+  areaFacts: { getPlaces, getLastTrain, getPeople, getBackups, loadNearestPlaces },
   totals,
   savedFlats,
   phoneBar,
@@ -389,6 +397,7 @@ export function createAreaDetails({
       travel: state,
       home: state,
       commuteByTime: getCommuteByTime(),
+      backups: getBackups(details.h3Index),
       trainFrequency: getKnownTiming(details),
       flatsHere: savedFlats.getFlatsIn(details.h3Index),
       places: getPlaces(details.h3Index),

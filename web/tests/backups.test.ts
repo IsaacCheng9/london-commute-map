@@ -174,7 +174,7 @@ describe("journeys without a service", () => {
             main: { mins: 30, leaveArriveMins: [500, 530], ...way },
             backups: [
               {
-                ...{ service: "Victoria line", mins: 41, legs: [leg], ...way },
+                ...{ service: "Victoria line", mins: 41, lossMins: 11, legs: [leg], ...way },
                 leaveArriveMins: [489, 530],
               },
               { service: "Bus 73", mins: 35, legs: [leg], ...way },
@@ -183,7 +183,9 @@ describe("journeys without a service", () => {
           {
             main: { mins: 30, legs: [{ routeName: "Thameslink to Luton" }] },
             // Nothing else gets there, so give no route.
-            backups: [{ service: "Thameslink", mins: null, legs: [] }],
+            backups: [
+              { service: "Thameslink", mins: null, lossMins: Infinity, legs: [] },
+            ],
           },
         ],
       },

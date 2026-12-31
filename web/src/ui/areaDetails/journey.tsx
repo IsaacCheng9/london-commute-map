@@ -45,14 +45,16 @@ function Walk({ step: { label, mins, caption } }: { readonly step: WalkStep }) {
 function Ride({
   leg,
   lineStatuses,
+  isBackup,
 }: {
   readonly leg: RouteLeg;
   readonly lineStatuses: LineStatuses | undefined;
+  readonly isBackup: boolean;
 }) {
   const { mode, routeName } = leg;
   const slug = mode === "tube" ? getTubeLineSlug(routeName) : null;
   const disruption = findDisruption(leg, lineStatuses);
-  const delays = describeLegDelays(leg);
+  const delays = isBackup ? null : describeLegDelays(leg);
   return (
     <li className="leg-item">
       <div className="leg-item__head">
@@ -79,11 +81,53 @@ function Ride({
         </div>
         <span className="leg-item__mins">{`${leg.durationMins} min`}</span>
       </div>
-      <div className="leg-item__stops">
-        {`${leg.fromStop} \u2192 ${leg.toStop}`}
-      </div>
+      {(mode || !isBackup) && (
+        <div className="leg-item__stops">
+          {`${leg.fromStop} \u2192 ${leg.toStop}`}
+        </div>
+      )}
       {delays && <div className="leg-item__metrics">{delays}</div>}
     </li>
+  );
+}
+
+/** Draw a journey, or more quietly, what to do if a line on it stops. */
+export function Steps({
+  journey,
+  homebound,
+  lineStatuses,
+  isBackup = false,
+}: {
+  readonly journey: Journey;
+  readonly homebound: boolean;
+  readonly lineStatuses: LineStatuses | undefined;
+  readonly isBackup?: boolean;
+}) {
+  const { leaveArriveMins: times } = journey;
+  const steps = listSteps(journey, homebound);
+  return (
+    <>
+      {times && (
+        <p className="inspector-disclosure__text leave-arrive">
+          {`Leave ${formatClockMins(times[0])}, arrive ${formatClockMins(times[1])} with no delays`}
+        </p>
+      )}
+      <ol className="leg-list">
+        {steps.length === 0 && <li>No route available</li>}
+        {steps.map((step, index) =>
+          "label" in step ? (
+            <Walk key={index} step={step} />
+          ) : (
+            <Ride
+              key={index}
+              leg={step}
+              lineStatuses={lineStatuses}
+              isBackup={isBackup}
+            />
+          ),
+        )}
+      </ol>
+    </>
   );
 }
 
@@ -126,27 +170,16 @@ function Route({
   readonly journey: Journey;
   readonly title: string | null;
 }) {
-  const { pin, legs, directWalkMins, leaveArriveMins: times } = journey;
+  const { pin, legs, directWalkMins } = journey;
   const homebound = isHomebound(view.trip);
-  const steps = listSteps(journey, homebound);
   return (
     <section className="inspector-section">
       {title && <h5 className="inspector-section__title">{title}</h5>}
-      {times && (
-        <p className="inspector-disclosure__text leave-arrive">
-          {`Leave ${formatClockMins(times[0])}, arrive ${formatClockMins(times[1])} with no delays`}
-        </p>
-      )}
-      <ol className="leg-list">
-        {steps.length === 0 && <li>No route available</li>}
-        {steps.map((step, index) =>
-          "label" in step ? (
-            <Walk key={index} step={step} />
-          ) : (
-            <Ride key={index} leg={step} lineStatuses={view.lineStatuses} />
-          ),
-        )}
-      </ol>
+      <Steps
+        journey={journey}
+        homebound={homebound}
+        lineStatuses={view.lineStatuses}
+      />
       {/* The engine only times walks that are short enough to suggest. */}
       {legs.length > 0 && directWalkMins !== undefined && (
         <p className="inspector-disclosure__text walk-alternative">

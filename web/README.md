@@ -165,6 +165,10 @@ Area details and the comparison say when to leave work for the last train on a w
 - The bars are always `Scheduled` times, because simulating delays for each one takes over ten times as long.
 - Near the start of the timetable at 06:00, or its end in the evening, long commutes can look too slow or have no journey. The section names those times and never suggests them.
 
+### If a Line Stops
+
+`If a line stops`, in the area details and the comparison, closes each line, train company or bus on the journey in turn and gives the quickest way without it, by the timetable. A bus counts only if losing it costs at least 5 minutes, and near the timetable's edges a missing or slow way is marked as uncertain.
+
 ### Check This Journey on TfL
 
 The link opens TfL's Journey Planner in a new tab, from the middle of the area to the workplace or back, for the next Tuesday, Wednesday or Thursday. It skips 24 December to 1 January, but can't know about one-off bank holidays.

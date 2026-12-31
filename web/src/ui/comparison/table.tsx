@@ -31,8 +31,7 @@ export function Table({
   /** Whether every group starts open, whatever the reader last chose. */
   readonly opensAll?: boolean;
 }) {
-  const { getLastTrain, getPeople, getPlaces } = handlers;
-  const { onSchoolChange, onTravelChange } = handlers;
+  const { getPeople, getPlaces, onSchoolChange, onTravelChange } = handlers;
   return (
     <table
       className={classNames(
@@ -55,7 +54,7 @@ export function Table({
       </tbody>
       <RowGroup
         title="Journey"
-        rows={listJourneyRows(view, columns, getLastTrain)}
+        rows={listJourneyRows(view, columns, handlers)}
         columns={columns}
         opensAll={opensAll}
       />

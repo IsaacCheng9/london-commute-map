@@ -149,10 +149,17 @@ const byTimeRequests: Extract<
   { type: "COMMUTE_BY_TIME" }
 >[] = [];
 
+const backupRequests: Extract<
+  WorkerRequest,
+  { type: "BACKUPS" | "DROP_BACKUPS" }
+>[] = [];
+
 class TestWorker extends EventTarget {
   postMessage(message: WorkerRequest) {
     // These follow any details on real data, so keep them apart.
     if (message.type === "COMMUTE_BY_TIME") byTimeRequests.push(message);
+    else if (message.type === "BACKUPS" || message.type === "DROP_BACKUPS")
+      backupRequests.push(message);
     else requests.push(message);
   }
 }
@@ -3601,6 +3608,174 @@ describe("station access mode and max access time app wiring", () => {
     await answerDetails();
     expect(byTimeSection()).toBeNull();
     expect(byTimeRequests).toHaveLength(0);
+  });
+
+  describe("ways to go if a line stops", () => {
+    beforeEach(() => {
+      backupRequests.length = 0;
+    });
+    const line = () =>
+      document.querySelector('#inspector-card [data-section="backups"] .fold__line')
+        ?.textContent;
+    const asked = () =>
+      backupRequests.map((one) => (one.type === "BACKUPS" ? one.h3Index : "drop"));
+    /** Explain the next area, with rides to ask about. */
+    async function answerRides() {
+      const { requestId, h3Index: id, mode, trip, pinA, pinB } = next("EXPLAIN_HEX");
+      const explanation = {
+        ...engine.explainHex(id, mode, trip, pinA, pinB),
+        ridesRequest: { numStops: 1, rides: [] },
+      };
+      await reply({ type: "EXPLAIN_RESULT", requestId, explanation });
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    async function sendBackups(mins: number, at = backupRequests.length - 1) {
+      const { requestId } = backupRequests[at] as { requestId: number };
+      const legs = [{ mode: "tube", routeName: "Victoria line to Brixton" }];
+      const main = { mins: 27, legs, leaveArriveMins: [500, 527] };
+      const backup = { ...main, service: "Victoria line", mins, lossMins: mins - 27 };
+      await reply({
+        ...{ type: "BACKUPS_RESULT", requestId, edgeMins: 360 },
+        workplaces: [{ main, backups: [backup] }],
+      } as unknown as WorkerResponse);
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+
+    it("asks once an area's details show, and stops when it closes", async () => {
+      await openForTimes();
+      await vi.waitFor(() => expect(line()).toBe("Loading\u2026"));
+      expect(asked()).toEqual([]);
+      await answerRides();
+      expect(asked()).toEqual([h3Index]);
+      expect(line()).toBe("Loading\u2026");
+      await sendBackups(38);
+      expect(line()).toBe("Without the Victoria line: 38 min, 11 longer");
+
+      // Opening it again asks nothing new.
+      el(".inspector-card__close").click();
+      clickMap();
+      await answerRides();
+      expect(asked()).toEqual([h3Index]);
+      expect(line()).toContain("38 min");
+
+      clickedH3Index = secondH3Index;
+      clickMap();
+      await answerRides();
+      expect(asked()).toEqual([h3Index, secondH3Index]);
+      expect(line()).toBe("Loading\u2026");
+      el(".inspector-card__close").click();
+      expect(asked()).toEqual([h3Index, secondH3Index, "drop"]);
+      clickedH3Index = h3Index;
+    });
+
+    it("drops the question when the settings change, and ignores a late answer", async () => {
+      await openForTimes();
+      await answerRides();
+      chooseTrip("evening");
+      expect(asked()).toEqual([h3Index, "drop"]);
+      await route("wasm", [h3Index, secondH3Index]);
+      await answerRides();
+      expect(asked()).toEqual([h3Index, "drop", h3Index]);
+      expect(backupRequests.at(-1)).toMatchObject({ request: { trip: "evening" } });
+      await sendBackups(99, 0);
+      expect(line()).toBe("Loading\u2026");
+      await sendBackups(38);
+      expect(line()).toContain("38 min");
+
+      // Another kind of day can show another route.
+      el(".horizon-pill").click();
+      await route("wasm", [h3Index, secondH3Index]);
+      await answerRides();
+      expect(asked()).toHaveLength(4);
+      expect(line()).toBe("Loading\u2026");
+    });
+
+    it("asks again at a new walking speed, and when buses arrive", async () => {
+      await openForTimes();
+      await answerRides();
+      await sendBackups(38);
+      const menu = el("#walk-speed-select") as HTMLSelectElement;
+      menu.value = "slower";
+      menu.dispatchEvent(new Event("change"));
+      expect(requests.shift()).toMatchObject({ type: "SET_WALK_SPEED" });
+      await route("wasm", [h3Index, secondH3Index]);
+      await answerRides();
+      expect(line()).toBe("Loading\u2026");
+      expect(asked()).toEqual([h3Index, h3Index]);
+      await sendBackups(41);
+      expect(line()).toContain("41 min");
+
+      await reply({ type: "BUSES_READY", available: true });
+      await route("wasm", [h3Index, secondH3Index]);
+      await answerRides();
+      expect(line()).toBe("Loading\u2026");
+      expect(asked()).toEqual([h3Index, h3Index, h3Index]);
+    });
+
+    it("asks again after a new map interrupts it", async () => {
+      await openForTimes();
+      await answerRides();
+      // This keeps the area open while the map is worked out again.
+      for (const mode of ["p50", "p90"]) {
+        el(`.horizon-stat[data-mode="${mode}"]`).click();
+      }
+      expect(asked()).toEqual([h3Index, "drop"]);
+      requests.splice(0, requests.length - 1);
+      await route("wasm", [h3Index, secondH3Index]);
+      await answerRides();
+      expect(asked()).toEqual([h3Index, "drop", h3Index]);
+      await sendBackups(38);
+      expect(line()).toContain("38 min");
+    });
+
+    it("says so after a failure, and asks nothing without a ride or for the demo", async () => {
+      await openForTimes();
+      await answerRides();
+      const { requestId } = backupRequests[0] as { requestId: number };
+      await reply({ type: "ERROR", requestId, message: "Broken." });
+      await vi.waitFor(() => expect(line()).toBe("Couldn't look for other ways"));
+      expect(asked()).toHaveLength(1);
+
+      clickedH3Index = secondH3Index;
+      clickMap();
+      await answerDetails();
+      expect(asked()).toHaveLength(1);
+      clickedH3Index = h3Index;
+
+      window.dispatchEvent(new Event("pagehide"));
+      vi.resetModules();
+      requests.length = 0;
+      await openForTimes("demo");
+      await answerDetails();
+      expect(line()).toBeUndefined();
+      expect(asked()).toHaveLength(1);
+    });
+
+    it("asks for the open area first, then each compared one in turn", async () => {
+      const hexes = [h3Index, secondH3Index];
+      window.history.replaceState(null, "", `/?hex=${secondH3Index}&cmp=${hexes.join(",")}`);
+      await import("../src/main");
+      const { requestId } = next("INIT");
+      await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
+      await route("wasm", hexes);
+      await answerRides();
+      await answerRides();
+      expect(asked()).toEqual([secondH3Index]);
+      const cells = () =>
+        [...document.querySelectorAll('[data-metric="backups"] td')].map(
+          (cell) => cell.textContent,
+        );
+      // The empty second line keeps the row from growing.
+      expect(cells()).toEqual(["\u2026\u00a0", "\u2026\u00a0"]);
+      await sendBackups(30);
+      expect(asked()).toEqual([secondH3Index, h3Index]);
+      await sendBackups(38);
+      expect(asked()).toHaveLength(2);
+      expect(cells()).toEqual([
+        "+11 min38 min without the Victoria line",
+        "+3 min30 min without the Victoria line",
+      ]);
+    });
   });
 
   it("walks up to 45 minutes from a link and drops to 30 once only cycling", async () => {
