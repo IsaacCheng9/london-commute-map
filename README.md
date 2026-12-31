@@ -10,7 +10,7 @@ Try it at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/).
 
 Most commute maps assume that every train runs on time. This one also shows what happens when trains and buses are late or cancelled. Say where you work, and it colours every area by the journey from door to door. Choose an area to see the route, what a month there costs and what the neighbourhood is like.
 
-![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Blackheath are on the right: 42 minutes on a typical day, 49 on a bad day and £1,857 a month.](/private/tmp/claude-501/-Users-isaac-Dropbox-Documents-Programming-Projects-london-commute-map/158253ea-a3cb-43c1-addd-2079adb2c413/scratchpad/wave4/w23/shots/main.png)
+![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Blackheath are on the right: 42 minutes on a typical day, 49 on a bad day and £1,857 a month.](https://github.com/user-attachments/assets/ea78c587-df83-4176-b036-bf0fc268e380)
 
 **Contents:** [What You Can Do](#what-you-can-do) · [What It Doesn't Know](#what-it-doesnt-know) · [How It Works](#how-it-works) · [Run It Locally](#run-it-locally) · [Automatic Checks](#automatic-checks) · [Data Sources](#data-sources)
 
@@ -56,44 +56,44 @@ Your home and saved flats stay in your browser, and are never part of a shared l
 <details>
 <summary>First visit: say where you work</summary>
 
-![Opening screen over the map that asks 'Where do you work?', with a search box, seven office areas, and optional limits for commute, bedrooms and rent](/private/tmp/claude-501/-Users-isaac-Dropbox-Documents-Programming-Projects-london-commute-map/158253ea-a3cb-43c1-addd-2079adb2c413/scratchpad/wave4/w23/shots/opening.png)
+![Opening screen over the map that asks 'Where do you work?', with a search box, seven office areas, and optional limits for commute, bedrooms and rent](https://github.com/user-attachments/assets/24128554-0ce1-4ddf-b887-d226c9df6dfd)
 
 </details>
 
 <details>
 <summary>Top areas for two workplaces</summary>
 
-![Map coloured by the longer commute to King's Cross and Canary Wharf, with the best matches within 45 minutes listed on the right, starting with Abbey Wood and Lea Bridge](/private/tmp/claude-501/-Users-isaac-Dropbox-Documents-Programming-Projects-london-commute-map/158253ea-a3cb-43c1-addd-2079adb2c413/scratchpad/wave4/w23/shots/top.png)
+![Map coloured by the longer commute to King's Cross and Canary Wharf, with the best matches within 45 minutes listed on the right, starting with Abbey Wood and Lea Bridge](https://github.com/user-attachments/assets/14ce5291-8039-4b23-b4bb-d87741681cb2)
 
 </details>
 
 <details>
 <summary>What a longer commute saves</summary>
 
-![Chart of total monthly cost against commute time, which says that 20 more minutes saves about £450 a month, near Blackhorse Road instead of King's Cross](/private/tmp/claude-501/-Users-isaac-Dropbox-Documents-Programming-Projects-london-commute-map/158253ea-a3cb-43c1-addd-2079adb2c413/scratchpad/wave4/w23/shots/chart.png)
+![Chart of total monthly cost against commute time, which says that 20 more minutes saves about £450 a month, near Blackhorse Road instead of King's Cross](https://github.com/user-attachments/assets/9842e327-4aac-4333-aee7-a4a46b56ed0f)
 
 </details>
 
 <details>
 <summary>Three areas side by side</summary>
 
-![Full-screen table comparing Blackheath, Wimbledon and Ealing Broadway by commute, train frequency, crowding, monthly cost, crime, amenities and noise](/private/tmp/claude-501/-Users-isaac-Dropbox-Documents-Programming-Projects-london-commute-map/158253ea-a3cb-43c1-addd-2079adb2c413/scratchpad/wave4/w23/shots/areas.png)
+![Full-screen table comparing Blackheath, Wimbledon and Ealing Broadway by commute, train frequency, crowding, monthly cost, crime, amenities and noise](https://github.com/user-attachments/assets/78adf853-ec08-488e-b1d1-7acf4a70e206)
 
 </details>
 
 <details>
 <summary>Three saved flats side by side (made up)</summary>
 
-![Full-screen table comparing invented flats in Walthamstow, Balham and Ealing by commute, their own rent, total cost, rent per square metre, council tax band and notes](/private/tmp/claude-501/-Users-isaac-Dropbox-Documents-Programming-Projects-london-commute-map/158253ea-a3cb-43c1-addd-2079adb2c413/scratchpad/wave4/w23/shots/flats.png)
+![Full-screen table comparing invented flats in Walthamstow, Balham and Ealing by commute, their own rent, total cost, rent per square metre, council tax band and notes](https://github.com/user-attachments/assets/2117af62-6277-40f1-81ab-e6fff31eed3a)
 
 </details>
 
 <details>
 <summary>On a phone</summary>
 
-![Phone screen with a search box and buttons for filters, top areas and train lines above the map, and the card explaining its colours at the bottom](/private/tmp/claude-501/-Users-isaac-Dropbox-Documents-Programming-Projects-london-commute-map/158253ea-a3cb-43c1-addd-2079adb2c413/scratchpad/wave4/w23/shots/phonemap.png)
+![Phone screen with a search box and buttons for filters, top areas and train lines above the map, and the card explaining its colours at the bottom](https://github.com/user-attachments/assets/594eb081-0c63-469a-a97e-d63cc4f15cfc)
 
-![Phone screen with the route from Alexandra Palace to King's Cross on the map, above a panel that gives its commute, monthly cost and neighbourhood](/private/tmp/claude-501/-Users-isaac-Dropbox-Documents-Programming-Projects-london-commute-map/158253ea-a3cb-43c1-addd-2079adb2c413/scratchpad/wave4/w23/shots/phonearea.png)
+![Phone screen with the route from Alexandra Palace to King's Cross on the map, above a panel that gives its commute, monthly cost and neighbourhood](https://github.com/user-attachments/assets/6563a3bb-11e2-414e-bef1-52c9e75e7b30)
 
 </details>
 
