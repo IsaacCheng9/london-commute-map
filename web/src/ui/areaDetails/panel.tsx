@@ -48,6 +48,7 @@ export function createAreaPanel(
   });
   const handle = createSheetHandle("inspector-card__handle");
   let shown: AreaDetailsView | null = null;
+  /** The reader's choice, which outlasts hiding the card for a new map. */
   let isExpanded = false;
   const listening = new AbortController();
   container.className = "inspector-card";
@@ -102,6 +103,7 @@ export function createAreaPanel(
     // hides the button.
     if (container.contains(activeElement) && !isShown(activeElement!)) {
       const button = container.querySelector(".expand-button")!;
+      container.scrollTop = 0;
       focus(isShown(button) ? ".expand-button" : ".inspector-card__close");
     }
     appActions.onExpandChange(isOn);
@@ -110,6 +112,10 @@ export function createAreaPanel(
   /** Go back to the normal size, and return whether that changed anything. */
   function shrink(): boolean {
     if (!isExpanded) return false;
+    if (container.hidden) {
+      isExpanded = false;
+      return false;
+    }
     setExpanded(false);
     return true;
   }
@@ -136,6 +142,7 @@ export function createAreaPanel(
       const isOpening = !shown;
       shown = view;
       render(lastHeights);
+      container.classList.toggle(EXPANDED_CLASS, isExpanded);
       container.hidden = false;
       container.setAttribute("aria-busy", String(details.loading === true));
       // Start at the top, but stay put when moving from one area to another.
@@ -150,14 +157,17 @@ export function createAreaPanel(
     hide(): void {
       swipe.clearDrag();
       container.hidden = true;
+      // The stylesheet hides the map's status pills for this class.
       container.classList.remove(EXPANDED_CLASS);
-      isExpanded = false;
       shown = null;
       render();
     },
     shrink,
-    /** Open the next area at the lower height, once this one is closed. */
-    resetHeight: swipe.reset,
+    /** Open the next area at the usual size, once this one is closed. */
+    resetSize(): void {
+      swipe.reset();
+      isExpanded = false;
+    },
     /**
      * Hold a redraw while a finger drags the card, or return false. Safari can
      * miss the end of a touch if what it is on goes away.

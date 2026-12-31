@@ -945,9 +945,11 @@ it.each([
   expandButton().click();
   inside().focus();
   expect(document.activeElement).toBe(inside());
+  el("#inspector-card").scrollTop = 400;
   shrink();
   expect(isExpanded()).toBe(false);
   expect(openSections()).not.toContain("cost");
+  expect(el("#inspector-card").scrollTop).toBe(0);
   expect(document.activeElement).toBe(el(next));
 });
 
@@ -961,6 +963,55 @@ it("stays expanded for another area, but not once closed", async () => {
   await clickArea(hatfield);
   expect(isExpanded()).toBe(false);
   expect(expandButton().title).toBe("Expand");
+});
+
+/** Choose a workplace, and stop while the map works out its times. */
+const chooseWorkplace = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>("#control-panel button")]
+    .find((button) => button.textContent === name)!
+    .click();
+
+it("stays expanded through a new calculation, until the area closes", async () => {
+  compact = false;
+  await open(`?hex=${hatfield}`);
+  expandButton().click();
+  const sections = openSections();
+  chooseWorkplace("Victoria");
+  // The map's status pills show again while the card is hidden.
+  expect([el("#inspector-card").hidden, isExpanded()]).toEqual([true, false]);
+  await settle();
+  expect(el("#inspector-card").hidden).toBe(false);
+  expect(isExpanded()).toBe(true);
+  expect(expandButton().title).toBe("Shrink");
+  expect(openSections()).toEqual(sections);
+
+  // Escape closes the area, as there is no panel to shrink.
+  chooseWorkplace("Bank");
+  press("Escape");
+  await settle();
+  expect(el("#inspector-card").hidden).toBe(true);
+  await clickArea(hatfield);
+  expect(isExpanded()).toBe(false);
+
+  expandButton().click();
+  el(".header-action-btn--reset").click();
+  await settle();
+  await clickArea(hatfield);
+  expect(isExpanded()).toBe(false);
+});
+
+it.each([
+  ["Top areas opens", () => el(".shortlist-toggle").click()],
+  ["the window narrows", () => changeRoom(false)],
+])("comes back at the usual size if %s during a calculation", async (_, act) => {
+  compact = false;
+  await open(`?hex=${hatfield}`);
+  expandButton().click();
+  chooseWorkplace("Victoria");
+  act();
+  await settle();
+  expect(el("#inspector-card").hidden).toBe(false);
+  expect(isExpanded()).toBe(false);
 });
 
 it("shrinks in a window that is too narrow, but not to print", async () => {

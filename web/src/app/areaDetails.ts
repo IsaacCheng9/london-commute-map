@@ -681,7 +681,7 @@ export function createAreaDetails({
     hideCard,
     /** Undo expanding the card, and return whether it was expanded. */
     shrink: (): boolean => panel.shrink(),
-    /** Open the next area at the lower height, once this one is closed. */
-    resetHeight: (): void => panel.resetHeight(),
+    /** Open the next area at the usual size, once this one is closed. */
+    resetSize: (): void => panel.resetSize(),
   };
 }

@@ -464,7 +464,7 @@ function bootstrap(): void {
       state.selectedHexId !== null ||
         (state.comparisonOpen && state.interactionMode === "inspect"),
     );
-    if (state.selectedHexId === null) areaDetails.resetHeight();
+    if (state.selectedHexId === null) areaDetails.resetSize();
     refreshStatusPills();
     locationSearch.updateContext({ coupleMode: state.coupleMode });
     refreshShortlistPanel();
