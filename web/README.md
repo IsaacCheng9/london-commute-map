@@ -12,7 +12,7 @@ To use real data files or another base map, copy `.env.example` to `.env.local` 
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_SNAPSHOT_BASE_URL` | Folder URL with all four [data files](../engine/README.md#data-file-formats), plus optional `manifest.json`, `h3_cycles.bin` (`"hasCycles": true`), `timetable_buses.bin` / `h3_walks_buses.bin` (`"hasBuses": true`), `crime.bin` (`"hasCrime": true`), `neighbourhood.bin` (`"hasNeighbourhood": true`) and `places.bin` (`"placesSha256"`, its SHA-256) |
+| `VITE_SNAPSHOT_BASE_URL` | Folder URL with all four [data files](../engine/README.md#data-file-formats), plus optional `manifest.json`, `h3_cycles.bin` (`"hasCycles": true`), `h3_drives.bin` (`"hasDrives": true`), `timetable_buses.bin` / `h3_walks_buses.bin` (`"hasBuses": true`), `crime.bin` (`"hasCrime": true`), `neighbourhood.bin` (`"hasNeighbourhood": true`) and `places.bin` (`"placesSha256"`, its SHA-256) |
 | `VITE_WASM_URL` | The compiled engine's JavaScript file. Cloudflare Pages deploys default to `/wasm/router_wasm.js`; local dev defaults to `${VITE_SNAPSHOT_BASE_URL}/router_wasm.js` |
 | `VITE_PMTILES_URL` | A self-hosted [Protomaps](https://protomaps.com) base map, using tile schema v4 |
 | `VITE_NOMINATIM_URL` | Custom [Nominatim](https://nominatim.org) `/search` endpoint for location search; defaults to OpenStreetMap's public Nominatim service (queried on explicit submit only) |

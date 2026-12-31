@@ -37,6 +37,7 @@ export const LCMC_MIN_YEAR_MONTH = 2000 * 12;
 export const LCMC_MAX_YEAR_MONTH = 2999 * 12 + 11;
 export const CRIME_FLAG_HIGH_FOOTFALL = 1;
 export const DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS = 8000;
+const DRIVES_TIMEOUT_MS = 20_000;
 /** Allow longer than for crime, as this file is larger and links can need it. */
 export const OPTIONAL_CYCLES_TIMEOUT_MS = 30_000;
 export const LCMN_HEADER_BYTES = 16;
@@ -170,7 +171,18 @@ export interface NeighbourhoodSnapshot {
   readonly stringTable: readonly string[];
 }
 
-export interface SnapshotManifest {
+/** Say which optional files a snapshot has. */
+const SNAPSHOT_FLAGS = [
+  "hasCycles",
+  "hasDrives",
+  "hasBuses",
+  "hasCrime",
+  "hasNeighbourhood",
+] as const;
+type SnapshotFlag = (typeof SNAPSHOT_FLAGS)[number];
+
+export interface SnapshotManifest
+  extends Readonly<Partial<Record<SnapshotFlag, boolean>>> {
   readonly schemaVersion: 1;
   readonly snapshotId: string;
   readonly builtAtUtc: string;
@@ -179,10 +191,6 @@ export interface SnapshotManifest {
   readonly stations: number;
   readonly hexes: number;
   readonly delayProfiles: number;
-  readonly hasCycles?: boolean;
-  readonly hasBuses?: boolean;
-  readonly hasCrime?: boolean;
-  readonly hasNeighbourhood?: boolean;
   /** SHA-256 of places.bin in hexadecimal, if the snapshot has one. */
   readonly placesSha256?: string;
   readonly rentTrends?: ReadonlyMap<string, RentTrend>;
@@ -977,44 +985,16 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
   const hexes = parseNonNegativeInteger(raw, "hexes");
   const delayProfiles = parseNonNegativeInteger(raw, "delayProfiles");
 
-  let hasCycles: boolean | undefined;
-  if (raw.hasCycles !== undefined) {
-    if (typeof raw.hasCycles !== "boolean") {
+  const flags: { -readonly [K in SnapshotFlag]?: boolean } = {};
+  for (const flag of SNAPSHOT_FLAGS) {
+    const value = raw[flag];
+    if (value === undefined) continue;
+    if (typeof value !== "boolean") {
       throw new Error(
-        'Invalid snapshot manifest: "hasCycles" must be a boolean.',
+        `Invalid snapshot manifest: "${flag}" must be a boolean.`,
       );
     }
-    hasCycles = raw.hasCycles;
-  }
-
-  let hasBuses: boolean | undefined;
-  if (raw.hasBuses !== undefined) {
-    if (typeof raw.hasBuses !== "boolean") {
-      throw new Error(
-        'Invalid snapshot manifest: "hasBuses" must be a boolean.',
-      );
-    }
-    hasBuses = raw.hasBuses;
-  }
-
-  let hasCrime: boolean | undefined;
-  if (raw.hasCrime !== undefined) {
-    if (typeof raw.hasCrime !== "boolean") {
-      throw new Error(
-        'Invalid snapshot manifest: "hasCrime" must be a boolean.',
-      );
-    }
-    hasCrime = raw.hasCrime;
-  }
-
-  let hasNeighbourhood: boolean | undefined;
-  if (raw.hasNeighbourhood !== undefined) {
-    if (typeof raw.hasNeighbourhood !== "boolean") {
-      throw new Error(
-        'Invalid snapshot manifest: "hasNeighbourhood" must be a boolean.',
-      );
-    }
-    hasNeighbourhood = raw.hasNeighbourhood;
+    flags[flag] = value;
   }
 
   const { placesSha256 } = raw;
@@ -1062,10 +1042,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     stations,
     hexes,
     delayProfiles,
-    ...(hasCycles !== undefined ? { hasCycles } : {}),
-    ...(hasBuses !== undefined ? { hasBuses } : {}),
-    ...(hasCrime !== undefined ? { hasCrime } : {}),
-    ...(hasNeighbourhood !== undefined ? { hasNeighbourhood } : {}),
+    ...flags,
     ...(placesSha256 !== undefined ? { placesSha256 } : {}),
     ...(rentTrends ? { rentTrends } : {}),
     ...(Array.isArray(stationAreas) ? { stationAreas } : {}),
@@ -1176,23 +1153,35 @@ async function fetchOptionalManifest(
   }
 }
 
-async function fetchOptionalCycles(
+/** Times to stations by one way of getting there. */
+export interface AccessTable {
+  readonly bytes: Uint8Array;
+  readonly snapshot: H3WalkSnapshot;
+}
+
+async function fetchAccessTable(
   url: string,
-  manifest: SnapshotManifest,
+  manifest: SnapshotManifest | undefined,
   fetchImpl: typeof fetch,
-): Promise<{ bytes: Uint8Array; snapshot: H3WalkSnapshot } | undefined> {
-  // Missing, malformed or stalled cycling access tables degrade gracefully to
-  // walk-only. Both copies share one time limit, as crime and buses wait too.
-  const end = performance.now() + OPTIONAL_CYCLES_TIMEOUT_MS;
-  try {
-    const bytes = await fetchCompactAsset(url, manifest, fetchImpl, (file) =>
-      fetchBinaryAssetWithTimeout(file, fetchImpl, end - performance.now()),
-    );
-    const snapshot = parseH3WalksBinary(bytes);
-    return { bytes, snapshot };
-  } catch {
-    return undefined;
-  }
+  timeoutMs: number,
+): Promise<AccessTable> {
+  // Both copies share one time limit, as people and other files wait for them.
+  const end = performance.now() + timeoutMs;
+  const bytes = await fetchCompactAsset(url, manifest, fetchImpl, (file) =>
+    fetchBinaryAssetWithTimeout(file, fetchImpl, end - performance.now()),
+  );
+  return { bytes, snapshot: parseH3WalksBinary(bytes) };
+}
+
+/** Download the drive times. Throw if that fails or takes too long. */
+export function loadRemoteDrives(
+  baseUrl: string,
+  manifest?: SnapshotManifest,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = DRIVES_TIMEOUT_MS,
+): Promise<AccessTable> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/h3_drives.bin`;
+  return fetchAccessTable(url, manifest, fetchImpl, timeoutMs);
 }
 
 export async function fetchBinaryAssetWithTimeout(
@@ -1309,7 +1298,13 @@ export async function loadRemoteSnapshots(
   const loadExtras = async (): Promise<RemoteSnapshotBundle> => {
     const [cycles, crime, neighbourhood] = await Promise.all([
       manifest?.hasCycles
-        ? fetchOptionalCycles(`${trimmed}/h3_cycles.bin`, manifest, fetchImpl)
+        ? // Without usable cycling times, carry on with walking only.
+          fetchAccessTable(
+            `${trimmed}/h3_cycles.bin`,
+            manifest,
+            fetchImpl,
+            OPTIONAL_CYCLES_TIMEOUT_MS,
+          ).catch(() => undefined)
         : undefined,
       manifest?.hasCrime
         ? fetchOptionalCrime(
