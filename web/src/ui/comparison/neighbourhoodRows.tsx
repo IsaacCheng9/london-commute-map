@@ -12,6 +12,14 @@ import type { Figure } from "../figure";
 import { airReading, notes } from "../figureInfo";
 import { formatCrimeRank } from "../crime";
 import {
+  formatMedianSpeed,
+  getAmenitiesNote,
+  getBroadbandNote,
+  listBroadband,
+  listShops,
+  roundCount,
+} from "../nearby";
+import {
   floodNote,
   floodReading,
   noiseNote,
@@ -99,22 +107,34 @@ function walksRow(
   return figures.some(Boolean) && { ...row, figures };
 }
 
-function describeBroadbandAndAir(
-  area: NeighbourhoodSummary | undefined,
+const listShopWalks = (area: NeighbourhoodSummary): readonly Walk[] =>
+  listShops(area).map(([key, label, mins]) => [key, formatWalk(mins), label]);
+
+/** Read a figure from each area, and leave out the row if none has one. */
+function figuresRow(
+  row: Omit<Row, "figures">,
+  columns: readonly Column[],
+  read: (area: NeighbourhoodSummary) => Figure | null,
+): Row | false {
+  const figures = columns.map(({ exp }) =>
+    exp?.neighbourhood ? read(exp.neighbourhood) : null,
+  );
+  return figures.some(Boolean) && { ...row, figures };
+}
+
+/** Write every share in the same order, as only the row's label names them. */
+function describeBroadband(
+  area: NeighbourhoodSummary,
+  speeds: readonly string[],
 ): Figure | null {
-  const { gigabitPct, medianDownloadMbps = 0, no2Ugm3 } = area ?? {};
-  const hasSpeed = Number.isFinite(medianDownloadMbps) && medianDownloadMbps > 0;
-  const gigabit = Number.isFinite(gigabitPct) ? `${gigabitPct}%` : null;
-  const speed = hasSpeed
-    ? `${medianDownloadMbps.toLocaleString("en-GB")} Mbps`
-    : null;
-  const air = airReading("no2", no2Ugm3);
-  if (gigabit === null && speed === null && air === null) return null;
-  const broadband =
-    gigabit !== null && speed !== null
-      ? `${gigabit} (${speed})`
-      : (gigabit ?? speed ?? "\u2014");
-  return { value: `${broadband} \u00b7 ${air ?? "\u2014"}` };
+  const shares = new Map(listBroadband(area));
+  const median = formatMedianSpeed(area);
+  if (shares.size === 0 && !median) return null;
+  const pct30 = shares.get("30 Mbps");
+  return {
+    value: speeds.map((speed) => shares.get(speed) ?? "\u2014").join(" / "),
+    sub: [pct30 && `30 Mbps ${pct30}`, median].filter(Boolean).join(" \u00b7 "),
+  };
 }
 
 function describeNoiseAndFlood(
@@ -129,19 +149,24 @@ function describeNoiseAndFlood(
   };
 }
 
-const hasNoise = (columns: readonly Column[]): boolean =>
-  columns.some(({ exp }) => exp?.neighbourhood?.noiseDb !== undefined);
+/** Tell whether the data has a figure, even one that is unknown here. */
+const hasFigure = (
+  columns: readonly Column[],
+  key: keyof NeighbourhoodSummary,
+): boolean =>
+  columns.some(({ exp }) => exp?.neighbourhood?.[key] !== undefined);
 
 /** Explain most of the group's figures in one note. */
 export function getNeighbourhoodNote(columns: readonly Column[]): string {
-  const hasSpeed = columns.some(
-    ({ exp }) => (exp?.neighbourhood?.medianDownloadMbps ?? 0) > 0,
-  );
+  const areas = columns.flatMap(({ exp }) => exp?.neighbourhood ?? []);
+  // Explain a figure if any of the areas has it.
+  const all: NeighbourhoodSummary = Object.assign({}, ...areas);
   return [
-    notes.amenities,
-    notes.broadband + (hasSpeed ? notes.speed : ""),
+    getAmenitiesNote(all),
+    ...(areas.some(({ goingOut }) => goingOut) ? [notes.goingOut] : []),
+    getBroadbandNote(all),
     notes.no2,
-    ...(hasNoise(columns) ? [noiseNote, floodNote] : []),
+    ...(hasFigure(columns, "noiseDb") ? [noiseNote, floodNote] : []),
   ].join("\n\n");
 }
 
@@ -157,9 +182,10 @@ export function listNeighbourhoodRows(
     .find(Boolean);
   const schoolLabel =
     describeSchool(schoolWalks, schoolKey)?.label ?? "School";
-  const broadbandAndAir = columns.map(({ exp }) =>
-    describeBroadbandAndAir(exp?.neighbourhood),
-  );
+  const hasStores = hasFigure(columns, "convenienceWalkMins");
+  const speeds = hasFigure(columns, "broadband100Pct")
+    ? ["Gigabit", "100 Mbps"]
+    : ["Gigabit"];
 
   return [
     columns.some(({ exp }) => exp?.crime) && {
@@ -180,15 +206,44 @@ export function listNeighbourhoodRows(
       }),
     },
     walksRow(
-      { metric: "amenities", label: "Park / Shop / Gym" },
+      {
+        metric: "amenities",
+        label: hasStores ? "Park / Gym" : "Park / Shop / Gym",
+      },
       columns,
-      ["parkWalkMins", "supermarketWalkMins", "gymWalkMins"],
-      ({ parkWalkMins, supermarketWalkMins, gymWalkMins }) => [
-        ["park", formatWalk(parkWalkMins), "Park"],
-        ["shop", formatWalk(supermarketWalkMins), "Shop"],
-        ["gym", formatWalk(gymWalkMins), "Gym"],
+      hasStores
+        ? ["parkWalkMins", "gymWalkMins"]
+        : ["parkWalkMins", "supermarketWalkMins", "gymWalkMins"],
+      (area) => [
+        ["park", formatWalk(area.parkWalkMins), "Park"],
+        ...(hasStores ? [] : listShopWalks(area)),
+        ["gym", formatWalk(area.gymWalkMins), "Gym"],
       ],
       getPlaces,
+    ),
+    // Four times in one cell would be hard to tell apart.
+    walksRow(
+      { metric: "shops", label: "Supermarket / Convenience store" },
+      columns,
+      ["convenienceWalkMins"],
+      listShopWalks,
+      getPlaces,
+    ),
+    figuresRow(
+      {
+        metric: "going-out",
+        label: "Pubs / Restaurants / Caf\u00e9s",
+        hint: "within 15 min",
+      },
+      columns,
+      ({ goingOut }) =>
+        goingOut
+          ? {
+              value: [goingOut.pubs, goingOut.restaurants, goingOut.cafes]
+                .map(roundCount)
+                .join(" / "),
+            }
+          : null,
     ),
     walksRow(
       {
@@ -221,12 +276,20 @@ export function listNeighbourhoodRows(
       },
       getPlaces,
     ),
-    broadbandAndAir.some(Boolean) && {
-      metric: "broadband-air",
-      label: "Gigabit / Air (NO\u2082)",
-      figures: broadbandAndAir,
-    },
-    hasNoise(columns) && {
+    figuresRow(
+      { metric: "broadband", label: speeds.join(" / ") },
+      columns,
+      (area) => describeBroadband(area, speeds),
+    ),
+    figuresRow(
+      { metric: "air", label: "Air (NO\u2082)" },
+      columns,
+      ({ no2Ugm3 }) => {
+        const value = airReading("no2", no2Ugm3);
+        return value ? { value } : null;
+      },
+    ),
+    hasFigure(columns, "noiseDb") && {
       metric: "noise-flood",
       label: "Road & rail noise / Flood risk",
       empty: "Unavailable",

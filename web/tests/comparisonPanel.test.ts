@@ -1338,11 +1338,15 @@ describe("ComparisonPanel", () => {
     expect(amenityCells[0]?.textContent).toBe("4m / 2m / 6m");
     expect(amenityCells[1]?.textContent).toBe("<1m / 3m / 4m");
 
-    const broadbandCells = [
-      ...tray.querySelectorAll('tr[data-metric="broadband-air"] td'),
-    ];
-    expect(broadbandCells[0]?.textContent).toBe("92% \u00b7 22.4 \u00b5g/m\u00b3 (Above WHO guideline)");
-    expect(broadbandCells[1]?.textContent).toBe("91% (145 Mbps) \u00b7 24.5 \u00b5g/m\u00b3 (Above WHO guideline)");
+    const cells = (metric: string) =>
+      [...tray.querySelectorAll(`tr[data-metric="${metric}"] td`)].map(
+        (cell) => cell.textContent,
+      );
+    expect(cells("broadband")).toEqual(["92%", "91%145 Mbps median"]);
+    expect(cells("air")).toEqual([
+      "22.4 \u00b5g/m\u00b3 (Above WHO guideline)",
+      "24.5 \u00b5g/m\u00b3 (Above WHO guideline)",
+    ]);
 
     const quickRow = tray.querySelector('tr[data-metric="quick-trips"]')!;
     expect(quickRow.querySelector("th")?.textContent).toBe(
@@ -1429,7 +1433,8 @@ describe("ComparisonPanel", () => {
     expect(tray.querySelector('tr[data-metric="amenities"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="rent-trend"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="school-health"]')).toBeNull();
-    expect(tray.querySelector('tr[data-metric="broadband-air"]')).toBeNull();
+    expect(tray.querySelector('tr[data-metric="broadband"]')).toBeNull();
+    expect(tray.querySelector('tr[data-metric="air"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="quick-trips"]')).toBeNull();
     expect(tray.querySelector('tr[data-metric="listings"]')).toBeNull();
 
@@ -1964,7 +1969,7 @@ describe("ComparisonPanel explanations", () => {
     ];
     expect(shown()).toEqual(closed);
     expect(group("Neighbourhood").textContent).toBe(
-      "NeighbourhoodPark / Shop / Gym \u00b7 School / GP / Hospital \u00b7 Gigabit / Air",
+      "NeighbourhoodPark / Shop / Gym \u00b7 School / GP / Hospital \u00b7 Gigabit \u00b7 Air",
     );
     expect(group("Neighbourhood").getAttribute("aria-label")).toBe("Neighbourhood");
     expect(group("Journey").getAttribute("aria-expanded")).toBe("false");
@@ -2034,11 +2039,11 @@ describe("ComparisonPanel explanations", () => {
     panel.dispose();
   });
 
-  it("explains Mbps only when a speed is shown", () => {
+  it("explains the median speed only when one is shown", () => {
     const { panel, button } = mount(145);
     expect(
       button("group-Neighbourhood")?.getAttribute("aria-description"),
-    ).toContain(notes.broadband + notes.speed);
+    ).toContain(notes.broadband + notes.median);
     panel.dispose();
   });
 

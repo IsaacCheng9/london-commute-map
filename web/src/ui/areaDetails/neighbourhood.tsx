@@ -11,6 +11,15 @@ import type {
 import { Explain } from "../explain";
 import { airReading, notes } from "../figureInfo";
 import {
+  describeSpeeds,
+  formatMedianSpeed,
+  getAmenitiesNote,
+  getBroadbandNote,
+  listShops,
+  roundCount,
+  type NearbyWalk,
+} from "../nearby";
+import {
   floodNote,
   floodReading,
   noiseNote,
@@ -45,20 +54,38 @@ const join = (...parts: readonly (string | false | null)[]): string =>
   parts.filter(Boolean).join(SEPARATOR);
 
 function getAmenities(area: NeighbourhoodSummary): AreaRow {
-  const walks = [
+  const walks: readonly NearbyWalk[] = [
     ["park", "Park", area.parkWalkMins],
-    ["shop", "Shop", area.supermarketWalkMins],
+    ...listShops(area),
     ["gym", "Gym", area.gymWalkMins],
-  ] as const;
+  ];
   return {
     key: "amenities",
     label: "Amenities",
-    note: notes.amenities,
-    value: walks.flatMap(([place, label, mins = -1]) =>
-      Number.isFinite(mins) && mins >= 0
-        ? [{ place, text: `${label} ${formatPlaceMins(mins)}` }]
-        : [],
+    note: getAmenitiesNote(area),
+    value: walks.flatMap(([place, label, mins]) =>
+      mins === undefined
+        ? []
+        : [{ place, text: `${label} ${formatPlaceMins(mins)}` }],
     ),
+  };
+}
+
+function getGoingOut({ goingOut }: NeighbourhoodSummary): AreaRow {
+  const count = (places: number, name: string) =>
+    `${roundCount(places)} ${name}${places === 1 ? "" : "s"}`;
+  const { pubs = 0, restaurants = 0, cafes = 0 } = goingOut ?? {};
+  const counts = join(
+    count(pubs, "pub"),
+    count(restaurants, "restaurant"),
+    count(cafes, "caf\u00e9"),
+  );
+  const isEmpty = pubs + restaurants + cafes === 0;
+  return {
+    key: "going-out",
+    label: "15-Minute Walk",
+    note: notes.goingOut,
+    value: !goingOut ? "" : isEmpty ? "No pubs, restaurants or caf\u00e9s" : counts,
   };
 }
 
@@ -100,18 +127,14 @@ function getServices(
   };
 }
 
-function getBroadband({
-  gigabitPct = -1,
-  medianDownloadMbps = 0,
-}: NeighbourhoodSummary): AreaRow {
-  const hasSpeed = Number.isFinite(medianDownloadMbps) && medianDownloadMbps > 0;
+function getBroadband(area: NeighbourhoodSummary): AreaRow {
   return {
     key: "broadband",
     label: "Broadband",
-    note: notes.broadband + (hasSpeed ? notes.speed : ""),
+    note: getBroadbandNote(area),
     value: join(
-      gigabitPct >= 0 && gigabitPct <= 100 && `Gigabit ${gigabitPct}%`,
-      hasSpeed && `${medianDownloadMbps.toLocaleString("en-GB")} Mbps median`,
+      ...describeSpeeds(area),
+      formatMedianSpeed(area),
     ),
   };
 }
@@ -153,6 +176,7 @@ function getFlood({ floodPct }: NeighbourhoodSummary): AreaRow {
 function listRows(area: NeighbourhoodSummary, schoolKey: SchoolKey): AreaRow[] {
   return [
     getAmenities(area),
+    getGoingOut(area),
     getServices(area, schoolKey),
     getBroadband(area),
     getAir(area),

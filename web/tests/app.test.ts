@@ -13,6 +13,7 @@ import {
   type RouteLineFeatureCollection,
   type RouteStopFeatureCollection,
 } from "../src/map/mapController";
+import { describeArea } from "../src/map/areaDescription";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
   ControlPanel,
@@ -8306,22 +8307,32 @@ describe("station access mode and max access time app wiring", () => {
 
     await import("../src/main");
     const initReq = next("INIT");
+    const areaFigures = {
+      h3Indexes: [h3Index, "a", "b"],
+      schoolWalkMins: { good_any: Uint8Array.of(3, 30, 30) },
+    };
     await reply({
       type: "INIT_READY",
       requestId: initReq.requestId,
       engineSource: "demo",
+      areaFigures,
     });
     await route();
     listeners.get("style.load")?.({});
 
     clickMap();
     const q = next("EXPLAIN_HEX");
+    const explanation = engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB);
     await reply({
       type: "EXPLAIN_RESULT",
       requestId: q.requestId,
-      explanation: engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB),
+      explanation,
     });
 
+    const { crime } = explanation;
+    const sentence = describeArea(areaFigures, q.h3Index, "good_any", crime);
+    expect(sentence).not.toBe("");
+    expect(el(".area-answer__stands-out").textContent).toBe(`${sentence}.`);
     expect(el(".inspector-card__area").textContent).toContain("AL10");
     expect(el(".inspector-tax").textContent).toContain("Council Tax (Band D)");
     // Hatfield is outside the fare zones, but its trains take contactless.
