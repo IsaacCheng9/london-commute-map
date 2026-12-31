@@ -113,6 +113,10 @@ describe("current home storage", () => {
   it("reads back a saved home and ignores anything malformed", () => {
     store(hatfield);
     expect(readCurrentHome()).toEqual(hatfield);
+    // Homes saved under a bus stop's full name keep it.
+    const stop = { ...hatfield, label: "Goodge Street Station (Bus)" };
+    store(stop);
+    expect(readCurrentHome()).toEqual(stop);
     store({ ...hatfield, housingGbp: "650" });
     expect(readCurrentHome()?.housingGbp).toBeNull();
     store({ ...hatfield, housingGbp: -1 });

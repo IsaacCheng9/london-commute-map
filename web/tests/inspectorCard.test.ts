@@ -427,6 +427,25 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     expect(metricBlock?.[1]).toMatch(/\bgrid-row\s*:\s*span\s+3\b/);
   });
 
+  it("uses the short name, and says that the walk is to a bus stop", () => {
+    const onSetHome = vi.fn();
+    const root = document.createElement("aside");
+    const args = [undefined, undefined, undefined, undefined, { onSetHome }] as const;
+    const card = new HexInspectorCard(root, () => {}, ...args);
+    const details = makeExplanation({ bestStationName: "Goodge Street Station (Bus)" });
+    card.render(details, "p90", "morning", PIN_A, null, "wasm");
+    expect(root.querySelector("h2")!.textContent).toBe("Goodge Street");
+    expect(root.querySelector(".inspector-card__meta")!.textContent).toContain(
+      `${details.walkMins} min walk to the bus stop`,
+    );
+    // The steps still name the stop itself.
+    expect(root.querySelector(".leg-item")!.textContent).toContain(
+      "Walk to Goodge Street Station (Bus)",
+    );
+    root.querySelector<HTMLButtonElement>(".home-link--set")!.click();
+    expect(onSetHome).toHaveBeenCalledWith(details.h3Index, "Goodge Street");
+  });
+
   it("renders a bus route leg with the .mode-tag--bus badge and preserves bus stop names", async () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
@@ -448,7 +467,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
 
     card.render(exp, "p90", "morning", PIN_A, null, "wasm");
     expect(container.querySelector(".inspector-card__title")?.textContent).toBe(
-      "Dalston Junction (Bus)",
+      "Dalston Junction",
     );
 
     const busTag = container.querySelector(".mode-tag--bus");

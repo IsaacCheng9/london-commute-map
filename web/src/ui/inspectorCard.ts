@@ -2,6 +2,7 @@ import {
   airConditioningNote,
   buildAirConditioningLine,
 } from "./airConditioning";
+import { isBusStop, tidyAreaName } from "./areaName";
 import { buildCrowdingLine, crowdingNote } from "./crowding";
 import type { AreaDetailsView } from "../app/areaDetails";
 import type { LineStatuses } from "../app/statusPills";
@@ -417,13 +418,16 @@ export class HexInspectorCard {
     const title = make(
       "h2",
       `inspector-card__title${loading ? " loading-mark" : ""}`,
-      loading ? LOADING : (details.bestStationName ?? "No route available"),
+      loading
+        ? LOADING
+        : tidyAreaName(details.bestStationName ?? "No route available"),
     );
     const names = getAreaNames(view);
     const zone = formatHomeZone(details);
+    const stop = isBusStop(details.bestStationName) ? "the bus stop" : "station";
     const access = isShownWalkOnly(view)
       ? `direct walk${homebound ? " home" : ""}`
-      : `${accessMode} ${homebound ? "home" : "to station"}`;
+      : `${accessMode} ${homebound ? "home" : `to ${stop}`}`;
     const meta = make(
       "div",
       "inspector-card__meta",
@@ -480,10 +484,11 @@ export class HexInspectorCard {
     const { view } = this;
     const { h3Index, bestStationName } = view.details;
     // A route that is only a walk names the workplace, not a station here.
-    const station = isShownWalkOnly(view) ? undefined : bestStationName;
+    const station =
+      !isShownWalkOnly(view) && bestStationName && tidyAreaName(bestStationName);
     this.actions.onSetHome(
       h3Index,
-      station ?? getAreaNames(view)[0] ?? "This area",
+      station || (getAreaNames(view)[0] ?? "This area"),
     );
     this.focus(".home-line > .home-link");
   }

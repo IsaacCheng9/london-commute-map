@@ -4450,7 +4450,7 @@ describe("station access mode and max access time app wiring", () => {
     });
     expect(el("#inspector-card").hidden).toBe(false);
     expect(el("#inspector-card .inspector-card__title").textContent).toBe(
-      "Dalston Junction (Bus)",
+      "Dalston Junction",
     );
     expect(el("#inspector-card .mode-tag--bus").textContent).toBe("Bus");
 
@@ -6449,7 +6449,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
     el(".comparison-toggle").click();
     expect(el(".comparison-col__select").textContent).toBe(
-      "Dalston Junction (Bus)",
+      "Dalston Junction",
     );
     expect(el('tr[data-metric="access"] .mode-tag--bus').textContent).toBe(
       "Bus",
