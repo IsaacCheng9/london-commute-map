@@ -168,11 +168,14 @@ def find_missing_trains(
             name = leg["departurePoint"].get("commonName", "")
             name = re.sub(r"^London (?!Bridge)| Rail Station$", "", name)
             listed.add(f"{name} {leg['departureTime'][11:16]}")
-    if len(listed) < _MIN_TRAINS_LISTED:
-        raise CannotCheckError(f"TfL only listed {len(listed)} trains")
     # Some stations have another name at TfL, so skip any not on the map.
     stations = {train[:-6] for train in trains}
     known = {train for train in listed if train[:-6] in stations}
+    if len(known) < _MIN_TRAINS_LISTED:
+        raise CannotCheckError(
+            f"The map knows the stations of only {len(known)} of the "
+            f"{len(listed)} trains that TfL lists"
+        )
     missing = sorted(known.difference(trains))
     if len(missing) <= _MAX_TRAINS_MISSING * len(known):
         return []

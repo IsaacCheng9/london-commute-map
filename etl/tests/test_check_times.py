@@ -146,6 +146,14 @@ def test_fails_for_missing_trains_but_not_unknown_stations(check: _Check) -> Non
     assert check.run([_journey("08:00")], _answer("A 08:01", "Elsewhere 07:00")) == 0
     assert not check.summary.exists()
 
+    # A train that only runs late on a Saturday doesn't stand in for one.
+    timetable = bytearray(_TIMETABLE.read_bytes())
+    assert timetable[95] == 1
+    timetable[95] = 2
+    (check.folder / "timetable.bin").write_bytes(timetable)
+    assert check.run([_journey("08:00")], _answer("A 08:01")) == 1
+    assert "lacks 1 of 1 trains" in check.summary.read_text()
+
 
 def test_accept_saves_what_both_sides_say_now(
     check: _Check, capsys: pytest.CaptureFixture[str]
@@ -223,6 +231,7 @@ def test_a_cut_off_answer_counts_as_a_refusal(monkeypatch: pytest.MonkeyPatch) -
         ([40, 80], 0),  # Only TfL moved, such as for engineering work.
         ([52, 62], 0),  # Both moved, as when a timetable changes.
         ([52, 57], 5),
+        ([45, 62], 0),  # Both moved the same way, but TfL by more.
         ([52, 40], 12),  # Don't blame the map for TfL's part.
         ([None, 50], check_times._NO_ROUTE),
         ([None, None], 0),
@@ -252,6 +261,9 @@ def test_allows_a_few_missing_trains(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "lacks 7 of 40" in check_times.find_missing_trains(answers, trains[7:])[0]
     with pytest.raises(check_times.CannotCheckError):
         check_times.find_missing_trains([_answer(*trains[1:])], trains)
+    # The map may have changed how it writes the names of stations.
+    with pytest.raises(check_times.CannotCheckError, match="only 0 of the 40"):
+        check_times.find_missing_trains(answers, [f"A (x) 07:{m}" for m in range(60)])
 
 
 def test_asks_for_the_timetables_own_weekday() -> None:
