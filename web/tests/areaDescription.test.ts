@@ -73,6 +73,10 @@ describe("describeArea", () => {
     expect(describeWith({ noise: 45, air: 80, shop: 40, gym: 40 })).toBe(
       "Little road or rail noise, but a long walk to a supermarket or a gym",
     );
+    // With more good than bad, two of the three are good.
+    expect(describeWith({ ...good, shop: 40, gym: 40 })).toBe(
+      "Clean air and little road or rail noise, but a long walk to a supermarket",
+    );
   });
 
   it("says nothing if nothing stands out, or about unknown figures", () => {
