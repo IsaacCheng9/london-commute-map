@@ -2278,6 +2278,40 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     }
   });
 
+  it("gives crime and neighbourhood figures 30 seconds to arrive", async () => {
+    vi.useFakeTimers();
+    try {
+      const assets = makeBinaryAssets();
+      const signals: AbortSignal[] = [];
+      const { complete } = await loadRemoteSnapshots(
+        "https://r2.example.test/v1",
+        async (input, init) => {
+          const url = String(input);
+          if (/crime|neighbourhood/.test(url)) {
+            signals.push(init!.signal!);
+            return new Promise<Response>(() => {});
+          }
+          return url.endsWith("manifest.json")
+            ? Response.json({
+                ...validManifestInput,
+                hasCrime: true,
+                hasNeighbourhood: true,
+                stationAreas: sortedHexes,
+              })
+            : new Response(assets[url]!.slice(0));
+        },
+      );
+      const stopped = () => signals.map((signal) => signal.aborted);
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(stopped()).toEqual([false, false]);
+      await vi.advanceTimersByTimeAsync(1_010);
+      expect(stopped()).toEqual([true, true]);
+      expect(await complete).not.toHaveProperty("crime");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("aborts stalled crime.bin fetch and body reads after timeout without blocking loadRemoteSnapshots", async () => {
     const assets = makeBinaryAssets();
 

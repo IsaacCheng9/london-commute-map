@@ -41,10 +41,12 @@ export const LCMC_BYTES_PER_HEX = 22;
 export const LCMC_MIN_YEAR_MONTH = 2000 * 12;
 export const LCMC_MAX_YEAR_MONTH = 2999 * 12 + 11;
 export const CRIME_FLAG_HIGH_FOOTFALL = 1;
-export const DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS = 8000;
-const DRIVES_TIMEOUT_MS = 20_000;
-/** Allow longer than for crime, as this file is larger and links can need it. */
+// Allow for slow 4G, where these files share the connection with each other and
+// the street map. The page goes without any that take longer.
+export const DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS = 30_000;
+export const DEFAULT_OPTIONAL_NEIGHBOURHOOD_TIMEOUT_MS = 30_000;
 export const OPTIONAL_CYCLES_TIMEOUT_MS = 30_000;
+const DRIVES_TIMEOUT_MS = 20_000;
 export const LCMN_HEADER_BYTES = 16;
 /** Bytes for each area, by file version. */
 export const LCMN_BYTES_PER_HEX: ReadonlyMap<number, number> = new Map([
@@ -72,7 +74,6 @@ export const LCMN_V3_SCHOOL_COLUMNS = [
 export type SchoolColumnV3 = (typeof LCMN_V3_SCHOOL_COLUMNS)[number];
 export const NEIGHBOURHOOD_NO_DATA_U8 = 255;
 export const NEIGHBOURHOOD_NO_DATA_U16 = 65535;
-export const DEFAULT_OPTIONAL_NEIGHBOURHOOD_TIMEOUT_MS = 8000;
 
 export interface TimetableHeader {
   readonly magic: "LCMT";
