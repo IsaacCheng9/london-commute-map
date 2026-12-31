@@ -25,6 +25,7 @@ import {
   type WorkerResponse,
 } from "../src/worker/types";
 import { matchWidth } from "./setup";
+import { moveSlider } from "./moveSlider";
 
 const mapListeners = new Map<string, (event: unknown) => void>();
 let clickedHex = "";
@@ -455,8 +456,7 @@ describe("current home in the app", () => {
   /** Change a setting that needs a new map. */
   function setAccess(mins: number) {
     const slider = el<HTMLInputElement>("#max-access-slider");
-    slider.value = String(mins);
-    slider.dispatchEvent(new Event("input"));
+    moveSlider(slider, mins);
   }
 
   async function searchFor(text: string) {

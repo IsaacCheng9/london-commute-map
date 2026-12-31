@@ -1,8 +1,10 @@
-/** What the filters can change. */
+/** What every part of the filters is drawn from, and what it can change. */
 import type { AspectKey } from "../../map/areaAspects";
 import type { AreaLimits } from "../../map/areaLimits";
 import type { MapInteractionMode } from "../../map/mapController";
+import type { AppState } from "../../state/appState";
 import type { CurrentHome } from "../../state/currentHome";
+import type { FlatStore } from "../../state/flats";
 import type {
   AccessMode,
   MaxChanges,
@@ -51,4 +53,19 @@ export interface ControlPanelHandlers {
   readonly onAreaLimitsChange?: (limits: AreaLimits) => void;
   readonly onWhatMattersChange?: (matters: readonly AspectKey[]) => void;
   readonly onQuickTripsChange?: (places: readonly PinInput[]) => void;
+}
+
+export interface FilterView {
+  readonly state: AppState;
+  readonly flats?: FlatStore;
+}
+
+export interface FilterProps extends FilterView {
+  readonly handlers: ControlPanelHandlers;
+}
+
+/** Props for a section with controls that the opening screen can borrow. */
+export interface LendingProps extends FilterProps {
+  /** Leave those controls out, as they are on the opening screen for now. */
+  readonly isLent: boolean;
 }

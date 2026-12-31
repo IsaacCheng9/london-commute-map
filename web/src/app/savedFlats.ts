@@ -4,7 +4,6 @@ import { getHomeHex } from "../state/currentHome";
 import { FlatStore, createFlat, type Flat } from "../state/flats";
 import { tidyAreaName } from "../ui/areaName";
 import { openFlatDialog, type FlatDialogHandlers } from "../ui/flatDialog";
-import type { FlatsSection } from "../ui/flatsSection";
 import type { SearchPlace } from "../ui/search/places";
 import type { HexExplanation } from "../worker/types";
 import { state, type SetState } from "./store";
@@ -107,6 +106,7 @@ export function createSavedFlats({
   }
 
   return {
+    store: flatStore,
     addFlatIn,
     getFlatsIn,
     get compared(): readonly Flat[] {
@@ -134,6 +134,5 @@ export function createSavedFlats({
       flatStore.refresh();
       showFlats();
     },
-    refreshList: (list?: FlatsSection): void => list?.update(flatStore),
   };
 }

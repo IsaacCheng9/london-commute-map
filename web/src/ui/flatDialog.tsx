@@ -239,7 +239,7 @@ export function openFlatDialog(
   place: Pick<Flat, "lat" | "lng"> | undefined,
   handlers: FlatDialogHandlers,
 ): void {
-  const dialog = showDialog(
+  const { dialog } = showDialog(
     document.body,
     {
       className: "flat-dialog",

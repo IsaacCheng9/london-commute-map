@@ -198,29 +198,10 @@ let dismiss: (() => void) | undefined;
 export const closeTip = (): void => dismiss?.();
 
 /** Keep the description available to screen readers even before focus. */
-export const describeNote = (name: string | null, note: string) => ({
+export const describeNote = (name: string, note: string) => ({
   "aria-label": "Explain " + name,
   "aria-description": note,
 });
-
-/** Add a button after a label that explains it. */
-export function explain(
-  label: HTMLElement,
-  text: string,
-  name = label.textContent,
-): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "figure-info";
-  for (const [key, value] of Object.entries(describeNote(name, text))) {
-    button.setAttribute(key, value);
-  }
-  // Name only roles that allow it, so they are not read as "P50 Explain P50".
-  if (label.matches("h2, h3, th")) label.setAttribute("aria-label", label.textContent ?? "");
-  label.append(button);
-  attachNote(button);
-  return button;
-}
 
 /** Open a button's own description as a note beside it. */
 export function attachNote(button: HTMLButtonElement): void {

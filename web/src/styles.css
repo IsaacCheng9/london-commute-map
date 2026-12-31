@@ -837,10 +837,6 @@ body {
   min-width: 0;
 }
 
-.quick-trips__row[hidden] {
-  display: none;
-}
-
 .current-home__details {
   display: grid;
   gap: 4px;
@@ -1179,7 +1175,7 @@ body {
   text-overflow: ellipsis;
 }
 
-.area-limits__fields:not([hidden]) {
+.area-limits__fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px 10px;
@@ -4414,7 +4410,7 @@ select:focus-visible {
   }
 
   /* Give each choice a full row, as 16px text needs more than half of one. */
-  .area-limits__fields:not([hidden]) {
+  .area-limits__fields {
     grid-template-columns: 1fr;
   }
 

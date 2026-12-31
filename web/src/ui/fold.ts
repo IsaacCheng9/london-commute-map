@@ -1,27 +1,5 @@
 const OPEN_FOLDS_STORAGE_KEY = "lcm.openSections.v1";
 
-export interface FoldParts {
-  /** Show a one-line summary while the section is closed. */
-  readonly line?: string;
-  readonly content: readonly (Node | string)[];
-}
-
-/** Build a section that opens and closes, using the browser's own controls. */
-export function buildFold(
-  title: string,
-  { line = "", content }: FoldParts,
-  headingTag: "h2" | "h3" | "h4" = "h3",
-): HTMLDetailsElement {
-  const fold = document.createElement("details");
-  fold.className = "fold";
-  fold.innerHTML = `<summary class="fold__summary"><${headingTag} class="inspector-section__title"></${headingTag}><strong class="fold__value"></strong><span class="fold__line"></span></summary><div class="fold__body"></div>`;
-  const parts = fold.firstElementChild!.children;
-  parts[0]!.textContent = title;
-  parts[2]!.textContent = line;
-  fold.querySelector(".fold__body")!.append(...content);
-  return fold;
-}
-
 /** Open every section around a field, as a closed one keeps it from focus. */
 export function openFoldsAround(field: Element): void {
   let fold = field.closest("details");

@@ -7,6 +7,7 @@ import {
   type WorkerResponse,
 } from "../src/worker/types";
 import { matchWidth } from "./setup";
+import { moveSlider } from "./moveSlider";
 
 const flyTo = vi.hoisted(() => vi.fn());
 vi.mock("../src/map/mapController", () => ({
@@ -44,11 +45,8 @@ const press = (key: string) => {
   document.activeElement!.dispatchEvent(event);
   return event;
 };
-const slide = (id: string, value: string) => {
-  const slider = el<HTMLInputElement>(id);
-  slider.value = value;
-  slider.dispatchEvent(new Event("input", { bubbles: true }));
-};
+const slide = (id: string, value: number) =>
+  moveSlider(el<HTMLInputElement>(id), value);
 const answer = (body: unknown) =>
   vi.fn(async () => ({ ok: true, status: 200, json: async () => body }));
 
@@ -203,8 +201,8 @@ describe("opening screen", () => {
   it("never asks for King's Cross when another choice comes first", async () => {
     await startApp();
     button("Canary Wharf").click();
-    slide("#cutoff-slider", "45");
-    slide("#rent-slider", "1800");
+    slide("#cutoff-slider", 45);
+    slide("#rent-slider", 1800);
     button("2-bed").click();
     await finishLoading();
     button("Show the map").click();
