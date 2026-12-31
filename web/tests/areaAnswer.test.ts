@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import type { AreaDetailsView } from "../src/app/areaDetails";
-import type { HexExplanation, ResolvedPin, RouteLeg } from "../src/worker/types";
+import type {
+  AreaFigures,
+  HexExplanation,
+  ResolvedPin,
+  RouteLeg,
+} from "../src/worker/types";
 import { TestCard } from "./areaCard";
 
 const pin = (label: string): ResolvedPin => ({
@@ -45,7 +50,7 @@ const limits = {
   pending: false,
 };
 
-/** Read the three lines above the figures. */
+/** Read the lines above the figures. */
 function answer(
   details: Partial<HexExplanation> = {},
   view: Partial<AreaDetailsView> = {},
@@ -61,6 +66,7 @@ function answer(
     commute: read("commute"),
     cost: read("cost"),
     limits: read("limits"),
+    standsOut: read("stands-out"),
     isMissed: root.querySelector(".area-answer__limits.is-missed") !== null,
   };
 }
@@ -261,5 +267,54 @@ describe("the answer above an area's figures", () => {
     expect(cost).toBe("Loading\u2026");
     expect(text).toBe("\u00a0");
     expect(root.querySelector(".is-met, .is-missed")).toBeNull();
+  });
+});
+
+describe("what stands out about an area", () => {
+  const column = (mine: number, others: number) =>
+    Uint8Array.of(mine, ...Array<number>(10).fill(others));
+  // Compare the area with ten others that only differ in their schools.
+  const areaFigures: AreaFigures = {
+    h3Indexes: [leyton.h3Index, ..."abcdefghij"],
+    parkWalkMins: column(15, 15),
+    schoolWalkMins: { good_any: column(3, 15), outstanding_any: column(40, 15) },
+  };
+  const plain: AreaFigures = { ...areaFigures, schoolWalkMins: {} };
+
+  it("comes after the commute, cost and limits, and follows the chosen school", () => {
+    const { root, standsOut } = answer({}, { areaFigures });
+    expect(standsOut).toBe("A good school close by.");
+    expect(root.querySelector(".area-answer")!.lastElementChild!.className).toBe(
+      "area-answer__stands-out",
+    );
+    expect(
+      answer({}, { areaFigures, schoolKey: "outstanding_any" }).standsOut,
+    ).toBe("A long walk to an outstanding school.");
+  });
+
+  it("counts the area's crime", () => {
+    const crime = {
+      residentialRatePer1k: 9,
+      totalRatePer1k: 9,
+      violenceRatePer1k: 1,
+      asbOrderRatePer1k: 1,
+      burglaryRobberyRatePer1k: 1,
+      vehicleRatePer1k: 1,
+      percentileRank: 5,
+      highFootfall: false,
+      monthsCovered: 12,
+      latestYearMonth: 2026 * 12 + 9,
+    };
+    expect(answer({ crime }, { areaFigures: plain }).standsOut).toBe(
+      "Lower crime than most of the map.",
+    );
+  });
+
+  it("is left out if nothing stands out or is known yet", () => {
+    for (const figures of [plain, null, undefined]) {
+      expect(answer({}, { areaFigures: figures }).standsOut).toBeUndefined();
+    }
+    // Its crime isn't known while it loads, so the words could still change.
+    expect(answer({ loading: true }, { areaFigures }).standsOut).toBeUndefined();
   });
 });

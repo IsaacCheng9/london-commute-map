@@ -273,7 +273,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 ### Area Details and the Map's Card
 
-- The answer comes first: the time on a typical and a bad day, the monthly cost, and whether the area fits your limits or how far over it is. It also says if a commute needs a drive, including the shorter of two. Everything else is in `Commute`, `Monthly cost`, `Neighbourhood` and `Quick Trips`, which say their main figure while closed.
+- The answer comes first: the time on a typical and a bad day, the monthly cost, and whether the area fits your limits or how far over it is. It also says if a commute needs a drive, including the shorter of two. A last sentence says what stands out against the rest of the map, such as `A park close by, but a long walk to a gym`, and is left out if nothing does. The comparison leaves it out too, because its columns are too narrow. Everything else is in `Commute`, `Monthly cost`, `Neighbourhood` and `Quick Trips`, which say their main figure while closed.
 - If the worker is busy, an area opens with the figures already on the map and says `Loading…` for the rest.
 - The map's card tells first-time visitors to choose an area. Once they have, it counts the areas that fit the limits instead.
 - A printed page opens every section and leaves out the buttons.

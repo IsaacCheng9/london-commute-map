@@ -2,7 +2,11 @@
 import { cellToLatLng } from "h3-js";
 import { meetsOtherLimits } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
-import { MAX_COMPARED_HEXES, cleanQuickTripName } from "../state/appState";
+import {
+  MAX_COMPARED_HEXES,
+  cleanQuickTripName,
+  type AppState,
+} from "../state/appState";
 import type { FlatStore } from "../state/flats";
 import type { AnswerLimits } from "../ui/areaDetails/answerText";
 import type { HomeView } from "../ui/homeComparison";
@@ -59,6 +63,8 @@ export interface AreaDetailsView {
   readonly limits: AnswerLimits;
   readonly lineStatuses?: LineStatuses;
   readonly schoolKey: SchoolKey;
+  /** Every area's figures, to say what stands out about this one. */
+  readonly areaFigures?: AppState["areaFigures"];
   readonly travel: TravelOptions;
   readonly home: HomeView;
   /** Undefined while it loads, and null if there is nothing to chart. */
@@ -353,6 +359,7 @@ export function createAreaDetails({
       limits: getLimits(details.h3Index),
       lineStatuses: getLineStatuses(),
       schoolKey: state.schoolKey,
+      areaFigures: state.areaFigures,
       travel: state,
       home: state,
       commuteByTime: getCommuteByTime(),

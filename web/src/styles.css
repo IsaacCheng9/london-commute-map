@@ -1717,6 +1717,11 @@ body {
   font-weight: 600;
 }
 
+.area-answer__stands-out {
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+}
+
 /* The words say the same, so keep the marks from screen readers. */
 .area-answer__limits.is-met::before {
   content: "\2713\00a0" / "";

@@ -1,5 +1,6 @@
 /** Answer first: the main facts about an area, above all of its figures. */
 import type { AreaDetailsView } from "../../app/areaDetails";
+import { describeArea } from "../../map/areaDescription";
 import { classNames } from "../classNames";
 import {
   describeCommute,
@@ -27,8 +28,14 @@ export function Answer({
   readonly view: AreaDetailsView;
   readonly costs: AreaCosts;
 }) {
-  const { loading } = view.details;
+  const { areaFigures, schoolKey } = view;
+  const { loading, h3Index, crime } = view.details;
   const limits = describeLimits(view);
+  // Wait for the area's crime, or the words would change as it arrives.
+  const standsOut =
+    !loading &&
+    areaFigures &&
+    describeArea(areaFigures, h3Index, schoolKey, crime);
   return (
     <section className="area-answer">
       <p className="area-answer__commute">
@@ -48,6 +55,7 @@ export function Answer({
           {limits.text}
         </p>
       )}
+      {standsOut && <p className="area-answer__stands-out">{standsOut}.</p>}
     </section>
   );
 }
