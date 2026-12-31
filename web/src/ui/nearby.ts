@@ -42,37 +42,20 @@ export function roundCount(count: number): number {
   return Math.round(count / step) * step;
 }
 
-/** Leave out 30 Mbps where at least this share can get it, as most can. */
-const NEARLY_EVERYONE_PCT = 95;
-
 /** List the share of homes that can get each speed, fastest first. */
 export function listBroadband({
   gigabitPct,
   broadband100Pct,
   broadband30Pct,
 }: NeighbourhoodSummary): readonly (readonly [speed: string, pct: string])[] {
-  // The same share as 100 Mbps would add nothing.
-  const lacks30 =
-    (broadband30Pct ?? 100) < NEARLY_EVERYONE_PCT &&
-    broadband30Pct !== broadband100Pct;
   const shares = [
     ["Gigabit", gigabitPct],
     ["100 Mbps", broadband100Pct],
-    ["30 Mbps", lacks30 ? broadband30Pct : null],
+    ["30 Mbps", broadband30Pct],
   ] as const;
   return shares.flatMap(([speed, pct]) =>
     pct === null || pct === undefined ? [] : [[speed, `${pct}%`] as const],
   );
-}
-
-/** Write each share, naming both speeds once where they have the same one. */
-export function describeSpeeds(area: NeighbourhoodSummary): readonly string[] {
-  const speeds = new Map<string, string>();
-  for (const [speed, pct] of listBroadband(area)) {
-    const faster = speeds.get(pct);
-    speeds.set(pct, faster ? `${faster} and ${speed}` : speed);
-  }
-  return [...speeds].map(([pct, names]) => `${names} ${pct}`);
 }
 
 /** Write the typical download speed, or null if it isn't known. */

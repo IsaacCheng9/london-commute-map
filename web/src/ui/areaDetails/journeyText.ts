@@ -1,6 +1,10 @@
 /** Put a journey, and what can delay it, into words. */
 import type { LineStatuses } from "../../app/statusPills";
-import { nameService } from "../../worker/services";
+import {
+  dropLineName,
+  nameService,
+  splitStop,
+} from "../../worker/services";
 import type {
   HexExplanation,
   ResolvedPin,
@@ -38,6 +42,36 @@ export const describeLegDelays = (leg: RouteLeg): string | null =>
   leg.mode === undefined
     ? null
     : `${nameDelaySource(leg.mode)}: ${leg.cancelRatePct.toFixed(1)}% cancelled \u00b7 ${Number(leg.p90DelayMins.toFixed(1))} min late on a bad day (P90)`;
+
+/** Name a ride's route, without what the label before it already says. */
+export function nameRoute({ mode, routeName }: RouteLeg): string {
+  const name = dropLineName(routeName);
+  const label = mode && `${MODE_LABELS[mode]} `;
+  if (!label || !name.toLowerCase().startsWith(label.toLowerCase())) return name;
+  const rest = name.slice(label.length);
+  return rest[0]!.toUpperCase() + rest.slice(1);
+}
+
+/** Name a stop with what runs there, but without a line that it repeats. */
+function nameStop(stop: string): string {
+  const [place, service] = splitStop(stop);
+  return service ? `${place} (${service})` : stop;
+}
+
+/** Say where a ride goes, or which part of a station a walk is through. */
+export function describeStops({ mode, routeName, fromStop, toStop }: RouteLeg): string {
+  // The walk to a platform names its line, and the walk out only the station.
+  if (routeName === "Station entry") return nameStop(toStop);
+  if (routeName === "Station exit") return toStop;
+  const [from, fromService] = splitStop(fromStop);
+  const [to, toService] = splitStop(toStop);
+  if (mode || from !== to) return `${from} \u2192 ${to}`;
+  if (fromService === toService) return to;
+  // Without both services, only the two ends say which way the walk goes.
+  return fromService && toService
+    ? `${to}: ${fromService} \u2192 ${toService}`
+    : `${nameStop(fromStop)} \u2192 ${nameStop(toStop)}`;
+}
 
 /** Return what is wrong on a ride's line now, or null if nothing is. */
 export function findDisruption(

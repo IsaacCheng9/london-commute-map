@@ -21,7 +21,7 @@ const GOOD_ENOUGH_RANK = 0.7;
 const UNKNOWN_SCORE = 0.5;
 
 export interface WhatMattersRanking {
-  /** Name these, such as 'Quiet streets, A park nearby'. */
+  /** Name these, such as 'Quiet streets, Park'. */
   readonly label: string;
   /** Blend an area's Best match score, where lower is better, with these. */
   readonly blend: (score: number, h3Index: string) => number;

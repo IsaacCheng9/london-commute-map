@@ -149,7 +149,7 @@ describe("commute by time", () => {
   it("says why times are missing", () => {
     // With 40 minutes to travel, every train to arrive by 07:30 is known.
     expect(build(morning({ 450: null, 465: null })).note).toBe(
-      "Minutes from door to door with no delays. No journey found for 07:30 and 07:45.",
+      "Minutes from door to door. No journey found for 07:30 and 07:45.",
     );
     expect(build(morning({ 450: null }, 70)).note).toContain(
       "The map's timetable starts at 06:00, so 07:30 may be missing or look too slow.",
@@ -162,7 +162,7 @@ describe("commute by time", () => {
     );
     expect(note).not.toContain("No journey found");
     expect(build(gaps, { trip: "evening" }).note).toBe(
-      "Minutes from door to door with no delays. No journey found for 19:15 and 19:30.",
+      "Minutes from door to door. No journey found for 19:15 and 19:30.",
     );
     // A gap can hide a journey as long as the area's longest.
     const uneven = build(evening({ 1140: null, 990: 110 }, 80), {
@@ -197,7 +197,7 @@ describe("commute by time", () => {
 
   it("says which commute it shows with two workplaces", () => {
     expect(build(morning({}), { twoWorkplaces: true }).note).toBe(
-      "Minutes from door to door with no delays, for the longer of the two commutes.",
+      "Minutes from door to door, for the longer of the two commutes.",
     );
   });
 

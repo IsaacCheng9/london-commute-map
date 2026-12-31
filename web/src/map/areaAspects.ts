@@ -108,7 +108,7 @@ export const ASPECTS = {
     },
   },
   green: {
-    label: "Green space nearby",
+    label: "Green space",
     find: ({ greenSpacePct: values }) =>
       values && { values, unknown: 255, moreIsBetter: true },
     good: { form: "plain", words: "lots of green space", limit: 20 },
@@ -117,12 +117,12 @@ export const ASPECTS = {
     figure: { name: "green space", format: (pct) => `${pct}% green space` },
   },
   parks: {
-    label: "A park nearby",
+    label: "Park",
     find: (figures) => walk(figures.parkWalkMins),
     ...walkTo("a park"),
   },
   schools: {
-    label: "A school nearby",
+    label: "School",
     find: ({ schoolWalkMins }, school) => {
       const key = findSchoolKey(schoolWalkMins, school);
       return key && walk(schoolWalkMins[key]);
@@ -130,12 +130,12 @@ export const ASPECTS = {
     ...walkTo(describeSchoolKind),
   },
   supermarket: {
-    label: "A supermarket nearby",
+    label: "Supermarket",
     find: (figures) => walk(figures.supermarketWalkMins),
     ...walkTo("a supermarket"),
   },
   gym: {
-    label: "A gym nearby",
+    label: "Gym",
     find: (figures) => walk(figures.gymWalkMins),
     ...walkTo("a gym"),
   },

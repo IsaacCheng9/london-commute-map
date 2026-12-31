@@ -39,7 +39,7 @@ describe("rankWhatMatters", () => {
     );
     expect(rank("quiet", "gym").explain("poor")).toBe("58 dB");
     expect(rank("quiet", "gym").label).toBe("Quiet streets");
-    expect(rank("quiet", "parks").label).toBe("Quiet streets, A park nearby");
+    expect(rank("quiet", "parks").label).toBe("Quiet streets, Park");
   });
 
   it("treats the best areas alike, so that remote ones don't win", () => {
@@ -51,7 +51,7 @@ describe("rankWhatMatters", () => {
 
   it("puts areas with more green space first", () => {
     const { label, blend, explain } = rank("green");
-    expect(label).toBe("Green space nearby");
+    expect(label).toBe("Green space");
     expect(blend(0.5, "best")).toBeCloseTo(0.3);
     expect(blend(0.5, "worst")).toBeCloseTo(0.7);
     expect(blend(0.5, "none")).toBeCloseTo(0.5);
