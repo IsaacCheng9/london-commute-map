@@ -1243,9 +1243,6 @@ impl<'a> Search<'a> {
     /// Turn the minute found for each stop on a simulated day into how long the
     /// planned journey takes. That is the arrival at work, or on the way back,
     /// the mirrored minute of getting home.
-    ///
-    /// Never inline this, as Chrome then runs the whole search 7% slower.
-    #[inline(never)]
     fn count_mins(&self, found: &mut [u16]) {
         for (stop, found) in found.iter_mut().enumerate() {
             let (leave, arrive) = (self.leave[stop], self.arrive[stop]);
