@@ -78,8 +78,9 @@ const MAX_REMOTE_CACHE_ENTRIES = 64;
 
 /**
  * Suggest known places at once and postcodes after a pause in typing, and
- * search OpenStreetMap only when asked. This says that the view has changed
- * before calling any handler, as those can look at the page.
+ * search OpenStreetMap only when asked. Every public method that changes what
+ * shows must end with updateView(), or the page keeps showing the old view.
+ * Only a call to a handler comes after that, as handlers can look at the page.
  */
 export class Searcher {
   private readonly customDebounceMs?: number;
@@ -88,8 +89,7 @@ export class Searcher {
   private readonly fetchImpl: typeof fetch;
   private readonly remoteCache = new Map<string, readonly SearchPlace[]>();
 
-  public view = EMPTY_VIEW;
-
+  private latestView = EMPTY_VIEW;
   private query = "";
   private adding: AddedPlace | null = null;
   private feedback: string | null = null;
@@ -119,6 +119,10 @@ export class Searcher {
       asNonEmptyString(options.nominatimUrl) ?? resolveDefaultNominatimUrl();
     this.fetchImpl =
       options.fetchImpl ?? ((...args) => globalThis.fetch(...args));
+  }
+
+  public get view(): SearchView {
+    return this.latestView;
   }
 
   public updateContext(context: {
@@ -298,7 +302,7 @@ export class Searcher {
     // Keep a closed list as it was. The button just pressed in it still has
     // the focus, which tells the app that the choice came from a search.
     const list = isOpen ? this.describeList() : this.view.list;
-    this.view = { query, adding, feedback, isOpen, list };
+    this.latestView = { query, adding, feedback, isOpen, list };
     this.onChange();
   }
 
