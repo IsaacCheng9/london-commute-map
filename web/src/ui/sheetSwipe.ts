@@ -53,6 +53,8 @@ export interface SheetSwipeDismissHandle {
    * and drop it if the drag is aborted.
    */
   holdRedraw(redraw: () => void): boolean;
+  /** Take the taller height or the lower one, as pressing the handle does. */
+  setTall(tall: boolean): void;
   /** Abort any active drag and go back to the lower height. */
   reset(): void;
   /** Abort any active drag and remove all listeners from the sheet element. */
@@ -429,6 +431,7 @@ export function attachSheetSwipeDismiss(
       heldRedraw = redraw;
       return true;
     },
+    setTall,
     reset(): void {
       abortDrag();
       setTall(false);

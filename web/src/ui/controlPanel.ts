@@ -23,7 +23,7 @@ import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
 import { hasLimits } from "./mapKey";
 import { buildParkingRow, formatParkingGbp } from "./parkingRow";
 import { QuickTripsSection } from "./quickTripsSection";
-import { isDefaultShortlistWeights } from "./shortlistPanel";
+import { isDefaultShortlistWeights } from "./topAreas/weights";
 import { buildWalkSpeedRow } from "./walkSpeedRow";
 import {
   DEFAULT_COMMUTE_TIMES,

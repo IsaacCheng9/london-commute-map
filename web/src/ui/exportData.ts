@@ -3,7 +3,7 @@ import { formatParkingGbp } from "./parkingRow";
 import { DEFAULT_RAILCARD, formatRailcard, type Railcard } from "./railcard";
 import type { WhatMattersRanking } from "../map/whatMatters";
 import { formatMaxChanges, type MaxChanges } from "../worker/types";
-import type { ShortlistArea } from "./shortlistPanel";
+import type { ShortlistArea } from "./topAreas/ranking";
 
 export interface ShortlistExportContext {
   readonly workplaceLabel?: string;

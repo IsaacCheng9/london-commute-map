@@ -2,21 +2,24 @@
 import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { notes } from "../src/ui/figureInfo";
+import type { ShortlistPanelViewState } from "../src/ui/topAreas/panel";
+import {
+  buildTopAreasShortlist,
+  type ShortlistArea,
+} from "../src/ui/topAreas/ranking";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
   SHORTLIST_WEIGHT_PRESETS,
-  ShortlistPanel,
-  buildTopAreasShortlist,
   resolveEffectiveShortlistWeights,
-  type ShortlistArea,
-  type ShortlistPanelViewState,
-} from "../src/ui/shortlistPanel";
+} from "../src/ui/topAreas/weights";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
   hubToPinInput,
   type HexCommuteCell,
 } from "../src/worker/types";
+import { moveSlider } from "./moveSlider";
+import { createPanel, makeViewState } from "./topAreasPanel";
 
 function makeCell(
   lat: number,
@@ -40,22 +43,18 @@ function makeCell(
   };
 }
 
-function makeViewState(
-  overrides: Partial<ShortlistPanelViewState> = {},
-): ShortlistPanelViewState {
-  return {
-    cells: [],
-    mode: "p90",
-    maxCutoffMins: 60,
-    maxChanges: null,
-    maxRentGbp: null,
-    rentBedrooms: "1bed",
-    coupleMode: false,
-    loading: false,
-    selectedHexId: null,
-    inspectorOpen: false,
-    ...overrides,
+/** Create a panel that keeps the chosen ranking and limit, as the app does. */
+function createLivePanel(host: HTMLElement) {
+  let view = makeViewState();
+  const update = (patch: Partial<ShortlistPanelViewState>) => {
+    view = { ...view, ...patch };
+    panel.update(view);
   };
+  const panel = createPanel(host, {
+    onSortChange: (sortBy) => update({ sortBy }),
+    onMaxCrimeChange: (maxCrimePer1k) => update({ maxCrimePer1k }),
+  });
+  return { panel, update };
 }
 
 describe("buildTopAreasShortlist", () => {
@@ -1174,8 +1173,7 @@ describe("ShortlistPanel", () => {
 
   it("starts collapsed by default and toggles expand/collapse with accessible attributes", () => {
     const onExpandChange = vi.fn();
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
+    const panel = createPanel(host, {
       onExpandChange,
     });
     panel.update(makeViewState({ cells: sampleCells() }));
@@ -1210,10 +1208,8 @@ describe("ShortlistPanel", () => {
   });
 
   it("starts with Best match, toggles between Cheapest and Fastest sorting, and formats active bedroom rent", () => {
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
-    panel.update(makeViewState({ cells: sampleCells(), rentBedrooms: "1bed" }));
+    const { panel, update } = createLivePanel(host);
+    update({ cells: sampleCells() });
     panel.expand();
 
     const readRows = () =>
@@ -1280,7 +1276,7 @@ describe("ShortlistPanel", () => {
 
     // Switching to 2-bed updates displayed rent and re-ranks under Cheapest.
     cheapestBtn!.click();
-    panel.update(makeViewState({ cells: sampleCells(), rentBedrooms: "2bed" }));
+    update({ rentBedrooms: "2bed" });
     expect(readRows().map((r) => [r.station, r.rent])).toEqual([
       ["Ilford", "\u00a31,700/mo"],
       ["Barking", "\u00a31,850/mo"],
@@ -1292,7 +1288,7 @@ describe("ShortlistPanel", () => {
 
   it("collapses, restores focus to toggle, and invokes onSelectArea with coordinates when a station row is clicked", () => {
     const selected: ShortlistArea[] = [];
-    const panel = new ShortlistPanel(host, {
+    const panel = createPanel(host, {
       onSelectArea: (area) => selected.push(area),
     });
     const cells = sampleCells();
@@ -1319,9 +1315,7 @@ describe("ShortlistPanel", () => {
   });
 
   it("highlights the row matching selectedHexId with .is-selected and clears it when selection changes", () => {
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
+    const panel = createPanel(host);
     const cells = sampleCells();
     const barkingHex = cells[0]!.h3Index;
     const finsburyHex = cells[1]!.h3Index;
@@ -1348,9 +1342,7 @@ describe("ShortlistPanel", () => {
   });
 
   it("omits the walk subtitle fragment when walkMins is missing and renders 0m walk when zero", () => {
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
+    const panel = createPanel(host);
     panel.update(
       makeViewState({
         cells: [
@@ -1391,9 +1383,7 @@ describe("ShortlistPanel", () => {
   });
 
   it("renders Near <station> without walk suffix for approximate cells and omits walk suffix when walkMins > activeMins", () => {
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
+    const panel = createPanel(host);
     panel.update(
       makeViewState({
         cells: [
@@ -1441,9 +1431,7 @@ describe("ShortlistPanel", () => {
   });
 
   it("closes on Escape without clobbering unrelated window Escape listeners and cleans up on dispose", () => {
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
+    const panel = createPanel(host);
     const unrelatedEscape = vi.fn();
     window.addEventListener("keydown", unrelatedEscape);
 
@@ -1498,11 +1486,9 @@ describe("ShortlistPanel", () => {
   });
 
   it("shows loading, empty, inspector-open, and reset states cleanly", () => {
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
+    const { panel, update } = createLivePanel(host);
 
-    panel.update(makeViewState({ cells: [], loading: true }));
+    update({ cells: [], loading: true });
     expect(host.querySelector(".shortlist-toggle")!.textContent).toContain(
       "Top areas",
     );
@@ -1510,9 +1496,7 @@ describe("ShortlistPanel", () => {
       "Updating reachable areas",
     );
 
-    panel.update(
-      makeViewState({ cells: [], loading: false, inspectorOpen: true }),
-    );
+    update({ cells: [], loading: false, inspectorOpen: true });
     expect(host.classList.contains("shortlist-panel--inspector-open")).toBe(
       true,
     );
@@ -1523,7 +1507,7 @@ describe("ShortlistPanel", () => {
       "No station areas match",
     );
 
-    panel.update(makeViewState({ cells: sampleCells(), inspectorOpen: false }));
+    update({ cells: sampleCells(), inspectorOpen: false });
     panel.expand();
     const toggle = host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
     const [bestBtn, cheapestBtn, fastestBtn] = [
@@ -1536,6 +1520,7 @@ describe("ShortlistPanel", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
     panel.reset();
+    update({ sortBy: "best" });
     expect(bestBtn!.getAttribute("aria-pressed")).toBe("true");
     expect(cheapestBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(fastestBtn!.getAttribute("aria-pressed")).toBe("false");
@@ -1544,13 +1529,72 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
-  it("includes Both pins in the drawer subtitle only when coupleMode is enabled", () => {
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
-    const subtitle = host.querySelector(".shortlist-drawer__subtitle")!;
+  it("turns off Total cost when the data cannot give it, and says why", () => {
+    const { panel, update } = createLivePanel(host);
+    const total = () =>
+      host.querySelector<HTMLButtonElement>('[data-shortlist-sort="total"]')!;
+    update({ cells: sampleCells(), totalsUnavailable: true });
+    expect(total().disabled).toBe(true);
+    expect(total().title).toBe("Total cost unavailable in this snapshot");
+    update({ totalsUnavailable: false });
+    expect(total().disabled).toBe(false);
+    expect(total().title).toBe("");
+    panel.dispose();
+  });
 
+  it("keeps the list's place when it loses the focused row, or empties for a moment", () => {
+    const { panel, update } = createLivePanel(host);
+    update({ cells: sampleCells() });
+    panel.expand();
+    const list = host.querySelector(".shortlist-list")!;
+    // Copy Chrome, which goes to the top when it loses the focused row, and
+    // can't scroll a hidden list.
+    let top = 0;
+    const isShown = () => !list.closest("[hidden]");
+    Object.defineProperties(list, {
+      clientHeight: { get: () => (isShown() ? 100 : 0) },
+      scrollTop: {
+        get: () => (isShown() ? top : 0),
+        set: (next: number) => {
+          if (isShown()) top = next;
+        },
+      },
+    });
+    list.removeChild = (row) => {
+      if (row.contains(document.activeElement)) top = 0;
+      return Element.prototype.removeChild.call(list, row) as typeof row;
+    };
+    const row = [
+      ...host.querySelectorAll<HTMLElement>(".shortlist-row"),
+    ].find(({ textContent }) => textContent.includes("Barking"))!;
+    row.focus();
+    list.scrollTop = 37;
+    update({
+      cells: sampleCells().filter(
+        ({ bestStationName }) => bestStationName !== "Barking",
+      ),
+    });
+    expect(row.isConnected).toBe(false);
+    expect(list.scrollTop).toBe(37);
+
+    // The list empties while totals load, say, and then comes back.
+    host.querySelector<HTMLElement>(".shortlist-row")!.focus();
+    update({ cells: [], loading: true });
+    update({ cells: sampleCells(), loading: false });
+    expect(list.scrollTop).toBe(37);
+
+    // Going back to the top counts too.
+    list.scrollTop = 0;
+    update({ cells: [] });
+    update({ cells: sampleCells() });
+    expect(list.scrollTop).toBe(0);
+    panel.dispose();
+  });
+
+  it("includes Both pins in the drawer subtitle only when coupleMode is enabled", () => {
+    const panel = createPanel(host);
     panel.update(makeViewState({ cells: sampleCells(), coupleMode: false }));
+    const subtitle = host.querySelector(".shortlist-drawer__subtitle")!;
     expect(subtitle.textContent).not.toContain("Both pins");
 
     panel.update(makeViewState({ cells: sampleCells(), coupleMode: true }));
@@ -1564,9 +1608,7 @@ describe("ShortlistPanel", () => {
   });
 
   it("labels cycle rows as Nm cycle and walk rows as Nm walk", () => {
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
+    const panel = createPanel(host);
     const cycleCell = makeCell(51.539, 0.081, {
       bestStationId: "barking",
       bestStationName: "Barking",
@@ -1612,10 +1654,8 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
-  it("ignores Escape when the shortlist drawer or root is hidden", () => {
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
+  it("ignores Escape when the panel is hidden", () => {
+    const panel = createPanel(host);
     const unrelatedEscape = vi.fn();
     window.addEventListener("keydown", unrelatedEscape);
 
@@ -1624,32 +1664,22 @@ describe("ShortlistPanel", () => {
       panel.expand();
       const toggle =
         host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
-      const drawer = host.querySelector<HTMLElement>("#shortlist-drawer")!;
 
-      // 1. Drawer element hidden directly -> Escape passes through without collapsing.
-      drawer.hidden = true;
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
-      );
-      expect(toggle.getAttribute("aria-expanded")).toBe("true");
-      expect(unrelatedEscape).toHaveBeenCalledTimes(1);
-      drawer.hidden = false;
-
-      // 2. Root hidden via display: none (e.g. narrow media query) -> Escape passes through.
+      // 1. Root hidden via display: none (e.g. narrow media query) -> Escape passes through.
       host.style.display = "none";
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
       );
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
-      expect(unrelatedEscape).toHaveBeenCalledTimes(2);
+      expect(unrelatedEscape).toHaveBeenCalledTimes(1);
       host.style.display = "";
 
-      // 3. Visible again -> Escape collapses and stops propagation normally.
+      // 2. Visible again -> Escape collapses and stops propagation normally.
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
       );
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(unrelatedEscape).toHaveBeenCalledTimes(2);
+      expect(unrelatedEscape).toHaveBeenCalledTimes(1);
     } finally {
       window.removeEventListener("keydown", unrelatedEscape);
       panel.dispose();
@@ -1667,9 +1697,7 @@ describe("ShortlistPanel", () => {
       maxCutoffMins: 15,
     });
 
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
+    const panel = createPanel(host);
     panel.update(
       makeViewState({
         cells: bankResp.cells,
@@ -1714,8 +1742,7 @@ describe("ShortlistPanel", () => {
       });
 
     const onExpandChange = vi.fn();
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
+    const panel = createPanel(host, {
       onExpandChange,
     });
     panel.update(makeViewState({ cells: sampleCells() }));
@@ -1820,8 +1847,7 @@ describe("ShortlistPanel", () => {
       mobileChip.focus();
       return true;
     });
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
+    const panel = createPanel(host, {
       onRestoreFocus,
     });
     panel.update(makeViewState({ cells: sampleCells() }));
@@ -1869,8 +1895,7 @@ describe("ShortlistPanel", () => {
   it("renders compact crime metric on rows, Max crime segmented filter, empty message, callbacks, and hides row when !hasCrime", () => {
     const onSortChange = vi.fn();
     const onMaxCrimeChange = vi.fn();
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
+    const panel = createPanel(host, {
       onSortChange,
       onMaxCrimeChange,
     });
@@ -2014,17 +2039,15 @@ describe("ShortlistPanel", () => {
 
     panel.dispose();
 
-    // Standalone (uncontrolled) mode without onSortChange / onMaxCrimeChange still updates locally.
-    const standalone = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
-    });
-    standalone.update(makeViewState({ cells, hasCrime: true }));
-    standalone.expand();
-    const standaloneCap50 = host.querySelector<HTMLButtonElement>(
+    // Choosing a limit lists only the areas within it.
+    const live = createLivePanel(host);
+    live.update({ cells });
+    live.panel.expand();
+    const cap50 = host.querySelector<HTMLButtonElement>(
       '[data-max-crime="50"]',
     )!;
-    standaloneCap50.click();
-    expect(standaloneCap50.getAttribute("aria-pressed")).toBe("true");
+    cap50.click();
+    expect(cap50.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector(".shortlist-drawer__subtitle")!.textContent).toContain(
       "\u226450/1k",
     );
@@ -2033,7 +2056,77 @@ describe("ShortlistPanel", () => {
         (el) => el.textContent,
       ),
     ).toEqual(["Safe Suburb"]);
-    standalone.dispose();
+    live.panel.dispose();
+  });
+
+  it("keeps focus, an open explanation and Tune while new figures arrive", () => {
+    const { panel, update } = createLivePanel(host);
+    const cells = sampleCells();
+    update({ cells, sortBy: "rent" });
+    panel.expand();
+    const row = (station: string) =>
+      [...host.querySelectorAll<HTMLElement>(".shortlist-row")].find((el) =>
+        el.textContent!.includes(station),
+      )!;
+    const rankOf = (el: HTMLElement) =>
+      el.querySelector(".shortlist-row__rank")!.textContent;
+    const barking = row("Barking");
+    barking.focus();
+    for (const [sortBy, rank] of [
+      ["rent", "1"],
+      ["commute", "3"],
+      ["rent", "1"],
+    ] as const) {
+      update({ sortBy });
+      expect(rankOf(barking)).toBe(rank);
+      expect(document.activeElement).toBe(barking);
+    }
+    update({ cells: cells.slice(1) });
+    expect(row("Barking")).toBeUndefined();
+
+    update({ cells, sortBy: "best" });
+    host.querySelector<HTMLElement>(".shortlist-weights__tune")!.click();
+    const slider = host.querySelector<HTMLInputElement>(
+      '[data-weight-slider="rent"]',
+    )!;
+    slider.focus();
+    update({ weights: { commute: 45, rent: 60, crime: 20 } });
+    expect(document.activeElement).toBe(slider);
+    expect(slider.value).toBe("60");
+    expect(slider.closest("[hidden]")).toBeNull();
+
+    const info = host.querySelector<HTMLElement>(
+      ".shortlist-crime-filter .figure-info",
+    )!;
+    info.click();
+    update({ loading: true, cells: [] });
+    update({ loading: false, cells });
+    expect(document.activeElement).toBe(info);
+    expect(document.querySelector(".figure-tip")!.textContent).toBe(notes.crime);
+    panel.dispose();
+  });
+
+  it("keeps a drag of the sheet going while new figures arrive", () => {
+    const { panel, update } = createLivePanel(host);
+    update({ cells: sampleCells() });
+    panel.expand();
+    const drawer = host.querySelector<HTMLElement>(".shortlist-drawer")!;
+    const handle = host.querySelector<HTMLElement>(".shortlist-drawer__handle")!;
+    handle.style.display = "flex";
+    const point = (type: string, clientY: number) =>
+      new PointerEvent(type, { bubbles: true, clientY, pointerId: 1 });
+    handle.dispatchEvent(point("pointerdown", 300));
+    window.dispatchEvent(point("pointermove", 330));
+    update({ cells: sampleCells().slice(1), inspectorOpen: true });
+    expect(drawer.classList.contains("is-dragging")).toBe(true);
+    expect(drawer.style.transform).toBe("translateY(30px)");
+    window.dispatchEvent(point("pointermove", 200));
+    window.dispatchEvent(point("pointerup", 200));
+    expect(drawer.classList.contains("sheet--tall")).toBe(true);
+    update({ cells: sampleCells() });
+    expect(drawer.classList.contains("sheet--tall")).toBe(true);
+    expect(panel.isExpanded()).toBe(true);
+    panel.dispose();
   });
 
   it("ranks Best match using custom weight presets, re-normalises without crime, and falls back to Balanced on all-zero weights", () => {
@@ -2159,8 +2252,7 @@ describe("ShortlistPanel", () => {
 
   it("shows Best match weight presets and collapsible Tune sliders only when sortBy is best and hides Low crime without crime data", () => {
     const onWeightsChange = vi.fn();
-    const panel = new ShortlistPanel(host, {
-      onSelectArea: vi.fn(),
+    const panel = createPanel(host, {
       onWeightsChange,
     });
     const cells = sampleCells();
@@ -2227,8 +2319,7 @@ describe("ShortlistPanel", () => {
     )!.parentElement!;
     expect(crimeRow.hidden).toBe(false);
 
-    commuteSlider.value = "80";
-    commuteSlider.dispatchEvent(new Event("input"));
+    moveSlider(commuteSlider, 80);
     expect(onWeightsChange).toHaveBeenLastCalledWith({
       commute: 80,
       rent: 35,
@@ -2272,7 +2363,7 @@ describe("ShortlistPanel", () => {
         downloads.push(this.download);
       },
     );
-    const panel = new ShortlistPanel(host, { onSelectArea: vi.fn() });
+    const panel = createPanel(host);
 
     panel.update(makeViewState({ cells: [] }));
     panel.expand();
@@ -2307,22 +2398,54 @@ describe("ShortlistPanel", () => {
     );
 
     mdBtn.click();
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copied"));
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText.mock.calls[0]![0]).toContain(
       "| Rank | Area | Commute (min) | Rent (GBP/mo) |",
     );
-    expect(mdBtn.textContent).toBe("Copied");
     expect(mdBtn.classList.contains("is-copied")).toBe(true);
     expect(statusEl.textContent).toBe("Shortlist copied as Markdown.");
 
-    vi.advanceTimersByTime(2000);
-    expect(mdBtn.textContent).toBe("Copy MD");
+    vi.advanceTimersByTime(1000);
+    expect(mdBtn.textContent).toBe("Copied");
+    vi.advanceTimersByTime(1000);
+    await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy MD"));
     expect(mdBtn.classList.contains("is-copied")).toBe(false);
 
     panel.dispose();
     vi.useRealTimers();
+  });
+
+  it.each([
+    ["first", [0, 1]],
+    ["last", [1, 0]],
+  ])("reports the latest copy when the earlier one is answered %s", async (_, order) => {
+    const answers: (() => void)[] = [];
+    // The first copy works, and the second is refused.
+    const writeText = () =>
+      new Promise<void>((resolve, reject) => {
+        const isFirst = answers.length === 0;
+        answers.push(isFirst ? resolve : () => reject(new Error("Refused")));
+      });
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const panel = createPanel(host);
+    panel.update(makeViewState({ cells: sampleCells() }));
+    const button = host.querySelector<HTMLButtonElement>(
+      '[data-shortlist-export="markdown"]',
+    )!;
+    button.click();
+    button.click();
+    for (const copy of order) {
+      answers[copy]!();
+      // Let React draw whatever that answer led to.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const isAnswered = copy === 1 || order[0] === 1;
+      expect(button.textContent).toBe(isAnswered ? "Copy failed" : "Copy MD");
+    }
+    expect(host.querySelector('[role="status"].sr-only')!.textContent).toBe(
+      "Could not copy shortlist to clipboard.",
+    );
+    panel.dispose();
   });
 });
 
@@ -2331,9 +2454,11 @@ it.each([
   ["Max crime", notes.crime],
 ])("explains %s", (label, note) => {
   const root = document.createElement("aside");
-  const panel = new ShortlistPanel(root, { onSelectArea: vi.fn() });
+  const panel = createPanel(root);
+  panel.update(makeViewState());
+  // The chart has one of its own too.
   const buttons = [...root.querySelectorAll(".figure-info")];
-  expect(buttons).toHaveLength(2);
+  expect(buttons).toHaveLength(3);
   expect(
     buttons.find((button) => button.getAttribute("aria-label") === `Explain ${label}`)
       ?.getAttribute("aria-description"),

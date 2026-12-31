@@ -19,7 +19,7 @@ import {
 import { formatShortlistCsv, formatShortlistMarkdown } from "../src/ui/exportData";
 import { getAreaTotals, getAreaTravel } from "../src/ui/monthlyCost";
 import { SAVED_SEARCHES_STORAGE_KEY } from "../src/ui/savedSearches";
-import { buildTopAreasShortlist } from "../src/ui/shortlistPanel";
+import { buildTopAreasShortlist } from "../src/ui/topAreas/ranking";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {

@@ -8,16 +8,14 @@ import {
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import type { ControlPanel } from "../ui/controlPanel";
-import { CostChart } from "../ui/costChart";
 import { formatWorkplaceWithWalk } from "../ui/officeWalk";
+import { createShortlistPanel } from "../ui/topAreas/panel";
+import type { ShortlistArea, ShortlistSortBy } from "../ui/topAreas/ranking";
 import {
-  ShortlistPanel,
   areShortlistWeightsEqual,
   sanitizeShortlistWeights,
-  type ShortlistArea,
-  type ShortlistSortBy,
   type ShortlistWeights,
-} from "../ui/shortlistPanel";
+} from "../ui/topAreas/weights";
 import { hasWay } from "../worker/types";
 import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
@@ -76,12 +74,17 @@ export function createTopAreas({
   refreshVisualLayers,
   refreshTotals,
 }: TopAreasNeeds) {
-  const shortlistPanel = new ShortlistPanel(shortlistEl, {
+  const shortlistPanel = createShortlistPanel(shortlistEl, {
     onSelectArea: (area: ShortlistArea) => {
       setState({ interactionMode: "inspect", mobileSheetExpanded: false });
       mapController.setInteractionMode("inspect");
       flyTo(area.lon, area.lat, 12);
       void selectHex(area.hexId, { focusInspectorOnNarrow: true });
+    },
+    onSelectHex: (hexId: string) => {
+      const [lat, lng] = cellToLatLng(hexId);
+      flyTo(lng, lat, 12);
+      void selectHex(hexId, { focusInspectorOnNarrow: true });
     },
     onSortChange: (shortlistSort: ShortlistSortBy) => {
       if (shortlistSort === state.shortlistSort) {
@@ -117,9 +120,9 @@ export function createTopAreas({
       refreshMobileChrome();
       if (expanded) {
         refreshControlPanel();
-        costChart.show();
       }
     },
+    onShowChart: () => void refreshTotals(),
     onRestoreFocus: () => {
       if (!isMobileViewport()) {
         return false;
@@ -128,16 +131,6 @@ export function createTopAreas({
       return true;
     },
   });
-  const costChart = new CostChart(
-    shortlistEl.querySelector<HTMLElement>(".shortlist-drawer")!,
-    () => void refreshTotals(),
-    (hexId) => {
-      shortlistPanel.collapse(true);
-      const [lat, lng] = cellToLatLng(hexId);
-      flyTo(lng, lat, 12);
-      void selectHex(hexId, { focusInspectorOnNarrow: true });
-    },
-  );
 
   function refreshShortlistPanel(): void {
     // Its rows, ranking and exports all show crime.
@@ -188,7 +181,6 @@ export function createTopAreas({
 
   return {
     shortlistPanel,
-    costChart,
     refreshShortlistPanel,
   };
 }

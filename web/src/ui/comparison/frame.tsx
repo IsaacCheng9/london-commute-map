@@ -1,13 +1,9 @@
 /** Draw the button that opens the comparison, and the tray around its table. */
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import { MAX_COMPARED_HEXES } from "../../state/appState";
 import { formatRentBedroomShortLabel } from "../../worker/types";
-import {
-  attachSheetSwipeDismiss,
-  createSheetHandle,
-  type SheetSwipeDismissHandle,
-} from "../sheetSwipe";
 import { classNames } from "../classNames";
+import { useSheetSwipe } from "../useSheetSwipe";
 import { formatCompareLabel, getColumns } from "./columns";
 import type { HeadingActions } from "./headings";
 import { KeepNote } from "./keepNote";
@@ -23,31 +19,6 @@ interface FrameProps {
   readonly handlers: ComparisonPanelHandlers;
   readonly headingActions: HeadingActions;
   readonly onToggleFullScreen: () => void;
-}
-
-/** Let a phone's sheet be dragged taller, back down and then away. */
-function useSheetSwipe(isOpen: boolean, onDismiss: () => void) {
-  const sheet = useRef<HTMLElement>(null);
-  const swipe = useRef<SheetSwipeDismissHandle>(null);
-  useLayoutEffect(() => {
-    const sheetEl = sheet.current!;
-    const handleEl = createSheetHandle("sheet-handle comparison-tray__handle");
-    // React leaves this alone, as it only touches what it made itself.
-    sheetEl.prepend(handleEl);
-    swipe.current = attachSheetSwipeDismiss({
-      sheetEl,
-      handleEl,
-      headerSelector: ".comparison-tray__handle, .comparison-tray__header",
-      isActive: () => !sheetEl.hidden,
-      onDismiss,
-    });
-    return () => swipe.current!.destroy();
-  }, []);
-  // Drop a drag under way when the sheet closes, and open at the lower height.
-  useLayoutEffect(() => {
-    if (!isOpen) swipe.current!.reset();
-  });
-  return sheet;
 }
 
 function describeSettings(view: ComparisonPanelViewState): string {
@@ -76,7 +47,11 @@ export function Frame({
   onToggleFullScreen,
 }: FrameProps) {
   const { onToggleOpen, onClearAll } = handlers;
-  const trayRef = useSheetSwipe(isOpen, () => onToggleOpen(false));
+  const trayRef = useSheetSwipe({
+    name: "comparison-tray",
+    isOpen,
+    onDismiss: () => onToggleOpen(false),
+  });
   const scrollerRef = useRef<HTMLDivElement>(null);
   const hasDetailsBehind = view.detailsBehind === true;
   const columns = isOpen ? getColumns(view) : [];

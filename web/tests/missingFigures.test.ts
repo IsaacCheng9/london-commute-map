@@ -4,7 +4,7 @@ import { createInitialAppState } from "../src/state/appState";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
   SHORTLIST_WEIGHT_PRESETS,
-} from "../src/ui/shortlistPanel";
+} from "../src/ui/topAreas/weights";
 import type { AreaFigures } from "../src/worker/types";
 
 const defaults = createInitialAppState();

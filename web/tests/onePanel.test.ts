@@ -735,7 +735,7 @@ it("pulls a phone's panels up to just below the top until each one closes", asyn
   );
   phone = true;
   compact = false;
-  await open(`?hex=${hatfield}`);
+  await open(`?hex=${hatfield}&cmp=${hatfield},${stratford}`);
 
   // Measure from the lowest thing showing, with or without the live status.
   const chrome = el(".mobile-top-chrome");
@@ -774,6 +774,7 @@ it("pulls a phone's panels up to just below the top until each one closes", asyn
     [".comparison-tray", ".comparison-toggle", ".comparison-tray__close"],
   ] as const) {
     el(open).click();
+    expect(el(panel).hidden, panel).toBe(false);
     el(`${panel} .sheet-handle`).click();
     expect(isTall(panel), panel).toBe(true);
     el(close).click();

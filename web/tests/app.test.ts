@@ -26,6 +26,7 @@ import {
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
+import { moveSlider } from "./moveSlider";
 import { installPopovers, removePopovers } from "./popovers";
 import { readStylesCss } from "./readStylesCss";
 
@@ -9619,8 +9620,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(budgetBtn.getAttribute("aria-pressed")).toBe("true");
 
     // Tuning a slider updates URL to a custom triple.
-    commuteSlider.value = "50";
-    commuteSlider.dispatchEvent(new Event("input"));
+    moveSlider(commuteSlider, 50);
     expect(window.location.search).toBe("?w=50,60,15");
 
     // Reset restores Balanced and clears URL query string.
@@ -9736,8 +9736,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       expect(revokeObjectURL).toHaveBeenCalledWith("blob:shortlist-csv");
 
       mdBtn.click();
-      await Promise.resolve();
-      await Promise.resolve();
+      await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copied"));
       expect(writeText).toHaveBeenCalledTimes(1);
       const copiedMd = (writeText.mock.calls[0] as unknown as [string])[0];
       expect(copiedMd).toContain(
@@ -9747,10 +9746,9 @@ describe("Best match weights, export, and saved searches integration", () => {
       expect(copiedMd).toContain(
         "| Rank | Area | Commute (min) | Rent (GBP/mo) | Crime (/1k/yr) |",
       );
-      expect(mdBtn.textContent).toBe("Copied");
 
       vi.advanceTimersByTime(2000);
-      expect(mdBtn.textContent).toBe("Copy MD");
+      await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy MD"));
     } finally {
       if (originalCreateObjectURL) {
         Object.defineProperty(URL, "createObjectURL", originalCreateObjectURL);

@@ -7,7 +7,7 @@ import {
   DEFAULT_SHORTLIST_WEIGHTS,
   getShortlistWeightPresetId,
   type ShortlistWeights,
-} from "../ui/shortlistPanel";
+} from "../ui/topAreas/weights";
 
 /** Swap choices that need total costs for the usual ones. */
 export function withoutTotals({

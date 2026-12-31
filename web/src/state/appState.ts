@@ -6,11 +6,11 @@ import { DEFAULT_PARKING_GBP } from "../ui/monthlyCost";
 import { DEFAULT_OFFICE_DAYS } from "../ui/officeDays";
 import { DEFAULT_RAILCARD, type Railcard } from "../ui/railcard";
 import type { CurrentHome, HomeDetails } from "./currentHome";
+import type { ShortlistSortBy } from "../ui/topAreas/ranking";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
-  type ShortlistSortBy,
   type ShortlistWeights,
-} from "../ui/shortlistPanel";
+} from "../ui/topAreas/weights";
 import {
   DEFAULT_ACCESS_MODE,
   DEFAULT_COMMUTE_TIMES,
