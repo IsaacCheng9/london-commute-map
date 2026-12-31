@@ -2,26 +2,27 @@
 
 import json
 import shutil
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import check_bad_days
 import polars as pl
 import pytest
-from check_bad_days import Plan, Ride
+from check_bad_days import Plan, Result, Ride
 
 from commute_etl.tfl import ARRIVAL_SCHEMA
 from commute_etl.walks import WalksTable, write_walks_bin
 
 _DAY = date(2027, 1, 4)
 _START = datetime(2027, 1, 4, 8, tzinfo=UTC)
-_RIDE = Ride(["victoria"], "HOME", "WORK")
+_RIDE = Ride("tube", ["victoria"], "HOME", "WORK")
 _TIMETABLE = (
     Path(__file__).resolve().parents[2]
     / "engine/router-core/tests/golden/timetable.bin"
 )
 # Take two trains to arrive by 09:00, none by 09:15 and another line otherwise.
+# The recorder has not started for those by 07:30, and stops too soon for 09:30.
 _FAKE_ENGINE = """
 export default async () => {};
 const ride = (route_name, departure_mins, arrival_mins) =>
@@ -34,9 +35,13 @@ export class WasmRouter {
     stop_name(i) { return ['Oval', 'Bank (Central)', 'Brixton'][i]; }
     explain_hex_with_access(hex, stop, direction, time, ...rest) {
         console.error('asked', hex, stop, direction, time, rest.join(' '));
+        const both = (start) => [
+            ride('Victoria line to Brixton', start, start + 10), walk(4),
+            ride('Hammersmith & City line to Barking', start + 15, start + 19)];
         const legs = {
-            540: [walk(2), ride('Victoria line to Brixton', 520, 530), walk(4),
-                  ride('Hammersmith & City line to Barking', 535, 539)],
+            450: both(419),
+            570: both(555),
+            540: [walk(2), ...both(520)],
             555: [walk(9)],
             960: [ride('Hammersmith & City line to Hammersmith', 962, 966), walk(4),
                   ride('Victoria line to Walthamstow Central', 970, 980), walk(5)],
@@ -58,8 +63,9 @@ def _record(
     trains: Mapping[str, Mapping[str, float]],
     *,
     line: str = "victoria",
+    mode: str = "tube",
     gone: dict[str, float] | None = None,
-    missed: range = range(0),
+    missed: Collection[int] = (),
     minutes: int = 100,
 ) -> pl.DataFrame:
     """Record trains each minute from 08:00, for up to half an hour ahead.
@@ -67,6 +73,7 @@ def _record(
     Args:
         trains: The minute that each train reaches each stop.
         line: Line that the trains run on.
+        mode: TfL's name for that kind of train.
         gone: The minute when TfL stops listing a train, if it is cancelled.
         missed: Minutes that were not recorded.
         minutes: Length of the recording.
@@ -76,6 +83,7 @@ def _record(
             "polled_at_utc": _at(minute),
             "stop_point_id": stop,
             "line_id": line,
+            "mode_name": mode,
             "platform_name": "1",
             "vehicle_id": train,
             "expected_arrival_utc": _at(arrival),
@@ -142,6 +150,18 @@ def test_leaves_out_every_journey_near_a_gap() -> None:
     assert _time(_record(trains), 55) == [None]
 
 
+def test_counts_a_stopped_line_as_long() -> None:
+    """Tell a line with no trains from a gap, as others of its mode have some."""
+    trains = {str(n): {"HOME": n, "WORK": n + 15} for n in range(5, 80, 5)}
+    stopped = _record(trains, missed=range(20, 70))
+    assert _time(stopped, 15) == [None]
+    # The last recorded train was due home at 45, so it never came.
+    rows = pl.concat([stopped, _record({}, line="central")])
+    assert _time(rows, 15) == [50]
+    other = _record({}, line="mildmay", mode="overground")
+    assert _time(pl.concat([stopped, other]), 15) == [None]
+
+
 def test_stops_waiting_when_no_train_comes() -> None:
     """Count a journey that never ends as long, not as missing."""
     assert _time(_record({"1": {"HOME": 5, "WORK": 20}}), 10) == [50]
@@ -154,14 +174,37 @@ def test_changes_trains_with_the_walk_from_the_map() -> None:
         {"8": {"CHANGE": 22, "WORK": 27}, "9": {"CHANGE": 26, "WORK": 31}},
         line="central",
     )
-    rides = (Ride(["victoria"], "HOME", "CHANGE"), Ride(["central"], "CHANGE", "WORK"))
+    rides = (
+        Ride("tube", ["victoria"], "HOME", "CHANGE"),
+        Ride("tube", ["central"], "CHANGE", "WORK"),
+    )
     assert _time(pl.concat([first, second]), 10, rides=rides) == [21]
+
+
+@pytest.mark.parametrize("gap", ["tube", "overground", None])
+def test_leaves_out_journeys_near_a_gap_for_either_train(gap: str | None) -> None:
+    """Check both kinds of train when a trip changes between them."""
+    missed = {gap: range(40, 50)}
+    first = _record({"1": {"HOME": 10, "CHANGE": 20}}, missed=missed.get("tube", ()))
+    second = _record(
+        {"9": {"CHANGE": 26, "WORK": 31}},
+        line="mildmay",
+        mode="overground",
+        missed=missed.get("overground", ()),
+    )
+    rides = (
+        Ride("tube", ["victoria"], "HOME", "CHANGE"),
+        Ride("overground", ["mildmay"], "CHANGE", "WORK"),
+    )
+    expected = [None if gap else 21]
+    assert _time(pl.concat([first, second]), 10, rides=rides) == expected
 
 
 def test_reads_what_tfl_lists() -> None:
     """Know a late train's real time, and tell a train's visits apart."""
     rows = _record(
-        {"1": {"HOME": 12.9}, "2": {"HOME": 5}, "": {"HOME": 7}}, line="elizabeth"
+        {"1": {"HOME": 12.9}, "2": {"HOME": 5}, "": {"HOME": 7}, "000": {"HOME": 8}},
+        line="elizabeth",
     )
     # After it arrives, TfL lists it at its time in the timetable for a while.
     utc = pl.Datetime("us", "UTC")
@@ -174,7 +217,7 @@ def test_reads_what_tfl_lists() -> None:
     again = _record({"2": {"HOME": 60}}, line="elizabeth")
     rows = pl.concat([rows, after, again]).unique()
     arrivals = check_bad_days.find_arrivals(rows).filter(stop_point_id="HOME")
-    # The DLR's trains have no id, so are left out.
+    # The DLR's trains have no id, and some Metropolitan ones share 000.
     assert arrivals.select("vehicle_id", "at").rows() == [
         ("2", _at(5)),
         ("1", _at(12.9)),
@@ -211,9 +254,31 @@ def test_uses_only_the_trains_of_the_trip() -> None:
         }
         for leave, names in routes.items()
     ]
-    rides = [Ride(["circle", "hammersmith-city"], "HOME", "WORK")]
+    rides = [Ride("tube", ["circle", "hammersmith-city"], "HOME", "WORK")]
     plans = check_bad_days.read_plans([None, *answers, *answers], rides)
     assert [plan.leave for plan in plans] == [500, 510]
+
+
+def test_describes_days_not_journeys() -> None:
+    """Weigh each day the same, and count a journey as long as the bad day."""
+    plan = Plan(500, 15, 20, [2])
+    days = [
+        [(16, 16)] * 7 + [(20, 21)],
+        [(30, 30)],
+        [(17, 17), (40, 40)],
+        [(None, 50)],
+    ]
+    results = [
+        Result(date(2027, 1, 4 + n), plan, *mins)
+        for n, day in enumerate(days)
+        for mins in day
+    ]
+    # Shares of 100%, 0% and 50%, or 88%, 0% and 50% without the minute. The
+    # 9th shortest of the 11 journeys is over 80% of them, and the 10th 90%.
+    assert check_bad_days.describe("Trip", [_RIDE], results) == (
+        "| victoria | Trip | 3 | 11 | 1 | 15 | 16 | 20 | 30 | 50% | 46% "
+        "| Too few days |"
+    )
 
 
 @pytest.mark.parametrize(
@@ -221,6 +286,8 @@ def test_uses_only_the_trains_of_the_trip() -> None:
     [
         ([1.0] * 19, "Too few days"),
         ([0.9, 0.8, 1.0, 0.9] * 5, "About right"),
+        # A perfect map can score this much, as its times are whole minutes.
+        ([0.96] * 20, "About right"),
         ([0.5, 0.6] * 10, "Too hopeful"),
         ([1.0] * 20, "Too gloomy"),
         ([1.0] * 16 + [0.0] * 4, "Not clear yet"),
@@ -248,13 +315,17 @@ def test_prints_a_table_and_refuses_to_judge(
     areas = (0x89194AD3003FFFF, 0x89194AD3007FFFF)
     walks = WalksTable(areas, (0, 2, 2, 2), (0, 1), (7, 3))
     write_walks_bin(walks, data / "h3_walks.bin")
-    rides = [[["victoria"], "HOME", "X"], [["hammersmith-city"], "X", "WORK"]]
+    rides = [
+        ["tube", ["victoria"], "HOME", "X"],
+        ["tube", ["hammersmith-city"], "X", "WORK"],
+    ]
     trips = tmp_path / "trips.json"
     trips.write_text(
         json.dumps([{"home": "Oval", "work": "Bank (Central)", "rides": rides}])
     )
     monkeypatch.setattr(check_bad_days, "_TRIPS", trips)
-    # 08:40 is when the only journey that takes both of these trains leaves.
+    # 08:40 is when the only journey to compare leaves. The walk between trains
+    # ends as the second one does, so it is only caught if that stands a while.
     rows = pl.concat(
         [
             _record({"1": {"HOME": 41, "X": 52}}),
@@ -282,9 +353,9 @@ def test_prints_a_table_and_refuses_to_judge(
     assert "asked 1 1 1 960 4 100 42 0 3" in asked
     assert table.splitlines()[2:] == [
         "| victoria, hammersmith-city | Oval to Bank, morning "
-        "| 1 | 1 | 0 | 20 | 20 | 26 | 20 | 100% | Too few days |",
+        "| 1 | 1 | 0 | 20 | 20 | 26 | 20 | 100% | 0% | Too few days |",
         "| hammersmith-city, victoria | Bank to Oval, evening "
-        "| 1 | 1 | 0 | 19 | 19 | 25 | 19 | 100% | Too few days |",
+        "| 1 | 1 | 0 | 19 | 19 | 25 | 19 | 100% | 100% | Too few days |",
         "",
         "Don't judge the map by this. It covers 1 of the 20 days needed, and a bad "
         "day is one in ten.",

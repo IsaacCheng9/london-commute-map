@@ -32,36 +32,41 @@ from check_times import _ENGINE, _ENGINE_FILES, _collect, _run_engine
 from commute_etl.env import load_dotenv
 from commute_etl.r2 import R2Config, R2Store
 
-# Trips to work: the map's names for each end, then TfL's ids for the lines of
-# each train and the stops to get on and off at. Pick trips where any train that
-# calls at both stops will do, few people would go another way, and no train
-# starts from where people get on, in either direction. TfL gives DLR trains no
-# ids to follow, so none are there.
+# Trips to work: the map's names for each end, then TfL's ids for the mode and
+# lines of each train and the stops to get on and off at. Pick trips where any
+# train that calls at both stops will do, few people would go another way, and no
+# train starts from where people get on, in either direction. TfL gives DLR trains
+# no ids to follow, so none are there.
 _TRIPS = Path(__file__).with_name("bad_day_trips.json")
 _DATA_FILES = ("delays.bin", "rents.bin", "timetable.bin", "h3_walks.bin")
-# Ask the map to reach work by these minutes, or to leave it at them. The
-# recorder runs from 07:00 to 10:00 and from 16:00 to 20:00.
-_TIMES = {"morning": range(450, 601, 15), "evening": range(960, 1200, 15)}
+# Ask the map to reach work by these minutes, or to leave it at them.
+_TIMES = {"morning": range(450, 571, 15), "evening": range(960, 1156, 15)}
+# The first and last minutes that the recorder saves.
+_RECORDED = {"morning": (420, 599), "evening": (960, 1199)}
 # Trains on one day are late together, so a day counts once however many
 # journeys it has. Out of 20 days, only two should be worse than a bad day.
 _MIN_DAYS = 20
-# The map gives whole minutes, so even perfect delays would not give 90%.
-_ABOUT_RIGHT = (0.85, 0.95)
+# The map gives whole minutes, so a perfect one would score from 90% to 96%.
+_ABOUT_RIGHT = (0.85, 0.97)
 # Trust predictions across a gap in the recordings that is no longer than this.
 _MAX_GAP = timedelta(minutes=5)
-# The map counts from when a train leaves, in whole minutes, but TfL says when it
-# arrives. So a train can still be caught for this long after that.
+# The map counts from when a train leaves, but TfL says when it arrives. So a
+# train can still be caught for this long after that. In the first recording,
+# trains stood for about 50 to 75 seconds at most of these Tube stops.
 _STANDS = timedelta(minutes=1)
+# Some trains have no id, and others share this one, so neither can be followed.
+_NO_IDS = ("", "000")
 # Follow each journey for this long after the map's bad day, then give up.
 _EXTRA_MINS = 30
 _COLUMNS = ("Line", "Trip", "Days", "Journeys", "Left out", "Map's typical day")
 _COLUMNS += ("Real typical day", "Map's bad day", "Real bad day")
-_COLUMNS += ("Within the map's bad day", "Verdict")
+_COLUMNS += ("Within the map's bad day", "Without the boarding minute", "Verdict")
 
 
 class Ride(NamedTuple):
-    """One train of a trip, with TfL's ids for its lines and stops."""
+    """One train of a trip, with TfL's ids for its mode, lines and stops."""
 
+    mode: str
     lines: list[str]
     start: str
     end: str
@@ -82,6 +87,7 @@ class Result(NamedTuple):
     day: date
     plan: Plan
     mins: int | None
+    strict_mins: int  # If trains could only be caught up to when they arrive.
 
 
 def read_plans(answers: Sequence[Any], rides: Sequence[Ride]) -> list[Plan]:
@@ -124,9 +130,15 @@ def ask_map(
         rides = [Ride(*ride) for ride in trip["rides"]]
         if part == "evening":
             ends.reverse()
-            rides = [Ride(ride.lines, ride.end, ride.start) for ride in rides[::-1]]
+            rides = [ride._replace(start=ride.end, end=ride.start) for ride in rides]
+            rides.reverse()
         plans = read_plans([next(answers) for _ in _TIMES[part]], rides)
-        found[f"{' to '.join(ends)}, {part}"] = (rides, plans)
+        # Leave out journeys that the recorder never follows to the end.
+        first, last = _RECORDED[part]
+        found[f"{' to '.join(ends)}, {part}"] = (
+            rides,
+            [p for p in plans if first <= p.leave <= last - p.bad - _EXTRA_MINS],
+        )
     return found
 
 
@@ -139,15 +151,17 @@ def find_arrivals(rows: pl.DataFrame) -> pl.DataFrame:
     turned short.
     """
     polled = pl.col("polled_at_utc")
-    minutes = rows.select("line_id", polled).unique().sort(polled)
-    minutes = minutes.with_columns(next=polled.shift(-1).over("line_id"))
+    # One answer holds every line of a mode, so if other lines have trains then,
+    # it was recorded and this line had stopped.
+    minutes = rows.select("mode_name", polled).unique().sort(polled)
+    minutes = minutes.with_columns(next=polled.shift(-1).over("mode_name"))
     train = ["line_id", "vehicle_id", "stop_point_id", "platform_name"]
     due, left = pl.col("expected_arrival_utc"), pl.col("time_to_station_s")
     return (
         # Once a late Overground or Elizabeth line train arrives, TfL goes back
         # to its time in the timetable, which is then well in the past.
-        rows.filter(pl.col("vehicle_id") != "", left >= -30)
-        .join(minutes, on=["line_id", "polled_at_utc"])
+        rows.filter(~pl.col("vehicle_id").is_in(_NO_IDS), left >= -30)
+        .join(minutes, on=["mode_name", "polled_at_utc"])
         .sort(*train, polled, due)
         # A train that turns round comes back later under the same id.
         .with_columns(new=(due.diff() > timedelta(minutes=10)).over(train))
@@ -185,7 +199,7 @@ def take_ride(ready: pl.Series, ride: Ride, arrivals: pl.DataFrame) -> pl.Series
         .drop_nulls()
         .select("at", pl.col("off").cum_min(reverse=True))
     )
-    people = (ready - _STANDS).to_frame("at").with_row_index()
+    people = ready.to_frame("at").with_row_index()
     caught = (
         people.drop_nulls().sort("at").join_asof(trains, on="at", strategy="forward")
     )
@@ -205,31 +219,36 @@ def time_journeys(
     """Return how long the planned journeys of each trip really took on a day.
 
     Give None for any that a gap in the recordings could have touched, whether or
-    not it did. Leaving out only those cut short would lose the slowest.
+    not it did. Leaving out only those cut short would lose the slowest. A line
+    with no trains while others of its mode have some is not a gap.
     """
     arrivals = find_arrivals(rows)
-    minutes = rows.group_by("line_id").agg(pl.col("polled_at_utc").unique())
-    recorded = dict(minutes.iter_rows())
+    minutes = rows.group_by("mode_name").agg(pl.col("polled_at_utc").unique())
+    gaps = {mode: find_gaps(times) for mode, times in minutes.iter_rows()}
     midnight = datetime.combine(day, time(), ZoneInfo("Europe/London"))
     results = {}
     for name, (rides, plans) in ways.items():
         leave = [midnight + timedelta(minutes=plan.leave) for plan in plans]
-        at = pl.Series(leave, dtype=pl.Datetime("us", "UTC"))
-        gaps = []
-        for i, ride in enumerate(rides):
-            walks = [timedelta(minutes=plan.walks[i] if i else 0) for plan in plans]
-            at = take_ride(at + pl.Series(walks, dtype=pl.Duration), ride, arrivals)
-            lines = [recorded.get(line, []) for line in ride.lines]
-            gaps += find_gaps({minute for line in lines for minute in line})
+        missed = [gap for r in rides for gap in gaps.get(r.mode, find_gaps([]))]
+        ends = []
+        for stands in (_STANDS, timedelta()):
+            at = pl.Series(leave, dtype=pl.Datetime("us", "UTC"))
+            for i, ride in enumerate(rides):
+                walks = [timedelta(minutes=p.walks[i] if i else 0) for p in plans]
+                ready = at + pl.Series(walks, dtype=pl.Duration) - stands
+                at = take_ride(ready, ride, arrivals)
+            ends.append(at)
         results[name] = []
-        for plan, start, end in zip(plans, leave, at, strict=True):
+        for plan, start, *off in zip(plans, leave, *ends, strict=True):
             most = plan.bad + _EXTRA_MINS
             stop = start + timedelta(minutes=most)
-            mins = round((end - start) / timedelta(minutes=1)) if end else most
-            if any(last < stop and new > start for last, new in gaps):
-                results[name].append(Result(day, plan, None))
-            else:
-                results[name].append(Result(day, plan, min(mins, most)))
+            mins, strict = (
+                min(round((end - start) / timedelta(minutes=1)), most) if end else most
+                for end in off
+            )
+            if any(last < stop and new > start for last, new in missed):
+                mins = None
+            results[name].append(Result(day, plan, mins, strict))
     return results
 
 
@@ -248,11 +267,12 @@ def judge(shares: Sequence[float]) -> str:
 
 def describe(name: str, rides: Sequence[Ride], results: Sequence[Result]) -> str:
     """Return a trip's row of the table."""
-    days = defaultdict(list)
+    days, strict_days = defaultdict(list), defaultdict(list)
     real, typical, bad = [], [], []
-    for day, plan, mins in results:
+    for day, plan, mins, strict_mins in results:
         if mins is not None:
             days[day].append(mins <= plan.bad)
+            strict_days[day].append(strict_mins <= plan.bad)
             real.append(mins)
             typical.append(plan.typical)
             bad.append(plan.bad)
@@ -261,11 +281,12 @@ def describe(name: str, rides: Sequence[Ride], results: Sequence[Result]) -> str
         # Pick a real value, as the engine does.
         return sorted(mins)[math.ceil(len(mins) * share) - 1]
 
-    figures = [""] * 5
+    figures = [""] * 6
     shares = [fmean(within) for within in days.values()]
     if real:
         figures = [rank(typical, 0.5), rank(real, 0.5), rank(bad, 0.5), rank(real, 0.9)]
         figures.append(f"{fmean(shares):.0%}")
+        figures.append(f"{fmean(map(fmean, strict_days.values())):.0%}")
     lines = ", ".join("/".join(ride.lines) for ride in rides)
     counts = [len(days), len(real), len(results) - len(real)]
     cells = [lines, name, *counts, *figures, judge(shares)]
@@ -318,13 +339,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"no recordings of arrivals in {args.recordings}")
     trips = json.loads(_TRIPS.read_text(encoding="utf-8"))
     ways = ask_map(args.data, args.engine, trips)
-    lines = {
-        line for rides, _ in ways.values() for ride in rides for line in ride.lines
-    }
     results = {name: [] for name in ways}
     for day, path in days.items():
-        rows = pl.scan_parquet(path).filter(pl.col("line_id").is_in(lines)).collect()
-        for name, found in time_journeys(day, rows, ways).items():
+        for name, found in time_journeys(day, pl.read_parquet(path), ways).items():
             results[name] += found
     print(f"| {' | '.join(_COLUMNS)} |")
     print("| --- | --- |" + " ---: |" * (len(_COLUMNS) - 3) + " --- |")
