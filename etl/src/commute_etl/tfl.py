@@ -43,6 +43,8 @@ ARRIVAL_SCHEMA: dict[str, pl.DataType] = {
 # 16:00 to 20:00. Allow for a few gaps, but not for a broken recorder.
 _EXPECTED_RECORDINGS = 7 * 60
 _MIN_RECORDINGS = _EXPECTED_RECORDINGS * 3 // 4
+# A month of recordings can take 1 GB, and R2 is free up to 10 GB.
+_KEEP_RECORDINGS = timedelta(days=183)
 
 
 def _normalize_utc(timestamp: datetime) -> datetime:
@@ -320,6 +322,12 @@ def compact_day(day: date, store: R2Store) -> list[str]:
     return problems
 
 
+def _day_of(key: str) -> date | None:
+    """Read the day from a key such as `tfl/raw/arrivals/dt=2027-01-04/...`."""
+    match = re.search(r"/dt=([\d-]{10})/", key)
+    return date.fromisoformat(match[1]) if match else None
+
+
 def compact_finished_days(
     store: R2Store, today: date
 ) -> Iterator[tuple[date, list[str]]]:
@@ -333,10 +341,24 @@ def compact_finished_days(
     """
 
     def list_days(prefix: str) -> set[date]:
-        found = (re.search(r"/dt=([\d-]{10})/", key) for key in store.list_keys(prefix))
-        return {date.fromisoformat(match[1]) for match in found if match}
+        return {day for key in store.list_keys(prefix) if (day := _day_of(key))}
 
     last = max(list_days("tfl/recordings/arrivals/"), default=today - timedelta(days=2))
     since = {last + timedelta(days=n) for n in range(1, (today - last).days)}
     for day in sorted(since | {day for day in list_days("tfl/raw/") if day < today}):
         yield day, compact_day(day, store)
+
+
+def delete_old_recordings(store: R2Store, today: date) -> list[str]:
+    """Delete daily files from more than about six months ago.
+
+    Leave `tfl/daily/` alone, as the map's delays are built from it.
+
+    Returns:
+        The keys deleted.
+    """
+    oldest = today - _KEEP_RECORDINGS
+    keys = store.list_keys("tfl/recordings/")
+    old = [key for key in keys if (day := _day_of(key)) and day < oldest]
+    store.delete_keys(old)
+    return old

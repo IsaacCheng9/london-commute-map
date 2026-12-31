@@ -19,6 +19,7 @@ from commute_etl.tfl import (
     _write_parquet_atomic,
     compact_day,
     compact_finished_days,
+    delete_old_recordings,
     parse_arrivals,
     parse_line_statuses,
 )
@@ -549,3 +550,25 @@ def test_compact_finished_days_reports_a_recorder_that_stopped() -> None:
     ]
     assert friday == [(TUESDAY, 8), (date(2027, 1, 6), 8), (thursday, 0)]
     assert list(compact_finished_days(store, date(2027, 1, 8))) == []
+
+
+def test_delete_old_recordings_keeps_six_months_and_everything_else() -> None:
+    """Delete only daily recordings from before the last 183 days."""
+    store, s3 = _make_store()
+    kept = [
+        "tfl/recordings/arrivals/dt=2027-01-04/data.parquet",
+        "tfl/recordings/statuses/dt=2027-07-06/data.parquet",
+        "tfl/recordings/notes.txt",
+        "tfl/daily/arrivals/dt=2026-12-29/data.parquet",
+        "tfl/raw/arrivals/dt=2026-12-31/0830-tube.json",
+        "snapshots/2026-12-31/manifest.json",
+    ]
+    old = [
+        "tfl/recordings/arrivals/dt=2026-12-31/data.parquet",
+        "tfl/recordings/statuses/dt=2027-01-03/data.parquet",
+    ]
+    for key in kept + old:
+        s3.objects[(BUCKET, key)] = b""
+
+    assert delete_old_recordings(store, date(2027, 7, 6)) == old
+    assert {key for _, key in s3.objects} == set(kept)

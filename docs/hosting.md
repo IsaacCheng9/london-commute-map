@@ -304,7 +304,7 @@ The Worker has no public address, and fits Cloudflare's free plan:
 | Space until the nightly job | About 3 GB | 10 GB, shared with the map data |
 | Space afterwards | 20 to 50 MB, or up to 1 GB a month | The same 10 GB |
 
-The space is an estimate from rush hour on 31 December 2026, a quiet day, plus 60%. The daily files add up, so delete old ones once you have used them, or [pay for the extra space](https://developers.cloudflare.com/r2/pricing/).
+The space is an estimate from rush hour on 31 December 2026, a quiet day, plus 60%. The nightly job deletes daily files after about six months, so they never take more than about 6 GB. To keep a day for longer, copy it out of `tfl/recordings/`.
 
 ### Set it up
 
@@ -328,4 +328,4 @@ Each missed day is reported once recording starts again, and every night until i
 2. In GitHub, open **Actions -> Deploy Train Recorder to Cloudflare Workers** and choose **Disable workflow**, so that a later push doesn't bring it back.
 3. After the next nightly run has merged the last recordings, disable **TfL Nightly Compaction** in the same way. Otherwise it emails you after every weekday without recordings.
 
-The daily files stay in R2 until you delete them.
+The daily files then stay in R2 until you delete them, because the nightly job no longer does.

@@ -6,7 +6,7 @@ A small Cloudflare Worker that saves TfL's live trains every minute of the weekd
 - **What:** the next trains at every Tube, London Overground, Elizabeth line and DLR station, and the status of each line
 - **Where:** in the map's Cloudflare R2 bucket, under `tfl/raw/`. For example, `tfl/raw/arrivals/dt=2027-01-04/0830-tube.json` holds the Tube at 08:30
 
-Every night, a [GitHub job](../.github/workflows/tfl-compact.yml) merges the finished day into two files and deletes the raw answers. It emails you if a weekday has fewer than 315 of its 420 recordings for any kind of train, or if an answer can't be read. The [pipeline guide](../etl/README.md#live-tfl-data) describes the merged files.
+Every night, a [GitHub job](../.github/workflows/tfl-compact.yml) merges the finished day into two files, deletes the raw answers, and deletes merged files after about six months. It emails you if a weekday has fewer than 315 of its 420 recordings for any kind of train, or if an answer can't be read. The [pipeline guide](../etl/README.md#live-tfl-data) describes the merged files.
 
 ## Deploy It
 
