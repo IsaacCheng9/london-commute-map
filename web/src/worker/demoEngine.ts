@@ -26,7 +26,6 @@ import {
   clampMaxAccessMins,
   describeAccessLimit,
   describeAllowedRoute,
-  formatReliabilityLabel,
   getOfficeHub,
   hubToPinInput,
   isHomebound,
@@ -119,6 +118,11 @@ interface TransitPathResult {
 /** Route with the late Saturday profile too, which only this engine has. */
 type DemoProfile = ReliabilityMode | "sat_late";
 
+const DEMO_DAYS = {
+  scheduled: "with no delays",
+  p50: "on a typical day",
+  p90: "on a bad day",
+};
 const DEMO_NOTICE =
   `Reliability, housing and crime figures are illustrative. The demo uses fixed assumptions for each line and synthetic prices and crime rates. With real snapshots, ${RELIABILITY_DATA_NOTICE}`;
 const MAX_ROUTABLE_MINS = 150;
@@ -4115,11 +4119,11 @@ export class LondonDemoEngine {
     const direction = isHomebound(trip) ? "from" : "to";
     if (activeMins === null) {
       if (!this.hasStationWithinAccessLimit(hex, accessMode, maxAccessMins)) {
-        return `No station within ${describeAccessLimit(accessMode, maxAccessMins)} for ${formatReliabilityLabel(mode)} ${direction} ${targetName}.`;
+        return `No station within ${describeAccessLimit(accessMode, maxAccessMins)} ${direction} ${targetName} ${DEMO_DAYS[mode]}.`;
       }
       const route =
         maxChanges === null ? "" : ` by ${describeAllowedRoute(maxChanges)}`;
-      return `Unreachable within ${MAX_ROUTABLE_MINS} min${route} for ${formatReliabilityLabel(mode)} ${direction} ${targetName}.`;
+      return `Unreachable within ${MAX_ROUTABLE_MINS} min${route} ${direction} ${targetName} ${DEMO_DAYS[mode]}.`;
     }
 
     if (legs.length === 0) {
@@ -4142,6 +4146,6 @@ export class LondonDemoEngine {
 
     const p90Delta =
       scheduledMins !== null && p90Mins !== null ? p90Mins - scheduledMins : 0;
-    return `The demo assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min P90 delay on ${worstLeg.routeName}. The P90 journey ${direction} ${targetName} takes ${p90Delta} min longer than scheduled.`;
+    return `The demo assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min delay on ${worstLeg.routeName} on a bad day (P90). On such a day, the journey ${direction} ${targetName} takes ${p90Delta} min longer than scheduled.`;
   }
 }

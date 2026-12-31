@@ -276,6 +276,44 @@ describe("application routing and map interactions", () => {
     vi.unstubAllGlobals();
   });
 
+  it("says over the map what its times allow for", async () => {
+    const line = el(".map-view-line");
+    expect(line.hidden).toBe(false);
+    expect(line.textContent).toBe(
+      "Showing a bad day: 9 in 10 journeys are quicker",
+    );
+    const days = [...document.querySelectorAll<HTMLElement>(".horizon-pill")];
+    expect(
+      days.map((day) => day.closest<HTMLElement>("[data-hint]")!.dataset.hint),
+    ).toEqual(["no delays", "P50", "P90"]);
+    days[1]!.click();
+    await route();
+    expect(line.textContent).toBe(
+      "Showing a typical day: half of journeys are quicker",
+    );
+    days[2]!.click();
+    await route();
+    days[0]!.click();
+    // The map keeps its old colours until the new times arrive.
+    expect(line.textContent).toBe(
+      "Showing a bad day: 9 in 10 journeys are quicker",
+    );
+    await route();
+    expect(line.hidden).toBe(false);
+    expect(line.textContent).toBe("Showing the timetable, with no delays");
+    el(".pin-drop-btn").click();
+    expect(line.hidden).toBe(true);
+    el(".map-pick-banner__cancel").click();
+    expect(line.hidden).toBe(false);
+    chooseTrip("evening");
+    expect(line.hidden).toBe(true);
+    await route();
+    expect(line.hidden).toBe(false);
+    // The line is about times, so leave it out when the colours are not.
+    el('[data-overlay-mode="rent"]').click();
+    expect(line.hidden).toBe(true);
+  });
+
   it("says over the map when its figures are made up", async () => {
     const pill = el(".map-top-pills > .pill--demo");
     expect(pill.hidden).toBe(false);
@@ -973,7 +1011,7 @@ describe("application routing and map interactions", () => {
       };
       check();
       expect(window.location.search).toContain(`mode=${mode}`);
-      expect(kindsOfDay()).toContain(mode === "p50" ? "P50*" : "Scheduled*");
+      expect(kindsOfDay()).toContain(mode === "p50" ? "Typical day*" : "Scheduled*");
       await route();
       check();
       expect(await explain()).toBe(mode);
@@ -1486,7 +1524,7 @@ describe("application routing and map interactions", () => {
       'select[aria-label="Trip"]',
     ) as HTMLSelectElement;
     expect(tripSelect.value).toBe("morning");
-    expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
+    expect(kindsOfDay()).toEqual(["Scheduled", "Typical day", "Bad day*"]);
     expect((el("#commute-time-select") as HTMLSelectElement).value).toBe("510");
     expect(el('[role="alert"]').hidden).toBe(true);
     expect(window.location.search).toBe("?am=0830&pm=1800");
@@ -4164,8 +4202,10 @@ describe("station access mode and max access time app wiring", () => {
       await start(query);
       expect(features()).toEqual([]);
       expect(updating()).toBe(true);
+      expect(el(".map-view-line").hidden).toBe(true);
       await arrive(42);
       expect(features()).toHaveLength(1);
+      expect(el(".map-view-line").hidden).toBe(query.includes("overlay"));
     });
 
     it("clears the map for an overlay chosen early, and drops it if its file failed", async () => {
@@ -7617,7 +7657,7 @@ describe("station access mode and max access time app wiring", () => {
       "Toggle transport line overlay",
     );
 
-    expect(horizonChip.textContent).toContain("P90");
+    expect(horizonChip.textContent).toContain("Bad day");
     expect(commuteChip.classList.contains("is-active")).toBe(true);
     expect(crimeChip.disabled).toBe(true);
     expect(crimeChip.title).toBe("Crime data unavailable in this snapshot");
@@ -7649,14 +7689,17 @@ describe("station access mode and max access time app wiring", () => {
         ),
       },
     });
-    expect(horizonChip.textContent).toContain("P50");
+    expect(horizonChip.textContent).toContain("Typical day");
 
     // The chip cycles only the three kinds of day.
-    for (const label of ["Scheduled", "P90", "P50"]) {
+    for (const label of ["Scheduled", "Bad day", "Typical day"]) {
       horizonChip.click();
       await route("wasm", [h3Index, secondH3Index]);
       expect(horizonChip.textContent).toBe(label);
     }
+    expect(horizonChip.getAttribute("aria-label")).toBe(
+      "Kind of day: Typical day (P50). Tap to switch",
+    );
 
     // 4. Search interaction works from the mobile top search slot and opens bottom Inspector sheet.
     const searchInput = mobileSearchSlot.querySelector<HTMLInputElement>(
@@ -8083,7 +8126,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(mobileLinesChip.classList.contains("is-active")).toBe(true);
     expect(filtersDot.hidden).toBe(false);
     expect(el(".panel-section--legend .panel-section__title").textContent).toBe(
-      "Fragility: Minutes Added on a Bad Day (P90)",
+      "Delay Risk: Minutes Added on a Bad Day (P90)",
     );
 
     // Toggling lines off via mobile chip updates URL, checkbox, and MapLibre visibility.
@@ -9565,6 +9608,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       expect(copiedMd).toContain(
         "### Top areas (King's Cross (6 min walk) + Canary Wharf (12 min walk)",
       );
+      expect(copiedMd).toContain("Bad day (P90)");
       expect(copiedMd).toContain(
         "| Rank | Area | Commute (min) | Rent (GBP/mo) | Crime (/1k/yr) |",
       );
@@ -10172,7 +10216,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect((el('select[aria-label="Trip"]') as HTMLSelectElement).value).toBe(
       "morning",
     );
-    expect(kindsOfDay()).toEqual(["Scheduled", "P50", "P90*"]);
+    expect(kindsOfDay()).toEqual(["Scheduled", "Typical day", "Bad day*"]);
   });
 
   it("keeps session-only searches through later saves and deletes when storage is full", async () => {

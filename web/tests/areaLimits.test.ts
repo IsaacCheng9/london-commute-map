@@ -677,7 +677,7 @@ describe("area limits in the app", () => {
     el(".shortlist-toggle").click();
     await settle();
     expect(sentTypes()).toContain("AREA_TRAVEL");
-    expect(el(".cost-chart__x").textContent).toContain("P50");
+    expect(el(".cost-chart__x").textContent).toContain("Typical Day");
   });
 
   it("works out totals only when needed, without routing again", async () => {

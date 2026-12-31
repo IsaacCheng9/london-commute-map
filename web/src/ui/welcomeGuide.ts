@@ -92,12 +92,12 @@ function guideHtml(): string {
             <div class="legend-bar" style="background: linear-gradient(90deg, ${gradient})"></div>
             <div class="legend-labels">${ticks}</div>
             <dl>
-              <dt>P50</dt>
-              <dd><strong>A typical day.</strong> Half of journeys take this long or less.${journeyDots(5)}</dd>
-              <dt>P90</dt>
-              <dd><strong>A bad day.</strong> About 1 journey in 10 takes longer. The map shows this first.${journeyDots(9)}</dd>
+              <dt>Typical day <small>P50</small></dt>
+              <dd>Half of journeys take this long or less.${journeyDots(5)}</dd>
+              <dt>Bad day <small>P90</small></dt>
+              <dd>About 1 journey in 10 takes longer. The map shows this first.${journeyDots(9)}</dd>
             </dl>
-            <p>You can also colour the map by rent, by fragility (how many minutes a bad day adds to the timetable) or, where available, by crime. In the rent view, purple areas have no rent figure.</p>
+            <p>You can also colour the map by rent, by delay risk (how many minutes a bad day adds to the timetable) or, where available, by crime. In the rent view, purple areas have no rent figure.</p>
           </section>
           <section>
             <h3>Where the numbers come from</h3>

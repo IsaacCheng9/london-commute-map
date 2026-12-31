@@ -478,7 +478,7 @@ describe("LondonDemoEngine", () => {
     const any = explain(home, "p90", "morning", [pinB, null], null);
     expect(direct.p90Mins).toBeNull();
     expect(direct.degradationDriver).toBe(
-      "Unreachable within 150 min by a direct route for P90 to Canary Wharf.",
+      "Unreachable within 150 min by a direct route to Canary Wharf on a bad day.",
     );
     expect(any.p90Mins).not.toBeNull();
     expect(direct.quickTrips).toEqual(any.quickTrips);
@@ -1205,7 +1205,7 @@ describe("LondonDemoEngine", () => {
     );
     expect(walkLimitExp.p90Mins).toBeNull();
     expect(walkLimitExp.degradationDriver).toBe(
-      "No station within your 5-minute walk limit for P90 to King's Cross.",
+      "No station within your 5-minute walk limit to King's Cross on a bad day.",
     );
 
     const cycleLimitExp = engine.explainHex(
@@ -1220,7 +1220,7 @@ describe("LondonDemoEngine", () => {
     );
     expect(cycleLimitExp.p90Mins).toBeNull();
     expect(cycleLimitExp.degradationDriver).toBe(
-      "No station within your 1-minute cycle limit for P90 from King's Cross.",
+      "No station within your 1-minute cycle limit from King's Cross on a bad day.",
     );
 
     const bothLimitExp = engine.explainHex(
@@ -1235,7 +1235,7 @@ describe("LondonDemoEngine", () => {
     );
     expect(bothLimitExp.p90Mins).toBeNull();
     expect(bothLimitExp.degradationDriver).toBe(
-      "No station within your 0-minute walk or cycle limit for P90 to King's Cross.",
+      "No station within your 0-minute walk or cycle limit to King's Cross on a bad day.",
     );
   });
 

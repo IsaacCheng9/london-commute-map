@@ -1050,7 +1050,7 @@ body {
   color: var(--accent-warn);
 }
 
-/* Say what P50 and P90 mean beside them. */
+/* Show a short note or technical name beside a label. */
 [data-hint]::after {
   display: block;
   font-size: 0.62rem;
@@ -4544,7 +4544,7 @@ select:focus-visible {
   transform: translateX(-50%);
   z-index: 11;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: center;
   gap: 8px;
@@ -4579,6 +4579,24 @@ select:focus-visible {
   top: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
+}
+
+/* What the map's times allow for */
+.map-view-line {
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  box-shadow: 0 6px 20px rgba(20, 29, 38, 0.12);
+  color: var(--ink-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.map-view-line[hidden] {
+  display: none;
 }
 
 /* Floating Transit Coverage Badge */
@@ -4979,6 +4997,12 @@ select:focus-visible {
     align-items: flex-start;
     gap: 6px;
     max-width: none;
+  }
+
+  /* Make way for a sheet, as it covers most of the map. */
+  .app-shell--mobile-sheet-active .map-view-line,
+  .app-shell:has(.control-panel--expanded) .map-view-line {
+    display: none;
   }
 
   .map-top-pills > .pill--demo:not([hidden]) {
@@ -5696,6 +5720,11 @@ select:focus-visible {
 
 .welcome-guide dt {
   font-weight: 700;
+}
+
+.welcome-guide dt small {
+  display: block;
+  font-weight: 400;
 }
 
 .welcome-guide__dots {

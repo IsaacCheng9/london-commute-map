@@ -305,6 +305,7 @@ function bootstrap(): void {
   const statusPills = createStatusPills({
     bannerHost,
     mapController,
+    totals,
     controlPanel,
     shortlistPanel,
     showLineStatuses: () => areaDetails.updateDetails("lines"),

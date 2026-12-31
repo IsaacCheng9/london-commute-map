@@ -5,7 +5,11 @@ import type { CommuteMapController } from "../map/mapController";
 import { formatCompareLabel } from "../ui/comparisonPanel";
 import { hasNonDefaultFilters } from "../ui/controlPanel";
 import type { ShortlistPanel } from "../ui/shortlistPanel";
-import { formatReliabilityLabel, type ReliabilityMode } from "../worker/types";
+import {
+  formatFullReliabilityLabel,
+  formatReliabilityLabel,
+  type ReliabilityMode,
+} from "../worker/types";
 import { state, type SetState } from "./store";
 
 const MOBILE_HORIZON_CYCLE: readonly ReliabilityMode[] = [
@@ -116,7 +120,7 @@ export function createPhoneBar({
   mobileHorizonChip.type = "button";
   mobileHorizonChip.className = "mobile-chip mobile-chip--horizon";
   mobileHorizonChip.dataset.mobileChip = "horizon";
-  mobileHorizonChip.title = "Switch reliability horizon";
+  mobileHorizonChip.title = "Switch the kind of day";
   const mobileHorizonLabel = document.createElement("span");
   mobileHorizonLabel.textContent = formatReliabilityLabel(state.mode);
   const mobileHorizonIcon = document.createElement("span");
@@ -135,7 +139,7 @@ export function createPhoneBar({
     ["rent", "Rent"],
     ["total", "Total cost"],
     ["crime", "Crime"],
-    ["fragility", "Fragility"],
+    ["fragility", "Delay risk"],
   ];
   for (const [overlayMode, label] of overlayChipSpecs) {
     const chip = document.createElement("button");
@@ -242,11 +246,10 @@ export function createPhoneBar({
     mobileCompareChip.classList.toggle("is-active", comparisonOpen);
     mobileCompareChip.setAttribute("aria-expanded", String(comparisonOpen));
 
-    const horizonText = formatReliabilityLabel(state.mode);
-    mobileHorizonLabel.textContent = horizonText;
+    mobileHorizonLabel.textContent = formatReliabilityLabel(state.mode);
     mobileHorizonChip.setAttribute(
       "aria-label",
-      `Reliability horizon: ${horizonText}. Tap to switch`,
+      `Kind of day: ${formatFullReliabilityLabel(state.mode)}. Tap to switch`,
     );
 
     for (const [overlayMode, chip] of mobileOverlayChips.entries()) {

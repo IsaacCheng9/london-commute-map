@@ -17,6 +17,7 @@ import {
   OFFICE_HUBS,
   SCHOOL_KEYS,
   formatClockMins,
+  formatFullReliabilityLabel,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
   formatRentBedroomShortLabel,
@@ -498,7 +499,9 @@ describe("urlState", () => {
     expect(formatClockMins(1440)).toBe("00:00");
     expect(formatClockMins(1470)).toBe("00:30");
 
-    expect(formatReliabilityLabel("p90")).toBe("P90");
+    expect(formatReliabilityLabel("p90")).toBe("Bad day");
+    expect(formatFullReliabilityLabel("p50")).toBe("Typical day (P50)");
+    expect(formatFullReliabilityLabel("scheduled")).toBe("Scheduled");
   });
 
   it("serializes non-default bedroom bands, parses aliases, and rejects invalid values", () => {

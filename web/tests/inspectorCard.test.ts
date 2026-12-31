@@ -1271,10 +1271,10 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     expect(late).toContain("Too late to time");
     expect(late).toContain("A bad day (P90) is too late to time");
     expect(late).toContain(
-      "P90 has no time because a bad day means reaching work over 45 minutes after your chosen time, or not at all.",
+      "Bad day (P90) has no time because it means reaching work over 45 minutes after your chosen time, or not at all.",
     );
     expect(text({ p50Mins: null, p90Mins: null }, "evening")).toContain(
-      "P50 and P90 have no time because even a typical day means getting home over 90 minutes later than planned, or not at all. The map leaves out trains that start late in the evening, so a later one may get you home.",
+      "Typical day (P50) and bad day (P90) have no time because even a typical day means getting home over 90 minutes later than planned, or not at all. The map leaves out trains that start late in the evening, so a later one may get you home.",
     );
     expect(late).not.toContain("late in the evening");
     // An area that no train serves has no late journey to explain.
@@ -2652,6 +2652,56 @@ describe("HexInspectorCard sections", () => {
     return { root, card, render, section, open, toggle };
   }
 
+  it.each([
+    ["walk", 5, "morning", "Walk all the way"],
+    ["cycle", 0, "morning", "Cycle all the way"],
+    ["cycle", 5, "morning", "Cycle, then walk"],
+    ["cycle", 5, "evening", "Walk, then cycle"],
+    ["drive", 5, "morning", "Drive, then walk"],
+  ] as const)(
+    "sums up a route without a ride (%s, %i min walk, %s)",
+    (accessMode, pinAOfficeWalkMins, trip, line) => {
+      const root = document.createElement("aside");
+      const legs = { legs: [], pinAWalkMins: 9, pinAOfficeWalkMins };
+      new HexInspectorCard(root, () => {}).render(
+        makeExplanation({ ...legs, pinAAccessMode: accessMode }),
+        "p90",
+        trip,
+        PIN_A,
+        null,
+        "wasm",
+      );
+      const summary = root.querySelector('[data-section="journey"] > summary')!;
+      expect(summary.textContent).toContain(line);
+    },
+  );
+
+  it("sums up a route to two workplaces, and one that walks between stops", () => {
+    const root = document.createElement("aside");
+    const between = { ...makeExplanation().legs[0]!, mode: undefined };
+    new HexInspectorCard(root, () => {}).render(
+      makeExplanation({
+        legs: [between],
+        pinAWalkMins: 9,
+        pinAOfficeWalkMins: 0,
+        pinAAccessMode: "cycle",
+        pinBLegs: [],
+        pinBWalkMins: 12,
+        pinBOfficeWalkMins: 4,
+        pinBAccessMode: "drive",
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      PIN_B,
+      "wasm",
+    );
+    const summary = root.querySelector('[data-section="journey"] > summary')!;
+    expect(summary.textContent).toContain(
+      "A: Cycle, then walk \u00b7 B: Drive, then walk",
+    );
+  });
+
   it("starts closed, with a summary in each heading and the listings in view", () => {
     const { root, card, open } = mount();
     expect(open()).toEqual([]);
@@ -2669,7 +2719,7 @@ describe("HexInspectorCard sections", () => {
       ["Reliability", "", "A bad day (P90) adds 12 min"],
       ["Neighbourhood", "", "Park 4m"],
       ["Crime", "", "Above 98% of London \u00b7 Busy area"],
-      ["Quick Trips (P90)", "weekday by 09:00", tripLine("Soho 24m", "Heathrow 52m")],
+      ["Quick Trips (Bad day)", "weekday by 09:00", tripLine("Soho 24m", "Heathrow 52m")],
     ]);
     expect(root.querySelector(".inspector-listings")?.closest(".fold")).toBeNull();
     expect(root.querySelector("summary button")).toBeNull();

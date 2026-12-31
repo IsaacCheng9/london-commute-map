@@ -500,9 +500,9 @@ describe("quick trips in the app", () => {
     const { times } = engine.quickCheckTrips(hexB, "walk", 30, [mum]).places![0]!;
     expect(new Set(Object.values(times)).size).toBe(3);
     for (const [label, mins] of [
-      ["P50", times.p50Mins],
+      ["Typical day", times.p50Mins],
       ["Scheduled", times.scheduledMins],
-      ["P90", times.p90Mins],
+      ["Bad day", times.p90Mins],
     ] as const) {
       all(".horizon-pill")
         .find((pill) => pill.textContent === label)!
@@ -640,7 +640,7 @@ describe("quick trips in the app", () => {
       "Remote farmNo route",
     );
     expect(tableRows()).toEqual([
-      ["Remote farm (P90)", "No route", "No route"],
+      ["Remote farm (Bad day)", "No route", "No route"],
     ]);
 
     addPlace("Victoria");
@@ -648,7 +648,7 @@ describe("quick trips in the app", () => {
     expect(el(".comparison-row--p90").textContent).toMatch(/\d/);
     expect(await answerAll()).toEqual(["QUICK_TRIPS"]);
     expect(tableRows()[1]).toEqual([
-      "Victoria (P90)",
+      "Victoria (Bad day)",
       expect.stringMatching(/^\d+m$/),
       expect.stringMatching(/^\d+m$/),
     ]);
@@ -669,8 +669,8 @@ describe("quick trips in the app", () => {
     addPlace("Bank");
     await answerAll();
     expect(tableRows().map(([label]) => label)).toEqual([
-      "Victoria (P90)",
-      "Bank (P90)",
+      "Victoria (Bad day)",
+      "Bank (Bad day)",
     ]);
     expect(explain).toHaveBeenCalledTimes(2);
     expect(isochrone).toHaveBeenCalledTimes(1);
@@ -689,7 +689,7 @@ describe("quick trips in the app", () => {
     rows()[0]!.querySelector("button")!.click();
     const time = expect.stringMatching(/^\d+m$/);
     expect(await answerAll()).toEqual([]);
-    expect(tableRows()).toEqual([["Office (P90)", time, time]]);
+    expect(tableRows()).toEqual([["Office (Bad day)", time, time]]);
   });
 
   it("keeps the buttons that a click can press to commit a rename", async () => {
@@ -709,7 +709,7 @@ describe("quick trips in the app", () => {
     const after = buttons();
     expect(after).toHaveLength(before.length);
     after.forEach((button, i) => expect(button).toBe(before[i]));
-    expect(tableRows().map(([label]) => label)).toEqual(["Home (P90)"]);
+    expect(tableRows().map(([label]) => label)).toEqual(["Home (Bad day)"]);
     expect(metrics()).toEqual(order);
 
     // Adding a place and receiving its time leaves them alone too.
@@ -753,7 +753,7 @@ describe("quick trips in the app", () => {
     addPlace("Victoria");
     expect(await answerAll()).toEqual(["EXPLAIN_HEX", "QUICK_TRIPS"]);
     expect(tableRows()).toEqual([
-      ["Victoria (P90)", expect.stringMatching(/^\d+m$/)],
+      ["Victoria (Bad day)", expect.stringMatching(/^\d+m$/)],
     ]);
   });
 
@@ -812,8 +812,8 @@ describe("quick trips in the app", () => {
     expect(all(".inspector-quick-trips__place")).toHaveLength(2);
     const time = expect.stringMatching(/^\d+m$/);
     expect(tableRows()).toEqual([
-      ["Victoria (P90)", time, time],
-      ["Bank (P90)", time, time],
+      ["Victoria (Bad day)", time, time],
+      ["Bank (Bad day)", time, time],
     ]);
   });
 
@@ -1362,7 +1362,7 @@ describe("quick trips in the app", () => {
     );
     expect(names()).toEqual([name]);
     expect(el(".inspector-quick-trips__place").textContent).toContain(name);
-    expect(tableRows()[0]![0]).toBe(`${name} (P90)`);
+    expect(tableRows()[0]![0]).toBe(`${name} (Bad day)`);
     expect(document.querySelector("img")).toBeNull();
   });
 

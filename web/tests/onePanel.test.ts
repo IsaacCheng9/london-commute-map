@@ -220,7 +220,7 @@ it("folds the filters into a summary while area details are open", async () => {
   await clickArea(hatfield);
   expect(shell().contains("app-shell--panel-open")).toBe(true);
   expect(toggle().getAttribute("aria-expanded")).toBe("false");
-  expect(toggle().textContent).toMatch(/^Filters.*King's Cross \u00b7 P90 \u00b7 60m/);
+  expect(toggle().textContent).toMatch(/^Filters.*King's Cross \u00b7 Bad day \u00b7 60m/);
   expect(toggle().textContent).toMatch(/2-bed \u2264\u00a31,800Limits on$/);
 
   // Drags only move the phone sheet.

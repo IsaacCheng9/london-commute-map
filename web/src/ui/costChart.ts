@@ -159,7 +159,7 @@ export class CostChart {
     this.find("div").hidden = length === 0;
     this.canvas.setAttribute("aria-label", `Commute against cost. ${summary}`);
     this.find(".cost-chart__x").textContent =
-      `${view.coupleMode ? "Longer Commute" : "Commute"} in Minutes (${formatReliabilityLabel(view.mode)})`;
+      `${view.coupleMode ? "Longer Commute" : "Commute"} in Minutes (${formatReliabilityLabel(view.mode).replace("day", "Day")})`;
     this.find(".cost-chart__count").textContent =
       `${length.toLocaleString("en-GB")} areas shown. ${(areas.length - length).toLocaleString("en-GB")} left out, as their rent, council tax or fare isn't known.`;
     const rows = this.deals.map((deal, i) => this.buildRow(deal, i));

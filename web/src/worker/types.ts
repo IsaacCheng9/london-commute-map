@@ -290,16 +290,22 @@ export function formatClockMins(mins: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
-/** Format the reliability horizon label. */
+/** Name the kind of day that a commute time is for. */
 export function formatReliabilityLabel(mode: ReliabilityMode): string {
   switch (mode) {
     case "scheduled":
       return "Scheduled";
     case "p50":
-      return "P50";
+      return "Typical day";
     case "p90":
-      return "P90";
+      return "Bad day";
   }
+}
+
+/** Add the short name where there is no small text for it: "Bad day (P90)". */
+export function formatFullReliabilityLabel(mode: ReliabilityMode): string {
+  const name = formatReliabilityLabel(mode);
+  return mode === "scheduled" ? name : `${name} (${mode.toUpperCase()})`;
 }
 
 /** Return whether the trip starts at the office and ends at home. */
@@ -535,7 +541,7 @@ export function getQuickTripMins(
   return times[`${mode}Mins`];
 }
 
-/** Name the view beside a quick trip, such as `Soho (P50)`. */
+/** Name the view beside a quick trip, such as `Soho (Bad day)`. */
 export function formatQuickTripLabel(
   name: string,
   mode: ReliabilityMode,

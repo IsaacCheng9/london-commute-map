@@ -8,7 +8,7 @@ import {
 import {
   DEFAULT_RENT_BEDROOM_BAND,
   formatMaxChanges,
-  formatReliabilityLabel,
+  formatFullReliabilityLabel,
   formatRentBedroomShortLabel,
   getModeMinutes,
   getRentForBand,
@@ -1123,7 +1123,7 @@ export class ShortlistPanel {
       secondWorkplaceLabel: view.coupleMode
         ? view.secondWorkplaceLabel
         : undefined,
-      modeLabel: formatReliabilityLabel(view.mode),
+      modeLabel: formatFullReliabilityLabel(view.mode),
       rentBedroomsLabel: formatRentBedroomShortLabel(view.rentBedrooms),
       sortLabel,
       officeDays: view.officeDays,
