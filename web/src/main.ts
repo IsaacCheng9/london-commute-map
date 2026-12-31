@@ -72,6 +72,7 @@ function bootstrap(): void {
     isChartShown: () => costChart.shown,
     updateChart: (view) => costChart.update(view),
     refreshControlPanel,
+    refreshLimits: () => areaDetails.updateDetails("limits"),
   });
   const { refreshTotals, refreshVisualLayers } = totals;
 
@@ -214,6 +215,7 @@ function bootstrap(): void {
       toggleComparedHex: (h3Index) => comparedAreas.toggleComparedHex(h3Index),
     },
     areaFacts,
+    totals,
     savedFlats,
     phoneBar: {
       focusChip: (chip) => phoneBar.focusChip(chip),

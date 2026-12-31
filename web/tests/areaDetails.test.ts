@@ -18,6 +18,12 @@ type Facts = {
   -readonly [K in "places" | "lastTrain" | "lineStatuses"]?: AreaDetailsView[K];
 };
 
+/** What the map says about the limits, which each test can change. */
+type Totals = {
+  allowedAreas: ReadonlySet<string> | null;
+  awaitsExtras: () => boolean;
+};
+
 const comparedAreas = {
   getComparedHexIds: () => [],
   getCurrentDetails: () => undefined,
@@ -124,6 +130,7 @@ async function open(extra: Partial<HexExplanation> = {}) {
   const trains: ((figures: number[]) => void)[] = [];
   setRideSource(() => new Promise((resolve) => trains.push(resolve)));
   const facts: Facts = {};
+  const totals: Totals = { allowedAreas: null, awaitsExtras: () => false };
   // Accept any call to the parts that these tests leave out.
   const noop = new Proxy({}, { get: () => () => undefined });
   const flats = createSavedFlats({
@@ -141,6 +148,7 @@ async function open(extra: Partial<HexExplanation> = {}) {
     times,
     workerClient: { explainHex, commuteByTime: async () => null },
     savedFlats: flats,
+    totals,
     comparedAreas,
     mapController: noop,
     areaFacts: {
@@ -160,6 +168,7 @@ async function open(extra: Partial<HexExplanation> = {}) {
     details,
     store,
     facts,
+    totals,
     /** Questions about trains, to answer in turn. */
     trains,
     trainLine: () => card.querySelector(".fold__frequency")?.textContent,
@@ -201,6 +210,8 @@ const tripTimes = { scheduledMins: 20, p50Mins: 22, p90Mins: 30 };
 describe("what the area details say they show", () => {
   beforeEach(() => {
     localStorage.clear();
+    // The settings of one test would start the next.
+    history.replaceState(null, "", "/");
     vi.useFakeTimers();
   });
   afterEach(() => vi.useRealTimers());
@@ -365,6 +376,57 @@ describe("what the area details say they show", () => {
     expect(document.activeElement!.className).toBe("inspector-card__close");
   });
 
+  it("says an area is grey on the map only while it is", async () => {
+    const { card, choose, arrive, details, store, totals } = await open();
+    const { setState } = store;
+    const limits = () => card.querySelector(".area-answer__limits")!.textContent;
+    const check = (patch: Parameters<typeof setState>[0] = {}) => {
+      setState(patch);
+      details.updateDetails("limits");
+      return limits();
+    };
+    const within = "Within your 90 min limit on a typical day.";
+    const grey = "Greyed out on the map by your other limits.";
+    setState({ mode: "p50", maxCutoffMins: 90 });
+    choose(hexA);
+    // Nothing is within a limit before the details arrive.
+    await vi.advanceTimersByTimeAsync(60);
+    expect(details.getView()!.details.loading).toBe(true);
+    expect(limits()).toBe("\u00a0");
+    await arrive();
+    expect(limits()).toBe(within);
+
+    const { crimeRatePer1k } = store.state.cells.find((c) => c.h3Index === hexA)!;
+    expect(crimeRatePer1k).toBeGreaterThan(1);
+    // The map is empty until the crime file loads.
+    totals.awaitsExtras = () => true;
+    expect(check({ hasCrime: false, maxCrimePer1k: 1 })).toBe(within);
+    expect(check({ hasCrime: true })).toBe(within);
+    totals.awaitsExtras = () => false;
+    expect(check()).toBe(grey);
+    // Without crime data, the map leaves this limit out.
+    expect(check({ hasCrime: false })).toBe(within);
+    expect(check({ hasCrime: true, maxCrimePer1k: 9999 })).toBe(within);
+
+    totals.allowedAreas = new Set([hexB]);
+    expect(check()).toBe(grey);
+    totals.allowedAreas = new Set([hexA]);
+    expect(check()).toBe(within);
+    expect(check({ cells: [], maxCrimePer1k: 1 })).toBe(within);
+  });
+
+  it("leaves the card alone when no limit has changed", async () => {
+    const { choose, arrive, details, store } = await open();
+    choose(hexA);
+    await arrive();
+    const before = details.getView();
+    details.updateDetails("limits");
+    expect(details.getView()).toBe(before);
+    store.setState({ maxCutoffMins: 35 });
+    details.updateDetails("limits");
+    expect(details.getView()).not.toBe(before);
+  });
+
   it("leaves out nothing that the card shows", async () => {
     const gym = { lat: 51.5, lng: -0.1, label: "Gym" };
     const {
@@ -375,6 +437,7 @@ describe("what the area details say they show", () => {
       details,
       store,
       facts,
+      totals,
       trains,
     } = await open({
       legs: [tube],
@@ -427,6 +490,15 @@ describe("what the area details say they show", () => {
     setState({ officeDays: 1, railcard: "disabled" });
     updateDetails("travel");
     await same("travel");
+    setState({ maxCutoffMins: 5 });
+    updateDetails("limits");
+    await same("commute limit");
+    setState({ maxRentGbp: 500 });
+    updateDetails("limits");
+    await same("rent limit");
+    totals.allowedAreas = new Set();
+    updateDetails("limits");
+    await same("other limits");
     setState({ quickTripPlaces: [{ ...gym, label: "Climbing" }] });
     updateDetails("quickTrips");
     await same("quick trips");

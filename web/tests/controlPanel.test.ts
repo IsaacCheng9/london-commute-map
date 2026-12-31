@@ -1461,7 +1461,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     const scroll = (field.scrollIntoView = vi.fn());
     panel.quickTrips.focusLastName();
     expect(scroll).toHaveBeenCalledOnce();
-    for (const fold of [field.closest(".fold")!, field.closest(".fold--groups")!]) {
+    for (const fold of [field.closest(".fold")!, field.closest(".fold--group")!]) {
       expect((fold as HTMLDetailsElement).open).toBe(true);
     }
     // Leave the other groups as they were.

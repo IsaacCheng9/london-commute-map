@@ -2,6 +2,7 @@ import {
   airConditioningNote,
   buildAirConditioningLine,
 } from "./airConditioning";
+import { drawAnswer, type AreaCosts } from "./areaAnswer";
 import { isBusStop, tidyAreaName } from "./areaName";
 import { buildCrowdingLine, crowdingNote } from "./crowding";
 import type { AreaDetailsView } from "../app/areaDetails";
@@ -9,6 +10,7 @@ import type { LineStatuses } from "../app/statusPills";
 import { closeTip, describeTrips, explain, hints, notes, costNote, airReading, lineNote, tooLateNote, tripsStatusText } from "./figureInfo";
 import {
   buildFold,
+  closedKey,
   readOpenFolds,
   rememberFolds,
   type FoldParts,
@@ -223,13 +225,17 @@ interface Section extends FoldParts {
   readonly loading?: boolean;
   /** Say how often trains run, in a second line below the first. */
   readonly frequency?: string;
+  /** Show it as soon as the group around it opens, until someone closes it. */
+  readonly startsOpen?: boolean;
+  /** The sections of a group, below what the group holds itself. */
+  readonly sections?: readonly (Section | null)[];
 }
 
 /** Name a section that is still on its way, with what is known already. */
 const loadingSection = (
   key: string,
   title: string,
-  known: Partial<FoldParts> = {},
+  known: Partial<Section> = {},
 ): Section => ({ key, title, line: LOADING, content: [], loading: true, ...known });
 
 /** List what sets the price of a commute, apart from its route. */
@@ -237,6 +243,20 @@ function getTravelOptions({ travel, times, trip }: AreaDetailsView) {
   const { officeDays, railcard, parkingGbp } = travel;
   const homebound = isHomebound(trip);
   return { officeDays, railcard, parkingGbp, times, homebound };
+}
+
+/** Price each part of living here, and add up the parts that are known. */
+function getCosts(view: AreaDetailsView): AreaCosts {
+  const { details, rentBedrooms, pinB } = view;
+  const rent = getRentForBand(details, rentBedrooms);
+  const bandD = details.neighbourhood?.councilTaxBandDGbp;
+  const travel = getTravelCost(details, pinB !== null, getTravelOptions(view));
+  return {
+    rent: rent > 0 ? rent : null,
+    monthlyTax: getMonthlyCouncilTaxGbp(bandD),
+    travel,
+    total: getMonthlyTotal(rent, bandD, travel.gbp),
+  };
 }
 
 /** Return the chosen time to arrive at work, or to leave it. */
@@ -326,35 +346,20 @@ export class HexInspectorCard {
       closeTip();
     }
     this.view = view;
-    const normalRoute = describeNormalRoute(
-      view.details,
-      view.pinB !== null,
-      getTravelOptions(view),
-    );
-    const lastTrain = make("p", "last-train");
-    showLastTrain(
-      lastTrain,
-      view.lastTrain,
-      view.pinB ? view.pinA.label : undefined,
-    );
+    const costs = getCosts(view);
     const body = make(
       "div",
       "inspector-card__body",
-      this.drawTimes(),
-      normalRoute && make("p", "normal-route", normalRoute),
-      lastTrain,
+      drawAnswer(view, costs),
       this.drawHomeLine(),
-      this.drawSection(this.describeCosts()),
-      hold(this.flatsHere),
-      this.drawListings(),
       ...[
-        this.describeJourneys(),
-        this.describeByTime(),
-        this.describeReliability(),
+        this.describeCommute(),
+        this.describeCosts(costs),
         this.describeNeighbourhood(),
-        this.describeCrime(),
         this.describeQuickTrips(),
       ].map((section) => section && this.drawSection(section)),
+      this.drawListings(),
+      hold(this.flatsHere),
     );
     showPlaces(body, view.places);
     redraw(root, [hold(this.handleBar), this.drawHeader(), body]);
@@ -383,15 +388,29 @@ export class HexInspectorCard {
     return button;
   }
 
-  private drawSection(section: Section): HTMLDetailsElement {
-    const { key, title, line, loading, frequency, content } = section;
+  private drawSection(
+    section: Section,
+    headingTag?: "h3" | "h4",
+  ): HTMLDetailsElement {
+    const { key, title, line, loading, frequency, content, sections } = section;
     const mark = loading && make("p", "snap-caption loading-mark", LOADING);
-    const fold = buildFold(title, {
-      ...section,
-      content: mark ? [...content, mark] : content,
-    });
+    const fold = buildFold(
+      title,
+      { ...section, content: mark ? [...content, mark] : content },
+      headingTag,
+    );
     fold.dataset.section = key;
     fold.open = this.openFolds.has(key);
+    if (section.startsOpen) {
+      fold.dataset.startsOpen = "";
+      fold.open = !this.openFolds.has(closedKey(key));
+    }
+    if (sections) {
+      fold.classList.add("fold--group");
+      for (const part of sections) {
+        if (part) fold.lastElementChild!.append(this.drawSection(part, "h4"));
+      }
+    }
     if (frequency) {
       const row = make("span", "fold__frequency", frequency);
       fold.querySelector(".fold__summary")!.append(row);
@@ -400,12 +419,11 @@ export class HexInspectorCard {
       const lineEl = fold.querySelector(".fold__line")!;
       lineEl.classList.toggle("loading-mark", line === LOADING);
       // Hold the space the last area took, so the sections below stay still.
-      const selector = `[data-section="${key}"] > .fold__body`;
+      const own = sections ? " > :not(.fold, .figure-info)" : "";
+      const selector = `[data-section="${key}"] > .fold__body${own}`;
       const last = this.root.querySelector<HTMLElement>(selector)?.offsetHeight;
-      if (last) {
-        const body = fold.querySelector<HTMLElement>(".fold__body")!;
-        body.style.minHeight = `${last}px`;
-      }
+      const space = sections && mark ? mark : fold.querySelector("div")!;
+      if (last) space.style.minHeight = `${last}px`;
     }
     return fold;
   }
@@ -519,6 +537,32 @@ export class HexInspectorCard {
     );
   }
 
+  /** Group the times with the journey behind them and how it can vary. */
+  private describeCommute(): Section {
+    const { view } = this;
+    const { details, pinA, pinB } = view;
+    const journeys = this.describeJourneys();
+    const normalRoute = describeNormalRoute(
+      details,
+      pinB !== null,
+      getTravelOptions(view),
+    );
+    const lastTrain = make("p", "last-train");
+    showLastTrain(lastTrain, view.lastTrain, pinB ? pinA.label : undefined);
+    return {
+      key: "commute",
+      title: "Commute",
+      line: journeys.line,
+      value: journeys.value,
+      content: [
+        this.drawTimes(),
+        normalRoute ? make("p", "normal-route", normalRoute) : "",
+        lastTrain,
+      ],
+      sections: [journeys, this.describeByTime(), this.describeDelays()],
+    };
+  }
+
   private drawTimes(): HTMLElement {
     const { details, trip, chosenMode } = this.view;
     const { scheduledMins } = details;
@@ -531,7 +575,7 @@ export class HexInspectorCard {
         ? ""
         : ` \u00b7 ${evening ? "from" : "by"} ${formatClockMins(tripMins)}`;
     const title = make(
-      "h3",
+      "h4",
       "inspector-section__title",
       `Commute Times (Weekday ${evening ? "Evening" : "Morning"}${suffix})`,
     );
@@ -577,17 +621,13 @@ export class HexInspectorCard {
   }
 
   /** Total the rent, council tax and travel, and list each one. */
-  private describeCosts(): Section {
+  private describeCosts({ rent, monthlyTax, travel, total }: AreaCosts): Section {
     const { view } = this;
     const { details, rentBedrooms, pinB } = view;
     const demo = view.engineSource === "demo";
     const { neighbourhood, medianPriceKGbp } = details;
     const options = getTravelOptions(view);
-    const rent = getRentForBand(details, rentBedrooms);
     const bandD = neighbourhood?.councilTaxBandDGbp;
-    const monthlyTax = getMonthlyCouncilTaxGbp(bandD);
-    const travel = getTravelCost(details, pinB !== null, options);
-    const total = getMonthlyTotal(rent, bandD, travel.gbp);
 
     const kind = demo ? "Illustrative" : "Typical";
     const trend = neighbourhood?.boroughRentTrend;
@@ -618,7 +658,7 @@ export class HexInspectorCard {
           "housing-metric__label",
           `${kind} ${formatRentBedroomMetricLabel(rentBedrooms)} Rent`,
         ),
-        make("strong", "housing-metric__value", formatHousing(rent, "/mo")),
+        make("strong", "housing-metric__value", formatHousing(rent ?? 0, "/mo")),
         trendEl,
       ),
       make(
@@ -631,7 +671,7 @@ export class HexInspectorCard {
     );
 
     const parts = Object.entries({
-      Rent: rent > 0 ? rent : null,
+      Rent: rent,
       "Council tax": monthlyTax,
       Travel: travel.gbp,
     }).map(([label, gbp]) =>
@@ -701,7 +741,7 @@ export class HexInspectorCard {
   }
 
   private drawListings(): HTMLElement | null {
-    const { details, rentBedrooms, maxRentGbp } = this.view;
+    const { details, rentBedrooms, limits } = this.view;
     const outcode = details.neighbourhood?.outcode;
     const label = (text: string) =>
       make("span", "inspector-listings__label", text);
@@ -710,9 +750,9 @@ export class HexInspectorCard {
       // Hold the space of the links, which need the postcode area.
       const space = make("span", "listing-pill", "\u00a0");
       space.style.visibility = "hidden";
-      return make("section", className, label("Listings"), space);
+      return make("section", className, label("Homes to rent"), space);
     }
-    const links = buildPropertyLinks(outcode, rentBedrooms, maxRentGbp);
+    const links = buildPropertyLinks(outcode, rentBedrooms, limits.maxRentGbp);
     if (links.length === 0) return null;
     const pills = links.map((link) => {
       const pill = make("a", "listing-pill", link.label);
@@ -725,7 +765,7 @@ export class HexInspectorCard {
     return make(
       "section",
       className,
-      label(cleaned ? `Listings (${cleaned})` : "Search listings"),
+      label(cleaned ? `Rent in ${cleaned}` : "Homes to rent"),
       make("div", "inspector-listings__pills", ...pills),
     );
   }
@@ -737,7 +777,8 @@ export class HexInspectorCard {
     const title = pinB
       ? "Journeys"
       : `Journey ${homebound ? "from" : "to"} ${pinA.label}`;
-    if (details.loading) return loadingSection(key, title);
+    const startsOpen = true;
+    if (details.loading) return loadingSection(key, title, { startsOpen });
     const [first, second] = getJourneys(details, pinA, pinB);
     const demo = engineSource === "demo";
     const modes = [...first.legs, ...(second?.legs ?? [])].flatMap(
@@ -760,6 +801,7 @@ export class HexInspectorCard {
     return {
       key,
       title,
+      startsOpen,
       line: second
         ? `A: ${lineA} \u00b7 B: ${describeRoute(second, homebound)}`
         : lineA,
@@ -803,12 +845,12 @@ export class HexInspectorCard {
     };
   }
 
-  private describeReliability(): Section {
+  private describeDelays(): Section {
     const { details, trip, pinB, engineSource } = this.view;
     const { scheduledMins, p50Mins, p90Mins } = details;
     const isTooLate = p90Mins === null && scheduledMins !== null;
     const key = "reliability";
-    const title = "Reliability";
+    const title = "Delays";
     const line = isTooLate
       ? "A bad day (P90) is too late to time"
       : p90Mins === null || scheduledMins === null
@@ -840,9 +882,12 @@ export class HexInspectorCard {
     const { details, schoolKey, engineSource } = this.view;
     const key = "neighbourhood";
     const title = "Neighbourhood";
-    if (details.loading) return loadingSection(key, title);
+    const crime = this.describeCrime();
+    if (details.loading) return loadingSection(key, title, { sections: [crime] });
+    const crimeLine = crime?.line && `Crime ${crime.line[0]!.toLowerCase()}${crime.line.slice(1)}`;
+    const alone = crime && { key, title, line: crimeLine!, content: [], sections: [crime] };
     const { neighbourhood } = details;
-    if (!neighbourhood) return null;
+    if (!neighbourhood) return alone;
     const rows: {
       readonly key: string;
       readonly label: string;
@@ -952,7 +997,7 @@ export class HexInspectorCard {
         note: floodNote,
       });
     }
-    if (rows.length === 0) return null;
+    if (rows.length === 0) return alone;
 
     const list = make("dl", "neighbourhood-list");
     for (const row of rows) {
@@ -972,17 +1017,19 @@ export class HexInspectorCard {
     }
     const others = rows.filter((row) => row.key !== "schools-health");
     const [main] = others;
+    const mainLine = !main
+      ? rows[0]!.label
+      : typeof main.value === "string"
+        ? main.value
+        : main.value.map((el) => el.textContent).join(" \u00b7 ");
     return {
       key,
       title,
-      line: !main
-        ? rows[0]!.label
-        : typeof main.value === "string"
-          ? main.value
-          : main.value.map((el) => el.textContent).join(" \u00b7 "),
+      line: [mainLine, crimeLine].filter(Boolean).join(" \u00b7 "),
       value: engineSource === "demo" ? "Illustrative" : "",
       note: others.map(({ note }) => note).join("\n\n"),
       content: [make("section", "inspector-section inspector-neighbourhood", list)],
+      sections: [crime],
     };
   }
 
@@ -990,7 +1037,8 @@ export class HexInspectorCard {
     const { details, engineSource } = this.view;
     const key = "crime";
     const title = "Crime";
-    if (details.loading) return loadingSection(key, title);
+    const startsOpen = true;
+    if (details.loading) return loadingSection(key, title, { startsOpen });
     const { crime } = details;
     if (!crime) return null;
     const period = formatCrimePeriod(crime, engineSource === "demo");
@@ -1037,6 +1085,7 @@ export class HexInspectorCard {
     return {
       key,
       title,
+      startsOpen,
       line: `${rank || rate}${crime.highFootfall ? " \u00b7 Busy area" : ""}`,
       note: notes.crime,
       content: [content],
@@ -1111,7 +1160,7 @@ export class HexInspectorCard {
     return make(
       "section",
       "inspector-section",
-      title && make("h4", "inspector-section__title", title),
+      title && make("h5", "inspector-section__title", title),
       times &&
         make(
           "p",
