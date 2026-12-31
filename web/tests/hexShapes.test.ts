@@ -132,6 +132,8 @@ describe("HexShapes", () => {
     shapes.update([area(A)]);
     values.clear();
     shapes.restore();
+    // MapLibre still has the shapes, and loading them again would freeze it.
+    expect(setData).toHaveBeenCalledTimes(1);
     expect(drawn()).toEqual({ [A]: colours(area(A)), [B]: undefined });
   });
 

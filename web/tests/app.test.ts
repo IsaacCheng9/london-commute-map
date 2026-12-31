@@ -7718,7 +7718,7 @@ describe("station access mode and max access time app wiring", () => {
     );
   });
 
-  it("wires Best match sort and Max crime filter across URL state, map GeoJSON, reachability summary, mobile Filters dot, and Reset", async () => {
+  it("wires Best match sort and Max crime filter across URL state, hexagon properties, reachability summary, mobile Filters dot, and Reset", async () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
@@ -7789,13 +7789,13 @@ describe("station access mode and max access time app wiring", () => {
     expect(shortlistChip.textContent).toBe("Top areas (1)");
     expect(el(".reach-stat__value").textContent).toBe("1");
 
-    // Map GeoJSON marks the high-crime hex as withinBudget=false and low-crime hex as true.
+    // Hexagon properties mark the high-crime hex as withinBudget=false and low-crime hex as true.
     expect(features().map((f) => f.withinBudget)).toEqual([
       true,
       false,
     ]);
 
-    // Clearing Max crime to Any updates URL, map GeoJSON, reachability count, shortlist count, and mobile Filters dot.
+    // Clearing Max crime to Any updates URL, hexagon properties, reachability count, shortlist count, and mobile Filters dot.
     crimeAnyBtn.click();
     expect(window.location.search).toBe("?sort=best");
     expect(filtersDot.hidden).toBe(true);
