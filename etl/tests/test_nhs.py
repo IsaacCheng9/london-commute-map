@@ -8,7 +8,13 @@ from pathlib import Path
 import h3.api.basic_int as h3_int
 import httpx
 import pytest
-from conftest import NhsFiles, branch_row, hospital_row, practice_row
+from conftest import (
+    NhsFiles,
+    branch_row,
+    hospital_row,
+    nearest_place,
+    practice_row,
+)
 
 from commute_etl import nhs
 from commute_etl.neighbourhood import (
@@ -34,7 +40,7 @@ def _nearest(tmp_path: Path, osm_nodes: str = "") -> dict[str, Place | None]:
     )
     osm = tmp_path / "area.osm"
     osm.write_text(f'<osm version="0.6">{osm_nodes}</osm>', encoding="utf-8")
-    _, _, places = build_neighbourhood_table(
+    table, _, places = build_neighbourhood_table(
         target_hexes=[_AREA],
         onspd_path=onspd,
         osm_path=osm,
@@ -45,8 +51,8 @@ def _nearest(tmp_path: Path, osm_nodes: str = "") -> dict[str, Place | None]:
         broadband_performance_source=None,
     )
     return {
-        "gp": places["gp_walk_mins"][0],
-        "hospital": places["hospital_walk_mins"][0],
+        "gp": nearest_place(table, places, "gp_walk_mins"),
+        "hospital": nearest_place(table, places, "hospital_walk_mins"),
     }
 
 

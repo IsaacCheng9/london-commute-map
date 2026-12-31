@@ -409,18 +409,26 @@ In the one-byte columns, `255` means no data. For schools and hospitals it means
 
 ### Place Names
 
-`places.bin` says which place each walking time leads to, such as `Clapham Common` for a park 0 minutes away. The name and the minutes come from the same nearest-place search, so they can't disagree. The website downloads it only when someone opens an area's details or the comparison.
+`places.bin` says which places the walking times lead to, such as `Clapham Common` for a park 0 minutes away, and the next two nearest of each kind. The website downloads it only when someone opens an area's details or the comparison.
 
-- Names of parks, shops and gyms come from the OpenStreetMap `name` tag. If there isn't one, all but parks use `brand`, then `operator`; a park's operator is usually its council, so an unnamed park stays unnamed.
+The file lists every place once, with the walking times it counts for, and the website finds the nearest three within 5 km itself, in about a millisecond on a laptop. Each area's three parks are stored instead, because a walk to a park ends at its edge. Checking a snapshot looks up the nearest place for every tenth area, and refuses the file if any gives other minutes than `neighbourhood.bin`, or if the two files have different numbers of areas.
+
+- Names of parks, shops and gyms come from the OpenStreetMap `name` tag. If there isn't one, all but parks use `brand`, then `operator`; a park's operator is usually its council, so a park with no name stays unnamed unless it is part of a named one.
 - A school also has its phase and the minimum Ofsted rating it meets. Its location is the centre of its postcode unless the Ofsted file gives coordinates.
-- An area inside a park gets that park's name. Where parks overlap, one with a name wins.
+- An area inside a park gets that park's name. Where parks overlap, one with a name of its own wins.
+- A place that is mapped twice is listed once, by these rules, which came from looking at every close pair in December 2026:
+  - Two shops, gyms, surgeries or hospitals are one if one's name is the same as or part of the other's, and they are within 150 m, or 50 m for convenience stores, as some chains have two within 80 m. If either has no name, they must be within 25 m, and the unnamed one takes the name of the closest.
+  - Two outlines are one park if they belong to one OpenStreetMap entry, or have the same name and middles within 3 km. A field inside a park is part of it if it has no name, or one that contains the park's. An unnamed outline takes the name of the closest park it is one with, but keeps its own location and minutes.
+  - Schools are never joined, because Ofsted lists each once and two can share a postcode.
 - Names of GP surgeries and hospitals come from the NHS lists, changed from capitals to normal lettering. A few hospital names are corrected in [`nhs.py`](src/commute_etl/nhs.py). Where several share a postcode, one name stands for all of them.
 
-The file is gzipped, because R2 sends binary files uncompressed: about 590 KB, or 2 MB unpacked, for London and the towns around it. Unpacked, `LCMP` v2 is little-endian and holds:
+The file is gzipped, because R2 sends binary files uncompressed: about 510 KB, or 1.2 MB unpacked, for London and the towns around it. Unpacked, `LCMP` v3 is little-endian and holds:
 
 1. A 48-byte header (`<4sHHII32s`): magic, version, flags, number of areas, number of places, and the SHA-256 of the `neighbourhood.bin` built with it. Readers must ignore the file if that doesn't match, or if the file's own SHA-256 differs from `placesSha256` in `manifest.json`. The second check catches two builds with the same walking times but different names, such as after a school is renamed.
-2. Fifteen `u16` columns, one per walking time (version 1 has no convenience stores, which come last), in the order of `PLACE_COLUMNS` in [`places.py`](src/commute_etl/places.py). Areas follow the order of `neighbourhood.bin`. `0` means no place, and `1` is the first place in the table.
-3. The table of places: `i32` latitudes and then longitudes in units of 0.00001 degrees, a `u8` detail each (for schools, the minimum rating plus 4 times the phase), and names as a `u8` byte length followed by UTF-8.
+2. The nearest three parks to each area, nearest first, as `u16` positions in the table, where `1` is the first place and `0` means none. Then the minutes to each as a `u8`, in the same order. Areas follow the order of `neighbourhood.bin`.
+3. The table of places: `i32` latitudes and then longitudes in units of 0.0000001 degrees, which is OpenStreetMap's own precision, a `u8` detail each (for schools, the minimum rating plus 4 times the phase), a `u16` each with a bit for every walking time that the place counts for, by position in `PLACE_COLUMNS` in [`places.py`](src/commute_etl/places.py), and names as a `u8` byte length followed by UTF-8. Of several places at one point, the first counts as the nearest.
+
+Versions 1 and 2 only name the nearest place. They have a `u16` column for each walking time instead of the parks (version 1 has no convenience stores), units of 0.00001 degrees, and no bits. The website still reads them.
 
 ### Supermarkets and Convenience Stores
 

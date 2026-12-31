@@ -3,22 +3,29 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
+import struct
 from pathlib import Path
 
 import pytest
+from conftest import nearest_place
 from h3.api import basic_int as h3_int
 
 from commute_etl.neighbourhood import (
     NO_DATA_U8,
     _distance_to_walk_mins,
     _point_in_ring,
+    _SpatialPointGrid,
     build_neighbourhood_snapshot,
     build_neighbourhood_table,
+    check_places,
+    parse_neighbourhood_binary,
 )
 from commute_etl.places import (
     PLACE_COLUMNS,
     SCHOOL_PHASES,
     Place,
+    PlaceTable,
     clean_name,
     osm_place,
     parse_places,
@@ -107,26 +114,27 @@ def _build(
         broadband_coverage_source=None,
         format_version=format_version,
     ).table
-    columns = parse_places(places_out.read_bytes(), out.read_bytes())
+    places = parse_places(places_out.read_bytes(), out.read_bytes())
     return (
         out,
         places_out,
         {
             cell: {
-                name: (columns[name][row], getattr(table, name)[row])
+                name: (nearest_place(table, places, name, row), mins[row])
                 for name in PLACE_COLUMNS
+                for mins in (getattr(table, name),)
             }
             for row, cell in enumerate(table.hex_h3_indices)
         },
     )
 
 
-def _write_parks(path: Path, parks: dict[str, list[_Ring]]) -> Path:
+def _write_parks(path: Path, parks: list[tuple[str, list[_Ring]]]) -> Path:
     """Write named parks, each an outer ring followed by any holes."""
     nodes: list[str] = []
     ways: list[str] = []
     relations: list[str] = []
-    for name, rings in parks.items():
+    for name, rings in parks:
         members: list[str] = []
         for ring in rings:
             ids = range(len(nodes) + 1, len(nodes) + len(ring) + 1)
@@ -214,15 +222,15 @@ def test_park_pin_is_in_the_park(
         out_path=out,
         places_out_path=places_out,
         target_hexes=[_AT_PARK],
-        osm_path=_write_parks(tmp_path / "parks.osm", {"Test Common": rings}),
+        osm_path=_write_parks(tmp_path / "parks.osm", [("Test Common", rings)]),
         council_tax_source=None,
         no2_source=None,
         pm25_source=None,
         broadband_coverage_source=None,
     )
     places = parse_places(places_out.read_bytes(), out.read_bytes())
-    park = places["park_walk_mins"][0]
-    assert park is not None and park.name == "Test Common"
+    [[(_, park)]] = places.parks
+    assert park.name == "Test Common"
     assert _point_in_ring(park.lat, park.lon, rings[0])
     assert not any(_point_in_ring(park.lat, park.lon, hole) for hole in holes)
 
@@ -230,10 +238,10 @@ def test_park_pin_is_in_the_park(
 @pytest.mark.parametrize("named_first", [True, False])
 def test_named_park_wins_where_parks_overlap(tmp_path: Path, named_first: bool) -> None:
     """Prefer the name, whichever park the map lists first."""
-    names = ["Test Common", ""] if named_first else ["", "Test Common"]
-    osm = _write_parks(
-        tmp_path / "parks.osm", {name: [_square(0.005)] for name in names}
-    )
+    named = ("Test Common", [_square(0.005)])
+    field = ("", [_square(0.003, 51.499)])
+    parks = [named, field] if named_first else [field, named]
+    osm = _write_parks(tmp_path / "parks.osm", parks)
     table, _, places = build_neighbourhood_table(
         target_hexes=[_AT_PARK],
         osm_path=osm,
@@ -242,9 +250,15 @@ def test_named_park_wins_where_parks_overlap(tmp_path: Path, named_first: bool) 
         pm25_source=None,
         broadband_coverage_source=None,
     )
-    park = places["park_walk_mins"][0]
-    assert park is not None and park.name == "Test Common"
+    # The other one is the same ground, so don't list it as an alternative.
+    [[(_, park)]] = places.parks
+    # The field takes the name too, so check whose pin it is.
+    assert (park.name, park.lat) == ("Test Common", pytest.approx(51.5))
     assert table.park_walk_mins == (0,)
+    # Neither park has the middle of the other, so these are two parks.
+    beside = ("", [_square(0.0045, 51.4945)])
+    both = _parks(tmp_path, [named, beside] if named_first else [beside, named])
+    assert both == [(0, "Test Common"), (0, "")]
 
 
 def test_each_school_choice_names_its_own_school(tmp_path: Path) -> None:
@@ -272,19 +286,229 @@ def test_older_formats_leave_out_places_without_minutes(tmp_path: Path) -> None:
     assert areas[_IN_PARK]["school_outstanding_walk_mins"] == (None, NO_DATA_U8)
 
 
-def test_reads_names_from_before_convenience_stores(tmp_path: Path) -> None:
-    """Read a published v1 file, which has one column fewer."""
+def _parks(tmp_path: Path, parks: list[tuple[str, list[_Ring]]]) -> list[tuple]:
+    """Return the minutes to and names of the parks nearest to `_AT_PARK`."""
+    _, _, places = build_neighbourhood_table(
+        target_hexes=[_AT_PARK],
+        osm_path=_write_parks(tmp_path / "parks.osm", parks),
+        council_tax_source=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+    )
+    return [(mins, park.name) for mins, park in places.parks[0]]
+
+
+def test_three_parks_are_nearest_first(tmp_path: Path) -> None:
+    """Take the three nearest of five, starting with the one around the area."""
+    lats = {"Far": 51.53, "Third": 51.52, "Here": 51.5, "Second": 51.51, "Off": 51.6}
+    parks = [(name, [_square(0.002, lat)]) for name, lat in lats.items()]
+    nearest = _parks(tmp_path, parks)
+    assert [name for _, name in nearest] == ["Here", "Second", "Third"]
+    mins = [mins for mins, _ in nearest]
+    assert mins[0] == 0 < mins[1] < mins[2]
+    # Parks over 5 km away leave a gap.
+    assert len(_parks(tmp_path, [parks[2], parks[4]])) == 1
+
+
+@pytest.mark.parametrize(
+    ("parks", "expected"),
+    [
+        pytest.param(
+            [("Common", [_square(0.002), _square(0.002, 51.51)])], 1, id="parts"
+        ),
+        pytest.param(
+            [("", [_square(0.002), _square(0.002, 51.51)])], 1, id="unnamed-parts"
+        ),
+        pytest.param(
+            [("St Ann's", [_square(0.002)]), ("St Anns", [_square(0.002, 51.52)])],
+            1,
+            id="one-name-2-km-apart",
+        ),
+        pytest.param(
+            [("Green", [_square(0.002)]), ("Green", [_square(0.002, 51.535)])],
+            2,
+            id="one-name-4-km-apart",
+        ),
+        pytest.param(
+            [("Common", [_square(0.005)]), ("", [_square(0.002, 51.502)])],
+            1,
+            id="unnamed-inside",
+        ),
+        pytest.param(
+            [
+                ("Common", [_square(0.005)]),
+                ("Common Cricket Ground", [_square(0.002, 51.502)]),
+            ],
+            1,
+            id="named-after-the-park-around-it",
+        ),
+        pytest.param(
+            [("Common", [_square(0.005)]), ("Wood", [_square(0.002, 51.502)])],
+            2,
+            id="own-name-inside",
+        ),
+        pytest.param(
+            [("Common", [_square(0.002)]), ("", [_square(0.002, 51.504)])],
+            2,
+            id="unnamed-next-door",
+        ),
+    ],
+)
+def test_one_park_is_listed_once(
+    tmp_path: Path, parks: list[tuple[str, list[_Ring]]], expected: int
+) -> None:
+    """Join the outlines of one park, but not two parks."""
+    assert len(_parks(tmp_path, parks)) == expected
+
+
+def test_unnamed_park_takes_the_name_of_its_closest_copy(tmp_path: Path) -> None:
+    """Say which park a nearer field is in, keeping the field's own minutes."""
+    # The field touches the area, but the middle of its common is further.
+    field = ("", [_square(0.002, 51.504)])
+    common = ("Common", [_square(0.004, 51.508)])
+    [(mins, name)] = _parks(tmp_path, [field, common])
+    assert (mins, name) == (_parks(tmp_path, [field])[0][0], "Common")
+    assert mins < _parks(tmp_path, [common])[0][0]
+    # A second field of the common is the same park, so it isn't listed too.
+    second = ("", [_square(0.0015, 51.5055, -0.105)])
+    assert len(_parks(tmp_path, [field, second])) == 2
+    assert _parks(tmp_path, [field, second, common]) == [(mins, "Common")]
+    # The outline with no name has two named parks in it.
+    around = ("", [_square(0.02, 51.525)])
+    inside = [("Far", [_square(0.002, 51.54)]), ("Near", [_square(0.002, 51.53)])]
+    assert _parks(tmp_path, [around, *inside])[0][1] == "Near"
+
+
+def test_unnamed_park_keeps_its_own_pin(tmp_path: Path) -> None:
+    """Borrow only a name, so that the link still leads to the nearest part."""
+    parks = [("", [_square(0.002, 51.504)]), ("Common", [_square(0.004, 51.508)])]
+    _, _, places = build_neighbourhood_table(
+        target_hexes=[_AT_PARK],
+        osm_path=_write_parks(tmp_path / "parks.osm", parks),
+        council_tax_source=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+    )
+    [[(_, park)]] = places.parks
+    assert park.name == "Common"
+    assert park.lat == pytest.approx(51.504)
+
+
+def test_nearest_of_each_agrees_with_the_nearest() -> None:
+    """Put the same one first when two parks share their nearest edge point."""
+    grid: _SpatialPointGrid[str] = _SpatialPointGrid(5_000)
+    # Common is seen first, at a further point, but is the last at the shared one.
+    for lat, park in ((51.51, "Common"), (51.505, "Field"), (51.505, "Common")):
+        grid.add(lat, -0.1, park)
+    nearest = grid.nearest(51.5, -0.1)
+    assert nearest is not None and nearest[1] == "Common"
+    dist = nearest[0]
+    assert grid.nearest_each(51.5, -0.1) == [("Common", dist), ("Field", dist)]
+
+
+def test_walk_is_the_same_from_the_file(tmp_path: Path) -> None:
+    """Measure to where the file says a shop is, not to its exact centre."""
+    # The building's centre is 51.499772525. That is 3 minutes away, but 2 from
+    # the 7 decimals that the file keeps.
+    corners = (
+        (51.4996725, -0.1001),
+        (51.4996725, -0.0999),
+        (51.4998725, -0.0999),
+        (51.4998726, -0.1001),
+    )
+    nodes = "".join(
+        f'<node id="{i}" lat="{lat}" lon="{lon}"/>'
+        for i, (lat, lon) in enumerate(corners, start=1)
+    )
+    refs = "".join(f'<nd ref="{i}"/>' for i in (1, 2, 3, 4, 1))
+    osm = tmp_path / "shop.osm"
+    osm.write_text(
+        f'<osm version="0.6">{nodes}<way id="1">{refs}<tag k="building" v="yes"/>'
+        '<tag k="shop" v="supermarket"/><tag k="brand" v="Aldi"/></way></osm>',
+        encoding="utf-8",
+    )
+    out, places_out = tmp_path / "neighbourhood.bin", tmp_path / "places.bin"
+    table = build_neighbourhood_snapshot(
+        out_path=out,
+        places_out_path=places_out,
+        target_hexes=[_AT_PARK],
+        osm_path=osm,
+        council_tax_source=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+    ).table
+    assert table.supermarket_walk_mins == (2,)
+    check_places(table, parse_places(places_out.read_bytes(), out.read_bytes()))
+
+
+def test_file_keeps_kinds_order_and_exact_places() -> None:
+    """Read back every place, with the nearest of several at one point first."""
+    old = Place(51.50000004, -0.1, "First In The List", 6).rounded()
+    new = Place(51.5, -0.1, "Last In The List", 5)
+    shop = Place(51.4999999, -0.1000001, "Shop")
+    park = Place(51.6, -0.2, "Park")
+    table = PlaceTable(
+        {
+            **{name: [] for name in PLACE_COLUMNS if name != "park_walk_mins"},
+            "school_walk_mins": [old],
+            "school_expected_walk_mins": [old, new],
+            "gym_walk_mins": [shop],
+            "convenience_walk_mins": [shop],
+        },
+        [[(0, park), (12, park._replace(name=""))], []],
+    )
+    data = serialize_places(table, b"")
+    assert parse_places(data, b"") == table
+    raw = gzip.decompress(data)
+    # The website takes the first at one point, which is today's nearest.
+    assert raw.index(b"Last In") < raw.index(b"First In")
+
+
+def test_places_must_give_the_published_minutes(tmp_path: Path) -> None:
+    """Refuse places that would contradict the figure they explain."""
     out, places_out, _ = _build(tmp_path)
-    neighbourhood = out.read_bytes()
-    raw = gzip.decompress(places_out.read_bytes())
-    columns = parse_places(places_out.read_bytes(), neighbourhood)
-    end = 48 + 2 * 4 * 14
-    v1 = raw[:4] + b"\x01" + raw[5:end] + raw[end + 2 * 4 :]
-    del columns["convenience_walk_mins"]
-    assert parse_places(gzip.compress(v1), neighbourhood) == columns
+    places = parse_places(places_out.read_bytes(), out.read_bytes())
+    table = parse_neighbourhood_binary(out.read_bytes())
+    check_places(table, places)
+    # An older file has no kinds, but it still needs every area.
+    older = PlaceTable({}, [[]] * table.num_hexes)
+    check_places(table, older)
+    for whole in (places, older):
+        for parks in (whole.parks[:-1], [*whole.parks, []]):
+            with pytest.raises(ValueError, match=f"{len(parks)} areas, not 4"):
+                check_places(table, whole._replace(parks=parks))
+    row = next(row for row, parks in enumerate(places.parks) if len(parks) > 1)
+    for parks in (places.parks[row][::-1], []):
+        changed = [*places.parks]
+        changed[row] = parks
+        with pytest.raises(ValueError, match="has parks"):
+            check_places(table, places._replace(parks=changed))
+    here = Place(*h3_int.cell_to_latlng(table.hex_h3_indices[0]))
+    for name, kind in places.kinds.items():
+        kinds = {**places.kinds, name: [*kind, here]}
+        with pytest.raises(ValueError, match=f"another {name}: 0"):
+            check_places(table, places._replace(kinds=kinds))
+
+
+@pytest.mark.parametrize(("version", "num_columns"), [(1, 14), (2, 15)])
+def test_accepts_files_with_one_place_each(version: int, num_columns: int) -> None:
+    """Check a published older file, so that a refresh can keep it."""
+
+    def pack(first: int, version: int = version) -> bytes:
+        digest = hashlib.sha256(b"").digest()
+        header = struct.pack("<4sHHII32s", b"LCMP", version, 0, 1, 1, digest)
+        indexes = struct.pack(f"<{num_columns}H", first, *(0,) * (num_columns - 1))
+        return gzip.compress(header + indexes + struct.pack("<iiB", 1, 2, 0) + b"\1A")
+
+    assert parse_places(pack(1), b"") == PlaceTable({}, [[]])
+    with pytest.raises(ValueError, match="does not have"):
+        parse_places(pack(2), b"")
     # A version that nobody has written yet could mean anything.
-    with pytest.raises(ValueError, match="v3"):
-        parse_places(gzip.compress(raw[:4] + b"\x03" + raw[5:]), neighbourhood)
+    with pytest.raises(ValueError, match="v4"):
+        parse_places(pack(1, version=4), b"")
 
 
 def test_clean_name_treats_text_as_untrusted() -> None:
@@ -319,11 +543,8 @@ def test_places_file_rejects_other_builds_and_damage(tmp_path: Path) -> None:
             parse_places(damaged, neighbourhood)
 
 
-def test_serialize_places_rejects_bad_columns() -> None:
-    """Refuse columns of different lengths and more places than fit."""
-    columns: dict[str, list[Place | None]] = {name: [None] for name in PLACE_COLUMNS}
-    with pytest.raises(ValueError, match="differ in length"):
-        serialize_places({**columns, "gp_walk_mins": []}, b"")
-    many: list[Place | None] = [Place(51.0, i / 1000, "") for i in range(65_536)]
+def test_serialize_places_rejects_too_many() -> None:
+    """Refuse more places than an area can refer to."""
+    many = [Place(51.0, i / 1000, "") for i in range(65_536)]
     with pytest.raises(ValueError, match="cannot index"):
-        serialize_places(dict.fromkeys(PLACE_COLUMNS, many), b"")
+        serialize_places(PlaceTable({"gym_walk_mins": many}, []), b"")

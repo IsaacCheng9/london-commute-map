@@ -68,6 +68,7 @@ from commute_etl.neighbourhood import (
     NeighbourhoodSourceError,
     NeighbourhoodTable,
     build_neighbourhood_snapshot,
+    check_places,
     parse_neighbourhood_binary,
     read_neighbourhood_bin,
 )
@@ -1378,6 +1379,7 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             f"while manifest hasNeighbourhood is false: {nb_path}"
         )
 
+    nb_table: NeighbourhoodTable | None = None
     nb_num_hexes = 0
     nb_counts = {
         "served_hexes": 0,
@@ -1431,10 +1433,10 @@ def validate_snapshot_dir(snapshot_dir: Path) -> ValidatedSnapshot:
             f"placesSha256 ({manifest.places_sha256}): {places_path}"
         )
     if manifest.places_sha256 is not None:
-        if not nb_present:
+        if nb_table is None:
             raise ValueError(f"{SNAPSHOT_PLACES_FILE} needs a neighbourhood.bin")
         places_payload = places_path.read_bytes()
-        parse_places(places_payload, nb_path.read_bytes())
+        check_places(nb_table, parse_places(places_payload, nb_path.read_bytes()))
         places_sha256 = hashlib.sha256(places_payload).hexdigest()
         if places_sha256 != manifest.places_sha256:
             raise ValueError(

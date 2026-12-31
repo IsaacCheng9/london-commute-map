@@ -1,11 +1,13 @@
+import { cellToLatLng } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
 import { loadNearestPlaces } from "../src/worker/nearestPlaces";
 import type { RemoteSnapshotBundle } from "../src/worker/snapshotClient";
+import type { NearbyPlace } from "../src/worker/types";
 
 const AREAS = ["89194ad14d3ffff", "89194e699c3ffff"];
 const NEIGHBOURHOOD = new TextEncoder().encode("neighbourhood");
 
-/** Build places.bin with two areas, as etl's serialize_places does. */
+/** Build an older places.bin with two areas and one place in each column. */
 async function buildPlaces(
   columns: Record<number, [number, number]>,
   version = 2,
@@ -34,6 +36,53 @@ async function buildPlaces(
   );
   bytes[places + 26] = 3 + 4 * 1; // An Outstanding primary school.
   bytes.set(names, places + 27);
+  return bytes;
+}
+
+const [LAT, LNG] = cellToLatLng(AREAS[0]!);
+const METRE = 360 / (2 * Math.PI * 6_371_008.8);
+
+/** A place some metres north of the first area, and its column numbers. */
+interface TestPlace {
+  readonly name: string;
+  readonly metres: number;
+  readonly columns: readonly number[];
+  readonly detail?: number;
+}
+
+/** Build version 3 as etl's serialize_places does, with parks by position. */
+async function buildLatest(
+  places: readonly TestPlace[],
+  parks: readonly (readonly [position: number, mins: number])[] = [],
+): Promise<Uint8Array> {
+  const names = places.map(({ name }) => new TextEncoder().encode(name));
+  const table = 48 + 2 * 9;
+  const namesAt = table + 11 * places.length;
+  const length = names.reduce((sum, name) => sum + 1 + name.length, namesAt);
+  const bytes = new Uint8Array(length);
+  const view = new DataView(bytes.buffer);
+  bytes.set(new TextEncoder().encode("LCMP"));
+  view.setUint16(4, 3, true);
+  view.setUint32(8, 2, true);
+  view.setUint32(12, places.length, true);
+  const digest = await crypto.subtle.digest("SHA-256", NEIGHBOURHOOD);
+  bytes.set(new Uint8Array(digest), 16);
+  parks.forEach(([position, mins], i) => {
+    view.setUint16(48 + 2 * i, position, true);
+    bytes[48 + 12 + i] = mins;
+  });
+  let at = namesAt;
+  places.forEach(({ metres, columns, detail = 0 }, i) => {
+    const lat = Math.round((LAT + metres * METRE) * 1e7);
+    view.setInt32(table + 4 * i, lat, true);
+    view.setInt32(table + 4 * (places.length + i), Math.round(LNG * 1e7), true);
+    bytes[table + 8 * places.length + i] = detail;
+    const kinds = columns.reduce((bits, column) => bits | (1 << column), 0);
+    view.setUint16(table + 9 * places.length + 2 * i, kinds, true);
+    bytes[at] = names[i]!.length;
+    bytes.set(names[i]!, at + 1);
+    at += 1 + names[i]!.length;
+  });
   return bytes;
 }
 
@@ -109,7 +158,8 @@ describe("loadNearestPlaces", async () => {
     ["names for another neighbourhood.bin", change(bytes, 16, bytes[16]! ^ 1)],
     ["a cut-off file", bytes.subarray(0, bytes.length - 1)],
     ["extra bytes", new Uint8Array([...bytes, 0])],
-    ["an unknown version", change(bytes, 4, 3)],
+    ["an unknown version", change(bytes, 4, 4)],
+    ["an older file that says it is newer", change(bytes, 4, 3)],
     ["a newer file that says it is older", change(bytes, 4, 1)],
     ["an empty file", new Uint8Array()],
   ])("ignores %s", async (_name, bad) => {
@@ -153,5 +203,126 @@ describe("loadNearestPlaces", async () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("the three nearest places", () => {
+  const [SHOP, GYM, SCHOOL, HOSPITAL, PRIMARY, CONVENIENCE] = [1, 2, 3, 5, 6, 14];
+
+  /** Look up the first area, and list its places as names and minutes. */
+  async function look(...args: Parameters<typeof buildLatest>) {
+    const { snapshots, fetchImpl } = await publish(await buildLatest(...args));
+    const lookup = await loadNearestPlaces("https://x.test", snapshots, fetchImpl);
+    const places = lookup(AREAS[0]!);
+    const list = (key: keyof typeof places) => {
+      const nearest: NearbyPlace | undefined = places[key];
+      return [nearest, ...(nearest?.alternatives ?? [])].map(
+        (place) => place && `${place.name} ${place.mins}`,
+      );
+    };
+    return { places, list, lookup };
+  }
+
+  it("lists each kind's own, nearest first, with minutes on foot", async () => {
+    const { places, list } = await look([
+      { name: "D", metres: 3000, columns: [GYM] },
+      { name: "C", metres: 1200, columns: [GYM] },
+      { name: "A", metres: 300, columns: [GYM, CONVENIENCE] },
+      { name: "B", metres: 600, columns: [GYM] },
+    ]);
+    // 75 metres a minute, on streets a quarter longer than a straight line.
+    expect(list("gym")).toEqual(["A 5", "B 10", "C 20"]);
+    expect(list("convenience")).toEqual(["A 5"]);
+    expect(Object.keys(places)).toEqual(["gym", "convenience"]);
+    expect(places.gym!.lat).toBeCloseTo(LAT + 300 * METRE, 6);
+  });
+
+  it("leaves out places over 5 km away", async () => {
+    const { list } = await look([
+      { name: "In", metres: 4990, columns: [SHOP] },
+      { name: "Out", metres: 5010, columns: [SHOP] },
+    ]);
+    expect(list("shop")).toEqual(["In 83"]);
+  });
+
+  it("takes parks from the file, because only it knows their edges", async () => {
+    const { list, lookup } = await look(
+      [
+        { name: "Wood", metres: 900, columns: [] },
+        { name: "Common", metres: 400, columns: [] },
+      ],
+      [[2, 0], [1, 7], [0, 0], [1, 3]],
+    );
+    expect(list("park")).toEqual(["Common 0", "Wood 7"]);
+    expect(lookup(AREAS[1]!).park).toMatchObject({ name: "Wood", mins: 3 });
+    expect(lookup("89194ad32c7ffff")).toEqual({});
+  });
+
+  it("keeps the file's order for schools with one postcode", async () => {
+    const school = { metres: 300, columns: [SCHOOL, PRIMARY], detail: 6 };
+    const { places, list } = await look([
+      { ...school, name: "The Hill Academy Primary" },
+      { ...school, name: "The Hill Academy", columns: [SCHOOL], detail: 11 },
+    ]);
+    // They are two schools, even though one's name is in the other's.
+    expect(list("good_any")).toEqual([
+      "The Hill Academy Primary 5",
+      "The Hill Academy 5",
+    ]);
+    expect(list("good_primary")).toEqual(["The Hill Academy Primary 5"]);
+    expect(places.good_any!.alternatives![0]).toMatchObject({
+      phase: "Secondary",
+      rating: "outstanding",
+    });
+  });
+
+  it.each([
+    ["a shop's point and building", CONVENIENCE, "Londis", "londis", 45, 1],
+    ["two shops of a chain", CONVENIENCE, "One Stop", "One Stop", 75, 2],
+    ["a big shop mapped twice", SHOP, "Tesco Extra", "Tesco Extra", 120, 1],
+    ["two big shops of a chain", SHOP, "Lidl", "Lidl", 250, 2],
+    ["both spellings of a chain", SHOP, "M&S Food", "Marks & Spencer", 22, 1],
+    ["accents and signs", GYM, "\u00c9nergie & Co", "Energie and Co", 48, 1],
+    ["a hospital's entrances", HOSPITAL, "City Hospital", "City Hospital East Wing", 135, 1],
+    ["two hospitals side by side", HOSPITAL, "City Hospital", "Eye Hospital", 140, 2],
+    ["an unnamed shop along the street", CONVENIENCE, "Corner Shop", "", 40, 2],
+    ["part of a word", GYM, "Fit", "MyFit Fitness", 10, 2],
+  ])("counts %s right", async (_name, column, first, second, apart, expected) => {
+    const { list } = await look([
+      { name: first, metres: 300, columns: [column] },
+      { name: second, metres: 300 + apart, columns: [column] },
+    ]);
+    const key = { [SHOP]: "shop", [GYM]: "gym", [HOSPITAL]: "hospital" } as const;
+    const places = list(key[column] ?? "convenience");
+    expect(places).toHaveLength(expected);
+    expect(places[0]).toBe(`${first} 5`);
+  });
+
+  it("names an unnamed place after its closest named copy", async () => {
+    const shop = (name: string, metres: number, columns = [CONVENIENCE]) => ({
+      name,
+      metres,
+      columns,
+    });
+    // Next Door is nearer to the area's middle, but not to the unnamed shop.
+    const nearest = await look([
+      shop("", -2),
+      shop("Next Door", 6),
+      shop("Corner Shop", -8),
+    ]);
+    expect(nearest.list("convenience")).toEqual(["Corner Shop 0", "Next Door 0"]);
+
+    // Look for the last one's copy too, but never in another kind.
+    const { list, places } = await look([
+      shop("Station Shop", 300),
+      shop("", 700),
+      shop("Gym", 701, [GYM]),
+      shop("", 1500),
+      shop("Village Shop", 1510),
+    ]);
+    expect(list("convenience")).toEqual(["Station Shop 5", " 12", "Village Shop 25"]);
+    // It stays where the walk leads.
+    const { lat } = places.convenience!.alternatives![1]!;
+    expect(lat).toBeCloseTo(LAT + 1500 * METRE, 6);
   });
 });
