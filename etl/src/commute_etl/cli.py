@@ -1,12 +1,11 @@
 """Command-line interface for commute-etl."""
 
 import argparse
-import os
 import re
 import sys
 import zipfile
 from collections.abc import Callable, Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import polars as pl
@@ -21,17 +20,10 @@ from commute_etl.neighbourhood import register_neighbourhood_commands
 from commute_etl.r2 import R2Store
 from commute_etl.rents import register_rents_commands
 from commute_etl.snapshot import register_snapshot_commands
-from commute_etl.tfl import (
-    HUB_STOP_POINTS,
-    _write_parquet_atomic,
-    compact_day,
-    poll_tfl,
-)
+from commute_etl.tfl import _write_parquet_atomic, compact_finished_days
 from commute_etl.timetable import register_timetable_commands
 from commute_etl.transxchange import build_tfl_stop_times
 from commute_etl.walks import register_walks_commands
-
-_DEFAULT_TFL_OUT_DIR = Path("data/tfl")
 
 
 def _make_help_handler(
@@ -75,64 +67,21 @@ def _parse_iso_date(value: str) -> date:
         ) from exc
 
 
-def _handle_tfl_poll(args: argparse.Namespace) -> int:
-    """Execute the `tfl poll` CLI subcommand.
-
-    Args:
-        args: Parsed argparse namespace for `tfl poll`.
-
-    Returns:
-        Exit status code (0 on success).
-    """
-    result = poll_tfl(
-        out_dir=args.out_dir,
-        upload_r2=args.upload_r2,
-        hubs=args.hubs,
-        app_key=os.environ.get("TFL_APP_KEY"),
-    )
-    summary = (
-        f"Polled TfL at {result.polled_at_utc.isoformat()}: "
-        f"{result.status_rows} status rows -> {result.statuses_path}, "
-        f"{result.arrival_rows} arrival rows -> {result.arrivals_path}"
-    )
-    if result.uploaded_keys:
-        summary += f" (uploaded {len(result.uploaded_keys)} files to R2)"
-    print(summary)
-    return 0
-
-
-def _handle_tfl_compact(args: argparse.Namespace) -> int:
+def _handle_tfl_compact(_args: argparse.Namespace) -> int:
     """Execute the `tfl compact` CLI subcommand.
 
-    Args:
-        args: Parsed argparse namespace for `tfl compact`.
-
     Returns:
-        Exit status code (0 on success).
+        1 if a day has a problem, so that GitHub emails the owner, else 0.
     """
-    target_date = (
-        args.date
-        if args.date is not None
-        else datetime.now(UTC).date() - timedelta(days=1)
-    )
-    store = R2Store.from_env()
-    results = compact_day(
-        target_date=target_date,
-        store=store,
-        prune_raw=args.prune_raw,
-    )
-    for dataset, item in results.items():
-        if item.daily_key is None:
-            print(
-                f"TfL {dataset} {item.date.isoformat()}: no raw files found; skipped."
-            )
-            continue
-        print(
-            f"TfL {dataset} {item.date.isoformat()}: "
-            f"compacted {item.raw_files} raw files -> {item.daily_key} "
-            f"({item.rows_written} rows, pruned {item.pruned_keys} raw files)"
-        )
-    return 0
+    exit_code = 0
+    for day, problems in compact_finished_days(
+        R2Store.from_env(), datetime.now(UTC).date()
+    ):
+        print(f"TfL {day}: compacted")
+        for problem in problems:
+            print(f"::error::TfL {day}: {problem}")
+            exit_code = 1
+    return exit_code
 
 
 def _handle_tfl_timetable(args: argparse.Namespace) -> int:
@@ -181,44 +130,9 @@ def _register_tfl_commands(
     tfl_parser.set_defaults(handler=_make_help_handler(tfl_parser))
     tfl_subparsers = tfl_parser.add_subparsers(dest="tfl_command")
 
-    poll_parser = tfl_subparsers.add_parser(
-        "poll",
-        help="Poll TfL line statuses and hub arrivals to ZSTD Parquet.",
-    )
-    poll_parser.add_argument(
-        "--out-dir",
-        type=Path,
-        default=_DEFAULT_TFL_OUT_DIR,
-        help="Local output directory for raw Parquet snapshots.",
-    )
-    poll_parser.add_argument(
-        "--upload-r2",
-        action="store_true",
-        help="Upload written Parquet snapshots to Cloudflare R2.",
-    )
-    poll_parser.add_argument(
-        "--hubs",
-        nargs="+",
-        choices=tuple(HUB_STOP_POINTS),
-        default=None,
-        help="Optional subset of hub keys to poll.",
-    )
-    poll_parser.set_defaults(handler=_handle_tfl_poll)
-
     compact_parser = tfl_subparsers.add_parser(
         "compact",
-        help="Compact raw TfL R2 Parquet snapshots for a UTC date.",
-    )
-    compact_parser.add_argument(
-        "--date",
-        type=_parse_iso_date,
-        default=None,
-        help="UTC date to compact (YYYY-MM-DD); defaults to yesterday UTC.",
-    )
-    compact_parser.add_argument(
-        "--prune-raw",
-        action="store_true",
-        help="Delete raw R2 files after verifying the compacted daily file.",
+        help="Turn each finished day of live TfL recordings in R2 into one file.",
     )
     compact_parser.set_defaults(handler=_handle_tfl_compact)
 

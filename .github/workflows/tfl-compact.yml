@@ -4,12 +4,6 @@ on:
   schedule:
     - cron: "25 0 * * *"
   workflow_dispatch:
-    inputs:
-      date:
-        description: "UTC date to compact (YYYY-MM-DD); defaults to yesterday UTC"
-        required: false
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -41,16 +35,10 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
-      - name: Compact TfL raw snapshots in R2
+      - name: Compact finished days and check for missing recordings
         env:
-          COMPACT_DATE: ${{ inputs.date }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          if [ -n "$COMPACT_DATE" ]; then
-            uv run commute-etl tfl compact --date "$COMPACT_DATE" --prune-raw
-          else
-            uv run commute-etl tfl compact --prune-raw
-          fi
+        run: uv run commute-etl tfl compact

@@ -16,8 +16,7 @@ Python commands that turn public transport, street and housing data into the fil
 | [`python -m commute_etl.crowding`](#train-crowding) | Rewrites the map's file of how full TfL trains are, once a year | No |
 | [`snapshot build`](#packaging-and-publishing-snapshots) | Assembles and validates a complete v1 snapshot directory | No |
 | [`snapshot publish`](#packaging-and-publishing-snapshots) | Validates and uploads a snapshot directory to Cloudflare R2 | Cloudflare R2 |
-| [`tfl poll`](#live-tfl-data) | Records live line statuses and arrivals | TfL (recommended), plus Cloudflare R2 with `--upload-r2` |
-| [`tfl compact`](#live-tfl-data) | Merges a day of recordings into one file | Cloudflare R2 |
+| [`tfl compact`](#live-tfl-data) | Merges each finished day of live train recordings into one file | Cloudflare R2 |
 | [`hsp probe`](#national-rail-performance) | Downloads past National Rail performance for one corridor | Rail Data Marketplace |
 | [`hsp backfill`](#national-rail-performance) | Batch-downloads National Rail performance across London corridors and windows | Rail Data Marketplace |
 
@@ -212,7 +211,7 @@ The times were checked against the DfT's own [morning peak car times](https://ww
 
 ## Delays and Cancellations
 
-Build `delays.bin` (`LCMD` v1) from TfL performance exports, National Rail HSP `serviceMetrics` and/or live `tfl poll` Parquet recordings:
+Build `delays.bin` (`LCMD` v1) from TfL performance exports, National Rail HSP `serviceMetrics` and/or live TfL recordings in Parquet:
 
 ```bash
 uv run commute-etl delays build \
@@ -228,8 +227,8 @@ uv run commute-etl delays build \
 
 - `--tfl-service-status` accepts a CSV/Parquet file or directory of TfL Trains Service Status Messages; `--tfl-operated` accepts a long or wide CSV/Parquet TfL Service Operated % table; `--ejt` accepts a CSV or Parquet table of TfL Excess Journey Time (EJT) / Lost Customer Hours priors.
 - `--hsp` accepts an HSP `serviceMetrics` `.parquet`/`.pq` file or directory tree from `hsp probe` or `hsp backfill`; `--min-hsp-services` sets the minimum distinct matched services per `(operator, window)` (default `30`).
-- `--tfl-statuses` and `--tfl-arrivals` each accept a Parquet file or directory from `tfl poll` or compacted daily R2 extracts; `--min-live-samples` sets the minimum live observations per `(line, window)` (default `50`).
-- Precedence per `(line, window)` runs from highest empirical fidelity to coarsest prior: live `tfl poll` overrides all priors once it reaches `--min-live-samples`; HSP supplies National Rail operators (and any non-live-poll overlaps); for TfL priors, `--tfl-service-status` beats `--ejt`, and `--tfl-operated` floors cancellation rates on `--tfl-service-status` or acts as fallback for lines lacking both (such as DLR).
+- `--tfl-statuses` and `--tfl-arrivals` each accept a Parquet file or directory of daily recordings; `--min-live-samples` sets the minimum live observations per `(line, window)` (default `50`).
+- Precedence per `(line, window)` runs from highest empirical fidelity to coarsest prior: live TfL data overrides all priors once it reaches `--min-live-samples`; HSP supplies National Rail operators (and any non-live-poll overlaps); for TfL priors, `--tfl-service-status` beats `--ejt`, and `--tfl-operated` floors cancellation rates on `--tfl-service-status` or acts as fallback for lines lacking both (such as DLR).
 - `--profiles-out` writes a `.parquet` or `.json` profile mapping table for `commute-etl timetable build --delay-profiles`.
 - `snapshot build`, but not `delays build`, gives rail lines from the gb-transit feed without any of the data above their operator's average from the Office of Rail and Road (ORR). It covers [punctuality within 1, 3 and 15 minutes and cancellations](https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/) (Tables 3133 and 3123) for the year to September 2026. These averages cover the operator's whole network and every time of day, so they are not specific to a line, station or train. ORR updates them each quarter; copy new figures into `_ORR_PERFORMANCE` in `delays.py`.
 
@@ -571,28 +570,24 @@ For end-to-end automated refreshes, [`scripts/refresh_snapshot.py`](../scripts/r
 
 ## Live TfL Data
 
-Record the current line statuses and arrivals at the main stations:
+On weekdays from 07:00 to 10:00 and from 16:00 to 20:00, a small Cloudflare Worker in [`recorder/`](../recorder/worker.mjs) saves TfL's line statuses and next trains at every Tube, Elizabeth line, Overground and DLR station, once a minute. The recordings are there to check the map's P90 times against real trains. Nothing on the map uses them yet.
+
+Every night, [`tfl-compact.yml`](../.github/workflows/tfl-compact.yml) merges the day's 2,100 saved answers into two files, checks that each uploaded in full, and then deletes the answers. It catches up on any days it missed. To run it by hand, set the four `R2_` values in `.env`:
 
 ```bash
-uv run commute-etl tfl poll --out-dir ../data/tfl
-uv run commute-etl tfl poll --hubs kings_cross victoria --upload-r2
+uv run commute-etl tfl compact
 ```
 
-Merge a day of uploaded recordings into one file. The date defaults to yesterday in UTC, and `--prune-raw` deletes the originals from R2 once the merged file is verified:
-
-```bash
-uv run commute-etl tfl compact --date 2026-12-29 --prune-raw
-```
-
-GitHub Actions runs both on a schedule: [`tfl-poll.yml`](../.github/workflows/tfl-poll.yml) every 15 minutes during weekday peaks and late on Saturdays, and [`tfl-compact.yml`](../.github/workflows/tfl-compact.yml) every night. They need these repository secrets:
-
-| Secret | Value |
+| In R2 | What it holds |
 | --- | --- |
-| `TFL_APP_KEY` | TfL API key |
-| `R2_ENDPOINT` | Cloudflare R2 endpoint URL |
-| `R2_BUCKET` | Bucket name |
-| `R2_ACCESS_KEY_ID` | R2 access key ID |
-| `R2_SECRET_ACCESS_KEY` | R2 secret access key |
+| `tfl/raw/` | TfL's answers as they came, until the nightly job has merged them |
+| `tfl/recordings/arrivals/dt=2027-01-04/data.parquet` | Each train expected at each platform, minute by minute |
+| `tfl/recordings/statuses/dt=2027-01-04/data.parquet` | Each line's status, minute by minute |
+| `tfl/daily/` | Recordings of 11 hubs from December 2026, which the weekly refresh uses for delays for 28 days |
+
+To follow a train, filter `arrivals` by `line_id` and `vehicle_id`, and watch `expected_arrival_utc` settle at each `stop_point_id`. `polled_at_utc` is the minute of the recording. TfL's prediction can be up to about a minute older, and was made `time_to_station_s` before `expected_arrival_utc`.
+
+The job fails, and GitHub emails you, if a weekday has fewer than 315 of its 420 recordings for any kind of train, or if an answer can't be read. Bank holidays count, but not Christmas Day, when no trains run. See [the hosting guide](../docs/hosting.md#8-recording-live-trains) for setting it up, finding out what went wrong and stopping it.
 
 ## National Rail Performance
 

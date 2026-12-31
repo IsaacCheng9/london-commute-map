@@ -400,7 +400,7 @@ def test_live_tfl_statuses_and_arrivals_with_ejt_fallback(
         encoding="utf-8",
     )
 
-    # Nested Hive-partitioned directories matching `tfl poll` output layout.
+    # Nested Hive-partitioned directories matching the R2 layout of daily files.
     statuses_dir = tmp_path / "statuses" / "dt=2026-04-06"
     statuses_dir.mkdir(parents=True)
     arrivals_dir = tmp_path / "arrivals" / "dt=2026-04-06"

@@ -2082,7 +2082,7 @@ def _load_live_status_stats(
     collapsed to the highest-impact severity so each poll counts once.
 
     Args:
-        files: Parquet files written by `tfl poll` or `tfl compact`.
+        files: Parquet files written by `tfl compact`.
 
     Returns:
         Mapping from `(line, window_mask)` to empirical status statistics.
@@ -2201,7 +2201,7 @@ def _load_live_arrival_stats(
     excess when headway samples are fewer than `min_live_samples`.
 
     Args:
-        files: Parquet files written by `tfl poll` or `tfl compact`.
+        files: Parquet files written by `tfl compact`.
         min_live_samples: Minimum headway observations required before using
             consecutive headways instead of single-train wait-time fallback.
 
@@ -2501,7 +2501,7 @@ def build_tfl_delays(
 
     Precedence per `(line, window_mask)` from highest empirical fidelity to
     coarsest prior:
-      1. Live `tfl poll` statuses/arrivals (`source='live'`), when sample count
+      1. Live TfL statuses/arrivals (`source='live'`), when sample count
          reaches `min_live_samples`.
       2. National Rail HSP `serviceMetrics` (`source='hsp'`), per
          `(operator_line, window_mask)` when distinct matched services reach
@@ -2523,8 +2523,8 @@ def build_tfl_delays(
             Trains Service Status Messages.
         tfl_operated_path: Optional long or wide CSV/Parquet TfL Service
             Operated % table.
-        tfl_statuses_path: Optional live `tfl poll` statuses Parquet file/dir.
-        tfl_arrivals_path: Optional live `tfl poll` arrivals Parquet file/dir.
+        tfl_statuses_path: Optional live TfL statuses Parquet file/dir.
+        tfl_arrivals_path: Optional live TfL arrivals Parquet file/dir.
         hsp_path: Optional HSP `serviceMetrics` Parquet file or directory tree.
         profiles_out_path: Optional `.parquet` or `.json` profile mapping path.
         min_live_samples: Minimum observations per `(line, window)` required
@@ -2676,7 +2676,7 @@ def build_tfl_delays(
     for (line, window_mask), profile in hsp_profiles.items():
         combined[line, window_mask] = profile
 
-    # 1. Live `tfl poll` statuses and arrivals override when >= min_live_samples.
+    # 1. Live TfL statuses and arrivals override when >= min_live_samples.
     for line, window_mask in sorted(set(status_stats) | set(arrival_stats)):
         s_stat = status_stats.get((line, window_mask))
         a_stat = arrival_stats.get((line, window_mask))
@@ -2832,7 +2832,7 @@ def register_delays_commands(subparsers: Any) -> None:
         description=(
             "Build the LCMD v1 delays.bin snapshot from TfL performance "
             "datasets (Service Status Messages, Service Operated %, EJT), "
-            "National Rail HSP serviceMetrics, and optional live `tfl poll` "
+            "National Rail HSP serviceMetrics, and optional live TfL "
             "Parquet archives."
         ),
     )
@@ -2847,7 +2847,7 @@ def register_delays_commands(subparsers: Any) -> None:
         description=(
             "Build LCMD v1 delays.bin from TfL performance datasets "
             "(Service Status Messages, Service Operated %, EJT), National "
-            "Rail HSP serviceMetrics, and/or live `tfl poll` statuses and "
+            "Rail HSP serviceMetrics, and/or live TfL statuses and "
             "arrivals Parquet."
         ),
     )
@@ -2876,13 +2876,13 @@ def register_delays_commands(subparsers: Any) -> None:
         "--tfl-statuses",
         type=Path,
         default=None,
-        help="Optional Parquet file or directory from `tfl poll` statuses.",
+        help="Optional Parquet file or directory of live TfL statuses.",
     )
     build_parser.add_argument(
         "--tfl-arrivals",
         type=Path,
         default=None,
-        help="Optional Parquet file or directory from `tfl poll` arrivals.",
+        help="Optional Parquet file or directory of live TfL arrivals.",
     )
     build_parser.add_argument(
         "--hsp",
