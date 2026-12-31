@@ -277,6 +277,6 @@ Some changes can't be told apart:
 - **One line without its Saturday trains** also looks like engineering work, so it is published. Losing them on over a tenth of lines is stopped
 - **A whole line closed on weekdays** looks like a missing line, so it is stopped and you need to accept it
 - **Holiday trains** are stopped, but a refresh normally picks ordinary days
-- **Slow days** use random delays, so 10–21% of areas move by over 4 minutes between ordinary builds, and 3–6% by over 9. Losing every measured TfL delay moved 54.9%, so that is stopped. Giving every TfL line a delay pattern from live recordings, as they build up, moved about 10%
+- **Slow days** use random delays, so 5–11% of areas move by over 4 minutes between ordinary builds, and 1–4% by over 9. The tables above are from when the map simulated half as many days, which moved 10–21%. Losing every measured TfL delay moved 54.9%, so that is stopped. Giving every TfL line a delay pattern from live recordings, as they build up, moved about 10%
 
 The limits rest on one National Rail timetable change and no real weekly pairs of whole maps, and the limit for drives is copied from walks. Look at them again if an ordinary refresh is stopped, or if the engine changes which journey it counts.

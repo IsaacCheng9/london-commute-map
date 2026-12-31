@@ -96,7 +96,7 @@ fn validate_reports_scheduled_and_saturday_late_times_for_every_journey() {
         ("8 St Albans -> King's Cross ArriveBy 21m ", " 21m (23:59)"),
         ("9 Reading -> Paddington ArriveBy 24m ", " 25m (24:05)"),
         (
-            "10 Leicester Square -> Hatfield (Sat 23:30) DepartAfter 39m 42m 69m +30m ",
+            "10 Leicester Square -> Hatfield (Sat 23:30) DepartAfter 39m 46m 71m +32m ",
             " 39m (24:25)",
         ),
     ];
@@ -134,7 +134,7 @@ fn explain_selects_the_saturday_late_depart_after_journey_by_index() {
         &[
             "Journey Explanation: Leicester Square -> Hatfield (Sat 23:30)\n",
             "Best station: Hatfield (walk: 5m)",
-            "Door-to-door: Scheduled 44m, P50 47m, P90 74m\n",
+            "Door-to-door: Scheduled 44m, P50 51m, P90 76m\n",
             "1. [Tube] Piccadilly Line (Leicester Square -> King's Cross St. Pancras) 23:46 -> 23:54 (8m ",
             "2. [National Rail] Great Northern (King's Cross St. Pancras -> Hatfield) 23:55 -> 24:25 (30m ",
         ],

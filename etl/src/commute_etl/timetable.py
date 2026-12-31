@@ -239,8 +239,8 @@ def serialize_timetable(
     Returns:
         Little-endian bytes that router-core can decode.
     """
-    # The engine draws random delays in this order, so put trains that not every
-    # search uses last. Then avoiding them changes no other train's delay.
+    # A trip's random delays depend on its place in the file, so put trains that
+    # not every search uses last. Then avoiding them changes no other delays.
     routes = sorted(
         routes, key=lambda route: any(t.high_speed is not None for t in route.trips)
     )
@@ -696,8 +696,8 @@ def _build_rail_network(
 
     high_speed_ids = set(selected.filter(pl.col("line") == HIGH_SPEED_LINE)["trip_id"])
     routes: dict[tuple[str, tuple[int, ...], bool | None], Route] = {}
-    # Put Saturday afternoon last. The engine draws random delays in this order,
-    # so mixing them in would change the weekday figures.
+    # Put Saturday afternoon last. A trip's random delays depend on its place in
+    # the file, so mixing them in would change the weekday figures.
     trips = selected.sort(
         pl.col("window_mask") == WINDOW_SATURDAY_AFTERNOON,
         "line",

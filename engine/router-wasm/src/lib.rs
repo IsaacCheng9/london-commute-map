@@ -1894,6 +1894,7 @@ mod tests {
         )
         .unwrap();
         router.load_cycles_slice(&walks).unwrap();
+        router.load_drives_slice(&walks).unwrap();
 
         let morning =
             |[board, alight]: [u16; 2], arrival, window, changes, ends: &[u16], walks: &[u8]| {
@@ -1923,7 +1924,7 @@ mod tests {
         assert_eq!(train(511, 0, &[office], &[4]), [UNREACHABLE, 2, 30, 30]);
 
         // Go home to an area by any kind of access.
-        for access_mode in 0..=2 {
+        for access_mode in 0..=3 {
             let evening = |hex, max_access| {
                 router
                     .ride_timing(
@@ -1942,8 +1943,10 @@ mod tests {
                     .unwrap()
             };
             assert_eq!(evening(0, 30), [20, 3, 20, 20, 20, 20]);
-            // Miss the area if its only station is too far away.
-            assert_eq!(evening(0, 4)[0], UNREACHABLE);
+            // Miss the area if its only station is too far away. When driving,
+            // the limit is for the drive, so people can still walk.
+            let near = if access_mode == 3 { 20 } else { UNREACHABLE };
+            assert_eq!(evening(0, 4)[0], near);
             assert_eq!(evening(9, 30)[0], UNREACHABLE);
         }
 
