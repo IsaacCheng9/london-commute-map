@@ -1457,10 +1457,10 @@ def _build_window_slices(
 ) -> dict[int, list[tuple[date, float, float]]]:
     """Build exact UTC (day, start, end) slices for commute windows over spans.
 
-    Computes weekday AM (06:00-10:00), weekday PM (16:00-21:00), and Saturday
-    late (Sat 22:30-Sun 03:00) boundaries in Europe/London time before
-    converting to UTC so spring-forward and fall-back DST nights have exact
-    elapsed durations.
+    Computes weekday AM (06:00-10:00), weekday PM (16:00-21:00, although later
+    trains use its delays too), and Saturday late (Sat 22:30-Sun 03:00)
+    boundaries in Europe/London time before converting to UTC so spring-forward
+    and fall-back DST nights have exact elapsed durations.
     """
     slices: dict[int, list[tuple[date, float, float]]] = {
         WINDOW_WEEKDAY_AM: [],
@@ -2021,8 +2021,9 @@ def _resolve_parquet_files(source: Path | Sequence[Path], *, label: str) -> list
 def _timestamp_to_window_mask(value: Any) -> int:
     """Map a UTC or timezone-aware timestamp to its London commute window mask.
 
-    Matches the exact weekday AM (06:00-10:00), weekday PM (16:00-21:00), and
-    Saturday late (Sat 22:30-24:00, Sun 00:00-03:00) windows in `timetable.py`.
+    Matches the weekday AM (06:00-10:00) and Saturday late (Sat 22:30-24:00, Sun
+    00:00-03:00) windows in `timetable.py`. Weekday PM ends at 21:00, although
+    trains until 22:30 use its delays, so that quieter hours don't dilute them.
 
     Args:
         value: Datetime or ISO-8601 timestamp string.
