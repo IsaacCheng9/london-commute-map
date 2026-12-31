@@ -276,42 +276,61 @@ describe("application routing and map interactions", () => {
     vi.unstubAllGlobals();
   });
 
-  it("says over the map what its times allow for", async () => {
-    const line = el(".map-view-line");
-    expect(line.hidden).toBe(false);
-    expect(line.textContent).toBe(
-      "Showing a bad day: 9 in 10 journeys are quicker",
-    );
+  it("says what the colours mean, and which kind of day they allow for", async () => {
+    const day = el(".map-key__day") as HTMLSelectElement;
+    const keys = el(".map-key .legend-keys");
+    const line = el(".map-key__line");
+    const count = el(".reach-stat__value");
+    expect(el(".map-key__title").textContent).toBe("Time to King's Cross");
+    expect(day.selectedOptions[0]!.textContent).toBe("on a bad day");
+    expect(keys.textContent).toContain("9 in 10 journeys are quicker.");
+    // The area takes 34 minutes with no delays, and 55 on a bad day.
+    const cutoff = el("#cutoff-slider") as HTMLInputElement;
+    cutoff.value = "45";
+    cutoff.dispatchEvent(new Event("input"));
+    expect(count.textContent).toBe("0");
     const days = [...document.querySelectorAll<HTMLElement>(".horizon-pill")];
     expect(
       days.map((day) => day.closest<HTMLElement>("[data-hint]")!.dataset.hint),
     ).toEqual(["no delays", "P50", "P90"]);
-    days[1]!.click();
-    await route();
-    expect(line.textContent).toBe(
-      "Showing a typical day: half of journeys are quicker",
-    );
-    days[2]!.click();
-    await route();
     days[0]!.click();
+    expect(count.textContent).toBe("0");
+    expect(day.selectedOptions[0]!.textContent).toBe("with no delays");
     // The map keeps its old colours until the new times arrive.
-    expect(line.textContent).toBe(
-      "Showing a bad day: 9 in 10 journeys are quicker",
-    );
+    expect(keys.textContent).toContain("9 in 10 journeys are quicker.");
+    expect(line.textContent).toBe("Updating\u2026");
     await route();
-    expect(line.hidden).toBe(false);
-    expect(line.textContent).toBe("Showing the timetable, with no delays");
+    expect(count.textContent).toBe("1");
+    expect(keys.textContent).toContain("Times come from the timetable.");
+    expect(line.textContent).not.toBe("Updating\u2026");
+    day.value = "p50";
+    day.dispatchEvent(new Event("change"));
+    expect(window.location.search).toBe("?mode=p50&cutoff=45");
+    await route();
+    expect(keys.textContent).toContain("Half of journeys are quicker.");
+    chooseTrip("evening");
+    expect(line.textContent).toBe("Updating\u2026");
+    await route();
+    // The day is about times, so leave it out when the colours are not.
+    el('[data-overlay-mode="rent"]').click();
+    expect(day.hidden).toBe(true);
+    expect(keys.textContent).not.toContain("journeys");
+  });
+
+  it("says how to see an area's details until someone has", async () => {
+    const line = el(".map-key__line");
+    const hint = "Choose any area on the map to see its details.";
+    expect(line.textContent).toBe(hint);
+    // Tapping the map sets the workplace now, so the hint would be wrong.
     el(".pin-drop-btn").click();
     expect(line.hidden).toBe(true);
-    el(".map-pick-banner__cancel").click();
+    el(".pin-drop-btn").click();
     expect(line.hidden).toBe(false);
-    chooseTrip("evening");
-    expect(line.hidden).toBe(true);
-    await route();
-    expect(line.hidden).toBe(false);
-    // The line is about times, so leave it out when the colours are not.
-    el('[data-overlay-mode="rent"]').click();
-    expect(line.hidden).toBe(true);
+
+    clickMap();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(line.textContent).toMatch(/^[\d,]+ areas? within 60 min$/);
+    expect(window.localStorage.getItem("lcm.areaOpened.v1")).not.toBeNull();
   });
 
   it("says over the map when its figures are made up", async () => {
@@ -323,7 +342,7 @@ describe("application routing and map interactions", () => {
     expect(pill.hidden).toBe(true);
     await route();
     expect(pill.hidden).toBe(false);
-    el(".horizon-pill[data-mode=\"p50\"], .mobile-chip--horizon").click();
+    document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
     await route("wasm");
     expect(pill.hidden).toBe(true);
   });
@@ -460,7 +479,9 @@ describe("application routing and map interactions", () => {
     );
     expect(el(".map-pin__label").textContent).toBe("King's Cross");
     expect(el(".pin-b-section").hidden).toBe(true);
-    expect(el(".legend-keys").textContent).toBe("Unreachable");
+    expect(el(".legend-keys").textContent).toBe(
+      "No route in time9 in 10 journeys are quicker.",
+    );
     const expected = document.createElement("span");
     expected.style.backgroundColor = UNREACHABLE_FILL.color;
     expected.style.opacity = String(UNREACHABLE_FILL.opacity);
@@ -469,8 +490,11 @@ describe("application routing and map interactions", () => {
     expect(swatch.opacity).toBe(expected.style.opacity);
     const rent = el("#rent-slider") as HTMLInputElement;
     for (const [value, legend] of [
-      ["1900", "UnreachableExcluded by Rent Filter"],
-      ["4000", "Unreachable"],
+      [
+        "1900",
+        "No route in timeOutside your limits9 in 10 journeys are quicker.",
+      ],
+      ["4000", "No route in time9 in 10 journeys are quicker."],
     ] as const) {
       rent.value = value;
       rent.dispatchEvent(new Event("input"));
@@ -482,13 +506,13 @@ describe("application routing and map interactions", () => {
     expect(
       el("#control-panel").classList.contains("control-panel--expanded"),
     ).toBe(true);
-    el('.segmented-control--overlay button[data-overlay-mode="rent"]').click();
+    el('.map-key__colours button[data-overlay-mode="rent"]').click();
     expect(setPaintProperty).toHaveBeenCalledWith(
       "commute-hexes-fill",
       "fill-color",
       expect.any(Array),
     );
-    expect(el(".legend-keys").textContent).toBe("UnreachableNo Rent Data");
+    expect(el(".legend-keys").textContent).toBe("No route in timeNo rent figure");
     toggle.click();
   });
 
@@ -898,7 +922,7 @@ describe("application routing and map interactions", () => {
     expect(el(".pin-b-section").hidden).toBe(false);
     expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("45");
     expect(
-      el('.segmented-control--overlay button[data-overlay-mode="rent"]').classList.contains(
+      el('.map-key__colours button[data-overlay-mode="rent"]').classList.contains(
         "is-active",
       ),
     ).toBe(true);
@@ -1540,9 +1564,9 @@ describe("application routing and map interactions", () => {
       document.querySelector<HTMLLabelElement>('label[for="rent-slider"]')!
         .textContent;
     const legendTitle = () =>
-      el(".panel-section--legend .panel-section__title").textContent;
+      el(".map-key__title").textContent;
     const overlayRentBtn = el(
-      '.segmented-control--overlay button[data-overlay-mode="rent"]',
+      '.map-key__colours button[data-overlay-mode="rent"]',
     );
 
     // Default state: 1-bed selected, no beds= param in URL.
@@ -1558,7 +1582,7 @@ describe("application routing and map interactions", () => {
 
     // Switch overlay to Rent Band and open inspector on Hatfield.
     overlayRentBtn.click();
-    expect(legendTitle()).toBe("1-Bed Monthly Rent Band (GBP/mo)");
+    expect(legendTitle()).toBe("1-bed rent a month");
 
     clickMap();
     const explainReq = next("EXPLAIN_HEX");
@@ -1583,7 +1607,7 @@ describe("application routing and map interactions", () => {
         band: "2bed" as const,
         query: `?beds=2&overlay=rent&hex=${h3Index}`,
         sliderLabel: "Max 2-Bed Monthly Rent",
-        legend: "2-Bed Monthly Rent Band (GBP/mo)",
+        legend: "2-bed rent a month",
         inspectorLabel: "Illustrative 2-Bed Rent",
         rent: hatfieldExp.medianRent2BedGbp!,
         tooltipBand: "2-bed",
@@ -1593,7 +1617,7 @@ describe("application routing and map interactions", () => {
         band: "3bed" as const,
         query: `?beds=3&overlay=rent&hex=${h3Index}`,
         sliderLabel: "Max 3-Bed Monthly Rent",
-        legend: "3-Bed Monthly Rent Band (GBP/mo)",
+        legend: "3-bed rent a month",
         inspectorLabel: "Illustrative 3-Bed Rent",
         rent: hatfieldExp.medianRent3BedGbp!,
         tooltipBand: "3-bed",
@@ -1603,7 +1627,7 @@ describe("application routing and map interactions", () => {
         band: "all" as const,
         query: `?beds=all&overlay=rent&hex=${h3Index}`,
         sliderLabel: "Max All-Sizes Monthly Rent",
-        legend: "All-Sizes Monthly Rent Band (GBP/mo)",
+        legend: "All-sizes rent a month",
         inspectorLabel: "Illustrative All-Sizes Rent",
         rent: hatfieldExp.medianRentGbp,
         tooltipBand: "All",
@@ -1613,7 +1637,7 @@ describe("application routing and map interactions", () => {
         band: "1bed" as const,
         query: `?overlay=rent&hex=${h3Index}`,
         sliderLabel: "Max 1-Bed Monthly Rent",
-        legend: "1-Bed Monthly Rent Band (GBP/mo)",
+        legend: "1-bed rent a month",
         inspectorLabel: "Illustrative 1-Bed Rent",
         rent: hatfieldExp.medianRent1BedGbp!,
         tooltipBand: "1-bed",
@@ -1692,8 +1716,8 @@ describe("application routing and map interactions", () => {
         .textContent,
     ).toBe("Max 2-Bed Monthly Rent");
     expect(
-      el(".panel-section--legend .panel-section__title").textContent,
-    ).toBe("2-Bed Monthly Rent Band (GBP/mo)");
+      el(".map-key__title").textContent,
+    ).toBe("2-bed rent a month");
     expect(features()[0]!.rentBedrooms).toBe("2bed");
 
     // Switching band canonicalizes the URL param without re-querying the worker.
@@ -1889,7 +1913,7 @@ describe("application routing and map interactions", () => {
         '[aria-label="Property size for monthly rent"] button',
       )[2]!
       .click();
-    el('.segmented-control--overlay button[data-overlay-mode="rent"]').click();
+    el('.map-key__colours button[data-overlay-mode="rent"]').click();
     el(".couple-toggle input").click();
     await route("wasm");
 
@@ -3080,7 +3104,6 @@ function createControlPanelHandlers(
     onToggleTransitLines: vi.fn(),
     onMaxRentChange: vi.fn(),
     onRentBedroomsChange: vi.fn(),
-    onOverlayModeChange: vi.fn(),
     onSelectHubA: vi.fn(),
     onSelectHubB: vi.fn(),
     onToggleCoupleMode: vi.fn(),
@@ -4202,10 +4225,13 @@ describe("station access mode and max access time app wiring", () => {
       await start(query);
       expect(features()).toEqual([]);
       expect(updating()).toBe(true);
-      expect(el(".map-view-line").hidden).toBe(true);
+      expect(el(".map-key__line").textContent).toBe("Updating\u2026");
       await arrive(42);
       expect(features()).toHaveLength(1);
-      expect(el(".map-view-line").hidden).toBe(query.includes("overlay"));
+      // A limit on the total still waits for prices.
+      expect(el(".map-key__line").textContent === "Updating\u2026").toBe(
+        query.includes("maxTotal"),
+      );
     });
 
     it("clears the map for an overlay chosen early, and drops it if its file failed", async () => {
@@ -5090,7 +5116,7 @@ describe("station access mode and max access time app wiring", () => {
     listeners.get("style.load")?.({});
 
     const crimeBtn = el(
-      '.segmented-control--overlay button[data-overlay-mode="crime"]',
+      '.map-key__colours button[data-overlay-mode="crime"]',
     ) as HTMLButtonElement;
     expect(crimeBtn.disabled).toBe(false);
 
@@ -5106,7 +5132,7 @@ describe("station access mode and max access time app wiring", () => {
       "fill-opacity",
       getHexFillOpacityExpression("crime"),
     );
-    expect(el(".legend-keys").textContent).toBe("UnreachableNo Crime Data");
+    expect(el(".legend-keys").textContent).toBe("No route in timeNo crime figure");
 
     const tooltip = el(".map-tooltip");
     hover({ x: 100, y: 200 }, {
@@ -5170,10 +5196,10 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(window.location.search).toBe("");
     const crimeBtn = el(
-      '.segmented-control--overlay button[data-overlay-mode="crime"]',
+      '.map-key__colours button[data-overlay-mode="crime"]',
     ) as HTMLButtonElement;
     const commuteBtn = el(
-      '.segmented-control--overlay button[data-overlay-mode="commute"]',
+      '.map-key__colours button[data-overlay-mode="commute"]',
     ) as HTMLButtonElement;
     expect(crimeBtn.disabled).toBe(true);
     expect(crimeBtn.title).toBe("Crime data unavailable in this snapshot");
@@ -7639,16 +7665,9 @@ describe("station access mode and max access time app wiring", () => {
 
     // 2. Quick chips reflect state: Crime is disabled when !hasCrime, Compare hidden when 0 pins.
     const filtersChip = el('[data-mobile-chip="filters"]') as HTMLButtonElement;
-    const horizonChip = el('[data-mobile-chip="horizon"]') as HTMLButtonElement;
-    const commuteChip = el(
-      '[data-mobile-chip="overlay-commute"]',
-    ) as HTMLButtonElement;
-    const rentChip = el(
-      '[data-mobile-chip="overlay-rent"]',
-    ) as HTMLButtonElement;
-    const crimeChip = el(
-      '[data-mobile-chip="overlay-crime"]',
-    ) as HTMLButtonElement;
+    const colour = (mode: string) =>
+      el(`.map-key [data-overlay-mode="${mode}"]`) as HTMLButtonElement;
+    const day = el(".map-key__day") as HTMLSelectElement;
     const shortlistChip = el(
       '[data-mobile-chip="shortlist"]',
     ) as HTMLButtonElement;
@@ -7657,25 +7676,33 @@ describe("station access mode and max access time app wiring", () => {
       "Toggle transport line overlay",
     );
 
-    expect(horizonChip.textContent).toContain("Bad day");
-    expect(commuteChip.classList.contains("is-active")).toBe(true);
-    expect(crimeChip.disabled).toBe(true);
-    expect(crimeChip.title).toBe("Crime data unavailable in this snapshot");
+    expect(
+      [...el(".mobile-quick-chips").children].map((chip) => chip.textContent),
+    ).toEqual(["Filters", "Top areas (2)", "Compare (0/3)", "Train lines"]);
+    expect(day.value).toBe("p90");
+    expect(colour("commute").classList.contains("is-active")).toBe(true);
+    expect(colour("crime").disabled).toBe(true);
+    expect(colour("crime").title).toBe(
+      "Crime data unavailable in this snapshot",
+    );
     expect(compareChip.hidden).toBe(true);
     expect(shortlistChip.textContent).toBe("Top areas (2)");
 
-    // Clicking disabled Crime chip is a no-op; clicking Rent switches overlay.
-    crimeChip.click();
-    expect(commuteChip.classList.contains("is-active")).toBe(true);
-    rentChip.click();
-    expect(rentChip.classList.contains("is-active")).toBe(true);
-    expect(commuteChip.classList.contains("is-active")).toBe(false);
+    // Clicking disabled Crime is a no-op; clicking Rent changes the colours,
+    // which are no longer among the filters.
+    colour("crime").click();
+    expect(colour("commute").classList.contains("is-active")).toBe(true);
+    colour("rent").click();
+    expect(colour("rent").classList.contains("is-active")).toBe(true);
+    expect(colour("commute").classList.contains("is-active")).toBe(false);
     expect(
       filtersChip.querySelector<HTMLElement>(".mobile-chip__dot")?.hidden,
-    ).toBe(false);
+    ).toBe(true);
+    colour("commute").click();
 
-    // 3. Horizon chip cycles P90 -> P50 and recomputes isochrone.
-    horizonChip.click();
+    // 3. The day menu switches P90 -> P50 and recomputes isochrone.
+    day.value = "p50";
+    day.dispatchEvent(new Event("change"));
     const { payload: p50Payload } = next("COMPUTE_ISOCHRONE");
     expect(p50Payload.mode).toBe("p50");
     const p50Result = engine.computeIsochrone(p50Payload);
@@ -7689,17 +7716,12 @@ describe("station access mode and max access time app wiring", () => {
         ),
       },
     });
-    expect(horizonChip.textContent).toContain("Typical day");
-
-    // The chip cycles only the three kinds of day.
-    for (const label of ["Scheduled", "Bad day", "Typical day"]) {
-      horizonChip.click();
-      await route("wasm", [h3Index, secondH3Index]);
-      expect(horizonChip.textContent).toBe(label);
-    }
-    expect(horizonChip.getAttribute("aria-label")).toBe(
-      "Kind of day: Typical day (P50). Tap to switch",
-    );
+    expect(day.value).toBe("p50");
+    expect([...day.options].map(({ value }) => value)).toEqual([
+      "scheduled",
+      "p50",
+      "p90",
+    ]);
 
     // 4. Search interaction works from the mobile top search slot and opens bottom Inspector sheet.
     const searchInput = mobileSearchSlot.querySelector<HTMLInputElement>(
@@ -8108,10 +8130,7 @@ describe("station access mode and max access time app wiring", () => {
 
     const linesInput = el(".transit-lines-toggle__input") as HTMLInputElement;
     const fragilityBtn = el(
-      '.segmented-control--overlay button[data-overlay-mode="fragility"]',
-    ) as HTMLButtonElement;
-    const mobileFragilityChip = el(
-      '[data-mobile-chip="overlay-fragility"]',
+      '.map-key__colours button[data-overlay-mode="fragility"]',
     ) as HTMLButtonElement;
     const mobileLinesChip = el(
       '[data-mobile-chip="transit-lines"]',
@@ -8122,11 +8141,10 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(linesInput.checked).toBe(true);
     expect(fragilityBtn.classList.contains("is-active")).toBe(true);
-    expect(mobileFragilityChip.classList.contains("is-active")).toBe(true);
     expect(mobileLinesChip.classList.contains("is-active")).toBe(true);
     expect(filtersDot.hidden).toBe(false);
-    expect(el(".panel-section--legend .panel-section__title").textContent).toBe(
-      "Delay Risk: Minutes Added on a Bad Day (P90)",
+    expect(el(".map-key__title").textContent).toBe(
+      "Minutes a bad day adds",
     );
 
     // Toggling lines off via mobile chip updates URL, checkbox, and MapLibre visibility.

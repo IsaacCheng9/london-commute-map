@@ -1,0 +1,244 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ReachabilitySummary } from "../src/map/hexLayer";
+import { createInitialAppState, type AppState } from "../src/state/appState";
+import { notes } from "../src/ui/figureInfo";
+import { MapKey } from "../src/ui/mapKey";
+import type { HexCommuteCell } from "../src/worker/types";
+import { readStylesCss } from "./readStylesCss";
+
+const HINT = "Choose any area on the map to see its details.";
+const summary = { reachableHexes: 1420 } as ReachabilitySummary;
+const loaded: AppState = {
+  ...createInitialAppState(),
+  loading: false,
+  cells: [{} as HexCommuteCell],
+};
+
+function mount() {
+  const root = document.createElement("aside");
+  document.body.append(root);
+  const onColour = vi.fn();
+  const onDay = vi.fn();
+  const key = new MapKey(root, onColour, onDay);
+  const show = (
+    change: Partial<AppState> = {},
+    {
+      count = summary.reachableHexes,
+      totalsDrawn = true,
+      drawnMode = change.mode ?? loaded.mode,
+    } = {},
+  ) =>
+    key.update(
+      { ...loaded, ...change },
+      { ...summary, reachableHexes: count },
+      { totalsDrawn, drawnMode },
+    );
+  show();
+  const el = <T extends HTMLElement>(selector: string) =>
+    root.querySelector<T>(selector)!;
+  return {
+    root,
+    onColour,
+    onDay,
+    show,
+    el,
+    text: (selector: string) => el(selector).textContent,
+    button: (colour: string) =>
+      el<HTMLButtonElement>(`[data-overlay-mode="${colour}"]`),
+    scale: () =>
+      [...root.querySelectorAll(".legend-labels span")].map(
+        (label) => label.textContent,
+      ),
+  };
+}
+
+beforeEach(() => window.localStorage.clear());
+afterEach(() => {
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+});
+
+it("offers each colour, and marks the one that shows", () => {
+  const { root, onColour, show, button } = mount();
+  const group = root.querySelector('[role="group"]')!;
+  expect(root.getAttribute("aria-label")).toBe("Map colours");
+  expect(group.getAttribute("aria-label")).toBe("Colour the map by");
+  expect([...group.children].map((choice) => choice.textContent)).toEqual([
+    "Commute",
+    "Rent",
+    "Total cost",
+    "Crime",
+    "Delay risk",
+  ]);
+  expect(button("commute").getAttribute("aria-pressed")).toBe("true");
+  button("crime").click();
+  expect(onColour).toHaveBeenCalledWith("crime");
+  show({ overlayMode: "crime" });
+  expect(button("crime").getAttribute("aria-pressed")).toBe("true");
+  expect(button("crime").classList).toContain("is-active");
+  expect(button("commute").getAttribute("aria-pressed")).toBe("false");
+  expect(button("crime").disabled).toBe(false);
+  expect(button("crime").title).toBe("");
+
+  show({ hasCrime: false });
+  expect(button("crime").disabled).toBe(true);
+  expect(button("crime").title).toBe("Crime data unavailable in this snapshot");
+  expect(button("rent").disabled).toBe(false);
+});
+
+it.each([
+  [{}, "Time to King's Cross", notes.commute],
+  [{ trip: "evening" }, "Time home from King's Cross", notes.commute],
+  [{ coupleMode: true }, "Longer of your two commutes", notes.commute],
+  [
+    { coupleMode: true, trip: "evening" },
+    "Longer of your two commutes home",
+    notes.commute,
+  ],
+  [{ overlayMode: "rent" }, "1-bed rent a month", notes.rent],
+  [
+    { overlayMode: "rent", rentBedrooms: "all" },
+    "All-sizes rent a month",
+    notes.rent,
+  ],
+  [
+    { overlayMode: "total", rentBedrooms: "2bed" },
+    "2-bed rent, council tax and travel a month",
+    notes.areaTotal,
+  ],
+  [
+    { overlayMode: "crime" },
+    "Crimes a year for every 1,000 residents",
+    notes.crime,
+  ],
+  [{ overlayMode: "fragility" }, "Minutes a bad day adds", notes.fragility],
+] satisfies [Partial<AppState>, string, string][])(
+  "titles and explains %o",
+  (change, title, note) => {
+    const { show, text, el } = mount();
+    show(change);
+    expect(text("h2")).toBe(title);
+    const info = el(".figure-info");
+    expect(info.getAttribute("aria-label")).toBe(`Explain ${title}`);
+    expect(info.getAttribute("aria-description")).toBe(note);
+    // The day is about times, so leave it out when the colours are not.
+    expect(el(".map-key__day").hidden).toBe(note !== notes.commute);
+  },
+);
+
+it("shows each scale, with only the greys that the map can have", () => {
+  const { show, text, scale } = mount();
+  const keys = () => text(".legend-keys");
+  show({ overlayMode: "crime" });
+  expect(scale()).toEqual(["25", "50", "80", "115", "160+"]);
+  expect(keys()).toBe("No route in timeNo crime figure");
+  show({ overlayMode: "crime", maxRentGbp: 2000 });
+  expect(keys()).toBe("No route in timeNo crime figureOutside your limits");
+  // A crime limit also leaves out areas without a figure.
+  show({ overlayMode: "crime", maxCrimePer1k: 80 });
+  expect(keys()).toBe("No route in timeOutside your limits");
+  show({ overlayMode: "rent", hasCrime: false, maxCrimePer1k: 80 });
+  expect(keys()).toBe("No route in timeNo rent figure");
+  show({ overlayMode: "total" });
+  expect(keys()).toBe("No route in timeTotal not known");
+  show({ overlayMode: "fragility", maxRentGbp: 2000 });
+  expect(scale()).toEqual(["0 min", "5 min", "10 min", "15 min", "25+ min"]);
+  expect(keys()).toBe("No route in timeNot knownOutside your limits");
+});
+
+it("matches the map, which shows commutes until the totals are ready", () => {
+  const { show, text, button, el } = mount();
+  show({ overlayMode: "total" }, { totalsDrawn: false });
+  expect(button("total").getAttribute("aria-pressed")).toBe("true");
+  expect(text("h2")).toBe("Time to King's Cross");
+  expect(el(".map-key__day").hidden).toBe(false);
+});
+
+it("describes the old kind of day until the map shows the new one", () => {
+  const { show, text, el } = mount();
+  const day = el<HTMLSelectElement>(".map-key__day");
+  show({ mode: "scheduled" }, { drawnMode: "p90" });
+  // The menu keeps the choice, so that arrow keys carry on from it.
+  expect(day.value).toBe("scheduled");
+  expect(text(".legend-keys")).toContain("9 in 10 journeys are quicker.");
+  expect(text(".map-key__line")).toBe("Updating\u2026");
+  show({ mode: "scheduled" });
+  expect(text(".legend-keys")).toContain("Times come from the timetable.");
+  expect(text(".map-key__line")).toBe(HINT);
+});
+
+it("changes the kind of day from the menu", () => {
+  const { onDay, el } = mount();
+  const day = el<HTMLSelectElement>(".map-key__day");
+  expect(day.getAttribute("aria-label")).toBe("Kind of day");
+  expect(day.value).toBe("p90");
+  day.value = "scheduled";
+  day.dispatchEvent(new Event("change"));
+  expect(onDay).toHaveBeenCalledWith("scheduled");
+});
+
+it("says how to open an area until someone has, even on a later visit", () => {
+  const { show, text, el } = mount();
+  const line = () => text(".map-key__line");
+  expect(line()).toBe(HINT);
+  show({ selectedHexId: "89194ad36c3ffff" });
+  show();
+  expect(line()).toBe("1,420 areas within 60 min");
+  expect(el(".map-key__line").className).toBe("map-key__line");
+  expect(mount().text(".map-key__line")).toBe("1,420 areas within 60 min");
+});
+
+it("still works when the browser blocks storage", () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  const { show, text } = mount();
+  expect(text(".map-key__line")).toBe(HINT);
+  show({ selectedHexId: "89194ad36c3ffff" });
+  expect(text(".map-key__line")).toBe("1,420 areas within 60 min");
+});
+
+it("counts the areas that fit, and claims nothing it cannot know", () => {
+  window.localStorage.setItem("lcm.areaOpened.v1", "{}");
+  const { show, text, el } = mount();
+  const line = () => text(".map-key__line");
+  show({ maxRentGbp: 1500, maxCutoffMins: 45 }, { count: 269 });
+  expect(line()).toBe("269 areas within 45 min and your other limits");
+  show({}, { count: 1 });
+  expect(line()).toBe("1 area within 60 min");
+  show({ loading: true });
+  expect(line()).toBe("Updating\u2026");
+  // Before the first map, or if it fails, there is nothing to choose or count.
+  window.localStorage.clear();
+  const first = mount();
+  first.show({ cells: [], loading: true });
+  expect(first.text(".map-key__line")).toBe("Updating\u2026");
+  first.show({ cells: [], routingError: "Failed" });
+  expect(first.el(".map-key__line").hidden).toBe(true);
+  show({ interactionMode: "drop_a" });
+  expect(el(".map-key__line").hidden).toBe(true);
+});
+
+it("keeps an open explanation, and focus, through a refresh", async () => {
+  const { show, el } = mount();
+  const button = el<HTMLButtonElement>(".figure-info");
+  button.click();
+  show();
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(document.activeElement).toBe(button);
+  expect(document.querySelector('[role="tooltip"]')!.textContent).toBe(
+    notes.commute,
+  );
+});
+
+it("makes way for sheets on phones, and for the opening screen", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  expect(css).toContain(
+    ".app-shell--mobile-sheet-active .map-key, .control-panel--expanded ~ .map-key { visibility: hidden; }",
+  );
+  expect(css).toMatch(/:has\(~ \.opening-screen\) :is\([^)]*\.map-key/);
+});

@@ -419,7 +419,7 @@ describe("area limits in the app", () => {
     expect(marker()).toBe("Limits on");
     expect(window.location.search).toBe("?maxNo2=18");
     expect(count()).not.toBe(before);
-    expect(el(".legend-keys").textContent).toContain("Excluded by Filters");
+    expect(el(".legend-keys").textContent).toContain("Outside your limits");
     const areas = withLimits({ maxNo2: 18 });
     for (const properties of drawn.at(-1)!) {
       expect(properties.withinBudget).toBe(areas.has(properties.h3Index));
@@ -530,13 +530,13 @@ describe("area limits in the app", () => {
     const note = () => el(".area-limits .snap-caption").textContent;
     expect(placeholder("maxPrimary")).toBe("Limit not available");
     expect(placeholder("maxSecondary")).toBe("Not available");
-    expect(el(".legend-keys").textContent).not.toContain("Excluded");
+    expect(el(".legend-keys").textContent).not.toContain("Outside");
     expect(marker()).toBe("");
     expect(note()).not.toContain("school");
     expect(note()).toBe("Areas without a figure are hidden.");
 
     choose("maxPark", "10");
-    expect(el(".legend-keys").textContent).toContain("Excluded by Filters");
+    expect(el(".legend-keys").textContent).toContain("Outside your limits");
     expect(marker()).toBe("Limits on");
   });
 
@@ -568,7 +568,7 @@ describe("area limits in the app", () => {
     expect(select("maxPark").disabled).toBe(true);
     // Keep the limit in the link, since a later visit may have the data.
     expect(window.location.search).toBe("?maxPark=10");
-    expect(el(".legend-keys").textContent).not.toContain("Excluded");
+    expect(el(".legend-keys").textContent).not.toContain("Outside");
   });
 
   /** Work out totals apart from the app, for the default workplace. */
@@ -593,7 +593,7 @@ describe("area limits in the app", () => {
   const sentTypes = () => sent.map(({ type }) => type);
   const overlayBtn = (mode: string) =>
     el<HTMLButtonElement>(`[data-overlay-mode="${mode}"]`);
-  const legend = () => el(".panel-section--legend").textContent!;
+  const legend = () => el(".map-key").textContent!;
 
   it("marks totals that may be less on the map and in the list", async () => {
     await start("?maxTotal=3500&sort=rent");
@@ -671,7 +671,7 @@ describe("area limits in the app", () => {
     // Price new settings again only while the chart is open.
     sent.length = 0;
     el(".inspector-card__close").click();
-    el(".mobile-chip--horizon").click();
+    document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
     await settle();
     expect(sentTypes()).not.toContain("AREA_TRAVEL");
     el(".shortlist-toggle").click();
@@ -689,11 +689,11 @@ describe("area limits in the app", () => {
     sent.length = 0;
     overlayBtn("total").click();
     // Match the map, which still shows commutes until the totals arrive.
-    expect(legend()).toContain("Door-to-Door");
+    expect(legend()).toContain("Time to King's Cross");
     await settle();
     expect(window.location.search).toContain("overlay=total");
-    expect(legend()).toContain("1-Bed Total Cost (GBP/mo)");
-    expect(legend()).toContain("Total Not Known");
+    expect(legend()).toContain("1-bed rent, council tax and travel a month");
+    expect(legend()).toContain("Total not known");
     const drawnTotal = () =>
       drawn.at(-1)!.find((f) => f.h3Index === hex)!.totalGbp;
     const shownTotal = () =>
@@ -769,12 +769,12 @@ describe("area limits in the app", () => {
     pick("1");
     await vi.advanceTimersByTimeAsync(49);
     expect(drawn).toHaveLength(0);
-    expect(legend()).toContain("Total Cost");
+    expect(legend()).toContain("council tax and travel a month");
     await vi.advanceTimersByTimeAsync(1);
     expect(late).toHaveLength(2);
     expect(properties().every(({ totalGbp }) => totalGbp === -1)).toBe(true);
     expect(properties().every(({ withinBudget }) => withinBudget)).toBe(true);
-    expect(legend()).toContain("Door-to-Door");
+    expect(legend()).toContain("Time to King's Cross");
 
     held = null;
     late.forEach(receive);
@@ -1089,7 +1089,6 @@ describe("area limits in the app", () => {
     expect(overlayBtn("total").title).toBe("Total cost unavailable in this snapshot");
     expect(overlayBtn("commute").classList).toContain("is-active");
     expect(el<HTMLButtonElement>('[data-shortlist-sort="total"]').disabled).toBe(true);
-    expect(el<HTMLButtonElement>('[data-mobile-chip="overlay-total"]').disabled).toBe(true);
     expect(document.querySelectorAll(".shortlist-row").length).toBeGreaterThan(0);
     expect(count()).not.toContain("Updating");
     expect(marker()).toBe("");

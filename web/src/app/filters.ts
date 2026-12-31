@@ -1,13 +1,11 @@
 /** Run the filter panel, which can change almost every setting. */
 import type { AreaLimits } from "../map/areaLimits";
-import {
-  computeReachabilitySummary,
-  type MapOverlayMode,
-} from "../map/hexLayer";
+import { computeReachabilitySummary } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { serializeUrlState, writeUrlState } from "../state/urlState";
 import { ControlPanel, type ControlPanelHandlers } from "../ui/controlPanel";
 import { copyTextToClipboard } from "../ui/exportData";
+import type { MapKey } from "../ui/mapKey";
 import { withOfficeWalk } from "../ui/officeWalk";
 import {
   createUnsyncedSearches,
@@ -61,11 +59,7 @@ export interface FiltersNeeds {
   >;
   readonly settings: Pick<
     Settings,
-    | "applySavedSearch"
-    | "changeMode"
-    | "changeOverlay"
-    | "onTravelChange"
-    | "resetSettings"
+    "applySavedSearch" | "changeMode" | "onTravelChange" | "resetSettings"
   >;
   readonly mapController: Pick<
     CommuteMapController,
@@ -78,8 +72,13 @@ export interface FiltersNeeds {
   >;
   readonly totals: Pick<
     MapTotals,
-    "allowedAreas" | "areasPending" | "awaitsExtras" | "totalsDrawn"
+    | "allowedAreas"
+    | "areasPending"
+    | "awaitsExtras"
+    | "drawnMode"
+    | "totalsDrawn"
   >;
+  readonly updateMapKey: MapKey["update"];
   readonly acceptWorkplace: (pin: PinInput) => boolean;
   readonly searchForPlace: (kind: AddedPlace) => void;
   readonly onToggleDropPin: ControlPanelHandlers["onToggleDropPin"];
@@ -106,6 +105,7 @@ export function createFilters({
   flyTo,
   savedFlats,
   totals,
+  updateMapKey,
   acceptWorkplace,
   searchForPlace,
   onToggleDropPin,
@@ -221,9 +221,6 @@ export function createFilters({
       refreshVisualLayers();
       refreshOpenInspector();
     },
-    onOverlayModeChange: (overlayMode: MapOverlayMode) => {
-      settings.changeOverlay(overlayMode);
-    },
     onSelectHubA: (hub: OfficeHub) => {
       if (!acceptWorkplace(hubToPinInput(hub))) return;
       setState({
@@ -314,7 +311,7 @@ export function createFilters({
   function refreshFilterControls(): void {
     const summary = computeReachabilitySummary(
       state.cells,
-      state.mode,
+      totals.drawnMode,
       state.maxCutoffMins,
       state.maxRentGbp,
       state.rentBedrooms,
@@ -324,7 +321,9 @@ export function createFilters({
     );
     const loading =
       state.loading || totals.areasPending() || totals.awaitsExtras();
-    controlPanel.update({ ...state, loading }, summary, totals.totalsDrawn);
+    const view = { ...state, loading };
+    controlPanel.update(view, summary);
+    updateMapKey(view, summary, totals);
     savedFlats.refreshList(controlPanel.flats);
   }
 

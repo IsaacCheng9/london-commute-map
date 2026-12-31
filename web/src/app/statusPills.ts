@@ -2,11 +2,9 @@
 import type { CommuteMapController } from "../map/mapController";
 import type { ControlPanel } from "../ui/controlPanel";
 import { CoverageBadge } from "../ui/coverageBadge";
-import { viewLines } from "../ui/figureInfo";
 import type { ShortlistPanel } from "../ui/shortlistPanel";
 import { TflStatusPoller, type TflStatusSnapshot } from "../ui/tflStatus";
 import { TflStatusControl } from "../ui/tflStatusControl";
-import type { MapTotals } from "./mapTotals";
 import { state } from "./store";
 import { isMobileViewport } from "./viewport";
 
@@ -15,7 +13,6 @@ export type LineStatuses = TflStatusSnapshot["byLine"];
 export interface StatusPillsNeeds {
   readonly bannerHost: HTMLElement;
   readonly mapController: Pick<CommuteMapController, "setLiveStatuses">;
-  readonly totals: Pick<MapTotals, "awaitsExtras" | "drawnMode">;
   readonly controlPanel: Pick<ControlPanel, "closeSavedPopover">;
   readonly shortlistPanel: Pick<ShortlistPanel, "collapse">;
   /** Mark disrupted lines in the area details, if they are open. */
@@ -30,7 +27,6 @@ export type StatusPills = ReturnType<typeof createStatusPills>;
 export function createStatusPills({
   bannerHost,
   mapController,
-  totals,
   controlPanel,
   shortlistPanel,
   showLineStatuses,
@@ -48,10 +44,7 @@ export function createStatusPills({
   demoPill.className = "pill pill--demo";
   demoPill.textContent = "Demo mode: made-up figures";
   demoPill.hidden = true;
-  const viewLine = document.createElement("p");
-  viewLine.className = "map-view-line";
-  viewLine.hidden = true;
-  topPillsHost.append(viewLine, demoPill);
+  topPillsHost.append(demoPill);
 
   const coverageBadge = new CoverageBadge(topPillsHost, {
     onPopoverOpenChange: (open: boolean) => {
@@ -116,12 +109,6 @@ export function createStatusPills({
       tflStatusControl.closePopover();
     },
     refreshStatusPills(): void {
-      viewLine.textContent = viewLines[totals.drawnMode];
-      viewLine.hidden =
-        state.overlayMode !== "commute" ||
-        state.interactionMode !== "inspect" ||
-        state.cells.length === 0 ||
-        totals.awaitsExtras();
       // The source starts as the demo, so wait until its areas are drawn.
       demoPill.hidden =
         state.engineSource !== "demo" || state.cells.length === 0;

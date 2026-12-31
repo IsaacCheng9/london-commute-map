@@ -1,27 +1,8 @@
 import { explain, hints, notes } from "./figureInfo";
 import { buildFold } from "./fold";
+import type { AreaLimits } from "../map/areaLimits";
 import {
-  AREA_LIMIT_KEYS,
-  NO_TOTALS_TITLE,
-  findLimitColumn,
-  lacksTotals,
-  type AreaLimits,
-} from "../map/areaLimits";
-import {
-  COMMUTE_LEGEND_STOPS,
-  CRIME_LEGEND_STOPS,
-  FRAGILITY_LEGEND_STOPS,
   MAX_RENT_UNCAPPED_GBP,
-  NO_CRIME_FILL,
-  NO_FRAGILITY_FILL,
-  NO_RENT_FILL,
-  NO_TOTAL_FILL,
-  RENT_EXCLUDED_FILL,
-  RENT_LEGEND_STOPS,
-  TOTAL_LEGEND_STOPS,
-  UNREACHABLE_FILL,
-  type HexFillStyle,
-  type MapOverlayMode,
   type ReachabilitySummary,
 } from "../map/hexLayer";
 import type { MapInteractionMode } from "../map/mapController";
@@ -38,6 +19,7 @@ import type { CurrentHome } from "../state/currentHome";
 import { buildOfficeWalkRow } from "./officeWalk";
 import { CurrentHomeSection } from "./currentHomeSection";
 import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
+import { findLimits } from "./mapKey";
 import { DEFAULT_PARKING_GBP } from "./monthlyCost";
 import { buildParkingRow } from "./parkingRow";
 import { QuickTripsSection } from "./quickTripsSection";
@@ -177,14 +159,13 @@ function countMoreOptions(state: AppState): number {
     state.hasHighSpeed &&
       state.includeHighSpeed !== DEFAULT_APP_STATE.includeHighSpeed,
     state.showTransitLines !== DEFAULT_APP_STATE.showTransitLines,
-    state.overlayMode !== DEFAULT_APP_STATE.overlayMode,
   ].filter(Boolean);
   return changed.length + Object.keys(state.areaLimits).length;
 }
 
 /**
- * Return true when any filter, horizon, overlay, or workplace setting differs
- * from initial defaults (excluding hex selection and comparison pins).
+ * Return true when any filter, horizon, or workplace setting differs from
+ * initial defaults (excluding hex selection and comparison pins).
  */
 export function hasNonDefaultFilters(state: AppState): boolean {
   return (
@@ -206,6 +187,7 @@ export function hasNonDefaultFilters(state: AppState): boolean {
 export function hasNonDefaultState(state: AppState): boolean {
   return (
     hasNonDefaultFilters(state) ||
+    state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
     state.schoolKey !== DEFAULT_APP_STATE.schoolKey ||
     state.officeDays !== DEFAULT_APP_STATE.officeDays ||
     state.railcard !== DEFAULT_APP_STATE.railcard ||
@@ -247,7 +229,6 @@ export interface ControlPanelHandlers {
   readonly onToggleTransitLines: (enabled: boolean) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
   readonly onRentBedroomsChange: (band: RentBedroomBand) => void;
-  readonly onOverlayModeChange: (overlay: MapOverlayMode) => void;
   readonly onSelectHubA: (hub: OfficeHub) => void;
   readonly onSelectHubB: (hub: OfficeHub) => void;
   readonly onOfficeWalkChange?: (pin: "pinA" | "pinB", mins: string) => void;
@@ -380,15 +361,6 @@ export class ControlPanel {
   private readonly rentValueEl: HTMLElement;
 
   private readonly areaLimits: AreaLimitsSection;
-  private readonly overlayCommuteBtn: HTMLButtonElement;
-  private readonly overlayRentBtn: HTMLButtonElement;
-  private readonly overlayTotalBtn: HTMLButtonElement;
-  private readonly overlayCrimeBtn: HTMLButtonElement;
-  private readonly overlayFragilityBtn: HTMLButtonElement;
-  private readonly legendTitleEl: HTMLElement;
-  private readonly legendBarEl: HTMLDivElement;
-  private readonly legendLabelsEl: HTMLDivElement;
-  private readonly legendKeysEl: HTMLDivElement;
   private readonly errorEl: HTMLElement;
   private readonly noticeEl: HTMLElement;
 
@@ -1039,71 +1011,6 @@ export class ControlPanel {
       this.handlers.onAreaLimitsChange?.(limits),
     );
 
-    const overlayRow = document.createElement("div");
-    overlayRow.className = "inline-control-row inline-control-row--overlay";
-    const overlayLabel = document.createElement("span");
-    overlayLabel.className = "inline-control-row__label";
-    overlayLabel.textContent = "Colour by";
-    explain(overlayLabel, notes.fragility);
-
-    const overlayToggle = document.createElement("div");
-    overlayToggle.className = "segmented-control segmented-control--overlay";
-    overlayToggle.setAttribute("role", "group");
-    overlayToggle.setAttribute("aria-label", "Colour map by");
-    this.overlayCommuteBtn = document.createElement("button");
-    this.overlayCommuteBtn.type = "button";
-    this.overlayCommuteBtn.className = "segmented-control__btn";
-    this.overlayCommuteBtn.dataset.overlayMode = "commute";
-    this.overlayCommuteBtn.textContent = "Commute";
-    this.overlayCommuteBtn.addEventListener("click", () => {
-      this.handlers.onOverlayModeChange("commute");
-    });
-
-    this.overlayRentBtn = document.createElement("button");
-    this.overlayRentBtn.type = "button";
-    this.overlayRentBtn.className = "segmented-control__btn";
-    this.overlayRentBtn.dataset.overlayMode = "rent";
-    this.overlayRentBtn.textContent = "Rent";
-    this.overlayRentBtn.addEventListener("click", () => {
-      this.handlers.onOverlayModeChange("rent");
-    });
-
-    this.overlayTotalBtn = document.createElement("button");
-    this.overlayTotalBtn.type = "button";
-    this.overlayTotalBtn.className = "segmented-control__btn";
-    this.overlayTotalBtn.dataset.overlayMode = "total";
-    this.overlayTotalBtn.textContent = "Total cost";
-    this.overlayTotalBtn.addEventListener("click", () => {
-      this.handlers.onOverlayModeChange("total");
-    });
-
-    this.overlayCrimeBtn = document.createElement("button");
-    this.overlayCrimeBtn.type = "button";
-    this.overlayCrimeBtn.className = "segmented-control__btn";
-    this.overlayCrimeBtn.dataset.overlayMode = "crime";
-    this.overlayCrimeBtn.textContent = "Crime";
-    this.overlayCrimeBtn.addEventListener("click", () => {
-      this.handlers.onOverlayModeChange("crime");
-    });
-
-    this.overlayFragilityBtn = document.createElement("button");
-    this.overlayFragilityBtn.type = "button";
-    this.overlayFragilityBtn.className = "segmented-control__btn";
-    this.overlayFragilityBtn.dataset.overlayMode = "fragility";
-    this.overlayFragilityBtn.textContent = "Delay risk";
-    this.overlayFragilityBtn.addEventListener("click", () => {
-      this.handlers.onOverlayModeChange("fragility");
-    });
-
-    overlayToggle.append(
-      this.overlayCommuteBtn,
-      this.overlayRentBtn,
-      this.overlayTotalBtn,
-      this.overlayCrimeBtn,
-      this.overlayFragilityBtn,
-    );
-    overlayRow.append(overlayLabel, overlayToggle);
-
     filterSection.append(
       filterHeading,
       cutoffField,
@@ -1116,7 +1023,7 @@ export class ControlPanel {
     this.moreOptions = buildFold(
       "More options",
       {
-        line: "Second workplace, total cost, schools, map colours",
+        line: "Second workplace, total cost, schools, home",
         content: [
           coupleRow,
           this.pinBSection,
@@ -1131,42 +1038,20 @@ export class ControlPanel {
           changesRow,
           togglesRow,
           this.areaLimits.root,
-          overlayRow,
         ],
       },
       "h2",
     );
 
-    // Legend & Snapshot Notice
-    const legendSection = document.createElement("section");
-    legendSection.className = "panel-section panel-section--legend";
-    this.legendTitleEl = document.createElement("h2");
-    this.legendTitleEl.className = "panel-section__title";
-    this.legendBarEl = document.createElement("div");
-    this.legendBarEl.className = "legend-bar";
-    this.legendLabelsEl = document.createElement("div");
-    this.legendLabelsEl.className = "legend-labels";
-
-    this.legendKeysEl = document.createElement("div");
-    this.legendKeysEl.className = "legend-keys";
-
     this.noticeEl = document.createElement("p");
     this.noticeEl.className = "panel-footnote";
-
-    legendSection.append(
-      this.legendTitleEl,
-      this.legendBarEl,
-      this.legendLabelsEl,
-      this.legendKeysEl,
-      this.noticeEl,
-    );
 
     this.sheetBody.append(
       reliabilitySection,
       hubsSection,
       filterSection,
       this.moreOptions,
-      legendSection,
+      this.noticeEl,
     );
     this.root.append(
       this.sheetToggleBtn,
@@ -1336,11 +1221,7 @@ export class ControlPanel {
     this.savedListEl.appendChild(fragment);
   }
 
-  public update(
-    state: AppState,
-    summary: ReachabilitySummary,
-    totalsDrawn = false,
-  ): void {
+  public update(state: AppState, summary: ReachabilitySummary): void {
     this.defaultSavedSearchName = formatDefaultSavedSearchName(state);
     this.savedInputEl.placeholder = this.defaultSavedSearchName;
     if (!state.mobileSheetExpanded && this.mobileSheetExpanded) {
@@ -1381,17 +1262,9 @@ export class ControlPanel {
         ? ` \u2264\u00a3${state.maxRentGbp.toLocaleString("en-GB")}`
         : ""
     }`;
-    const rentLimited = state.maxRentGbp < MAX_RENT_UNCAPPED_GBP;
-    const crimeLimited = state.hasCrime && state.maxCrimePer1k !== null;
-    const areaLimited = AREA_LIMIT_KEYS.some(
-      (key) =>
-        state.areaLimits[key] !== undefined &&
-        state.areaFigures &&
-        findLimitColumn(state.areaFigures, key, state.schoolKey),
-    );
     // Explain missing areas while the limits that hide them are out of sight.
     this.limitsMarkerEl.textContent =
-      rentLimited || crimeLimited || areaLimited ? "Limits on" : "";
+      findLimits(state).any ? "Limits on" : "";
     const routingFailed = Boolean(state.routingError && !state.cells.length);
     this.mobileCountEl.classList.toggle("is-loading", state.loading);
     if (state.loading) {
@@ -1612,70 +1485,8 @@ export class ControlPanel {
 
     this.areaLimits.update(state);
 
-    this.overlayCommuteBtn.classList.toggle(
-      "is-active",
-      state.overlayMode === "commute",
-    );
-    this.overlayCommuteBtn.setAttribute(
-      "aria-pressed",
-      String(state.overlayMode === "commute"),
-    );
-    this.overlayRentBtn.classList.toggle(
-      "is-active",
-      state.overlayMode === "rent",
-    );
-    this.overlayRentBtn.setAttribute(
-      "aria-pressed",
-      String(state.overlayMode === "rent"),
-    );
-    this.overlayTotalBtn.classList.toggle(
-      "is-active",
-      state.overlayMode === "total",
-    );
-    this.overlayTotalBtn.setAttribute(
-      "aria-pressed",
-      String(state.overlayMode === "total"),
-    );
-    this.overlayTotalBtn.disabled = lacksTotals(state.areaFigures);
-    this.overlayTotalBtn.title = this.overlayTotalBtn.disabled
-      ? NO_TOTALS_TITLE
-      : "";
-    this.overlayCrimeBtn.classList.toggle(
-      "is-active",
-      state.overlayMode === "crime",
-    );
-    this.overlayCrimeBtn.setAttribute(
-      "aria-pressed",
-      String(state.overlayMode === "crime"),
-    );
-    this.overlayCrimeBtn.disabled = !state.hasCrime;
-    this.overlayCrimeBtn.title = !state.hasCrime
-      ? "Crime data unavailable in this snapshot"
-      : "";
-    this.overlayFragilityBtn.classList.toggle(
-      "is-active",
-      state.overlayMode === "fragility",
-    );
-    this.overlayFragilityBtn.setAttribute(
-      "aria-pressed",
-      String(state.overlayMode === "fragility"),
-    );
-
-    this.renderLegend(
-      // Match the map, which shows commutes until the totals are worked out.
-      state.overlayMode === "total" && !totalsDrawn
-        ? "commute"
-        : state.overlayMode,
-      state.maxRentGbp < MAX_RENT_UNCAPPED_GBP,
-      crimeLimited,
-      areaLimited,
-      state.areaLimits.maxTotal !== undefined,
-      state.rentBedrooms,
-    );
-
-    this.noticeEl.textContent =
-      state.snapshotNotice ??
-      "Click any hexagon on the map to inspect station walks, leg delays, and rent bands.";
+    this.noticeEl.textContent = state.snapshotNotice ?? "";
+    this.noticeEl.hidden = !state.snapshotNotice;
   }
 
   public dispose(): void {
@@ -2131,93 +1942,5 @@ export class ControlPanel {
       }
       this.setShareFeedback("idle");
     }, 2000);
-  }
-
-  private renderLegend(
-    overlayMode: MapOverlayMode,
-    rentCapped: boolean,
-    crimeCapped: boolean,
-    areaLimited: boolean,
-    totalCapped: boolean,
-    rentBedrooms: RentBedroomBand,
-  ): void {
-    const stops =
-      overlayMode === "commute"
-        ? COMMUTE_LEGEND_STOPS
-        : overlayMode === "crime"
-          ? CRIME_LEGEND_STOPS
-          : overlayMode === "fragility"
-            ? FRAGILITY_LEGEND_STOPS
-            : overlayMode === "total"
-              ? TOTAL_LEGEND_STOPS
-              : RENT_LEGEND_STOPS;
-    const title =
-      overlayMode === "commute"
-        ? "Door-to-Door Commute Scale"
-        : overlayMode === "crime"
-          ? "Crimes a Year per 1,000 Residents"
-          : overlayMode === "fragility"
-            ? "Delay Risk: Minutes Added on a Bad Day (P90)"
-            : overlayMode === "total"
-              ? `${formatRentBedroomMetricLabel(rentBedrooms)} Total Cost (GBP/mo)`
-              : `${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent Band (GBP/mo)`;
-
-    // Keep an open explanation and its focus through background refreshes.
-    if (this.legendTitleEl.textContent !== title) {
-      this.legendTitleEl.textContent = title;
-      explain(
-        this.legendTitleEl,
-        notes[overlayMode === "total" ? "areaTotal" : overlayMode],
-      );
-    }
-    const gradient = stops.map((stop) => stop.color).join(", ");
-    this.legendBarEl.style.background = `linear-gradient(90deg, ${gradient})`;
-
-    this.legendLabelsEl.replaceChildren();
-    for (const stop of stops) {
-      const span = document.createElement("span");
-      span.textContent = stop.label;
-      this.legendLabelsEl.appendChild(span);
-    }
-
-    const excludedLabel =
-      areaLimited || (rentCapped && crimeCapped)
-        ? "Excluded by Filters"
-        : rentCapped
-          ? "Excluded by Rent Filter"
-          : crimeCapped
-            ? "Excluded by Crime Filter"
-            : null;
-
-    this.legendKeysEl.replaceChildren(
-      this.legendKey("Unreachable", UNREACHABLE_FILL),
-      ...(overlayMode === "rent"
-        ? [this.legendKey("No Rent Data", NO_RENT_FILL)]
-        : []),
-      ...(overlayMode === "total" && !totalCapped
-        ? [this.legendKey("Total Not Known", NO_TOTAL_FILL)]
-        : []),
-      ...(overlayMode === "crime" && !crimeCapped
-        ? [this.legendKey("No Crime Data", NO_CRIME_FILL)]
-        : []),
-      ...(overlayMode === "fragility"
-        ? [this.legendKey("No Delay Risk Data", NO_FRAGILITY_FILL)]
-        : []),
-      ...(excludedLabel
-        ? [this.legendKey(excludedLabel, RENT_EXCLUDED_FILL)]
-        : []),
-    );
-  }
-
-  private legendKey(label: string, fill: HexFillStyle): HTMLSpanElement {
-    const key = document.createElement("span");
-    key.className = "legend-key";
-    const swatch = document.createElement("span");
-    swatch.className = "legend-key__swatch";
-    swatch.style.backgroundColor = fill.color;
-    swatch.style.borderColor = fill.outline;
-    swatch.style.opacity = String(fill.opacity);
-    key.append(swatch, label);
-    return key;
   }
 }

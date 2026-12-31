@@ -41,7 +41,6 @@ function makeHandlers(): ControlPanelHandlers & {
     onToggleTransitLines: vi.fn(),
     onMaxRentChange: vi.fn(),
     onRentBedroomsChange: vi.fn(),
-    onOverlayModeChange: vi.fn(),
     onSelectHubA: vi.fn(),
     onSelectHubB: vi.fn(),
     onToggleCoupleMode: vi.fn(),
@@ -220,7 +219,6 @@ describe("ControlPanel mobile bottom sheet", () => {
       ".bus-toggle",
       ".transit-lines-toggle",
       "#area-limit-maxPark",
-      ".segmented-control--overlay",
     ]) {
       expect(more.querySelector(selector), selector).not.toBeNull();
     }
@@ -246,7 +244,6 @@ describe("ControlPanel mobile bottom sheet", () => {
       { hasBuses: true, includeBuses: false },
       { hasHighSpeed: true, includeHighSpeed: false },
       { showTransitLines: true },
-      { overlayMode: "rent" },
       { areaLimits: { maxPark: 10 } },
     ];
     let combined = state;
@@ -257,6 +254,15 @@ describe("ControlPanel mobile bottom sheet", () => {
       panel.update(combined, EMPTY_SUMMARY);
       expect(count.textContent).toBe(`${index + 1} changed`);
     });
+    // The map key shows the colours, but Reset still has to change them back.
+    const recoloured: AppState = { ...state, overlayMode: "rent" };
+    panel.update(recoloured, EMPTY_SUMMARY);
+    expect(count.textContent).toBe("");
+    expect(hasNonDefaultFilters(recoloured)).toBe(false);
+    expect(
+      container.querySelector<HTMLButtonElement>(".header-action-btn--reset")!
+        .disabled,
+    ).toBe(false);
     // Count each limit, as they are separate choices.
     panel.update({ ...state, areaLimits: { maxPark: 10, maxNo2: 18 } }, EMPTY_SUMMARY);
     expect(count.textContent).toBe("2 changed");
@@ -793,7 +799,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       ".control-panel--expanded .control-panel__mobile-title {",
     );
     expect(mobileMediaCss).toContain(
-      ".app-shell--mobile-sheet-active .control-panel:not(.control-panel--expanded) {",
+      ".app-shell--mobile-sheet-active .control-panel:not(.control-panel--expanded),",
     );
 
     const { container, handlers, panel, state } = createPanel({
@@ -812,7 +818,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       expect(mobileTitle.textContent).toBe("Filters");
       expect(mobileTitle.hasAttribute("aria-hidden")).toBe(false);
       expect(mobileMediaCss).toMatch(
-        /\.map-canvas\s+\.maplibregl-ctrl-bottom-right\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*calc\(56px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/,
+        /\.map-canvas\s+\.maplibregl-ctrl-bottom-right\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*calc\(66px\s*\+\s*var\(--map-key,\s*0px\)\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/,
       );
       expect(mobileMediaCss).toMatch(
         /\.mobile-top-chrome\s*\{[^}]*left:\s*env\(safe-area-inset-left,\s*0px\)[^}]*right:\s*env\(safe-area-inset-right,\s*0px\)/,
@@ -1455,90 +1461,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(resetBtn.disabled).toBe(false);
   });
 
-  it("renders the Colour by choices, Crime legend, and disables Crime when hasCrime is false", async () => {
-    const { container, handlers, panel, state } = createPanel();
-    const buttons = [
-      ...container.querySelectorAll<HTMLButtonElement>(
-        ".segmented-control--overlay button",
-      ),
-    ];
-    expect(buttons.map((b) => b.textContent)).toEqual([
-      "Commute",
-      "Rent",
-      "Total cost",
-      "Crime",
-      "Delay risk",
-    ]);
-
-    const commuteBtn = buttons[0]!;
-    const rentBtn = buttons[1]!;
-    const crimeBtn = buttons[3]!;
-    expect(commuteBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(crimeBtn.disabled).toBe(false);
-    expect(crimeBtn.title).toBe("");
-
-    crimeBtn.click();
-    expect(handlers.onOverlayModeChange).toHaveBeenCalledWith("crime");
-
-    panel.update({ ...state, overlayMode: "crime" }, EMPTY_SUMMARY);
-    expect(crimeBtn.classList.contains("is-active")).toBe(true);
-    expect(crimeBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(commuteBtn.getAttribute("aria-pressed")).toBe("false");
-    expect(rentBtn.getAttribute("aria-pressed")).toBe("false");
-
-    const legendTitle = container.querySelector<HTMLElement>(
-      ".panel-section--legend .panel-section__title",
-    )!;
-    const legendLabels = [
-      ...container.querySelectorAll<HTMLElement>(".legend-labels span"),
-    ].map((el) => el.textContent);
-    const legendKeys = container.querySelector<HTMLElement>(".legend-keys")!;
-    expect(legendTitle.textContent).toBe("Crimes a Year per 1,000 Residents");
-    expect(legendLabels).toEqual(["25", "50", "80", "115", "160+"]);
-    expect(legendKeys.textContent).toBe("UnreachableNo Crime Data");
-
-    // Rent filter adds Excluded by Rent Filter key alongside No Crime Data.
-    panel.update(
-      { ...state, overlayMode: "crime", maxRentGbp: 2000 },
-      EMPTY_SUMMARY,
-    );
-    expect(legendKeys.textContent).toBe(
-      "UnreachableNo Crime DataExcluded by Rent Filter",
-    );
-
-    // Crime cap hides No Crime Data because missing-crime cells are muted as excluded.
-    panel.update(
-      { ...state, overlayMode: "crime", maxCrimePer1k: 80 },
-      EMPTY_SUMMARY,
-    );
-    expect(legendKeys.textContent).toBe("UnreachableExcluded by Crime Filter");
-
-    panel.update(
-      { ...state, overlayMode: "crime", maxRentGbp: 2000, maxCrimePer1k: 80 },
-      EMPTY_SUMMARY,
-    );
-    expect(legendKeys.textContent).toBe("UnreachableExcluded by Filters");
-
-    // When hasCrime is false, Crime button is disabled with clear tooltip.
-    panel.update(
-      { ...state, hasCrime: false, overlayMode: "commute" },
-      EMPTY_SUMMARY,
-    );
-    expect(crimeBtn.disabled).toBe(true);
-    expect(crimeBtn.title).toBe("Crime data unavailable in this snapshot");
-    expect(commuteBtn.disabled).toBe(false);
-    expect(rentBtn.disabled).toBe(false);
-
-    // Overlay segmented control stays single-row (5 columns) in CSS.
-    const stylesCss = await readStylesCss();
-    const overlayBlock = stylesCss.match(
-      /(?:^|\n)\.segmented-control--overlay\s*\{([^}]*)\}/,
-    );
-    expect(overlayBlock?.[1]).toMatch(
-      /\bgrid-template-columns\s*:\s*repeat\(\s*5\s*,/,
-    );
-  });
-
   it("enables Reset when comparedHexIds is the only non-default state", () => {
     const { container, panel, state } = createPanel();
     const resetBtn = container.querySelector<HTMLButtonElement>(
@@ -1622,40 +1544,8 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(handlers.onToggleIncludeHighSpeed).toHaveBeenCalledWith(false);
   });
 
-  it("renders the Delay risk legend and compact Transport lines toggle alongside Include buses", async () => {
+  it("renders the compact Transport lines toggle alongside Include buses", async () => {
     const { container, handlers, panel, state } = createPanel();
-
-    const fragilityBtn = container.querySelector<HTMLButtonElement>(
-      '.segmented-control--overlay button[data-overlay-mode="fragility"]',
-    )!;
-    expect(fragilityBtn).not.toBeNull();
-    expect(fragilityBtn.textContent).toBe("Delay risk");
-    fragilityBtn.click();
-    expect(handlers.onOverlayModeChange).toHaveBeenCalledWith("fragility");
-
-    panel.update({ ...state, overlayMode: "fragility" }, EMPTY_SUMMARY);
-    expect(fragilityBtn.classList.contains("is-active")).toBe(true);
-    expect(fragilityBtn.getAttribute("aria-pressed")).toBe("true");
-    const legendTitle = container.querySelector<HTMLElement>(
-      ".panel-section--legend .panel-section__title",
-    )!;
-    const legendLabels = [
-      ...container.querySelectorAll<HTMLElement>(".legend-labels span"),
-    ].map((el) => el.textContent);
-    const legendKeys = container.querySelector<HTMLElement>(".legend-keys")!;
-    expect(legendTitle.textContent).toBe(
-      "Delay Risk: Minutes Added on a Bad Day (P90)",
-    );
-    expect(legendLabels).toEqual(["0m", "+5m", "+10m", "+15m", "+25m+"]);
-    expect(legendKeys.textContent).toBe("UnreachableNo Delay Risk Data");
-
-    panel.update(
-      { ...state, overlayMode: "fragility", maxRentGbp: 2000 },
-      EMPTY_SUMMARY,
-    );
-    expect(legendKeys.textContent).toBe(
-      "UnreachableNo Delay Risk DataExcluded by Rent Filter",
-    );
 
     // Transport lines checkbox sits alongside Include buses inside one flex row.
     const togglesRow =
@@ -1697,12 +1587,11 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(togglesRowBlock?.[1]).toMatch(/\bflex-wrap\s*:\s*wrap\b/);
   });
 
-  it("tracks maxCrimePer1k and shortlistSort in filter/reset helpers and updates legend exclusion key", () => {
+  it("tracks maxCrimePer1k and shortlistSort in filter/reset helpers", () => {
     const { container, panel, state } = createPanel();
     const resetBtn = container.querySelector<HTMLButtonElement>(
       ".header-action-btn--reset",
     )!;
-    const legendKeys = container.querySelector<HTMLElement>(".legend-keys")!;
 
     // maxCrimePer1k counts as a non-default filter only when hasCrime is true.
     expect(
@@ -1754,20 +1643,6 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     panel.update({ ...state, maxCrimePer1k: 80 }, EMPTY_SUMMARY);
     expect(resetBtn.disabled).toBe(false);
-    expect(legendKeys.textContent).toBe("UnreachableExcluded by Crime Filter");
-
-    panel.update(
-      { ...state, maxRentGbp: 2000, maxCrimePer1k: 80 },
-      EMPTY_SUMMARY,
-    );
-    expect(legendKeys.textContent).toBe("UnreachableExcluded by Filters");
-
-    // No-crime snapshot suppresses the crime exclusion legend key.
-    panel.update(
-      { ...state, hasCrime: false, maxCrimePer1k: 80 },
-      EMPTY_SUMMARY,
-    );
-    expect(legendKeys.textContent).toBe("Unreachable");
   });
 
   it("renders Saved header button and accessible popover with Save, Apply, Delete, Escape focus restoration, and outside-click close", () => {
@@ -1894,19 +1769,14 @@ describe("ControlPanel explanations", () => {
       ?.getAttribute("aria-description");
 
   it.each([
-    ["Time and Reliability", "commute", notes.times],
-    ["areas", "commute", notes.reach],
-    ["Max total cost", "commute", notes.areaTotal],
-    ["Air quality (NO\u2082)", "commute", notes.no2],
-    ["Colour by", "commute", notes.fragility],
-    ["Door-to-Door Commute Scale", "commute", notes.commute],
-    ["Crimes a Year per 1,000 Residents", "crime", notes.crime],
-    ["Delay Risk: Minutes Added on a Bad Day (P90)", "fragility", notes.fragility],
-    ["1-Bed Monthly Rent Band (GBP/mo)", "rent", notes.rent],
-  ] as const)("explains %s", (label, overlayMode, note) => {
-    const { container, panel } = mountPanel({ overlayMode, rentBedrooms: "1bed" });
+    ["Time and Reliability", notes.times],
+    ["areas", notes.reach],
+    ["Max total cost", notes.areaTotal],
+    ["Air quality (NO\u2082)", notes.no2],
+  ] as const)("explains %s", (label, note) => {
+    const { container, panel } = mountPanel();
     expect(noteFor(container, label)).toBe(note);
-    expect(container.querySelectorAll(".figure-info")).toHaveLength(6);
+    expect(container.querySelectorAll(".figure-info")).toHaveLength(4);
     panel.dispose();
   });
 
@@ -1920,22 +1790,6 @@ describe("ControlPanel explanations", () => {
     expect(reach.closest("[hidden]")).toBeNull();
     panel.update({ ...state, ...change }, EMPTY_SUMMARY);
     expect(reach.closest("[hidden]")).not.toBeNull();
-    panel.dispose();
-  });
-
-  it("keeps the legend explanation open and focused through a refresh", async () => {
-    const { container, panel, state } = mountPanel({ overlayMode: "commute" });
-    const button = container.querySelector<HTMLButtonElement>(".panel-section--legend .figure-info")!;
-    button.click();
-    panel.update({ ...state }, EMPTY_SUMMARY);
-    await new Promise((resolve) => setTimeout(resolve));
-    expect(document.activeElement).toBe(button);
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(notes.commute);
-    panel.update({ ...state, overlayMode: "crime" }, EMPTY_SUMMARY);
-    expect(noteFor(container, "Crimes a Year per 1,000 Residents")).toBe(notes.crime);
-    expect(container.querySelector(".panel-section--legend h2")?.getAttribute("aria-label")).toBe(
-      "Crimes a Year per 1,000 Residents",
-    );
     panel.dispose();
   });
 });
