@@ -10,6 +10,7 @@ import { createRoot } from "react-dom/client";
 import type { PeopleNearby } from "../../app/people";
 import type { Flat } from "../../state/flats";
 import type {
+  Backups,
   CommuteTimes,
   EngineSource,
   HexCommuteCell,
@@ -46,11 +47,14 @@ export interface ComparisonPanelHandlers {
   readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined;
   readonly getLastTrain?: (h3Index: string) => LastTrain | undefined;
   readonly getPeople?: (h3Index: string) => PeopleNearby | undefined;
+  /** Undefined while they load, and null after a failure. */
+  readonly getBackups?: (h3Index: string) => Backups | null | undefined;
 }
 
 /** What the table's own menus and rows need, wherever it shows. */
 export type TableHandlers = Pick<
   ComparisonPanelHandlers,
+  | "getBackups"
   | "getLastTrain"
   | "getPeople"
   | "getPlaces"

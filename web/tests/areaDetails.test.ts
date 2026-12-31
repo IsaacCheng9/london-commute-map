@@ -167,6 +167,7 @@ async function open(extra: Partial<HexExplanation> = {}) {
       getPlaces: () => facts.places,
       getLastTrain: () => facts.lastTrain,
       getPeople: () => facts.people,
+      getBackups: () => undefined,
       loadNearestPlaces: async () => {},
     },
     phoneBar: noop,

@@ -163,11 +163,12 @@ export function createAreaPanel(
 
   return {
     draw(view: AreaDetailsView): void {
-      const { details, commuteByTime } = view;
+      const { details, commuteByTime, backups } = view;
       const { activeElement } = document;
       const focused = container.contains(activeElement) ? activeElement : null;
       if (shown && shown.details.h3Index !== details.h3Index) closeTip();
-      const isWaiting = details.loading || commuteByTime === undefined;
+      const isWaiting =
+        details.loading || commuteByTime === undefined || backups === undefined;
       const lastHeights = isWaiting ? measureSections(container) : NO_HEIGHTS;
       const isOpening = !shown;
       shown = view;

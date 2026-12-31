@@ -1,5 +1,9 @@
-/** Find the nearest places, last train home and neighbours of each area shown. */
+/**
+ * Find what takes longest to know about each area shown: the places near it,
+ * its last train home, its neighbours and the way to work if a line stops.
+ */
 import type {
+  Backups,
   LastTrain,
   LastTrainSearch,
   NearestPlaces,
@@ -9,29 +13,39 @@ import {
   SupersededRequestError,
   type RouterWorkerClient,
 } from "../worker/workerClient";
+import type { MapTimes } from "./mapTimes";
 import { loadPeople, type PeopleLookup } from "./people";
+import { getRouteRequest } from "./routeRequest";
 import { state } from "./store";
 
 export interface AreaFactsNeeds {
   readonly workerClient: Pick<
     RouterWorkerClient,
-    "lastTrains" | "nearestPlaces" | "setWalkSpeed"
+    | "dropBackups"
+    | "findBackups"
+    | "lastTrains"
+    | "nearestPlaces"
+    | "setWalkSpeed"
   >;
+  readonly times: Pick<MapTimes, "isCurrent">;
   readonly getTabledHexIds: () => readonly string[];
   /** Add the facts to the areas on screen, once they arrive. */
   readonly showPlaces: () => void;
   readonly showLastTrains: () => void;
   readonly showPeople: () => void;
+  readonly showBackups: () => void;
 }
 
 export type AreaFacts = ReturnType<typeof createAreaFacts>;
 
 export function createAreaFacts({
   workerClient,
+  times,
   getTabledHexIds,
   showPlaces,
   showLastTrains,
   showPeople,
+  showBackups,
 }: AreaFactsNeeds) {
   const nearestPlaces = new Map<string, NearestPlaces>();
   let hasPlaces = false;
@@ -41,6 +55,8 @@ export function createAreaFacts({
   let lastTrainsRequest = "";
   let people: PeopleLookup | undefined;
   let isLoadingPeople = false;
+  const backups = new Map<string, Backups | null>();
+  let backupsRequest = "";
 
   const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
   const getLastTrain = (h3Index: string) =>
@@ -110,10 +126,49 @@ export function createAreaFacts({
     showPeople();
   }
 
+  /** Tie an answer to its settings, as for last trains. */
+  function getBackupsKey(h3Index: string): string {
+    const { walkSpeed, busesReady } = state;
+    return JSON.stringify([h3Index, walkSpeed, busesReady, getRouteRequest()]);
+  }
+
+  /** Return the ways to work if a line stops, or null if that failed. */
+  const getBackups = (h3Index: string) => backups.get(getBackupsKey(h3Index));
+
+  /**
+   * Find the ways to work if a line stops, for one area at a time, as the
+   * worker only looks for the latest. Start with the open area. Stop looking
+   * once nothing on screen needs the answer.
+   */
+  async function loadBackups(): Promise<void> {
+    const { explanation, comparedExplanations } = state;
+    const id = getDetailedHexIds().find((id) => {
+      const details =
+        id === explanation?.h3Index ? explanation : comparedExplanations[id];
+      return details?.ridesRequest && getBackups(id) === undefined;
+    });
+    // The worker stops for a new map, so drop the question until it is drawn.
+    const key = id && times.isCurrent() ? getBackupsKey(id) : "";
+    if (key === backupsRequest) return;
+    if (backupsRequest) workerClient.dropBackups();
+    backupsRequest = key;
+    if (!id || !key) return;
+    try {
+      backups.set(key, await workerClient.findBackups(id, getRouteRequest()));
+    } catch (error) {
+      if (error instanceof SupersededRequestError) return;
+      backups.set(key, null);
+    }
+    backupsRequest = "";
+    // Drawing the comparison again asks about its next area.
+    showBackups();
+  }
+
   /** Name the places near these areas, without redrawing what is on screen. */
   async function loadNearestPlaces(): Promise<void> {
     void loadLastTrains();
     void loadPeopleOnce();
+    void loadBackups();
     const ids = getDetailedHexIds().filter((id) => !nearestPlaces.has(id));
     const request = ids.join();
     if (!hasPlaces || !request || request === placesRequest) return;
@@ -134,6 +189,7 @@ export function createAreaFacts({
     getPlaces,
     getLastTrain,
     getPeople,
+    getBackups,
     loadNearestPlaces,
     /** Note which facts this map's data has. */
     useExtras(extras: SnapshotExtras): void {

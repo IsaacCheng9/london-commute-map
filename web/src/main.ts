@@ -114,6 +114,7 @@ function bootstrap(): void {
   });
   const areaFacts = createAreaFacts({
     workerClient,
+    times,
     getTabledHexIds: () => comparedAreas.getTabledHexIds(),
     showPlaces: () => {
       areaDetails.updateDetails("places");
@@ -129,8 +130,14 @@ function bootstrap(): void {
       if (state.comparisonOpen) refreshComparisonPanel();
       else shortlistPanel.refreshTable();
     },
+    showBackups: () => {
+      areaDetails.updateDetails("backups");
+      if (state.comparisonOpen) refreshComparisonPanel();
+      else shortlistPanel.refreshTable();
+    },
   });
-  const { getPlaces, getLastTrain, getPeople, loadNearestPlaces } = areaFacts;
+  const { getPlaces, getLastTrain, getPeople, getBackups, loadNearestPlaces } =
+    areaFacts;
 
   const settings = createSettings({
     setState,
@@ -163,6 +170,7 @@ function bootstrap(): void {
     getPlaces,
     getLastTrain,
     getPeople,
+    getBackups,
   };
 
   const savedFlats = createSavedFlats({

@@ -65,9 +65,11 @@ describe("who lives in the areas shown", () => {
     const showPeople = vi.fn();
     const facts = createAreaFacts({
       workerClient: {} as never,
+      times: { isCurrent: () => false },
       getTabledHexIds,
       showPlaces: () => {},
       showLastTrains: () => {},
+      showBackups: () => {},
       showPeople,
     });
     return { facts, showPeople };

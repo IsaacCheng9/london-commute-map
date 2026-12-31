@@ -1934,7 +1934,7 @@ describe("ComparisonPanel explanations", () => {
     );
     expect(metrics.slice(0, 2)).toEqual([
       ["scheduled", "p50", "p90"],
-      ["group-Journey", "crowding", "access"],
+      ["group-Journey", "backups", "crowding", "access"],
     ]);
     // Put the total first, as it settles most choices.
     expect(metrics[2]!.slice(0, 3)).toEqual([
@@ -1976,7 +1976,7 @@ describe("ComparisonPanel explanations", () => {
 
     const opened = [
       ...closed.slice(0, 4),
-      ...["crowding", "access"],
+      ...["backups", "crowding", "access"],
       ...closed.slice(4),
     ];
     const check = (rows: readonly string[], expanded: string) => {

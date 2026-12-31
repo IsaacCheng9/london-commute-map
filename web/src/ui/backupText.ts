@@ -1,0 +1,119 @@
+/** Put what changes when a line stops into words. */
+import { nameService } from "../worker/services";
+import {
+  isHomebound,
+  type BackupJourney,
+  type Backups,
+  type WeekdayTrip,
+} from "../worker/types";
+import { describeDrive } from "./normalRoute";
+
+/** Smallest loss that a train from outside the timetable could explain. */
+const WORTH_MINS = 5;
+
+/** What happens if one line, train company or bus on a journey stops. */
+export interface Loss {
+  /** Such as "without the Victoria line". */
+  readonly without: string;
+  /** The journey instead, or undefined if it takes about as long. */
+  readonly backup?: BackupJourney;
+  /** Such as "38 min", or why there is no time. */
+  readonly time: string;
+  /** Such as "11 longer", or empty if there is nothing to add. */
+  readonly change: string;
+  /** Extra minutes, if that is what the change says. */
+  readonly longerMins?: number;
+  /** Whether the timetable may be missing a quicker way. */
+  readonly isDoubtful: boolean;
+  /** How bad it is, to find the worst: Infinity if nothing else gets there. */
+  readonly rank: number;
+}
+
+function nameWithout(service: string): string {
+  if (service === "Tram") return "without the tram";
+  const name = service.replace(/^Bus /, "bus ");
+  const article = /( line| Express|^DLR)$/.test(name) ? "the " : "";
+  return `without ${article}${name}`;
+}
+
+/** The worst loss, with which of two workplaces it is for, such as "B: ". */
+export type WorstLoss = Loss & { readonly workplace: string };
+
+/** Judge the way to one workplace without each service it uses, in order. */
+export function listLosses(
+  { main, backups }: Backups["workplaces"][number],
+  edgeMins: number,
+  trip: WeekdayTrip,
+  tripMins: number,
+): readonly Loss[] {
+  const homebound = isHomebound(trip);
+  const services = new Set(
+    main.legs.flatMap(({ mode, routeName }) =>
+      mode ? nameService(routeName) : [],
+    ),
+  );
+  return [...services].map((service): Loss => {
+    const without = nameWithout(service);
+    const backup = backups.find((one) => one.service === service);
+    if (!backup) {
+      return { without, time: "About as long", change: "", isDoubtful: false, rank: 0 };
+    }
+    const { mins, lossMins } = backup;
+    const mainMins = main.mins!;
+    // A longer way round can need a train from outside the timetable. The
+    // engine also looks at half an hour of journeys. Without any way to time,
+    // allow for one that takes half an hour longer. On real data, that catches
+    // nearly all of those that do exist, and doubts none for 09:00.
+    const longestMins = 30 + (mins ?? mainMins + 30);
+    const isDoubtful =
+      lossMins >= WORTH_MINS && Math.abs(tripMins - edgeMins) <= longestMins;
+    if (mins === null) {
+      return {
+        ...{ without, backup, change: "", isDoubtful },
+        time: isDoubtful
+          ? "Not certain"
+          : `No other way ${homebound ? "home" : "in time"}`,
+        rank: isDoubtful ? Number.MAX_VALUE : Infinity,
+      };
+    }
+    const extraMins = mins - mainMins;
+    const isLonger = lossMins > 0 && extraMins >= lossMins;
+    // Undo the minutes saved on the way, to say when to leave or arrive.
+    const worseMins = lossMins - Math.min(extraMins, 0);
+    const change = [
+      isLonger
+        ? `${extraMins} longer`
+        : lossMins > 0 &&
+          (homebound
+            ? `getting home ${worseMins} min later`
+            : `leaving ${worseMins} min sooner`),
+      backup.accessMode === "drive" &&
+        main.accessMode !== "drive" &&
+        describeDrive(homebound),
+    ].filter(Boolean);
+    return {
+      ...{ without, backup, isDoubtful, rank: lossMins },
+      time: `${isDoubtful ? "At most " : ""}${mins} min`,
+      change: change.join(", "),
+      ...(isLonger && { longerMins: extraMins }),
+    };
+  });
+}
+
+/** Find the worst loss on any journey, or nothing if none costs much. */
+export function findWorst(
+  losses: readonly (readonly Loss[])[],
+): WorstLoss | undefined {
+  return losses
+    .flatMap((list, index) =>
+      list.map((loss) => ({
+        ...loss,
+        workplace: losses.length > 1 ? `${"AB"[index]}: ` : "",
+      })),
+    )
+    .filter(({ backup }) => backup)
+    .reduce<WorstLoss | undefined>(
+      (worst, loss) => (worst && worst.rank >= loss.rank ? worst : loss),
+      undefined,
+    );
+}
