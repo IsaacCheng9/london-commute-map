@@ -869,12 +869,14 @@ export class CommuteMapController {
         inside(place, { top: 0, right: 0, bottom: 0, left: 0 }),
       ),
     ];
-    // Leave room for the workplace label, which is centred above its pin.
+    // Leave room for the workplace label, which is centred above its pin, but
+    // less where only a narrow strip of map shows.
+    const side = Math.min(64, (clientWidth - covered.left - covered.right) / 3);
     const padding = {
       top: covered.top + 56,
-      right: covered.right + 64,
+      right: covered.right + side,
       bottom: covered.bottom + 24,
-      left: covered.left + 64,
+      left: covered.left + side,
     };
     // Replace a move already under way, which centres places behind panels.
     if (

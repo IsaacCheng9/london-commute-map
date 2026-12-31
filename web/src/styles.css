@@ -91,7 +91,8 @@ body {
   display: none;
 }
 
-.inspector-card__body {
+.inspector-card__body,
+.inspector-card__column {
   display: contents;
   overflow-anchor: none;
 }
@@ -1613,6 +1614,7 @@ body {
   cursor: default;
 }
 
+.expand-button,
 .inspector-card__close {
   width: 26px;
   height: 26px;
@@ -6189,6 +6191,139 @@ select:focus-visible {
 @media screen and (max-width: 768px) and (prefers-reduced-motion: reduce) {
   :is(.inspector-card, .shortlist-drawer, .comparison-tray):not(.is-dragging) {
     transition: none;
+  }
+}
+
+/* Expanded Panels */
+.expand-button {
+  display: none;
+}
+
+.expand-button svg {
+  width: 13px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Matches EXPAND_QUERY in ui/expandButton.tsx. */
+@media screen and (min-width: 1280px) {
+  .expand-button {
+    display: inline-flex;
+  }
+
+  .inspector-card__actions > .home-link--set {
+    grid-column-end: span 3;
+  }
+
+  /* Leave the filters, which end 388px across, and a strip of map beside them.
+     Stop where lines would get too long to follow. */
+  .expanded-panel {
+    right: calc(54px + env(safe-area-inset-right, 0px));
+    width: min(
+      1400px,
+      100vw - 442px - clamp(120px, 8vw, 200px) -
+        env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+    );
+    background: #fbf9f4;
+  }
+
+  /* It would sit behind the panel, out of sight but still in the tab order. */
+  .app-shell:has(> .expanded-panel) .map-top-pills {
+    display: none;
+  }
+
+  .expanded-panel .inspector-card__body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto 1fr;
+    align-items: start;
+    gap: 10px 12px;
+
+    .area-answer:not(:has(+ .home-line)) {
+      grid-column: 1 / -1;
+    }
+
+    .inspector-card__column {
+      display: grid;
+      gap: 10px;
+    }
+
+    /* Wrap large text, rather than let it widen the column. */
+    .inspector-card__column,
+    .fold--group > .fold__body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .home-line {
+      grid-template-columns: fit-content(80%) max-content;
+    }
+
+    /* Stack the shorter columns beside the commute. */
+    .inspector-card__column:nth-last-child(3) {
+      grid-area: 2 / 1 / span 2;
+    }
+
+    .inspector-card__column:nth-last-child(2) {
+      grid-area: 2 / -2;
+    }
+
+    .inspector-card__column:last-child {
+      grid-area: 3 / -2;
+    }
+  }
+}
+
+/* Give the commute, which is the longest, two of three columns. */
+@media screen and (min-width: 1600px) {
+  .expanded-panel .inspector-card__body {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+
+    .inspector-card__column:nth-last-child(3) {
+      grid-column-end: span 2;
+    }
+
+    [data-section="commute"] > .fold__body {
+      display: block;
+      columns: 2;
+      column-gap: 0;
+      column-rule: 1px solid var(--border-hairline);
+    }
+
+    /* Keep each section whole, but let two journeys part between them. */
+    [data-section="commute"]
+      :is(.fold:not(:has(section + section)), .inspector-section) {
+      break-inside: avoid;
+    }
+
+    /* Safari splits the second journey from its heading inside a grid. */
+    [data-section="commute"] .fold:has(section + section) > .fold__body {
+      display: block;
+
+      > :not(.fold__info) + * {
+        margin-top: 8px;
+      }
+    }
+  }
+}
+
+/* Uncover the panel from its right edge. Its size changes at once, so that
+   the map can keep clear of it and the text doesn't wrap again on the way. */
+@media (prefers-reduced-motion: no-preference) {
+  .expanded-panel {
+    animation: expand-panel 180ms ease-out;
+  }
+
+  @keyframes expand-panel {
+    from {
+      clip-path: inset(-40px -40px -40px calc(100% - 376px));
+    }
+
+    to {
+      clip-path: inset(-40px);
+    }
   }
 }
 

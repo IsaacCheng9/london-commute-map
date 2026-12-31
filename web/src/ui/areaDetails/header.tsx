@@ -1,4 +1,5 @@
 /** Name the area, with buttons to compare it, close it or call it home. */
+import type { ReactNode } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { isHomebound } from "../../worker/types";
 import { isBusStop, tidyAreaName } from "../areaName";
@@ -95,9 +96,12 @@ function nameHome(view: AreaDetailsView): string {
 export function Header({
   view,
   actions,
+  children,
 }: {
   readonly view: AreaDetailsView;
   readonly actions: AreaActions;
+  /** Another button, beside the one that closes the details. */
+  readonly children: ReactNode;
 }) {
   const { h3Index, loading } = view.details;
   return (
@@ -108,6 +112,7 @@ export function Header({
           compare={view.compare}
           onToggle={() => actions.onToggleCompare(h3Index)}
         />
+        {children}
         <button
           type="button"
           className="inspector-card__close"

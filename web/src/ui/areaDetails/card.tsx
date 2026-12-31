@@ -1,11 +1,12 @@
 /** Lay out the area details: the header, the answer, then the sections. */
 import type { AreaDetailsView } from "../../app/areaDetails";
+import { ExpandButton } from "../expandButton";
 import { describeHome } from "../homeComparison";
 import { Answer } from "./answer";
 import { getCommuteSection } from "./commute";
 import { getCostSection } from "./cost";
 import { getCosts, getTravelOptions } from "./figures";
-import { Fold, type LastHeights } from "./fold";
+import { Fold, type LastHeights, type Section } from "./fold";
 import { Header } from "./header";
 import { FlatsHere, Listings } from "./homes";
 import { getNeighbourhoodSection } from "./neighbourhood";
@@ -53,38 +54,48 @@ export function Card({
   view,
   actions,
   lastHeights,
+  isExpanded,
+  onToggleExpanded,
 }: {
   /** What to show, or null while no area is open. */
   readonly view: AreaDetailsView | null;
   readonly actions: AreaActions;
   readonly lastHeights: LastHeights;
+  readonly isExpanded: boolean;
+  readonly onToggleExpanded: () => void;
 }) {
   if (!view) return null;
   const costs = getCosts(view);
-  const sections = [
-    getCommuteSection(view, actions),
-    getCostSection(view, costs, actions),
-    getNeighbourhoodSection(view, actions),
-    getQuickTripsSection(view),
-  ];
+  const draw = (section: Section | null) =>
+    section && (
+      <Fold
+        key={section.key}
+        section={section}
+        lastHeights={lastHeights}
+        isExpanded={isExpanded}
+      />
+    );
   return (
     <>
-      <Header view={view} actions={actions} />
+      <Header view={view} actions={actions}>
+        <ExpandButton isExpanded={isExpanded} onToggle={onToggleExpanded} />
+      </Header>
       <div className="inspector-card__body">
         <Answer view={view} costs={costs} />
         <HomeLine view={view} onEditHome={actions.onEditHome} />
-        {sections.map(
-          (section) =>
-            section && (
-              <Fold
-                key={section.key}
-                section={section}
-                lastHeights={lastHeights}
-              />
-            ),
-        )}
-        <Listings view={view} />
-        <FlatsHere view={view} actions={actions} />
+        {/* These are columns only while the card is expanded. */}
+        <div className="inspector-card__column">
+          {draw(getCommuteSection(view, actions))}
+        </div>
+        <div className="inspector-card__column">
+          {draw(getCostSection(view, costs, actions))}
+          {draw(getNeighbourhoodSection(view, actions))}
+        </div>
+        <div className="inspector-card__column">
+          {draw(getQuickTripsSection(view))}
+          <Listings view={view} />
+          <FlatsHere view={view} actions={actions} />
+        </div>
       </div>
     </>
   );

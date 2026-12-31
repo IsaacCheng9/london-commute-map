@@ -1,5 +1,5 @@
 /** Draw a section that opens and closes. The other files say what is in it. */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { classNames } from "../classNames";
 import { Explain } from "../explain";
 import { closedKey, readOpenFolds, saveFold } from "../fold";
@@ -61,19 +61,27 @@ export function measureSections(root: HTMLElement): LastHeights {
 export function Fold({
   section,
   lastHeights,
+  isExpanded,
   headingTag: Heading = "h3",
 }: {
   readonly section: Section;
   readonly lastHeights: LastHeights;
+  /** Whether the card is expanded, which opens every section. */
+  readonly isExpanded: boolean;
   readonly headingTag?: "h3" | "h4";
 }) {
   const { key, title, line, value, frequency, note, content } = section;
   const { sections, startsOpen = false, isLoading } = section;
   // Only what differs from how a section starts is worth remembering.
   const savedKey = startsOpen ? closedKey(key) : key;
-  const [isOpen, setOpen] = useState(
+  const [isChosenOpen, setChosenOpen] = useState(
     () => readOpenFolds().has(savedKey) !== startsOpen,
   );
+  // Closing one while the card is expanded lasts until the card shrinks, which
+  // brings back what was open before.
+  const [isClosedForNow, setClosedForNow] = useState(false);
+  useEffect(() => setClosedForNow(false), [isExpanded]);
+  const isOpen = isExpanded ? !isClosedForNow : isChosenOpen;
   const minHeight = (isLoading && lastHeights.get(key)) || undefined;
   return (
     <details
@@ -84,7 +92,11 @@ export function Fold({
       // for the sections inside, and those leave this one as it was.
       onToggle={({ currentTarget: { open } }) => {
         if (open === isOpen) return;
-        setOpen(open);
+        if (isExpanded) {
+          setClosedForNow(!open);
+          return;
+        }
+        setChosenOpen(open);
         saveFold(savedKey, open !== startsOpen);
       }}
     >
@@ -120,6 +132,7 @@ export function Fold({
                 key={part.key}
                 section={part}
                 lastHeights={lastHeights}
+                isExpanded={isExpanded}
                 headingTag="h4"
               />
             ),
