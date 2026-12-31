@@ -19,7 +19,8 @@ vi.mock("pmtiles", () => ({
   },
 }));
 
-const TILE = "pmtiles://https://tiles.example.test/london.pmtiles/10/511/340";
+const ARCHIVE = "https://tiles.example.test/london.pmtiles";
+const TILE = `pmtiles://${ARCHIVE}/10/511/340`;
 
 function ask(controller = new AbortController()) {
   return load({ url: TILE, type: "arrayBuffer" }, controller);
@@ -29,14 +30,11 @@ function ask(controller = new AbortController()) {
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 /** Load the list of tiles, which shows how fast the connection is. */
-async function loadList(ms: number) {
-  fetched.mockImplementationOnce(async ({ url }) => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-    return { data: url };
-  });
-  const list = load({ url: "pmtiles://x", type: "json" }, new AbortController());
-  await vi.advanceTimersByTimeAsync(ms);
-  await list;
+async function loadList(duration: number) {
+  vi.spyOn(performance, "getEntriesByName").mockImplementation((name) =>
+    name === ARCHIVE ? [{ duration } as PerformanceEntry] : [],
+  );
+  await load({ url: `pmtiles://${ARCHIVE}`, type: "json" }, new AbortController());
   fetched.mockClear();
 }
 
@@ -83,7 +81,7 @@ beforeEach(async () => {
 
 it("fetches the street map after the first map's data on a slow connection", async () => {
   const worker = await start();
-  await loadList(700);
+  await loadList(690);
   const tile = ask();
   await settle();
   expect(fetched).not.toHaveBeenCalled();
@@ -96,7 +94,7 @@ it("fetches the street map after the first map's data on a slow connection", asy
 
 it("fetches the street map at once on a fast connection", async () => {
   await start();
-  await loadList(170);
+  await loadList(180);
   await expect(ask()).resolves.toEqual({ data: TILE });
 });
 

@@ -16,7 +16,7 @@ const IS_CITY_OR_TOWN: ExpressionSpecification = [
   false,
 ];
 
-/** The list of tiles takes about 170 ms at 12 Mbit/s, and 700 on slow 4G. */
+/** The list of tiles takes about 180 ms at 12 Mbit/s, and 690 on slow 4G. */
 const SLOW_LIST_MS = 400;
 /** Longer than the first map's data takes on slow 4G, in milliseconds. */
 const LONGEST_TILE_WAIT_MS = 10_000;
@@ -34,11 +34,14 @@ export function registerPmtilesProtocol(): void {
   maplibregl.addProtocol("pmtiles", async (request, controller) => {
     // The list of tiles is small and comes first, so time the connection by it.
     if (request.type === "json") {
-      const start = performance.now();
       const list = await protocol.tile(request, controller);
+      // Ask the browser, as a timer here would count time when the page is busy.
+      const [download] = performance.getEntriesByName(
+        request.url.replace("pmtiles://", ""),
+      );
       // When it is quick or saved from last time, waiting would only put the
       // streets behind the work of colouring the areas.
-      if (performance.now() - start < SLOW_LIST_MS) loadStreetTiles();
+      if (download && download.duration < SLOW_LIST_MS) loadStreetTiles();
       return list;
     }
     await streetTilesAllowed;
