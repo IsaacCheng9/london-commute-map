@@ -15,6 +15,7 @@ from commute_etl.neighbourhood import (
     NO_DATA_U8,
     _distance_to_walk_mins,
     _point_in_ring,
+    _SpatialPointGrid,
     build_neighbourhood_snapshot,
     build_neighbourhood_table,
     check_places,
@@ -355,6 +356,54 @@ def test_one_park_is_listed_once(
 ) -> None:
     """Join the outlines of one park, but not two parks."""
     assert len(_parks(tmp_path, parks)) == expected
+
+
+def test_nearest_of_each_agrees_with_the_nearest() -> None:
+    """Put the same one first when two parks share their nearest edge point."""
+    grid: _SpatialPointGrid[str] = _SpatialPointGrid(5_000)
+    # Common is seen first, at a further point, but is the last at the shared one.
+    for lat, park in ((51.51, "Common"), (51.505, "Field"), (51.505, "Common")):
+        grid.add(lat, -0.1, park)
+    nearest = grid.nearest(51.5, -0.1)
+    assert nearest is not None and nearest[1] == "Common"
+    dist = nearest[0]
+    assert grid.nearest_each(51.5, -0.1) == [("Common", dist), ("Field", dist)]
+
+
+def test_walk_is_the_same_from_the_file(tmp_path: Path) -> None:
+    """Measure to where the file says a shop is, not to its exact centre."""
+    # The building's centre is 51.499772525. That is 3 minutes away, but 2 from
+    # the 7 decimals that the file keeps.
+    corners = (
+        (51.4996725, -0.1001),
+        (51.4996725, -0.0999),
+        (51.4998725, -0.0999),
+        (51.4998726, -0.1001),
+    )
+    nodes = "".join(
+        f'<node id="{i}" lat="{lat}" lon="{lon}"/>'
+        for i, (lat, lon) in enumerate(corners, start=1)
+    )
+    refs = "".join(f'<nd ref="{i}"/>' for i in (1, 2, 3, 4, 1))
+    osm = tmp_path / "shop.osm"
+    osm.write_text(
+        f'<osm version="0.6">{nodes}<way id="1">{refs}<tag k="building" v="yes"/>'
+        '<tag k="shop" v="supermarket"/><tag k="brand" v="Aldi"/></way></osm>',
+        encoding="utf-8",
+    )
+    out, places_out = tmp_path / "neighbourhood.bin", tmp_path / "places.bin"
+    table = build_neighbourhood_snapshot(
+        out_path=out,
+        places_out_path=places_out,
+        target_hexes=[_AT_PARK],
+        osm_path=osm,
+        council_tax_source=None,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+    ).table
+    assert table.supermarket_walk_mins == (2,)
+    check_places(table, parse_places(places_out.read_bytes(), out.read_bytes()))
 
 
 def test_file_keeps_kinds_order_and_exact_places() -> None:
