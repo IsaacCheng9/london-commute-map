@@ -80,7 +80,7 @@ export function AreaList({
           <Row
             key={area.stationId}
             rank={index + 1}
-            row={describeArea(area, view.sortBy)}
+            row={describeArea(area, view)}
             isSelected={area.hexId === view.selectedHexId}
             onPick={() => onPick(area)}
           />

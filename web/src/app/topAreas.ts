@@ -148,6 +148,7 @@ export function createTopAreas({
       allowedAreas: totals.allowedAreas,
       areaTotals: totals.areaTotals,
       upTo: state.areaTravel?.upTo,
+      areaFigures: state.areaFigures,
       findAreasIgnoringTotal: () =>
         findAllowedAreas(
           state.areaFigures,

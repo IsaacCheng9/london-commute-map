@@ -2703,9 +2703,10 @@ body {
 
 .shortlist-row {
   width: 100%;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 9px;
+  gap: 1px 9px;
   padding: 6px 9px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
@@ -2730,10 +2731,32 @@ body {
   background: var(--accent-primary-soft);
 }
 
+/* Let the facts run under the rent too, where no total is in their way. */
+.shortlist-row__main,
+.shortlist-row__cost {
+  display: contents;
+}
+
+.shortlist-row__meta {
+  grid-area: 2 / 2 / auto / -1;
+}
+
+.shortlist-row:has(.shortlist-row__total) .shortlist-row__meta {
+  grid-column-end: 3;
+}
+
+.shortlist-row__rent {
+  grid-area: 1 / 3;
+}
+
+.shortlist-row__total {
+  grid-area: 2 / 3;
+}
+
 .shortlist-row__rank {
+  grid-row: span 2;
   width: 20px;
   height: 20px;
-  flex-shrink: 0;
   border-radius: 999px;
   background: var(--bg-muted);
   color: var(--ink-secondary);
@@ -2743,14 +2766,6 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-.shortlist-row__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
 }
 
 .shortlist-row__station {
@@ -2767,9 +2782,10 @@ body {
   font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
+}
+
+.shortlist-row__meta > [class] {
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .shortlist-row__commute.is-primary {
@@ -2778,12 +2794,14 @@ body {
 }
 
 .shortlist-row__walk,
-.shortlist-row__crime {
+.shortlist-row__crime,
+.shortlist-row__park,
+.shortlist-row__noise {
   color: var(--ink-subtle);
 }
 
 .shortlist-row__rent {
-  flex-shrink: 0;
+  justify-self: end;
   font-size: 0.78rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -2791,15 +2809,8 @@ body {
   white-space: nowrap;
 }
 
-.shortlist-row__cost {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 1px;
-}
-
 .shortlist-row__total {
+  justify-self: end;
   font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);

@@ -9,6 +9,7 @@ import { createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type {
+  AreaFigures,
   HexCommuteCell,
   MaxChanges,
   RentBedroomBand,
@@ -53,6 +54,8 @@ export interface ShortlistPanelViewState
   readonly hasCrime: boolean;
   readonly sortBy: ShortlistSortBy;
   readonly weights: ShortlistWeights;
+  /** Missing while their file loads, and null if it could not. */
+  readonly areaFigures?: AreaFigures | null;
   readonly maxChanges: MaxChanges;
   /** Find the areas that meet every area limit except the one on totals. */
   readonly findAreasIgnoringTotal?: () => ReadonlySet<string> | null;
