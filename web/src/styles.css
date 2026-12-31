@@ -2381,6 +2381,13 @@ body {
   font-size: 0.77rem;
 }
 
+/* The label is the line's name here, so make it as easy to read as the rest. */
+.leg-item .mode-tag {
+  font-size: 0.74rem;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 .leg-item__mins {
   white-space: nowrap;
   font-size: 0.75rem;
@@ -2569,6 +2576,37 @@ body {
 .mode-tag--overground {
   background: rgba(217, 119, 6, 0.15);
   color: #a15204;
+}
+
+/* The map's colours for the Overground's lines, darkened to >= 4.5:1. */
+.mode-tag--overground-liberty {
+  background: rgba(97, 104, 107, 0.16);
+  color: #555c5e;
+}
+
+.mode-tag--overground-lioness {
+  background: rgba(250, 166, 26, 0.2);
+  color: #82560e;
+}
+
+.mode-tag--overground-mildmay {
+  background: rgba(0, 111, 230, 0.16);
+  color: #0057b3;
+}
+
+.mode-tag--overground-suffragette {
+  background: rgba(24, 169, 93, 0.2);
+  color: #0f6739;
+}
+
+.mode-tag--overground-weaver {
+  background: rgba(130, 58, 98, 0.16);
+  color: #823a62;
+}
+
+.mode-tag--overground-windrush {
+  background: rgba(220, 36, 31, 0.16);
+  color: #ac1c18;
 }
 
 .mode-tag--dlr {

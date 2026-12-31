@@ -21,14 +21,23 @@ export const dropLineName = (name: string): string =>
 const OVERGROUND = /^(Liberty|Lioness|Mildmay|Suffragette|Weaver|Windrush)$/;
 
 /**
+ * Split a route's name into its line and where it ends, as in "Victoria line"
+ * and "to Brixton". Buses, and lines in the demo, only have the first.
+ */
+export function splitRoute(
+  routeName: string,
+): readonly [line: string, towards: string | undefined] {
+  const [, line = routeName, towards] = /^(.+?) (to .+)$/.exec(routeName) ?? [];
+  return [OVERGROUND.test(line) ? `${line} line` : line, towards];
+}
+
+/**
  * Name everything that stops running with a route: a whole line such as
  * "Victoria line", a train company such as "Thameslink", or a bus such as
- * "Bus 73". Routes are named after it and where they end, as in "Victoria
- * line to Brixton".
+ * "Bus 73".
  */
 export function nameService(routeName: string): string {
-  const name = routeName.split(" to ")[0]!;
+  const [line] = splitRoute(routeName);
   // The same company runs both, but its high-speed trains have their own fares.
-  if (name === "Southeastern High Speed") return "Southeastern";
-  return OVERGROUND.test(name) ? `${name} line` : name;
+  return line === "Southeastern High Speed" ? "Southeastern" : line;
 }

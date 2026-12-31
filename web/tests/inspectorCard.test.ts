@@ -474,7 +474,8 @@ describe("HexInspectorCard sold-price sample metadata", () => {
 
     const busTag = container.querySelector(".mode-tag--bus");
     expect(busTag).not.toBeNull();
-    expect(busTag?.textContent).toBe("Bus");
+    // The drawing is called "Bus", for screen readers.
+    expect(busTag?.textContent).toBe("Bus38");
 
     const legRows = Array.from(container.querySelectorAll(".leg-item")).map(
       (node) => node.textContent ?? "",
@@ -682,7 +683,8 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
       card.render(exp, "p90", "morning", PIN_A, null, "wasm");
       const tag = container.querySelector(".mode-tag");
       expect(tag, routeName).not.toBeNull();
-      expect(tag?.textContent).toBe("Tube");
+      expect(tag?.querySelector("title")?.textContent).toBe("Tube");
+      expect(tag?.lastChild?.textContent).toBe(routeName.split(" to ")[0]);
       expect(tag?.classList.contains("mode-tag--tube")).toBe(true);
       expect(
         tag?.classList.contains(`mode-tag--tube-${expectedSlug}`),
@@ -799,7 +801,7 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
     }
   });
 
-  it("gives every Tube line and train company a readable colour of its own", async () => {
+  it("gives every line and train company a readable colour of its own", async () => {
     type Rgb = readonly [number, number, number];
     const relativeLuminance = ([r, g, b]: Rgb): number => {
       const linearise = (channel: number): number => {
@@ -844,6 +846,11 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
     ];
     const labels = [
       ...TUBE_LINE_SLUGS.map((slug) => ["tube", `mode-tag--tube-${slug}`]),
+      ...["Liberty", "Lioness", "Mildmay", "Suffragette", "Weaver", "Windrush"]
+        .map((name) => [
+          "overground",
+          getModeTagClass("overground", `${name} to Bank`).split(" ").at(-1)!,
+        ]),
       ...companies.map((name) => [
         "national_rail",
         getModeTagClass("national_rail", `${name} to Bank`).split(" ").at(-1)!,
@@ -946,11 +953,22 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
     expect(new Set(drawings).size).toBe(rides.length);
     // The print styles would flatten a rectangle to nothing.
     expect(root.querySelector(".mode-tag rect")).toBeNull();
-    // The label beside each drawing already says what it is.
-    expect(root.querySelector(".mode-tag svg:not([aria-hidden])")).toBeNull();
+    // Each label is the line's name, and its drawing says what kind it is.
+    expect(tags.map((tag) => tag.lastChild!.textContent)).toEqual([
+      ...["Southeastern High Speed", "Victoria line", "73", "Elizabeth line"],
+      ...["Mildmay line", "DLR", "Tram", "RB1"],
+    ]);
+    expect(
+      tags.map((tag) => tag.querySelector("title")?.textContent ?? null),
+    ).toEqual([
+      ...["National Rail", "Tube", "Bus", null],
+      ...["Overground", null, null, "River Bus"],
+    ]);
     expect(
       root.querySelector('[data-section="journey"] > summary')!.textContent,
-    ).toContain("Southeastern, then Victoria line, then Bus");
+    ).toContain(
+      "Southeastern, then Victoria line, then Bus, then Elizabeth line, then Mildmay line",
+    );
   });
 });
 
@@ -2158,7 +2176,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     const tramTag = container.querySelector(".mode-tag--tram");
     const riverTag = container.querySelector(".mode-tag--river_bus");
     expect(tramTag?.textContent).toBe("Tram");
-    expect(riverTag?.textContent).toBe("River Bus");
+    expect(riverTag?.textContent).toBe("River BusRB1");
 
     expect(
       container

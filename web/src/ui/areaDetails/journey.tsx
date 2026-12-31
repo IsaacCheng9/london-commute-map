@@ -22,7 +22,6 @@ import { useCrowding } from "../useCrowding";
 import { getTripMins } from "./figures";
 import { loadingSection, type Section } from "./fold";
 import {
-  MODE_LABELS,
   describeLegDelays,
   describeRoute,
   describeStops,
@@ -55,19 +54,22 @@ function Ride({
   readonly isBackup: boolean;
 }) {
   const { mode, routeName } = leg;
+  const [line, towards] = nameRoute(routeName);
   const disruption = findDisruption(leg, lineStatuses);
   const delays = isBackup ? null : describeLegDelays(leg);
   return (
     <li className="leg-item">
       <div className="leg-item__head">
         <div className="leg-item__left">
-          {mode && (
+          {mode ? (
             <span className={getModeTagClass(mode, routeName)}>
-              <ModeIcon mode={mode} label={MODE_LABELS[mode]} />
-              {MODE_LABELS[mode]}
+              <ModeIcon mode={mode} label={line} />
+              {line}
             </span>
+          ) : (
+            <strong className="leg-item__route">{line}</strong>
           )}
-          <strong className="leg-item__route">{nameRoute(leg)}</strong>
+          {towards && <strong className="leg-item__route">{towards}</strong>}
           {disruption && (
             <span
               className={`leg-live-badge leg-live-badge--${disruption.severity}`}

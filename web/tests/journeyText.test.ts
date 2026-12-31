@@ -41,21 +41,19 @@ describe("the words of a journey", () => {
   });
 
   it.each([
-    ["bus", "Bus 71", "71"],
-    ["elizabeth", "Elizabeth line to Reading", "To Reading"],
-    // Nothing would be left of this one.
-    ["elizabeth", "Elizabeth line", "Elizabeth line"],
-    ["tube", "Northern line to High Barnet", "Northern line to High Barnet"],
-    [
-      "tube",
-      "Circle line to Edgware Road (Circle Line)",
-      "Circle line to Edgware Road",
-    ],
-    ["dlr", "DLR to Canary Wharf DLR", "To Canary Wharf"],
-    ["national_rail", "Thameslink to Luton", "Thameslink to Luton"],
-    [undefined, "Station entry", "Station entry"],
-  ] as const)("names a %s route once: %s", (mode, routeName, expected) => {
-    expect(nameRoute(leg(mode, routeName))).toBe(expected);
+    ["Bus 71", "71", undefined],
+    ["Elizabeth line to Reading", "Elizabeth line", "to Reading"],
+    ["Elizabeth line", "Elizabeth line", undefined],
+    // The timetable leaves out that these are lines.
+    ["Mildmay to Stratford", "Mildmay line", "to Stratford"],
+    ["Circle line to Edgware Road (Circle Line)", "Circle line", "to Edgware Road"],
+    ["DLR to Canary Wharf DLR", "DLR", "to Canary Wharf"],
+    ["RB1 to Greenwich Pier", "RB1", "to Greenwich Pier"],
+    // The steps keep these apart, though other places count them as one company.
+    ["Southeastern High Speed to Dover", "Southeastern High Speed", "to Dover"],
+    ["Station entry", "Station entry", undefined],
+  ])("splits %s into its line and where it ends", (route, line, towards) => {
+    expect(nameRoute(route)).toEqual([line, towards]);
   });
 
   it.each([
