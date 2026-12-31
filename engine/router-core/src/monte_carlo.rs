@@ -199,7 +199,9 @@ impl SpreadDelays {
             out.clear();
             out.extend(order.iter().map(|&i| weight * normals[usize::from(i)]));
         };
-        let lines: Vec<(Vec<f64>, Vec<u16>)> = (0..delays.num_profiles())
+        // The tables take a tenth of a rail search, which may need no days.
+        let num_lines = if days == 0 { 0 } else { delays.num_profiles() };
+        let lines: Vec<(Vec<f64>, Vec<u16>)> = (0..num_lines)
             .map(|line| {
                 let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(!seed) ^ line as u64);
                 let mut shared = Vec::new();
@@ -1245,6 +1247,32 @@ mod tests {
             .collect();
         let (least, most) = (totals.iter().min().unwrap(), totals.iter().max().unwrap());
         assert!(most - least < 120, "{least} to {most} minutes in 100 days");
+    }
+
+    #[test]
+    fn a_line_has_its_bad_days_on_other_days_with_another_seed() {
+        let fixture = build_london_validation_fixture();
+        let timetable = &fixture.timetable;
+        let mut delays = fixture.delays.clone();
+        delays.p_cancel_bps.fill(0);
+        for line in delays.delay_quantiles_s.chunks_mut(9) {
+            line.copy_from_slice(&[1031, 1395, 1800, 1952, 2115, 2305, 2569, 2787, 3196]);
+        }
+        let lines = &timetable.trip_delay_profile_id;
+        let used: Vec<bool> = lines.iter().map(|&line| line == lines[0]).collect();
+        assert!(used.iter().filter(|&&used| used).count() >= 10);
+        let worst_days = |seed| {
+            let spread = SpreadDelays::new(timetable, &delays, &used, 100, seed);
+            let total = |day| spread.delays.iter().skip(day).step_by(100).sum::<u16>();
+            let mut days: Vec<usize> = (0..100).collect();
+            days.sort_by_key(|&day| std::cmp::Reverse(total(day)));
+            days.truncate(10);
+            days
+        };
+        // The trips' own delays move a few of these days, but not most.
+        let (one, other) = (worst_days(42), worst_days(43));
+        let shared = one.iter().filter(|day| other.contains(day)).count();
+        assert!(shared < 5, "{shared} of the 10 worst days are the same");
     }
 
     #[test]
