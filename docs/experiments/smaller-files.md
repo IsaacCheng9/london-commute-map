@@ -36,7 +36,7 @@ For the five files together, which are 22.9 MB before compression:
 | **zstd** | 4.6 MB | 2.4 MB | 46 ms (37–60) | 63 ms (49–73) |
 | **Brotli** | 4.1 MB | 2.2 MB | 62 ms (51–71) | 76 ms (64–91) |
 
-These times include copying the files within the computer. All are tiny beside the download:
+These times include copying the files within the computer. Checking the restored files takes about another 10 ms. All are tiny beside the download:
 
 | First visit | First journey times | Buses ready | Map data |
 | --- | ---: | ---: | ---: |
@@ -54,7 +54,7 @@ When #176 was merged, the same five files went from 6.9 MB to 2.4 MB, and buses 
 
 ## Why Not Brotli or zstd?
 
-Cloudflare R2, which stores the map's data, sends a file as it was uploaded. Cloudflare can compress some files on their way to visitors, but [its list of types](https://developers.cloudflare.com/speed/optimization/content/compression/) leaves out plain binary files like these. So each file is compressed before it's uploaded, and everyone gets the same copy.
+Cloudflare R2, which stores the map's data, sends a file as it was uploaded. Cloudflare can compress some files on their way to visitors, but [its list of types](https://developers.cloudflare.com/speed/optimization/content/compression/) leaves out plain binary files like these by default. A site with its own domain can [set a rule to change that](https://developers.cloudflare.com/rules/compression-rules/), which wasn't tested. So each file is compressed before it's uploaded, and everyone gets the same copy.
 
 - **zstd** would fail in older versions of Safari.
 - **Brotli** should work, as [R2 can label a file with how it was compressed](https://developers.cloudflare.com/r2/api/s3/api/). There's no record of anyone checking that it arrives intact in each browser. Publishing would also need an extra Python package.
