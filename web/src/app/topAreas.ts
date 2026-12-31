@@ -9,7 +9,10 @@ import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import type { ControlPanel } from "../ui/controlPanel";
 import { formatWorkplaceWithWalk } from "../ui/officeWalk";
-import { createShortlistPanel } from "../ui/topAreas/panel";
+import {
+  createShortlistPanel,
+  type ShortlistPanelHandlers,
+} from "../ui/topAreas/panel";
 import type { ShortlistArea, ShortlistSortBy } from "../ui/topAreas/ranking";
 import {
   areShortlistWeightsEqual,
@@ -17,6 +20,7 @@ import {
   type ShortlistWeights,
 } from "../ui/topAreas/weights";
 import { hasWay } from "../worker/types";
+import type { ComparedAreas } from "./comparedAreas";
 import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
@@ -49,6 +53,12 @@ export interface TopAreasNeeds {
   readonly dismissInspectorForMobileSheet: () => void;
   readonly closePopovers: () => void;
   readonly closeSheets: () => boolean;
+  readonly comparedAreas: Pick<
+    ComparedAreas,
+    "getTableView" | "refreshComparedExplanations" | "toggleComparedHex"
+  >;
+  readonly table: ShortlistPanelHandlers["table"];
+  readonly refreshHome: () => Promise<void>;
   readonly refreshMobileChrome: () => void;
   readonly refreshControlPanel: () => void;
   readonly refreshVisualLayers: () => void;
@@ -69,6 +79,9 @@ export function createTopAreas({
   dismissInspectorForMobileSheet,
   closePopovers,
   closeSheets,
+  comparedAreas,
+  table,
+  refreshHome,
   refreshMobileChrome,
   refreshControlPanel,
   refreshVisualLayers,
@@ -130,6 +143,13 @@ export function createTopAreas({
       focusChip("shortlist");
       return true;
     },
+    getTable: comparedAreas.getTableView,
+    onTableChange: () => {
+      void comparedAreas.refreshComparedExplanations();
+      void refreshHome();
+    },
+    onToggleCompare: comparedAreas.toggleComparedHex,
+    table,
   });
 
   function refreshShortlistPanel(): void {
@@ -175,6 +195,7 @@ export function createTopAreas({
         : undefined,
       loading: state.loading || pending,
       selectedHexId: state.selectedHexId,
+      pinnedHexIds: state.comparedHexIds,
       inspectorOpen: isDetailsOpen(),
       mapPickActive: state.interactionMode !== "inspect",
     });

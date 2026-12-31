@@ -19,7 +19,7 @@ To run it, follow [Run It Locally](../README.md#run-it-locally) in the main READ
 | `tests/` | Vitest tests |
 | `bench/` | [Speed checks](#speed-checks) |
 
-Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. The area details, the comparison and Top areas, in `src/ui/areaDetails/`, `src/ui/comparison/` and `src/ui/topAreas/`, are drawn with [React](https://react.dev): their components turn the latest settings and results into the page, and keep no copy of them. React changes only what differs, and so keeps focus and open boxes. In windows at least 1,280 pixels wide, `ui/expandButton.tsx` lets a panel grow over most of the map: the area details then open every section in two or three columns, until they shrink again. The other panels are due to move to React too.
+Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. The area details, the comparison and Top areas, in `src/ui/areaDetails/`, `src/ui/comparison/` and `src/ui/topAreas/`, are drawn with [React](https://react.dev): their components turn the latest settings and results into the page, and keep no copy of them. React changes only what differs, and so keeps focus and open boxes. In windows at least 1,280 pixels wide, `ui/expandButton.tsx` lets a panel grow over most of the map: the area details then open every section in two or three columns, and `Top areas` sets its best five side by side in the comparison's own table, until they shrink again. The other panels are due to move to React too.
 
 ## Demo and Real Data
 
@@ -282,7 +282,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 ### Top Areas and the Chart
 
-- `Top areas` has one row for each station, and starts with `Best match`, which combines commute, rent and crime: `Balanced` weighs them 45/35/20, or 55/45 without crime data.
+- `Top areas` has one row for each station, and starts with `Best match`, which combines commute, rent and crime: `Balanced` weighs them 45/35/20, or 55/45 without crime data. A row also gives the walk to the nearest park and the road and rail noise, such as `park 6m · 54 dB`. Once expanded, the table asks the engine only for its own areas, and not at all while it is closed.
 - `Show chart` plots commute against total cost. A numbered best deal needs at least three areas around one station that do as well, so one area just inside a cheaper borough doesn't count. The other rules are at the top of `src/ui/topAreas/deals.ts`.
 - `Export CSV` and `Copy MD` include totals once they have been worked out.
 

@@ -6230,6 +6230,10 @@ select:focus-visible {
       transform: none;
     }
 
+  }
+
+  /* Keep the names in view down a table that fills most of the window. */
+  :is(.comparison-panel--full, .expanded-panel) {
     .comparison-table-wrap {
       /* Keep a focused control clear of the headings. */
       scroll-padding-top: 76px;
@@ -6395,6 +6399,111 @@ select:focus-visible {
   }
 }
 
+.shortlist-drawer[data-view="table"] > .shortlist-list {
+  display: none;
+}
+
+/* Top areas floats above its button, so make its drawer the panel instead. */
+@media screen and (min-width: 1280px) {
+  .app-shell > .shortlist-panel--expanded.expanded-panel {
+    top: 16px;
+    bottom: auto;
+    left: auto;
+    right: calc(54px + env(safe-area-inset-right, 0px));
+    z-index: 12;
+    background: none;
+    transform: none;
+
+    .shortlist-toggle {
+      display: none;
+    }
+
+    .shortlist-drawer {
+      display: grid;
+      grid-template-columns: repeat(2, auto);
+      grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+      justify-content: space-between;
+      align-items: start;
+      width: 100%;
+      height: calc(100dvh - 80px);
+      max-height: none;
+      background: #fbf9f4;
+      transform: none;
+    }
+
+    .shortlist-drawer
+      > :not(.shortlist-sort, .shortlist-weights, .shortlist-crime-filter) {
+      grid-column: 1 / -1;
+    }
+
+    .shortlist-crime-filter {
+      grid-area: 2 / 2;
+    }
+
+    .shortlist-drawer > :is(.comparison-table-wrap, .shortlist-empty, .cost-chart) {
+      grid-row: 4;
+      max-height: 100%;
+    }
+
+    .shortlist-drawer__footer {
+      grid-row: 5;
+    }
+
+    /* Five columns fit in the narrowest window, with names on two lines. */
+    .comparison-table {
+      min-width: 0;
+    }
+
+    .comparison-col {
+      vertical-align: top;
+    }
+
+    .comparison-col__select {
+      white-space: normal;
+    }
+
+    /* Leave the explanation beside the name of an open group. */
+    :not(.is-closed) > tr > th > .comparison-group__head > button:first-child {
+      flex: none;
+    }
+
+    .inspector-card__compare {
+      margin-top: 4px;
+    }
+
+    .cost-chart canvas {
+      height: clamp(190px, 100dvh - 500px, 600px);
+    }
+  }
+
+  /* They would sit behind it, out of sight but still in the tab order. */
+  .app-shell:has(> .shortlist-panel.expanded-panel) > .inspector-card {
+    visibility: hidden;
+  }
+}
+
+/* Put every control on one line. */
+@media screen and (min-width: 1600px) {
+  .app-shell > .shortlist-panel--expanded.expanded-panel {
+    .shortlist-drawer {
+      grid-template-columns: repeat(3, auto);
+      grid-template-rows: auto auto minmax(0, 1fr) auto;
+    }
+
+    .shortlist-crime-filter {
+      grid-column: 3;
+    }
+
+    .shortlist-drawer > :is(.comparison-table-wrap, .shortlist-empty, .cost-chart) {
+      grid-row: 3;
+    }
+
+    .shortlist-drawer__footer {
+      grid-row: 4;
+    }
+  }
+}
+
 /* Give the commute, which is the longest, two of three columns. */
 @media screen and (min-width: 1600px) {
   .expanded-panel .inspector-card__body {
@@ -6490,6 +6599,10 @@ select:focus-visible {
     transform: none;
   }
 
+  .shortlist-drawer[data-view="table"] {
+    width: 100%;
+  }
+
   .figure-info,
   .figure-tip,
   .home-link,
@@ -6502,6 +6615,7 @@ select:focus-visible {
   .comparison-tray__actions,
   .comparison-col__select,
   .comparison-col__remove,
+  .comparison-col > .inspector-card__compare,
   .current-home {
     display: none !important;
   }

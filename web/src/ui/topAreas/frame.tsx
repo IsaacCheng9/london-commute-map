@@ -1,8 +1,11 @@
 /** Draw the button that opens Top areas, and the drawer around its parts. */
 import type { RefObject } from "react";
+import type { ComparisonPanelViewState } from "../comparison/panel";
+import { ExpandButton } from "../expandButton";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
 import { useSheetSwipe } from "../useSheetSwipe";
+import { AreaTable } from "./areaTable";
 import { Chart } from "./chart";
 import type { ChartFigures } from "./chartFigures";
 import { CrimeChoices, SortChoices, WeightChoices } from "./controls";
@@ -19,6 +22,7 @@ export interface FrameActions {
   readonly onSwipeAway: () => void;
   readonly onToggleChart: () => void;
   readonly onToggleTuning: () => void;
+  readonly onToggleLarge: () => void;
   readonly onPickArea: (area: ShortlistArea) => void;
   readonly onPickHex: (h3Index: string) => void;
 }
@@ -27,7 +31,11 @@ interface FrameProps {
   readonly view: ShortlistPanelViewState;
   readonly areas: readonly ShortlistArea[];
   readonly figures: ChartFigures | undefined;
+  /** What to set side by side, while there is room for it. */
+  readonly table: ComparisonPanelViewState | undefined;
   readonly isExpanded: boolean;
+  /** Whether the drawer covers most of the map. */
+  readonly isLarge: boolean;
   /** Whether the chart is in place of the list. */
   readonly isChart: boolean;
   readonly isTuning: boolean;
@@ -40,7 +48,9 @@ export function Frame({
   view,
   areas,
   figures,
+  table,
   isExpanded,
+  isLarge,
   isChart,
   isTuning,
   toggleRef,
@@ -79,7 +89,7 @@ export function Frame({
         id="shortlist-drawer"
         className="shortlist-drawer"
         // The styles hide the list or the chart, so each keeps its scrolling.
-        data-view={isChart ? "chart" : "list"}
+        data-view={isChart ? "chart" : table ? "table" : "list"}
         aria-label="Top areas"
         hidden={!isExpanded}
       >
@@ -98,8 +108,9 @@ export function Frame({
             className="shortlist-export-btn cost-chart-toggle"
             onClick={actions.onToggleChart}
           >
-            {isChart ? "Show list" : "Show chart"}
+            {isChart ? (isLarge ? "Show table" : "Show list") : "Show chart"}
           </button>
+          <ExpandButton isExpanded={isLarge} onToggle={actions.onToggleLarge} />
           <button
             type="button"
             className="shortlist-drawer__close"
@@ -118,6 +129,15 @@ export function Frame({
         />
         <CrimeChoices view={view} onChange={handlers.onMaxCrimeChange} />
         <AreaList view={view} areas={areas} onPick={actions.onPickArea} />
+        {table && (
+          <AreaTable
+            view={view}
+            areas={areas}
+            table={table}
+            handlers={handlers}
+            onPick={actions.onPickArea}
+          />
+        )}
         <ExportButtons view={view} areas={areas} />
         <Chart figures={figures} onPick={actions.onPickHex} />
       </section>

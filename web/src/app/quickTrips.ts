@@ -41,6 +41,7 @@ export interface QuickTripsNeeds {
   >;
   readonly workerClient: Pick<RouterWorkerClient, "quickTrips">;
   readonly times: Pick<MapTimes, "isCurrent" | "revision">;
+  readonly getComparedHexIds: () => readonly string[];
   /** Redraw the open area's quick trips. */
   readonly refreshShownQuickTrips: () => void;
   readonly refreshFilterControls: () => void;
@@ -51,6 +52,7 @@ export function createQuickTrips({
   setState,
   workerClient,
   times,
+  getComparedHexIds,
   refreshShownQuickTrips,
   refreshFilterControls,
   refreshComparisonPanel,
@@ -74,7 +76,11 @@ export function createQuickTrips({
     // Buses can load, or be switched off, before the worker gets to this. Ask
     // without them until they are ready, when every area is timed again.
     const includeBuses = state.includeBuses && state.busesReady;
-    const held = Object.values(state.comparedExplanations);
+    // Leave out areas that Top areas showed before, until they show again.
+    const needed = getComparedHexIds();
+    const held = Object.values(state.comparedExplanations).filter((exp) =>
+      needed.includes(exp.h3Index),
+    );
     if (state.explanation) held.push(state.explanation);
     const h3Indexes = held
       .filter(

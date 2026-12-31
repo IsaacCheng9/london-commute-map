@@ -24,6 +24,7 @@ export function makeViewState(
     coupleMode: false,
     loading: false,
     selectedHexId: null,
+    pinnedHexIds: [],
     inspectorOpen: false,
     ...overrides,
   };
@@ -43,6 +44,10 @@ export function createPanel(
     onExpandChange: vi.fn(),
     onShowChart: vi.fn(),
     onRestoreFocus: () => false,
+    getTable: vi.fn(),
+    onTableChange: vi.fn(),
+    onToggleCompare: vi.fn(),
+    table: {},
     ...handlers,
   });
 }

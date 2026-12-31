@@ -1,4 +1,5 @@
 /** Name each column, with buttons to open its area, remove it or edit it. */
+import type { ReactNode } from "react";
 import type { Flat } from "../../state/flats";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
@@ -7,8 +8,11 @@ import type { Column } from "./columns";
 
 export interface HeadingActions {
   readonly onSelect: (column: Column) => void;
-  readonly onRemove: (column: Column) => void;
-  readonly onEditFlat: (flat: Flat) => void;
+  /** Left out if the reader doesn't choose the columns. */
+  readonly onRemove?: (column: Column) => void;
+  readonly onEditFlat?: (flat: Flat) => void;
+  /** Draw another button under a column's name. */
+  readonly renderMore?: (column: Column) => ReactNode;
 }
 
 /**
@@ -56,6 +60,7 @@ function Heading({
   readonly actions: HeadingActions;
 }) {
   const { name, label, flat } = column;
+  const { onRemove } = actions;
   return (
     <th
       scope="col"
@@ -78,22 +83,25 @@ function Heading({
         >
           <span>{name}</span>
         </button>
-        <button
-          type="button"
-          className="comparison-col__remove"
-          aria-label={`Remove ${label} from comparison`}
-          title={
-            flat && "Take this flat off the comparison. It stays saved."
-          }
-          onClick={({ currentTarget }) => {
-            const next = passFocusOn(currentTarget);
-            actions.onRemove(column);
-            if (next) uncover(next);
-          }}
-        >
-          {"\u00d7"}
-        </button>
+        {onRemove && (
+          <button
+            type="button"
+            className="comparison-col__remove"
+            aria-label={`Remove ${label} from comparison`}
+            title={
+              flat && "Take this flat off the comparison. It stays saved."
+            }
+            onClick={({ currentTarget }) => {
+              const next = passFocusOn(currentTarget);
+              onRemove(column);
+              if (next) uncover(next);
+            }}
+          >
+            {"\u00d7"}
+          </button>
+        )}
       </div>
+      {actions.renderMore?.(column)}
       {flat && (
         <div className="comparison-col__flat">
           <span>{column.place}</span>
@@ -101,7 +109,7 @@ function Heading({
             type="button"
             className="home-link"
             aria-label={`Edit ${label}`}
-            onClick={() => actions.onEditFlat(flat)}
+            onClick={() => actions.onEditFlat?.(flat)}
           >
             Edit
           </button>

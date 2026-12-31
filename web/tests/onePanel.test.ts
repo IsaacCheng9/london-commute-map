@@ -4,12 +4,14 @@ import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
   type IsochroneResponse,
+  type SnapshotExtras,
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
 import { readStylesCss } from "./readStylesCss";
 
 const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
+const EXPAND_QUERY = "(min-width: 1280px)";
 const engine = new LondonDemoEngine();
 const hatfield = engine.getStationHex("hatfield")!;
 const stratford = engine.getStationHex("stratford")!;
@@ -65,13 +67,16 @@ let compact = true;
 let phone = false;
 let printing = false;
 let hasRoom = true;
-/** Answers of these kinds wait in `answers` until a test sends them. */
-let held: WorkerResponse["type"][] = [];
-let answers: (() => void)[] = [];
 let hasBuses = false;
 /** Changes the next maps that the worker returns. */
 let changeMap: ((map: IsochroneResponse) => WorkerResponse) | null = null;
-let onLayoutChange: Map<string, () => void>;
+let onLayoutChange: Map<string, (event?: object) => void>;
+let asked: WorkerRequest[] = [];
+/** Requests whose answers a test holds back, to see the page without them. */
+let holding: WorkerRequest["type"][] = [];
+let held: (() => void)[] = [];
+/** What this map's data has besides times, for tests that need more. */
+let extras: SnapshotExtras = {};
 let port: EventTarget & { postMessage: (message: WorkerRequest) => void };
 const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
 const shell = () => document.querySelector("main")!.classList;
@@ -173,10 +178,12 @@ beforeEach(() => {
   phone = false;
   printing = false;
   hasRoom = true;
-  held = [];
-  answers = [];
   hasBuses = false;
   changeMap = null;
+  asked = [];
+  holding = [];
+  held = [];
+  extras = {};
   onLayoutChange = new Map();
   map.easeTo.mockClear();
   map.fitBounds.mockReset();
@@ -192,22 +199,31 @@ beforeEach(() => {
           ? compact
           : query === (phone ? "(max-width: 768px)" : "(min-width: 769px)"),
     // Keep the last listener, as the map also has one for its own controls.
-    addEventListener: (_: string, listener: () => void) =>
-      onLayoutChange.set(query, listener),
+    // Two panels expand, so tell both of them.
+    addEventListener: (_: string, listener: (event?: object) => void) => {
+      const other = query === EXPAND_QUERY && onLayoutChange.get(query);
+      onLayoutChange.set(query, (event) => {
+        if (other) other(event);
+        listener(event);
+      });
+    },
     removeEventListener: vi.fn(),
   }));
   Element.prototype.checkVisibility = isVisible;
   port = Object.assign(new EventTarget(), {
     postMessage(message: WorkerRequest) {
+      asked.push(message);
       const reply = (data: unknown) => {
-        const send = () =>
-          port.dispatchEvent(new MessageEvent("message", { data }));
-        if (held.includes((data as WorkerResponse).type)) answers.push(send);
-        else queueMicrotask(send);
+        const answer = () =>
+          port.dispatchEvent(
+            new MessageEvent("message", { data: data as WorkerResponse }),
+          );
+        if (holding.includes(message.type)) held.push(answer);
+        else queueMicrotask(answer);
       };
       if (message.type === "INIT") {
         const { requestId } = message;
-        reply({ type: "INIT_READY", requestId, engineSource: "demo", hasBuses });
+        reply({ type: "INIT_READY", requestId, engineSource: "demo", hasBuses, ...extras });
       } else if (message.type === "COMPUTE_ISOCHRONE") {
         const payload = engine.computeIsochrone(message.payload);
         reply(changeMap?.(payload) ?? { type: "ISOCHRONE_RESULT", payload });
@@ -215,6 +231,16 @@ beforeEach(() => {
         const { requestId, h3Index, mode, trip, pinA, pinB } = message;
         const explanation = engine.explainHex(h3Index, mode, trip, pinA, pinB);
         reply({ type: "EXPLAIN_RESULT", requestId, explanation });
+      } else if (message.type === "NEAREST_PLACES") {
+        const { requestId, h3Indexes } = message;
+        const near = { park: { name: "Green Park", lat: 51.5, lng: -0.14 } };
+        const places = Object.fromEntries(h3Indexes.map((id) => [id, near]));
+        reply({ type: "NEAREST_PLACES_RESULT", requestId, places });
+      } else if (message.type === "LAST_TRAINS") {
+        const { requestId, h3Indexes } = message;
+        const train = { leaveMins: 1476 };
+        const lastTrains = Object.fromEntries(h3Indexes.map((id) => [id, train]));
+        reply({ type: "LAST_TRAINS_RESULT", requestId, lastTrains });
       }
     },
   });
@@ -873,7 +899,6 @@ it("does not take focus on a resize when the user had none", async () => {
   expect(document.activeElement).toBe(document.body);
 });
 
-const EXPAND_QUERY = "(min-width: 1280px)";
 const isExpanded = () =>
   el("#inspector-card").classList.contains("expanded-panel");
 const openSections = () =>
@@ -883,7 +908,7 @@ const openSections = () =>
 /** Report the window crossing the width that the expanded details need. */
 function changeRoom(matches: boolean): void {
   hasRoom = matches;
-  (onLayoutChange.get(EXPAND_QUERY) as (event: object) => void)({ matches });
+  onLayoutChange.get(EXPAND_QUERY)!({ matches });
 }
 
 it("expands the area details with every section open, and folds them again", async () => {
@@ -1036,7 +1061,7 @@ const isBusy = () => card().getAttribute("aria-busy") === "true";
 const answer = () => el(".area-answer").textContent;
 /** Send the answers that were held back, from the last to the first. */
 async function sendAnswers(): Promise<void> {
-  for (const send of answers.splice(0).reverse()) send();
+  for (const send of held.splice(0).reverse()) send();
   await settle();
 }
 
@@ -1049,7 +1074,7 @@ it.each(["wide", "phone"])("swaps the figures in place on a %s screen", async (s
   const summary = el('[data-section="cost"] > summary');
   summary.focus();
   card().scrollTop = 120;
-  held = ["ISOCHRONE_RESULT", "EXPLAIN_RESULT"];
+  holding = ["COMPUTE_ISOCHRONE", "EXPLAIN_HEX"];
   const check = () => {
     expect([card().hidden, isOld(), isBusy()]).toEqual([false, true, true]);
     expect(answer()).toBe(old);
@@ -1079,7 +1104,7 @@ it("takes no action from old details, but still folds and closes them", async ()
   const menus = () => [...card().querySelectorAll("select")];
   const areInert = () => menus().map((menu) => menu.hasAttribute("inert"));
   expect(areInert()).toEqual([false, false]);
-  held = ["ISOCHRONE_RESULT"];
+  holding = ["COMPUTE_ISOCHRONE"];
   chooseWorkplace("Victoria");
   expect(areInert()).toEqual([true, true]);
   el(".inspector-card__compare").click();
@@ -1106,7 +1131,7 @@ it("takes no action from old details, but still folds and closes them", async ()
 
   // New details work as usual.
   await sendAnswers();
-  held = [];
+  holding = [];
   await clickArea(hatfield);
   expect(areInert()).toEqual([false, false]);
   expect(["auxclick", "contextmenu"].map(isBlocked)).toEqual([false, false]);
@@ -1117,7 +1142,7 @@ it("takes no action from old details, but still folds and closes them", async ()
 it("hides old details if the new map is slow", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
-  held = ["ISOCHRONE_RESULT"];
+  holding = ["COMPUTE_ISOCHRONE"];
   chooseWorkplace("Victoria");
   await vi.advanceTimersByTimeAsync(2900);
   expect([card().hidden, isOld()]).toEqual([false, true]);
@@ -1134,7 +1159,7 @@ it("shows the new map's times if only the route is slow", async () => {
   const summary = el('[data-section="cost"] > summary');
   summary.focus();
   card().scrollTop = 120;
-  held = ["EXPLAIN_RESULT"];
+  holding = ["EXPLAIN_HEX"];
   chooseWorkplace("Victoria");
   await vi.advanceTimersByTimeAsync(3100);
   expect([card().hidden, isOld(), isBusy()]).toEqual([false, false, true]);
@@ -1168,7 +1193,7 @@ it("leaves new details alone once the limit on waiting would have passed", async
 it("shows the new map's times even while a finger holds the card", async () => {
   phone = true;
   await open(`?hex=${hatfield}`);
-  held = ["EXPLAIN_RESULT"];
+  holding = ["EXPLAIN_HEX"];
   chooseWorkplace("Victoria");
   holdCard();
   await vi.advanceTimersByTimeAsync(3100);
@@ -1180,7 +1205,7 @@ it("hides an area that was making way for another one", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
   const old = answer();
-  held = ["ISOCHRONE_RESULT", "EXPLAIN_RESULT"];
+  holding = ["COMPUTE_ISOCHRONE", "EXPLAIN_HEX"];
   await clickArea(stratford);
   expect([card().hidden, answer()]).toEqual([false, old]);
   chooseWorkplace("Victoria");
@@ -1190,7 +1215,7 @@ it("hides an area that was making way for another one", async () => {
 it("doesn't keep one area's old details for another area", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
-  held = ["EXPLAIN_RESULT"];
+  holding = ["EXPLAIN_HEX"];
   chooseWorkplace("Victoria");
   await settle();
   expect(isOld()).toBe(true);
@@ -1232,7 +1257,7 @@ it.each([
 it("settles on the last of several quick changes", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
-  held = ["ISOCHRONE_RESULT", "EXPLAIN_RESULT"];
+  holding = ["COMPUTE_ISOCHRONE", "EXPLAIN_HEX"];
   const old = answer();
   for (const name of ["Victoria", "Bank", "Soho"]) {
     chooseWorkplace(name);
@@ -1332,6 +1357,236 @@ it("keeps the area in the strip of map beside the expanded details", async () =>
   const { bounds, padding } = lastFit();
   expect(bounds[0]).not.toEqual(bounds[1]);
   expect(padding.right).toBeCloseTo(430 + 142 / 3);
+});
+
+const TOP = "#shortlist-panel";
+const isTopExpanded = () => el(TOP).classList.contains("expanded-panel");
+const texts = (selector: string) =>
+  [...document.querySelectorAll(selector)].map((found) => found.textContent!);
+const listNames = () =>
+  texts(".shortlist-drawer > .shortlist-list .shortlist-row__station").map(
+    (name) => name.replace(/^Near /, ""),
+  );
+const tableNames = () => texts(`${TOP} .comparison-col__select`);
+const countAsked = (type: WorkerRequest["type"]) =>
+  asked.filter((message) => message.type === type).length;
+const compareButtons = () => [
+  ...document.querySelectorAll<HTMLButtonElement>(
+    `${TOP} .inspector-card__compare`,
+  ),
+];
+async function sendHeld(): Promise<void> {
+  holding = [];
+  held.splice(0).forEach((answer) => answer());
+  await settle();
+}
+function expandTopAreas(): void {
+  if (el(".shortlist-drawer").hidden) el(".shortlist-toggle").click();
+  el(`${TOP} .expand-button`).click();
+}
+
+it("sets the best areas side by side in the expanded Top areas", async () => {
+  compact = false;
+  await open("");
+  el(".shortlist-toggle").click();
+  const names = listNames();
+  expect(names.length).toBeGreaterThan(5);
+  expect(el(`${TOP} .comparison-table`)).toBeNull();
+  expect(countAsked("EXPLAIN_HEX")).toBe(0);
+
+  // Show what the map knows at once, then the rest as it arrives.
+  holding = ["EXPLAIN_HEX"];
+  el(`${TOP} .expand-button`).focus();
+  expandTopAreas();
+  expect(isTopExpanded()).toBe(true);
+  expect(document.activeElement).toBe(el(`${TOP} .expand-button`));
+  expect(tableNames()).toEqual(names.slice(0, 5));
+  const row = (metric: string) => texts(`${TOP} [data-metric="${metric}"] > td`);
+  expect(row("p90").every((text) => /\d+ min/.test(text))).toBe(true);
+  expect(row("rent").every((text) => /\u00a3/.test(text))).toBe(true);
+  expect(row("est-total")).toEqual([]);
+  await sendHeld();
+  expect(row("est-total").every((text) => /\u00a3/.test(text))).toBe(true);
+  expect(row("est-total")).toHaveLength(5);
+  expect(countAsked("EXPLAIN_HEX")).toBe(5);
+
+  // These are the comparison's own rows, all of them open.
+  expect(texts(`${TOP} .comparison-group .inspector-section__title`)).toEqual(
+    expect.arrayContaining(["Journey", "Monthly cost"]),
+  );
+  expect(el(`${TOP} .is-closed`)).toBeNull();
+  const minutes = row("p90").map((text) => parseInt(text, 10));
+  expect(texts(`${TOP} [data-metric="p90"] > .is-best`)).toContain(
+    `${Math.min(...minutes)} min`,
+  );
+  // Closing a group is only for now, and never changes the comparison.
+  el(`${TOP} .comparison-group__toggle`).click();
+  await settle();
+  expect(document.querySelectorAll(`${TOP} .is-closed`)).toHaveLength(1);
+  expect(window.localStorage.getItem("lcm.openSections.v1")).toBeNull();
+});
+
+it("names places, finds last trains and compares home for the best areas", async () => {
+  compact = false;
+  extras = { hasPlaces: true, hasLateTrains: true };
+  const [lat, lng] = [51.5396, 0.081];
+  const home = JSON.stringify({ lat, lng, label: "Home", housingGbp: 1500 });
+  window.localStorage.setItem("lcm.currentHome.v1", home);
+  await open("");
+  // Add each of these as it arrives, even after everything else.
+  holding = ["LAST_TRAINS"];
+  expandTopAreas();
+  await settle();
+  window.localStorage.removeItem("lcm.currentHome.v1");
+  const row = (metric: string) => texts(`${TOP} [data-metric="${metric}"] > td`);
+  expect(row("last-train")).toEqual([]);
+  await sendHeld();
+  expect(row("last-train")).toEqual(Array(5).fill("00:35"));
+  expect(row("home").every((text) => /commute|quicker|slower/.test(text))).toBe(
+    true,
+  );
+  expect(row("home")).toHaveLength(5);
+  const countNamed = () =>
+    document.querySelectorAll(`${TOP} [data-name="Green Park"]`).length;
+  expect(countNamed()).toBe(5);
+  holding = ["NEAREST_PLACES"];
+  el('[data-shortlist-sort="rent"]').click();
+  await settle();
+  expect(countNamed()).toBeLessThan(5);
+  await sendHeld();
+  expect(countNamed()).toBe(5);
+});
+
+it("follows the ranking and settings in the expanded Top areas, but not once it shrinks", async () => {
+  compact = false;
+  await open("");
+  expandTopAreas();
+  await settle();
+  const best = tableNames();
+  // Drop the answers that were on their way for the last ranking.
+  holding = ["EXPLAIN_HEX"];
+  el('[data-shortlist-sort="rent"]').click();
+  const cheapest = tableNames();
+  expect(cheapest).not.toEqual(best);
+  expect(cheapest).toEqual(listNames().slice(0, 5));
+  el('[data-shortlist-sort="commute"]').click();
+  await sendHeld();
+  expect(tableNames()).toEqual(listNames().slice(0, 5));
+  const totals = texts(`${TOP} [data-metric="est-total"] > td`);
+  expect(totals.filter((text) => /\u00a3/.test(text))).toHaveLength(5);
+
+  // Areas that were here before need no more answers.
+  const count = countAsked("EXPLAIN_HEX");
+  el('[data-shortlist-sort="best"]').click();
+  await settle();
+  expect(tableNames()).toEqual(best);
+  expect(countAsked("EXPLAIN_HEX")).toBe(count);
+
+  el(`${TOP} .expand-button`).click();
+  expect(el(`${TOP} .comparison-table`)).toBeNull();
+  el('[data-shortlist-sort="rent"]').click();
+  el(".quick-trips .pin-drop-btn").click();
+  choosePlace("Stratford");
+  await settle();
+  expect(countAsked("EXPLAIN_HEX")).toBe(count);
+  expect(countAsked("QUICK_TRIPS")).toBe(0);
+});
+
+it("opens an area from the expanded Top areas, or adds it to the comparison", async () => {
+  compact = false;
+  await open("");
+  expandTopAreas();
+  await settle();
+  const tray = el(".comparison-tray");
+  for (const index of [0, 1, 2]) compareButtons()[index]!.click();
+  await settle();
+  // Stay here to choose more, even though a second area usually opens it.
+  expect([isTopExpanded(), tray.hidden]).toEqual([true, true]);
+  expect(el(".comparison-toggle").textContent).toContain("Compare (3/3)");
+  expect(compareButtons().map((button) => button.textContent)).toEqual([
+    "Pinned \u2713",
+    "Pinned \u2713",
+    "Pinned \u2713",
+    "Compare (3/3)",
+    "Compare (3/3)",
+  ]);
+  expect(compareButtons()[3]!.disabled).toBe(true);
+  expect(compareButtons()[0]!.getAttribute("aria-label")).toContain(
+    tableNames()[0],
+  );
+  compareButtons()[0]!.click();
+  expect(el(".comparison-toggle").textContent).toContain("Compare (2/3)");
+  // Leaving the comparison keeps an area in this table.
+  expect(tableNames()).toHaveLength(5);
+
+  const [, second] = tableNames();
+  const count = countAsked("EXPLAIN_HEX");
+  document
+    .querySelectorAll<HTMLElement>(`${TOP} .comparison-col__select`)[1]!
+    .click();
+  await settle();
+  expect(isTopExpanded()).toBe(false);
+  expect(el(".shortlist-drawer").hidden).toBe(true);
+  expect(el(".inspector-card__title").textContent).toContain(second);
+  expect(countAsked("EXPLAIN_HEX")).toBe(count);
+
+  expandTopAreas();
+  el(".comparison-toggle").click();
+  expect([isTopExpanded(), tray.hidden]).toEqual([false, false]);
+  expandTopAreas();
+  expect([isTopExpanded(), tray.hidden]).toEqual([true, true]);
+  el(".pin-drop-btn").click();
+  expect(isTopExpanded()).toBe(false);
+});
+
+it("shrinks the expanded Top areas in the same steps as the area details", async () => {
+  compact = false;
+  await open("");
+  expandTopAreas();
+  await settle();
+  el(`${TOP} .comparison-group__toggle`).focus();
+  press("Escape");
+  expect([isTopExpanded(), el(".shortlist-drawer").hidden]).toEqual([
+    false,
+    false,
+  ]);
+  expect(document.activeElement).toBe(el(`${TOP} .expand-button`));
+  press("Escape");
+  expect(el(".shortlist-drawer").hidden).toBe(true);
+
+  expandTopAreas();
+  printing = true;
+  changeRoom(false);
+  printing = false;
+  changeRoom(true);
+  expect(isTopExpanded()).toBe(true);
+  el(`${TOP} .comparison-group__toggle`).focus();
+  changeRoom(false);
+  expect(isTopExpanded()).toBe(false);
+  expect(document.activeElement).toBe(el(".shortlist-drawer__close"));
+
+  // It opens at its usual size again after it closes.
+  changeRoom(true);
+  expandTopAreas();
+  el(".shortlist-drawer__close").click();
+  el(".shortlist-toggle").click();
+  expect(isTopExpanded()).toBe(false);
+});
+
+it("lays the expanded Top areas over the area details", async () => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  expect(css).toContain(
+    ".app-shell:has(> .shortlist-panel.expanded-panel) > .inspector-card { visibility: hidden; }",
+  );
+  // The list keeps its place in the page behind the table.
+  expect(css).toContain(
+    '} .shortlist-drawer[data-view="table"] > .shortlist-list { display: none; }',
+  );
+  const print = css.slice(css.indexOf("@media print"));
+  expect(print).toContain(
+    '.shortlist-drawer[data-view="table"] { width: 100%; }',
+  );
+  expect(print).toContain(".comparison-col > .inspector-card__compare,");
 });
 
 it("offers to expand at the width that the stylesheet has room for", async () => {
