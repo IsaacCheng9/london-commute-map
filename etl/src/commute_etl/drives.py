@@ -23,24 +23,12 @@ from commute_etl.walks import (
     write_walks_bin,
 )
 
-# About as far as the 5 minutes to park and walk in allow.
-MAX_CAR_PARK_M = 300.0
-# Further away, most car parks for customers belong to shops and pubs.
+# Further away, a car park usually serves something else.
+MAX_CAR_PARK_M = 150.0
+# Past this, most car parks for customers belong to shops and pubs.
 MAX_CUSTOMER_CAR_PARK_M = 50.0
 # These are for a few minutes or for residents, not for a day at work.
-_NOT_CAR_PARKS: frozenset[str] = frozenset(
-    {
-        "street_side",
-        "lane",
-        "layby",
-        "on_kerb",
-        "half_on_kerb",
-        "garage",
-        "garages",
-        "carports",
-        "depot",
-    }
-)
+_NOT_CAR_PARKS = ("street_side", "lane", "layby")
 
 
 def find_car_parks(
@@ -106,9 +94,14 @@ def write_drives(
     Each time is the drive from an area's typical street at morning peak speeds,
     plus 5 minutes to park and walk in. The website uses it for the drive home
     too, as it does with cycling, though one-way streets can make that differ.
+
+    Raises:
+        ValueError: If no station has a car park, as with the wrong street map.
     """
     stations = load_stations(stations_path)
     car_parks, home_cells = find_car_parks(osm_paths, stations)
+    if not car_parks:
+        raise ValueError("--osm has no car parks at stations outside London")
     graph = extract_walk_graph(
         osm_paths, access_mode="drive", built_up_cells=home_cells
     )

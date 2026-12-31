@@ -2653,8 +2653,11 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
     tmp_path: Path,
     lookback_days: int,
     expected_live_source: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Build and publish cycling and driving across primary and fallback paths."""
+    # Drives only go to stations outside London, and this one is at Kings Cross.
+    monkeypatch.setattr("commute_etl.drives.in_london", lambda lat, lon: False)
     archive_path = _write_tfl_archive(
         tmp_path / "timetables.zip",
         [
@@ -2678,6 +2681,8 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
         '<osm version="0.6">\n'
         '  <node id="1" lat="51.5315" lon="-0.1235"/>\n'
         '  <node id="2" lat="51.5350" lon="-0.1235"/>\n'
+        '  <node id="3" lat="51.5315" lon="-0.1235">'
+        '<tag k="amenity" v="parking"/></node>\n'
         '  <way id="10"><nd ref="1"/><nd ref="2"/>'
         '<tag k="highway" v="residential"/></way>\n'
         "</osm>\n",
@@ -2718,6 +2723,7 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
     assert (out_dir / SNAPSHOT_CYCLES_FILE).is_file()
 
     assert snap.manifest.has_drives is True
+    assert snap.drives_num_edges > 0
 
     expected_order = (
         *SNAPSHOT_BINARY_FILES,
@@ -2732,7 +2738,7 @@ def test_refresh_snapshot_build_cycles_end_to_end_and_summary(
 
     summary = rs.format_markdown_summary(result)
     assert "| Cycle H3 hexes |" in summary
-    assert "| Drive H3 hexes | 0 (0 drive edges) |" in summary
+    assert f"({snap.drives_num_edges} drive edges) |" in summary
     assert f"`{SNAPSHOT_CYCLES_FILE}`" in summary
 
 

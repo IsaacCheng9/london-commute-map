@@ -64,42 +64,59 @@ def test_drive_directions(tags: dict[str, str], expected: tuple[bool, bool]) -> 
     assert drive_directions(tags) == expected
 
 
-def _write_town(path: Path, parking: str = "", metres: float = 56) -> Path:
-    """Write streets going north from Hatfield, with a car park by the station."""
+def _write_town(
+    path: Path,
+    parking: str = "",
+    metres: float = 56,
+    *,
+    as_way: bool = False,
+    road: str = "",
+) -> Path:
+    """Write a street going north from Hatfield, with two car parks.
+
+    The second car park is 10 m further away. `as_way` draws the first as an
+    outline, and `road` adds a road with no mapped limit along the street.
+    """
     lat, lon = HATFIELD
     nodes = "".join(
         f'<node id="{i}" lat="{lat + i * 0.001:.6f}" lon="{lon}"/>'
         for i in range(1, 31)
     )
     refs = "".join(f'<nd ref="{i}"/>' for i in range(1, 31))
+    tags = f'<tag k="amenity" v="parking"/>{parking}'
+    outline = f'<way id="2"><nd ref="98"/><nd ref="1"/>{tags}</way>'
     path.write_text(
         f'<osm version="0.6">{nodes}'
-        f'<node id="99" lat="{lat + metres / 111_195}" lon="{lon}">'
-        f'<tag k="amenity" v="parking"/>{parking}</node>'
+        f'<node id="98" lat="{lat + metres / 111_195}" lon="{lon}">'
+        f"{'' if as_way else tags}</node>"
+        f'<node id="99" lat="{lat + (metres + 10) / 111_195}" lon="{lon}">'
+        f"{tags}</node>"
         f'<way id="1">{refs}<tag k="highway" v="residential"/>'
-        '<tag k="maxspeed" v="30 mph"/></way></osm>',
+        f'<tag k="maxspeed" v="30 mph"/></way>{outline if as_way else ""}'
+        f'<way id="3">{refs}<tag k="highway" v="{road}"/></way></osm>',
         encoding="utf-8",
     )
     return path
 
 
 @pytest.mark.parametrize(
-    ("parking", "metres", "found"),
+    ("parking", "metres", "as_way", "found"),
     [
-        ("", 280, True),
-        ("", 320, False),
-        ('<tag k="access" v="customers"/>', 40, True),
+        ("", 140, False, True),
+        ("", 160, False, False),
+        ("", 40, True, True),
+        ('<tag k="access" v="customers"/>', 40, False, True),
         # Probably a shop's or a pub's.
-        ('<tag k="access" v="customers"/>', 60, False),
-        ('<tag k="access" v="private"/>', 40, False),
-        ('<tag k="parking" v="street_side"/>', 40, False),
+        ('<tag k="access" v="customers"/>', 60, False, False),
+        ('<tag k="access" v="private"/>', 40, False, False),
+        ('<tag k="parking" v="street_side"/>', 40, False, False),
     ],
 )
 def test_find_car_parks(
-    tmp_path: Path, parking: str, metres: float, found: bool
+    tmp_path: Path, parking: str, metres: float, as_way: bool, found: bool
 ) -> None:
-    """Find public car parks near stations outside London only."""
-    osm = _write_town(tmp_path / "town.osm", parking, metres)
+    """Find the nearest public car park to stations outside London only."""
+    osm = _write_town(tmp_path / "town.osm", parking, metres, as_way=as_way)
     stations = [
         Station(0, *KINGS_CROSS),
         Station(1, *HATFIELD),
@@ -110,13 +127,23 @@ def test_find_car_parks(
 
     assert list(car_parks) == ([1] if found else [])
     if found:
-        assert car_parks[1].lat == pytest.approx(HATFIELD[0] + metres / 111_195)
+        nearest = HATFIELD[0] + metres / 111_195
+        assert car_parks[1].lat == pytest.approx(nearest, abs=1e-6)
     assert h3.latlng_to_cell(HATFIELD[0] + 0.001, HATFIELD[1], 9) in home_cells
 
 
-def test_write_drives(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("road", "expected"),
+    [
+        # 3.2 km at 22 km/h is 9 minutes, plus the 5 to park and walk in.
+        ("", 14),
+        # Beside homes this counts as 30 mph, so 25 km/h. At 66 it would take 8.
+        ("secondary", 13),
+    ],
+)
+def test_write_drives(tmp_path: Path, road: str, expected: int) -> None:
     """Give a station with a car park times from 5 to 20 minutes, and others none."""
-    osm = _write_town(tmp_path / "town.osm")
+    osm = _write_town(tmp_path / "town.osm", road=road)
     stations = tmp_path / "stations.csv"
     pl.DataFrame(
         [(0, *KINGS_CROSS), (1, *HATFIELD), (2, *WELWYN)],
@@ -130,9 +157,8 @@ def test_write_drives(tmp_path: Path) -> None:
     assert table.num_stations == 3
     assert table.station_edges(0) == table.station_edges(2) == []
     mins = dict(table.station_edges(1))
-    # 3 km at 22 km/h is 8 minutes, plus the 5 to park and walk in.
     far = h3.str_to_int(h3.latlng_to_cell(HATFIELD[0] + 0.029, HATFIELD[1], 9))
-    assert mins[far] in (13, 14)
+    assert mins[far] == expected
     assert min(mins.values()) >= 5
 
 

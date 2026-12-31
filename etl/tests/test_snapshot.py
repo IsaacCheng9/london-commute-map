@@ -2543,17 +2543,31 @@ def test_build_and_publish_snapshot_with_drives(tmp_path: Path) -> None:
     assert copies.isdisjoint(key for _, key in client.objects)
 
 
-def test_build_snapshot_builds_drives_and_checks_them(tmp_path: Path) -> None:
+def test_build_snapshot_builds_drives_and_checks_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Build h3_drives.bin from OSM, and reject bad options and files."""
     stop_times = _write_sample_stop_times(tmp_path / "stop_times.parquet")
     osm = _write_sample_walk_and_cycle_osm(tmp_path / "walk_cycle.osm")
     out_dir = tmp_path / "out"
     build = partial(build_snapshot, out_dir=out_dir, stop_times_path=stop_times)
 
-    result = build(osm_path=osm, build_drives=True)
     # Every sample station is in London.
+    with pytest.raises(ValueError, match="--osm has no car parks"):
+        build(osm_path=osm, build_drives=True)
+    monkeypatch.setattr("commute_etl.drives.in_london", lambda lat, lon: False)
+    osm.write_text(
+        osm.read_text(encoding="utf-8").replace(
+            "</osm>",
+            '<node id="4" lat="51.5309" lon="-0.1238"><tag k="amenity" v="parking"/>'
+            '</node><way id="12"><nd ref="1"/><nd ref="3"/>'
+            '<tag k="highway" v="residential"/></way></osm>',
+        ),
+        encoding="utf-8",
+    )
+    result = build(osm_path=osm, build_drives=True)
     assert result.manifest.has_drives is True
-    assert result.drives_num_edges == 0
+    assert result.drives_num_edges > 0
 
     drives_bin = out_dir / "h3_drives.bin"
     walks_bin = out_dir / "h3_walks.bin"

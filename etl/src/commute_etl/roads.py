@@ -38,20 +38,7 @@ _DRIVABLE_HIGHWAYS: frozenset[str] = frozenset(
 # motor_vehicle=no alone.
 _CAR_ACCESS_KEYS = ("motorcar", "motor_vehicle", "vehicle", "access")
 NO_PUBLIC_ACCESS: frozenset[str] = frozenset(
-    {
-        "no",
-        "private",
-        "permit",
-        "residents",
-        "staff",
-        "employees",
-        "delivery",
-        "agricultural",
-        "forestry",
-        "emergency",
-        "bus",
-        "psv",
-    }
+    {"no", "private", "permit", "agricultural", "delivery"}
 )
 
 
