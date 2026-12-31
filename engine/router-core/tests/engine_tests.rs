@@ -1101,8 +1101,9 @@ fn same_round_footpath_relaxation_preserves_transit_parent_for_reconstruction() 
     //   Origin -> Moorgate (Northern Line, arrives 510)
     //   Origin -> Liverpool Street (Elizabeth Line, arrives 518)
     //   Transfers: Moorgate -> Liverpool Street (3m), Liverpool Street -> Bank (6m).
-    // Round 1 footpaths improve Liverpool Street to 513 via Moorgate, and improve
-    // Bank to 524 via Liverpool Street's pre-footpath arrival (518 + 6).
+    // Walking from Moorgate gets to Liverpool Street at 513, but nobody can walk
+    // on from there, so people for Bank arrive on the Elizabeth line (518 + 6).
+    // Nor does anyone walk to Liverpool Street and then home.
     // Reconstructing Bank must emit Elizabeth Line + Liverpool Street -> Bank
     // matching the arrival at Bank of 524 without chaining Moorgate -> Liverpool Street.
     let mut b = TimetableBuilder::new();
@@ -1153,7 +1154,7 @@ fn same_round_footpath_relaxation_preserves_transit_parent_for_reconstruction() 
     let res = run_raptor(&tt, &q).unwrap();
 
     assert_eq!(arrival(&res, moorgate), 510);
-    assert_eq!(arrival(&res, lst), 513);
+    assert_eq!(arrival(&res, lst), 518);
     assert_eq!(arrival(&res, bank), 524);
 
     let bank_legs = res.reconstruct_legs(bank, &tt, &delays);
@@ -1173,18 +1174,9 @@ fn same_round_footpath_relaxation_preserves_transit_parent_for_reconstruction() 
     );
 
     let lst_legs = res.reconstruct_legs(lst, &tt, &delays);
-    assert_eq!(lst_legs.len(), 2);
-    assert_eq!(lst_legs[0].kind, LegKind::Transit);
-    assert_eq!(lst_legs[0].route_name.as_deref(), Some("Northern Line"));
-    assert_eq!(lst_legs[0].arrival_mins, Some(510));
-    assert_eq!(lst_legs[1].kind, LegKind::Transfer);
-    assert_eq!(lst_legs[1].from_stop_id, moorgate);
-    assert_eq!(lst_legs[1].to_stop_id, lst);
-    assert_eq!(lst_legs[1].duration_mins, 3);
-    assert_eq!(
-        lst_legs[0].arrival_mins.unwrap() + lst_legs[1].duration_mins,
-        arrival(&res, lst)
-    );
+    assert_eq!(lst_legs.len(), 1);
+    assert_eq!(lst_legs[0].route_name.as_deref(), Some("Elizabeth Line"));
+    assert_eq!(lst_legs[0].arrival_mins, Some(518));
 }
 
 const NO_DELAYS: DelayTable = DelayTable {
@@ -1702,12 +1694,12 @@ fn faster_walk_cannot_replace_transit_before_another_walk() {
         let tt = builder.build().unwrap();
         let origin = [a];
         let destination = [c];
-        let (query, end, expected, walk_time, kinds) = if reverse {
+        let (query, end, expected, ride_time, kinds) = if reverse {
             (
                 RaptorQuery::arrive_by(&destination, 490, WINDOW_WEEKDAY_AM),
                 a,
                 482,
-                487,
+                485,
                 [LegKind::Transfer, LegKind::Transit],
             )
         } else {
@@ -1715,7 +1707,7 @@ fn faster_walk_cannot_replace_transit_before_another_walk() {
                 RaptorQuery::depart_after(&origin, 485, WINDOW_WEEKDAY_AM),
                 c,
                 493,
-                488,
+                490,
                 [LegKind::Transit, LegKind::Transfer],
             )
         };
@@ -1724,7 +1716,7 @@ fn faster_walk_cannot_replace_transit_before_another_walk() {
             QueryMode::ArriveBy => result.departures[usize::from(stop)],
             QueryMode::DepartAfter => arrival(&result, stop),
         };
-        assert_eq!(time_at(b), walk_time);
+        assert_eq!(time_at(b), ride_time);
         assert_eq!(time_at(end), expected);
         let legs = result.reconstruct_legs(end, &tt, &delays);
         assert_eq!(legs.iter().map(|leg| leg.kind).collect::<Vec<_>>(), kinds);
@@ -2889,8 +2881,8 @@ fn same_round_slower_channel_does_not_overwrite_peer_transit_source_for_footpath
     // Test both channel orders so the slower channel is always scanned second in Round 1,
     // improving its own mode channel from UNREACHABLE without beating transit[peer].
     for (fast_mode, slow_mode) in [
-        (TransitMode::Tube, TransitMode::Bus),
-        (TransitMode::Bus, TransitMode::Tube),
+        (TransitMode::Tube, TransitMode::RiverBus),
+        (TransitMode::RiverBus, TransitMode::Tube),
     ] {
         // DepartAfter: Fast reaches Peer at 508, Slow reaches Peer at 510, then 2m walk to Dest.
         {

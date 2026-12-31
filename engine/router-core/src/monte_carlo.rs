@@ -577,9 +577,10 @@ pub fn run_monte_carlo(
 
 /// Rank a journey by its real minutes from door to door. Unlike the search,
 /// leave out any wait before the 30 minutes that people choose from. Between
-/// equal ones, prefer the last to reach work or the first to leave it.
-fn rank_journey(mins: u16, station_id: u16, run: &RaptorResult) -> (u16, u16) {
-    (mins, run.tie_rank(station_id))
+/// equal ones, prefer the nearer station, then the last to reach work or the
+/// first to leave it.
+fn rank_journey(mins: u16, access: u8, station_id: u16, run: &RaptorResult) -> (u16, u8, u16) {
+    (mins, access, run.tie_rank(station_id))
 }
 
 fn project_table_into(
@@ -591,6 +592,7 @@ fn project_table_into(
     mut out_stations: Option<(&mut [Option<u16>], &RaptorResult)>,
 ) {
     let station_count = table.num_stations().min(station_mins.len());
+    let mut nearest = vec![0; out_stations.as_ref().map_or(0, |_| out_hex_mins.len())];
 
     for (station_id, &transit_mins) in station_mins[..station_count].iter().enumerate() {
         if transit_mins == UNREACHABLE {
@@ -610,11 +612,15 @@ fn project_table_into(
             };
             let slot = &mut out_hex_mins[dst_idx];
             if let Some((stations, run)) = &mut out_stations {
-                let rank = |station_id: u16, mins: u16| rank_journey(mins, station_id, run);
                 let station = &mut stations[dst_idx];
                 let new = station_id as u16;
-                if station.is_none_or(|old| rank(new, total) < rank(old, *slot)) {
+                let nearest = &mut nearest[dst_idx];
+                let is_better = |old| {
+                    rank_journey(total, access, new, run) < rank_journey(*slot, *nearest, old, run)
+                };
+                if station.is_none_or(is_better) {
                     *station = Some(new);
+                    *nearest = access;
                 }
             }
             *slot = total.min(*slot);
@@ -821,7 +827,7 @@ pub fn identify_dominant_risk(legs: &[JourneyLeg]) -> Option<ReliabilityRisk> {
 struct HexAccessBest {
     best_station: Option<(u16, u8)>,
     /// Scheduled minutes, then the order between equal ones.
-    rank: (u16, u16),
+    rank: (u16, u8, u16),
     p50_mins: u16,
     p90_mins: u16,
 }
@@ -829,7 +835,7 @@ struct HexAccessBest {
 impl HexAccessBest {
     const UNREACHABLE: Self = Self {
         best_station: None,
-        rank: (UNREACHABLE, 0),
+        rank: (UNREACHABLE, 0, 0),
         p50_mins: UNREACHABLE,
         p90_mins: UNREACHABLE,
     };
@@ -854,7 +860,8 @@ fn best_access_for_hex(
                 UNREACHABLE => UNREACHABLE,
                 mins => mins.saturating_add(access.into()).min(UNREACHABLE - 1),
             };
-            let rank = rank_journey(total(&mc.scheduled_mins), station_id as u16, run);
+            let mins = total(&mc.scheduled_mins);
+            let rank = rank_journey(mins, access, station_id as u16, run);
             if rank < best.rank {
                 best.rank = rank;
                 best.best_station = Some((station_id as u16, access));
@@ -1107,8 +1114,9 @@ pub fn explain_union_hex_from_results(
     let p50_mins = walk_best.p50_mins.min(cycle_best.p50_mins);
     let p90_mins = walk_best.p90_mins.min(cycle_best.p90_mins);
 
-    // Prefer walking to the same journey.
-    let (best_station, access_mode) = if cycle_best.rank < walk_best.rank {
+    // Prefer walking to the same journey, however short the ride.
+    let journey = |best: &HexAccessBest| (best.rank.0, best.rank.2);
+    let (best_station, access_mode) = if journey(&cycle_best) < journey(&walk_best) {
         (
             cycle_best.best_station,
             Some(AccessMode::Cycle.as_str().to_owned()),
@@ -1164,24 +1172,34 @@ pub fn collect_hex_routes(
     query: &RaptorQuery<'_>,
 ) -> Result<HexRoutes, QueryError> {
     let run = run_raptor(timetable, query)?;
-    let mut hex_mins = vec![UNREACHABLE; num_hexes];
-    let mut stations = vec![None; num_hexes];
+    let (mut hex_mins, mut stations) = (Vec::new(), Vec::new());
     let mut uses_extra = Vec::new();
-    for (index, &(table, hex_remap, max_access_mins)) in tables.iter().enumerate() {
-        let before = (index > 0).then(|| (hex_mins.clone(), stations.clone()));
+    for &(table, hex_remap, max_access_mins) in tables {
+        let mut new_mins = vec![UNREACHABLE; num_hexes];
+        let mut new_stations = vec![None; num_hexes];
         project_table_into(
             &run.durations,
             table,
             max_access_mins,
             hex_remap,
-            &mut hex_mins,
-            Some((&mut stations, &run)),
+            &mut new_mins,
+            Some((&mut new_stations, &run)),
         );
-        if let Some((old_mins, old_stations)) = before {
-            // A journey as long as the walk's can still win from a new station.
-            uses_extra = (0..num_hexes)
-                .map(|hex| hex_mins[hex] < old_mins[hex] || stations[hex] != old_stations[hex])
-                .collect();
+        if stations.is_empty() {
+            (hex_mins, stations) = (new_mins, new_stations);
+            continue;
+        }
+        // Go by the journey alone here, as a short drive isn't a short walk.
+        let rank = |station, mins| rank_journey(mins, 0, station, &run);
+        uses_extra = vec![false; num_hexes];
+        for (hex, new) in new_stations.into_iter().enumerate() {
+            let Some(new) = new else { continue };
+            let new_rank = rank(new, new_mins[hex]);
+            if stations[hex].is_none_or(|old| new_rank < rank(old, hex_mins[hex])) {
+                stations[hex] = Some(new);
+                hex_mins[hex] = new_mins[hex];
+                uses_extra[hex] = true;
+            }
         }
     }
 

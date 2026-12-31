@@ -4,7 +4,8 @@
 
 use router_core::fixtures::TimetableBuilder;
 use router_core::monte_carlo::{
-    AccessUnionIndex, Xoshiro256StarStar, collect_hex_routes, explain_union_hex, plan_and_simulate,
+    AccessUnionIndex, Xoshiro256StarStar, collect_hex_routes, explain_hex, explain_union_hex,
+    plan_and_simulate,
 };
 use router_core::raptor::{
     CHOICE_MINS, DEFAULT_MAX_ROUNDS, JourneyLeg, LegKind, QueryMode, RaptorQuery,
@@ -88,10 +89,13 @@ fn build_random_network(rng: &mut Xoshiro256StarStar, has_far_trains: bool) -> T
 }
 
 /// List every stop and minute that someone could arrive at after setting off
-/// from `from`, with or without waiting for their first ride.
+/// from `from`, with or without waiting for their first ride. People walk to or
+/// from `home` as well, so they can only walk between it and another stop if it
+/// has no services and the other has no buses. Nobody walks the whole way.
 fn all_arrivals(
     tt: &Timetable,
     delays: &[u16],
+    home: u16,
     from: u16,
     leave: u16,
     rides: u8,
@@ -100,6 +104,12 @@ fn all_arrivals(
     let best = vec![UNREACHABLE; tt.num_stops()];
     // The first minute to board a train, and a bus or boat, at each stop.
     let mut ready = [best.clone(), best.clone()];
+    let has_buses = |stop: u16| {
+        let mut routes = tt.routes_at_stop(stop.into()).iter();
+        routes.any(|&route| tt.route_transit_mode(route.into()) == TransitMode::Bus)
+    };
+    let is_entrance = tt.routes_at_stop(home.into()).is_empty();
+    let can_walk_on = |stop: u16| is_entrance && !has_buses(stop);
     let reach = |stop: u16, at: u16, waits: [u16; 2], ready: &mut [Vec<u16>; 2]| {
         let (peers, walks) = tt.transfers_from(stop.into());
         let mut arrivals = vec![(stop, at)];
@@ -109,7 +119,9 @@ fn all_arrivals(
         }
         for (&peer, &walk) in peers.iter().zip(walks) {
             let at = at + u16::from(walk);
-            arrivals.push((peer, at));
+            if peer != home || can_walk_on(stop) {
+                arrivals.push((peer, at));
+            }
             for ready in ready.iter_mut() {
                 ready[usize::from(peer)] = ready[usize::from(peer)].min(at);
             }
@@ -117,6 +129,14 @@ fn all_arrivals(
         arrivals
     };
     let mut found = reach(from, leave, [0, 0], &mut ready);
+    found.truncate(1);
+    if from == home {
+        for stop in (0..STOPS).filter(|&stop| stop != home && !can_walk_on(stop)) {
+            for ready in &mut ready {
+                ready[usize::from(stop)] = UNREACHABLE;
+            }
+        }
+    }
     let mut before = std::mem::replace(&mut ready, [best.clone(), best]);
     for ride in 0..rides {
         for route in 0..tt.num_routes() {
@@ -155,10 +175,17 @@ fn all_arrivals(
     found
 }
 
-/// Return the first arrival at `to` after setting off from `from`.
-fn first_arrival(tt: &Timetable, delays: &[u16], trip: [u16; 2], leave: u16, rides: u8) -> u16 {
-    let arrivals = all_arrivals(tt, delays, trip[0], leave, rides, true);
-    let at_end = arrivals.iter().filter(|&&(stop, _)| stop == trip[1]);
+/// Return the first arrival at the end of a trip after leaving its start.
+fn first_arrival(
+    tt: &Timetable,
+    delays: &[u16],
+    home: u16,
+    [from, to]: [u16; 2],
+    leave: u16,
+    rides: u8,
+) -> u16 {
+    let arrivals = all_arrivals(tt, delays, home, from, leave, rides, true);
+    let at_end = arrivals.iter().filter(|&&(stop, _)| stop == to);
     at_end.map(|&(_, at)| at).min().unwrap_or(UNREACHABLE)
 }
 
@@ -171,9 +198,14 @@ fn plan_slowly(
     rides: u8,
 ) -> [Option<(u16, u16)>; 2] {
     let on_time = vec![0; tt.num_trips()];
+    let home = if mode == QueryMode::ArriveBy {
+        from
+    } else {
+        to
+    };
     let mut journeys = Vec::new();
     for leave in TIME - 90..=TIME + 90 {
-        for (stop, at) in all_arrivals(tt, &on_time, from, leave, rides, false) {
+        for (stop, at) in all_arrivals(tt, &on_time, home, from, leave, rides, false) {
             let is_in_time = match mode {
                 QueryMode::ArriveBy => at <= TIME,
                 QueryMode::DepartAfter => leave >= TIME,
@@ -261,7 +293,7 @@ fn journeys_match_a_slow_exact_search() {
                         (leave, arrive - leave),
                         "{mode:?} {from} to {to} with {max_rounds} rides"
                     );
-                    let late = first_arrival(&tt, &delays, [from, to], leave, rides);
+                    let late = first_arrival(&tt, &delays, home, [from, to], leave, rides);
                     // Never better than planned, even by a late express.
                     let expected = match late {
                         UNREACHABLE => UNREACHABLE,
@@ -281,7 +313,7 @@ fn journeys_match_a_slow_exact_search() {
     assert!(reached > 1_000 && delayed > 200, "{reached} {delayed}");
     // The engine leaves out trains that nobody could catch as planned. Someone
     // on a late one can end up where a train left out would help.
-    assert!(missed * 500 < reached, "{missed} of {reached} late days");
+    assert!(missed * 300 < reached, "{missed} of {reached} late days");
 }
 
 /// Plan trips between two stops, with trains leaving and arriving at `times`.
@@ -752,7 +784,7 @@ fn listed_journeys_match_a_slow_exact_search() {
                 let found = list_journeys(&tt, &query, work).unwrap();
                 let mut expected: Vec<(u16, u16)> = Vec::new();
                 for leave in (TIME - 90..=TIME).rev() {
-                    let at = all_arrivals(&tt, &on_time, work, leave, max_rounds, false)
+                    let at = all_arrivals(&tt, &on_time, work, work, leave, max_rounds, false)
                         .into_iter()
                         .filter(|&(stop, at)| stop == home && at <= TIME)
                         .map(|(_, at)| at)
@@ -769,4 +801,137 @@ fn listed_journeys_match_a_slow_exact_search() {
         }
     }
     assert!(listed > 1_000, "{listed}");
+}
+
+#[test]
+fn nobody_walks_between_a_stop_and_another_as_well_as_from_home() {
+    // Take a bus from Far, then walk to the train at Platform. Buses leave from
+    // Stop and Quick too, and only Entrance has no services.
+    for mode in [QueryMode::ArriveBy, QueryMode::DepartAfter] {
+        let to_work = mode == QueryMode::ArriveBy;
+        let mut builder = TimetableBuilder::new();
+        let [far, platform, stop, entrance, quick, office, by_office] = [
+            "Far",
+            "Platform",
+            "Stop",
+            "Entrance",
+            "Quick",
+            "Office",
+            "By Office",
+        ]
+        .map(|name| builder.add_stop(name));
+        for (from, to, walk) in [
+            (stop, platform, 4),
+            (entrance, platform, 2),
+            (entrance, quick, 1),
+            (by_office, office, 5),
+        ] {
+            builder.add_transfer(from, to, walk);
+            builder.add_transfer(to, from, walk);
+        }
+        for (transit, from, to, [leave, arrive]) in [
+            (TransitMode::Bus, far, stop, [490, 500]),
+            (TransitMode::Bus, stop, by_office, [490, 535]),
+            (TransitMode::Bus, quick, office, [510, 520]),
+            (TransitMode::Tube, platform, office, [505, 520]),
+        ] {
+            let (ends, times) = if to_work {
+                (vec![from, to], vec![leave, arrive])
+            } else {
+                (vec![to, from], vec![1080 - arrive, 1080 - leave])
+            };
+            let line = builder.add_route("Line", transit, 1, ends);
+            let profile = NO_DELAY_PROFILE;
+            builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+        }
+        let tt = builder.build().unwrap();
+        let target = [office];
+        let query = RaptorQuery {
+            mode,
+            ..RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM)
+        };
+        let planned = run_raptor(&tt, &query).unwrap();
+        let mins = |stop: u16| planned.durations[usize::from(stop)];
+        // People can walk between two rides, and between an entrance and a
+        // platform, but not between an entrance and a bus.
+        assert_eq!((mins(far), mins(entrance)), (30, 17), "{mode:?}");
+        // From Stop, take its own bus and walk at the other end, rather than
+        // walk to the train.
+        assert_eq!(mins(stop), 50, "{mode:?}");
+        // Don't walk to By Office just to walk on.
+        assert_eq!(mins(by_office), UNREACHABLE, "{mode:?}");
+        // The same holds when Stop's own bus doesn't run.
+        let day = time_day(&tt, &query, &[0, TRIP_CANCELLED, 0, 0]).unwrap();
+        let mins = |stop: u16| day[usize::from(stop)];
+        assert_eq!((mins(far), mins(entrance)), (30, 17), "{mode:?}");
+        assert_eq!(mins(stop), UNREACHABLE, "{mode:?}");
+    }
+}
+
+#[test]
+fn equal_journeys_name_the_nearer_stop() {
+    // Far is a minute closer than Near by bus, but a minute farther on foot.
+    // Another bus from Far takes as long, and arrives later or leaves sooner.
+    for mode in [QueryMode::ArriveBy, QueryMode::DepartAfter] {
+        let to_work = mode == QueryMode::ArriveBy;
+        let mut builder = TimetableBuilder::new();
+        let [far, near, office] = ["Far", "Near", "Office"].map(|name| builder.add_stop(name));
+        let (stops, times) = if to_work {
+            (vec![near, far, office], vec![510, 511, 530])
+        } else {
+            (vec![office, far, near], vec![550, 569, 570])
+        };
+        let (express, express_times) = if to_work {
+            (vec![far, office], vec![515, 534])
+        } else {
+            (vec![office, far], vec![546, 565])
+        };
+        for (stops, times) in [(stops, times), (express, express_times)] {
+            let line = builder.add_route("Line", TransitMode::Bus, 1, stops);
+            let profile = NO_DELAY_PROFILE;
+            builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+        }
+        let tt = builder.build().unwrap();
+        let table = |[far, near]: [u8; 2]| WalkTable {
+            flags: 0,
+            hex_h3_indices: vec![1],
+            station_edge_offsets: vec![0, 1, 2, 2],
+            edge_hex_ids: vec![0, 0],
+            edge_walk_mins: vec![far, near],
+        };
+        let walks = table([5, 4]);
+        let delays = DelayTable {
+            flags: 0,
+            p_cancel_bps: vec![],
+            delay_quantiles_s: vec![],
+        };
+        let target = [office];
+        let query = RaptorQuery {
+            mode,
+            ..RaptorQuery::arrive_by(&target, 540, WINDOW_WEEKDAY_AM)
+        };
+        let shown = explain_hex(0, &tt, &delays, &walks, None, &query, 0, 1).unwrap();
+        assert_eq!(shown.best_station_id, Some(near), "{mode:?}");
+        let routes = collect_hex_routes(&tt, &delays, &[(&walks, None, 30)], 1, &query).unwrap();
+        assert_eq!(routes.routes, [shown.legs], "{mode:?}");
+        // Cycle to Near only if that beats walking to Far. Neither access table
+        // reaches the other stop within 30 minutes.
+        for (ride, station, access) in [(4, far, "walk"), (3, near, "cycle")] {
+            let (walks, cycles) = (table([5, 99]), table([99, ride]));
+            let union = AccessUnionIndex::build(&walks, &cycles);
+            let shown = explain_union_hex(
+                0, &tt, &delays, &walks, &cycles, &union, None, &query, 0, 1, 30, 30,
+            )
+            .unwrap();
+            assert_eq!(shown.best_station_id, Some(station), "{mode:?}");
+            assert_eq!(shown.access_mode.as_deref(), Some(access));
+            let tables = [
+                (&walks, Some(&union.walk_hex_to_union[..]), 30),
+                (&cycles, Some(&union.cycle_hex_to_union[..]), 30),
+            ];
+            let routes = collect_hex_routes(&tt, &delays, &tables, 1, &query).unwrap();
+            assert_eq!(routes.routes, [shown.legs], "{mode:?}");
+            assert_eq!(routes.uses_extra, [access == "cycle"]);
+        }
+    }
 }

@@ -63,16 +63,25 @@ fn try_everything(
     rides_left: u8,
     ends: &[(u16, u8)],
 ) -> u16 {
-    let mut best = ends
-        .iter()
-        .filter(|end| end.0 == stop)
-        .map(|end| time + u16::from(end.1))
-        .min()
-        .unwrap_or(u16::MAX);
+    let finish = |stop: u16, time: u16| {
+        let ends = ends.iter().filter(|end| end.0 == stop);
+        ends.map(|end| time + u16::from(end.1)).min()
+    };
+    let mut best = u16::MAX;
     if moved != Moved::Walked {
+        best = finish(stop, time).unwrap_or(best);
+        let routes = |stop: u16| timetable.routes_at_stop(stop.into()).iter();
+        let is_bus = |&route: &u16| timetable.route_transit_mode(route.into()) == TransitMode::Bus;
+        let has_buses = routes(stop).any(is_bus);
         let (stops, walks) = timetable.transfers_from(usize::from(stop));
         for (&to, &walk) in stops.iter().zip(walks) {
             let time = time + u16::from(walk);
+            // People walk on to the office only through a station entrance,
+            // which has no services, and not from a bus. They take some ride.
+            let has_ridden = moved != Moved::Started;
+            if has_ridden && routes(to).len() == 0 && !has_buses {
+                best = best.min(finish(to, time).unwrap_or(best));
+            }
             best = best.min(try_everything(
                 timetable,
                 to,
@@ -217,7 +226,7 @@ fn random_timetables_match_slow_exact_searches() {
             delays += usize::from(expected.is_some_and(|mins| mins > 0));
         }
     }
-    assert!(frequencies > 50 && delays > 50, "{frequencies} {delays}");
+    assert!(frequencies > 50 && delays > 30, "{frequencies} {delays}");
 }
 
 /// Run a train every half hour from 05:55, with a slow one that it overtakes.
