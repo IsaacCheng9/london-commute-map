@@ -1,5 +1,5 @@
 /** Whether a name in brackets is a line's, as in "Hammersmith (H&C Line)". */
-const LINE_IN_BRACKETS = / \([^()]* lines?\)$/i;
+const LINE_IN_BRACKETS = / \(([^()]* lines?|District and Piccadilly)\)$/i;
 
 /**
  * Split a stop's name from what runs there, which the timetable adds in

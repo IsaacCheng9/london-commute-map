@@ -314,3 +314,18 @@ it("marks the most green space as best in the comparison", () => {
   expect(old.row("green")).toBeNull();
   expect(old.note).not.toContain(notes.green);
 });
+
+it.each<[NeighbourhoodSummary, string]>([
+  [
+    { no2Ugm3: 22, pm25Ugm3: 9 },
+    "Above WHO guideline: NO\u2082 22.0 \u00b7 PM2.5 9.0 \u00b5g/m\u00b3",
+  ],
+  [
+    { no2Ugm3: 8, pm25Ugm3: 12 },
+    "NO\u2082 8.0 \u00b5g/m\u00b3 (Meets WHO guideline) \u00b7 PM2.5 12.0 \u00b5g/m\u00b3 (Above 2040 target)",
+  ],
+  [{ no2Ugm3: 22 }, "NO\u2082 22.0 \u00b5g/m\u00b3 (Above WHO guideline)"],
+  [{ pm25Ugm3: 9 }, "PM2.5 9.0 \u00b5g/m\u00b3 (Above WHO guideline)"],
+])("says a rating once only if both pollutants share it", (area, text) => {
+  expect(card(area).row("air")).toBe(text);
+});

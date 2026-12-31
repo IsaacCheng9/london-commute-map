@@ -1483,8 +1483,7 @@ describe("routerWorker message handler", () => {
             scheduled_mins: 18,
             p50_mins: 24,
             p90_mins: 45,
-            // Match the engine's own wording, from monte_carlo.rs.
-            dominant_risk: risk("Circle line"),
+            dominant_risk: risk("Circle line to Edgware Road (Circle Line)"),
             legs: [
               {
                 kind: "Transit" as const,

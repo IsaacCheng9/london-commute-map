@@ -52,16 +52,25 @@ export function nameRoute({ mode, routeName }: RouteLeg): string {
   return rest[0]!.toUpperCase() + rest.slice(1);
 }
 
+/** Name a stop with what runs there, but without a line that it repeats. */
+function nameStop(stop: string): string {
+  const [place, service] = splitStop(stop);
+  return service ? `${place} (${service})` : stop;
+}
+
 /** Say where a ride goes, or which part of a station a walk is through. */
 export function describeStops({ mode, routeName, fromStop, toStop }: RouteLeg): string {
   // The walk to a platform names its line, and the walk out only the station.
-  if (routeName === "Station entry" || routeName === "Station exit") return toStop;
+  if (routeName === "Station entry") return nameStop(toStop);
+  if (routeName === "Station exit") return toStop;
   const [from, fromService] = splitStop(fromStop);
   const [to, toService] = splitStop(toStop);
   if (mode || from !== to) return `${from} \u2192 ${to}`;
-  return fromService && toService && fromService !== toService
+  if (fromService === toService) return to;
+  // Two stations can share a name, such as Canary Wharf's, so keep both ends.
+  return fromService && toService
     ? `${to}: ${fromService} \u2192 ${toService}`
-    : to;
+    : `${nameStop(fromStop)} \u2192 ${nameStop(toStop)}`;
 }
 
 /** Return what is wrong on a ride's line now, or null if nothing is. */
