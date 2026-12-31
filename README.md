@@ -10,7 +10,7 @@ Try it at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/).
 
 Say where you work, and it colours every area by the journey from door to door. Choose an area to see the route, what a month there costs and what the neighbourhood is like.
 
-![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Blackheath are on the right: 42 minutes on a typical day, 49 on a bad day and £1,857 a month.](https://github.com/user-attachments/assets/ea78c587-df83-4176-b036-bf0fc268e380)
+![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Blackheath are on the right: 42 minutes on a typical day, 49 on a bad day and £1,857 a month.](https://github.com/user-attachments/assets/9807442c-5bb7-414b-83cd-332ae0c703ad)
 
 **Contents:** [Motivation](#motivation) · [What You Can Do](#what-you-can-do) · [What It Doesn't Know](#what-it-doesnt-know) · [How It Works](#how-it-works) · [Engineering Challenges](#engineering-challenges) · [Run It Locally](#run-it-locally) · [Automatic Checks](#automatic-checks) · [Data Sources](#data-sources)
 
@@ -68,51 +68,51 @@ Your home and saved flats stay in your browser, and are never part of a shared l
 <details>
 <summary>First visit: say where you work</summary>
 
-![Opening screen over the map that asks 'Where do you work?', with a search box, seven office areas, tick boxes for walking, cycling or driving to the station, and optional limits for commute, bedrooms and rent](https://github.com/user-attachments/assets/24128554-0ce1-4ddf-b887-d226c9df6dfd)
+![Opening screen over the map that asks 'Where do you work?', with a search box, seven office areas, tick boxes for walking, cycling or driving to the station, and optional limits for commute, bedrooms and rent](https://github.com/user-attachments/assets/a94aa633-b6b5-432e-ab55-1bba908c5017)
 
 </details>
 
 <details>
 <summary>Everything about one area, expanded</summary>
 
-![Details of Blackheath over most of the map: each step of the journey, the quickest ways without Southeastern or the Northern line, times for other arrivals, monthly cost, neighbourhood, crime, who lives nearby and Saturday trips](DETAILS-PICTURE)
+![Details of Blackheath over most of the map: each step of the journey, the quickest ways without Southeastern or the Northern line, times for other arrivals, monthly cost, neighbourhood, crime, who lives nearby and Saturday trips](https://github.com/user-attachments/assets/7031a9be-8c4e-4eec-ad6a-0fde11211f65)
 
 </details>
 
 <details>
 <summary>Top areas for two workplaces</summary>
 
-![Map coloured by the longer commute to King's Cross and Canary Wharf, with the best matches within 45 minutes listed on the right, starting with Abbey Wood and Lea Bridge](https://github.com/user-attachments/assets/14ce5291-8039-4b23-b4bb-d87741681cb2)
+![Map coloured by the longer commute to King's Cross and Canary Wharf, with the best matches within 45 minutes listed on the right, starting with Abbey Wood and Lea Bridge](https://github.com/user-attachments/assets/cb8d6f00-6b14-4a68-9de5-546f1374e52b)
 
 </details>
 
 <details>
 <summary>What a longer commute saves</summary>
 
-![Chart of total monthly cost against commute time, which says that 20 more minutes saves about £450 a month, near Blackhorse Road instead of King's Cross](https://github.com/user-attachments/assets/9842e327-4aac-4333-aee7-a4a46b56ed0f)
+![Chart of total monthly cost against commute time, which says that 20 more minutes saves about £450 a month, near Blackhorse Road instead of King's Cross](https://github.com/user-attachments/assets/6a4ec7d4-0d66-441a-8ba5-d72724a604ed)
 
 </details>
 
 <details>
 <summary>Three areas side by side</summary>
 
-![Full-screen table comparing Blackheath, Wimbledon and Ealing Broadway by commute, train frequency, backups if a line stops, crowding, monthly cost, crime, amenities and noise](https://github.com/user-attachments/assets/78adf853-ec08-488e-b1d1-7acf4a70e206)
+![Full-screen table comparing Blackheath, Wimbledon and Ealing Broadway by commute, train frequency, backups if a line stops, crowding, monthly cost, crime, amenities and noise](https://github.com/user-attachments/assets/ec0e5c51-1594-46cb-a99d-2cdc99fcbce7)
 
 </details>
 
 <details>
 <summary>Three saved flats side by side (made up)</summary>
 
-![Full-screen table comparing invented flats in Walthamstow, Balham and Ealing by commute, their own rent, total cost, rent per square metre, council tax band, notes and Saturday trips](https://github.com/user-attachments/assets/2117af62-6277-40f1-81ab-e6fff31eed3a)
+![Full-screen table comparing invented flats in Walthamstow, Balham and Ealing by commute, their own rent, total cost, rent per square metre, council tax band, notes and Saturday trips](https://github.com/user-attachments/assets/84b0b6e7-7645-4177-b0c5-c67c74224a5e)
 
 </details>
 
 <details>
 <summary>On a phone</summary>
 
-![Phone screen with a search box and buttons for filters, top areas and train lines above the map, and the card explaining its colours at the bottom](https://github.com/user-attachments/assets/594eb081-0c63-469a-a97e-d63cc4f15cfc)
+![Phone screen with a search box and buttons for filters, top areas and train lines above the map, and the card explaining its colours at the bottom](https://github.com/user-attachments/assets/2faaa4e5-9c12-43bb-851f-4743824294cf)
 
-![Phone screen with the route from Alexandra Palace to King's Cross on the map, above a panel that gives its commute, monthly cost and neighbourhood](https://github.com/user-attachments/assets/6563a3bb-11e2-414e-bef1-52c9e75e7b30)
+![Phone screen with the route from Alexandra Palace to King's Cross on the map, above a panel that gives its commute, monthly cost and neighbourhood](https://github.com/user-attachments/assets/da52864c-a721-46a8-bef7-0a6ae98e4a03)
 
 </details>
 
