@@ -10,7 +10,7 @@ import {
   writeUrlState,
 } from "../src/state/urlState";
 import { describeTrips } from "../src/ui/figureInfo";
-import { LocationSearch } from "../src/ui/search";
+import { LocationSearch } from "../src/ui/search/locationSearch";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {

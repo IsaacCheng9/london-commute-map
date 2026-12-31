@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
 import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LocationSearch } from "../src/ui/search/locationSearch";
 import {
-  LocationSearch,
-  buildLocalPlaces,
   fetchNominatimPlaces,
-  isWithinLondonBounds,
   fetchOutcodePlace,
   fetchPostcodePlace,
+  resetNominatimRateLimitForTests,
+} from "../src/ui/search/lookups";
+import {
+  buildLocalPlaces,
+  isWithinLondonBounds,
   matchLocalPlaces,
   mergePlaces,
-  resetNominatimRateLimitForTests,
   type SearchPlace,
-} from "../src/ui/search";
+} from "../src/ui/search/places";
 import type { HexCommuteCell } from "../src/worker/types";
 
 function jsonResponse(body: unknown, ok = true, status = 200): Response {

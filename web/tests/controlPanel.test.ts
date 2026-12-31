@@ -9,7 +9,7 @@ import {
   type ControlPanelHandlers,
 } from "../src/ui/controlPanel";
 import { notes } from "../src/ui/figureInfo";
-import { LocationSearch } from "../src/ui/search";
+import { LocationSearch } from "../src/ui/search/locationSearch";
 import { readStylesCss } from "./readStylesCss";
 import { matchWidth } from "./setup";
 import { getOfficeHub, hubToPinInput } from "../src/worker/types";

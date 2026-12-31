@@ -1,5 +1,6 @@
 import type { ControlPanel } from "./controlPanel";
-import { isWithinLondonBounds, type LocationSearch } from "./search";
+import type { LocationSearch } from "./search/locationSearch";
+import { isWithinLondonBounds } from "./search/places";
 import { rememberWelcomeSeen } from "./welcomeGuide";
 import type { PinInput } from "../worker/types";
 

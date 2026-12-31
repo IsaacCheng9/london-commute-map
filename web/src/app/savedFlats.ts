@@ -5,7 +5,7 @@ import { FlatStore, createFlat, type Flat } from "../state/flats";
 import { tidyAreaName } from "../ui/areaName";
 import { FlatDialog } from "../ui/flatDialog";
 import type { FlatsSection } from "../ui/flatsSection";
-import type { SearchPlace } from "../ui/search";
+import type { SearchPlace } from "../ui/search/places";
 import type { HexExplanation } from "../worker/types";
 import { state, type SetState } from "./store";
 import { isShown } from "./viewport";

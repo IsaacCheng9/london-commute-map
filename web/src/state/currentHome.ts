@@ -1,5 +1,5 @@
 import { latLngToCell } from "h3-js";
-import { isWithinLondonBounds } from "../ui/search";
+import { isWithinLondonBounds } from "../ui/search/places";
 import type { HexExplanation, PinInput } from "../worker/types";
 import { cleanQuickTripName } from "./appState";
 

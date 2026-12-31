@@ -1,6 +1,6 @@
 import { cellToLatLng, latLngToCell } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
-import { buildLocalPlaces, matchLocalPlaces } from "../src/ui/search";
+import { buildLocalPlaces, matchLocalPlaces } from "../src/ui/search/places";
 import { buildTopAreasShortlist } from "../src/ui/topAreas/ranking";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { estimateDirectWalkMins } from "../src/worker/directWalk";
