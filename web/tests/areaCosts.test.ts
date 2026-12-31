@@ -174,6 +174,50 @@ describe("travel for every area", () => {
 });
 
 describe("high-speed trains", () => {
+  it("keep the walk to a dropped pin in the route without them", async () => {
+    const { engine, hexes } = makeEngine(await readGoldenTimetable([17, 16]), [
+      [],
+      [[3, 3]],
+    ]);
+    // This area is a 4-minute walk from the Canary Wharf stop.
+    const [lat, lng] = cellToLatLng(hexes[0]!);
+    const { explanation } = priceDetails(engine, hexes[0]!, {
+      mode: "p90",
+      trip: "morning",
+      pinA: kingsCross,
+      pinB: { lat, lng, label: "Pin" },
+    });
+    expect(explanation.normalRoute).toMatchObject({
+      pinAOfficeWalkMins: 0,
+      pinBOfficeWalkMins: 4,
+    });
+  });
+
+  it.each([
+    ["scheduled", true],
+    ["p50", false],
+    ["p90", false],
+  ] as const)("skip unused delays in the second search in %s", async (mode, skips) => {
+    const { engine, hexes, router } = makeEngine(
+      await readGoldenTimetable([17, 16]),
+      [[], [[3, 3]]],
+    );
+    const request = { mode, trip: "morning", pinA: kingsCross, pinB: null } as const;
+    engine.areaRoutes(request);
+    priceDetails(engine, hexes[0]!, request);
+    // Mask 16 allows high-speed trains, and mask 1 avoids them.
+    const searches = [
+      ...router.query_isochrone_with_access.mock.calls,
+      ...router.explain_hex_with_access.mock.calls.map(([, ...args]) => args),
+    ].map(([, , , mask, draws]) => [mask, draws === 0]);
+    expect(searches).toEqual([
+      [16, false],
+      [1, skips],
+      [16, false],
+      [1, skips],
+    ]);
+  });
+
   /**
    * Minutes saved in the timetable and on a bad day by the high-speed route
    * from each area to Canary Wharf, then King's Cross. The rest have none.
@@ -220,10 +264,10 @@ describe("high-speed trains", () => {
       expect(travel.travelGbp[i]).toBe(travelGbp ?? NaN);
 
       // Say when the timetabled time is by a train that the route avoids.
-      const isTimetableOnly = [
+      const timetableOnly = [
         [pinA, legs] as const,
         [pinB, pinBLegs] as const,
-      ].some(
+      ].filter(
         ([pin, shown]) =>
           pin &&
           // Leave out an area whose whole route is a walk.
@@ -231,11 +275,23 @@ describe("high-speed trains", () => {
           !saves(i, pin) &&
           (SAVED[pin === kingsCross ? 1 : 0][i]?.[0] ?? 0) > 0,
       );
+      const prefix =
+        pinB && timetableOnly.length === 1
+          ? `For ${timetableOnly[0]![0]!.label}, the`
+          : "The";
       expect(
-        explanation.reliabilityNotice.includes("is by high-speed train"),
-      ).toBe(isTimetableOnly);
+        explanation.reliabilityNotice.includes(
+          `${prefix} Scheduled time is by high-speed train`,
+        ),
+      ).toBe(timetableOnly.length > 0);
+      expect(explanation.reliabilityNotice).toContain(
+        "may use other stations or high-speed trains.",
+      );
 
       const without = priceDetails(engine, hex, avoid);
+      expect(without.explanation.reliabilityNotice).toContain(
+        "may use other stations.",
+      );
       expect(without.explanation).not.toHaveProperty("normalRoute");
       expect(avoided.travelGbp[i]).toBe(without.travelGbp ?? NaN);
       if (!a && !b) {

@@ -1329,6 +1329,7 @@ export class WasmEngine {
     maxChanges: MaxChanges,
     // Quick trips are occasional, so they always allow high-speed trains.
     maskShift = this.maskShift(),
+    numDraws = this.numDraws,
   ): { lookup: TripLookup; results: readonly TargetTimes[] } {
     const table = this.getCellTable(accessMode);
     const n = table.indices.length;
@@ -1337,7 +1338,7 @@ export class WasmEngine {
         trip,
         target.snapWalkMins,
         targetTimeMins,
-        this.numDraws,
+        numDraws,
         maskShift,
       );
       const result = this.router.query_isochrone_with_access(
@@ -1654,6 +1655,8 @@ export class WasmEngine {
         maxAccessMins,
         maxChanges,
         0,
+        // Only P50 and P90 need the simulated delays, which take the longest.
+        mode === "scheduled" ? 0 : undefined,
       );
       const normal = findRoutes(normalResults, 0);
       return Uint32Array.from(best, (route, id) =>
@@ -1700,7 +1703,8 @@ export class WasmEngine {
         trip,
         target.snapWalkMins,
         timeForTrip(trip, resolvedTimes),
-        this.numDraws,
+        // Skip the simulated delays as areaRoutes does, to share its search.
+        mode === "scheduled" && shift < maskShift ? 0 : this.numDraws,
         shift,
       );
       const exp = this.router.explain_hex_with_access(
@@ -1783,6 +1787,15 @@ export class WasmEngine {
     const normalB =
       normalA && targetsB && (chosenB?.normal ?? explainPin(targetsB, 0));
     const normalMins = Math.max(normalA?.total ?? Infinity, normalB?.total ?? 0);
+    // Name the workplace if this is true of only one of the two.
+    const otherRouteLabels = [
+      chosenA.isTimeByOtherRoute ? primaryA.label : null,
+      chosenB?.isTimeByOtherRoute ? primaryB!.label : null,
+    ].filter((label) => label !== null);
+    const otherRoutePrefix =
+      primaryB && otherRouteLabels.length === 1
+        ? `For ${otherRouteLabels[0]}, the`
+        : "The";
     const useB = right && right.total > left.total;
     const primary = useB ? right : left;
     const crime = this.crimeSummary(h3Index);
@@ -1860,10 +1873,10 @@ export class WasmEngine {
         : left.driver,
       reliabilityNotice:
         `${RELIABILITY_DATA_NOTICE} ${
-          chosenA.isTimeByOtherRoute || chosenB?.isTimeByOtherRoute
-            ? "The Scheduled time is by high-speed train, but the station and legs avoid it, as it saves no time in this view."
+          otherRouteLabels.length > 0
+            ? `${otherRoutePrefix} Scheduled time is by high-speed train, but the station and legs avoid it, as it saves no time in this view.`
             : "Station and legs follow the scheduled route."
-        } P50 and P90 come from ${this.numDraws} simulated journeys, which may use other stations.`,
+        } P50 and P90 come from ${this.numDraws} simulated journeys, which may use other stations${maskShift > 0 ? " or high-speed trains" : ""}.`,
     };
   }
 }

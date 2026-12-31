@@ -112,6 +112,9 @@ describe("the route without high-speed trains", () => {
     expect(describeRoute([ride("Gravesend", "Rochester")])).toBe(
       "Without high-speed trains: 33 min, no travel price",
     );
+    expect(describeRoute([highSpeed])).toBe(
+      "Without high-speed trains: 33 min, travel up to \u00a3320.67/mo",
+    );
     expect(describeRoute()).toBeNull();
   });
 });
