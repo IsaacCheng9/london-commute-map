@@ -7,6 +7,7 @@ import {
 } from "../map/areaLimits";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
+import { rankWhatMatters } from "../map/whatMatters";
 import type { ControlPanel } from "../ui/controlPanel";
 import { formatWorkplaceWithWalk } from "../ui/officeWalk";
 import {
@@ -187,6 +188,11 @@ export function createTopAreas({
         : undefined,
       sortBy: state.shortlistSort,
       weights: state.shortlistWeights,
+      whatMatters: rankWhatMatters(
+        state.areaFigures,
+        state.whatMatters,
+        state.schoolKey,
+      ),
       officeDays: state.officeDays,
       railcard: state.railcard,
       coupleMode: state.coupleMode,

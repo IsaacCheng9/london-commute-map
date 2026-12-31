@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AspectKey } from "../src/map/areaAspects";
+import { rankWhatMatters } from "../src/map/whatMatters";
 import { notes } from "../src/ui/figureInfo";
 import type { ShortlistPanelViewState } from "../src/ui/topAreas/panel";
 import {
   buildTopAreasShortlist,
   type ShortlistArea,
+  type ShortlistSortBy,
 } from "../src/ui/topAreas/ranking";
 import {
   DEFAULT_SHORTLIST_WEIGHTS,
@@ -667,6 +670,41 @@ describe("buildTopAreasShortlist", () => {
       "Slow Cheaper",
       "Risky Cheap",
     ]);
+  });
+
+  it("counts what matters in Best match, both between stations and around each one", () => {
+    const at = (lat: number, id: string, p90Mins: number) =>
+      makeCell(lat, 0.07, {
+        bestStationId: id,
+        bestStationName: id,
+        p90Mins,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 50,
+      });
+    const [near, quiet, other] = [
+      at(51.5, "Loud", 20),
+      at(51.52, "Loud", 24),
+      at(51.54, "Middling", 22),
+    ];
+    const cells = [near!, quiet!, other!];
+    const figures = {
+      h3Indexes: cells.map((cell) => cell.h3Index),
+      noiseDb: Uint8Array.of(70, 40, 55),
+      schoolWalkMins: {},
+    };
+    const list = (sortBy: ShortlistSortBy, matters: readonly AspectKey[]) =>
+      buildTopAreasShortlist(cells, {
+        mode: "p90",
+        maxCutoffMins: 60,
+        maxRentGbp: null,
+        sortBy,
+        whatMatters: rankWhatMatters(figures, matters, "good_any"),
+      }).map(({ hexId }) => hexId);
+    expect(list("best", [])).toEqual([near!.h3Index, other!.h3Index]);
+    expect(list("best", ["quiet"])).toEqual([quiet!.h3Index, other!.h3Index]);
+    // Nothing else changes, and nor does Best match if the data lacks it.
+    expect(list("commute", ["quiet"])).toEqual(list("commute", []));
+    expect(list("best", ["gym"])).toEqual(list("best", []));
   });
 
   it("re-weights Best match cleanly when crime is absent, penalizes missing rent, and handles missing crime neutrally", () => {
@@ -1411,6 +1449,32 @@ describe("ShortlistPanel", () => {
       `${plain[1]} \u00b7 park <1m`,
       `${plain[2]} \u00b7 no park \u00b7 under 40 dB`,
     ]);
+    panel.dispose();
+  });
+
+  it("says how each area does on what matters, in place of the park and noise", () => {
+    const cells = sampleCells();
+    const h3Indexes = cells.map((cell) => cell.h3Index);
+    const areaFigures = {
+      h3Indexes,
+      gymWalkMins: Uint8Array.of(9, 9, 9),
+      parkWalkMins: Uint8Array.of(6, 6, 6),
+      noiseDb: Uint8Array.of(54, 54, 54),
+      schoolWalkMins: {},
+    };
+    const whatMatters = rankWhatMatters(areaFigures, ["quiet", "gym"], "good_any");
+    const panel = createPanel(host);
+    panel.expand();
+    const show = (sortBy: "best" | "commute") => {
+      panel.update(makeViewState({ cells, areaFigures, whatMatters, sortBy }));
+      return host.querySelector(".shortlist-row__meta")!;
+    };
+    expect(show("best").textContent).toMatch(/walk \u00b7 54 dB, gym 9 min$/);
+    // Stress it only while it helps to choose the order.
+    const reason = () => host.querySelector(".shortlist-row__matters")!;
+    expect(reason().classList.contains("is-primary")).toBe(true);
+    expect(show("commute").textContent).toMatch(/54 dB, gym 9 min$/);
+    expect(reason().classList.contains("is-primary")).toBe(false);
     panel.dispose();
   });
 

@@ -2788,9 +2788,15 @@ body {
   white-space: nowrap;
 }
 
-.shortlist-row__commute.is-primary {
+.shortlist-row__commute.is-primary,
+.shortlist-row__matters.is-primary {
   color: var(--accent-primary);
   font-weight: 700;
+}
+
+/* Several things can matter, which take more than one line. */
+.shortlist-row__meta > .shortlist-row__matters {
+  white-space: normal;
 }
 
 .shortlist-row__walk,
