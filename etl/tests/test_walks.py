@@ -2661,7 +2661,7 @@ class TestCycleMode:
     @pytest.mark.parametrize(
         ("kwargs", "match"),
         [
-            ({"access_mode": "drive"}, "access_mode"),
+            ({"access_mode": "swim"}, "access_mode"),
             ({"access_overhead_mins": -0.5}, "access_overhead_mins"),
             ({"access_overhead_mins": math.nan}, "access_overhead_mins"),
             ({"access_overhead_mins": math.inf}, "access_overhead_mins"),

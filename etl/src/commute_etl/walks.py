@@ -20,8 +20,9 @@ import polars as pl
 from h3.api import basic_int as h3_ints
 
 from commute_etl.map_area import in_london
+from commute_etl.roads import drive_directions, drive_speed_kmh
 
-AccessMode = Literal["walk", "cycle"]
+AccessMode = Literal["walk", "cycle", "drive"]
 
 WALKS_MAGIC = b"LCMW"
 WALKS_VERSION = 1
@@ -34,6 +35,8 @@ MAX_STATION_ID = 65535
 MAX_WALK_MINS_LIMIT = 45
 # Cycle sheds stop sooner because a 45-minute ride more than doubles the file.
 MAX_CYCLE_MINS_LIMIT = 30
+# Allow 15 minutes of driving after the 5 to park and walk in.
+MAX_DRIVE_MINS_LIMIT = 20
 # Default Max Walk on the website.
 DEFAULT_WALK_FILTER_MINS = 30
 _MAX_U32 = 0xFFFF_FFFF
@@ -43,8 +46,24 @@ _EARTH_RADIUS_M = 6_371_008.8
 DEFAULT_ACCESS_MODE: AccessMode = "walk"
 DEFAULT_WALK_SPEED_KMH = 4.8
 DEFAULT_CYCLE_SPEED_KMH = 15.0
+# Only for the way out of the car park, as each road has its own speed.
+DEFAULT_DRIVE_SPEED_KMH = 15.0
 DEFAULT_WALK_OVERHEAD_MINS = 0.0
 DEFAULT_CYCLE_OVERHEAD_MINS = 2.0
+DEFAULT_DRIVE_OVERHEAD_MINS = 5.0
+_MODE_DEFAULTS: dict[AccessMode, tuple[int, float, float]] = {
+    "walk": (MAX_WALK_MINS_LIMIT, DEFAULT_WALK_SPEED_KMH, DEFAULT_WALK_OVERHEAD_MINS),
+    "cycle": (
+        MAX_CYCLE_MINS_LIMIT,
+        DEFAULT_CYCLE_SPEED_KMH,
+        DEFAULT_CYCLE_OVERHEAD_MINS,
+    ),
+    "drive": (
+        MAX_DRIVE_MINS_LIMIT,
+        DEFAULT_DRIVE_SPEED_KMH,
+        DEFAULT_DRIVE_OVERHEAD_MINS,
+    ),
+}
 DEFAULT_STEPS_PENALTY = 1.25
 DEFAULT_MAX_SNAP_M = 300.0
 
@@ -318,7 +337,7 @@ class WalksBuildResult:
 
 def _max_access_mins_limit(access_mode: AccessMode) -> int:
     """Return the largest (and default) access cutoff for the chosen mode."""
-    return MAX_CYCLE_MINS_LIMIT if access_mode == "cycle" else MAX_WALK_MINS_LIMIT
+    return _MODE_DEFAULTS[access_mode][0]
 
 
 def _resolve_speed_kmh(
@@ -328,7 +347,7 @@ def _resolve_speed_kmh(
     """Resolve effective travel speed in km/h for the chosen access mode."""
     if walk_speed_kmh is not None:
         return walk_speed_kmh
-    return DEFAULT_CYCLE_SPEED_KMH if access_mode == "cycle" else DEFAULT_WALK_SPEED_KMH
+    return _MODE_DEFAULTS[access_mode][1]
 
 
 def _resolve_overhead_mins(
@@ -338,11 +357,7 @@ def _resolve_overhead_mins(
     """Resolve fixed station access overhead in minutes for the chosen mode."""
     if access_overhead_mins is not None:
         return access_overhead_mins
-    return (
-        DEFAULT_CYCLE_OVERHEAD_MINS
-        if access_mode == "cycle"
-        else DEFAULT_WALK_OVERHEAD_MINS
-    )
+    return _MODE_DEFAULTS[access_mode][2]
 
 
 def _validate_parameters(
@@ -368,8 +383,10 @@ def _validate_parameters(
     Raises:
         ValueError: If any parameter is out of its valid domain.
     """
-    if access_mode not in ("walk", "cycle"):
-        raise ValueError(f"access_mode must be 'walk' or 'cycle', got {access_mode!r}")
+    if access_mode not in _MODE_DEFAULTS:
+        raise ValueError(
+            f"access_mode must be 'walk', 'cycle' or 'drive', got {access_mode!r}"
+        )
     limit = _max_access_mins_limit(access_mode)
     if (
         isinstance(max_walk_mins, bool)
@@ -557,11 +574,13 @@ class _WalkGraphHandler(osmium.SimpleHandler):
         *,
         access_mode: AccessMode = DEFAULT_ACCESS_MODE,
         deduplicate_ways: bool = False,
+        built_up_cells: Collection[str] = frozenset(),
     ) -> None:
         super().__init__()
         self._walk_speed_mps = walk_speed_mps
         self._steps_penalty = steps_penalty
         self._access_mode = access_mode
+        self._built_up_cells = built_up_cells
         self._seen_way_ids: set[int] | None = set() if deduplicate_ways else None
         # Repeat a point for each way through it, and drop the copies later.
         self.point_ids = array("q")
@@ -586,6 +605,14 @@ class _WalkGraphHandler(osmium.SimpleHandler):
         self.ends.append(end)
         self.secs.append(secs)
 
+    def _is_built_up(self, w: Any) -> bool:
+        """Check whether the middle of a way is beside a residential street."""
+        middle = w.nodes[len(w.nodes) // 2]
+        return middle.location.valid() and (
+            h3.latlng_to_cell(middle.lat, middle.lon, H3_RESOLUTION)
+            in self._built_up_cells
+        )
+
     def way(self, w: Any) -> None:
         """Process one OSM way and add routable consecutive node edges."""
         # Count private streets too, because people still live on them.
@@ -600,6 +627,12 @@ class _WalkGraphHandler(osmium.SimpleHandler):
                 return
             allow_forward, allow_backward = _cycle_way_directions(w.tags)
             multiplier = 1.0
+        elif self._access_mode == "drive":
+            speed_kmh = drive_speed_kmh(w.tags, self._is_built_up(w))
+            if speed_kmh is None:
+                return
+            allow_forward, allow_backward = drive_directions(w.tags)
+            multiplier = self._walk_speed_mps * 3.6 / speed_kmh
         else:
             if not is_walkable_way(w.tags):
                 return
@@ -759,15 +792,16 @@ def extract_walk_graph(
     walk_speed_kmh: float | None = None,
     steps_penalty: float = DEFAULT_STEPS_PENALTY,
     access_mode: AccessMode = DEFAULT_ACCESS_MODE,
+    built_up_cells: Collection[str] = frozenset(),
 ) -> WalkGraph:
-    """Extract a pedestrian or bicycle routing graph from one or more OSM files.
+    """Extract a pedestrian, bicycle or car routing graph from one or more OSM files.
 
     When multiple extracts are provided, duplicate references to the same
     underlying file are collapsed in first-seen order, OSM nodes are
     deduplicated by node ID, and edges across overlapping extract borders are
-    deduplicated while retaining the minimum travel time. In 'cycle' mode,
-    one-way ways are stored in reverse-Dijkstra direction so searching outward
-    from a station yields home-to-station cycling times.
+    deduplicated while retaining the minimum travel time. In 'cycle' and
+    'drive' mode, one-way ways are stored in reverse-Dijkstra direction so
+    searching outward from a station yields home-to-station times.
 
     Args:
         osm_path: Path to an .osm.pbf or .osm XML file, or a non-empty
@@ -776,7 +810,9 @@ def extract_walk_graph(
             and 15.0 in 'cycle' mode).
         steps_penalty: Time multiplier applied to highway=steps ways in 'walk'
             mode.
-        access_mode: Routing network mode, either 'walk' or 'cycle'.
+        access_mode: Routing network mode: 'walk', 'cycle' or 'drive'.
+        built_up_cells: H3 cells with homes, to guess unmapped speed limits
+            in 'drive' mode.
 
     Returns:
         WalkGraph with numbered points and weighted links.
@@ -801,6 +837,7 @@ def extract_walk_graph(
         steps_penalty=steps_penalty,
         access_mode=access_mode,
         deduplicate_ways=len(osm_paths) > 1,
+        built_up_cells=built_up_cells,
     )
     for path in osm_paths:
         handler.apply_file(str(path), locations=True)
