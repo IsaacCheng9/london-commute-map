@@ -12,6 +12,7 @@ import {
   RELIABILITY_MODES,
   getOfficeHub,
   hubToPinInput,
+  type AccessMode,
   type HexExplanation,
   type ReliabilityMode,
 } from "../src/worker/types";
@@ -157,6 +158,29 @@ it("times the trip home in the demo within the walking limit", () => {
     .cells.find(({ walkMins }) => walkMins! > 10)!;
   expect(trips(far.h3Index, 30).saturdayHomeMins).toBeGreaterThan(0);
   expect(trips(far.h3Index, 5).saturdayHomeMins).toBeNull();
+});
+
+it("drives home in the demo only to save 10 minutes", () => {
+  const demo = new LondonDemoEngine();
+  const homeBy = (h3Index: string, mode: AccessMode) =>
+    demo.quickCheckTrips(h3Index, mode, mode === "drive" ? 20 : 30, [])
+      .saturdayHomeMins ?? Infinity;
+  const { cells } = demo.computeIsochrone({
+    ...{ requestId: 1, mode: "scheduled", trip: "morning", maxCutoffMins: 120 },
+    ...{ pinA: kingsCross, pinB: null, accessMode: "walk,drive", maxAccessMins: 30 },
+  });
+  const savings = cells.flatMap(({ h3Index }) => {
+    const walk = homeBy(h3Index, "walk");
+    // The rule compares ways to a station, not a walk all the way home.
+    if (walk <= 30) return [];
+    const drive = homeBy(h3Index, "drive");
+    const saved = walk === drive ? 0 : walk - drive;
+    expect(homeBy(h3Index, "walk,drive"), h3Index).toBe(saved >= 10 ? drive : walk);
+    return saved;
+  });
+  // Cover drives that are quicker, but not by enough, as well as worthwhile ones.
+  expect(savings.some((saved) => saved > 0 && saved < 10)).toBe(true);
+  expect(savings.some((saved) => saved >= 10)).toBe(true);
 });
 
 describe("trip home from Soho text", () => {

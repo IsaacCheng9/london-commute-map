@@ -133,20 +133,22 @@ function parseWeekdayTrip(raw: string | null): WeekdayTrip | null {
  * Links from before people could tick any mix, when Drive also allowed walking,
  * and a name for driving alone that can't be mistaken for those.
  */
-const ACCESS_NAMES: Partial<Record<string, AccessMode>> = {
-  both: "walk,cycle",
-  drive: "walk,drive",
-  "drive-only": "drive",
-};
+const ACCESS_NAMES = new Map<string, AccessMode>([
+  ["both", "walk,cycle"],
+  ["drive", "walk,drive"],
+  ["drive-only", "drive"],
+]);
 
 function parseAccessMode(raw: string | null): AccessMode | null {
   if (raw === null) {
     return null;
   }
   const trimmed = raw.trim();
+  // People may type the ways in any order.
+  const sort = (mode: string) => mode.split(",").sort().join();
   return (
-    ACCESS_NAMES[trimmed] ??
-    ACCESS_MODES.find((mode) => mode === trimmed) ??
+    ACCESS_NAMES.get(trimmed) ??
+    ACCESS_MODES.find((mode) => sort(mode) === sort(trimmed)) ??
     null
   );
 }

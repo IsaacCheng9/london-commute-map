@@ -5954,9 +5954,17 @@ select:focus-visible {
   font-size: 0.86rem;
 }
 
-/* Leave room for the longer note about driving, so ticking Drive moves nothing. */
+/* Leave room for the longer note about driving, so that ticking Drive moves
+   nothing at the usual text size. Much larger text still moves what is below,
+   as room for it would leave a big gap. */
 .opening-screen .access-ways .snap-caption {
   min-height: 3lh;
+}
+
+@media (max-width: 350px) {
+  .opening-screen .access-ways .snap-caption {
+    min-height: 4lh;
+  }
 }
 
 .opening-screen .access-ways__details {

@@ -312,6 +312,18 @@ describe("driving in links", () => {
     expect(shared).toBe("?access=walk,drive");
   });
 
+  it.each([
+    ["drive,walk", "walk,drive"],
+    ["cycle,walk", "walk,cycle"],
+    ["drive,cycle,walk", "walk,cycle,drive"],
+    // Walk if a link names no known mix, or something every object has.
+    ...["constructor", "toString", "__proto__", "walk,walk", "drive,bus", ","].map(
+      (odd) => [odd, "walk"] as const,
+    ),
+  ] as const)("reads %s in a link as %s", (raw, mode) => {
+    expect(parse(`?access=${raw}`)).toEqual([mode, 30, 8]);
+  });
+
   it("ignores odd prices, limits drives and leaves out unused prices", () => {
     for (const bad of ["", "-1", "101", "1e1", "abc", "%C2%A35", "1,0"]) {
       expect(parse(`?access=drive-only&parking=${bad}`), bad).toEqual(["drive", 20, 8]);
