@@ -641,7 +641,7 @@ With `--update-latest`, it [publishes nothing if too much changed](../docs/hosti
 | --- | --- |
 | TfL timetables, from `tfl.gov.uk` or `--tfl-archive` | Uses the copy in R2 (`--tfl-r2-fallback`), then stops |
 | National Rail, with `--rail-gtfs latest` | Tries older releases, then the last good copy, then stops |
-| Streets of Greater London and the 12 counties around it (about 580 MB, trimmed to 180 MB, which `--osm-cache` keeps) | Stops |
+| Streets of Greater London and the 12 counties around it (about 580 MB, trimmed to 210 MB, which `--osm-cache` keeps) | Stops |
 | The last 28 days of `tfl/daily/` recordings in R2 (`--lookback-days`, or `0` to skip) | Uses only the published delay figures |
 | Rents, crime and neighbourhood (`--build-rents`, `--build-crime`, `--build-neighbourhood`) | Keeps the published file and logs a warning, or leaves it out if you pass the matching `--no-reuse-r2-…` option |
 | Broadband only | Keeps the published broadband and builds the rest |

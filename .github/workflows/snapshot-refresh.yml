@@ -138,7 +138,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/commuter-belt.osm.pbf
-          key: osm-commuter-belt-${{ steps.osm_cache.outputs.month }}
+          # Rename this when the trimmed map keeps more, or an older copy is used.
+          key: osm-commuter-belt-natural-${{ steps.osm_cache.outputs.month }}
 
       - name: Cache London crime source archives
         uses: actions/cache@v4
