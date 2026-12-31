@@ -162,6 +162,7 @@ describe("what the area details say they show", () => {
     store.setState({ explanation: null });
     // Only the pressed time changes until the new details arrive.
     expect(details.getView()).toEqual({ ...before, chosenMode: "p50" });
+    expect(details.isOpen()).toBe(true);
     details.reopenSelected();
     await arrive();
     expect(details.getView()!.mode).toBe("p50");
@@ -181,11 +182,16 @@ describe("what the area details say they show", () => {
   it("shows nothing while the card is hidden", async () => {
     const { card, choose, arrive, fromOtherTab, details } = await open();
     expect(details.getView()).toBeNull();
+    expect(details.focusCard()).toBe(false);
     choose(hexA);
     await arrive();
+    document.body.append(card);
+    expect(details.focusCard()).toBe(true);
+    expect(document.activeElement!.className).toContain("card__compare");
     details.closeInspector();
     fromOtherTab(flatIn(hexA, 1650));
     expect(card.hidden).toBe(true);
     expect(details.getView()).toBeNull();
+    expect(details.isOpen()).toBe(false);
   });
 });

@@ -30,7 +30,6 @@ import {
 export interface ComparedAreasNeeds {
   readonly bannerHost: HTMLElement;
   readonly panelEl: HTMLElement;
-  readonly inspectorEl: HTMLElement;
   readonly shortlistEl: HTMLElement;
   readonly comparisonEl: HTMLElement;
   readonly setState: SetState<
@@ -64,6 +63,9 @@ export interface ComparedAreasNeeds {
     h3Index: string,
     options: { readonly focusInspectorClose: boolean },
   ) => Promise<void>;
+  readonly isDetailsOpen: () => boolean;
+  /** Move focus to the open details, or return false if none are open. */
+  readonly focusDetails: () => boolean;
   /** Whether an area's details are still on their way, which go first. */
   readonly isOpeningArea: () => boolean;
   readonly hasCurrentDetails: () => boolean;
@@ -80,7 +82,6 @@ export type ComparedAreas = ReturnType<typeof createComparedAreas>;
 export function createComparedAreas({
   bannerHost,
   panelEl,
-  inspectorEl,
   shortlistEl,
   comparisonEl,
   setState,
@@ -95,6 +96,8 @@ export function createComparedAreas({
   shared,
   times,
   selectHex,
+  isDetailsOpen,
+  focusDetails,
   isOpeningArea,
   hasCurrentDetails,
   dismissInspectorForMobileSheet,
@@ -411,8 +414,8 @@ export function createComparedAreas({
       pinALabel: state.pinA.label,
       pinBLabel: state.pinB.label,
       selectedHexId: state.selectedHexId,
-      inspectorOpen: !inspectorEl.hidden,
-      detailsBehind: !inspectorEl.hidden && isCompactViewport(),
+      inspectorOpen: isDetailsOpen(),
+      detailsBehind: isDetailsOpen() && isCompactViewport(),
       mapPickActive,
       loading: state.loading,
       engineSource: state.engineSource,
@@ -430,22 +433,7 @@ export function createComparedAreas({
   }
 
   function restoreFocusAfterComparisonHidden(): void {
-    if (!inspectorEl.hidden) {
-      const compareBtn = inspectorEl.querySelector<HTMLButtonElement>(
-        ".inspector-card__compare",
-      );
-      if (compareBtn && !compareBtn.disabled) {
-        compareBtn.focus();
-        return;
-      }
-      const closeBtn = inspectorEl.querySelector<HTMLButtonElement>(
-        ".inspector-card__close",
-      );
-      if (closeBtn) {
-        closeBtn.focus();
-        return;
-      }
-    }
+    if (focusDetails()) return;
     if (isMobileViewport()) {
       focusChip("compare");
       return;

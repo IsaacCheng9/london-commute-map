@@ -26,7 +26,7 @@ import { isMobileViewport } from "./viewport";
 
 export interface TopAreasNeeds {
   readonly shortlistEl: HTMLElement;
-  readonly inspectorEl: HTMLElement;
+  readonly isDetailsOpen: () => boolean;
   readonly setState: SetState<
     | "interactionMode"
     | "mobileSheetExpanded"
@@ -58,7 +58,7 @@ export interface TopAreasNeeds {
 
 export function createTopAreas({
   shortlistEl,
-  inspectorEl,
+  isDetailsOpen,
   setState,
   mapController,
   flyTo,
@@ -180,7 +180,7 @@ export function createTopAreas({
         : undefined,
       loading: state.loading || pending,
       selectedHexId: state.selectedHexId,
-      inspectorOpen: !inspectorEl.hidden,
+      inspectorOpen: isDetailsOpen(),
       mapPickActive: state.interactionMode !== "inspect",
     });
   }

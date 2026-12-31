@@ -443,6 +443,18 @@ export function createAreaDetails({
     }
   }
 
+  /** Focus the open card's Compare button, or its close button at the limit. */
+  function focusCard(): boolean {
+    if (!view) return false;
+    const button =
+      inspectorEl.querySelector<HTMLButtonElement>(
+        ".inspector-card__compare:enabled",
+      ) ??
+      inspectorEl.querySelector<HTMLButtonElement>(".inspector-card__close");
+    button?.focus();
+    return button !== null;
+  }
+
   /** Draw the area being opened, and move the focus to it if it should. */
   function showOpenedArea(options: SelectHexOptions | undefined): void {
     refreshOpenInspector();
@@ -665,6 +677,9 @@ export function createAreaDetails({
   return {
     /** Return everything that the card shows, or null while it is hidden. */
     getView: (): AreaDetailsView | null => view,
+    /** Whether the card is on screen, even with old details. */
+    isOpen: (): boolean => view !== null,
+    focusCard,
     getShownDetails,
     hasCurrentDetails,
     /** Whether an area's details are still on their way. */

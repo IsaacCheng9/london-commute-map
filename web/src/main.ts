@@ -235,7 +235,7 @@ function bootstrap(): void {
 
   const { shortlistPanel, costChart, refreshShortlistPanel } = createTopAreas({
     shortlistEl,
-    inspectorEl,
+    isDetailsOpen: areaDetails.isOpen,
     setState,
     mapController,
     flyTo,
@@ -256,7 +256,6 @@ function bootstrap(): void {
   const comparedAreas = createComparedAreas({
     bannerHost,
     panelEl,
-    inspectorEl,
     shortlistEl,
     comparisonEl,
     setState,
@@ -276,6 +275,8 @@ function bootstrap(): void {
     },
     times,
     selectHex,
+    isDetailsOpen: areaDetails.isOpen,
+    focusDetails: areaDetails.focusCard,
     isOpeningArea: areaDetails.isOpening,
     hasCurrentDetails: areaDetails.hasCurrentDetails,
     dismissInspectorForMobileSheet,
@@ -328,7 +329,7 @@ function bootstrap(): void {
   const phoneBar = createPhoneBar({
     bannerHost,
     topPillsHost,
-    inspectorEl,
+    isDetailsOpen: areaDetails.isOpen,
     setState,
     mapController,
     shortlistPanel,
