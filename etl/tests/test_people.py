@@ -19,6 +19,7 @@ from commute_etl.people import (
     gather,
     main,
     median_age,
+    summarise,
 )
 
 _TOWN = h3_int.latlng_to_cell(51.5, -0.1, 9)
@@ -173,6 +174,26 @@ def test_the_command_describes_each_area(
     }
     # Only the town is on the map, so the far area doesn't count here.
     assert figures["twenties"]["tenths"] == [15] * 9
+
+
+def test_tenths_rank_the_map_areas_with_a_figure() -> None:
+    shares = [44, 5, 90, 20, 2, 65, 14, 35, 77, 9, 54, 27]
+    # Keep the areas too far apart to borrow from each other.
+    cells = [h3_int.latlng_to_cell(51.2 + 0.05 * i, -0.1, 9) for i in range(13)]
+    ages = {
+        cell: [0] * 4 + [5 * share] + [0] * 12 + [500 - 5 * share]
+        for cell, share in zip(cells, shares, strict=False)
+    }
+    # The last area has enough homes to be listed, but too few people.
+    ages[cells[12]] = [0] * 4 + [499] + [0] * 13
+    homes = {cell: [100, 100] for cell in cells}
+
+    summary = summarise(ages, homes, homes, map_areas=cells)
+
+    twenties = summary["figures"]["twenties"]
+    assert twenties["values"][_cells(summary).index(cells[12])] is None
+    # In order, the shares are 2, 5, 9, 14, 20, 27, 35, 44, 54, 65, 77 and 90.
+    assert twenties["tenths"] == [5, 9, 14, 20, 35, 44, 54, 65, 77]
 
 
 def test_figures_need_500_people_or_200_households(

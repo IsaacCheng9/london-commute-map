@@ -46,11 +46,13 @@ describe("loadPeople", () => {
   it("reads the file the site ships", async () => {
     fetchMock.mockResolvedValue(new Response(shippedFile));
     const lookup = await loadPeople();
-    // A university campus in Mile End, and a suburb.
+    // A university campus in Mile End, a suburb, and somewhere in between.
     const campus = lookup(latLngToCell(51.524, -0.04, 9));
     const suburb = lookup(latLngToCell(51.559, 0.2509, 9));
     expect(campus.twenties).toEqual({ value: 35, moreThanPct: 90 });
     expect(suburb.over65).toEqual({ value: 29, moreThanPct: 90 });
+    const middling = lookup(latLngToCell(51.5566, -0.178, 9));
+    expect(middling.over65).toEqual({ value: 18, moreThanPct: 50 });
     expect(campus.medianAge!.value).toBeLessThan(suburb.medianAge!.value);
   });
 });
