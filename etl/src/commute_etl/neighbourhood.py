@@ -2455,7 +2455,7 @@ def load_ofcom_broadband_coverage(
                 header, ("postcode", "postcode_space", "pcds")
             )
             gigabit_col = _resolve_column(
-                header, ("gigabit availability (% premises)", "gigabit_pct", "gigabit")
+                header, ("gigabit availability (% premises)",)
             )
             # Ofcom's 'UFBB availability' without a speed means 300 Mbps.
             ufbb_col = _resolve_column(

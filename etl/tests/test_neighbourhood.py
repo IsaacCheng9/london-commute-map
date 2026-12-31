@@ -1880,6 +1880,17 @@ def test_ofcom_zip_selection_suffixes_macos_and_res_priority(tmp_path: Path) -> 
     with pytest.raises(ValueError, match=r"UFBB \(100Mbit/s\)"):
         load_ofcom_broadband_coverage(renamed)
 
+    # Leave out a postcode if any of its three figures is blank or impossible.
+    damaged = tmp_path / "damaged.csv"
+    damaged.write_text(
+        f"postcode,{_OFCOM_SHARES}\n"
+        "SW4 7AB,97.0,98.0,99.0\nSW4 7AC,97.0,,99.0\nSW4 7AD,97.0,101,99.0\n",
+        encoding="utf-8",
+    )
+    assert load_ofcom_broadband_coverage(damaged) == {
+        "SW47AB": pytest.approx((97.0, 98.0, 99.0))
+    }
+
 
 def test_council_tax_ods_header_rows_and_row_groups(tmp_path: Path) -> None:
     """Parse ODS tables with table-header-rows and table-row-group wrappers."""
@@ -3190,12 +3201,23 @@ def test_v1_snapshot_masks_dropped_v2_columns_and_counts(tmp_path: Path) -> None
         .equals(pl.read_parquet(parquet_path))
     )
 
-    # Older versions mask the school columns they cannot store.
+    # Older versions mask the school and broadband columns they cannot store.
     ofsted_csv = tmp_path / "ofsted_v1.csv"
     ofsted_csv.write_text(
         "URN,School name,Latitude,Longitude,Overall effectiveness\n"
         "100001,Clapham Academy,51.4618,-0.1384,1\n",
         encoding="utf-8",
+    )
+    known_broadband = tmp_path / "known_broadband.bin"
+    known_broadband.write_bytes(
+        serialize_neighbourhood_binary(
+            replace(
+                result.table,
+                gigabit_pct=(95,),
+                broadband_100_pct=(96,),
+                broadband_30_pct=(97,),
+            )
+        )
     )
     forced_bin = tmp_path / "v1_forced.bin"
     forced_parquet = tmp_path / "v1_forced.parquet"
@@ -3207,7 +3229,7 @@ def test_v1_snapshot_masks_dropped_v2_columns_and_counts(tmp_path: Path) -> None
         ofsted_source=ofsted_csv,
         no2_source=None,
         pm25_source=None,
-        broadband_coverage_source=None,
+        broadband_coverage_source=known_broadband,
         broadband_performance_source=None,
         parquet_out_path=forced_parquet,
         format_version=NEIGHBOURHOOD_BIN_VERSION_V1,
@@ -3221,6 +3243,10 @@ def test_v1_snapshot_masks_dropped_v2_columns_and_counts(tmp_path: Path) -> None
         .to_dataframe()
         .equals(pl.read_parquet(forced_parquet))
     )
+    broadband = pl.read_parquet(forced_parquet).select(
+        "gigabit_pct", "broadband_100_pct", "broadband_30_pct"
+    )
+    assert broadband.rows() == [(95, NO_DATA_U8, NO_DATA_U8)]
     opted_v2 = build_neighbourhood_snapshot(
         out_path=tmp_path / "v2.bin",
         target_hexes=[clapham_hex],
