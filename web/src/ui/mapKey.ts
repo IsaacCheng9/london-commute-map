@@ -194,9 +194,15 @@ export class MapKey {
         : []),
       ...(colour === "commute" ? [dayText[drawn.drawnMode][1]] : []),
     );
-    // A new kind of day keeps the old colours until its times arrive.
-    const updating = state.loading || drawn.drawnMode !== state.mode;
-    this.updateLine(state, updating, summary.reachableHexes, limits.any);
+    // A new kind of day, or totals not worked out yet, leave the old colours.
+    const waiting =
+      drawn.drawnMode !== state.mode ||
+      (colour !== state.overlayMode && !total.disabled);
+    const updating = state.loading || (state.cells.length > 0 && waiting);
+    // Name the day if the menu for it is hidden.
+    const day = this.day.hidden ? ` ${dayText[drawn.drawnMode][0]}` : "";
+    const { reachableHexes } = summary;
+    this.updateLine(state, updating, reachableHexes, day, limits.any);
   }
 
   /** Say how to go further until someone has, then how many areas fit. */
@@ -204,6 +210,7 @@ export class MapKey {
     state: AppState,
     updating: boolean,
     count: number,
+    day: string,
     limited: boolean,
   ): void {
     if (state.selectedHexId !== null && !this.areaOpened) {
@@ -220,7 +227,7 @@ export class MapKey {
       ? "Choose any area on the map to see its details."
       : updating
         ? "Updating\u2026"
-        : `${count.toLocaleString("en-GB")} ${count === 1 ? "area" : "areas"} within ${state.maxCutoffMins} min${limited ? " and your other limits" : ""}`;
+        : `${count.toLocaleString("en-GB")} ${count === 1 ? "area" : "areas"} within ${state.maxCutoffMins} min${day}${limited ? " and your other limits" : ""}`;
   }
 }
 

@@ -750,6 +750,11 @@ it("pulls a phone's panels up to just below the top until each one closes", asyn
   reports.get(chrome)!();
   expect(sheetTop()).toBe("108px");
 
+  // Keep what else is at the bottom of the map above the map's key.
+  place(el(".map-key"), 0, 150);
+  reports.get(el(".map-key"))!();
+  expect(el("main").style.getPropertyValue("--map-key")).toBe("150px");
+
   const isTall = (selector: string) =>
     el(selector).classList.contains("sheet--tall");
   el(".inspector-card__handle").click();

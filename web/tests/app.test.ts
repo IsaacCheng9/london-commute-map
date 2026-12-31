@@ -4228,9 +4228,9 @@ describe("station access mode and max access time app wiring", () => {
       expect(el(".map-key__line").textContent).toBe("Updating\u2026");
       await arrive(42);
       expect(features()).toHaveLength(1);
-      // A limit on the total still waits for prices.
+      // The total, as a limit or as the colours, still waits for prices.
       expect(el(".map-key__line").textContent === "Updating\u2026").toBe(
-        query.includes("maxTotal"),
+        /total/i.test(query),
       );
     });
 

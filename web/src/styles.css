@@ -3663,10 +3663,12 @@ select:focus-visible {
 
 @media (min-width: 1640px) {
   /* Move the comparison beside the map key. */
-  .comparison-panel .comparison-tray {
+  .comparison-panel:not(.comparison-panel--inspector-open) .comparison-tray {
     left: max(50% + 186px, 1072px);
   }
+}
 
+@media (min-width: 1841px) {
   .comparison-panel--inspector-open .comparison-tray {
     left: max(50% - 21px, 1072px);
   }
@@ -3680,14 +3682,19 @@ select:focus-visible {
   .comparison-panel--inspector-open.comparison-panel--expanded ~ .map-key {
     visibility: hidden;
   }
+}
 
-  .comparison-panel--inspector-open .comparison-tray {
-    left: calc(50% - 21px);
+@media (min-width: 1640px) and (max-width: 1875px) {
+  .shortlist-panel--inspector-open.shortlist-panel--expanded ~ .map-key {
+    visibility: hidden;
   }
 }
 
-@media (min-width: 1640px) and (max-width: 1946px) {
-  .shortlist-panel--inspector-open.shortlist-panel--expanded ~ .map-key {
+/* The Compare button moves Top areas further left. */
+@media (min-width: 1876px) and (max-width: 1946px) {
+  .app-shell--has-comparison
+    .shortlist-panel--inspector-open.shortlist-panel--expanded
+    ~ .map-key {
     visibility: hidden;
   }
 }

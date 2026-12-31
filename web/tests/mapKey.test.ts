@@ -153,6 +153,11 @@ it("matches the map, which shows commutes until the totals are ready", () => {
   expect(button("total").getAttribute("aria-pressed")).toBe("true");
   expect(text("h2")).toBe("Time to King's Cross");
   expect(el(".map-key__day").hidden).toBe(false);
+  expect(text(".map-key__line")).toBe("Updating\u2026");
+  // Some data has no council tax, so no totals are on their way.
+  const areaFigures = { ...loaded.areaFigures!, councilTaxBandDGbp: undefined };
+  show({ overlayMode: "total", areaFigures }, { totalsDrawn: false });
+  expect(text(".map-key__line")).toBe(HINT);
 });
 
 it("describes the old kind of day until the map shows the new one", () => {
@@ -210,6 +215,13 @@ it("counts the areas that fit, and claims nothing it cannot know", () => {
   expect(line()).toBe("269 areas within 45 min and your other limits");
   show({}, { count: 1 });
   expect(line()).toBe("1 area within 60 min");
+  // The menu names the day only while the colours are times.
+  show({ overlayMode: "crime" });
+  expect(line()).toBe("1,420 areas within 60 min on a bad day");
+  show({ overlayMode: "rent", maxRentGbp: 1500, mode: "p50" }, { count: 269 });
+  expect(line()).toBe(
+    "269 areas within 60 min on a typical day and your other limits",
+  );
   show({ loading: true });
   expect(line()).toBe("Updating\u2026");
   // Before the first map, or if it fails, there is nothing to choose or count.
@@ -217,7 +229,10 @@ it("counts the areas that fit, and claims nothing it cannot know", () => {
   const first = mount();
   first.show({ cells: [], loading: true });
   expect(first.text(".map-key__line")).toBe("Updating\u2026");
-  first.show({ cells: [], routingError: "Failed" });
+  first.show(
+    { cells: [], routingError: "Failed", mode: "scheduled" },
+    { drawnMode: "p90" },
+  );
   expect(first.el(".map-key__line").hidden).toBe(true);
   show({ interactionMode: "drop_a" });
   expect(el(".map-key__line").hidden).toBe(true);
@@ -241,4 +256,21 @@ it("makes way for sheets on phones, and for the opening screen", async () => {
     ".app-shell--mobile-sheet-active .map-key, .control-panel--expanded ~ .map-key { visibility: hidden; }",
   );
   expect(css).toMatch(/:has\(~ \.opening-screen\) :is\([^)]*\.map-key/);
+});
+
+it.each([
+  ["max-width: 1467px", ".comparison-panel--expanded"],
+  ["max-width: 1280px", ".shortlist-panel--expanded"],
+  ["max-width: 1840px", ".comparison-panel--inspector-open.comparison-panel--expanded"],
+  ["max-width: 1875px", ".shortlist-panel--inspector-open.shortlist-panel--expanded"],
+  [
+    "max-width: 1946px",
+    ".app-shell--has-comparison .shortlist-panel--inspector-open.shortlist-panel--expanded",
+  ],
+])("makes way up to %s for %s", async (width, panel) => {
+  const css = (await readStylesCss()).replace(/\s+/g, " ");
+  const rule = `${panel} ~ .map-key { visibility: hidden; }`;
+  const before = css.slice(0, css.indexOf(rule));
+  expect(css).toContain(rule);
+  expect(before.slice(before.lastIndexOf("@media"))).toContain(width);
 });
