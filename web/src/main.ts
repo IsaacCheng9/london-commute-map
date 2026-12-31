@@ -2,6 +2,7 @@ import { cellToLatLng, latLngToCell } from "h3-js";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
+import { createMapView } from "./app/mapView";
 import {
   changesTravelPrices,
   onStateChange,
@@ -29,10 +30,7 @@ import {
   computeReachabilitySummary,
   type MapOverlayMode,
 } from "./map/hexLayer";
-import {
-  CommuteMapController,
-  type MapInteractionMode,
-} from "./map/mapController";
+import { type MapInteractionMode } from "./map/mapController";
 import {
   MAX_COMPARED_HEXES,
   MAX_QUICK_TRIP_PLACES,
@@ -221,8 +219,6 @@ function bootstrap(): void {
   /** The open area's Scheduled times, which are missing while they load. */
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
   let homeRequest = "";
-  let frontPanel: string | null = null;
-  let destination: readonly [number, number] | null = null;
   let lastFocused: HTMLElement | null = null;
   let liveTflStatus: TflStatusSnapshot | null = null;
   const unsyncedSearches = createUnsyncedSearches();
@@ -263,12 +259,6 @@ function bootstrap(): void {
     } else if (focusInInspector && isCompactViewport()) {
       focusShownPanel();
     }
-  }
-
-  /** Centre the map on a place, then keep it clear of the panel it opens. */
-  function flyTo(lng: number, lat: number, zoom?: number): void {
-    mapController.flyTo(lng, lat, zoom);
-    destination = [lat, lng];
   }
 
   function toggleMobileFiltersSheet(): void {
@@ -406,49 +396,49 @@ function bootstrap(): void {
     void recomputeIsochrone();
   }
 
-  const mapController = new CommuteMapController(
+  const mapView = createMapView({
     mapEl,
-    import.meta.env.VITE_PMTILES_URL,
-    {
-      onHexClick: (h3Index) => {
-        controlPanel.closeSavedPopover(false);
-        shortlistPanel.collapse();
-        coverageBadge.closePopover();
-        tflStatusControl.closePopover();
-        if (
-          isOnePanelViewport() &&
-          (state.comparisonOpen || state.mobileSheetExpanded)
-        ) {
-          setState({
-            ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
-            ...(state.mobileSheetExpanded
-              ? { mobileSheetExpanded: false }
-              : {}),
-          });
-        }
-        destination = null;
-        void selectHex(h3Index);
-      },
-      onResize: () => keepPlacesInView(true),
-      onPinDropped: (slot, lng, lat) => {
-        const label = `Pinned location (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
-        if (slot === "A") {
-          setState({
-            pinA: { lng, lat, label },
-            interactionMode: "inspect",
-          });
-        } else {
-          setState({
-            pinB: { lng, lat, label },
-            coupleMode: true,
-            interactionMode: "inspect",
-          });
-        }
-        mapController.setInteractionMode("inspect");
-        void recomputeIsochrone();
-      },
+    panelEl,
+    inspectorEl,
+    comparisonEl,
+    makeWayForDetails: () => {
+      controlPanel.closeSavedPopover(false);
+      shortlistPanel.collapse();
+      coverageBadge.closePopover();
+      tflStatusControl.closePopover();
+      if (
+        isOnePanelViewport() &&
+        (state.comparisonOpen || state.mobileSheetExpanded)
+      ) {
+        setState({
+          ...(state.comparisonOpen ? { comparisonOpen: false } : {}),
+          ...(state.mobileSheetExpanded
+            ? { mobileSheetExpanded: false }
+            : {}),
+        });
+      }
     },
-  );
+    selectHex,
+    hasShownDetails: () => getShownDetails() !== null,
+    onPinDropped: (slot, lng, lat) => {
+      const label = `Pinned location (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
+      if (slot === "A") {
+        setState({
+          pinA: { lng, lat, label },
+          interactionMode: "inspect",
+        });
+      } else {
+        setState({
+          pinB: { lng, lat, label },
+          coupleMode: true,
+          interactionMode: "inspect",
+        });
+      }
+      mapController.setInteractionMode("inspect");
+      void recomputeIsochrone();
+    },
+  });
+  const { mapController, flyTo, keepPlacesInView } = mapView;
 
   const controlPanel = new ControlPanel(panelEl, {
     onModeChange: changeMode,
@@ -1262,7 +1252,7 @@ function bootstrap(): void {
       locationSearch.setFeedback(null);
       shortlistPanel.collapse();
       // Set this again, as collapsing refreshes the old area's details.
-      destination = [place.lat, place.lng];
+      mapView.setDestination(place.lat, place.lng);
       void selectHex(h3Index);
     },
     onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => {
@@ -1633,8 +1623,7 @@ function bootstrap(): void {
   function reconcileMobileSheetsOnResize(): void {
     if (!isMobileViewport()) {
       refreshControlPanel();
-      // Check the selected area again once the map has its new size.
-      frontPanel = null;
+      mapView.checkAgain();
       return;
     }
     const comparisonActive =
@@ -2218,60 +2207,6 @@ function bootstrap(): void {
         return;
       }
     }
-  }
-
-  let resizedInFullScreen = false;
-
-  /** Keep the chosen place and workplaces clear of a panel that opens. */
-  function keepPlacesInView(resized = false): void {
-    const { selectedHexId, pinA, pinB, coupleMode } = state;
-    const comparing =
-      state.comparisonOpen && state.interactionMode === "inspect";
-    // Wait for the panel's figures, which set its final size.
-    if (state.loading || (selectedHexId !== null && !getShownDetails())) return;
-    // Leave the map alone while a full-screen comparison covers all of it, and
-    // catch up with any resize afterwards.
-    if (comparisonEl.classList.contains("comparison-panel--full")) {
-      resizedInFullScreen ||= resized;
-      return;
-    }
-    resized ||= resizedInFullScreen;
-    resizedInFullScreen = false;
-    const front = comparing
-      ? "comparison"
-      : state.mobileSheetExpanded
-        ? "filters"
-        : selectedHexId;
-    const chosen = destination;
-    destination = null;
-    const opened = front !== frontPanel || chosen !== null;
-    if (!opened && !resized) return;
-    frontPanel = front;
-    if (!isCompactViewport() || (selectedHexId === null && !comparing)) return;
-    const folded = front !== "filters";
-    const filters = panelEl.getBoundingClientRect();
-    const tray = comparisonEl.querySelector(".comparison-tray")!;
-    const area = chosen ?? (selectedHexId && cellToLatLng(selectedHexId));
-    const areas = area ? [area] : [];
-    // Zooming out for a workplace would undo the zoom to a chosen place.
-    const pins = chosen ? [] : coupleMode ? [pinA, pinB] : [pinA];
-    const workplaces = pins.map(({ lat, lng }) => [lat, lng] as const);
-    mapController.keepInView(
-      opened ? areas : [],
-      // Leave the map alone if the user had moved it away from the area.
-      opened ? workplaces : [...areas, ...workplaces],
-      {
-        top: folded ? filters.bottom : 0,
-        left: folded ? 0 : filters.right,
-        right:
-          front === selectedHexId
-            ? innerWidth - inspectorEl.getBoundingClientRect().left
-            : 0,
-        bottom: comparing
-          ? innerHeight - tray.getBoundingClientRect().top
-          : 0,
-      },
-    );
   }
 
   /**
