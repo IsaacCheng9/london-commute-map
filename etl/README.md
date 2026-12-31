@@ -16,6 +16,7 @@ The live map's data is rebuilt every Sunday by [the weekly refresh](#the-weekly-
 | [`crime build`](#street-crime) | Builds `crime.bin`, the street crime rates | No |
 | [`neighbourhood build`](#neighbourhood-data) | Builds `neighbourhood.bin` and `places.bin`: council tax, parks, shops, schools, doctors, broadband, green space, air, noise and flood risk | No |
 | [`python -m commute_etl.crowding`](#train-crowding) | Rewrites the map's file of how full TfL trains are, once a year | No |
+| [`python -m commute_etl.people`](#who-lives-nearby) | Rewrites the map's file of who lives near each area, once per census | No |
 | [`snapshot build`](#packaging-and-publishing-snapshots) | Builds and checks a whole snapshot | No |
 | [`snapshot publish`](#packaging-and-publishing-snapshots) | Checks a snapshot and uploads it to Cloudflare R2 | Cloudflare R2 |
 | [`tfl compact`](#live-tfl-data) | Merges each finished day of live train recordings into two files | Cloudflare R2 |
@@ -581,6 +582,35 @@ The figures change once a year, so they are a small file shipped with the map ([
 - Circle line trains share the Hammersmith & City line's figures, as TfL reports them together.
 - Station names are matched to the timetable's. An unknown line or station stops the command, so add it to the names at the top of `crowding.py`.
 - The DLR, Lioness and Weaver lines are left out because they mix long and short trains, and the Liberty line because it has only two trains an hour. TfL's file has no figures for trams.
+
+## Who Lives Nearby
+
+Ages, private renting and families come from the [2021 Census](https://www.nomisweb.co.uk/sources/census_2021_bulk), published by the Office for National Statistics (ONS) under the Open Government Licence. For example, 43% of people around Stratford station were in their twenties, which is more than in at least 90% of the map's areas.
+
+The figures stay the same until the next census, so they are a file shipped with the map ([`people.json`](../web/src/app/people.json)) and not part of each snapshot. The weekly refresh never downloads or rebuilds them. The file is 1.4 MB, or about 300 KB as downloaded, and the website fetches it only when someone opens an area's details or the comparison.
+
+To rebuild it, pass the full ONS Postcode Directory and the live map's `neighbourhood.bin`. The command downloads three tables (16 MB) and takes a few seconds:
+
+```bash
+uv run python -m commute_etl.people ../data/raw/ONSPD.zip ../data/neighbourhood.bin
+```
+
+| Figure | Meaning | Table |
+| --- | --- | --- |
+| `under15`, `twenties`, `thirtiesForties`, `over65` | Percentage of people aged 0 to 14, 20 to 29, 30 to 49, and 65 or over | TS007A |
+| `medianAge` | Middle age at last birthday, estimated from five-year bands | TS007A |
+| `children` | Percentage of households with dependent children | TS003 |
+| `privateRent` | Percentage of households that rent privately, from a landlord, agency, employer or relative | TS054 |
+
+- **Age groups:** ONS only gives five-year bands for areas this small, so children stop at 14 instead of 17. The groups leave out ages 15 to 19, which mix school pupils with students, and 50 to 64.
+- **Placing people:** each census output area (about 300 people) is shared evenly among the postcodes for homes that were open on Census day.
+- **Quiet areas:** a hexagon with fewer than 500 people, or 200 households for the last two figures, borrows only the number it lacks from hexagons up to two away (about 900 metres). If that isn't enough, the figure is `null` (unknown). This applies to about one in nine of the map's areas, mostly farmland, large parks and airports.
+- **Small counts:** ONS swaps some households between areas and changes small counts slightly to protect people's privacy, which is another reason to never show a share of only a few people.
+- **Lockdown:** Census day was 21 March 2021, so some students and young renters may have been counted elsewhere. Areas have also changed since, most of all where many homes were built.
+- **Comparison:** `tenths` lists the figure that each tenth of the live map's areas reaches. Rebuild the file if the map grows a lot. It already covers every area within 70 km of Charing Cross, so new ones have figures.
+- **Left out on purpose:** ethnicity, religion, health, disability, sexuality, nationality, language and benefits.
+
+`areas` lists the nine hexadecimal digits in the middle of each H3 cell, such as `194ad14d3` in `89194ad14d3ffff`, as the gap from the one before. Each list of `values` follows the same order.
 
 ## Packaging and Publishing Snapshots
 
