@@ -246,6 +246,11 @@ it("compares the new figures, with nothing for an unknown area", () => {
   );
 });
 
+it("explains a figure in the comparison that only one area has", () => {
+  const { note } = compare(OLD, { ...OLD, medianDownloadMbps: 145 });
+  expect(note).toContain(notes.median.trim());
+});
+
 it("keeps the comparison's old rows for older data", () => {
   const { row, note } = compare({ ...OLD, gigabitPct: 62 });
   expect(row("amenities")).toEqual(["Park / Shop / Gym", "3m / 2m / 6m"]);

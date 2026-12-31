@@ -32,10 +32,9 @@ export function Answer({
   const { loading, h3Index, crime } = view.details;
   const limits = describeLimits(view);
   // Wait for the area's crime, or the words would change as it arrives.
-  const standsOut =
-    !loading &&
-    areaFigures &&
-    describeArea(areaFigures, h3Index, schoolKey, crime);
+  const standsOut = loading
+    ? ""
+    : areaFigures && describeArea(areaFigures, h3Index, schoolKey, crime);
   return (
     <section className="area-answer">
       <p className="area-answer__commute">
@@ -54,6 +53,10 @@ export function Answer({
         >
           {limits.text}
         </p>
+      )}
+      {/* Keep room for it meanwhile, as most areas have a sentence. */}
+      {loading && areaFigures && (
+        <p className="area-answer__stands-out is-loading" />
       )}
       {standsOut && <p className="area-answer__stands-out">{standsOut}.</p>}
     </section>

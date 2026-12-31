@@ -1722,6 +1722,10 @@ body {
   font-size: 0.78rem;
 }
 
+.area-answer__stands-out.is-loading {
+  min-height: 2lh;
+}
+
 /* The words say the same, so keep the marks from screen readers. */
 .area-answer__limits.is-met::before {
   content: "\2713\00a0" / "";

@@ -310,11 +310,21 @@ describe("what stands out about an area", () => {
     );
   });
 
-  it("is left out if nothing stands out or is known yet", () => {
+  it("is left out if nothing stands out", () => {
     for (const figures of [plain, null, undefined]) {
       expect(answer({}, { areaFigures: figures }).standsOut).toBeUndefined();
     }
-    // Its crime isn't known while it loads, so the words could still change.
-    expect(answer({ loading: true }, { areaFigures }).standsOut).toBeUndefined();
+  });
+
+  it("keeps room for the words while the area's crime could change them", () => {
+    const waiting = answer({ loading: true }, { areaFigures });
+    expect(waiting.standsOut).toBe("");
+    expect(
+      waiting.root.querySelector(".area-answer__stands-out")?.classList,
+    ).toContain("is-loading");
+    // Nothing follows if the areas' figures never arrived.
+    expect(
+      answer({ loading: true }, { areaFigures: null }).standsOut,
+    ).toBeUndefined();
   });
 });
