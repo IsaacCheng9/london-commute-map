@@ -5401,9 +5401,13 @@ select:focus-visible {
     }
   }
 
-  /* Lift Top areas above the map key on the narrowest windows. */
+  /* Lift the closed Top areas above the map key on the narrowest windows. The
+     key goes once it opens, and the drawer would not fit above it. */
   @media (max-width: 942px) {
-    .shortlist-panel:not(.shortlist-panel--inspector-open) {
+    .shortlist-panel:not(
+        .shortlist-panel--inspector-open,
+        .shortlist-panel--expanded
+      ) {
       bottom: calc(64px + var(--map-key, 0px));
     }
   }
