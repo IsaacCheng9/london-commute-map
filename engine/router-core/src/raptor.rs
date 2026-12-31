@@ -446,11 +446,18 @@ impl<const N: usize> Labels for [Planned; N] {
     const NEVER: Self = [Planned::NEVER; N];
     #[inline]
     fn finish(&mut self, at: u16, end: u16, stop: u16) {
+        let mut fewer = Planned::NEVER;
         for label in self {
             // Nobody rides on just to arrive in the minutes that rank higher.
             if label.arrive() >= end || (at..EARLY).contains(&label.arrive()) {
                 *label = Planned::new(end, stop, NO_RIDE);
             }
+            // That can leave a journey with fewer rides ranked first, which
+            // people allowed more rides can take too.
+            if fewer.arrive() < label.arrive() {
+                *label = fewer;
+            }
+            fewer = *label;
         }
     }
     #[inline]

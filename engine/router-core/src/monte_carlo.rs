@@ -619,8 +619,9 @@ pub fn run_monte_carlo(
     }
 }
 
-/// Rank a journey by its minutes from door to door. Between equal ones, prefer
-/// the last to reach work or the first to leave it, as the search does.
+/// Rank a journey by its real minutes from door to door. Unlike the search,
+/// leave out any wait before the 30 minutes that people choose from. Between
+/// equal ones, prefer the last to reach work or the first to leave it.
 fn rank_journey(mins: u16, station_id: u16, run: &RaptorResult) -> (u16, u16) {
     (mins, run.tie_rank(station_id))
 }

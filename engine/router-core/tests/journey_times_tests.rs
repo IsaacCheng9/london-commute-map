@@ -20,13 +20,14 @@ const NETWORKS: u16 = 60;
 /// Check many more networks where that takes no slow search.
 const DELAY_FREE_NETWORKS: u16 = 2_500;
 const STOPS: u16 = 8;
-/// Time by which to arrive, or from which to leave. Every trip in the made-up
-/// timetables runs close enough to it that no limit of the engine's changes an
+/// Time by which to arrive, or from which to leave. Every trip that the slow
+/// search tries runs close enough to it that no limit of the engine's changes an
 /// answer.
 const TIME: u16 = 500;
 
 /// Build a small network with loops, skipped stops, and walks of 1 to 6 minutes.
-fn build_random_network(rng: &mut Xoshiro256StarStar) -> Timetable {
+/// With `has_far_trains`, start some up to four hours from the chosen time.
+fn build_random_network(rng: &mut Xoshiro256StarStar, has_far_trains: bool) -> Timetable {
     let mut builder = TimetableBuilder::new();
     for stop in 0..STOPS {
         builder.add_stop(format!("Stop {stop}"));
@@ -57,7 +58,11 @@ fn build_random_network(rng: &mut Xoshiro256StarStar) -> Timetable {
         let mode = modes[usize::from(rng.next_bounded_u16(4))];
         let id = builder.add_route(format!("Route {route}"), mode, route, stops.clone());
         for _ in 0..=rng.next_bounded_u16(5) {
-            let mut at = TIME - 45 + rng.next_bounded_u16(58);
+            let mut at = if has_far_trains && rng.next_bounded_u16(3) == 0 {
+                TIME - 240 + rng.next_bounded_u16(480)
+            } else {
+                TIME - 45 + rng.next_bounded_u16(58)
+            };
             let (mut arrivals, mut departures) = (Vec::new(), Vec::new());
             for i in 0..stops.len() {
                 if i > 0 && i + 1 < stops.len() && rng.next_bounded_u16(6) == 0 {
@@ -206,7 +211,7 @@ fn journeys_match_a_slow_exact_search() {
     let mut rng = Xoshiro256StarStar::seed_from_u64(7);
     let (mut reached, mut delayed, mut missed) = (0, 0, 0);
     for _ in 0..NETWORKS {
-        let tt = build_random_network(&mut rng);
+        let tt = build_random_network(&mut rng, false);
         let work = rng.next_bounded_u16(STOPS);
         let delays: Vec<u16> = (0..tt.num_trips())
             .map(|_| match rng.next_bounded_u16(10) {
@@ -524,6 +529,37 @@ fn nobody_waits_or_rides_on_to_arrive_within_the_half_hour() {
 }
 
 #[test]
+fn allowing_more_rides_never_mixes_two_journeys() {
+    let mut builder = TimetableBuilder::new();
+    let [work, near, home] = ["Work", "Near", "Home"].map(|name| builder.add_stop(name));
+    builder.add_transfer(work, near, 6);
+    for (stops, times) in [
+        (vec![work, near], vec![550, 553]),
+        (vec![work, near, home], vec![600, 602, 620]),
+    ] {
+        let line = builder.add_route("Line", TransitMode::Bus, 1, stops);
+        let profile = NO_DELAY_PROFILE;
+        builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+    }
+    let tt = builder.build().unwrap();
+    let target = [work];
+    for max_rounds in 1..=DEFAULT_MAX_ROUNDS {
+        // Walking to Near would mean leaving at 596, to board the same bus.
+        let query = RaptorQuery {
+            max_rounds,
+            ..RaptorQuery::depart_after(&target, 540, WINDOW_WEEKDAY_AM)
+        };
+        let planned = run_raptor(&tt, &query).unwrap();
+        let home = usize::from(home);
+        assert_eq!(
+            (planned.departures[home], planned.durations[home]),
+            (600, 20),
+            "{max_rounds} rides"
+        );
+    }
+}
+
+#[test]
 fn a_journey_that_arrives_early_does_not_count_the_wait() {
     // Trains reach the office at 08:43 and 09:13, like a half-hourly line.
     let mut builder = TimetableBuilder::new();
@@ -616,7 +652,7 @@ fn a_day_without_delays_goes_as_planned() {
         delay_quantiles_s: vec![],
     };
     for network in 0..DELAY_FREE_NETWORKS {
-        let tt = build_random_network(&mut rng);
+        let tt = build_random_network(&mut rng, network % 2 == 1);
         let target = [rng.next_bounded_u16(STOPS)];
         for mode in [QueryMode::ArriveBy, QueryMode::DepartAfter] {
             for max_rounds in 1..=DEFAULT_MAX_ROUNDS {
