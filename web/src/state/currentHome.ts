@@ -28,9 +28,11 @@ export function parsePounds(
   text: string,
   max: number,
 ): number | null | undefined {
-  const digits = text.replace(/[\s,\u00a3]/g, "");
-  if (digits === "") return null;
-  const gbp = /^\d+(\.\d{1,2})?$/.test(digits) ? Number(digits) : NaN;
+  const typed = text.replace(/[\s\u00a3]/g, "");
+  if (typed === "") return null;
+  // Allow commas between thousands only, as "100,00" may mean 100.
+  const isPrice = /^(\d+|\d{1,3}(,\d{3})+)(\.\d{1,2})?$/.test(typed);
+  const gbp = isPrice ? Number(typed.replaceAll(",", "")) : NaN;
   return gbp <= max ? gbp : undefined;
 }
 

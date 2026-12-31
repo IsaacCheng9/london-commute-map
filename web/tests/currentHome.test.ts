@@ -101,6 +101,10 @@ describe("current home storage", () => {
       ["-5", undefined],
       ["1e3", undefined],
       ["1200pcm", undefined],
+      ["10,000.50", 10000.5],
+      ["100,00", undefined],
+      ["12,50", undefined],
+      ["1250,", undefined],
     ] as const) {
       expect(parseHousingGbp(text), text).toBe(gbp);
     }
