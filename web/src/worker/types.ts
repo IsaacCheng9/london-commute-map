@@ -761,12 +761,30 @@ export interface HexExplanation {
   readonly reliabilityNotice: string;
 }
 
+/** When to leave work for the last train home on one ordinary weeknight. */
+export interface LastTrain {
+  /** Minutes past midnight, which go over 1440 after the next midnight. */
+  readonly leaveMins: number;
+  /** Longest gap between trains after midnight, if they run all night. */
+  readonly nightGapMins?: number;
+}
+
+/** The settings that decide which trains someone can take home. */
+export interface LastTrainSearch {
+  readonly pin: PinInput;
+  readonly accessMode: AccessMode;
+  readonly maxAccessMins: number;
+  readonly maxChanges: MaxChanges;
+  readonly includeHighSpeed: boolean;
+}
+
 /** What the cycling, crime and neighbourhood files let the page offer. */
 export interface SnapshotExtras {
   readonly hasCycles?: boolean;
   readonly hasCrime?: boolean;
   /** Whether the snapshot can name the places behind walking times. */
   readonly hasPlaces?: boolean;
+  readonly hasLateTrains?: boolean;
   readonly areaFigures?: AreaFigures;
 }
 
@@ -826,6 +844,12 @@ export type WorkerRequest =
       readonly type: "NEAREST_PLACES";
       readonly requestId: number;
       readonly h3Indexes: readonly string[];
+    }
+  | {
+      readonly type: "LAST_TRAINS";
+      readonly requestId: number;
+      readonly h3Indexes: readonly string[];
+      readonly search: LastTrainSearch;
     };
 
 export type WorkerResponse =
@@ -875,6 +899,11 @@ export type WorkerResponse =
       readonly type: "NEAREST_PLACES_RESULT";
       readonly requestId: number;
       readonly places: Readonly<Record<string, NearestPlaces>>;
+    }
+  | {
+      readonly type: "LAST_TRAINS_RESULT";
+      readonly requestId: number;
+      readonly lastTrains: Readonly<Record<string, LastTrain | undefined>>;
     }
   | {
       readonly type: "ERROR";

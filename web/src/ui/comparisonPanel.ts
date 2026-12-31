@@ -7,6 +7,7 @@ import {
   RELIABILITY_MODES,
   SATURDAY_HOME_LABEL,
   formatQuickTripLabel,
+  formatClockMins,
   formatCommuteMins,
   formatReliabilityLabel,
   formatRentBedroomMetricLabel,
@@ -21,6 +22,7 @@ import {
   type EngineSource,
   type HexCommuteCell,
   type HexExplanation,
+  type LastTrain,
   type NearestPlaces,
   type PinInput,
   type QuickTripPlaceTime,
@@ -61,6 +63,7 @@ import {
 import { buildPropertyLinks } from "./propertyLinks";
 import { DEFAULT_OFFICE_DAYS } from "./officeDays";
 import { DEFAULT_RAILCARD, type Railcard } from "./railcard";
+import { roundLastTrain } from "./lastTrainLine";
 import { formatPlaceMins, placeFigure, showPlaces } from "./placeFigure";
 import { describeSchool, type SchoolTrigger } from "./schoolOptions";
 import {
@@ -89,6 +92,7 @@ export interface ComparisonPanelHandlers {
   readonly schoolTrigger?: SchoolTrigger;
   readonly travelMenus?: TravelMenus;
   readonly getPlaces?: (h3Index: string) => NearestPlaces | undefined;
+  readonly getLastTrain?: (h3Index: string) => LastTrain | undefined;
 }
 
 export interface ComparisonPanelViewState {
@@ -112,7 +116,7 @@ export interface ComparisonPanelViewState {
   readonly loading: boolean;
   readonly engineSource: EngineSource;
   /** The only rows that changed, so that the rest can stay in place. */
-  readonly only?: "home" | "quickTrips";
+  readonly only?: "home" | "last-train" | "quickTrips";
   readonly quickTripPlaces?: readonly PinInput[];
   readonly schoolKey?: SchoolKey;
   readonly officeDays?: number;
@@ -779,7 +783,7 @@ export class ComparisonPanel {
     const access = view.only === "quickTrips"
       ? this.tableWrapEl.querySelector('[data-metric="access"]')
       : null;
-    const swaps = view.only === "home" ? ["home"] : [];
+    const swaps = view.only && view.only !== "quickTrips" ? [view.only] : [];
     const keepRows = access !== null || swaps.length > 0;
     let focusedButton: HTMLElement | undefined;
     const cellMap = new Map<string, HexCommuteCell>();
@@ -1759,6 +1763,25 @@ export class ComparisonPanel {
       }
 
       tbody.append(tr);
+    }
+
+    const lastTrains = entries.map(({ hexId }) => this.handlers.getLastTrain?.(hexId));
+    if (lastTrains.some(Boolean)) {
+      const from = view.coupleMode ? ` from ${view.pinALabel}` : "";
+      const row = this.buildCostRow(
+        view,
+        entries,
+        "last-train",
+        `Last weeknight train home${from}`,
+        lastTrains.map((train) => {
+          if (!train) return null;
+          if (train.nightGapMins) return { text: "All night", rank: -Number.MAX_VALUE };
+          const mins = roundLastTrain(train);
+          return { text: formatClockMins(mins), rank: -mins };
+        }),
+      );
+      explain(row.querySelector("th")!, notes.lastTrain);
+      tbody.append(row);
     }
 
     // 4. Access & Modes row.

@@ -9531,10 +9531,19 @@ describe("Best match weights, export, and saved searches integration", () => {
     return settle();
   };
 
+  let lastTrainRequests: Extract<WorkerRequest, { type: "LAST_TRAINS" }>[] = [];
+  beforeEach(() => {
+    lastTrainRequests = [];
+  });
+
   /** Answer every request for area details, and return those for names. */
   async function answerDetails() {
     const asked: Extract<WorkerRequest, { type: "NEAREST_PLACES" }>[] = [];
     while (requests.length > 0) {
+      if (requests[0]!.type === "LAST_TRAINS") {
+        lastTrainRequests.push(next("LAST_TRAINS"));
+        continue;
+      }
       if (requests[0]!.type === "NEAREST_PLACES") {
         asked.push(next("NEAREST_PLACES"));
         continue;
@@ -9575,6 +9584,38 @@ describe("Best match weights, export, and saved searches integration", () => {
     });
     await settle();
   }
+
+  it("asks for last trains home once, and never shows one from old settings", async () => {
+    window.history.replaceState(null, "", `/?hex=${h3Index}`);
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm", hasLateTrains: true });
+    await route("wasm", [h3Index]);
+    await answerDetails();
+    const line = el("#inspector-card .last-train");
+    expect(line.hidden).toBe(true);
+    const asked = lastTrainRequests.at(-1)!;
+    expect(asked).toMatchObject({ h3Indexes: [h3Index], search: { maxAccessMins: 30 } });
+    const lastTrains = { [h3Index]: { leaveMins: 1476 } };
+    await reply({ type: "LAST_TRAINS_RESULT", requestId: asked.requestId, lastTrains });
+    await settle();
+    expect(line.textContent).toBe("Last weeknight train home: leave by about 00:35");
+
+    // A redraw keeps the time without asking again.
+    const count = lastTrainRequests.length;
+    await chooseBedrooms("2-bed");
+    expect(line.hidden).toBe(false);
+    expect(lastTrainRequests).toHaveLength(count);
+
+    // A new limit on changes hides it until the new answer arrives.
+    const changes = el("#max-changes-select") as HTMLSelectElement;
+    changes.value = "0";
+    changes.dispatchEvent(new Event("change"));
+    await route("wasm", [h3Index]);
+    await answerDetails();
+    expect(line.hidden).toBe(true);
+    expect(lastTrainRequests.at(-1)!.search.maxChanges).toBe(0);
+  });
 
   it("asks for the names of places once, and adds them without a redraw", async () => {
     const last = (await openWithPlaces()).at(-1)!;

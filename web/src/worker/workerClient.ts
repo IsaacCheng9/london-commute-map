@@ -7,6 +7,8 @@ import type {
   HexExplanation,
   IsochroneRequest,
   IsochroneResponse,
+  LastTrain,
+  LastTrainSearch,
   MaxChanges,
   NearestPlaces,
   PinInput,
@@ -153,6 +155,9 @@ export class RouterWorkerClient {
   private readonly placesSeq = new LatestWinsSequencer<
     Readonly<Record<string, NearestPlaces>>
   >();
+  private readonly lastTrainsSeq = new LatestWinsSequencer<
+    Readonly<Record<string, LastTrain | undefined>>
+  >();
   private readonly busesReadyListeners = new Set<(available: boolean) => void>();
   private extrasReadyListener?: ExtrasReadyListener;
 
@@ -290,6 +295,17 @@ export class RouterWorkerClient {
     return promise;
   }
 
+  /** Find areas' last trains home, loading the late timetable if needed. */
+  public lastTrains(
+    h3Indexes: readonly string[],
+    search: LastTrainSearch,
+  ): Promise<Readonly<Record<string, LastTrain | undefined>>> {
+    const requestId = this.allocateId();
+    const promise = this.lastTrainsSeq.enqueue(requestId);
+    this.worker.postMessage({ type: "LAST_TRAINS", requestId, h3Indexes, search });
+    return promise;
+  }
+
   /** Set what to do once the files left out of the first map are ready. */
   public onExtrasReady(listener: ExtrasReadyListener): void {
     this.extrasReadyListener = listener;
@@ -319,6 +335,7 @@ export class RouterWorkerClient {
     this.homeSeq.clear(err);
     this.quickTripsSeq.clear(err);
     this.placesSeq.clear(err);
+    this.lastTrainsSeq.clear(err);
   }
 
   private allocateId(): number {
@@ -344,6 +361,7 @@ export class RouterWorkerClient {
               : {}),
             ...(message.hasHighSpeed ? { hasHighSpeed: true } : {}),
             ...(message.hasPlaces ? { hasPlaces: true } : {}),
+            ...(message.hasLateTrains ? { hasLateTrains: true } : {}),
             ...(message.extrasLoading ? { extrasLoading: true } : {}),
             ...(message.hasCrime !== undefined
               ? { hasCrime: message.hasCrime }
@@ -398,6 +416,11 @@ export class RouterWorkerClient {
         return;
       }
 
+      case "LAST_TRAINS_RESULT": {
+        this.lastTrainsSeq.resolve(message.requestId, message.lastTrains);
+        return;
+      }
+
       case "ERROR": {
         const err = new Error(message.message);
         const initEntry = this.initPending.get(message.requestId);
@@ -414,6 +437,7 @@ export class RouterWorkerClient {
         this.homeSeq.reject(message.requestId, err);
         this.quickTripsSeq.reject(message.requestId, err);
         this.placesSeq.reject(message.requestId, err);
+        this.lastTrainsSeq.reject(message.requestId, err);
       }
     }
   }

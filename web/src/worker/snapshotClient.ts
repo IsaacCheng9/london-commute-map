@@ -193,6 +193,8 @@ export interface SnapshotManifest
   readonly delayProfiles: number;
   /** SHA-256 of places.bin in hexadecimal, if the snapshot has one. */
   readonly placesSha256?: string;
+  /** Whether the snapshot has timetable_late.bin. */
+  readonly hasLateTrains?: boolean;
   readonly rentTrends?: ReadonlyMap<string, RentTrend>;
   /** H3 cell of each rail station, in the order of the walk table. */
   readonly stationAreas?: readonly string[];
@@ -1044,6 +1046,7 @@ export function parseSnapshotManifest(raw: unknown): SnapshotManifest {
     delayProfiles,
     ...flags,
     ...(placesSha256 !== undefined ? { placesSha256 } : {}),
+    ...(raw.hasLateTrains === true ? { hasLateTrains: true } : {}),
     ...(rentTrends ? { rentTrends } : {}),
     ...(Array.isArray(stationAreas) ? { stationAreas } : {}),
     ...(isPlainObject(compactFiles)
@@ -1105,7 +1108,7 @@ async function fetchBinaryAsset(
  * Fetch a file's compact copy and restore it, or fetch the original if there
  * is no copy or it isn't from the manifest's snapshot. Throw if neither is.
  */
-async function fetchCompactAsset(
+export async function fetchCompactAsset(
   url: string,
   manifest:
     | SnapshotManifest

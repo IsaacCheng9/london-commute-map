@@ -360,7 +360,7 @@ describe("quick trips in the app", () => {
         });
         await handle(request);
         await Promise.resolve();
-      } else if (request.type !== "SET_WALK_SPEED") {
+      } else if (request.type === "EXPLAIN_HEX") {
         const { requestId } = request;
         const { quickTrips, ...details } = engine.explainHex(
           request.h3Index,

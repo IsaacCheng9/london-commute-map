@@ -99,6 +99,8 @@ import {
   type AreaRoutesRequest,
   type AreaTravel,
   type HexExplanation,
+  type LastTrain,
+  type LastTrainSearch,
   type MaxChanges,
   type NearestPlaces,
   type OfficeHub,
@@ -276,6 +278,9 @@ function bootstrap(): void {
   let extrasLoading = false;
   let hasPlaces = false;
   let placesRequest = "";
+  const lastTrains = new Map<string, LastTrain | undefined>();
+  let hasLateTrains = false;
+  let lastTrainsRequest = "";
   let homeRequest = "";
   let frontPanel: string | null = null;
   let destination: readonly [number, number] | null = null;
@@ -792,6 +797,8 @@ function bootstrap(): void {
     void refreshTotals();
   };
   const getPlaces = (h3Index: string) => nearestPlaces.get(h3Index);
+  const getLastTrain = (h3Index: string) =>
+    lastTrains.get(getLastTrainKey(h3Index));
   let newPlace = false;
   const flatDialog = new FlatDialog({
     onSave: (flat, opened) => {
@@ -860,6 +867,7 @@ function bootstrap(): void {
     },
     changeMode,
     flatsHere.root,
+    getLastTrain,
   );
 
   const bannerHost = mapEl.parentElement ?? document.body;
@@ -994,6 +1002,7 @@ function bootstrap(): void {
     schoolTrigger: createSchoolOptions(getSchoolKey, onSchoolChange),
     travelMenus: createTravelMenus(onTravelChange),
     getPlaces,
+    getLastTrain,
     onRestoreFocus: () => {
       if (!isMobileViewport()) {
         return false;
@@ -2205,7 +2214,7 @@ function bootstrap(): void {
   }
 
   function refreshComparisonPanel(
-    only?: "home" | "quickTrips",
+    only?: "home" | "last-train" | "quickTrips",
   ): void {
     const mapPickActive = state.interactionMode !== "inspect";
     const visible = countCompared() > 0 && !mapPickActive;
@@ -2395,13 +2404,51 @@ function bootstrap(): void {
     refreshControlPanel(only);
   }
 
-  /** Name the places near these areas, without redrawing what is on screen. */
-  async function loadNearestPlaces(): Promise<void> {
-    // Ask for every area shown, because a new request replaces the last one.
-    const ids = [
+  /** List every area shown, because a new request replaces the last one. */
+  function getDetailedHexIds(): readonly string[] {
+    return [
       ...(state.explanation ? [state.explanation.h3Index] : []),
       ...(state.comparisonOpen ? getComparedHexIds() : []),
-    ].filter((id) => !nearestPlaces.has(id));
+    ];
+  }
+
+  function getLastTrainSearch(): LastTrainSearch {
+    const { accessMode, maxAccessMins, maxChanges, includeHighSpeed } = state;
+    return { pin: state.pinA, accessMode, maxAccessMins, maxChanges, includeHighSpeed };
+  }
+
+  /** Tie an answer to its settings, so that an old one is never shown. */
+  function getLastTrainKey(h3Index: string): string {
+    return JSON.stringify([h3Index, state.walkSpeed, getLastTrainSearch()]);
+  }
+
+  /** Find these areas' last trains home, without redrawing the rest. */
+  async function loadLastTrains(): Promise<void> {
+    const ids = getDetailedHexIds().filter(
+      (id) => !lastTrains.has(getLastTrainKey(id)),
+    );
+    const keys = ids.map(getLastTrainKey);
+    const request = keys.join();
+    if (!hasLateTrains || !request || request === lastTrainsRequest) return;
+    lastTrainsRequest = request;
+    try {
+      workerClient.setWalkSpeed(state.walkSpeed);
+      const found = await workerClient.lastTrains(ids, getLastTrainSearch());
+      ids.forEach((id, index) => lastTrains.set(keys[index]!, found[id]));
+      lastTrainsRequest = "";
+    } catch (error) {
+      // Leave the time out, and ask again the next time a panel is drawn.
+      if (!(error instanceof SupersededRequestError)) lastTrainsRequest = "";
+      return;
+    }
+    inspectorCard.showLastTrain();
+    if (state.comparisonOpen) refreshComparisonPanel("last-train");
+  }
+
+  /** Name the places near these areas, without redrawing what is on screen. */
+  async function loadNearestPlaces(): Promise<void> {
+    void loadLastTrains();
+    const ids = getDetailedHexIds().filter((id) => !nearestPlaces.has(id));
     const request = ids.join();
     if (!hasPlaces || !request || request === placesRequest) return;
     placesRequest = request;
@@ -2923,6 +2970,7 @@ function bootstrap(): void {
   function useExtras(extras: SnapshotExtras): void {
     extrasLoading = false;
     hasPlaces = Boolean(extras.hasPlaces);
+    hasLateTrains = Boolean(extras.hasLateTrains);
     const hasCycles = extras.hasCycles ?? state.hasCycles;
     const hasCrime = extras.hasCrime ?? state.hasCrime;
     const areaFigures = extras.areaFigures ?? null;
