@@ -8,10 +8,14 @@ import { MODE_LABELS } from "./areaDetails/journeyText";
  * `<rect>`, which the print styles' `height: auto` would flatten.
  */
 const DRAWINGS: Readonly<Record<TransitMode, ReactNode>> = {
+  // The front of a train, on track running towards you.
   national_rail: (
     <>
-      <path d="M5.5 1.5h5A2.5 2.5 0 0 1 13 4v5.5a2.5 2.5 0 0 1-2.5 2.5h-5A2.5 2.5 0 0 1 3 9.5V4a2.5 2.5 0 0 1 2.5-2.5z" />
-      <path d="M3 7h10M5.5 9.5h.01M10.5 9.5h.01M5 12l-1.5 2.5M11 12l1.5 2.5" />
+      <Solid d="M5 .5h6a2.6 2.6 0 0 1 2.6 2.6v7.2H2.4V3.1A2.6 2.6 0 0 1 5 .5zM4.1 5.8h7.8V3.4a1.3 1.3 0 0 0-1.3-1.3H5.4a1.3 1.3 0 0 0-1.3 1.3zM4 8a.9.9 0 1 0 1.8 0 .9.9 0 1 0-1.8 0zM10.2 8a.9.9 0 1 0 1.8 0 .9.9 0 1 0-1.8 0z" />
+      <path
+        d="M4.4 11.4l-2.2 3.8M11.6 11.4l2.2 3.8M3.6 13.3h8.8"
+        strokeWidth="1.4"
+      />
     </>
   ),
   // The domed front of a Tube train, with its middle door.
@@ -47,19 +51,20 @@ const DRAWINGS: Readonly<Record<TransitMode, ReactNode>> = {
   bus: (
     <Solid d="M4 .3h8a1.7 1.7 0 0 1 1.7 1.7v5h1.8v3.4h-1.8V14h-.9v1.8h-2.6V14H5.8v1.8H3.2V14h-.9v-3.6H.5V7h1.8V2A1.7 1.7 0 0 1 4 .3zM4 2v3h8V2zM4 7.2v3.2h8V7.2zM4 12.2a.8.8 0 0 0 1.6 0 .8.8 0 0 0-1.6 0zM10.4 12.2a.8.8 0 0 0 1.6 0 .8.8 0 0 0-1.6 0z" />
   ),
-  // A tram under its wire.
+  // A long, low tram with its power arm up, on rails set into the road.
   tram: (
     <>
-      <Solid d="M2.5 4.5h11L15 9v3.5H1V9zM3.6 6l-.8 2.7h4V6zM8.4 6v2.7h4.8L12.4 6z" />
-      <path d="M1 1h14M10 1L7 4.5" />
-      <path d="M4.5 14h.01M11.5 14h.01" strokeWidth="2.6" />
+      <Solid d="M4 5h8c2.2 0 3.3 2 3.8 4.6v3.2H.2V9.6C.7 7 1.8 5 4 5zM2 9.6h3v-3H4c-1 0-1.6 1.2-2 3zM6.2 6.6v3h1.2v-3zM8.6 6.6v3h1.2v-3zM14 9.6c-.4-1.8-1-3-2-3h-1v3z" />
+      <path d="M8 5L5.6 3.2l2.8-2" strokeWidth="1.2" />
+      <path d="M.9 15h3M6.5 15h3M12.1 15h3" strokeWidth="1.4" />
     </>
   ),
+  // A fast ferry with its wheelhouse on top.
   river_bus: (
     <>
-      <Solid d="M1 8.5h14l-2 4H3zM4.5 4.5h7v3h-7z" />
+      <Solid d="M6.2 1h4l1.2 2.6h1l2.2 4.6h1.2L14 12.4H2L.4 8.2h1V3.6h4.8zM3 5.2v2.2h2V5.2zM6.4 5.2v2.2h2V5.2zM9.8 5.2v2.2h2.4l-1-2.2z" />
       <path
-        d="M8 1.5v3M1 15c1.2 0 1.2-.8 2.4-.8s1.2.8 2.3.8 1.2-.8 2.3-.8 1.2.8 2.3.8 1.2-.8 2.3-.8 1.2.8 2.4.8"
+        d="M1 15c1.2 0 1.2-.8 2.4-.8s1.2.8 2.3.8 1.2-.8 2.3-.8 1.2.8 2.3.8 1.2-.8 2.3-.8 1.2.8 2.4.8"
         strokeWidth="1.3"
       />
     </>
