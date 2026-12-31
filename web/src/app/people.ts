@@ -16,11 +16,14 @@ export type PeopleKey =
 
 export interface PeopleFigure {
   readonly value: number;
-  /** At least this percentage of the map's areas have a lower figure. */
+  /** At least this percentage of the map's areas with a figure have a lower one. */
   readonly moreThanPct: number;
 }
 
-/** Figures for one area, without any that rest on too few people. */
+/**
+ * Figures for one area, without any that rest on too few people. Describe them
+ * as nearby, because a quiet area borrows people from its neighbours.
+ */
 export type PeopleNearby = Readonly<Partial<Record<PeopleKey, PeopleFigure>>>;
 export type PeopleLookup = (h3Index: string) => PeopleNearby;
 
@@ -31,7 +34,7 @@ interface PeopleFile {
     Record<
       PeopleKey,
       {
-        /** The figure that each tenth of the map's areas reaches. */
+        /** What each tenth of the map's areas with a figure reaches. */
         readonly tenths: readonly number[];
         readonly values: readonly (number | null)[];
       }

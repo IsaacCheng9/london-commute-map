@@ -585,7 +585,7 @@ The figures change once a year, so they are a small file shipped with the map ([
 
 ## Who Lives Nearby
 
-Ages, private renting and families come from the [2021 Census](https://www.nomisweb.co.uk/sources/census_2021_bulk), published by the Office for National Statistics (ONS) under the Open Government Licence. For example, 43% of people around Stratford station were in their twenties, which is more than in at least 90% of the map's areas.
+Ages, private renting and families come from the [2021 Census](https://www.nomisweb.co.uk/sources/census_2021_bulk), published by the Office for National Statistics (ONS) under the Open Government Licence. For example, 43% of people around Stratford station were in their twenties, which is more than in at least 90% of the map's areas with a figure.
 
 The figures stay the same until the next census, so they are a file shipped with the map ([`people.json`](../web/src/app/people.json)) and not part of each snapshot. The weekly refresh never downloads or rebuilds them. The file is 1.4 MB, or about 300 KB as downloaded, and the website fetches it only when someone opens an area's details or the comparison.
 
@@ -607,7 +607,7 @@ uv run python -m commute_etl.people ../data/raw/ONSPD.zip ../data/neighbourhood.
 - **Quiet areas:** a hexagon with fewer than 500 people, or 200 households for the last two figures, borrows only the number it lacks from hexagons up to two away (about 900 metres). If that isn't enough, the figure is `null` (unknown). This applies to about one in nine of the map's areas, mostly farmland, large parks and airports.
 - **Small counts:** ONS swaps some households between areas and changes small counts slightly to protect people's privacy, which is another reason to never show a share of only a few people.
 - **Lockdown:** Census day was 21 March 2021, so some students and young renters may have been counted elsewhere. Areas have also changed since, most of all where many homes were built.
-- **Comparison:** `tenths` lists the figure that each tenth of the live map's areas reaches. Rebuild the file if the map grows a lot. It already covers every area within 70 km of Charing Cross, so new ones have figures.
+- **Comparison:** `tenths` lists the figure that each tenth of the live map's areas with a figure reaches, so areas without one don't count. Rebuild the file if the map grows a lot. It already covers every area within 70 km of Charing Cross, so new ones have figures.
 - **Left out on purpose:** ethnicity, religion, health, disability, sexuality, nationality, language and benefits.
 
 `areas` lists the nine hexadecimal digits in the middle of each H3 cell, such as `194ad14d3` in `89194ad14d3ffff`, as the gap from the one before. Each list of `values` follows the same order.
