@@ -184,7 +184,12 @@ function describeGroups(state: AppState, flats: number): string[] {
         : maxChanges === 0
           ? "Direct only"
           : `Up to ${count(maxChanges, "change")}`,
-      state.hasBuses && (state.includeBuses ? "with buses" : "no buses"),
+      state.hasBuses &&
+        (!state.includeBuses
+          ? "no buses"
+          : state.busesLoading
+            ? "buses loading"
+            : "with buses"),
       state.hasHighSpeed && !state.includeHighSpeed && "no high-speed trains",
       state.showTransitLines && "lines on the map",
     ),
@@ -637,7 +642,7 @@ export class ControlPanel {
     this.sheetBody = document.createElement("div");
     this.sheetBody.className = "control-panel__body";
 
-    // Section 1: Reliability Horizon
+    // When you travel
     const reliabilitySection = document.createElement("section");
     reliabilitySection.className = "panel-section";
     const relHeading = document.createElement("h2");
@@ -707,7 +712,7 @@ export class ControlPanel {
 
     reliabilitySection.append(relHeading, timeRow, this.tripNoteEl, modePills);
 
-    // Section 2: Workplace & Second Workplace
+    // Where you work
     const hubsSection = document.createElement("section");
     hubsSection.className = "panel-section";
 
@@ -819,7 +824,7 @@ export class ControlPanel {
     );
     this.flats = handlers.flats && new FlatsSection(handlers.flats);
 
-    // Section 3: Commute & Rent Filters
+    // Your limits
     const filterSection = document.createElement("section");
     filterSection.className = "panel-section";
     const filterHeading = document.createElement("h2");

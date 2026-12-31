@@ -1105,8 +1105,13 @@ body {
   white-space: nowrap;
 }
 
+/* Put the buttons below their label once large text needs the space. */
+.inline-control-row:has(.segmented-control) {
+  flex-wrap: wrap;
+}
+
 .inline-control-row .segmented-control {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   margin-top: 0;
 }
@@ -1239,7 +1244,7 @@ body {
 
 .segmented-control--access {
   grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-columns: minmax(min-content, 1fr);
   grid-template-columns: none;
   gap: 3px;
   border: 1px solid var(--border-hairline);
@@ -1247,10 +1252,8 @@ body {
 }
 
 .segmented-control--access .segmented-control__btn {
-  padding: 4px 4px;
+  padding: 4px 1px;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 

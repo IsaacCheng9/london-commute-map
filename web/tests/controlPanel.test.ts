@@ -1430,9 +1430,14 @@ describe("ControlPanel mobile bottom sheet", () => {
       "Home set, 2 quick trips",
     ]);
     const drive = { accessMode: "drive", maxAccessMins: 20 } as const;
+    expect(lines({ parkingGbp: 12 })[0]).toBe("Walk, up to 30 min");
     expect(lines(drive)[0]).toBe("Drive, up to 20 min");
     expect(lines({ ...drive, parkingGbp: 12 })[0]).toBe(
       "Drive, up to 20 min, \u00a312 a day parking",
+    );
+    // The map has no buses on it until their file arrives.
+    expect(lines({ hasBuses: true, busesLoading: true })[1]).toBe(
+      "Any number of changes, buses loading",
     );
     // Do not mention what the data has none of.
     expect(
