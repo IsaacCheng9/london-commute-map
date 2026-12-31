@@ -585,7 +585,7 @@ Drop `--dry-run` to upload.
 - Files go to `<prefix>/<snapshotId>/`, which browsers keep, and with `--update-latest` also to `<prefix>/latest/`, which they check again after 5 minutes. The website reads `latest/`.
 - Files are stored compressed, so `curl` needs `--compressed`. `places.bin` is a gzip file already.
 - If the snapshot lacks an optional file, publishing deletes any copy of it already there.
-- **To go back to an older snapshot**, publish its folder again with `--update-latest`. Don't copy files over `latest/` yourself, as that leaves compact copies that don't match.
+- **To go back to an older snapshot**, publish its folder again with `--update-latest`. Don't copy files over `latest/` yourself, as that leaves compact copies that don't match. The hosting guide says how to [download a snapshot and stop the next refresh replacing it](../docs/hosting.md#7-journey-times-against-tfl).
 
 ### Compact Copies
 
@@ -593,7 +593,7 @@ Publishing also uploads compact copies of the timetable, walking, cycling, drivi
 
 - `compactFiles` in the published `manifest.json` lists, for each original, its SHA-256 and the steps that restore it: `[start, end, width, back]` means that each `width`-byte value between two positions is a difference from the value `back` bytes before it. [`compact.py`](src/commute_etl/compact.py) writes the copies, and [`compactFiles.ts`](../web/src/worker/compactFiles.ts) restores them.
 - The originals go up first, then `manifest.json`, then the compact copies. While `latest/` is being replaced, or if publishing stops half-way, the manifest therefore always matches the original or the compact copy of each of these files, and the website uses that one. `rents.bin`, `crime.bin` and `neighbourhood.bin` have no copy and aren't checked against the manifest. They list their figures by area, so a newer one can lack an area but can't give it another area's figure.
-- If the browser holds an older manifest than the files, the core files fail their check. As after any failure to start, the website then loads all the data once more without its cache. Buses and cycling load later, so they stay off until the page is reloaded after the manifest's 5 minutes.
+- If the browser holds an older manifest than the files, the core files fail their check. The website then loads all the data once more without its cache. Buses and cycling load later, so they stay off until the page is reloaded after the manifest's 5 minutes.
 - Keep publishing the originals. Older versions of the site and anything that reads the files directly need them, and the website uses them when a compact copy is missing or doesn't match.
 
 ### The Weekly Refresh

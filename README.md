@@ -20,6 +20,7 @@ Most commute maps assume that every train runs on time. This one also shows what
 
 - Search for your workplace, choose one of seven office areas or pick a point on the map
 - Add a second workplace, and each area shows the longer of the two commutes
+- Switch between the trip to work and the trip home, and choose the time
 - Switch between three kinds of day:
 
   | Kind of day | What it shows |
@@ -29,14 +30,15 @@ Most commute maps assume that every train runs on time. This one also shows what
   | `Bad day` (P90) | 9 in 10 journeys are quicker |
 
 - Set the longest commute and highest rent you'd accept. You can also limit total cost, crime, air pollution, and the walk to schools and parks
-- Colour the map by commute, rent, total cost, crime or delay risk, which is the minutes a bad day adds
+- Colour the map by commute, rent, total cost, crime or delay risk, which is the minutes a bad day adds. You can also draw the train lines on top
 - Walk, cycle or drive to the station, change your walking speed, limit changes, or avoid buses and dearer high-speed trains
 
 ### Look Closer at One
 
 - See each step of the journey, how often trains run, how busy they are, which have air conditioning and when the last one leaves
 - See how the commute changes with the time you travel, or check the journey on TfL's website
-- Add up rent, council tax and travel for the days you go to the office, with your railcard or station parking
+- Add up rent, council tax and travel for the days you go to the office, with your railcard or station parking, and see typical sold prices
+- Open homes to rent there on Rightmove, Zoopla or OpenRent
 - Check crime, schools, GPs, hospitals, parks, shops, gyms, broadband, air quality, noise and flood risk
 - Time Saturday trips to Soho, Shoreditch, Heathrow, Gatwick and up to three places of your own, plus the late trip home from Soho
 
@@ -103,7 +105,8 @@ Use the map to narrow down where to look, then check the details yourself.
 - **Today's problems and planned engineering works** don't change the times, though live Tube and DLR disruption is shown beside them
 - **Some buses are missing**, mainly ones outside London that TfL doesn't run
 - **Travel costs are for adults, without National Rail season tickets.** `Up to` marks a price that a season ticket, or sometimes a weekly cap, could beat. Some routes have no price, so their total says what is missing
-- **Rents are estimates** for a borough or district, not adverts
+- **Rents are estimates** for a borough or district, not adverts, and the monthly total leaves out bills
+- **Noise** covers roads and railways, but not aircraft
 - **Times are usually shorter than TfL's**, partly because TfL walks more slowly and carries on to the office door. You can [change both](web/README.md#how-close-to-tfls-planner)
 
 ## How It Works

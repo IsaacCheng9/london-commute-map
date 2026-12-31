@@ -19,7 +19,7 @@ To run it, follow [Run It Locally](../README.md#run-it-locally) in the main READ
 | `tests/` | Vitest tests |
 | `bench/` | [Speed checks](#speed-checks) |
 
-Each file in `src/app/` exports a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. Use `redraw` in [`redraw.ts`](src/ui/redraw.ts) to update a panel, as it changes only what differs and so keeps focus and open boxes.
+Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. Use `redraw` in [`redraw.ts`](src/ui/redraw.ts) to update a panel, as it changes only what differs and so keeps focus and open boxes.
 
 ## Demo and Real Data
 
@@ -58,7 +58,7 @@ The first map waits only for the engine, `manifest.json` and the [four core file
 
 ### When Something Can't Load
 
-- **The data or engine:** any failure to start makes the worker load all the data once more without the browser's cache, in case its manifest was out of date. If that fails too, the map falls back to the demo and says so.
+- **The data or engine:** if the data can't be loaded, the worker tries once more without the browser's cache, in case its manifest was out of date. If that fails too, or the engine can't start, the map falls back to the demo and says so.
 - **The site's own files:** after an update, a saved copy of the page can ask for scripts that are gone. A short script in [`index.html`](index.html) then reloads the page once. If that doesn't help, it asks the reader to reload in a minute. It relies on missing files returning a 404, which [`public/404.html`](public/404.html) makes sure of.
 
 ## How Results Are Calculated
