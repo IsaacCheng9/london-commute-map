@@ -49,4 +49,17 @@ describe("choices that need missing figures", () => {
     });
     expect(withoutMissingFigures(byCrime, noTotals).overlayMode).toBe("crime");
   });
+
+  it("drops an aspect only once the data has loaded without it", () => {
+    const byPark = { ...defaults, overlayMode: "parks" as const };
+    const colour = (figures: AreaFigures | null | undefined) =>
+      withoutMissingFigures(byPark, { hasCrime: true, areaFigures: figures })
+        .overlayMode;
+    expect(colour(undefined)).toBe("parks");
+    expect(colour({ ...areaFigures, parkWalkMins: Uint8Array.of(4) })).toBe(
+      "parks",
+    );
+    expect(colour(areaFigures)).toBe("commute");
+    expect(colour(null)).toBe("commute");
+  });
 });

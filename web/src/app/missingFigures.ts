@@ -1,4 +1,5 @@
 /** Fall back from choices that need figures this map's data doesn't have. */
+import { isAspect, lacksAspect } from "../map/areaAspects";
 import { lacksTotals } from "../map/areaLimits";
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { AppState } from "../state/appState";
@@ -34,7 +35,11 @@ export function withoutMissingFigures(
     ? withoutTotals(chosen)
     : chosen;
   const coercedOverlayMode: MapOverlayMode =
-    !hasCrime && overlayMode === "crime" ? "commute" : overlayMode;
+    (!hasCrime && overlayMode === "crime") ||
+    (isAspect(overlayMode) &&
+      lacksAspect(areaFigures, overlayMode, chosen.schoolKey))
+      ? "commute"
+      : overlayMode;
   const coercedMaxCrimePer1k: number | null = !hasCrime
     ? null
     : chosen.maxCrimePer1k;

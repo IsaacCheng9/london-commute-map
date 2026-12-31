@@ -25,6 +25,7 @@ const area = (
   totalUpTo: false,
   medianPriceKGbp: 400,
   crimeRatePer1k: 0,
+  aspect: -1,
   ...figures,
 });
 
@@ -50,7 +51,7 @@ describe("HexShapes", () => {
       ]),
     );
   const colours = (hex: HexFeatureProperties) =>
-    Object.fromEntries(HEX_COLOUR_KEYS.map((key) => [key, hex[key]]));
+    Object.fromEntries(HEX_COLOUR_KEYS.map((key) => [key, hex[key] ?? null]));
   const NOTHING = Object.fromEntries(HEX_COLOUR_KEYS.map((key) => [key, null]));
 
   beforeEach(() => {
@@ -110,6 +111,17 @@ describe("HexShapes", () => {
     shapes.update([back]);
     expect(drawn()).toEqual({ [A]: NOTHING, [B]: colours(back) });
     expect(setData).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the last aspect alone once no colour reads it", () => {
+    shapes.update([area(A, { aspect: 12 })]);
+    setFeatureState.mockClear();
+    shapes.update([area(A, { aspect: undefined })]);
+    expect(setFeatureState).not.toHaveBeenCalled();
+    // Send it again, as the map cannot say which figure it still has.
+    shapes.update([area(A, { aspect: 12 })]);
+    expect(setFeatureState).toHaveBeenCalledTimes(1);
+    expect(drawn()).toEqual({ [A]: colours(area(A, { aspect: 12 })) });
   });
 
   it("loads shapes once more when areas are added, keeping their numbers", () => {

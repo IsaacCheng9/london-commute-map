@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { latLngToCell } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ASPECT_KEYS } from "../src/map/areaAspects";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
   URL_STATE_PARAMS,
@@ -291,7 +292,7 @@ describe("urlState", () => {
     expect(clampedHigh.maxRentGbp).toBe(4000);
 
     const malformed = parseUrlState(
-      "?mode=turbo&trip=midnight&cutoff=NaN&rent=lots&overlay=schools&couple=maybe&a=atlantis&b=99.9,99.9&hex=zzzzzzzzzzzzzzz&unknown=1",
+      "?mode=turbo&trip=midnight&cutoff=NaN&rent=lots&overlay=shops&couple=maybe&a=atlantis&b=99.9,99.9&hex=zzzzzzzzzzzzzzz&unknown=1",
       base,
     );
     expect(malformed).toEqual(base);
@@ -651,6 +652,13 @@ describe("urlState", () => {
     const crimeState = withPatch({ overlayMode: "crime" });
     expect(serializeUrlState(crimeState)).toBe("?overlay=crime");
     expect(parseUrlState("?overlay=crime", base)).toEqual(crimeState);
+  });
+
+  it.each(ASPECT_KEYS)("round-trips overlay=%s in URL state", (key) => {
+    const base = createInitialAppState();
+    const chosen = { ...base, overlayMode: key };
+    expect(serializeUrlState(chosen)).toBe(`?overlay=${key}`);
+    expect(parseUrlState(`?overlay=${key}`, base)).toEqual(chosen);
   });
 
   it("round-trips overlay=fragility and lines=1 in URL state while omitting defaults", () => {

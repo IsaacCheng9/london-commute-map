@@ -7,14 +7,18 @@ import {
   type ReliabilityMode,
   type RentBedroomBand,
   type ResolvedAccessMode,
+  type SchoolKey,
 } from "../worker/types";
+import { isAspect, type AspectKey } from "./areaAspects";
+import { ASPECT_SCALES } from "./aspectScales";
 
 export type MapOverlayMode =
   | "commute"
   | "rent"
   | "total"
   | "crime"
-  | "fragility";
+  | "fragility"
+  | AspectKey;
 
 /**
  * Rent slider ceiling at or above which the upper rent filter is disabled.
@@ -85,6 +89,10 @@ export interface HexFeatureProperties {
   readonly totalUpTo: boolean;
   readonly medianPriceKGbp: number;
   readonly crimeRatePer1k: number;
+  /** The figure for the aspect that the colours show, or -1 if unknown. */
+  readonly aspect?: number;
+  /** The kind of school it is for, if it is a walk to one. */
+  readonly schoolKey?: SchoolKey;
   readonly bestStationName?: string;
   readonly walkMins?: number;
   readonly accessMode?: ResolvedAccessMode;
@@ -102,6 +110,7 @@ export const HEX_COLOUR_KEYS = [
   "medianRentGbp",
   "totalGbp",
   "crimeRatePer1k",
+  "aspect",
 ] as const satisfies readonly (keyof HexFeatureProperties)[];
 
 /** Read one of those figures in a colour rule. */
@@ -124,6 +133,9 @@ export interface BuildHexPropertiesOptions extends OtherLimits {
   readonly areaTotals?: ReadonlyMap<string, number> | null;
   /** Areas where a season ticket or weekly cap may make the total less. */
   readonly upTo?: ReadonlySet<string>;
+  /** Look up the chosen aspect, if the colours show one. */
+  readonly readAspect?: (h3Index: string) => number;
+  readonly schoolKey?: SchoolKey;
 }
 
 /**
@@ -165,6 +177,8 @@ export function buildHexProperties(
       totalUpTo: options.upTo?.has(cell.h3Index) ?? false,
       medianPriceKGbp: cell.medianPriceKGbp,
       crimeRatePer1k: cell.crimeRatePer1k ?? 0,
+      aspect: options.readAspect?.(cell.h3Index),
+      schoolKey: options.schoolKey,
       bestStationName: cell.bestStationName,
       walkMins: cell.walkMins,
       ...(cell.accessMode ? { accessMode: cell.accessMode } : {}),
@@ -302,6 +316,9 @@ export const NO_CRIME_FILL: HexFillStyle = {
   outline: LIGHT_OUTLINE,
 };
 
+/** Style routable cells without a figure for the chosen aspect. */
+export const NO_ASPECT_FILL = NO_CRIME_FILL;
+
 /** Style routable cells without P90-Scheduled spread in the fragility overlay. */
 export const NO_FRAGILITY_FILL: HexFillStyle = {
   color: "#796590",
@@ -359,6 +376,14 @@ export const CRIME_LEGEND_STOPS: readonly {
   color: stop.color,
 }));
 
+/** Reuse the crime colours, the clearest here to people who are colour-blind. */
+export const getAspectLegendStops = (key: AspectKey) =>
+  ASPECT_SCALES[key].stops.map(([value, label], i) => ({
+    value,
+    label,
+    color: CRIME_RAMP_STOPS[i]!.color,
+  }));
+
 interface FragilityRampStop {
   readonly mins: number;
   readonly color: string;
@@ -398,6 +423,14 @@ const unlessHidden = (
   value,
 ];
 
+/** Tell which areas lack the figure that a colour shows. */
+const MISSING: Readonly<Record<string, ExpressionSpecification>> = {
+  crime: ["==", figure("crimeRatePer1k"), 0],
+  total: ["==", figure("totalGbp"), 0],
+  fragility: ["<", figure("fragilityMins"), 0],
+  aspect: ["<", figure("aspect"), 0],
+};
+
 interface HexStateValues {
   readonly unreachable: ExpressionSpecification | string | number;
   readonly noData: ExpressionSpecification | string | number;
@@ -427,55 +460,21 @@ function matchHexState(
       values.routable,
     ] as ExpressionSpecification;
   }
-  if (overlayMode === "crime") {
-    return [
-      "case",
-      IS_UNREACHABLE,
-      values.unreachable,
-      ["!", figure("withinBudget")],
-      values.rentExcluded,
-      ["==", figure("crimeRatePer1k"), 0],
-      values.noData,
-      values.routable,
-    ] as ExpressionSpecification;
-  }
-  if (overlayMode === "total") {
-    return [
-      "case",
-      IS_UNREACHABLE,
-      values.unreachable,
-      ["!", figure("withinBudget")],
-      values.rentExcluded,
-      ["==", figure("totalGbp"), 0],
-      values.noData,
-      values.routable,
-    ] as ExpressionSpecification;
-  }
-  if (overlayMode === "fragility") {
-    return [
-      "case",
-      IS_UNREACHABLE,
-      values.unreachable,
-      ["!", figure("withinBudget")],
-      values.rentExcluded,
-      ["<", figure("fragilityMins"), 0],
-      values.noData,
-      values.routable,
-    ] as ExpressionSpecification;
-  }
+  const isMissing = MISSING[isAspect(overlayMode) ? "aspect" : overlayMode];
   return [
     "case",
     IS_UNREACHABLE,
     values.unreachable,
     ["!", figure("withinBudget")],
     values.rentExcluded,
+    ...(isMissing ? [isMissing, values.noData] : []),
     values.routable,
   ] as ExpressionSpecification;
 }
 
 /**
  * Build the MapLibre fill-color expression for Commute Time, Rent Band, Total
- * Cost, Residential Crime Rate, or Reliability Fragility.
+ * Cost, Residential Crime Rate, Reliability Fragility, or an aspect.
  */
 export function getHexFillColorExpression(
   overlayMode: MapOverlayMode,
@@ -486,8 +485,17 @@ export function getHexFillColorExpression(
     figure("activeMins"),
     ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
   ] as ExpressionSpecification;
-  const ramp: ExpressionSpecification =
-    overlayMode === "rent"
+  const ramp: ExpressionSpecification = isAspect(overlayMode)
+    ? ([
+        "interpolate",
+        ["linear"],
+        figure("aspect"),
+        ...getAspectLegendStops(overlayMode).flatMap((stop) => [
+          stop.value,
+          stop.color,
+        ]),
+      ] as ExpressionSpecification)
+    : overlayMode === "rent"
       ? [
           "interpolate",
           ["linear"],
@@ -537,7 +545,7 @@ export function getHexFillColorExpression(
   const color = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.color,
     noData:
-      overlayMode === "crime"
+      overlayMode === "crime" || isAspect(overlayMode)
         ? NO_CRIME_FILL.color
         : overlayMode === "fragility"
           ? NO_FRAGILITY_FILL.color
@@ -558,11 +566,12 @@ export function getHexFillColorExpression(
 export function getHexFillOpacityExpression(
   overlayMode: MapOverlayMode,
 ): ExpressionSpecification {
+  const look = isAspect(overlayMode) ? "crime" : overlayMode;
   const routableOpacity: ExpressionSpecification = [
     "case",
     figure("reachable"),
-    REACHABLE_OPACITY[overlayMode],
-    BEYOND_CUTOFF_OPACITY[overlayMode],
+    REACHABLE_OPACITY[look],
+    BEYOND_CUTOFF_OPACITY[look],
   ];
   const opacity = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.opacity,

@@ -37,8 +37,11 @@ export interface Aspect {
   readonly bad: Claim;
 }
 
+/** Marks a place whose nearest one is over 5 km away. */
+export const TOO_FAR = 255;
+
 const walk = (values: Uint8Array | undefined): Column | undefined =>
-  values && { values, tooFar: 255 };
+  values && { values, tooFar: TOO_FAR };
 
 /** Describe the walk to a place: at most 10 minutes is close, 25 is long. */
 const walkTo = (words: Claim["words"]) => ({
@@ -106,6 +109,39 @@ export const ASPECTS = {
 
 export type AspectKey = keyof typeof ASPECTS;
 export const ASPECT_KEYS = Object.keys(ASPECTS) as AspectKey[];
+
+/** Tell the aspects from the map's other colours. */
+export const isAspect = (name: string): name is AspectKey =>
+  Object.hasOwn(ASPECTS, name);
+
+/** Return true once the data has loaded without this aspect. */
+export const lacksAspect = (
+  figures: AreaFigures | null | undefined,
+  key: AspectKey,
+  school: SchoolKey,
+): boolean =>
+  figures !== undefined && !(figures && ASPECTS[key].find(figures, school));
+
+const rows = new WeakMap<AreaFigures, ReadonlyMap<string, number>>();
+
+/** Look up areas' figures for one aspect, giving -1 where it is not known. */
+export function readAspect(
+  figures: AreaFigures,
+  key: AspectKey,
+  school: SchoolKey,
+): (h3Index: string) => number {
+  const column: Column | undefined = ASPECTS[key].find(figures, school);
+  // Number the areas once, as every aspect lists them in the same order.
+  let row = rows.get(figures);
+  if (!row) {
+    row = new Map(figures.h3Indexes.map((h3Index, i) => [h3Index, i]));
+    rows.set(figures, row);
+  }
+  return (h3Index) => {
+    const value = column?.values[row.get(h3Index) ?? -1];
+    return value === undefined || value === column?.unknown ? -1 : value;
+  };
+}
 
 export interface RankedAspect extends Column {
   /**
