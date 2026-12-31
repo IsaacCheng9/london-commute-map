@@ -3690,6 +3690,28 @@ describe("station access mode and max access time app wiring", () => {
       expect(line()).toBe("Loading\u2026");
     });
 
+    it("asks again at a new walking speed, and when buses arrive", async () => {
+      await openForTimes();
+      await answerRides();
+      await sendBackups(38);
+      const menu = el("#walk-speed-select") as HTMLSelectElement;
+      menu.value = "slower";
+      menu.dispatchEvent(new Event("change"));
+      expect(requests.shift()).toMatchObject({ type: "SET_WALK_SPEED" });
+      await route("wasm", [h3Index, secondH3Index]);
+      await answerRides();
+      expect(line()).toBe("Loading\u2026");
+      expect(asked()).toEqual([h3Index, h3Index]);
+      await sendBackups(41);
+      expect(line()).toContain("41 min");
+
+      await reply({ type: "BUSES_READY", available: true });
+      await route("wasm", [h3Index, secondH3Index]);
+      await answerRides();
+      expect(line()).toBe("Loading\u2026");
+      expect(asked()).toEqual([h3Index, h3Index, h3Index]);
+    });
+
     it("asks again after a new map interrupts it", async () => {
       await openForTimes();
       await answerRides();

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { findWorst, listLosses } from "../src/ui/backupText";
 import { buildTflStatusSnapshot, parseTflStatusResponse } from "../src/ui/tflStatus";
 import { createComparisonPanel } from "../src/ui/comparison/panel";
@@ -219,6 +219,15 @@ describe("the section in the area details", () => {
     expect(root.querySelector('[data-section="journey"] .leg-item__metrics')).not.toBeNull();
   });
 
+  it("draws the way home from work to the station, then the walk", () => {
+    const { fold } = show(answer(workplace(without(38, 11))), { trip: "evening" });
+    const steps = [...fold!.querySelectorAll(".backup li")].map((li) => li.textContent);
+    expect(steps).toEqual([
+      "TubeNorthern line to Morden20 minBrixton \u2192 Oxford Circus",
+      "Walk home from Brixton4 min",
+    ]);
+  });
+
   it("says which of two workplaces each part is for", () => {
     const walk = { main: journey(12, { legs: [] }), backups: [] };
     const pinB = { ...PIN, label: "Bank" };
@@ -242,6 +251,22 @@ describe("the section in the area details", () => {
     expect(show(answer(workplace(without(null, Infinity)))).body).not.toContain("06:00");
   });
 
+  it("says why it isn't certain near the end of the timetable, going home", () => {
+    const late = { ...answer(workplace(without(null, Infinity))), edgeMins: 1100 };
+    const { line, body } = show(late, { trip: "evening" });
+    expect(line).toBe("Not certain without the Victoria line");
+    expect(body).toContain("timetable ends at 18:20, so a quicker way may be missing.");
+  });
+
+  it("keeps its height while it looks again", () => {
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+    const getHeight = ({ fold }: ReturnType<typeof show>) =>
+      fold!.querySelector<HTMLElement>(".fold__body")!.style.minHeight;
+    expect(getHeight(show(answer(workplace(without(38, 11)))))).toBe("");
+    expect(getHeight(show(undefined))).toBe("200px");
+    height.mockRestore();
+  });
+
   it("holds its place while it loads, and says if it has nothing to show", () => {
     expect(show(undefined).line).toBe("Loading\u2026");
     expect(show(undefined, { details: { loading: true, legs: [] } }).line).toBe("Loading\u2026");
@@ -256,10 +281,12 @@ describe("the section in the area details", () => {
     const some = answer(workplace(without(38, 11)));
     const now = "Victoria line: part suspended now. See 'If a line stops' below.";
     for (const status of [2, 3, 6]) expect(show(some, { status }).pointer).toBe(now);
-    // Good service, minor delays, and closed for the night.
-    for (const status of [10, 9, 20]) expect(show(some, { status }).pointer).toBeUndefined();
+    // Good service, minor delays, part closed as planned, and closed for the night.
+    for (const status of [10, 9, 5, 20]) expect(show(some, { status }).pointer).toBeUndefined();
     expect(show(some, { status: 3, details: { legs: [JUBILEE] } }).pointer).toBeUndefined();
     expect(show(null, { status: 3 }).pointer).toBeUndefined();
+    // The demo has no such section to point to.
+    expect(show(some, { status: 3, source: "demo" }).pointer).toBeUndefined();
   });
 });
 
@@ -273,13 +300,13 @@ it("compares the worst loss of each area", () => {
   });
   const ids = ["89194ad1683ffff", "89194ad11d7ffff", "89194adb463ffff"];
   const ridesRequest = { numStops: 1, rides: [] };
-  const compare = (rides = true) => {
+  const compare = (rides = true, trip: WeekdayTrip = "morning") => {
     panel.update({
-      ...{ comparedHexIds: ids, cells: [], open: true, activeMode: "p90", trip: "morning" },
+      ...{ comparedHexIds: ids, cells: [], open: true, activeMode: "p90", trip },
       comparedExplanations: Object.fromEntries(
         ids.map((h3Index) => [h3Index, { ...DETAILS, h3Index, ...(rides && { ridesRequest }) }]),
       ),
-      times: { morningArriveMins: 540, eveningDepartMins: 1050 },
+      times: { morningArriveMins: 540, eveningDepartMins: 1300 },
       ...{ rentBedrooms: "1bed", maxRentGbp: 4000, coupleMode: false, engineSource: "wasm" },
       ...{ pinALabel: "A", pinBLabel: "B", selectedHexId: null, inspectorOpen: false },
       loading: false,
@@ -304,5 +331,8 @@ it("compares the worst loss of each area", () => {
     "No other way within your limitsB: without the Victoria line",
   ]);
   expect(compare(false)).toEqual(["No trains", "No trains", "No trains"]);
+  // Going home, judge it by when you leave work, here near the end at 22:30.
+  known.set(ids[0]!, { workplaces: [workplace(without(null, Infinity))], edgeMins: 1350 });
+  expect(compare(true, "evening")[0]).toBe("Not certainwithout the Victoria line");
   panel.dispose();
 });
