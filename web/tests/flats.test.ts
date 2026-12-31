@@ -986,7 +986,7 @@ describe("flats in the app", () => {
     expect([redraw(), list()]).toEqual(before);
     expect(window.location.search).toBe(search);
     el<HTMLFormElement>(".saved-searches-form").dispatchEvent(
-      new Event("submit", { cancelable: true }),
+      new Event("submit", { bubbles: true, cancelable: true }),
     );
     // Leave out its ID and time, which can contain any digits.
     const saved = localStorage

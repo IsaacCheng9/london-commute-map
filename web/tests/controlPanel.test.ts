@@ -2,12 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
+import { ControlPanel } from "../src/ui/controlPanel";
 import {
-  ControlPanel,
   hasNonDefaultFilters,
   hasNonDefaultState,
-  type ControlPanelHandlers,
-} from "../src/ui/controlPanel";
+} from "../src/ui/filters/changed";
+import type { ControlPanelHandlers } from "../src/ui/filters/view";
 import { notes } from "../src/ui/figureInfo";
 import { createLocationSearch } from "../src/ui/search/locationSearch";
 import { readStylesCss } from "./readStylesCss";
@@ -542,7 +542,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     const { container, handlers, panel, toggleBtn, bodyEl } = createPanel({
       mobileSheetExpanded: false,
     });
-    const bodyRemoveSpy = vi.spyOn(bodyEl, "removeEventListener");
 
     toggleBtn.dispatchEvent(pointerEvent("pointerdown", { clientY: 780 }));
     window.dispatchEvent(pointerEvent("pointermove", { clientY: 740 }));
@@ -558,14 +557,15 @@ describe("ControlPanel mobile bottom sheet", () => {
       "pointercancel",
       expect.any(Function),
     );
-    expect(bodyRemoveSpy).toHaveBeenCalledWith(
-      "touchmove",
-      expect.any(Function),
-    );
 
     // Events fired after dispose() are ignored without throwing.
     window.dispatchEvent(pointerEvent("pointerup", { clientY: 700 }));
     toggleBtn.click();
+    for (const part of [toggleBtn, bodyEl]) {
+      part.dispatchEvent(pointerEvent("pointerdown", { clientY: 780 }));
+      window.dispatchEvent(pointerEvent("pointermove", { clientY: 740 }));
+      window.dispatchEvent(pointerEvent("pointerup", { clientY: 700 }));
+    }
     expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
   });
 
@@ -1764,7 +1764,7 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     // Submitting the form invokes onSaveSearch and clears the input.
     input.value = "City Budget";
-    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     expect(onSaveSearch).toHaveBeenCalledWith("City Budget");
     expect(input.value).toBe("");
 
@@ -1827,6 +1827,101 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(onApplySavedSearch).toHaveBeenCalledWith(sampleSaved[1]);
     expect(popover.hidden).toBe(true);
     expect(document.activeElement).toBe(savedBtn);
+  });
+});
+
+describe("ControlPanel header", () => {
+  const mounted: ControlPanel[] = [];
+
+  afterEach(() => {
+    while (mounted.length > 0) mounted.pop()!.dispose();
+    document.body.innerHTML = "";
+  });
+
+  function openSaved(...names: string[]) {
+    const ctx = mountPanel({ mobileSheetExpanded: true });
+    mounted.push(ctx.panel);
+    const { container, handlers, panel } = ctx;
+    let searches = names.map((name) => ({ id: name, name, query: "", savedAt: 1 }));
+    panel.setSavedSearches(searches);
+    Object.assign(handlers, {
+      onDeleteSavedSearch: (id: string) => {
+        searches = searches.filter((search) => search.id !== id);
+        panel.setSavedSearches(searches);
+      },
+    });
+    const press = (selector: string) => {
+      const button = container.querySelector<HTMLButtonElement>(selector)!;
+      button.focus();
+      button.click();
+    };
+    press(".header-action-btn--saved");
+    const menu = container.querySelector<HTMLElement>("#saved-searches-popover")!;
+    return { ...ctx, menu, press };
+  }
+
+  it("ignores a late answer to an earlier press of Share link", async () => {
+    const { container, handlers, panel } = mountPanel();
+    mounted.push(panel);
+    let failFirst!: (copied: boolean) => void;
+    vi.mocked(handlers.onShareLink).mockReturnValueOnce(
+      new Promise((resolve) => (failFirst = resolve)),
+    );
+    const button = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--share",
+    )!;
+    button.click();
+    button.click();
+    await vi.waitFor(() => expect(button.textContent).toBe("Link copied"));
+    failFirst(false);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(button.textContent).toBe("Link copied");
+  });
+
+  it("only closes the phone's filters when they are open", () => {
+    const { container, handlers, panel, state } = mountPanel();
+    mounted.push(panel);
+    const button = container.querySelector<HTMLButtonElement>(
+      ".header-action-btn--close",
+    )!;
+    button.click();
+    expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
+    panel.update({ ...state, mobileSheetExpanded: true }, EMPTY_SUMMARY);
+    button.click();
+    expect(handlers.onToggleMobileSheet).toHaveBeenCalledOnce();
+  });
+
+  it("closes the saved searches with the phone's filters", () => {
+    const { menu, panel, state } = openSaved();
+    panel.update({ ...state }, EMPTY_SUMMARY);
+    expect(menu.hidden).toBe(false);
+    panel.update({ ...state, mobileSheetExpanded: false }, EMPTY_SUMMARY);
+    expect(menu.hidden).toBe(true);
+  });
+
+  it("keeps the Escape that closes the saved searches from the panels behind", () => {
+    const { menu } = openSaved();
+    const onKeyDown = vi.fn();
+    window.addEventListener("keydown", onKeyDown);
+    const pressEscape = () =>
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    pressEscape();
+    expect(menu.hidden).toBe(true);
+    expect(onKeyDown).not.toHaveBeenCalled();
+    pressEscape();
+    expect(onKeyDown).toHaveBeenCalledOnce();
+    window.removeEventListener("keydown", onKeyDown);
+  });
+
+  it("moves the focus on from a deleted search, and stays open", () => {
+    const { menu, press } = openSaved("Bank", "Soho");
+    press(".saved-searches-item__delete");
+    expect(document.activeElement!.textContent).toBe("Soho");
+    press(".saved-searches-item__delete");
+    expect(document.activeElement).toBe(menu.querySelector("input"));
+    expect(menu.hidden).toBe(false);
   });
 });
 

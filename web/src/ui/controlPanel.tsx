@@ -1,37 +1,31 @@
 import { buildAccessWays, formatWays } from "./accessWays";
 import { explain, hints, notes } from "./figureInfo";
+import { countMoreOptions } from "./filters/changed";
+import { Header } from "./filters/header";
+import { attachPanelDrag } from "./filters/panelDrag";
+import { createSavedMenu } from "./filters/savedMenu";
+import type { ControlPanelHandlers } from "./filters/view";
+import { DEFAULTS, hasRoutingFailed } from "./filters/words";
 import { buildFold } from "./fold";
-import { describeAreaLimits, type AreaLimits } from "../map/areaLimits";
+import { describeAreaLimits } from "../map/areaLimits";
 import {
   MAX_RENT_UNCAPPED_GBP,
   type ReachabilitySummary,
 } from "../map/hexLayer";
-import type { MapInteractionMode } from "../map/mapController";
 import { AreaLimitsSection } from "./areaLimitsSection";
-import type { AspectKey } from "../map/areaAspects";
-import { createInitialAppState, type AppState } from "../state/appState";
+import type { AppState } from "../state/appState";
 import { MAX_CUTOFF_MINS } from "../state/urlState";
-import {
-  MAX_SAVED_SEARCHES,
-  MAX_SAVED_SEARCH_NAME_LENGTH,
-  formatDefaultSavedSearchName,
-  type SavedSearch,
-} from "./savedSearches";
-import type { CurrentHome } from "../state/currentHome";
+import type { SavedSearch } from "./savedSearches";
 import { buildOfficeWalkRow } from "./officeWalk";
 import {
   createCurrentHomeSection,
   type CurrentHomeSection,
 } from "./currentHomeSection";
-import {
-  createFlatsSection,
-  type FlatsSection,
-  type FlatsSectionHandlers,
-} from "./flatsSection";
+import { createFlatsSection, type FlatsSection } from "./flatsSection";
+import { createIsland } from "./island";
 import { hasLimits } from "./mapKey";
 import { buildParkingRow, formatParkingGbp } from "./parkingRow";
 import { QuickTripsSection } from "./quickTripsSection";
-import { isDefaultShortlistWeights } from "./topAreas/weights";
 import { buildWalkSpeedRow } from "./walkSpeedRow";
 import { buildWhatMatters } from "./whatMattersSection";
 import {
@@ -51,44 +45,12 @@ import {
   hasWay,
   maxAccessMinsFor,
   nameWays,
-  type AccessMode,
-  type MaxChanges,
-  type OfficeHub,
   type PinInput,
   type ReliabilityMode,
   type RentBedroomBand,
   type ResolvedPin,
-  type WalkSpeed,
   type WeekdayTrip,
 } from "../worker/types";
-
-const DEFAULT_APP_STATE = createInitialAppState();
-
-const DRAG_LOCK_PX = 6;
-const DRAG_TAP_MAX_PX = 10;
-const DRAG_COMMIT_PX = 36;
-const DRAG_FLICK_MIN_PX = 18;
-const DRAG_FLICK_VELOCITY_PX_PER_MS = 0.35;
-const COLLAPSED_DRAG_MIN_Y = -56;
-const COLLAPSED_DRAG_MAX_Y = 24;
-const EXPANDED_DRAG_MAX_Y = 96;
-const SUPPRESS_CLICK_TIMEOUT_MS = 400;
-const NON_DRAG_HEADER_SELECTOR =
-  "button, a, input, select, textarea, .saved-searches-popover";
-const NON_DRAG_BODY_SELECTOR =
-  "input, select, textarea, button, a, label, [contenteditable='true']";
-
-interface SheetDragState {
-  readonly source: "toggle" | "header" | "body";
-  readonly pointerId: number;
-  readonly startX: number;
-  readonly startY: number;
-  readonly startTime: number;
-  readonly expandedAtStart: boolean;
-  maxMove: number;
-  lockedVertical: boolean;
-  horizontalAborted: boolean;
-}
 
 const TRIP_OPTIONS: readonly (readonly [WeekdayTrip, string])[] = [
   ["morning", "To work (arrive)"],
@@ -111,49 +73,10 @@ function formatMobileSummary(state: AppState): [string, string] {
     const limit = `\u2264${state.maxAccessMins}m ${nameWays(state.accessMode)}`;
     return [workplace, `${base} \u00b7 ${limit}`];
   }
-  if (state.accessMode !== DEFAULT_APP_STATE.accessMode) {
+  if (state.accessMode !== DEFAULTS.accessMode) {
     return [workplace, `${base} \u00b7 ${formatWays(state.accessMode)}`];
   }
   return [workplace, base];
-}
-
-function findTouchById(
-  touches: TouchList,
-  identifier: number,
-): Touch | undefined {
-  for (let i = 0; i < touches.length; i += 1) {
-    const touch = touches.item(i);
-    if (touch && touch.identifier === identifier) {
-      return touch;
-    }
-  }
-  return undefined;
-}
-
-function isSamePinInput(a: PinInput, b: PinInput): boolean {
-  return (
-    a.hubId !== undefined &&
-    a.hubId === b.hubId &&
-    a.officeWalkMins === b.officeWalkMins
-  );
-}
-
-/** Count the settings under More options that differ from their defaults. */
-function countMoreOptions(state: AppState): number {
-  const changed = [
-    state.quickTripPlaces.length > 0,
-    state.accessMode !== DEFAULT_APP_STATE.accessMode,
-    state.maxAccessMins !== defaultMaxAccessMinsFor(state.accessMode),
-    hasWay(state.accessMode, "drive") &&
-      state.parkingGbp !== DEFAULT_APP_STATE.parkingGbp,
-    state.walkSpeed !== DEFAULT_APP_STATE.walkSpeed,
-    state.maxChanges !== DEFAULT_APP_STATE.maxChanges,
-    state.hasBuses && state.includeBuses !== DEFAULT_APP_STATE.includeBuses,
-    state.hasHighSpeed &&
-      state.includeHighSpeed !== DEFAULT_APP_STATE.includeHighSpeed,
-    state.showTransitLines !== DEFAULT_APP_STATE.showTransitLines,
-  ].filter(Boolean);
-  return changed.length + Object.keys(state.areaLimits).length;
 }
 
 /** Say what each group under More options is set to, in their order there. */
@@ -170,7 +93,7 @@ function describeGroups(state: AppState, flats: number): string[] {
       `up to ${state.maxAccessMins} min`,
       walkSpeed !== "normal" && `${walkSpeed} walking`,
       hasWay(accessMode, "drive") &&
-        parkingGbp !== DEFAULT_APP_STATE.parkingGbp &&
+        parkingGbp !== DEFAULTS.parkingGbp &&
         `\u00a3${formatParkingGbp(parkingGbp)} a day parking`,
     ),
     list(
@@ -197,44 +120,6 @@ function describeGroups(state: AppState, flats: number): string[] {
   ];
 }
 
-/**
- * Return true when any filter, horizon, or workplace setting differs from
- * initial defaults (excluding hex selection and comparison pins).
- */
-export function hasNonDefaultFilters(state: AppState): boolean {
-  return (
-    countMoreOptions(state) > 0 ||
-    // Omit pinB, which only counts while there are two workplaces.
-    state.coupleMode !== DEFAULT_APP_STATE.coupleMode ||
-    state.mode !== DEFAULT_APP_STATE.mode ||
-    state.trip !== DEFAULT_APP_STATE.trip ||
-    state.morningArriveMins !== DEFAULT_APP_STATE.morningArriveMins ||
-    state.eveningDepartMins !== DEFAULT_APP_STATE.eveningDepartMins ||
-    state.maxCutoffMins !== DEFAULT_APP_STATE.maxCutoffMins ||
-    state.maxRentGbp !== DEFAULT_APP_STATE.maxRentGbp ||
-    state.rentBedrooms !== DEFAULT_APP_STATE.rentBedrooms ||
-    (state.hasCrime &&
-      state.maxCrimePer1k !== DEFAULT_APP_STATE.maxCrimePer1k) ||
-    !isSamePinInput(state.pinA, DEFAULT_APP_STATE.pinA)
-  );
-}
-
-/** Return true when any URL-synced setting differs from initial defaults. */
-export function hasNonDefaultState(state: AppState): boolean {
-  return (
-    hasNonDefaultFilters(state) ||
-    state.overlayMode !== DEFAULT_APP_STATE.overlayMode ||
-    state.schoolKey !== DEFAULT_APP_STATE.schoolKey ||
-    state.officeDays !== DEFAULT_APP_STATE.officeDays ||
-    state.railcard !== DEFAULT_APP_STATE.railcard ||
-    state.shortlistSort !== DEFAULT_APP_STATE.shortlistSort ||
-    !isDefaultShortlistWeights(state.shortlistWeights) ||
-    state.whatMatters.length > 0 ||
-    state.selectedHexId !== DEFAULT_APP_STATE.selectedHexId ||
-    state.comparedHexIds.length > 0
-  );
-}
-
 function formatWorkplaceCaption(
   pin: PinInput,
   resolved: ResolvedPin | null,
@@ -251,43 +136,6 @@ function formatWorkplaceCaption(
   if (walkMins <= 0 && station.startsWith(label)) return `${head}${label}`;
   const walk = walkMins > 0 ? `, ${walkMins} min walk` : "";
   return `${head}${label} (via ${station}${walk})`;
-}
-
-export interface ControlPanelHandlers {
-  readonly onModeChange: (mode: ReliabilityMode) => void;
-  readonly onTripChange: (trip: WeekdayTrip) => void;
-  readonly onMorningArriveChange: (mins: number) => void;
-  readonly onEveningDepartChange: (mins: number) => void;
-  readonly onCutoffChange: (mins: number) => void;
-  readonly onAccessModeChange: (mode: AccessMode) => void;
-  readonly onParkingChange?: (gbpPerDay: number) => void;
-  readonly onMaxAccessMinsChange: (mins: number) => void;
-  readonly onWalkSpeedChange?: (walkSpeed: WalkSpeed) => void;
-  readonly onMaxChangesChange?: (maxChanges: MaxChanges) => void;
-  readonly onToggleIncludeBuses: (enabled: boolean) => void;
-  readonly onToggleIncludeHighSpeed?: (enabled: boolean) => void;
-  readonly onToggleTransitLines: (enabled: boolean) => void;
-  readonly onMaxRentChange: (rentGbp: number) => void;
-  readonly onRentBedroomsChange: (band: RentBedroomBand) => void;
-  readonly onSelectHubA: (hub: OfficeHub) => void;
-  readonly onSelectHubB: (hub: OfficeHub) => void;
-  readonly onOfficeWalkChange?: (pin: "pinA" | "pinB", mins: string) => void;
-  readonly onToggleCoupleMode: (enabled: boolean) => void;
-  readonly onToggleDropPin: (mode: MapInteractionMode) => void;
-  readonly onToggleMobileSheet: () => void;
-  readonly onShareLink: () => Promise<boolean> | boolean;
-  readonly onReset: () => void;
-  readonly onSaveSearch?: (name: string) => boolean | void;
-  readonly onApplySavedSearch?: (search: SavedSearch) => void;
-  readonly onDeleteSavedSearch?: (id: string) => boolean | void;
-  readonly onSavedPopoverOpenChange?: (open: boolean) => void;
-  readonly onStartAddPlace?: () => void;
-  readonly onStartSetHome?: () => void;
-  readonly onHomeChange?: (home: CurrentHome | null) => void;
-  readonly flats?: FlatsSectionHandlers;
-  readonly onAreaLimitsChange?: (limits: AreaLimits) => void;
-  readonly onWhatMattersChange?: (matters: readonly AspectKey[]) => void;
-  readonly onQuickTripsChange?: (places: readonly PinInput[]) => void;
 }
 
 /**
@@ -311,36 +159,11 @@ export class ControlPanel {
   private readonly mobileSummaryEl: HTMLSpanElement;
   private readonly limitsMarkerEl: HTMLSpanElement;
   private readonly homeSummaryEl: HTMLSpanElement;
-  private readonly mobileCloseBtn: HTMLButtonElement;
   private readonly sheetBody: HTMLDivElement;
-  private readonly usePointerEvents: boolean;
-  private mobileSheetExpanded = false;
-  private activeDrag: SheetDragState | null = null;
-  private suppressNextToggleClick = false;
-  private suppressClickTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly subtitle: HTMLElement;
-  private readonly statusRow: HTMLDivElement;
-  private readonly demoBadge: HTMLSpanElement;
-  private readonly statusBadge: HTMLSpanElement;
-  private readonly savedBtn: HTMLButtonElement;
-  private readonly savedPopoverEl: HTMLDivElement;
-  private readonly savedCountEl: HTMLSpanElement;
-  private readonly savedFormEl: HTMLFormElement;
-  private readonly savedInputEl: HTMLInputElement;
-  private readonly savedSubmitBtn: HTMLButtonElement;
-  private readonly savedListEl: HTMLUListElement;
-  private readonly savedEmptyEl: HTMLParagraphElement;
-  private readonly savedNoteEl: HTMLParagraphElement;
-  private savedPopoverOpen = false;
-  private savedSearches: readonly SavedSearch[] = [];
-  private defaultSavedSearchName = formatDefaultSavedSearchName(
-    DEFAULT_APP_STATE,
-  );
-  private readonly shareBtn: HTMLButtonElement;
-  private readonly resetBtn: HTMLButtonElement;
-  private readonly shareStatusEl: HTMLSpanElement;
-  private shareFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
-  private shareFeedbackSeq = 0;
+  private readonly drag: ReturnType<typeof attachPanelDrag>;
+  private readonly saved: ReturnType<typeof createSavedMenu>;
+  private readonly drawInHeader: ReturnType<typeof createIsland>;
+  private state = DEFAULTS;
 
   private readonly modeButtons = new Map<ReliabilityMode, HTMLButtonElement>();
   private readonly tripSelectEl: HTMLSelectElement;
@@ -402,7 +225,6 @@ export class ControlPanel {
 
   private readonly areaLimits: AreaLimitsSection;
   private readonly whatMatters: ReturnType<typeof buildWhatMatters>;
-  private readonly errorEl: HTMLElement;
   private readonly noticeEl: HTMLElement;
 
   constructor(container: HTMLElement, handlers: ControlPanelHandlers) {
@@ -410,8 +232,6 @@ export class ControlPanel {
     this.handlers = handlers;
 
     this.root.className = "control-panel";
-
-    this.usePointerEvents = "PointerEvent" in window;
 
     // Mobile handle and summary bar.
     this.sheetToggleBtn = document.createElement("button");
@@ -472,170 +292,9 @@ export class ControlPanel {
 
     this.headerEl = document.createElement("header");
     this.headerEl.className = "control-panel__header";
-    const header = this.headerEl;
-
-    const titleRow = document.createElement("div");
-    titleRow.className = "header-title-row";
-    const title = document.createElement("h1");
-    title.className = "control-panel__title";
-    title.textContent = "London Commute Map";
-
-    const mobileSheetTitle = document.createElement("h2");
-    mobileSheetTitle.className = "control-panel__mobile-title";
-    mobileSheetTitle.textContent = "Filters";
-
-    const actionsRow = document.createElement("div");
-    actionsRow.className = "header-actions";
-
-    this.savedBtn = document.createElement("button");
-    this.savedBtn.type = "button";
-    this.savedBtn.className = "header-action-btn header-action-btn--saved";
-    this.savedBtn.textContent = "Saved";
-    this.savedBtn.title = "Saved searches";
-    this.savedBtn.setAttribute("aria-expanded", "false");
-    this.savedBtn.setAttribute("aria-controls", "saved-searches-popover");
-    this.savedBtn.addEventListener("click", () => {
-      if (this.savedPopoverOpen) {
-        this.closeSavedPopover(false);
-      } else {
-        this.openSavedPopover();
-      }
-    });
-
-    this.shareBtn = document.createElement("button");
-    this.shareBtn.type = "button";
-    this.shareBtn.className = "header-action-btn header-action-btn--share";
-    this.shareBtn.textContent = "Share link";
-    this.shareBtn.title = "Copy link to current view";
-    this.shareBtn.addEventListener("click", () => {
-      void this.handleShareClick();
-    });
-
-    this.resetBtn = document.createElement("button");
-    this.resetBtn.type = "button";
-    this.resetBtn.className = "header-action-btn header-action-btn--reset";
-    this.resetBtn.textContent = "Reset";
-    this.resetBtn.disabled = true;
-    this.resetBtn.title = "All filters are at defaults";
-    this.resetBtn.addEventListener("click", () => {
-      this.handlers.onReset();
-    });
-
-    this.mobileCloseBtn = document.createElement("button");
-    this.mobileCloseBtn.type = "button";
-    this.mobileCloseBtn.className =
-      "header-action-btn header-action-btn--close";
-    this.mobileCloseBtn.setAttribute("aria-label", "Close filters");
-    this.mobileCloseBtn.textContent = "\u00d7";
-    this.mobileCloseBtn.addEventListener("click", () => {
-      if (this.mobileSheetExpanded) {
-        this.handlers.onToggleMobileSheet();
-      }
-    });
-
-    this.shareStatusEl = document.createElement("span");
-    this.shareStatusEl.className = "sr-only";
-    this.shareStatusEl.setAttribute("role", "status");
-    this.shareStatusEl.setAttribute("aria-live", "polite");
-
-    actionsRow.append(
-      this.savedBtn,
-      this.shareBtn,
-      this.resetBtn,
-      this.mobileCloseBtn,
-      this.shareStatusEl,
-    );
-    titleRow.append(title, mobileSheetTitle, actionsRow);
-
-    this.savedPopoverEl = document.createElement("div");
-    this.savedPopoverEl.id = "saved-searches-popover";
-    this.savedPopoverEl.className = "saved-searches-popover";
-    this.savedPopoverEl.setAttribute("role", "region");
-    this.savedPopoverEl.setAttribute("aria-label", "Saved searches");
-    this.savedPopoverEl.hidden = true;
-
-    const savedHeader = document.createElement("div");
-    savedHeader.className = "saved-searches-popover__header";
-    const savedTitle = document.createElement("span");
-    savedTitle.className = "saved-searches-popover__title";
-    savedTitle.textContent = "Saved searches";
-    this.savedCountEl = document.createElement("span");
-    this.savedCountEl.className = "saved-searches-popover__count";
-    this.savedCountEl.textContent = `0/${MAX_SAVED_SEARCHES}`;
-    savedHeader.append(savedTitle, this.savedCountEl);
-
-    this.savedFormEl = document.createElement("form");
-    this.savedFormEl.className = "saved-searches-form";
-    this.savedInputEl = document.createElement("input");
-    this.savedInputEl.type = "text";
-    this.savedInputEl.className = "saved-searches-form__input";
-    this.savedInputEl.maxLength = MAX_SAVED_SEARCH_NAME_LENGTH;
-    this.savedInputEl.setAttribute("aria-label", "Saved search name");
-    this.savedInputEl.placeholder = this.defaultSavedSearchName;
-
-    this.savedSubmitBtn = document.createElement("button");
-    this.savedSubmitBtn.type = "submit";
-    this.savedSubmitBtn.className = "saved-searches-form__submit";
-    this.savedSubmitBtn.textContent = "Save current";
-
-    this.savedFormEl.append(this.savedInputEl, this.savedSubmitBtn);
-    this.savedFormEl.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const rawName = this.savedInputEl.value;
-      const result = this.handlers.onSaveSearch?.(rawName);
-      this.savedInputEl.value = "";
-      this.savedNoteEl.hidden = result !== false;
-    });
-
-    this.savedListEl = document.createElement("ul");
-    this.savedListEl.className = "saved-searches-list";
-    this.savedListEl.hidden = true;
-
-    this.savedEmptyEl = document.createElement("p");
-    this.savedEmptyEl.className = "saved-searches-empty";
-    this.savedEmptyEl.textContent =
-      "Save your current filters and workplace to jump back anytime.";
-
-    this.savedNoteEl = document.createElement("p");
-    this.savedNoteEl.className = "saved-searches-note";
-    this.savedNoteEl.textContent =
-      "Browser storage is unavailable, so changes only last for this session.";
-    this.savedNoteEl.hidden = true;
-
-    this.savedPopoverEl.append(
-      savedHeader,
-      this.savedFormEl,
-      this.savedNoteEl,
-      this.savedListEl,
-      this.savedEmptyEl,
-    );
-
-    const metaRow = document.createElement("div");
-    metaRow.className = "header-meta-row";
-
-    this.subtitle = document.createElement("p");
-    this.subtitle.className = "control-panel__subtitle";
-
-    this.statusRow = document.createElement("div");
-    this.statusRow.className = "status-pills";
-    this.statusRow.hidden = true;
-    this.demoBadge = document.createElement("span");
-    this.demoBadge.className = "pill pill--demo";
-    this.demoBadge.hidden = true;
-    this.statusBadge = document.createElement("span");
-    this.statusBadge.className = "pill pill--status";
-    this.statusBadge.hidden = true;
-    this.statusRow.append(this.demoBadge, this.statusBadge);
-
-    metaRow.append(this.subtitle, this.statusRow);
-
-    this.errorEl = document.createElement("div");
-    this.errorEl.setAttribute("role", "alert");
-    this.errorEl.className = "routing-error";
-    header.append(titleRow, metaRow, this.errorEl, this.savedPopoverEl);
-
-    document.addEventListener("click", this.handleSavedOutsideClick);
-    window.addEventListener("keydown", this.handleSavedKeyDown);
+    this.drawInHeader = createIsland(this.headerEl);
+    this.saved = createSavedMenu(this.root, handlers, () => this.drawHeader());
+    this.drawHeader();
 
     this.searchContainer = document.createElement("div");
     this.searchContainer.className = "control-panel__search";
@@ -970,7 +629,8 @@ export class ControlPanel {
     );
 
     const rentBedroomsGroup = document.createElement("div");
-    rentBedroomsGroup.className = "segmented-control segmented-control--bedrooms";
+    rentBedroomsGroup.className =
+      "segmented-control segmented-control--bedrooms";
     rentBedroomsGroup.setAttribute("role", "group");
     rentBedroomsGroup.setAttribute(
       "aria-label",
@@ -1078,43 +738,18 @@ export class ControlPanel {
     );
     this.root.append(
       this.sheetToggleBtn,
-      header,
+      this.headerEl,
       this.searchContainer,
       this.sheetBody,
     );
 
-    if (this.usePointerEvents) {
-      this.sheetToggleBtn.addEventListener(
-        "pointerdown",
-        this.handleTogglePointerDown,
-      );
-      this.headerEl.addEventListener(
-        "pointerdown",
-        this.handleHeaderPointerDown,
-      );
-      this.sheetBody.addEventListener(
-        "pointerdown",
-        this.handleBodyPointerDown,
-      );
-      // Prevent iOS/Android overscroll from cancelling a downward collapse drag.
-      this.sheetBody.addEventListener(
-        "touchmove",
-        this.handleBodyTouchMoveGuard,
-        { passive: false },
-      );
-    } else {
-      this.sheetToggleBtn.addEventListener(
-        "touchstart",
-        this.handleToggleTouchStart,
-        { passive: true },
-      );
-      this.headerEl.addEventListener("touchstart", this.handleHeaderTouchStart, {
-        passive: true,
-      });
-      this.sheetBody.addEventListener("touchstart", this.handleBodyTouchStart, {
-        passive: true,
-      });
-    }
+    this.drag = attachPanelDrag({
+      root: this.root,
+      toggle: this.sheetToggleBtn,
+      header: this.headerEl,
+      body: this.sheetBody,
+      onToggle: this.handlers.onToggleMobileSheet,
+    });
   }
 
   /** Re-attach the search mount container into its desktop panel slot. */
@@ -1124,139 +759,33 @@ export class ControlPanel {
     }
   }
 
+  private drawHeader(): void {
+    this.drawInHeader(
+      <Header
+        state={this.state}
+        handlers={this.handlers}
+        menu={this.saved.menu}
+      />,
+    );
+  }
+
   /** Update the list of saved searches rendered in the header popover. */
   public setSavedSearches(searches: readonly SavedSearch[]): void {
-    this.savedSearches = searches;
-    this.renderSavedSearches();
+    this.saved.show({ searches });
   }
 
   /** Close the saved searches popover if it is currently open. */
   public closeSavedPopover(restoreFocus = false): void {
-    if (!this.savedPopoverOpen) {
-      return;
-    }
-    this.savedPopoverOpen = false;
-    this.savedPopoverEl.hidden = true;
-    this.savedBtn.setAttribute("aria-expanded", "false");
-    this.savedBtn.classList.remove("is-active");
-    this.handlers.onSavedPopoverOpenChange?.(false);
-    if (restoreFocus && this.root.isConnected) {
-      this.savedBtn.focus();
-    }
-  }
-
-  private openSavedPopover(): void {
-    if (this.savedPopoverOpen) {
-      return;
-    }
-    this.savedPopoverOpen = true;
-    this.savedInputEl.placeholder = this.defaultSavedSearchName;
-    this.savedPopoverEl.hidden = false;
-    this.savedBtn.setAttribute("aria-expanded", "true");
-    this.savedBtn.classList.add("is-active");
-    this.handlers.onSavedPopoverOpenChange?.(true);
-    this.savedInputEl.focus();
-  }
-
-  private readonly handleSavedOutsideClick = (event: MouseEvent): void => {
-    if (!this.savedPopoverOpen || !this.root.isConnected) {
-      return;
-    }
-    const target = event.target;
-    if (
-      target instanceof Node &&
-      (this.savedBtn.contains(target) || this.savedPopoverEl.contains(target))
-    ) {
-      return;
-    }
-    this.closeSavedPopover(false);
-  };
-
-  private readonly handleSavedKeyDown = (event: KeyboardEvent): void => {
-    if (
-      !this.savedPopoverOpen ||
-      event.key !== "Escape" ||
-      !this.root.isConnected ||
-      this.savedPopoverEl.hidden
-    ) {
-      return;
-    }
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    this.closeSavedPopover(true);
-  };
-
-  private renderSavedSearches(): void {
-    const count = this.savedSearches.length;
-    this.savedCountEl.textContent = `${count}/${MAX_SAVED_SEARCHES}`;
-    this.savedBtn.classList.toggle("has-saved", count > 0);
-    this.savedBtn.title =
-      count > 0 ? `Saved searches (${count})` : "Saved searches";
-
-    this.savedListEl.replaceChildren();
-    if (count === 0) {
-      this.savedListEl.hidden = true;
-      this.savedEmptyEl.hidden = false;
-      return;
-    }
-
-    this.savedListEl.hidden = false;
-    this.savedEmptyEl.hidden = true;
-
-    const fragment = document.createDocumentFragment();
-    for (const search of this.savedSearches) {
-      const li = document.createElement("li");
-      li.className = "saved-searches-item";
-
-      const applyBtn = document.createElement("button");
-      applyBtn.type = "button";
-      applyBtn.className = "saved-searches-item__apply";
-      applyBtn.textContent = search.name;
-      applyBtn.title = search.name;
-      applyBtn.addEventListener("click", () => {
-        // Move focus first because hiding the popover would drop it on BODY.
-        this.closeSavedPopover(true);
-        this.handlers.onApplySavedSearch?.(search);
-      });
-
-      const deleteBtn = document.createElement("button");
-      deleteBtn.type = "button";
-      deleteBtn.className = "saved-searches-item__delete";
-      deleteBtn.setAttribute("aria-label", `Delete ${search.name}`);
-      deleteBtn.textContent = "\u00d7";
-      deleteBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        const focusWasHere = document.activeElement === deleteBtn;
-        const result = this.handlers.onDeleteSavedSearch?.(search.id);
-        this.savedNoteEl.hidden = result !== false;
-        if (focusWasHere && this.savedPopoverOpen) {
-          const nextFocus =
-            this.savedListEl.querySelector<HTMLButtonElement>(
-              ".saved-searches-item__apply",
-            ) ?? this.savedInputEl;
-          nextFocus.focus();
-        }
-      });
-
-      li.append(applyBtn, deleteBtn);
-      fragment.appendChild(li);
-    }
-    this.savedListEl.appendChild(fragment);
+    this.saved.close(restoreFocus);
   }
 
   public update(state: AppState, summary: ReachabilitySummary): void {
-    this.defaultSavedSearchName = formatDefaultSavedSearchName(state);
-    this.savedInputEl.placeholder = this.defaultSavedSearchName;
-    if (!state.mobileSheetExpanded && this.mobileSheetExpanded) {
+    if (!state.mobileSheetExpanded && this.state.mobileSheetExpanded) {
       this.closeSavedPopover(false);
     }
-    this.mobileSheetExpanded = state.mobileSheetExpanded;
-    if (
-      this.activeDrag !== null &&
-      state.mobileSheetExpanded !== this.activeDrag.expandedAtStart
-    ) {
-      this.clearDragState();
-    }
+    this.state = state;
+    this.drawHeader();
+    this.drag.setExpanded(state.mobileSheetExpanded);
     this.root.classList.toggle(
       "control-panel--expanded",
       state.mobileSheetExpanded,
@@ -1286,9 +815,8 @@ export class ControlPanel {
         : ""
     }`;
     // Explain missing areas while the limits that hide them are out of sight.
-    this.limitsMarkerEl.textContent =
-      hasLimits(state) ? "Limits on" : "";
-    const routingFailed = Boolean(state.routingError && !state.cells.length);
+    this.limitsMarkerEl.textContent = hasLimits(state) ? "Limits on" : "";
+    const routingFailed = hasRoutingFailed(state);
     this.mobileCountEl.classList.toggle("is-loading", state.loading);
     if (state.loading) {
       this.mobileCountEl.textContent = "Updating... \u00b7";
@@ -1301,33 +829,6 @@ export class ControlPanel {
       this.mobileCountEl.hidden = true;
     }
 
-    const isDemo = state.engineSource === "demo";
-    this.subtitle.textContent = isDemo
-      ? "Demo reliability, housing and crime figures are illustrative."
-      : "Door-to-door commute times, including bad days";
-    this.demoBadge.hidden = !isDemo;
-    this.demoBadge.textContent = isDemo ? "Demo mode" : "";
-    // Show this at every width, as More options and the filters may be closed.
-    const error =
-      state.routingError ??
-      (state.drivesFailed
-        ? "Drive times didn't load. To try again, tick Drive in More options, under Getting to the station."
-        : "");
-    this.errorEl.hidden = !error;
-    this.errorEl.textContent = error;
-    const statusText = state.loading
-      ? "Updating..."
-      : routingFailed
-        ? "Routing failed"
-        : "";
-    this.statusBadge.hidden = !statusText;
-    this.statusBadge.textContent = statusText;
-    this.statusBadge.classList.toggle(
-      "pill--error",
-      !state.loading && routingFailed,
-    );
-    this.statusRow.hidden = !isDemo && !statusText;
-
     this.quickTrips.update(state.quickTripPlaces);
     this.currentHome.update(state);
     this.whatMatters.update(state);
@@ -1338,12 +839,6 @@ export class ControlPanel {
       this.optionGroups[index]!.querySelector(".fold__line")!.textContent =
         line;
     });
-
-    const canReset = hasNonDefaultState(state) || state.drivesFailed;
-    this.resetBtn.disabled = !canReset;
-    this.resetBtn.title = canReset
-      ? "Reset filters, workplaces, and selection to defaults"
-      : "All filters are at defaults";
 
     for (const [mode, btn] of this.modeButtons.entries()) {
       btn.classList.toggle("is-active", mode === state.mode);
@@ -1490,457 +985,13 @@ export class ControlPanel {
   }
 
   public dispose(): void {
-    this.shareFeedbackSeq += 1;
-    this.clearShareFeedbackTimer();
-    this.closeSavedPopover(false);
-    document.removeEventListener("click", this.handleSavedOutsideClick);
-    window.removeEventListener("keydown", this.handleSavedKeyDown);
-    this.clearDragState();
-    this.clearSuppressNextToggleClick();
+    this.saved.destroy();
+    this.drawInHeader(null);
     this.sheetToggleBtn.removeEventListener("click", this.handleToggleClick);
-    if (this.usePointerEvents) {
-      this.sheetToggleBtn.removeEventListener(
-        "pointerdown",
-        this.handleTogglePointerDown,
-      );
-      this.headerEl.removeEventListener(
-        "pointerdown",
-        this.handleHeaderPointerDown,
-      );
-      this.sheetBody.removeEventListener(
-        "pointerdown",
-        this.handleBodyPointerDown,
-      );
-      this.sheetBody.removeEventListener(
-        "touchmove",
-        this.handleBodyTouchMoveGuard,
-      );
-    } else {
-      this.sheetToggleBtn.removeEventListener(
-        "touchstart",
-        this.handleToggleTouchStart,
-      );
-      this.headerEl.removeEventListener(
-        "touchstart",
-        this.handleHeaderTouchStart,
-      );
-      this.sheetBody.removeEventListener(
-        "touchstart",
-        this.handleBodyTouchStart,
-      );
-    }
-  }
-
-  private isMobileSheetActive(): boolean {
-    // Mid-sized windows fold the panel with a click, not a drag.
-    return (
-      !window.matchMedia?.("(min-width: 769px)").matches &&
-      window.getComputedStyle(this.sheetToggleBtn).display !== "none"
-    );
-  }
-
-  private isNonDragTarget(
-    target: EventTarget | null,
-    selector: string,
-  ): boolean {
-    const element =
-      target instanceof Element
-        ? target
-        : target instanceof Node
-          ? target.parentElement
-          : null;
-    return element !== null && element.closest(selector) !== null;
-  }
-
-  private isNonDragBodyTarget(target: EventTarget | null): boolean {
-    return this.isNonDragTarget(target, NON_DRAG_BODY_SELECTOR);
-  }
-
-  private isNonDragHeaderTarget(target: EventTarget | null): boolean {
-    return this.isNonDragTarget(target, NON_DRAG_HEADER_SELECTOR);
+    this.drag.destroy();
   }
 
   private readonly handleToggleClick = (): void => {
-    if (this.suppressNextToggleClick) {
-      this.clearSuppressNextToggleClick();
-      return;
-    }
-    this.handlers.onToggleMobileSheet();
+    if (!this.drag.endsDrag()) this.handlers.onToggleMobileSheet();
   };
-
-  private armSuppressNextToggleClick(): void {
-    this.clearSuppressNextToggleClick();
-    this.suppressNextToggleClick = true;
-    this.suppressClickTimer = setTimeout(() => {
-      this.suppressNextToggleClick = false;
-      this.suppressClickTimer = null;
-    }, SUPPRESS_CLICK_TIMEOUT_MS);
-  }
-
-  private clearSuppressNextToggleClick(): void {
-    this.suppressNextToggleClick = false;
-    if (this.suppressClickTimer !== null) {
-      clearTimeout(this.suppressClickTimer);
-      this.suppressClickTimer = null;
-    }
-  }
-
-  private readonly handleTogglePointerDown = (event: PointerEvent): void => {
-    if (event.pointerType === "mouse" && event.button !== 0) {
-      return;
-    }
-    this.startDrag("toggle", event.pointerId, event.clientX, event.clientY);
-  };
-
-  private readonly handleHeaderPointerDown = (event: PointerEvent): void => {
-    if (event.pointerType === "mouse" && event.button !== 0) {
-      return;
-    }
-    if (this.isNonDragHeaderTarget(event.target)) {
-      return;
-    }
-    this.startDrag("header", event.pointerId, event.clientX, event.clientY);
-  };
-
-  private readonly handleBodyPointerDown = (event: PointerEvent): void => {
-    if (event.pointerType === "mouse" && event.button !== 0) {
-      return;
-    }
-    if (this.isNonDragBodyTarget(event.target)) {
-      return;
-    }
-    this.startDrag("body", event.pointerId, event.clientX, event.clientY);
-  };
-
-  private readonly handleToggleTouchStart = (event: TouchEvent): void => {
-    if (event.touches.length !== 1) {
-      return;
-    }
-    const touch = event.touches.item(0);
-    if (!touch) {
-      return;
-    }
-    this.startDrag("toggle", touch.identifier, touch.clientX, touch.clientY);
-  };
-
-  private readonly handleHeaderTouchStart = (event: TouchEvent): void => {
-    if (
-      event.touches.length !== 1 ||
-      this.isNonDragHeaderTarget(event.target)
-    ) {
-      return;
-    }
-    const touch = event.touches.item(0);
-    if (!touch) {
-      return;
-    }
-    this.startDrag("header", touch.identifier, touch.clientX, touch.clientY);
-  };
-
-  private readonly handleBodyTouchStart = (event: TouchEvent): void => {
-    if (event.touches.length !== 1 || this.isNonDragBodyTarget(event.target)) {
-      return;
-    }
-    const touch = event.touches.item(0);
-    if (!touch) {
-      return;
-    }
-    this.startDrag("body", touch.identifier, touch.clientX, touch.clientY);
-  };
-
-  private startDrag(
-    source: "toggle" | "header" | "body",
-    pointerId: number,
-    clientX: number,
-    clientY: number,
-  ): void {
-    this.clearSuppressNextToggleClick();
-    if (!this.isMobileSheetActive() || this.activeDrag !== null) {
-      return;
-    }
-    if (source === "header" && !this.mobileSheetExpanded) {
-      return;
-    }
-    if (
-      source === "body" &&
-      (!this.mobileSheetExpanded || this.sheetBody.scrollTop > 0)
-    ) {
-      return;
-    }
-    this.activeDrag = {
-      source,
-      pointerId,
-      startX: clientX,
-      startY: clientY,
-      startTime: performance.now(),
-      expandedAtStart: this.mobileSheetExpanded,
-      maxMove: 0,
-      lockedVertical: false,
-      horizontalAborted: false,
-    };
-    this.attachDragWindowListeners();
-  }
-
-  private attachDragWindowListeners(): void {
-    if (this.usePointerEvents) {
-      window.addEventListener("pointermove", this.handleWindowPointerMove);
-      window.addEventListener("pointerup", this.handleWindowPointerUp);
-      window.addEventListener("pointercancel", this.handleWindowPointerCancel);
-    } else {
-      window.addEventListener("touchmove", this.handleWindowTouchMove, {
-        passive: false,
-      });
-      window.addEventListener("touchend", this.handleWindowTouchEnd);
-      window.addEventListener("touchcancel", this.handleWindowTouchCancel);
-    }
-  }
-
-  private detachDragWindowListeners(): void {
-    window.removeEventListener("pointermove", this.handleWindowPointerMove);
-    window.removeEventListener("pointerup", this.handleWindowPointerUp);
-    window.removeEventListener("pointercancel", this.handleWindowPointerCancel);
-    window.removeEventListener("touchmove", this.handleWindowTouchMove);
-    window.removeEventListener("touchend", this.handleWindowTouchEnd);
-    window.removeEventListener("touchcancel", this.handleWindowTouchCancel);
-  }
-
-  private clearDragState(): void {
-    this.activeDrag = null;
-    this.detachDragWindowListeners();
-    this.root.classList.remove("is-dragging");
-    this.root.style.transform = "";
-  }
-
-  private shouldGuardBodyOverscroll(
-    drag: SheetDragState,
-    clientX: number,
-    clientY: number,
-  ): boolean {
-    if (drag.source !== "body" || drag.horizontalAborted) {
-      return false;
-    }
-    const dx = clientX - drag.startX;
-    const dy = clientY - drag.startY;
-    return (
-      dy > 0 && Math.abs(dy) >= Math.abs(dx) && this.sheetBody.scrollTop <= 0
-    );
-  }
-
-  private readonly handleBodyTouchMoveGuard = (event: TouchEvent): void => {
-    const drag = this.activeDrag;
-    if (!drag || !event.cancelable || event.touches.length !== 1) {
-      return;
-    }
-    const touch = event.touches.item(0);
-    if (
-      touch &&
-      this.shouldGuardBodyOverscroll(drag, touch.clientX, touch.clientY)
-    ) {
-      event.preventDefault();
-    }
-  };
-
-  private readonly handleWindowPointerMove = (event: PointerEvent): void => {
-    this.updateDrag(event.pointerId, event.clientX, event.clientY);
-  };
-
-  private readonly handleWindowPointerUp = (event: PointerEvent): void => {
-    this.finishDrag(event.pointerId, event.clientY, false);
-  };
-
-  private readonly handleWindowPointerCancel = (event: PointerEvent): void => {
-    this.finishDrag(event.pointerId, event.clientY, true);
-  };
-
-  private readonly handleWindowTouchMove = (event: TouchEvent): void => {
-    const drag = this.activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findTouchById(event.touches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    const guardOverscroll = this.shouldGuardBodyOverscroll(
-      drag,
-      touch.clientX,
-      touch.clientY,
-    );
-    const locked = this.updateDrag(
-      touch.identifier,
-      touch.clientX,
-      touch.clientY,
-    );
-    if ((locked || guardOverscroll) && event.cancelable) {
-      event.preventDefault();
-    }
-  };
-
-  private readonly handleWindowTouchEnd = (event: TouchEvent): void => {
-    const drag = this.activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findTouchById(event.changedTouches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    this.finishDrag(touch.identifier, touch.clientY, false);
-  };
-
-  private readonly handleWindowTouchCancel = (event: TouchEvent): void => {
-    const drag = this.activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findTouchById(event.changedTouches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    this.finishDrag(touch.identifier, touch.clientY, true);
-  };
-
-  private updateDrag(
-    pointerId: number,
-    clientX: number,
-    clientY: number,
-  ): boolean {
-    const drag = this.activeDrag;
-    if (!drag || drag.pointerId !== pointerId || drag.horizontalAborted) {
-      return false;
-    }
-    const dx = clientX - drag.startX;
-    const dy = clientY - drag.startY;
-    const distance = Math.hypot(dx, dy);
-    if (distance > drag.maxMove) {
-      drag.maxMove = distance;
-    }
-
-    if (!drag.lockedVertical) {
-      if (Math.abs(dx) >= DRAG_TAP_MAX_PX && Math.abs(dx) > Math.abs(dy)) {
-        drag.horizontalAborted = true;
-        this.root.classList.remove("is-dragging");
-        this.root.style.transform = "";
-        return false;
-      }
-      if (
-        drag.source === "body" &&
-        (dy < 0 || this.sheetBody.scrollTop > 0)
-      ) {
-        this.clearDragState();
-        return false;
-      }
-      if (Math.abs(dy) >= DRAG_LOCK_PX) {
-        drag.lockedVertical = true;
-        this.root.classList.add("is-dragging");
-      }
-    }
-
-    if (!drag.lockedVertical) {
-      return false;
-    }
-
-    if (drag.source === "body" && (dy <= 0 || this.sheetBody.scrollTop > 0)) {
-      this.clearDragState();
-      return false;
-    }
-
-    const offsetY = drag.expandedAtStart
-      ? dy > 0
-        ? Math.min(EXPANDED_DRAG_MAX_Y, dy)
-        : 0
-      : dy < 0
-        ? Math.max(COLLAPSED_DRAG_MIN_Y, dy)
-        : Math.min(COLLAPSED_DRAG_MAX_Y, Math.round(dy * 0.4));
-    this.root.style.transform = `translateY(${offsetY}px)`;
-    return true;
-  }
-
-  private finishDrag(
-    pointerId: number,
-    clientY: number,
-    cancelled: boolean,
-  ): void {
-    const drag = this.activeDrag;
-    if (!drag || drag.pointerId !== pointerId) {
-      return;
-    }
-    const dy = clientY - drag.startY;
-    const elapsedMs = performance.now() - drag.startTime;
-    const velocity = elapsedMs > 0 ? Math.abs(dy) / elapsedMs : 0;
-    const wasDrag =
-      drag.maxMove >= DRAG_TAP_MAX_PX || Math.abs(dy) >= DRAG_TAP_MAX_PX;
-
-    this.clearDragState();
-    if (drag.horizontalAborted) {
-      if (drag.source === "toggle") {
-        this.armSuppressNextToggleClick();
-      }
-      return;
-    }
-    if (cancelled) {
-      if (drag.source === "toggle" && wasDrag) {
-        this.armSuppressNextToggleClick();
-      }
-      return;
-    }
-
-    const shouldToggle = drag.expandedAtStart
-      ? dy >= DRAG_COMMIT_PX ||
-        (dy >= DRAG_FLICK_MIN_PX && velocity >= DRAG_FLICK_VELOCITY_PX_PER_MS)
-      : dy <= -DRAG_COMMIT_PX ||
-        (dy <= -DRAG_FLICK_MIN_PX &&
-          velocity >= DRAG_FLICK_VELOCITY_PX_PER_MS);
-
-    if (drag.source === "toggle" && (shouldToggle || wasDrag)) {
-      this.armSuppressNextToggleClick();
-    }
-    if (shouldToggle) {
-      this.handlers.onToggleMobileSheet();
-    }
-  }
-
-  private clearShareFeedbackTimer(): void {
-    if (this.shareFeedbackTimer !== null) {
-      clearTimeout(this.shareFeedbackTimer);
-      this.shareFeedbackTimer = null;
-    }
-  }
-
-  private setShareFeedback(mode: "idle" | "copied" | "error"): void {
-    this.shareBtn.classList.toggle("is-copied", mode === "copied");
-    this.shareBtn.classList.toggle("is-error", mode === "error");
-    if (mode === "copied") {
-      this.shareBtn.textContent = "Link copied";
-      this.shareStatusEl.textContent = "Link copied to clipboard.";
-    } else if (mode === "error") {
-      this.shareBtn.textContent = "Copy failed";
-      this.shareStatusEl.textContent = "Could not copy link to clipboard.";
-    } else {
-      this.shareBtn.textContent = "Share link";
-      this.shareStatusEl.textContent = "";
-    }
-  }
-
-  private async handleShareClick(): Promise<void> {
-    this.clearShareFeedbackTimer();
-    const seq = ++this.shareFeedbackSeq;
-    let copied = false;
-    try {
-      copied = Boolean(await this.handlers.onShareLink());
-    } catch {
-      copied = false;
-    }
-    if (seq !== this.shareFeedbackSeq || !this.root.isConnected) {
-      return;
-    }
-    this.setShareFeedback(copied ? "copied" : "error");
-    this.shareFeedbackTimer = setTimeout(() => {
-      this.shareFeedbackTimer = null;
-      if (seq !== this.shareFeedbackSeq || !this.root.isConnected) {
-        return;
-      }
-      this.setShareFeedback("idle");
-    }, 2000);
-  }
 }

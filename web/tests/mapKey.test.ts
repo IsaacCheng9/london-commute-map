@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import { notes } from "../src/ui/figureInfo";
-import { MapKey } from "../src/ui/mapKey";
+import { createMapKey } from "../src/ui/mapKey";
 import { noiseNote } from "../src/ui/noiseFlood";
 import type { HexCommuteCell, SchoolKey } from "../src/worker/types";
 import { readStylesCss } from "./readStylesCss";
@@ -21,7 +21,7 @@ function mount() {
   document.body.append(root);
   const onColour = vi.fn();
   const onDay = vi.fn();
-  const key = new MapKey(root, onColour, onDay);
+  const key = createMapKey(root, onColour, onDay);
   const show = (
     change: Partial<AppState> = {},
     {
@@ -108,7 +108,7 @@ it("keeps the other colours in one menu, which names the chosen one", () => {
   expect(menu.selectedOptions[0]!.text).toBe("More");
 
   menu.value = "quiet";
-  menu.dispatchEvent(new Event("change"));
+  menu.dispatchEvent(new Event("change", { bubbles: true }));
   expect(onColour).toHaveBeenCalledWith("quiet");
   show({ overlayMode: "quiet" });
   expect(text(".map-key__more span")).toBe("Noise");
@@ -286,7 +286,7 @@ it("changes the kind of day from the menu", () => {
   expect(day.getAttribute("aria-label")).toBe("Kind of day");
   expect(day.value).toBe("p90");
   day.value = "scheduled";
-  day.dispatchEvent(new Event("change"));
+  day.dispatchEvent(new Event("change", { bubbles: true }));
   expect(onDay).toHaveBeenCalledWith("scheduled");
 });
 

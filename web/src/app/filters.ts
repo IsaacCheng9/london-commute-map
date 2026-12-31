@@ -3,8 +3,9 @@ import type { AreaLimits } from "../map/areaLimits";
 import { computeReachabilitySummary } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { serializeUrlState, writeUrlState } from "../state/urlState";
-import { ControlPanel, type ControlPanelHandlers } from "../ui/controlPanel";
+import { ControlPanel } from "../ui/controlPanel";
 import { copyTextToClipboard } from "../ui/exportData";
+import type { ControlPanelHandlers } from "../ui/filters/view";
 import type { MapKey } from "../ui/mapKey";
 import { withOfficeWalk } from "../ui/officeWalk";
 import {
