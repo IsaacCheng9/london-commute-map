@@ -542,7 +542,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     const { container, handlers, panel, toggleBtn, bodyEl } = createPanel({
       mobileSheetExpanded: false,
     });
-    const bodyRemoveSpy = vi.spyOn(bodyEl, "removeEventListener");
 
     toggleBtn.dispatchEvent(pointerEvent("pointerdown", { clientY: 780 }));
     window.dispatchEvent(pointerEvent("pointermove", { clientY: 740 }));
@@ -558,14 +557,15 @@ describe("ControlPanel mobile bottom sheet", () => {
       "pointercancel",
       expect.any(Function),
     );
-    expect(bodyRemoveSpy).toHaveBeenCalledWith(
-      "touchmove",
-      expect.any(Function),
-    );
 
     // Events fired after dispose() are ignored without throwing.
     window.dispatchEvent(pointerEvent("pointerup", { clientY: 700 }));
     toggleBtn.click();
+    for (const part of [toggleBtn, bodyEl]) {
+      part.dispatchEvent(pointerEvent("pointerdown", { clientY: 780 }));
+      window.dispatchEvent(pointerEvent("pointermove", { clientY: 740 }));
+      window.dispatchEvent(pointerEvent("pointerup", { clientY: 700 }));
+    }
     expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
   });
 
