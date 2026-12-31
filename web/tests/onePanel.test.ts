@@ -1069,9 +1069,6 @@ it.each(["wide", "phone"])("swaps the figures in place on a %s screen", async (s
   expect([card().hidden, isOld(), isBusy()]).toEqual([false, false, false]);
   expect(answer()).toContain("Victoria");
   expect(card().querySelector("select[inert]")).toBeNull();
-  // The limit on waiting has gone too, or the card would close and reopen.
-  await vi.advanceTimersByTimeAsync(5000);
-  expect(card().hidden).toBe(false);
   expect(document.activeElement).toBe(summary);
   expect(card().scrollTop).toBe(120);
 });
@@ -1147,15 +1144,33 @@ it("shows the new map's times if only the route is slow", async () => {
   expect(card().scrollTop).toBe(120);
 });
 
+/** Press a finger on the card's handle, which holds back any redraw. */
+function holdCard(): void {
+  const down = new MouseEvent("pointerdown", { bubbles: true, clientY: 400 });
+  el(".inspector-card__handle").dispatchEvent(
+    Object.assign(down, { pointerId: 1, isPrimary: true, pointerType: "touch" }),
+  );
+}
+
+it("leaves new details alone once the limit on waiting would have passed", async () => {
+  phone = true;
+  await open(`?hex=${hatfield}`);
+  chooseWorkplace("Victoria");
+  await settle();
+  expect(isOld()).toBe(false);
+  holdCard();
+  const hide = vi.fn();
+  new MutationObserver(hide).observe(card(), { attributeFilter: ["hidden"] });
+  await vi.advanceTimersByTimeAsync(3500);
+  expect(hide).not.toHaveBeenCalled();
+});
+
 it("shows the new map's times even while a finger holds the card", async () => {
   phone = true;
   await open(`?hex=${hatfield}`);
   held = ["EXPLAIN_RESULT"];
   chooseWorkplace("Victoria");
-  const down = new MouseEvent("pointerdown", { bubbles: true, clientY: 400 });
-  el(".inspector-card__handle").dispatchEvent(
-    Object.assign(down, { pointerId: 1, isPrimary: true, pointerType: "touch" }),
-  );
+  holdCard();
   await vi.advanceTimersByTimeAsync(3100);
   expect([card().hidden, isOld()]).toEqual([false, false]);
   expect(answer()).toContain("Victoria");
