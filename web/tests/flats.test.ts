@@ -1081,6 +1081,9 @@ describe("flats in the app", () => {
     localStorage.clear();
     window.dispatchEvent(new StorageEvent("storage", { key: null }));
     expect(buttons[0]!.hidden).toBe(true);
+    const group = el(".flats-section").closest(".fold")!;
+    const line = () => group.querySelector(".fold__line")!.textContent;
+    expect(line()).toBe("No home set");
     const input = el<HTMLInputElement>('.flats-section [type="file"]');
     Object.defineProperty(input, "files", { value: [file] });
     input.dispatchEvent(new Event("change"));
@@ -1090,5 +1093,6 @@ describe("flats in the app", () => {
       ),
     );
     expect(stored()).toMatchObject([{ name: "Mine", notes: "Kept" }]);
+    expect(line()).toBe("No home set, 1 flat");
   });
 });

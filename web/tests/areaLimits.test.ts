@@ -164,8 +164,14 @@ describe("findAllowedAreas", () => {
     const limits = { maxPrimary: 15, maxPark: 10 };
     expect(allowed(limits, "good_any", old)).toBeNull();
     expect(allowed(limits, "good_any", null)).toBeNull();
-    expect(describeAreaLimits(old, limits, "good_any")).toBe(
-      "Primary school limit not available, park limit not available",
+    for (const figures of [old, null]) {
+      expect(describeAreaLimits(figures, limits, "good_any")).toBe(
+        "Primary school limit not available, park limit not available",
+      );
+    }
+    // Do not call them missing while they are still loading.
+    expect(describeAreaLimits(undefined, { maxPark: 10 }, "good_any")).toBe(
+      "Park within 10 min",
     );
   });
 });
@@ -198,7 +204,6 @@ describe("area limits on the map, count and shortlist", () => {
   it("combines with rent in the count and Top areas, and labels the export", () => {
     const summary = computeReachabilitySummary(three, "p90", 60, 2000, "1bed", null, true, allowedAreas);
     expect(summary.reachableHexes).toBe(1);
-    expect(summary.scheduledReachableHexes).toBe(1);
     const areas = buildTopAreasShortlist(three, options);
     expect(areas.map((a) => a.hexId)).toEqual(["89194ad14d3ffff"]);
     expect(

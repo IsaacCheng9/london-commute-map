@@ -4,6 +4,7 @@ import {
   cleanQuickTripName,
 } from "../state/appState";
 import type { PinInput } from "../worker/types";
+import { openFoldsAround } from "./fold";
 
 /** Keep the fields mounted so committing a rename on blur preserves clicks. */
 export class QuickTripsSection {
@@ -15,7 +16,7 @@ export class QuickTripsSection {
   constructor(start: () => void, change: (places: readonly PinInput[]) => void) {
     this.root.className = "panel-section quick-trips";
     this.root.innerHTML = `
-      <div class="panel-section__row"><h2 class="panel-section__title">Quick Trips</h2></div>
+      <div class="panel-section__row"><h4 class="panel-section__title">Quick Trips</h4></div>
       <p class="snap-caption">Each area's details say which day and time these are for. The page link includes these places and their names.</p>`;
     this.add.type = "button";
     this.add.className = "pin-drop-btn";
@@ -71,9 +72,9 @@ export class QuickTripsSection {
   }
 
   public focusLastName(): void {
-    // A field inside a closed section cannot take focus.
-    const fold = this.root.closest("details");
-    if (fold) fold.open = true;
-    this.inputs[this.places.length - 1]?.select();
+    openFoldsAround(this.root);
+    const input = this.inputs[this.places.length - 1];
+    input?.select();
+    input?.scrollIntoView?.({ block: "center" });
   }
 }

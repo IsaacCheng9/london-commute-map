@@ -1374,6 +1374,10 @@ describe("quick trips in the app", () => {
     expect(css).toMatch(
       /@media \(max-width: 768px\), \(hover: none\) and \(pointer: coarse\) \{\s*\.saved-searches-form__input \{\s*font-size: 1rem;/,
     );
-    expect(css).not.toMatch(/\.quick-trips[^{}]*input/);
+    // Set the width of these fields, but leave their font to the rule above.
+    expect(css).toMatch(
+      /\.quick-trips__row input \{\s*flex: 1;\s*width: 0;\s*min-width: 0;\s*\}/,
+    );
+    expect(css).not.toMatch(/\.quick-trips[^{}]*input[^{}]*\{[^}]*font/);
   });
 });

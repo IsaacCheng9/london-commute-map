@@ -1,4 +1,5 @@
 import { parseHousingGbp, type CurrentHome } from "../state/currentHome";
+import { openFoldsAround } from "./fold";
 import type { HomeView } from "./homeComparison";
 
 /** Set, change or remove the home that every area is compared with. */
@@ -14,7 +15,7 @@ export class CurrentHomeSection {
   constructor(start: () => void, change: (home: CurrentHome | null) => void) {
     this.root.className = "panel-section current-home";
     this.root.innerHTML = `
-      <div class="panel-section__row"><h2 class="panel-section__title">Current Home</h2><button type="button" class="pin-drop-btn"></button></div>
+      <div class="panel-section__row"><h4 class="panel-section__title">Current Home</h4><button type="button" class="pin-drop-btn"></button></div>
       <div class="current-home__details" hidden>
         <div class="current-home__row"><strong></strong><button type="button" class="saved-searches-item__delete" aria-label="Remove current home">&times;</button></div>
         <label class="current-home__row"><span>Rent and council tax, \u00a3 a month</span><input type="text" inputmode="decimal" autocomplete="off" maxlength="10" placeholder="Typical" class="saved-searches-form__input"></label>
@@ -66,9 +67,7 @@ export class CurrentHomeSection {
   }
 
   public focusCost(): void {
-    // A field inside a closed section cannot take focus.
-    const fold = this.root.closest("details");
-    if (fold) fold.open = true;
+    openFoldsAround(this.root);
     this.cost.focus();
     this.cost.select();
     // On phones, focusing it while the sheet slides up leaves it out of view.

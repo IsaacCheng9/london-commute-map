@@ -20,7 +20,7 @@ export const notes = {
   times:
     "Door to door. To work, it is the shortest journey that arrives in the 30 minutes up to your chosen time, or sooner if that is quicker. Home, it leaves in the 30 minutes after it, or later if that is quicker. Scheduled assumes no delays. On a typical weekday (P50), half of journeys take this long or less. On a bad one (P90), about 1 in 10 takes longer. They have no time if such a day gets you to work over 45 minutes after your chosen time, or home over 90 minutes later than planned. The map leaves out trains that start late in the evening, so a later one may get you home. Driving leaves out delays on the road.",
   reach:
-    "How many areas (map hexagons) meet all your filters, and the area they cover. The percentage compares this with a weekday when everything runs on time.",
+    "How many areas (map hexagons) meet all your limits.",
   commute:
     "Estimated door-to-door time. With two workplaces, it is the longer of the two commutes.",
   frequency:

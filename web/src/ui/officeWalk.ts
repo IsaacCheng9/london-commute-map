@@ -30,7 +30,7 @@ export function buildOfficeWalkRow(onChange: (mins: string) => void) {
   root.className = "inline-control-row office-walk";
   const name = document.createElement("span");
   name.className = "inline-control-row__label";
-  name.textContent = "Office walk";
+  name.textContent = "Walk from station to office";
   const select = document.createElement("select");
   select.className = "time-row__select";
   for (let mins = 0; mins <= 30; mins++) {
@@ -40,11 +40,11 @@ export function buildOfficeWalkRow(onChange: (mins: string) => void) {
   root.append(name, select);
   return {
     root,
-    update({ hubId, label, officeWalkMins = 0 }: PinInput, shown = true): void {
-      root.hidden = !hubId || !shown;
+    update({ hubId, label, officeWalkMins = 0 }: PinInput): void {
+      root.hidden = !hubId;
       select.value = String(officeWalkMins);
       // Tell two workplaces apart, as both rows look the same.
-      select.setAttribute("aria-label", `Office walk from ${label}`);
+      select.setAttribute("aria-label", `Walk from station to office (${label})`);
       select.title = officeWalkMins
         ? ""
         : "Times stop at the station until you add the walk to your office";

@@ -17,11 +17,6 @@ export type MapOverlayMode =
   | "fragility";
 
 /**
- * Average area of an H3 Resolution-9 hexagon in square kilometres.
- */
-export const H3_RES9_AREA_KM2 = 0.1053325;
-
-/**
  * Rent slider ceiling at or above which the upper rent filter is disabled.
  */
 export const MAX_RENT_UNCAPPED_GBP = 4000;
@@ -101,10 +96,6 @@ const figure = (
 export interface ReachabilitySummary {
   readonly totalHexes: number;
   readonly reachableHexes: number;
-  readonly reachableAreaKm2: number;
-  readonly scheduledReachableHexes: number;
-  readonly deltaHexesVsScheduled: number;
-  readonly deltaPctVsScheduled: number;
   readonly affordableHexes: number;
 }
 
@@ -176,11 +167,7 @@ export function buildHexProperties(
   });
 }
 
-/**
- * Compute reachable cell counts, estimated area, and contraction delta
- * relative to the Scheduled baseline under the active commute, rent, crime
- * and area filters.
- */
+/** Count the areas that meet the commute, rent, crime and area limits. */
 export function computeReachabilitySummary(
   cells: readonly HexCommuteCell[],
   mode: ReliabilityMode,
@@ -192,7 +179,6 @@ export function computeReachabilitySummary(
   allowedAreas: ReadonlySet<string> | null = null,
 ): ReachabilitySummary {
   let reachableHexes = 0;
-  let scheduledReachableHexes = 0;
   let affordableHexes = 0;
 
   for (const cell of cells) {
@@ -204,33 +190,15 @@ export function computeReachabilitySummary(
     if (!withinBudget) continue;
     if (activeRentGbp > 0) affordableHexes += 1;
 
-    if (
-      cell.scheduledMins !== null &&
-      cell.scheduledMins <= maxCutoffMins
-    ) {
-      scheduledReachableHexes += 1;
-    }
-
     const active = getModeMinutes(cell, mode);
     if (active !== null && active <= maxCutoffMins) {
       reachableHexes += 1;
     }
   }
 
-  const deltaHexesVsScheduled = reachableHexes - scheduledReachableHexes;
-  const deltaPctVsScheduled =
-    scheduledReachableHexes === 0
-      ? 0
-      : Math.round((deltaHexesVsScheduled / scheduledReachableHexes) * 100);
-
   return {
     totalHexes: cells.length,
     reachableHexes,
-    reachableAreaKm2:
-      Math.round(reachableHexes * H3_RES9_AREA_KM2 * 10) / 10,
-    scheduledReachableHexes,
-    deltaHexesVsScheduled,
-    deltaPctVsScheduled,
     affordableHexes,
   };
 }

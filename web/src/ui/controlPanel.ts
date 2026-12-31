@@ -1,6 +1,6 @@
 import { explain, hints, notes } from "./figureInfo";
 import { buildFold } from "./fold";
-import type { AreaLimits } from "../map/areaLimits";
+import { describeAreaLimits, type AreaLimits } from "../map/areaLimits";
 import {
   MAX_RENT_UNCAPPED_GBP,
   type ReachabilitySummary,
@@ -21,7 +21,7 @@ import { CurrentHomeSection } from "./currentHomeSection";
 import { FlatsSection, type FlatsSectionHandlers } from "./flatsSection";
 import { findLimits } from "./mapKey";
 import { DEFAULT_PARKING_GBP } from "./monthlyCost";
-import { buildParkingRow } from "./parkingRow";
+import { buildParkingRow, formatParkingGbp } from "./parkingRow";
 import { QuickTripsSection } from "./quickTripsSection";
 import { isDefaultShortlistWeights } from "./shortlistPanel";
 import { buildWalkSpeedRow } from "./walkSpeedRow";
@@ -146,8 +146,6 @@ function isSamePinInput(a: PinInput, b: PinInput): boolean {
 /** Count the settings under More options that differ from their defaults. */
 function countMoreOptions(state: AppState): number {
   const changed = [
-    // Omit pinB: it is only active when coupleMode is enabled (default false).
-    state.coupleMode !== DEFAULT_APP_STATE.coupleMode,
     state.quickTripPlaces.length > 0,
     state.accessMode !== DEFAULT_APP_STATE.accessMode,
     state.maxAccessMins !== defaultMaxAccessMinsFor(state.accessMode),
@@ -163,6 +161,47 @@ function countMoreOptions(state: AppState): number {
   return changed.length + Object.keys(state.areaLimits).length;
 }
 
+/** Say what each group under More options is set to, in their order there. */
+function describeGroups(state: AppState, flats: number): string[] {
+  const { accessMode, parkingGbp, walkSpeed, maxChanges, quickTripPlaces } =
+    state;
+  const list = (...parts: (string | false)[]) =>
+    parts.filter(Boolean).join(", ");
+  const count = (n: number, name: string) =>
+    n > 0 && `${n} ${name}${n === 1 ? "" : "s"}`;
+  return [
+    list(
+      accessMode === "both" ? "Walk or cycle" : ACCESS_TEXT[accessMode][0],
+      `up to ${state.maxAccessMins} min`,
+      walkSpeed !== "normal" && `${walkSpeed} walking`,
+      accessMode === "drive" &&
+        parkingGbp !== DEFAULT_APP_STATE.parkingGbp &&
+        `\u00a3${formatParkingGbp(parkingGbp)} a day parking`,
+    ),
+    list(
+      maxChanges === null
+        ? "Any number of changes"
+        : maxChanges === 0
+          ? "Direct only"
+          : `Up to ${count(maxChanges, "change")}`,
+      state.hasBuses &&
+        (!state.includeBuses
+          ? "no buses"
+          : state.busesLoading
+            ? "buses loading"
+            : "with buses"),
+      state.hasHighSpeed && !state.includeHighSpeed && "no high-speed trains",
+      state.showTransitLines && "lines on the map",
+    ),
+    describeAreaLimits(state.areaFigures, state.areaLimits, state.schoolKey),
+    list(
+      state.home ? "Home set" : "No home set",
+      count(flats, "flat"),
+      count(quickTripPlaces.length, "quick trip"),
+    ),
+  ];
+}
+
 /**
  * Return true when any filter, horizon, or workplace setting differs from
  * initial defaults (excluding hex selection and comparison pins).
@@ -170,6 +209,8 @@ function countMoreOptions(state: AppState): number {
 export function hasNonDefaultFilters(state: AppState): boolean {
   return (
     countMoreOptions(state) > 0 ||
+    // Omit pinB, which only counts while there are two workplaces.
+    state.coupleMode !== DEFAULT_APP_STATE.coupleMode ||
     state.mode !== DEFAULT_APP_STATE.mode ||
     state.trip !== DEFAULT_APP_STATE.trip ||
     state.morningArriveMins !== DEFAULT_APP_STATE.morningArriveMins ||
@@ -307,11 +348,9 @@ export class ControlPanel {
   private activeTimeWindow: WeekdayTrip | null = null;
   private readonly tripNoteEl: HTMLElement;
   private readonly reachableCountEl: HTMLElement;
-  private readonly reachableAreaEl: HTMLElement;
+  private readonly reachableLabelEl: HTMLElement;
   private readonly reachInfo: HTMLButtonElement;
-  private readonly deltaBadgeEl: HTMLElement;
 
-  private readonly hubsHeading: HTMLHeadingElement;
   private readonly hubAButtons = new Map<string, HTMLButtonElement>();
   private readonly dropPinABtn: HTMLButtonElement;
   private readonly pinASnapEl: HTMLElement;
@@ -351,6 +390,7 @@ export class ControlPanel {
   private readonly transitLinesToggleRow: HTMLLabelElement;
   private readonly transitLinesToggle: HTMLInputElement;
   private readonly moreOptions: HTMLDetailsElement;
+  private readonly optionGroups: readonly HTMLDetailsElement[];
 
   private readonly rentBedroomsButtons = new Map<
     RentBedroomBand,
@@ -602,12 +642,12 @@ export class ControlPanel {
     this.sheetBody = document.createElement("div");
     this.sheetBody.className = "control-panel__body";
 
-    // Section 1: Reliability Horizon
+    // When you travel
     const reliabilitySection = document.createElement("section");
     reliabilitySection.className = "panel-section";
     const relHeading = document.createElement("h2");
     relHeading.className = "panel-section__title";
-    relHeading.textContent = "Time and Reliability";
+    relHeading.textContent = "When you travel";
 
     explain(relHeading, notes.times);
     const modePills = document.createElement("div");
@@ -661,46 +701,26 @@ export class ControlPanel {
     this.tripNoteEl.id = "trip-note";
     this.tripSelectEl.setAttribute("aria-describedby", this.tripNoteEl.id);
 
-    const statsStrip = document.createElement("div");
-    statsStrip.className = "reach-strip";
-
     const countStat = document.createElement("div");
     countStat.className = "reach-stat";
     this.reachableCountEl = document.createElement("strong");
     this.reachableCountEl.className = "reach-stat__value";
-    const countLabel = document.createElement("span");
-    countLabel.className = "reach-stat__label";
-    countLabel.textContent = "areas";
-    this.reachInfo = explain(countLabel, notes.reach);
-    countStat.append(this.reachableCountEl, countLabel);
+    this.reachableLabelEl = document.createElement("span");
+    this.reachableLabelEl.className = "reach-stat__label";
+    countStat.append(this.reachableCountEl, this.reachableLabelEl);
+    this.reachInfo = explain(countStat, notes.reach, "areas that fit");
 
-    const areaStat = document.createElement("div");
-    areaStat.className = "reach-stat";
-    this.reachableAreaEl = document.createElement("strong");
-    this.reachableAreaEl.className = "reach-stat__value";
-    areaStat.append(this.reachableAreaEl);
+    reliabilitySection.append(relHeading, timeRow, this.tripNoteEl, modePills);
 
-    this.deltaBadgeEl = document.createElement("div");
-    this.deltaBadgeEl.className = "reach-delta";
-
-    statsStrip.append(countStat, areaStat, this.deltaBadgeEl);
-    reliabilitySection.append(
-      relHeading,
-      modePills,
-      timeRow,
-      this.tripNoteEl,
-      statsStrip,
-    );
-
-    // Section 2: Workplace & Second Workplace
+    // Where you work
     const hubsSection = document.createElement("section");
     hubsSection.className = "panel-section";
 
     const hubHeaderRow = document.createElement("div");
     hubHeaderRow.className = "panel-section__row";
-    this.hubsHeading = document.createElement("h2");
-    this.hubsHeading.className = "panel-section__title";
-    this.hubsHeading.textContent = "Workplace";
+    const hubsHeading = document.createElement("h2");
+    hubsHeading.className = "panel-section__title";
+    hubsHeading.textContent = "Where you work";
 
     this.dropPinABtn = document.createElement("button");
     this.dropPinABtn.type = "button";
@@ -709,7 +729,7 @@ export class ControlPanel {
     this.dropPinABtn.addEventListener("click", () => {
       this.handlers.onToggleDropPin("drop_a");
     });
-    hubHeaderRow.append(this.hubsHeading, this.dropPinABtn);
+    hubHeaderRow.append(hubsHeading, this.dropPinABtn);
 
     const hubAGrid = document.createElement("div");
     hubAGrid.className = "hub-grid";
@@ -742,7 +762,7 @@ export class ControlPanel {
     coupleText.textContent = "Add a second workplace";
     const coupleHint = document.createElement("span");
     coupleHint.className = "couple-toggle__hint";
-    coupleHint.textContent = "\u00b7 longer of two";
+    coupleHint.textContent = "\u00b7 shows the longer commute";
     coupleCopy.append(coupleText, coupleHint);
     coupleRow.append(this.coupleToggle, coupleCopy);
 
@@ -778,16 +798,20 @@ export class ControlPanel {
 
     this.pinBSnapEl = document.createElement("p");
     this.pinBSnapEl.className = "snap-caption";
-    this.pinBSection.append(pinBHeader, hubBGrid);
+    this.pinBSection.append(
+      pinBHeader,
+      hubBGrid,
+      this.pinBSnapEl,
+      this.officeWalkB.root,
+    );
 
-    // Name both workplaces here, as the second one is set under More options.
     hubsSection.append(
       hubHeaderRow,
       hubAGrid,
       this.pinASnapEl,
       this.officeWalkA.root,
-      this.pinBSnapEl,
-      this.officeWalkB.root,
+      coupleRow,
+      this.pinBSection,
     );
 
     this.quickTrips = new QuickTripsSection(
@@ -800,12 +824,16 @@ export class ControlPanel {
     );
     this.flats = handlers.flats && new FlatsSection(handlers.flats);
 
-    // Section 3: Commute & Rent Filters
+    // Your limits
     const filterSection = document.createElement("section");
     filterSection.className = "panel-section";
     const filterHeading = document.createElement("h2");
     filterHeading.className = "panel-section__title";
-    filterHeading.textContent = "Commute and Rent";
+    filterHeading.textContent = "Your limits";
+    // Keep the result in view beside the limits that change it.
+    const limitsHeader = document.createElement("div");
+    limitsHeader.className = "panel-section__row";
+    limitsHeader.append(filterHeading, countStat);
 
     const cutoffField = document.createElement("div");
     cutoffField.className = "slider-field";
@@ -1012,43 +1040,51 @@ export class ControlPanel {
     );
 
     filterSection.append(
-      filterHeading,
+      limitsHeader,
       cutoffField,
       rentBedroomsGroup,
       rentField,
     );
 
     this.essentials = [this.pinASnapEl, hubAGrid, cutoffField, rentBedroomsGroup, rentField];
-    // Add less common settings here, and count them in countMoreOptions.
+    // Add less common settings here, count them in countMoreOptions, and say
+    // what they are set to in describeGroups.
+    const group = (title: string, ...content: (Node | string)[]) =>
+      buildFold(title, { content });
+    this.optionGroups = [
+      group(
+        "Getting to the station",
+        accessRow,
+        this.driveNote,
+        maxAccessField,
+        this.parkingRow.root,
+        this.walkSpeedRow.root,
+      ),
+      group("Trains and buses", changesRow, togglesRow),
+      group("Cost, schools, parks and air", this.areaLimits.root),
+      group(
+        "Home, flats and quick trips",
+        this.currentHome.root,
+        this.flats?.root ?? "",
+        this.quickTrips.root,
+      ),
+    ];
     this.moreOptions = buildFold(
       "More options",
       {
-        line: "Second workplace, total cost, schools, home",
-        content: [
-          coupleRow,
-          this.pinBSection,
-          this.quickTrips.root,
-          this.currentHome.root,
-          this.flats?.root ?? "",
-          accessRow,
-          this.driveNote,
-          maxAccessField,
-          this.parkingRow.root,
-          this.walkSpeedRow.root,
-          changesRow,
-          togglesRow,
-          this.areaLimits.root,
-        ],
+        line: "Getting to the station, schools, home, flats",
+        content: this.optionGroups,
       },
       "h2",
     );
+    this.moreOptions.classList.add("fold--groups");
 
     this.noticeEl = document.createElement("p");
     this.noticeEl.className = "panel-footnote";
 
     this.sheetBody.append(
-      reliabilitySection,
       hubsSection,
+      reliabilitySection,
       filterSection,
       this.moreOptions,
       this.noticeEl,
@@ -1288,7 +1324,7 @@ export class ControlPanel {
     const error =
       state.routingError ??
       (state.drivesFailed
-        ? "Drive times didn't load. To try again, choose Drive under More options."
+        ? "Drive times didn't load. To try again, choose Drive in More options, under Getting to the station."
         : "");
     this.errorEl.hidden = !error;
     this.errorEl.textContent = error;
@@ -1310,6 +1346,10 @@ export class ControlPanel {
     const changed = countMoreOptions(state);
     this.moreOptions.querySelector(".fold__value")!.textContent =
       changed > 0 ? `${changed} changed` : "";
+    describeGroups(state, this.flats?.count ?? 0).forEach((line, index) => {
+      this.optionGroups[index]!.querySelector(".fold__line")!.textContent =
+        line;
+    });
 
     const canReset = hasNonDefaultState(state) || state.drivesFailed;
     this.resetBtn.disabled = !canReset;
@@ -1368,30 +1408,12 @@ export class ControlPanel {
     this.tripNoteEl.hidden = !this.tripNoteEl.textContent;
 
     this.reachInfo.hidden = routingFailed || state.loading;
-    this.deltaBadgeEl.hidden = routingFailed || state.loading;
     this.reachableCountEl.textContent =
       routingFailed || state.loading
         ? "\u2014"
         : summary.reachableHexes.toLocaleString("en-GB");
-    this.reachableAreaEl.textContent =
-      routingFailed || state.loading
-        ? "\u2014"
-        : `${summary.reachableAreaKm2.toFixed(1)} km\u00b2`;
-
-    if (state.mode === "scheduled") {
-      this.deltaBadgeEl.textContent = "Baseline (Scheduled)";
-      this.deltaBadgeEl.className = "reach-delta reach-delta--neutral";
-    } else {
-      this.deltaBadgeEl.textContent = `${summary.deltaPctVsScheduled}% vs Scheduled`;
-      this.deltaBadgeEl.className =
-        summary.deltaPctVsScheduled < 0
-          ? "reach-delta reach-delta--negative"
-          : "reach-delta reach-delta--neutral";
-    }
-
-    this.hubsHeading.textContent = state.coupleMode
-      ? "Workplaces"
-      : "Workplace";
+    this.reachableLabelEl.textContent =
+      summary.reachableHexes === 1 ? "area fits" : "areas fit";
 
     for (const [hubId, btn] of this.hubAButtons.entries()) {
       btn.classList.toggle("is-active", state.pinA.hubId === hubId);
@@ -1419,11 +1441,12 @@ export class ControlPanel {
     this.dropPinBBtn.setAttribute("aria-pressed", String(armedB));
     this.dropPinBBtn.textContent = armedB ? "Cancel map pick" : "Pick on map";
 
-    this.pinBSnapEl.hidden = !state.coupleMode;
-    this.pinBSnapEl.textContent = state.coupleMode
-      ? formatWorkplaceCaption(state.pinB, state.resolvedPinB, "Workplace B")
-      : "";
-    this.officeWalkB.update(state.pinB, state.coupleMode);
+    this.pinBSnapEl.textContent = formatWorkplaceCaption(
+      state.pinB,
+      state.resolvedPinB,
+      "Workplace B",
+    );
+    this.officeWalkB.update(state.pinB);
 
     this.cutoffSlider.value = String(state.maxCutoffMins);
     this.cutoffValueEl.textContent = `${state.maxCutoffMins} mins`;

@@ -41,6 +41,15 @@ export function setFoldSummary(
   info?.setAttribute("aria-label", `Explain ${texts[0]}`);
 }
 
+/** Open every section around a field, as a closed one keeps it from focus. */
+export function openFoldsAround(field: Element): void {
+  let fold = field.closest("details");
+  while (fold) {
+    fold.open = true;
+    fold = fold.parentElement!.closest("details");
+  }
+}
+
 /** Hold the choices here if the browser cannot store them. */
 let unsavedFolds: ReadonlySet<string> | undefined;
 
