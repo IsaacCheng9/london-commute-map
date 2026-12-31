@@ -93,6 +93,12 @@ describe("the answer above an area's figures", () => {
       {},
     ],
     [
+      "the same time on every day",
+      "28 min to Bank with no delays, on a typical day and on a bad day.",
+      { p50Mins: 28, p90Mins: 28 },
+      { mode: "scheduled" },
+    ],
+    [
       "a bad day that is too late",
       "30 min to Bank on a typical day. A bad day is too late to time.",
       { p90Mins: null },
@@ -138,6 +144,18 @@ describe("the answer above an area's figures", () => {
       "a drive for one of two workplaces",
       "30 min for the longer of your two commutes on a typical day, 35 min on a bad day. At least one of your commutes needs a drive to another station on a bad day.",
       { needsDrive: true },
+      { pinB: pin("Soho") },
+    ],
+    [
+      "a drive on the other commute only",
+      "30 min for the longer of your two commutes on a typical day, 35 min on a bad day. Your other commute includes a drive.",
+      { pinAAccessMode: "walk", pinBAccessMode: "drive" },
+      { pinB: pin("Soho") },
+    ],
+    [
+      "a drive on both commutes",
+      "30 min for the longer of your two commutes on a typical day, 35 min on a bad day, including the drive.",
+      { accessMode: "drive", pinAAccessMode: "drive", pinBAccessMode: "drive" },
       { pinB: pin("Soho") },
     ],
     [

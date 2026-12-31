@@ -1,6 +1,6 @@
 /** Open an area, load its details, and say what they show. */
 import { cellToLatLng } from "h3-js";
-import { isWithinCrimeLimit } from "../map/hexLayer";
+import { meetsOtherLimits } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { MAX_COMPARED_HEXES, cleanQuickTripName } from "../state/appState";
 import type { FlatStore } from "../state/flats";
@@ -324,10 +324,9 @@ export function createAreaDetails({
   function getLimits(h3Index: string): AnswerLimits {
     const { maxCutoffMins, maxRentGbp, maxCrimePer1k, hasCrime } = state;
     const cell = state.cells.find((cell) => cell.h3Index === h3Index);
+    const { allowedAreas } = totals;
     const fitsOthers =
-      !cell ||
-      (isWithinCrimeLimit(cell.crimeRatePer1k, maxCrimePer1k, hasCrime) &&
-        (totals.allowedAreas?.has(h3Index) ?? true));
+      !cell || meetsOtherLimits(cell, { maxCrimePer1k, hasCrime, allowedAreas });
     const pending = totals.awaitsExtras() || totals.areasPending();
     return { maxCutoffMins, maxRentGbp, fitsOthers, pending };
   }

@@ -392,7 +392,7 @@ describe("application routing and map interactions", () => {
     };
     const secondProps = {
       h3Index: secondH3Index,
-      bestStationName: "Stratford",
+      bestStationName: "Stratford Bus Station (Bus)",
       walkMins: 4,
       accessMode: "walk" as const,
       activeMins: 19,
@@ -420,7 +420,7 @@ describe("application routing and map interactions", () => {
     hover({ x: 140, y: 240 }, secondProps);
     expect(tooltip.hidden).toBe(false);
     expect(tooltip.textContent).toBe(
-      "Stratford (4m walk) \u00b7 19 min \u00b7 Rent (1-bed) \u00a32,200/mo \u00b7 Sale \u00a3520k",
+      "Stratford Bus Station (4m walk) \u00b7 19 min \u00b7 Rent (1-bed) \u00a32,200/mo \u00b7 Sale \u00a3520k",
     );
     expect(offsetWidthSpy).toHaveBeenCalledTimes(2);
     expect(offsetHeightSpy).toHaveBeenCalledTimes(2);

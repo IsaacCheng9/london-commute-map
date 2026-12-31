@@ -77,18 +77,26 @@ function drawCommute(view: AreaDetailsView): HTMLElement {
     ...(p50Mins === null ? [] : [[p50Mins, DAYS.p50] as const]),
     ...(p90Mins === null ? [] : [[p90Mins, DAYS.p90] as const]),
   ];
-  times.forEach(([mins, day], i) => {
-    if (mins === times[i - 1]?.[0]) line.append(` and ${day}`);
-    else {
-      const time = make("strong", "", `${mins} min`);
-      line.append(i ? ", " : "", time, i ? ` ${day}` : ` ${where} ${day}`);
-    }
+  const daysByTime = new Map<number, string[]>();
+  for (const [mins, day] of times) {
+    daysByTime.set(mins, [...(daysByTime.get(mins) ?? []), day]);
+  }
+  [...daysByTime].forEach(([mins, days], i) => {
+    const time = make("strong", "", `${mins} min`);
+    const when = LISTS.and.format(days);
+    line.append(i ? ", " : "", time, i ? ` ${when}` : ` ${where} ${when}`);
   });
   line.append(`${describeAccess(details)}.`);
   // Only the chosen kind of day is checked for this, on either commute.
   if (details.needsDrive && details.accessMode !== "drive") {
     const what = pinB ? "At least one of your commutes" : "This";
     line.append(` ${what} needs a drive to another station ${DAYS[mode]}.`);
+  } else if (
+    details.accessMode !== "drive" &&
+    [details.pinAAccessMode, details.pinBAccessMode].includes("drive")
+  ) {
+    // The monthly cost covers its parking.
+    line.append(" Your other commute includes a drive.");
   }
   if (p90Mins === null) {
     const days = p50Mins === null ? "Typical and bad days are" : "A bad day is";

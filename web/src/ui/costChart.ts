@@ -2,6 +2,7 @@ import { NO_TOTALS_TITLE, lacksTotals } from "../map/areaLimits";
 import type { HexFeatureProperties } from "../map/hexLayer";
 import type { AppState } from "../state/appState";
 import { formatReliabilityLabel } from "../worker/types";
+import { tidyAreaName } from "./areaName";
 import "./costChart.css";
 import { explain } from "./figureInfo";
 import { formatMonthlyGbp } from "./monthlyCost";
@@ -53,6 +54,9 @@ export function findBestDeals(dots: readonly ChartDot[]): ChartDot[] {
   }
 }
 
+/** Name the station or bus stop that an area uses. */
+const formatPlace = ({ station = "" }: ChartDot) => tidyAreaName(station);
+
 /** Format what a step saves, to the nearest 10 pounds. */
 const formatSaving = (from: ChartDot, to: ChartDot) =>
   `\u00a3${(Math.round((from.gbp - to.gbp) / 10) * 10).toLocaleString("en-GB")}`;
@@ -67,10 +71,10 @@ export function describeDeals(deals: readonly ChartDot[]): string {
   });
   const [best] = steps.sort((a, b) => b.rate - a.rate);
   if (!best) {
-    return `Within your limits, a longer commute doesn't save much. The best deal is ${first.mins} min, near ${first.station}.`;
+    return `Within your limits, a longer commute doesn't save much. The best deal is ${first.mins} min, near ${formatPlace(first)}.`;
   }
   const { from, to } = best;
-  return `${to.mins - from.mins} more minutes saves about ${formatSaving(from, to)} a month: ${to.mins} min near ${to.station}, against ${from.mins} min near ${from.station}.`;
+  return `${to.mins - from.mins} more minutes saves about ${formatSaving(from, to)} a month: ${to.mins} min near ${formatPlace(to)}, against ${from.mins} min near ${formatPlace(from)}.`;
 }
 
 /** Chart commute against total cost, in place of the Top areas list. */
@@ -178,7 +182,7 @@ export class CostChart {
       ? ` \u00b7 ${deal.mins - last.mins}m more, ${formatSaving(last, deal)} less`
       : "";
     row.innerHTML = `<button type="button" class="shortlist-row"><span class="shortlist-row__rank">${i + 1}</span><span class="shortlist-row__main"><span class="shortlist-row__station"></span><span class="shortlist-row__meta">${deal.mins}m${step}</span></span><span class="shortlist-row__rent">${formatMonthlyGbp(deal.gbp, deal.upTo)}</span></button>`;
-    row.querySelector(".shortlist-row__station")!.textContent = `Near ${deal.station}`;
+    row.querySelector(".shortlist-row__station")!.textContent = `Near ${formatPlace(deal)}`;
     row.firstElementChild!.addEventListener("click", () => this.onPick(deal.h3Index));
     return row;
   }
