@@ -16,6 +16,7 @@ import {
 } from "../worker/workerClient";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
+import { withCurrentPlaces } from "./quickTrips";
 import { getRouteRequest } from "./routeRequest";
 import type { SavedFlats } from "./savedFlats";
 import { state, type SetState } from "./store";
@@ -69,7 +70,6 @@ export interface ComparedAreasNeeds {
   readonly hasCurrentDetails: () => boolean;
   readonly dismissInspectorForMobileSheet: () => void;
   readonly refreshOpenInspector: () => void;
-  readonly withCurrentPlaces: (explanation: HexExplanation) => HexExplanation;
   readonly refreshQuickTrips: () => Promise<void>;
   readonly loadNearestPlaces: () => Promise<void>;
   readonly closePopovers: () => void;
@@ -100,7 +100,6 @@ export function createComparedAreas({
   hasCurrentDetails,
   dismissInspectorForMobileSheet,
   refreshOpenInspector,
-  withCurrentPlaces,
   refreshQuickTrips,
   loadNearestPlaces,
   closePopovers,
