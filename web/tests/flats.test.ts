@@ -959,10 +959,9 @@ describe("flats in the app", () => {
     );
     const saved = localStorage.getItem("lcm.savedSearches.v1");
     expect(saved).toContain(hexA);
-    for (const secret of ["987", "Secret"]) {
-      expect(saved).not.toContain(secret);
-      expect(seen).not.toContain(secret);
-    }
+    // Match whole numbers only, as saved times such as 1798765432100 hold 987.
+    expect(saved).not.toMatch(/\b987\b|Secret/);
+    expect(seen).not.toMatch(/\b987\b|Secret/);
   });
 
   it("shows hostile text as text", async () => {
