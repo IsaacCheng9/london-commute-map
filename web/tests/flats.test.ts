@@ -957,11 +957,13 @@ describe("flats in the app", () => {
     el<HTMLFormElement>(".saved-searches-form").dispatchEvent(
       new Event("submit", { cancelable: true }),
     );
-    const saved = localStorage.getItem("lcm.savedSearches.v1");
+    // Leave out its ID and time, which can contain any digits.
+    const saved = localStorage
+      .getItem("lcm.savedSearches.v1")!
+      .replace(/"id":"[^"]*"|"savedAt":\d+/g, "");
     expect(saved).toContain(hexA);
-    // Match whole numbers only, as saved times such as 1798765432100 hold 987.
-    expect(saved).not.toMatch(/\b987\b|Secret/);
-    expect(seen).not.toMatch(/\b987\b|Secret/);
+    expect(saved).not.toMatch(/987|Secret/);
+    expect(seen).not.toMatch(/987|Secret/);
   });
 
   it("shows hostile text as text", async () => {
