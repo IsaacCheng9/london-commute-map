@@ -37,6 +37,7 @@ export const SCALES = {
   // Nowhere is within the guideline yet.
   pm25: { starts: [41, 51, 81, 91], perUnit: 10, unknown: 0 },
   green: { starts: [20, 15, 10, 5], moreIsBetter: true, unknown: 255 },
+  // The best step means that everyone can get it, which is true of many areas.
   broadband: { starts: [100, 90, 70, 50], moreIsBetter: true, unknown: 255 },
   // Almost everyone can get 30 Mbps, so lacking it is worse.
   mbps30: { starts: [100, 95, 90, 80], moreIsBetter: true, unknown: 255 },
