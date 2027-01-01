@@ -145,7 +145,7 @@ uv run commute-etl rail timetable --gtfs \
 ```
 
 > [!IMPORTANT]
-> It is unclear whether the feed's 'Rail Settlement Plan data licence' lets a public website serve files made from it, and Rail Delivery Group hasn't been asked to confirm it. This map publishes them anyway, because it isn't commercial. Decide for yourself before you publish anything built from this feed, and keep the credit to Rail Delivery Group and gb-transit.
+> The feed is under the Rail Settlement Plan data licence. Credit Rail Delivery Group and gb-transit in anything you publish from it.
 
 - Only stations within 60 km of Charing Cross are kept, which takes in towns such as Reading, Luton, Stevenage, Chelmsford and Southend. Trains that go further are cut at the last station inside that area.
 - Southeastern's high-speed trains to and from St Pancras cost more than normal ones, so the website can search with or without them. The files hold each one twice: the whole train, on a line called `Southeastern High Speed`, and the part within Kent, where it costs the normal fare. For example, people who avoid them can still ride one from Gravesend to Rochester.
@@ -351,7 +351,7 @@ uv run commute-etl crime build \
   --out ../data/crime.bin
 ```
 
-- By default, the command reads only the parts it needs of the 1.7 GB national archive, about 155 MB: three months from every force, and the latest `--months` (default `12`) from forces on the map. `--cache-dir` keeps them. `--police-source` also takes a local `.zip`, `.csv` or folder of CSVs.
+- By default, the command reads only the parts it needs of the 1.7 GB national archive, about 150 MB: three months from every force, and the latest `--months` (default `12`) from forces on the map. `--cache-dir` keeps them. `--police-source` also takes a local `.zip`, `.csv` or folder of CSVs.
 - `--population-source` downloads Census table TS001, or reads a local `.zip`, `.csv` or `.parquet` file.
 - An area with no recorded street crime uses the nearest census area (LSOA) within 1 km.
 
@@ -701,7 +701,7 @@ With `--update-latest`, it [publishes nothing if too much changed](../docs/hosti
 - **Old street maps:** delete an `--osm-cache` file trimmed before version 8 of `neighbourhood.bin`. It has no woods or water, so green space would be wrong without any warning.
 - **A wrong coastline:** one drawn inland would turn whole towns into sea. An error that floods fewer than about 100 areas may not be caught. If too many streets end up in the sea, the refresh keeps the published `neighbourhood.bin`, updates everything else and still passes, so GitHub sends no email. The run's log has a warning, and its summary says `source: preserved`. The same street map is used until the next month, so once OpenStreetMap is fixed, delete the `osm-commuter-belt-natural-…` cache under **Actions** > **Caches** and run the refresh again.
 - **What it builds:** scheduled runs build everything. A manual run has a box for each part, and is a dry run unless you clear `dry_run`. Turning off cycling, driving, buses, crime or neighbourhood removes that file when it publishes. Turning off trains removes them and the last train home, and turning off rents or neighbourhood keeps the published rents.
-- **The copy of TfL's timetables:** `--upload-tfl-archive-to-r2` refreshes it after a successful publish, from a computer that can reach `tfl.gov.uk`. Its key is `--tfl-r2-key`, or the variable `R2_TFL_ARCHIVE_KEY`, or `inputs/tfl/journey-planner-timetables.zip`.
+- **The copy of TfL's timetables:** `--upload-tfl-archive-to-r2` refreshes it after a successful publish, from your own computer. Its key is `--tfl-r2-key`, or the variable `R2_TFL_ARCHIVE_KEY`, or `inputs/tfl/journey-planner-timetables.zip`.
 - **Other sources:** `TFL_SERVICE_STATUS_SOURCE`, `TFL_OPERATED_SOURCE`, `NEIGHBOURHOOD_ONSPD_SOURCE` and `NEIGHBOURHOOD_OFSTED_CSV` are repository variables that take a web address or `r2://<key>`, and the matching boxes in a manual run override them. The last two default to `latest`, which [finds the newest file](#newest-postcodes-and-school-ratings).
 
 ## Live TfL Data

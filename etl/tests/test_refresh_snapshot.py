@@ -5731,7 +5731,7 @@ def test_refresh_snapshot_http_onspd_cache_outage_and_corruption(
         ).read_bytes() == existing_nb_bytes
 
 
-def test_refresh_snapshot_keeps_published_broadband_when_ofcom_refuses(
+def test_refresh_snapshot_keeps_published_broadband_when_download_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,

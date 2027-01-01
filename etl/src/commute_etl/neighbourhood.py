@@ -136,8 +136,7 @@ DEFAULT_NO2_URL = "https://uk-air.defra.gov.uk/datastore/pcm/mapno22024.csv"
 DEFAULT_PM25_URL = "https://uk-air.defra.gov.uk/datastore/pcm/mappm252024g.csv"
 # Published each December, with an update each May:
 # https://www.ofcom.org.uk/phones-and-broadband/coverage-and-speeds/infrastructure-research
-# Ofcom refuses downloads from GitHub, so the weekly refresh keeps the old
-# figures until a map with the new ones is published from elsewhere.
+# If the download fails, the weekly refresh keeps the published figures.
 # Check again by 2027-05-31: broadband link, then publish from your own machine
 _OFCOM_BASE = (
     "https://www.ofcom.org.uk/siteassets/resources/documents/"
