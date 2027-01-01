@@ -122,6 +122,7 @@ export function createRouterWorkerHandler(
   let latestQuickTrips = 0;
   let ridesTimed = 0;
   let latestByTime = 0;
+  let latestTravel = 0;
   let latestBackups = 0;
   /** Requests under way, apart from any for backups. */
   let othersActive = 0;
@@ -463,10 +464,24 @@ export function createRouterWorkerHandler(
           const { requestId, request, options } = message;
           const engine = selectEngine(request);
           const key = JSON.stringify(request);
+          latestTravel = requestId;
           // Keep the routes, so new office days or railcards only need prices.
           if (areaRoutes?.engine !== engine || areaRoutes.key !== key) {
             if (!engine.areaRoutes) throw new Error("Area routes unavailable.");
-            areaRoutes = { engine, key, routes: engine.areaRoutes(request) };
+            let routes: AreaRoutes;
+            if (engine instanceof WasmEngine) {
+              const search = engine.searchAreaRoutes(request);
+              let step = search.next();
+              for (; !step.done; step = search.next()) {
+                // Answer clicks in between, and stop once out of date.
+                await new Promise((resolve) => setTimeout(resolve));
+                if (requestId !== latestTravel) return;
+                // A new speed replaces the engine, even if it then changes back.
+                if (engine !== railEngine && engine !== busEngine) return;
+              }
+              routes = step.value;
+            } else routes = engine.areaRoutes(request);
+            areaRoutes = { engine, key, routes };
           }
           deps.postMessage({
             type: "AREA_TRAVEL_RESULT",

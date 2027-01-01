@@ -13,7 +13,7 @@ To run it, follow [Run It Locally](../README.md#run-it-locally) in the main READ
 | [`src/main.ts`](src/main.ts) | Creates the parts below and connects them |
 | `src/app/` | What the app does: one file for each job, such as opening an area (`areaDetails.ts`), working out the map's times (`mapTimes.ts`) or deciding which panels are open (`sheets.ts`). They share the state in `store.ts` |
 | `src/ui/` | What people see: panels, sections and wording, plus the fares and other typed-in figures |
-| `src/map/` | Drawing the map, its colours, the routes and the area limits. `hexTiles.ts` cuts the areas into map tiles in a worker, each when the map asks for it, as MapLibre would keep a copy of every area at every zoom. `areaAspects.ts` compares areas on things such as noise and green space, `aspectScales.ts` gives each one its colours, `areaDescription.ts` turns what stands out into a sentence, and `whatMatters.ts` ranks areas by the ones someone picks |
+| `src/map/` | Drawing the map, its colours, the routes and the area limits. `hexTiles.ts` cuts the areas into map tiles in a worker, each when the map asks for it, as MapLibre would keep a copy of every area at every zoom. `areaAspects.ts` compares areas on things such as noise and green space, `aspectScales.ts` gives each one its colours, `areaDescription.ts` turns what stands out into a sentence, `whatMatters.ts` ranks areas by the ones someone picks, and `similarAreas.ts` finds places much like an area for less |
 | `src/state/` | The settings, links, and what the browser stores |
 | `src/worker/` | Loading the data and running the engine, away from the page |
 | `tests/` | Vitest tests |
@@ -246,7 +246,18 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 ### Totals for Every Area
 
-`Max total cost`, the `Total cost` colour, the `Total cost` ranking and the chart use the same total as area details. The map works them out only while one of these is in use. It finds the route behind every area in one go and prices each different route once, so changing the days, railcard or bedrooms finds no new routes. An area where any part isn't known has no total. The limit hides it, the colour marks it `Total not known`, and the ranking and chart leave it out.
+`Max total cost`, the `Total cost` colour, the `Total cost` ranking and the chart use the same total as area details. The map works them out only while one of these is in use, and [similar areas](#similar-but-cheaper) once for each change of settings, without showing them on the map. It finds the route behind every area in one go and prices each different route once, so changing the days, railcard or bedrooms finds no new routes. An area where any part isn't known has no total. The limit hides it, the colour marks it `Total not known`, and the ranking and chart leave it out.
+
+### Similar but Cheaper
+
+Area details list up to three places that save at least £50 a month, such as `Near New Malden`, 5 minutes quicker for £70 less. Savings compare monthly totals, or rents alone where the total isn't known, and say so. The limits below are in [`similarAreas.ts`](src/map/similarAreas.ts), chosen from the data of December 2026.
+
+- A similar place can be better, but at most 5 minutes slower, 2 dB noisier and a tenth higher for crime. It has at least four fifths of the green space, or is within 2 percentage points. It also has to fit the filters.
+- A place without one of these figures is never listed, and an area without one says that too little is known to compare.
+- At least three hexagons around a station must match and save as much, so that one just inside a cheaper borough doesn't count.
+- Rents are the same across a borough or district, so each rent is listed once. The first two are the biggest savings. The third is the nearest of the rest, because the biggest savings are much the same places from everywhere.
+- It starts after the area's other figures have arrived, because pricing every area for the first time takes the engine about 0.6 seconds, or 1.2 with two workplaces. It pauses between searches to answer clicks, though one search can take about 0.5 seconds.
+- The demo leaves this out, as it has no noise figures.
 
 ### Rents and Sold Prices
 
@@ -295,7 +306,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 ### Area Details and the Map's Card
 
-- The answer comes first: the time on a typical and a bad day, the monthly cost, and whether the area fits your limits or how far over it is. It also says if a commute needs a drive, including the shorter of two. A last sentence says what stands out against the rest of the map, such as `A park close by, but a long walk to a gym`, and is left out if nothing does. It leaves out the park where it already mentions green space. The comparison leaves it out too, because its columns are too narrow. Everything else is in `Commute`, `Monthly cost`, `Neighbourhood` and `Quick Trips`, which say their main figure while closed.
+- The answer comes first: the time on a typical and a bad day, the monthly cost, and whether the area fits your limits or how far over it is. It also says if a commute needs a drive, including the shorter of two. A last sentence says what stands out against the rest of the map, such as `A park close by, but a long walk to a gym`, and is left out if nothing does. It leaves out the park where it already mentions green space. The comparison leaves it out too, because its columns are too narrow. Everything else is in `Commute`, `Monthly cost`, `Neighbourhood`, `Quick Trips` and `Similar but cheaper`, which say their main figure while closed.
 - If the worker is busy, an area opens with the figures already on the map and says `Loading…` for the rest.
 - The map's card tells first-time visitors to choose an area. Once they have, it counts the areas that fit the limits instead.
 - A printed page opens every section and leaves out the buttons.

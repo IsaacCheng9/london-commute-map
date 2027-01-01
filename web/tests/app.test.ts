@@ -155,6 +155,8 @@ const backupRequests: Extract<
 
 class TestWorker extends EventTarget {
   postMessage(message: WorkerRequest) {
+    // An earlier test's page can still have a timer running.
+    if (this !== port) return;
     // These follow any details on real data, so keep them apart.
     if (message.type === "COMMUTE_BY_TIME") byTimeRequests.push(message);
     else if (message.type === "BACKUPS" || message.type === "DROP_BACKUPS")

@@ -30,7 +30,7 @@ export const MAX_RENT_UNCAPPED_GBP = 4000;
  */
 export const MAX_CRIME_FILTER_OPTIONS = [50, 80, 110] as const;
 
-function isWithinRentBudget(
+export function isWithinRentBudget(
   medianRentGbp: number,
   maxRentGbp: number,
 ): boolean {
