@@ -591,6 +591,30 @@ describe("high-speed trains", () => {
     ).toEqual(pinB ? [...masks, ...masks] : masks);
   });
 
+  it("are avoided by way of every station near a workplace", async () => {
+    // Save time in the timetable but none on a bad day, so that no area should
+    // use them.
+    const { engine, hexes, router } = makeEngine(
+      await readGoldenTimetable([17, 16]),
+      [Array(5).fill([3, 0]), Array(5).fill([3, 0])],
+    );
+    const [lat, lng] = cellToLatLng(hexes[1]!);
+    const pinA = { lat, lng, label: "Pin" };
+    const request = { mode: "p90", trip: "morning", pinA, pinB: null } as const;
+    const { routes, pinA: indexes } = engine.areaRoutes(request);
+    const searched = router.query_isochrone_with_access.mock.calls
+      .filter(([, , , mask]) => mask === 1)
+      .map(([stop]) => stop);
+    expect(new Set(searched).size).toBeGreaterThan(1);
+    for (const [i, hex] of hexes.entries()) {
+      const { legs } = priceDetails(engine, hex, request).explanation;
+      const shown = routes[indexes[i]!]!.legs ?? [];
+      expect(shown.map((leg) => leg.toStop)).toEqual(
+        legs.map((leg) => leg.toStop),
+      );
+    }
+  });
+
   it("need a second search only when an area's route uses them", async () => {
     const timetable = await readGoldenTimetable([17, 16]);
     const request = REQUESTS[0]!;
@@ -687,6 +711,20 @@ describe("AREA_TRAVEL", () => {
     expect(messages.map((message) => "requestId" in message && message.requestId))
       .toEqual([3]);
     expect(lookups).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops for a new walking speed, which changes the walks it uses", async () => {
+    const { handle, messages, ask } = await startWorker(makeEngine());
+    messages.length = 0;
+    const old = ask(2);
+    await handle({ type: "SET_WALK_SPEED", walkSpeed: "slower" });
+    // The engine only changes once something asks for it.
+    await handle({
+      type: "COMPUTE_ISOCHRONE",
+      payload: { ...REQUESTS[0]!, requestId: 3, maxCutoffMins: 60 },
+    });
+    await old;
+    expect(messages.map(({ type }) => type)).toEqual(["ISOCHRONE_RESULT"]);
   });
 
   it("answers with an error when the cached engine is too old to list routes", async () => {
@@ -876,7 +914,7 @@ async function startWorker(
     });
     return messages.at(-1);
   };
-  return { messages, ask, finishBuses: () => finishBuses() };
+  return { handle, messages, ask, finishBuses: () => finishBuses() };
 }
 
 /** Minutes saved by workplace stop, then area: timetabled and on a bad day. */
@@ -957,6 +995,7 @@ function makeEngine(timetableBytes?: Uint8Array, saved?: Savings) {
     num_hexes: () => hexes.length,
     stop_name: (id: number) =>
       ["Canary Wharf", "King's Cross St. Pancras", "Bank (Bus)"][id],
+    load_walks: () => {},
     load_cycles: () => {},
     load_drives: () => {},
     has_cycles: () => false,
@@ -1019,6 +1058,7 @@ function makeEngine(timetableBytes?: Uint8Array, saved?: Savings) {
   const bundle = {
     timetableBytes,
     timetable: { numStops: 3 },
+    walksBytes: new Uint8Array(64),
     delays: { numProfiles: 1 },
     walks: {
       header: { numHexes: hexes.length, numStations: 3, numEdges: 4 },

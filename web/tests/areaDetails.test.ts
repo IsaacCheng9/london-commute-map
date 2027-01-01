@@ -678,7 +678,8 @@ describe("what the area details say they show", () => {
   });
 
   it("opens a similar area while new times hide the card", async () => {
-    const { card, choose, arrive, store, facts, times } = await open();
+    const { card, choose, arrive, details, store, facts, times } =
+      await open();
     store.setState({ engineSource: "wasm" });
     facts.backups = null;
     addFigures(store);
@@ -690,6 +691,13 @@ describe("what the area details say they show", () => {
     button.click();
     expect(card.hidden).toBe(true);
     expect(store.state.selectedHexId).not.toBe(hexA);
+
+    // Keep a keyboard user's place once the new times arrive.
+    times.isCurrent = () => true;
+    details.reopenSelected();
+    await arrive();
+    expect(card.hidden).toBe(false);
+    expect(document.activeElement!.className).toBe("inspector-card__close");
   });
 
   it("says how each similar area differs, and what it may save", async () => {
