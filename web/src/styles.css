@@ -2148,6 +2148,8 @@ body {
   /* Printing resets heights. */
   min-height: 7px;
   border-radius: 50%;
+  /* Keep yellow clear on a pale panel, inside the dot to leave the gap. */
+  box-shadow: inset 0 0 0 1px rgba(26, 34, 43, 0.55);
   vertical-align: 1px;
   forced-color-adjust: none;
   print-color-adjust: exact;

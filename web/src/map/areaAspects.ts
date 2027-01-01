@@ -10,8 +10,8 @@ import {
 } from "../worker/types";
 import { SCALES } from "./figureScales";
 
-// Only praise a figure with a green dot, or warn of one with an orange or red
-// one, as area details show both.
+// Only praise a figure with a blue or green dot, or warn of one with an orange
+// or red one, as area details show both.
 const { green, no2, noise, walk } = SCALES;
 
 interface Column {
@@ -64,7 +64,7 @@ export const dropArticle = (words: string): string => words.replace(/^an? /, "")
 const findWalk = (values: Uint8Array | undefined): Column | undefined =>
   values && { values, tooFar: TOO_FAR };
 
-/** Call a walk close where its dot is green, and long from 25 minutes. */
+/** Call a walk close where its dot is blue or green, and long from 25 minutes. */
 const walkTo = (words: Claim["words"]) => ({
   good: { form: "near", words, limit: walk.starts[1] - 1 } as const,
   bad: { form: "far", words, limit: 25 } as const,
