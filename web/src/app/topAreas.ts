@@ -24,7 +24,11 @@ import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
 import { state, type SetState } from "./store";
-import { isMobileViewport } from "./viewport";
+import {
+  canDockList,
+  isCompactViewport,
+  isMobileViewport,
+} from "./viewport";
 
 export interface TopAreasNeeds {
   readonly shortlistEl: HTMLElement;
@@ -36,8 +40,12 @@ export interface TopAreasNeeds {
     | "shortlistWeights"
     | "maxCrimePer1k"
   >;
-  readonly mapController: Pick<CommuteMapController, "setInteractionMode">;
+  readonly mapController: Pick<
+    CommuteMapController,
+    "setInteractionMode" | "setNumbers"
+  >;
   readonly flyTo: MapView["flyTo"];
+  readonly checkAgain: MapView["checkAgain"];
   readonly controlPanel: Pick<ControlPanel, "closeSavedPopover">;
   readonly focusChip: PhoneBar["focusChip"];
   readonly totals: Pick<
@@ -51,6 +59,7 @@ export interface TopAreasNeeds {
     h3Index: string,
     options: { readonly focusInspectorOnNarrow: boolean },
   ) => Promise<void>;
+  readonly refreshSteps: () => void;
   readonly dismissInspectorForMobileSheet: () => void;
   readonly closePopovers: () => void;
   readonly closeSheets: () => boolean;
@@ -72,6 +81,7 @@ export function createTopAreas({
   setState,
   mapController,
   flyTo,
+  checkAgain,
   controlPanel,
   focusChip,
   totals,
@@ -79,6 +89,7 @@ export function createTopAreas({
   loosen,
   areExtrasLoading,
   selectHex,
+  refreshSteps,
   dismissInspectorForMobileSheet,
   closePopovers,
   closeSheets,
@@ -90,17 +101,31 @@ export function createTopAreas({
   refreshVisualLayers,
   refreshTotals,
 }: TopAreasNeeds) {
+  /**
+   * Open a listed area. Going on from another area's details leaves the focus
+   * alone, or a screen reader would lose the button that was pressed.
+   */
+  function openArea(hexId: string, focusInspectorOnNarrow = true): void {
+    if (isCompactViewport() || canDockList()) {
+      // Hold the map still while going through areas, unless one is hidden.
+      checkAgain();
+    } else {
+      const [lat, lng] = cellToLatLng(hexId);
+      flyTo(lng, lat, 12);
+    }
+    void selectHex(hexId, { focusInspectorOnNarrow });
+  }
+
   const shortlistPanel = createShortlistPanel(shortlistEl, {
     onSelectArea: (area: ShortlistArea) => {
       setState({ interactionMode: "inspect", mobileSheetExpanded: false });
       mapController.setInteractionMode("inspect");
-      flyTo(area.lon, area.lat, 12);
-      void selectHex(area.hexId, { focusInspectorOnNarrow: true });
+      openArea(area.hexId);
     },
-    onSelectHex: (hexId: string) => {
-      const [lat, lng] = cellToLatLng(hexId);
-      flyTo(lng, lat, 12);
-      void selectHex(hexId, { focusInspectorOnNarrow: true });
+    onSelectHex: (hexId) => openArea(hexId),
+    onNumber: (hexIds) => {
+      mapController.setNumbers(hexIds, (id) => shortlistPanel.pickHex(id));
+      refreshSteps();
     },
     onSortChange: (shortlistSort: ShortlistSortBy) => {
       if (shortlistSort === state.shortlistSort) {
@@ -211,6 +236,7 @@ export function createTopAreas({
 
   return {
     shortlistPanel,
+    openArea,
     refreshShortlistPanel,
   };
 }

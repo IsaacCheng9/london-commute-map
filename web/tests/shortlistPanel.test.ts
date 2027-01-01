@@ -23,6 +23,7 @@ import {
 } from "../src/worker/types";
 import type { NearStations } from "../src/worker/nearStations";
 import { moveSlider } from "./moveSlider";
+import { matchWidth } from "./setup";
 import { createPanel, makeViewState } from "./topAreasPanel";
 
 function makeCell(
@@ -1384,7 +1385,8 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
-  it("collapses, restores focus to toggle, and invokes onSelectArea with coordinates when a station row is clicked", () => {
+  it("collapses, restores focus to toggle, and invokes onSelectArea with coordinates when a station row is clicked in a narrow window", () => {
+    window.matchMedia = (query) => matchWidth(query, 1100);
     const selected: ShortlistArea[] = [];
     const panel = createPanel(host, {
       onSelectArea: (area) => selected.push(area),
@@ -1460,6 +1462,87 @@ describe("ShortlistPanel", () => {
     // Stress it only while it helps to choose the order.
     expect(show("best").classList.contains("is-primary")).toBe(true);
     expect(show("commute").classList.contains("is-primary")).toBe(false);
+    panel.dispose();
+  });
+
+  it("stays open beside the details on a wide window, and numbers its areas", () => {
+    let numbered: readonly string[] = [];
+    const panel = createPanel(host, {
+      onNumber: (hexIds) => (numbered = hexIds),
+    });
+    const cells = sampleCells();
+    const show = (patch: Partial<ShortlistPanelViewState>) =>
+      panel.update(makeViewState({ cells, ...patch }));
+    const rows = () => [...host.querySelectorAll<HTMLElement>(".shortlist-row")];
+    show({});
+    expect(numbered).toEqual([]);
+    panel.expand();
+    expect(numbered).toHaveLength(3);
+
+    rows()[1]!.focus();
+    rows()[1]!.click();
+    const [first, chosen] = numbered;
+    const scroll = vi.fn();
+    rows()[1]!.scrollIntoView = scroll;
+    show({ selectedHexId: chosen, inspectorOpen: true });
+    show({ selectedHexId: chosen, inspectorOpen: true });
+    expect(panel.isExpanded()).toBe(true);
+    expect(document.activeElement).toBe(rows()[1]);
+    expect(rows().map((row) => row.ariaCurrent ?? row.getAttribute("aria-current"))).toEqual([
+      null,
+      "true",
+      null,
+    ]);
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    // The numbers follow new limits, and go with the list.
+    show({ maxCutoffMins: 30, selectedHexId: first });
+    expect(numbered.length).toBeLessThan(3);
+    show({ mapPickActive: true });
+    expect(numbered).toEqual([]);
+    show({});
+    panel.expand();
+    expect(numbered).toHaveLength(3);
+    panel.collapse();
+    expect(numbered).toEqual([]);
+    panel.dispose();
+  });
+
+  it("gives each area's place in the list until the details close", () => {
+    window.matchMedia = (query) => matchWidth(query, 390);
+    let numbered: readonly string[] = [];
+    const panel = createPanel(host, {
+      onNumber: (hexIds) => (numbered = hexIds),
+    });
+    const cells = sampleCells();
+    const show = (patch: Partial<ShortlistPanelViewState>) =>
+      panel.update(makeViewState({ cells, sortBy: "rent", ...patch }));
+    show({});
+    panel.expand();
+    const listed = numbered;
+    panel.pickHex(listed[0]!);
+    show({ selectedHexId: listed[0] });
+    expect(panel.isExpanded()).toBe(false);
+    expect(numbered).toEqual(listed);
+    expect(panel.getSteps()).toEqual({
+      hexId: listed[0],
+      name: "Barking",
+      rank: 1,
+      total: "3 top areas",
+      previous: undefined,
+      next: { hexId: listed[1], name: "Finsbury Park" },
+    });
+
+    // Totals can empty the list for a moment, which must not end this.
+    show({ cells: [], selectedHexId: listed[0] });
+    expect(panel.getSteps()).toBeUndefined();
+    show({ selectedHexId: listed[0] });
+    expect(panel.getSteps()?.rank).toBe(1);
+
+    show({});
+    expect(numbered).toEqual([]);
+    show({ selectedHexId: listed[0] });
+    expect(panel.getSteps()).toBeUndefined();
     panel.dispose();
   });
 

@@ -31,6 +31,8 @@ export interface AreaActions {
   readonly onAddFlat: (h3Index: string) => void;
   readonly onEditFlat: (flat: Flat) => void;
   readonly onOpenArea: (h3Index: string) => void;
+  /** Open the next area in Top areas, or the one before. */
+  readonly onStep: (h3Index: string) => void;
 }
 
 const NO_HEIGHTS: LastHeights = new Map();

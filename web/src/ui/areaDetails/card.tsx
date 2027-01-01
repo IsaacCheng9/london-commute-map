@@ -13,6 +13,7 @@ import { getNeighbourhoodSection } from "./neighbourhood";
 import type { AreaActions } from "./panel";
 import { getQuickTripsSection } from "./quickTrips";
 import { getSimilarSection } from "./similar";
+import { StepButtons } from "./steps";
 
 /** Set the area against the reader's current home, if they gave one. */
 function HomeLine({
@@ -78,6 +79,7 @@ export function Card({
     );
   return (
     <>
+      {view.steps && <StepButtons steps={view.steps} onStep={actions.onStep} />}
       <Header view={view} actions={actions}>
         <ExpandButton isExpanded={isExpanded} onToggle={onToggleExpanded} />
       </Header>

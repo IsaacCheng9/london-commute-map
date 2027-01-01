@@ -59,11 +59,18 @@ vi.mock("maplibre-gl", () => ({
       getCanvas = () => document.body;
       getZoom = () => 10;
       easeTo() {}
+      getContainer = () => document.body;
+      project = () => ({ x: 0, y: 0 });
+      isMoving = () => false;
+      fitBounds() {}
       remove() {}
     },
     Marker: class {
       setLngLat() {
         return this;
+      }
+      getElement() {
+        return document.createElement("div");
       }
       addTo() {
         return this;

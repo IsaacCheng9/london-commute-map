@@ -185,6 +185,7 @@ beforeEach(() => {
     mapEl: el("map"),
     panelEl: el("filters"),
     inspectorEl: sheet(),
+    shortlistEl: document.createElement("div"),
     comparisonEl: el("comparison"),
     mapKeyEl: el("key"),
     makeWayForDetails: () => {},

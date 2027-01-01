@@ -188,13 +188,20 @@ vi.mock("maplibre-gl", () => ({
       remove() {}
     },
     Marker: class {
+      constructor(private options: { element: HTMLElement }) {}
       setLngLat() {
         return this;
       }
+      getElement() {
+        return this.options.element;
+      }
       addTo() {
+        document.body.append(this.options.element);
         return this;
       }
-      remove() {}
+      remove() {
+        this.options.element.remove();
+      }
     },
   },
 }));
@@ -1329,5 +1336,43 @@ describe("CommuteMapController attribution and scale controls", () => {
 
     controller.dispose();
     readyState.mockRestore();
+  });
+
+  it("numbers areas in order, with the open one filled in and the best on top", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    const onPick = vi.fn();
+    const ids = [HEX_ID, "89195da49a3ffff", "89195da49afffff"];
+    const numbers = () =>
+      [...document.querySelectorAll<HTMLElement>(".map-number")];
+    controller.setNumbers(ids, onPick);
+    expect(numbers().map((el) => el.textContent)).toEqual(["1", "2", "3"]);
+    const layers = numbers().map((el) => Number(el.style.zIndex));
+    expect(layers[0]).toBeGreaterThan(layers[1]!);
+    expect(layers[1]).toBeGreaterThan(layers[2]!);
+
+    // The map under the number must not open another area.
+    const onMap = vi.fn();
+    document.body.addEventListener("click", onMap);
+    numbers()[1]!.click();
+    document.body.removeEventListener("click", onMap);
+    expect(onPick).toHaveBeenCalledExactlyOnceWith(ids[1]);
+    expect(onMap).not.toHaveBeenCalled();
+
+    // Keep the same numbers while the list stays the same.
+    const before = numbers();
+    controller.setSelectedHex(ids[1]!);
+    controller.setNumbers([...ids], onPick);
+    expect(numbers()).toEqual(before);
+    expect(numbers().map((el) => el.classList.contains("is-selected"))).toEqual(
+      [false, true, false],
+    );
+    controller.setNumbers([ids[2]!, ids[0]!], onPick);
+    expect(numbers().map((el) => el.textContent)).toEqual(["1", "2"]);
+    controller.setNumbers([], onPick);
+    expect(numbers()).toEqual([]);
+    controller.dispose();
   });
 });

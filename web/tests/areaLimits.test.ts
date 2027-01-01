@@ -81,11 +81,18 @@ vi.mock("maplibre-gl", () => ({
       getCanvas = () => document.body;
       getZoom = () => 10;
       easeTo() {}
+      getContainer = () => document.body;
+      project = () => ({ x: 0, y: 0 });
+      isMoving = () => false;
+      fitBounds() {}
       remove() {}
     },
     Marker: class {
       setLngLat() {
         return this;
+      }
+      getElement() {
+        return document.createElement("div");
       }
       addTo() {
         return this;
@@ -831,7 +838,7 @@ describe("area limits in the app", () => {
     const [, gbp] = /\u00a3([\d,]+)/.exec(row.querySelector(".shortlist-row__total")!.textContent!)!;
     row.click();
     await settle();
-    expect(el(".shortlist-drawer").hidden).toBe(true);
+    expect(el(".shortlist-drawer").hidden).toBe(false);
     const hex = new URLSearchParams(window.location.search).get("hex")!;
     const opened = drawn.at(-1)!.find((area) => area.h3Index === hex)!;
     expect(opened.activeMins).toBe(Number(mins));
@@ -840,6 +847,7 @@ describe("area limits in the app", () => {
     expect(el("#inspector-card").textContent).toContain(`\u00a3${gbp}`);
 
     // Price new settings again only while Top areas is open.
+    el(".shortlist-drawer__close").click();
     sent.length = 0;
     el(".inspector-card__close").click();
     document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();

@@ -27,6 +27,7 @@ import {
   type WorkerResponse,
 } from "../src/worker/types";
 import { moveSlider } from "./moveSlider";
+import { matchWidth } from "./setup";
 import { installPopovers, removePopovers } from "./popovers";
 import { readStylesCss } from "./readStylesCss";
 
@@ -130,12 +131,19 @@ vi.mock("maplibre-gl", () => ({
         return 10;
       }
       easeTo = easeTo;
+      getContainer = () => document.body;
+      project = () => ({ x: 0, y: 0 });
+      isMoving = () => false;
+      fitBounds() {}
       remove() {}
     },
     Marker: class {
       constructor(private options: { element: HTMLElement }) {}
       setLngLat() {
         return this;
+      }
+      getElement() {
+        return document.createElement("div");
       }
       addTo() {
         document.body.append(this.options.element);
@@ -2476,7 +2484,7 @@ describe("application routing and map interactions", () => {
     }
   });
 
-  it("expands #shortlist-panel, selects a row to fly and explain, and updates inspector-open state", async () => {
+  it("expands #shortlist-panel, explains a row beside the open list, and updates inspector-open state", async () => {
     const shortlistPanel = el("#shortlist-panel");
     const toggle = el(".shortlist-toggle");
     const drawer = el("#shortlist-drawer");
@@ -2495,15 +2503,11 @@ describe("application routing and map interactions", () => {
     const row = el(".shortlist-row");
     expect(row.textContent).toContain("Hatfield");
 
+    easeTo.mockClear();
     row.click();
-    const [expectedLat, expectedLon] = cellToLatLng(h3Index);
-    expect(easeTo).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        center: [expectedLon, expectedLat],
-        zoom: 12,
-      }),
-    );
-    expect(drawer.hidden).toBe(true);
+    // The map only moves if a number is hidden, and the list stays.
+    expect(easeTo).not.toHaveBeenCalled();
+    expect(drawer.hidden).toBe(false);
 
     const explainReq = next("EXPLAIN_HEX");
     expect(explainReq.h3Index).toBe(h3Index);
@@ -2673,6 +2677,8 @@ describe("application routing and map interactions", () => {
 
   it("moves focus to the inspector close button when a shortlist row opens the inspector on narrow viewports", async () => {
     let narrowViewport = true;
+    window.matchMedia = (query) =>
+      matchWidth(query, narrowViewport ? 1100 : 1920);
     const originalGetComputedStyle = window.getComputedStyle.bind(window);
     vi.spyOn(window, "getComputedStyle").mockImplementation(
       (element: Element, pseudoElt?: string | null) => {
@@ -2734,12 +2740,14 @@ describe("application routing and map interactions", () => {
     });
     expect(document.activeElement).toBe(searchInput);
 
-    // 3. Wide viewport: shortlist toggle stays visible and retains focus.
+    // 3. Wide viewport: the list stays open and keeps the focus.
     narrowViewport = false;
     el(".inspector-card__close").click();
     toggle.click();
-    el(".shortlist-row").click();
-    expect(document.activeElement).toBe(toggle);
+    const wideRow = el(".shortlist-row");
+    wideRow.focus();
+    wideRow.click();
+    expect(document.activeElement).toBe(wideRow);
 
     const wideExplain = next("EXPLAIN_HEX");
     await reply({
@@ -2754,10 +2762,11 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(el("#inspector-card").hidden).toBe(false);
-    expect(document.activeElement).toBe(toggle);
+    expect(document.activeElement).toBe(wideRow);
 
     // 4. Narrow viewport cached selection: pin Hatfield, close inspector, re-select from Top areas.
     narrowViewport = true;
+    el(".shortlist-drawer__close").click();
     el(".inspector-card__compare").click();
     el(".inspector-card__close").click();
     toggle.click();
@@ -2897,7 +2906,8 @@ describe("application routing and map interactions", () => {
     expect(mobileToggle.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("collapses an open shortlist drawer when selecting a hex directly on the map", async () => {
+  it("collapses an open shortlist drawer when selecting a hex directly on a narrow window's map", async () => {
+    window.matchMedia = (query) => matchWidth(query, 1100);
     const toggle = el(".shortlist-toggle");
     const drawer = el("#shortlist-drawer");
 

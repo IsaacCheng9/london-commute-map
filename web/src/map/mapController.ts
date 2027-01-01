@@ -1,3 +1,4 @@
+import { cellToLatLng } from "h3-js";
 import maplibregl, {
   type AddLayerObject,
   type ExpressionSpecification,
@@ -572,6 +573,7 @@ export class CommuteMapController {
   private lastTooltipText = "";
   private tooltipWidth = 0;
   private tooltipHeight = 0;
+  private numbers = new Map<string, maplibregl.Marker>();
   private pinAMarker: maplibregl.Marker | null = null;
   private pinBMarker: maplibregl.Marker | null = null;
   /** Missing from the demo, whose names are part of its pictures. */
@@ -882,6 +884,45 @@ export class CommuteMapController {
     }
   }
 
+  /** Number these areas in order, and fill in the one that is open. */
+  public setNumbers(
+    hexIds: readonly string[],
+    onPick: (h3Index: string) => void,
+  ): void {
+    // This runs for every change, and the list often stays the same.
+    if (hexIds.join() !== [...this.numbers.keys()].join()) {
+      this.numbers.forEach((marker) => marker.remove());
+      this.numbers = new Map(
+        hexIds.map((h3Index, i) => {
+          const element = document.createElement("div");
+          element.className = "map-number";
+          element.textContent = String(i + 1);
+          // The list gives keys and screen readers the same areas.
+          element.ariaHidden = "true";
+          // Put the better of two that overlap on top.
+          element.style.zIndex = String(hexIds.length - i);
+          element.addEventListener("click", (event) => {
+            // The map would open whichever area is under the pointer.
+            event.stopPropagation();
+            onPick(h3Index);
+          });
+          const [lat, lng] = cellToLatLng(h3Index);
+          const marker = new maplibregl.Marker({ element });
+          return [h3Index, marker.setLngLat([lng, lat]).addTo(this.map)];
+        }),
+      );
+    }
+    this.numbers.forEach((marker, h3Index) =>
+      marker
+        .getElement()
+        .classList.toggle("is-selected", h3Index === this.selectedHexId),
+    );
+  }
+
+  public getNumbered(): (readonly [lat: number, lng: number])[] {
+    return [...this.numbers.keys()].map((h3Index) => cellToLatLng(h3Index));
+  }
+
   public flyTo(lng: number, lat: number, zoom?: number): void {
     const target = zoom ?? Math.max(this.map.getZoom(), 10.6);
     this.map.easeTo({
@@ -981,11 +1022,12 @@ export class CommuteMapController {
       { top, right, bottom, left }: typeof covered,
     ) => {
       const { x, y } = this.map.project([lng, lat]);
+      // Allow for rounding, as the last move can leave a place on the edge.
       return (
-        x >= left &&
-        x <= clientWidth - right &&
-        y >= top &&
-        y <= clientHeight - bottom
+        x >= left - 1 &&
+        x <= clientWidth - right + 1 &&
+        y >= top - 1 &&
+        y <= clientHeight - bottom + 1
       );
     };
     const places = [

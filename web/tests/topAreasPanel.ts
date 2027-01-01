@@ -38,6 +38,7 @@ export function createPanel(
   return createShortlistPanel(host, {
     onSelectArea: vi.fn(),
     onSelectHex: vi.fn(),
+    onNumber: vi.fn(),
     onSortChange: vi.fn(),
     onWeightsChange: vi.fn(),
     onLoosen: vi.fn(),

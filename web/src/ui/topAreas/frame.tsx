@@ -159,7 +159,11 @@ export function Frame({
           />
         )}
         <ExportButtons view={view} areas={areas} />
-        <Chart figures={figures} onPick={actions.onPickHex} />
+        <Chart
+          figures={figures}
+          selectedHexId={view.selectedHexId}
+          onPick={actions.onPickHex}
+        />
       </section>
     </>
   );

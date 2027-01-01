@@ -6,6 +6,7 @@ import type { PhoneBar } from "./phoneBar";
 import { state, type SetState } from "./store";
 import {
   COMPACT_QUERY,
+  canDockList,
   getLayout,
   isCompactViewport,
   isMobileViewport,
@@ -79,7 +80,7 @@ export function createSheets({
   /** Close whatever would cover the details of an area on the map. */
   function makeWayForDetails(): void {
     controlPanel.closeSavedPopover(false);
-    shortlistPanel.collapse();
+    if (!canDockList()) shortlistPanel.collapse();
     closePopovers();
     if (isOnePanelViewport()) closeSheets();
   }
