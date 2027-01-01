@@ -8,9 +8,9 @@ export interface PropertyListingLink {
 
 const UK_OUTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?$/;
 
-// Rightmove monthly rent dropdown options across the GBP 1,000-4,000 slider
-// range (up to MAX_RENT_UNCAPPED_GBP).
+// Rightmove monthly rent dropdown options up to MAX_RENT_UNCAPPED_GBP.
 const RIGHTMOVE_MAX_PRICES = [
+  100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 700, 800, 900,
   1000, 1100, 1200, 1250, 1300, 1400, 1500, 1750, 2000, 2250, 2500, 2750, 3000,
   3500, 4000,
 ] as const;
@@ -50,12 +50,16 @@ function snapRightmoveMaxPrice(maxRentGbp: number): number {
 
 /**
  * Build external rental listing search links for Rightmove, Zoopla, and
- * OpenRent using a validated UK postcode outcode and active rent filters.
+ * OpenRent using a validated UK postcode outcode and active rent filters. If a
+ * total limit leaves less for rent than the rent limit, round that down to a
+ * price each site offers, so that every home found is within the total. Leave
+ * the price out if nothing is left.
  */
 export function buildPropertyLinks(
   outcode: string | undefined,
   rentBedrooms: RentBedroomBand,
   maxRentGbp: number,
+  rentLeftGbp?: number,
 ): readonly PropertyListingLink[] {
   const cleaned = normalizeOutcode(outcode);
   if (!cleaned) {
@@ -64,12 +68,19 @@ export function buildPropertyLinks(
 
   const lower = cleaned.toLowerCase();
   const beds = bedroomCountForBand(rentBedrooms);
-  const cappedRent =
+  const rentLimit =
     Number.isFinite(maxRentGbp) &&
     maxRentGbp > 0 &&
     maxRentGbp < MAX_RENT_UNCAPPED_GBP
       ? Math.round(maxRentGbp)
       : null;
+  const isLeft = rentLeftGbp !== undefined && rentLeftGbp < (rentLimit ?? Infinity);
+  const cappedRent = isLeft
+    ? Math.max(0, Math.floor(rentLeftGbp / 100) * 100) || null
+    : rentLimit;
+  const rightmoveRent = isLeft
+    ? RIGHTMOVE_MAX_PRICES.filter((price) => price <= rentLeftGbp).at(-1)
+    : rentLimit && snapRightmoveMaxPrice(rentLimit);
 
   const rightmoveParams = new URLSearchParams();
   rightmoveParams.set("searchLocation", cleaned);
@@ -77,8 +88,8 @@ export function buildPropertyLinks(
     rightmoveParams.set("minBedrooms", String(beds));
     rightmoveParams.set("maxBedrooms", String(beds));
   }
-  if (cappedRent !== null) {
-    rightmoveParams.set("maxPrice", String(snapRightmoveMaxPrice(cappedRent)));
+  if (rightmoveRent) {
+    rightmoveParams.set("maxPrice", String(rightmoveRent));
   }
   const rightmoveHref = `https://www.rightmove.co.uk/property-to-rent/search.html?${rightmoveParams.toString()}`;
 

@@ -93,6 +93,24 @@ describe("propertyLinks", () => {
     );
   });
 
+  it("rounds what a total leaves for rent down to a price each site takes", () => {
+    const prices = (rentLeftGbp?: number, maxRentGbp = MAX_RENT_UNCAPPED_GBP) =>
+      buildPropertyLinks("SW11", "1bed", maxRentGbp, rentLeftGbp).map(
+        ({ href }) => href.match(/(?:maxPrice|price_max|prices_max)=(.*)/)?.[1],
+      );
+    expect(prices(1293.4)).toEqual(["1250", "1200", "1200"]);
+    expect(prices(1300)).toEqual(["1300", "1300", "1300"]);
+    expect(prices(870)).toEqual(["800", "800", "800"]);
+    // With nothing left, or nothing known, leave the price out.
+    const none = [undefined, undefined, undefined];
+    for (const left of [99, 0, -200, undefined]) {
+      expect(prices(left)).toEqual(none);
+    }
+    // The lower of two limits wins, and a rent limit still rounds up.
+    expect(prices(2100, 1600)).toEqual(["1750", "1600", "1600"]);
+    expect(prices(1450, 1600)).toEqual(["1400", "1400", "1400"]);
+  });
+
   it("omits bedroom params for 'all' and omits price caps when uncapped", () => {
     const uncappedAll = buildPropertyLinks(
       "N1",

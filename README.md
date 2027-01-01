@@ -38,7 +38,7 @@ Most commute maps assume that every train runs on time. This one also shows what
 - See each step of the journey, how often trains run, how busy they are, which have air conditioning and when the last one leaves
 - See how the commute changes with the time you travel, or check the journey on TfL's website
 - Add up rent, council tax and travel for the days you go to the office, with your railcard or station parking, and see typical sold prices
-- Open homes to rent there on Rightmove, Zoopla or OpenRent
+- Open homes to rent there on Rightmove, Zoopla or OpenRent, up to what your budget leaves for rent
 - See what stands out in a sentence, and check crime, schools, GPs, hospitals, parks, green space, shops, gyms, pubs, restaurants, cafés, broadband, air quality, noise and flood risk
 - Time Saturday trips to Soho, Shoreditch, Heathrow, Gatwick and up to three places of your own, plus the late trip home from Soho
 

@@ -424,6 +424,7 @@ export function createComparedAreas({
       },
       rentBedrooms: state.rentBedrooms,
       maxRentGbp: state.maxRentGbp,
+      maxTotalGbp: state.areaLimits.maxTotal,
       coupleMode: state.coupleMode,
       pinALabel: state.pinA.label,
       pinBLabel: state.pinB.label,
