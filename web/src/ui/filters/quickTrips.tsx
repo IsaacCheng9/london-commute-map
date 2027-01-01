@@ -64,7 +64,7 @@ export function QuickTrips({ state, handlers }: FilterProps) {
         </div>
       ))}
       <p className="snap-caption">
-        {"Each area's details say which day and time these are for. The page link includes these places and their names."}
+        {"Each area's details say which day and time these are for. Kept only in this browser, never in links or saved searches. Reset doesn't remove them."}
       </p>
     </section>
   );

@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, vi } from "vitest";
 import { LAST_SEARCH_STORAGE_KEY } from "../src/state/lastSearch";
+import { QUICK_TRIPS_STORAGE_KEY } from "../src/state/quickTripPlaces";
 
 const wait = setTimeout; // Tests may fake it.
 
@@ -26,6 +27,7 @@ beforeEach(async () => {
       await finishGoingBack();
       window.history.replaceState(null, "", "/");
     }
+    window.localStorage.removeItem(QUICK_TRIPS_STORAGE_KEY);
     window.localStorage.setItem(
       LAST_SEARCH_STORAGE_KEY,
       '{"query":"?a=kings_cross"}',

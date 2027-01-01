@@ -3,12 +3,12 @@ import { isAspect } from "../map/areaAspects";
 import type { MapOverlayMode } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { createInitialAppState, type AppState } from "../state/appState";
+import { addQuickTripPlaces } from "../state/quickTripPlaces";
 import { parseUrlState, serializeUrlState } from "../state/urlState";
 import type { SavedSearch } from "../ui/savedSearches";
 import type { TravelOptions } from "../ui/travelMenus";
 import {
   chooseAccess,
-  type PinInput,
   type ReliabilityMode,
   type SchoolKey,
 } from "../worker/types";
@@ -39,7 +39,6 @@ export interface SettingsNeeds {
   readonly hideDetails: () => void;
   /** Redraw one thing in the area details, keeping the rest in place. */
   readonly updateDetails: (only: "mode" | "school" | "travel") => void;
-  readonly setQuickTripPlaces: (places: readonly PinInput[]) => void;
   readonly toggleMobileFiltersSheet: () => void;
   readonly clearOldTotalsSoon: () => void;
   readonly refreshControlPanel: () => void;
@@ -66,7 +65,6 @@ export function createSettings({
   forgetDetails,
   hideDetails,
   updateDetails,
-  setQuickTripPlaces,
   toggleMobileFiltersSheet,
   clearOldTotalsSoon,
   refreshControlPanel,
@@ -77,15 +75,6 @@ export function createSettings({
   function applySavedSearch(search: Pick<SavedSearch, "query">): void {
     const parsed = parseUrlState(search.query, createInitialAppState());
     const target = serializeUrlState(parsed);
-    if (
-      state.interactionMode === "inspect" &&
-      serializeUrlState(state) !== target &&
-      serializeUrlState({ ...state, quickTripPlaces: parsed.quickTripPlaces }) === target
-    ) {
-      clearSearch();
-      setQuickTripPlaces(parsed.quickTripPlaces);
-      return;
-    }
     const shown = {
       ...chooseAccess(parsed, state),
       ...withoutMissingFigures(parsed, state),
@@ -132,7 +121,10 @@ export function createSettings({
       interactionMode: "inspect",
       selectedHexId: parsed.selectedHexId,
       comparedHexIds: parsed.comparedHexIds,
-      quickTripPlaces: parsed.quickTripPlaces,
+      quickTripPlaces: addQuickTripPlaces(
+        state.quickTripPlaces,
+        parsed.quickTripPlaces,
+      ),
       comparedExplanations: {},
       comparisonOpen,
       explanation: null,
@@ -153,9 +145,6 @@ export function createSettings({
 
   function resetSettings(): void {
     const defaults = createInitialAppState();
-    const onlyQuickTrips =
-      state.quickTripPlaces.length > 0 &&
-      !serializeUrlState({ ...state, quickTripPlaces: [] });
     pauseExplaining();
     forgetDetails();
     setState({
@@ -191,7 +180,6 @@ export function createSettings({
       interactionMode: defaults.interactionMode,
       selectedHexId: defaults.selectedHexId,
       comparedHexIds: defaults.comparedHexIds,
-      quickTripPlaces: defaults.quickTripPlaces,
       comparedExplanations: defaults.comparedExplanations,
       comparisonOpen: defaults.comparisonOpen,
       explanation: null,
@@ -204,10 +192,6 @@ export function createSettings({
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
     hideDetails();
-    if (onlyQuickTrips) {
-      refreshControlPanel();
-      return;
-    }
     if (!isRoutingReady()) {
       refreshVisualLayers();
       return;

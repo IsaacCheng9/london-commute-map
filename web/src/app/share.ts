@@ -1,4 +1,4 @@
-/** Share a link to what is on screen. Home and flats are never part of it. */
+/** Share a link to what is on screen. Home, flats and quick trips never are. */
 import { nameSearch } from "../state/urlState";
 import { copyTextToClipboard } from "../ui/exportData";
 import type { ShareResult } from "../ui/shareButton";
