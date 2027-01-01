@@ -6872,7 +6872,30 @@ select:focus-visible {
     grid-template-columns: repeat(3, minmax(0, 1fr));
 
     .inspector-card__column:nth-last-child(3) {
-      grid-column-end: span 2;
+      grid-area: 2 / 1 / auto / span 2;
+    }
+
+    .inspector-card__column:nth-last-child(2) {
+      grid-row-end: span 2;
+    }
+
+    /* Put the short sections side by side below the commute. */
+    .inspector-card__column:last-child {
+      grid-area: 3 / 1 / auto / span 2;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto auto 1fr;
+      gap: 8px 12px;
+      align-items: start;
+    }
+
+    [data-section="similar"] {
+      grid-area: 1 / 2 / span 3;
+    }
+
+    /* Keep the journey in one column, and what can change it in the next. */
+    [data-section="backups"] {
+      break-before: column;
+      border-top: 0;
     }
 
     [data-section="commute"] > .fold__body {
