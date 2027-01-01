@@ -184,6 +184,10 @@ describe("the section in the area details", () => {
       titles: [...(fold?.querySelectorAll("h5, h6") ?? [])].map(
         (title) => `${title.tagName} ${title.textContent}`,
       ),
+      ways: [...(fold?.querySelectorAll<HTMLElement>(".backup") ?? [])],
+      costs: [...(fold?.querySelectorAll(".backup__extra") ?? [])].map((cost) =>
+        [...cost.childNodes].map((part) => part.textContent),
+      ),
       pointer: root.querySelector(".normal-route")?.textContent,
       stations: [...root.querySelectorAll('[data-section="journey"] .other-station')],
     };
@@ -193,18 +197,61 @@ describe("the section in the area details", () => {
   });
 
   it("starts closed after the journey, and sums up the worst", () => {
-    const { fold, line, titles } = show(answer(workplace(without(38, 11))));
+    const { fold, line, titles, costs } = show(answer(workplace(without(38, 11))));
     expect(fold!.open).toBe(false);
     expect(fold!.previousElementSibling).toBe(root.querySelector('[data-section="journey"]'));
     expect(line).toBe("Without the Victoria line: 38 min, 11 longer");
-    expect(titles).toEqual([
-      "H5 Without the Victoria line: 38 min, 11 longer",
-      "H5 Without the Jubilee line: About as long",
-    ]);
+    expect(titles).toEqual(["H5 Without the Victoria line", "H5 Without the Jubilee line"]);
+    expect(costs).toEqual([["11 min longer", "38 min"], ["About as long"]]);
     const none = show(answer(workplace(without(null, Infinity))));
     expect(none.line).toBe("No other way within your limits without the Victoria line");
     expect(none.fold!.querySelector("ol")).toBeNull();
     expect(show(answer(workplace())).line).toBe("Another way takes about as long");
+  });
+
+  it.each<[string, BackupJourney, Parameters<typeof show>[1], string[]]>([
+    ["leaves sooner", without(22, 13), {}, ["Leaving 18 min sooner", "22 min"]],
+    [
+      ...(["needs a car", without(38, 11, { accessMode: "drive" })] as const),
+      ...([{}, ["11 min longer", "38 min, driving to the station"]] as const),
+    ],
+    [
+      ...(["needs only a car", without(22, -5, { accessMode: "drive" })] as const),
+      ...([{}, ["Driving to the station", "22 min"]] as const),
+    ],
+    ["is not certain", without(80, 53), { am: 470 }, ["At most 53 min longer", "80 min"]],
+    ["does not exist", without(null, Infinity), {}, ["No other way within your limits"]],
+  ] as [string, BackupJourney, Parameters<typeof show>[1], string[]][])(
+    "leads with what matters about a way that %s",
+    (_, backup, options, cost) => {
+      expect(show(answer(workplace(backup)), options).costs[0]).toEqual(cost);
+    },
+  );
+
+  it("folds each way, and keeps an open one open until another area", async () => {
+    const some = answer(workplace(without(38, 11)));
+    const first = () => show(some).ways[0] as HTMLDetailsElement;
+    expect(show(some).ways.map(({ tagName }) => tagName)).toEqual(["DETAILS", "DIV"]);
+    expect(first().open).toBe(false);
+    first().open = true;
+    await vi.waitFor(() => expect(first().open).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve));
+    // The ways go while new ones are found, such as for another time.
+    expect(show(undefined).ways).toEqual([]);
+    expect(first().open).toBe(true);
+    const other = { h3Index: "89194adb463ffff" };
+    expect((show(some, { details: other }).ways[0] as HTMLDetailsElement).open).toBe(false);
+  });
+
+  it("marks a line in trouble on a way that is closed", () => {
+    const legs = [VICTORIA, VICTORIA];
+    const some = answer(workplace(without(38, 11, { legs, service: "Jubilee line" })));
+    const readBadges = (status: number) =>
+      [...show(some, { status }).ways[1]!.querySelectorAll("summary .leg-live-badge")].map(
+        (badge) => badge.textContent,
+      );
+    expect(readBadges(3)).toEqual(["Victoria line: Part Suspended"]);
+    expect(readBadges(10)).toEqual([]);
   });
 
   describe("another station", () => {
@@ -305,8 +352,8 @@ describe("the section in the area details", () => {
     expect(line).toBe("A: Without the Victoria line: 38 min, 11 longer");
     expect(titles).toEqual([
       "H5 Workplace A: Oxford Circus",
-      "H6 Without the Victoria line: 38 min, 11 longer",
-      "H6 Without the Jubilee line: About as long",
+      "H6 Without the Victoria line",
+      "H6 Without the Jubilee line",
       "H5 Workplace B: Bank",
     ]);
     expect(body).toContain("Workplace B: BankThis journey uses no trains or buses.");
