@@ -8,12 +8,17 @@ import { useSheetSwipe } from "../useSheetSwipe";
 import { AreaTable } from "./areaTable";
 import { Chart } from "./chart";
 import type { ChartFigures } from "./chartFigures";
-import { CrimeChoices, SortChoices, WeightChoices } from "./controls";
+import {
+  Caption,
+  CrimeChoices,
+  SortChoices,
+  WeightChoices,
+} from "./controls";
 import { ExportButtons } from "./exportButtons";
 import { AreaList } from "./list";
 import type { ShortlistPanelHandlers, ShortlistPanelViewState } from "./panel";
 import type { ShortlistArea } from "./ranking";
-import { describeFilters } from "./words";
+import { describeSearch } from "./words";
 
 /** What the buttons do to the panel itself, or once it has closed. */
 export interface FrameActions {
@@ -103,7 +108,7 @@ export function Frame({
               <Explain name="Top areas" note={notes.best} />
             </h2>
             <p className="shortlist-drawer__subtitle">
-              {describeFilters(view)}
+              {describeSearch(view)}
             </p>
           </div>
           <button
@@ -124,13 +129,20 @@ export function Frame({
           </button>
         </header>
         <SortChoices view={view} onChange={handlers.onSortChange} />
-        <WeightChoices
+        <Caption
           view={view}
+          hasCosts={!table && areas.length > 0}
           isTuning={isTuning}
           onToggleTuning={actions.onToggleTuning}
-          onChange={handlers.onWeightsChange}
         />
-        <CrimeChoices view={view} onChange={handlers.onMaxCrimeChange} />
+        <div
+          id="shortlist-tuning"
+          className="shortlist-tuning"
+          hidden={!isTuning}
+        >
+          <WeightChoices view={view} onChange={handlers.onWeightsChange} />
+          <CrimeChoices view={view} onChange={handlers.onMaxCrimeChange} />
+        </div>
         <AreaList
           view={view}
           areas={areas}
@@ -147,7 +159,11 @@ export function Frame({
           />
         )}
         <ExportButtons view={view} areas={areas} />
-        <Chart figures={figures} onPick={actions.onPickHex} />
+        <Chart
+          figures={figures}
+          selectedHexId={view.selectedHexId}
+          onPick={actions.onPickHex}
+        />
       </section>
     </>
   );

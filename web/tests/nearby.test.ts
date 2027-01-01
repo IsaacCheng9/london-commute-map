@@ -11,7 +11,7 @@ import type {
   NeighbourhoodSummary,
   ResolvedPin,
 } from "../src/worker/types";
-import { TestCard } from "./areaCard";
+import { TestCard, readNote } from "./areaCard";
 
 const PIN: ResolvedPin = {
   lat: 51.5308,
@@ -54,9 +54,7 @@ function card(
     root,
     row: (key: string) => read(`[data-neighbourhood-row="${key}"] dd`),
     line: read('[data-section="neighbourhood"] .fold__line'),
-    note: root
-      .querySelector('[data-section="neighbourhood"] .figure-info')
-      ?.getAttribute("aria-description"),
+    note: (label: string) => readNote(root, label),
   };
 }
 
@@ -109,7 +107,7 @@ const OLD = { parkWalkMins: 3, supermarketWalkMins: 2, gymWalkMins: 6 };
 it("tells supermarkets from convenience stores only where the data does", () => {
   const old = card(OLD);
   expect(old.row("amenities")).toBe("Park 3m \u00b7 Shop 2m \u00b7 Gym 6m");
-  expect(old.note).toBe(notes.amenities);
+  expect(old.note("Amenities")).toBe(notes.amenities);
 
   const text =
     "Park 3m \u00b7 Supermarket 9m \u00b7 Convenience store 2m \u00b7 Gym 6m";
@@ -117,7 +115,7 @@ it("tells supermarkets from convenience stores only where the data does", () => 
   const now = card(area);
   expect(now.row("amenities")).toBe(text);
   expect(now.line).toBe(text);
-  expect(now.note).toBe(notes.amenities + notes.shops);
+  expect(now.note("Amenities")).toBe(notes.amenities + notes.shops);
 });
 
 it("says when newer data found no shop within 5 km", () => {
@@ -138,19 +136,15 @@ it("shows a drive where it saves enough, and explains it", () => {
     gpWalkMins: 4,
     hospitalWalkMins: null,
   };
-  const { root, row, note } = card(area, { drives: true });
+  const { row, note } = card(area, { drives: true });
   expect(row("amenities")).toBe(
     "Park 3m \u00b7 Supermarket 14m drive \u00b7 Convenience store 11m \u00b7 Gym 6m",
   );
   expect(row("schools-health")).toBe(
     "School (Good+) 9m drive \u00b7 GP 4m \u00b7 Hospital none within 5\u00a0km",
   );
-  expect(note).toBe(notes.amenities + notes.shops + notes.driving);
-  expect(
-    root
-      .querySelector('[data-neighbourhood-row="schools-health"] .figure-info')
-      ?.getAttribute("aria-description"),
-  ).toBe(notes.services + notes.driving);
+  expect(note("Amenities")).toBe(notes.amenities + notes.shops + notes.driving);
+  expect(note("Schools & Health")).toBe(notes.services + notes.driving);
 });
 
 it("names the nearest convenience store", () => {
@@ -185,7 +179,7 @@ it("counts pubs, restaurants and caf\u00e9s, and says that some are missing", ()
     card({ goingOut: { pubs, restaurants, cafes } });
   const { row, note } = going(1, 47, 0);
   expect(row("going-out")).toBe("1 pub \u00b7 45 restaurants \u00b7 0 caf\u00e9s");
-  expect(note).toBe(notes.goingOut);
+  expect(note("15-Minute Walk")).toBe(notes.goingOut);
   expect(notes.goingOut).toContain("OpenStreetMap misses some");
   expect(going(0, 0, 0).row("going-out")).toBe("No pubs, restaurants or caf\u00e9s");
   for (const goingOut of [null, undefined]) {
@@ -216,10 +210,10 @@ it.each<[string, NeighbourhoodSummary, string | undefined]>([
 });
 
 it("explains the broadband speeds that it shows", () => {
-  expect(card({ gigabitPct: 62 }).note).toBe(notes.broadband);
+  expect(card({ gigabitPct: 62 }).note("Broadband")).toBe(notes.broadband);
   const area = { gigabitPct: 62, broadband100Pct: 80, broadband30Pct: 99 };
-  expect(card(area).note).toBe(notes.speeds);
-  expect(card({ ...area, medianDownloadMbps: 145 }).note).toBe(
+  expect(card(area).note("Broadband")).toBe(notes.speeds);
+  expect(card({ ...area, medianDownloadMbps: 145 }).note("Broadband")).toBe(
     notes.speeds + notes.median,
   );
 });
@@ -289,7 +283,7 @@ it("keeps the comparison's old rows for older data", () => {
 it("shows how much nearby land is green space, where the data has it", () => {
   const now = card({ ...OLD, greenSpacePct: 23 });
   expect(now.row("green")).toBe("23% of nearby land");
-  expect(now.note).toBe(`${notes.amenities}\n\n${notes.green}`);
+  expect(now.note("Green Space")).toBe(notes.green);
   const rows = [...now.root.querySelectorAll("[data-neighbourhood-row]")];
   expect(rows.map((row) => row.getAttribute("data-neighbourhood-row"))).toEqual(
     ["amenities", "green"],
@@ -360,7 +354,7 @@ it("puts a dot beside each figure that it can compare", () => {
     "1 100 Mbps 95%",
     "5 NO\u2082 22.0",
     "5 High (65 dB)",
-    "1 Low (<1% of land)",
+    "1 Very low (<1% of land)",
   ]);
   // A dot sets its figure apart, so only one without a dot needs a separator.
   expect(onFoot.row("amenities")).toBe("Park 3m Gym 60m");
@@ -372,7 +366,7 @@ it("puts a dot beside each figure that it can compare", () => {
   );
   expect(says[0]).toBe("As good as or better than 97% of the map");
   expect(says[1]).toBe("As good as or better than under 1% of the map");
-  expect(onFoot.note).toContain(notes.compared);
+  expect(onFoot.note("Neighbourhood")).toBe(notes.compared);
   // The colour of a long walk would be wrong beside a short drive.
   expect(list(card(area, { drives: true }))).not.toContain("5 Gym 19m drive");
   expect(card(area, { drives: true }).row("amenities")).toBe(
@@ -381,19 +375,19 @@ it("puts a dot beside each figure that it can compare", () => {
   // Demo data can't compare these, so don't explain dots that aren't there.
   const { compared: _, ...plain } = area;
   expect(list(card(plain))).toEqual([]);
-  expect(card(plain).note).not.toContain(notes.compared);
+  expect(card(plain).note("Neighbourhood")).toBeUndefined();
 });
 
-it("compares crime with London, except where visitors raise it", () => {
-  const dot = (percentileRank: number, highFootfall: boolean) => {
+it("gives crime a dot, except where visitors raise it", () => {
+  const dot = (residentialRatePer1k: number, highFootfall = false) => {
     const root = document.createElement("aside");
     const exp = {
       ...explain(OLD),
       crime: {
-        ...{ residentialRatePer1k: 40, totalRatePer1k: 60 },
+        ...{ residentialRatePer1k, totalRatePer1k: 200 },
         ...{ violenceRatePer1k: 9, asbOrderRatePer1k: 9 },
         ...{ burglaryRobberyRatePer1k: 9, vehicleRatePer1k: 9 },
-        ...{ percentileRank, highFootfall },
+        ...{ percentileRank: 50, highFootfall },
         ...{ monthsCovered: 12, latestYearMonth: 24322 },
       },
     };
@@ -401,8 +395,8 @@ it("compares crime with London, except where visitors raise it", () => {
     return root.querySelector<HTMLElement>(".inspector-crime .compared-dot")
       ?.dataset.level;
   };
-  expect([1, 20, 21, 80, 100].map((rank) => dot(rank, false))).toEqual([
-    "1", "1", "2", "4", "5",
+  expect([39.9, 40, 60, 80, 110].map((rate) => dot(rate))).toEqual([
+    "1", "2", "3", "4", "5",
   ]);
-  expect(dot(90, true)).toBeUndefined();
+  expect(dot(110, true)).toBeUndefined();
 });

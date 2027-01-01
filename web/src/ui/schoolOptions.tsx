@@ -35,11 +35,6 @@ const RATING_LABELS: Readonly<Record<string, string>> = {
   outstanding: "Outstanding",
 };
 
-/** Spell out a minimum rating in the words of its button. */
-export function describeRating(rating: string): string {
-  return GROUPS[0].choices.find(([value]) => value === rating)![1];
-}
-
 /** Name a kind of school, such as "School (Good+, primary)". */
 export function nameSchool(key: SchoolKey): string {
   const [rating, type] = key.split("_");
@@ -95,6 +90,33 @@ const changeChoice = (
   value: string,
 ): SchoolKey =>
   choice.map((old, i) => (i === part ? value : old)).join("_") as SchoolKey;
+
+/** Offer the minimum rating or the type in a Menu, without the other. */
+export function offerSchools(
+  part: "rating" | "type",
+  /** What the data can answer, or undefined while it loads. */
+  known: Readonly<Partial<Record<SchoolKey, unknown>>> | undefined,
+  schoolKey: SchoolKey,
+  onChange: (key: SchoolKey) => void,
+) {
+  const index = part === "rating" ? 0 : 1;
+  const choice = (findSchoolKey(known, schoolKey) ?? schoolKey).split("_");
+  return {
+    value: choice[index]!,
+    choices: GROUPS[index].choices
+      // Always list the choice that shows, as older data can lack "needs".
+      .filter(
+        ([value, , needs]) =>
+          !known || known[needs] !== undefined || value === choice[index],
+      )
+      .map(
+        ([value, text]) =>
+          // Nothing beside the menu says what "Any" would be.
+          [value, value === "any" ? "Primary or secondary" : text] as const,
+      ),
+    onChoose: (value: string) => onChange(changeChoice(choice, index, value)),
+  };
+}
 
 /**
  * Keep the open pop-out beside its button, and close it on Escape or once the

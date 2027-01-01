@@ -22,17 +22,15 @@ import {
   type MapOverlayMode,
 } from "../map/hexLayer";
 import type { AppState } from "../state/appState";
-import {
-  findSchoolKey,
-  formatRentBedroomShortLabel,
-  isHomebound,
-} from "../worker/types";
+import { formatRentBedroomShortLabel, isHomebound } from "../worker/types";
 import { notes } from "./figureInfo";
 
 export interface ColourKey {
   readonly title: string;
   readonly note: string;
   readonly stops: readonly { readonly label: string; readonly color: string }[];
+  /** Whether the map shows a few colours, without blending between them. */
+  readonly inSteps?: boolean;
   /** What areas without a figure look like, if the map can show any. */
   readonly missing?: readonly [label: string, fill: HexFillStyle];
 }
@@ -78,13 +76,11 @@ export function describeColour(
 ): ColourKey {
   if (isAspect(colour)) {
     const { title, note, missing } = ASPECT_SCALES[colour];
-    const { areaFigures, schoolKey } = state;
     return {
-      title: title(
-        findSchoolKey(areaFigures?.schoolWalkMins, schoolKey) ?? schoolKey,
-      ),
+      title,
       note,
       stops: getAspectLegendStops(colour),
+      inSteps: true,
       ...(lacksFigures ? { missing: [missing, NO_ASPECT_FILL] } : {}),
     };
   }
@@ -111,17 +107,14 @@ export function describeColour(
       title: `${beds} rent, council tax and travel a month`,
       note: notes.areaTotal,
       stops: TOTAL_LEGEND_STOPS,
-      ...(state.areaLimits.maxTotal === undefined
-        ? { missing: ["Total not known", NO_TOTAL_FILL] }
-        : {}),
+      missing: ["Total not known", NO_TOTAL_FILL],
     },
     crime: {
       title: "Crimes a year for every 1,000 residents",
       note: notes.crime,
       stops: CRIME_LEGEND_STOPS,
-      ...(state.hasCrime && state.maxCrimePer1k !== null
-        ? {}
-        : { missing: ["No crime figure", NO_CRIME_FILL] }),
+      inSteps: true,
+      missing: ["No crime figure", NO_CRIME_FILL],
     },
     fragility: {
       title: "Minutes a bad day adds",

@@ -1,8 +1,10 @@
 /** Draw the button that opens the comparison, and the tray around its table. */
 import { useRef, type RefObject } from "react";
-import { MAX_COMPARED_HEXES } from "../../state/appState";
+import { isMobileViewport } from "../../app/viewport";
+import { MAX_COMPARED_ON_PHONES } from "../../state/appState";
 import { formatRentBedroomShortLabel } from "../../worker/types";
 import { classNames } from "../classNames";
+import { ShareButton, useShare } from "../shareButton";
 import { useSheetSwipe } from "../useSheetSwipe";
 import { formatCompareLabel, getColumns } from "./columns";
 import type { HeadingActions } from "./headings";
@@ -24,13 +26,17 @@ interface FrameProps {
 function describeSettings(view: ComparisonPanelViewState): string {
   const areas = view.comparedHexIds.length;
   const flats = view.flats?.length ?? 0;
+  // Say how many there are if some are out of sight.
+  const hidesSome = isMobileViewport() && areas > MAX_COMPARED_ON_PHONES;
   return [
     flats > 0 && `${flats} ${flats === 1 ? "flat" : "flats"}`,
-    areas > 0 && flats > 0 && `${areas} of ${MAX_COMPARED_HEXES} areas`,
+    (hidesSome || (areas > 0 && flats > 0)) &&
+      `${areas} ${areas === 1 ? "area" : "areas"}`,
     formatRentBedroomShortLabel(view.rentBedrooms),
     view.trip === "evening" ? "Weekday Evening" : "Weekday Morning",
     view.coupleMode && "Couple overlap",
-    view.engineSource === "demo" && "Illustrative",
+    view.engineSource === "demo" && "Made-up figures",
+    view.addingBuses && "Buses loading",
   ]
     .filter(Boolean)
     .join(" \u00b7 ");
@@ -46,7 +52,17 @@ export function Frame({
   headingActions,
   onToggleFullScreen,
 }: FrameProps) {
-  const { onToggleOpen, onClearAll } = handlers;
+  const { onToggleOpen, onClearAll, onShare } = handlers;
+  const flats = view.flats?.length ?? 0;
+  // Leave longer to read about the flats.
+  const sharing = useShare(() => onShare!(), flats > 0 ? 6000 : 2000);
+  const isShared = sharing.result === "copied" || sharing.result === "sent";
+  const leftOut =
+    isShared && flats > 0
+      ? `Your ${flats === 1 ? "flat isn't" : `${flats} flats aren't`} in it.`
+      : "";
+  // Five buttons don't fit a small phone, so make room to say what happened.
+  const isTight = view.canAddFlat && isMobileViewport();
   const trayRef = useSheetSwipe({
     name: "comparison-tray",
     isOpen,
@@ -67,8 +83,7 @@ export function Frame({
       >
         <span className="comparison-toggle__label">
           {formatCompareLabel(
-            view.comparedHexIds.length,
-            view.flats?.length ?? 0,
+            view.comparedHexIds.length + (view.flats?.length ?? 0),
           )}
         </span>
         <span className="comparison-toggle__chevron" aria-hidden="true">
@@ -80,17 +95,33 @@ export function Frame({
         ref={trayRef}
         id="comparison-tray"
         className="comparison-tray"
-        aria-label="Area comparison"
+        aria-label="Compare"
         hidden={!isOpen}
       >
         <header className="comparison-tray__header">
           <div className="comparison-tray__heading">
-            <h2 className="comparison-tray__title">Area comparison</h2>
+            <h2 className="comparison-tray__title">Compare</h2>
             <p className="comparison-tray__subtitle">
-              {describeSettings(view)}
+              {leftOut ? <strong>{leftOut}</strong> : describeSettings(view)}
             </p>
           </div>
           <div className="comparison-tray__actions">
+            {onShare && view.comparedHexIds.length > 0 && (
+              <ShareButton
+                sharing={sharing}
+                iconName={isTight ? "Share this comparison" : undefined}
+                leftOut={leftOut}
+              />
+            )}
+            {view.canAddFlat && !(isTight && sharing.status) && (
+              <button
+                type="button"
+                className="comparison-tray__full"
+                onClick={handlers.onAddFlat}
+              >
+                Add a flat
+              </button>
+            )}
             <button
               ref={fullScreenRef}
               type="button"
@@ -113,7 +144,7 @@ export function Frame({
                 hasDetailsBehind && "comparison-tray__close--back",
               )}
               aria-label={
-                hasDetailsBehind ? "Back to details" : "Collapse area comparison"
+                hasDetailsBehind ? "Back to details" : "Close Compare"
               }
               onClick={({ currentTarget }) => {
                 // Safari doesn't focus a button that is pressed, and closing
@@ -137,6 +168,8 @@ export function Frame({
                 columns={columns}
                 handlers={handlers}
                 headingActions={headingActions}
+                opensAll={isFullScreen}
+                hasSummary={isFullScreen}
               />
             </KeepNote>
           )}

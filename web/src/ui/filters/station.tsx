@@ -15,6 +15,14 @@ import type { OptionGroup } from "./options";
 import type { LendingProps } from "./view";
 import { DEFAULTS } from "./words";
 
+const WALK_SPEED_CHOICES = WALK_SPEED_OPTIONS.map(
+  (speed) =>
+    [
+      speed,
+      `${speed[0]!.toUpperCase()}${speed.slice(1)} (${WALK_SPEEDS_KMH[speed]} km/h)`,
+    ] as const,
+);
+
 function StationControls({ isLent, ...props }: LendingProps) {
   const { state, handlers } = props;
   const isDemo = state.engineSource === "demo";
@@ -50,18 +58,11 @@ function StationControls({ isLent, ...props }: LendingProps) {
         id="walk-speed-select"
         label="Walking"
         disabled={isDemo}
-        title={isDemo ? "The demo has one walking speed" : undefined}
+        title={isDemo ? "The example has one walking speed" : undefined}
         value={state.walkSpeed}
-        onChange={({ currentTarget }) =>
-          handlers.onWalkSpeedChange?.(currentTarget.value as WalkSpeed)
-        }
-      >
-        {WALK_SPEED_OPTIONS.map((speed) => (
-          <option key={speed} value={speed}>
-            {`${speed[0]!.toUpperCase()}${speed.slice(1)} (${WALK_SPEEDS_KMH[speed]} km/h)`}
-          </option>
-        ))}
-      </MenuRow>
+        choices={WALK_SPEED_CHOICES}
+        onChoose={(speed) => handlers.onWalkSpeedChange?.(speed as WalkSpeed)}
+      />
     </>
   );
 }

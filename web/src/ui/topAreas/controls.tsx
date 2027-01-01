@@ -11,6 +11,7 @@ import {
   SORT_LABELS,
   type ShortlistSortBy,
 } from "./ranking";
+import { describeTuning } from "./words";
 import {
   SHORTLIST_WEIGHT_PRESETS,
   getShortlistWeightPresetId,
@@ -57,17 +58,51 @@ const WEIGHT_LABELS = [
   ["crime", "Crime"],
 ] as const;
 
+/** Open the settings below, say which are in use, and name the costs. */
+export function Caption({
+  view,
+  hasCosts,
+  isTuning,
+  onToggleTuning,
+}: {
+  readonly view: ShortlistPanelViewState;
+  /** Whether rows of costs follow this. */
+  readonly hasCosts: boolean;
+  readonly isTuning: boolean;
+  readonly onToggleTuning: () => void;
+}) {
+  return (
+    <div className="shortlist-caption">
+      <button
+        type="button"
+        className={classNames(
+          "shortlist-weights__tune",
+          isTuning && "is-active",
+        )}
+        aria-expanded={isTuning}
+        aria-controls="shortlist-tuning"
+        // Only the best match has weights, and some data has no crime.
+        hidden={view.sortBy !== "best" && !view.hasCrime}
+        onClick={onToggleTuning}
+      >
+        Tune
+      </button>
+      <span>{describeTuning(view)}</span>
+      {hasCosts && (
+        <span className="shortlist-caption__cost">
+          {view.totalsUnavailable ? "Rent a month" : "Total a month"}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** Weigh commute, rent and crime against each other, for the best match. */
 export function WeightChoices({
   view,
-  isTuning,
-  onToggleTuning,
   onChange,
 }: {
   readonly view: ShortlistPanelViewState;
-  /** Whether the sliders show, under the ready-made choices. */
-  readonly isTuning: boolean;
-  readonly onToggleTuning: () => void;
   readonly onChange: (weights: ShortlistWeights) => void;
 }) {
   const { hasCrime, weights } = view;
@@ -98,25 +133,8 @@ export function WeightChoices({
             );
           })}
         </div>
-        <button
-          type="button"
-          className={classNames(
-            "shortlist-weights__tune",
-            isTuning && "is-active",
-            chosen === null && "is-custom",
-          )}
-          aria-expanded={isTuning}
-          aria-controls="shortlist-weights-sliders"
-          onClick={onToggleTuning}
-        >
-          Tune
-        </button>
       </div>
-      <div
-        id="shortlist-weights-sliders"
-        className="shortlist-weights__sliders"
-        hidden={!isTuning}
-      >
+      <div className="shortlist-weights__sliders">
         {WEIGHT_LABELS.map(([key, label]) => (
           <div
             key={key}

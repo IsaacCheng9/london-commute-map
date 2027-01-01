@@ -35,8 +35,8 @@ This map answers both at once: every area on one page, on an ordinary day and on
 
 ### Find Areas
 
-- Search for your workplace, choose one of seven office areas or pick a point on the map
-- Add a second workplace, and each area shows the longer of the two commutes
+- Type a station, postcode or address into the workplace box, or click it to choose one of seven office areas or a point on the map. Type over it when you change jobs.
+- Add a second workplace in a box of its own, and each area shows the longer of the two commutes
 - Switch between the trip to work and the trip home, and choose the time
 - Switch between three kinds of day:
 
@@ -46,18 +46,19 @@ This map answers both at once: every area on one page, on an ordinary day and on
   | `Typical day` (P50) | Half of journeys are quicker |
   | `Bad day` (P90) | 9 in 10 journeys are quicker |
 
-- Set the longest commute and highest rent you'd accept. You can also limit total cost, crime, air pollution, and the walk to schools and parks. If nowhere fits, the map suggests which limit to loosen and how many areas that would bring back.
-- Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, green space, or the walk to parks, schools, supermarkets and gyms. You can also draw the train and tube lines on top.
+- Set the longest commute and highest rent you'd accept, or tick `Include council tax and travel` to make it one budget for all three. You can also limit crime, air pollution, and the walk to schools and parks. A dark line surrounds the areas that fit, and the rest turn paler. If nowhere fits, the map suggests which limit to loosen and how many areas that would bring back.
+- Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, green space, or the walk to parks, schools, supermarkets and gyms. For schools, choose primary, secondary or both, and the lowest rating. You can also draw the train and tube lines on top.
 - Walk, cycle or drive to the station, change your walking speed, limit changes, or avoid buses and dearer high-speed trains
 
 ### Look Closer at One
 
+- Click an area, or look it up by name, station or postcode. Areas are named after places that people know, with the nearest station underneath.
 - See each step of the journey, how often trains run, how busy they are, which have air conditioning and when the last one leaves
 - Check your backups: another station that takes little longer, and the quickest way if a line on your route stops
 - See how the commute changes with the time you travel, or check the journey on TfL's website
 - Add up rent, council tax and travel for the days you go to the office, with your railcard or station parking, and see typical sold prices
 - Find up to three similar areas that would cost at least £50 less a month
-- Open homes to rent there on Rightmove, Zoopla or OpenRent
+- Open homes to rent there on Rightmove, Zoopla or OpenRent, up to what your budget leaves for rent
 - See what stands out in a sentence, and check crime, green space, pubs, restaurants, cafés, broadband, air quality, noise and flood risk. Coloured dots show how most of them compare with the rest of the map.
 - Find the three nearest parks, supermarkets, convenience stores, gyms, schools, GPs and hospitals by name, on foot or, if you drive, by car where that's quicker
 - See who lives nearby, by age, families and private renting
@@ -66,12 +67,14 @@ This map answers both at once: every area on one page, on an ordinary day and on
 
 ### Compare and Decide
 
-- Rank areas under `Top areas` by best match, rent, commute or total cost, or chart what a longer commute would save. Tick what matters to you, such as quiet streets, clean air or a park nearby, and best match counts it too. On a computer, expand it to set the best five side by side.
-- Put up to three areas and five flats you've found side by side. Flats use their own rent, size and council tax band.
+- Rank areas under `Top areas` by best match, rent, commute or total cost, or chart what a longer commute would save. Tick what matters to you, such as quiet streets, clean air or a park nearby, and best match counts it too.
+- Find each of the top areas by its number on the map, and go through them one by one without going back to the list. Nearby stations share a row. On a computer, expand the list to set the best five side by side.
+- Put up to five areas and five flats you've found side by side, or three areas on a phone. Full screen starts with what stands out about each, such as `Quickest, by 10 min`, then shows every figure at once. Flats use their own rent, size and council tax band.
 - Compare every area with where you live now
-- Save searches, share a link, print the details or export the list
+- Press Back to return to the area or list before, without losing your settings
+- Come back to your last search, save others, share an area or comparison, print the details or export the list
 
-Your home and saved flats stay in your browser, and are never part of a shared link.
+Your last search stays in your browser. So do your home and saved flats, which are never part of a shared link.
 
 ### More Pictures
 
@@ -208,7 +211,7 @@ npm ci
 npm run dev
 ```
 
-Open the address it prints, usually <http://localhost:5173>. It shows `Demo mode`, a small network with made-up figures.
+Open the address it prints, usually <http://localhost:5173>. It shows a small network, marked `Made-up figures`.
 
 ### 2. The Map With the Real Routing Engine
 
@@ -233,7 +236,7 @@ cd web
 npx vite preview --outDir ../target/pkg --port 8080
 ```
 
-Then start the map in another. `Demo mode` should be gone:
+Then start the map in another. `Made-up figures` should be gone:
 
 ```bash
 cd web
@@ -296,7 +299,7 @@ Sources marked OGL are under the [Open Government Licence v3.0](https://www.nati
 - **Tube, DLR, tram, river and bus timetables, fare zones, crowding and live status** – [Powered by TfL Open Data](https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service). Contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights [2019].
 - **National Rail, Elizabeth line and Overground timetables** – Rail Delivery Group, under the Rail Settlement Plan data licence, converted by [gb-transit](https://github.com/planarnetwork/gb-transit), with station locations from the Department for Transport's NaPTAN (OGL)
 - **Reliability of those trains** – Office of Rail and Road [performance statistics](https://dataportal.orr.gov.uk/statistics/performance/passenger-rail-performance/), where TfL has no figures for the line
-- **Streets, places, green space, search and base map** – © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), with search by Nominatim. The OpenStreetMap places listed in `places.bin` are available under the [Open Database License](https://opendatacommons.org/licenses/odbl/).
+- **Streets, places, green space, search and base map** – © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), with search by Nominatim. The OpenStreetMap places listed in `places.bin`, and in the [list that areas are named after](web/README.md#names-of-areas), are available under the [Open Database License](https://opendatacommons.org/licenses/odbl/).
 - **Driving speeds** – Department for Transport [A road speeds](https://www.gov.uk/government/statistical-data-sets/average-speed-delay-and-reliability-of-travel-times-cgn) and [Journey Time Statistics](https://www.gov.uk/government/statistical-data-sets/journey-time-statistics-data-tables-jts) (OGL)
 - **Postcodes** – [postcodes.io](https://postcodes.io/) and the ONS Postcode Directory (OGL)
 - **Rents and sale prices** – Office for National Statistics and HM Land Registry Price Paid Data (OGL)

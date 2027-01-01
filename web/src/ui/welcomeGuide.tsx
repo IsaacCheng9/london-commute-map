@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { COMMUTE_LEGEND_STOPS } from "../map/hexLayer";
 import { focusFirst, showDialog } from "./dialog";
 import { MADE_BY_HTML } from "./madeBy";
-import { rememberWelcomeSeen } from "./welcomeSeen";
 
 export interface WelcomeExample {
   readonly label: string;
@@ -36,16 +35,19 @@ export const WELCOME_EXAMPLES: readonly WelcomeExample[] = [
 const STEPS = [
   [
     "Choose your workplace.",
-    "Search for it, pick a preset or drop a pin. If you see a Filters button, tap it for presets, pins and limits. If there are two of you, add a second workplace below the first and each area shows the longer commute.",
+    "Click its box and type a station, postcode or address, or pick an office area or a point on the map. If you see a Filters button, tap it to find the box. If there are two of you, add a second workplace below the first and each area shows the longer commute.",
   ],
-  ["Set a time limit and budget.", "Areas over either limit fade."],
+  [
+    "Set a time limit and budget.",
+    "Areas over either limit fade, and a line surrounds the ones that fit.",
+  ],
   [
     "Click or tap an area.",
     "See the journey step by step, another station that is nearly as quick, another way to go if a line stops, rent and, where available, crime and council tax.",
   ],
   [
     "Compare areas.",
-    "Put up to three side by side with Compare, or open Top areas for a ranked list.",
+    "Put a few side by side with Compare, or open Top areas for a ranked list.",
   ],
 ] as const;
 
@@ -112,8 +114,7 @@ function HowToRead() {
       <p>
         Colours show the door-to-door time. Blue is quickest and red is slowest.
         Grey areas have no route within your limits on changes or on getting to
-        a station, or a bad day makes them too late to time. Once you set a
-        budget, areas over it or without a rent figure go grey too.
+        a station, or a bad day makes them too late to time.
       </p>
       <div
         className="legend-bar"
@@ -141,7 +142,8 @@ function HowToRead() {
         You can also colour the map by rent, by delay risk (how many minutes a
         bad day adds to the timetable) or, where available, by crime, noise, air
         quality, green space and the walk to parks, schools, supermarkets and
-        gyms. In the rent view, purple areas have no rent figure.
+        gyms. Pale purple areas have no figure for that view, and don't fade
+        outside your limits.
       </p>
     </section>
   );
@@ -220,8 +222,8 @@ function Sources() {
         </li>
         <li>
           <strong>Coverage varies.</strong> Some transport services and local
-          details may be missing. If you see 'Demo mode', all the figures are
-          made up.
+          details may be missing. If you see 'Made-up figures', none of them
+          are real.
         </li>
       </ul>
     </section>
@@ -288,7 +290,6 @@ export function addWelcomeGuide(
         labelledBy: "welcome-guide-title",
         describedBy: "welcome-guide-lead",
         closesOutside: true,
-        onClose: rememberWelcomeSeen,
       },
       <Guide
         onClose={close}

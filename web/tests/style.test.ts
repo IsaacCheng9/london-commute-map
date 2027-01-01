@@ -117,27 +117,68 @@ it("makes cities and towns stand out from smaller places", () => {
 });
 
 it("keeps touch-screen fields at 16px so iOS does not zoom on focus", async () => {
-  const css = await readStylesCss();
+  const css = (await readStylesCss()).replace(/\/\*.*?\*\//gs, "");
   const touch = "@media (max-width: 768px), (hover: none) and (pointer: coarse) {";
-  expect(css).toContain(touch);
-  const touchOnwards = css.slice(css.indexOf(touch));
+  const [, touchOnwards] = css.split(touch);
   expect(touchOnwards).toMatch(
-    /\.search-input,\s*\.time-row__select,\s*\.map-key__day \{\s*font-size: 1rem;/,
-  );
-  expect(touchOnwards).toContain(
-    `${touch}\n  .saved-searches-form__input {\n    font-size: 1rem;`,
+    /\.search-input,\s*\.typed-box > input \{\s*font-size: 1rem;/,
   );
   // Any later rule for these fields would win over the touch rule, so none
   // may set its own size.
   const rules = [
-    ...touchOnwards.matchAll(
-      /([^{}]*\.(?:search-input|time-row__select|map-key__day)(?![\w-])[^{}]*)\{([^}]*)\}/g,
+    ...touchOnwards!.matchAll(
+      /([^{}]*(?:\.search-input|\.typed-box > input|__input)(?![\w-])[^{}]*)\{([^}]*)\}/g,
     ),
   ];
   expect(rules.length).toBeGreaterThan(1);
   for (const [, , body] of rules) {
-    expect(body).not.toMatch(/font-size: (?!1rem;)/);
+    expect(body).not.toMatch(/font(-size)?: (?!1rem;)/);
   }
+  // Menus are see-through, so they can keep 16px on every screen.
+  for (const menu of [".label-menu", ".map-key__more"]) {
+    const [, body] = css.split(`\n${menu} select {`);
+    expect(body!.split("}")[0]).toMatch(/font-size: 1rem;\s*opacity: 0;/);
+  }
+});
+
+it("draws 16px boxes at the size of the words beside them", async () => {
+  const css = await readStylesCss();
+  const sizes = [
+    ...css.matchAll(/--text-body: ([\d.]+)rem;[^}]*--typed-scale: ([\d.]+);/g),
+  ];
+  expect(sizes.map(([, body, scale]) => [body, scale])).toEqual([
+    ["0.8125", "0.8125"],
+    ["0.875", "0.875"],
+  ]);
+  expect(css).toMatch(
+    /\.typed-box > input \{[^}]*width: calc\(100% \/ var\(--typed-scale\)\);[^}]*transform: scale\(var\(--typed-scale\)\);/,
+  );
+});
+
+it("keeps menus tall enough to press when their row wraps", async () => {
+  const menu = ":is(.inline-control-row, .map-key__row) > .label-menu:not([hidden])";
+  const heights = (await readStylesCss())
+    .split("}")
+    .filter((rule) => rule.includes(menu))
+    .map((rule) => rule.match(/min-height: (\d+)px/)?.[1]);
+  expect(heights).toEqual(["24", "32"]);
+});
+
+it("gives symbols a plain version for Safari before 17.4", async () => {
+  const lines = (await readStylesCss()).split("\n");
+  const symbols = lines.flatMap((line, i) =>
+    line.endsWith(' / "";') ? [[lines[i - 1], line.replace(' / "";', ";")]] : [],
+  );
+  expect(symbols.length).toBeGreaterThan(5);
+  for (const [before, plain] of symbols) expect(before).toBe(plain);
+});
+
+it("doesn't let the map show through the panels", async () => {
+  const css = await readStylesCss();
+  expect(css).toMatch(/--bg-surface: #[0-9a-f]{6};/);
+  expect(css).not.toContain("backdrop-filter");
+  // About has this style, and sits on the map.
+  expect(css).toMatch(/\.header-action-btn:hover[^}]*background: #[0-9a-f]{6};/);
 });
 
 it("leaves the TfL link and its note out of print", async () => {
@@ -150,9 +191,27 @@ it("leaves details from before the latest change out of print", async () => {
   expect(print).toMatch(/\.inspector-card--old \{\s*display: none;/);
 });
 
+it("has no text too small to read in area details", async () => {
+  const css = await readStylesCss();
+  const listSizes = (text: string, name: string) =>
+    [...text.matchAll(new RegExp(`${name}: ([\\d.]+)rem`, "g"))].map(([, rem]) => Number(rem));
+  // Every panel shares one list of sizes, so find the list that names this one.
+  const [computer, phone] = [...css.matchAll(/\.inspector-card,[^{}]*\{[^}]*--text-note[^}]*/g)];
+  expect(Math.min(...listSizes(computer![0], "--text-\\w+"))).toBe(0.75);
+  expect(Math.min(...listSizes(phone![0], "--text-\\w+"))).toBe(0.8125);
+  // A shared style may be smaller in other panels, if it takes the size set
+  // here when there is one.
+  const only =
+    /^\.(area-answer|backup|flats-here|fold|home-line|horizon-stat|housing-metric|inspector-|leg-|listing-pill|neighbourhood-row|normal-route|other-station|shortlist-row|snap-caption|tax-metric|time-chart)/;
+  const tooSmall = [...css.matchAll(/^([^\s@}][^{}]*) \{([^{}]*)/gm)].filter(
+    ([, selector, body]) => only.test(selector!) && listSizes(body!, "font-size").some((rem) => rem < 0.75),
+  );
+  expect(tooSmall.map(([, selector]) => selector)).toEqual([]);
+});
+
 it("prints every closed section in full", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
-  expect(print).toMatch(/\.fold::details-content \{\s*content-visibility: visible;/);
+  expect(print).toMatch(/:is\(\.fold, \.backup\)::details-content \{\s*content-visibility: visible;/);
   expect(print).toContain("max-height: none !important;");
 });
 
@@ -163,6 +222,7 @@ it("leaves controls that do nothing on paper off the printed page", async () => 
   expect(listed).toEqual(
     expect.arrayContaining([
       ".inspector-card__actions",
+      ".area-steps",
       ".school-options-btn",
       ".comparison-tray__actions",
       ".comparison-col__select",
@@ -181,17 +241,6 @@ it("hides the rows of a closed group on screens, but not on paper", async () => 
     .find((css) => css.includes(".is-closed > .comparison-row--extra"))!;
   expect(screen.split("\n}")[0]).toMatch(
     /\.is-closed > \.comparison-row--extra \{\s*display: none;/,
-  );
-});
-
-it("shows the demo badge over the map only on phones", async () => {
-  const css = await readStylesCss();
-  expect(css).toMatch(/\n\.map-top-pills > \.pill--demo \{\s*display: none;/);
-  const phone = css
-    .split("@media (max-width: 768px) {")
-    .find((part) => part.includes(".map-top-pills > .pill--demo:not([hidden])"))!;
-  expect(phone.split("\n}")[0]).toMatch(
-    /\.pill--demo:not\(\[hidden\]\) \{\s*display: inline-flex;/,
   );
 });
 
@@ -226,6 +275,14 @@ it("limits heights to the part of the page that Safari's toolbars leave", async 
   const fallback = /([\w-]+): [^;]*\dvh[^;]*;(?=\s*\1: [^;]*\ddvh)/g;
   expect(css.match(fallback)?.length).toBeGreaterThan(0);
   expect(css.replace(fallback, "")).not.toMatch(/\dvh/);
+});
+
+it("prints a comparison that is wider than the page inside its panel", async () => {
+  const [, print] = (await readStylesCss()).split("@media print");
+  expect(print).toMatch(/\.comparison-table-wrap \{\s*container-type: normal;/);
+  expect(print).toMatch(/\.comparison-tray \{[^}]*min-width: min-content;/);
+  // At full width, Chrome leaves the tenth column off the paper.
+  expect(print).toMatch(/\.comparison-table--wide \{\s*min-width: calc\(98px/);
 });
 
 it("prints the phone layout without its floating search bar", async () => {

@@ -1,8 +1,5 @@
 /** Say what each area's row shows. To show more, add a fact to its list. */
-import { ASPECTS, TOO_FAR, readAspect } from "../../map/areaAspects";
-import { DEFAULT_SCHOOL_KEY } from "../../worker/types";
-import { tidyAreaName } from "../areaName";
-import { formatHousing } from "../housing";
+import { labelArea, type AreaLabel } from "../areaName";
 import type { ShortlistPanelViewState } from "./panel";
 import type { ShortlistArea } from "./ranking";
 
@@ -16,81 +13,67 @@ export interface Fact {
   readonly isMissing?: boolean;
 }
 
-export interface AreaRow {
-  readonly name: string;
+export interface AreaRow extends AreaLabel {
   /** Facts under the name, in order. */
   readonly facts: readonly (Fact | false)[];
   /** Facts on the right, one above the other. */
   readonly costs: readonly (Fact | false)[];
+  /** Other stations in the same place. */
+  readonly nearby?: readonly string[];
+  /** A fact with a line to itself. */
+  readonly note?: Fact;
 }
 
-/**
- * Give what matters to someone, or the walk to a park and the noise if they
- * haven't said. Leave out what isn't known until the figures have loaded.
- */
-function describeSurroundings(
-  hexId: string,
-  {
-    areaFigures: figures,
-    sortBy,
-    whatMatters,
-  }: Pick<ShortlistPanelViewState, "areaFigures" | "sortBy" | "whatMatters">,
-): readonly (Fact | false)[] {
-  if (whatMatters) {
-    const text = whatMatters.explain(hexId);
-    return [{ id: "matters", text, isPrimary: sortBy === "best" }];
+type RowView = Pick<
+  ShortlistPanelViewState,
+  "areaTotals" | "sortBy" | "totalsUnavailable" | "whatMatters"
+>;
+
+/** Format a month's total, which takes a moment to work out. */
+function describeTotal(
+  { totalGbp, upTo }: ShortlistArea,
+  { areaTotals, sortBy }: RowView,
+): Fact {
+  if (totalGbp === undefined) {
+    const isMissing = Boolean(areaTotals);
+    const text = isMissing ? "Total not known" : "\u2026";
+    return { id: "total", text, isMissing };
   }
-  if (!figures) return [];
-  const read = (key: "parks" | "quiet") =>
-    readAspect(figures, key, DEFAULT_SCHOOL_KEY)(hexId);
-  const park = read("parks");
-  const noiseDb = read("quiet");
-  return [
-    park >= 0 && {
-      id: "park",
-      text: park === TOO_FAR ? "no park" : `park ${park || "<1"}m walk`,
-    },
-    noiseDb >= 0 && { id: "noise", text: ASPECTS.quiet.figure.format(noiseDb) },
-  ];
+  const text = `${upTo ? "Up to " : ""}\u00a3${totalGbp.toLocaleString("en-GB")}`;
+  return { id: "total", text, isPrimary: sortBy === "total" };
 }
 
-export function describeArea(
-  area: ShortlistArea,
-  view: Pick<ShortlistPanelViewState, "areaFigures" | "sortBy" | "whatMatters">,
-): AreaRow {
-  const { sortBy } = view;
-  const { activeMins, crimeRatePer1k, rentGbp, totalGbp, walkMins } = area;
-  const name = tidyAreaName(area.stationName);
+export function describeArea(area: ShortlistArea, view: RowView): AreaRow {
+  const { sortBy, totalsUnavailable, whatMatters } = view;
+  const { activeMins, nearby, rentGbp } = area;
+  const rent = `\u00a3${rentGbp.toLocaleString("en-GB")}`;
   return {
-    name: area.isApproximateStation ? `Near ${name}` : name,
+    ...labelArea(area.hexId, area.stationName),
+    nearby,
     facts: [
       {
         id: "commute",
-        text: `${activeMins}m`,
+        text: `${activeMins} min`,
         isPrimary: sortBy === "commute",
       },
-      walkMins !== null && {
-        id: "walk",
-        text: `${walkMins}m ${area.accessMode ?? "walk"}`,
-      },
-      crimeRatePer1k > 0 && {
-        id: "crime",
-        text: `${Math.max(1, Math.round(crimeRatePer1k))}/1k`,
-      },
-      ...describeSurroundings(area.hexId, view),
     ],
-    costs: [
-      {
-        id: "rent",
-        text: formatHousing(rentGbp, "/mo"),
-        isPrimary: rentGbp > 0 && sortBy === "rent",
-        isMissing: rentGbp <= 0,
-      },
-      totalGbp !== undefined && {
-        id: "total",
-        text: `${area.upTo ? "Up to " : ""}\u00a3${totalGbp.toLocaleString("en-GB")} total`,
-        isPrimary: sortBy === "total",
-      },
-    ],
+    costs:
+      rentGbp > 0
+        ? [
+            !totalsUnavailable && describeTotal(area, view),
+            {
+              id: "rent",
+              text: totalsUnavailable ? rent : `rent ${rent}`,
+              isPrimary: sortBy === "rent",
+            },
+          ]
+        : [{ id: "rent", text: "Not known", isMissing: true }],
+    note: whatMatters
+      ? {
+          id: "matters",
+          text: whatMatters.explain(area.hexId),
+          isPrimary: sortBy === "best",
+        }
+      : undefined,
   };
 }

@@ -1,10 +1,11 @@
+import { cellToLatLng } from "h3-js";
 import maplibregl, {
   type AddLayerObject,
   type ExpressionSpecification,
   type GeoJSONSource,
   type MapLayerMouseEvent,
 } from "maplibre-gl";
-import { tidyAreaName } from "../ui/areaName";
+import { isBusStop, namePlace, nameStop } from "../ui/areaName";
 import { formatHousing } from "../ui/housing";
 import { MADE_BY_HTML } from "../ui/madeBy";
 import { matchLineLiveStatus, type LineLiveStatus } from "../ui/tflStatus";
@@ -26,6 +27,7 @@ import {
 import { isAspect } from "./areaAspects";
 import { ASPECT_SCALES } from "./aspectScales";
 import {
+  FIT_LINE_COLOUR,
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   getHexOutlineColorExpression,
@@ -45,11 +47,26 @@ export type MapInteractionMode = "inspect" | "drop_a" | "drop_b";
 export interface MapControllerCallbacks {
   readonly onHexClick: (h3Index: string) => void;
   readonly onResize?: () => void;
+  /** Called when a finger, mouse, key or zoom button moves the map. */
+  readonly onUserMove?: () => void;
   readonly onPinDropped: (slot: "A" | "B", lng: number, lat: number) => void;
+}
+
+export interface MapViewpoint {
+  readonly center: [lng: number, lat: number];
+  readonly zoom: number;
+}
+
+/** The part of a phone's map in view, in pixels from the top of the map. */
+export interface MapStrip {
+  readonly top: number;
+  readonly bottom: number;
 }
 
 const HEX_SOURCE_ID = "commute-hexes";
 const HEX_FILL_LAYER_ID = "commute-hexes-fill";
+/** The line round the areas that fit, as both its source and its layer. */
+const FIT_LINE_ID = "fit-line";
 const TRANSIT_NETWORK_LINES_SOURCE_ID = "transit-network-lines";
 const TRANSIT_NETWORK_STATIONS_SOURCE_ID = "transit-network-stations";
 const TRANSIT_NETWORK_CASING_LAYER_ID = "transit-network-lines-casing";
@@ -72,6 +89,9 @@ const ROUTE_STOPS_LAYER_ID = "route-overlay-stops";
 
 const LONDON_CENTER: [number, number] = [-0.118, 51.515];
 const LONDON_ZOOM = 10.1;
+/** Areas are about 25px wide here, which a finger can hit. */
+const TAP_ZOOM = 11.75;
+const PHONE_MOVE_MS = 300;
 const COMPACT_CONTROLS_MEDIA_QUERY =
   "(max-width: 768px), (hover: none) and (pointer: coarse)";
 
@@ -149,6 +169,22 @@ const TRANSIT_MODE_COLOR_EXPRESSION: ExpressionSpecification = [
   "#006494",
   "#1a222b",
 ];
+
+type LatLng = readonly [lat: number, lng: number];
+
+function toBounds(
+  places: readonly LatLng[],
+): [[west: number, south: number], [east: number, north: number]] {
+  const lats = places.map(([lat]) => lat);
+  const lngs = places.map(([, lng]) => lng);
+  return [
+    [Math.min(...lngs), Math.min(...lats)],
+    [Math.max(...lngs), Math.max(...lats)],
+  ];
+}
+
+const clamp = (value: number, low: number, high: number): number =>
+  Math.min(high, Math.max(low, value));
 
 function isValidCoord(
   coord: readonly [number, number] | undefined,
@@ -524,7 +560,8 @@ export class CommuteMapController {
   private interactionMode: MapInteractionMode = "inspect";
   private overlayMode: MapOverlayMode = "commute";
   private transitLinesVisible = false;
-  private pendingHexes: readonly HexFeatureProperties[] | null = null;
+  private pendingHexes: Parameters<CommuteMapController["setHexData"]> | null =
+    null;
   private pendingRouteOverlay: HexExplanation | null = null;
   private pendingTransitNetwork: TransitNetworkOverlay | null | undefined =
     undefined;
@@ -536,6 +573,7 @@ export class CommuteMapController {
   private lastTooltipText = "";
   private tooltipWidth = 0;
   private tooltipHeight = 0;
+  private numbers = new Map<string, maplibregl.Marker>();
   private pinAMarker: maplibregl.Marker | null = null;
   private pinBMarker: maplibregl.Marker | null = null;
   /** Missing from the demo, whose names are part of its pictures. */
@@ -574,7 +612,7 @@ export class CommuteMapController {
       maxZoom: 15.5,
       attributionControl: false,
     });
-    this.hexShapes = new HexShapes(this.map, HEX_SOURCE_ID);
+    this.hexShapes = new HexShapes(this.map, HEX_SOURCE_ID, FIT_LINE_ID);
     // Safari can run this before the stylesheet applies, when the container is
     // the wrong size. MapLibre skips its first resize notice, so measure again.
     if (document.readyState !== "complete") {
@@ -611,7 +649,7 @@ export class CommuteMapController {
       this.setupHexLayers();
       this.mapReady = true;
       if (this.pendingHexes) {
-        this.setHexData(this.pendingHexes);
+        this.setHexData(...this.pendingHexes);
         this.pendingHexes = null;
       }
       if (this.pendingRouteOverlay) {
@@ -631,6 +669,9 @@ export class CommuteMapController {
 
     this.map.on("resize", () => this.callbacks.onResize?.());
     this.map.on("moveend", () => (this.targetZoom = null));
+    this.map.on("movestart", ({ originalEvent }) => {
+      if (originalEvent) this.callbacks.onUserMove?.();
+    });
 
     this.map.on("click", (event) => {
       if (this.interactionMode === "drop_a") {
@@ -683,17 +724,21 @@ export class CommuteMapController {
     );
   }
 
-  public setHexData(hexes: readonly HexFeatureProperties[]): void {
+  /** Show these areas, with a line round those that fit if asked to. */
+  public setHexData(
+    hexes: readonly HexFeatureProperties[],
+    isOutlined = false,
+  ): void {
     const wasVisible = !this.tooltipEl.hidden;
     this.hideTooltip();
     if (!this.mapReady) {
-      this.pendingHexes = hexes;
+      this.pendingHexes = [hexes, isOutlined];
       return;
     }
     if (wasVisible && this.interactionMode === "inspect") {
       this.map.getCanvas().style.cursor = "";
     }
-    this.hexShapes.update(hexes);
+    this.hexShapes.update(hexes, isOutlined);
     this.applySelectedFilter();
   }
 
@@ -839,6 +884,45 @@ export class CommuteMapController {
     }
   }
 
+  /** Number these areas in order, and fill in the one that is open. */
+  public setNumbers(
+    hexIds: readonly string[],
+    onPick: (h3Index: string) => void,
+  ): void {
+    // This runs for every change, and the list often stays the same.
+    if (hexIds.join() !== [...this.numbers.keys()].join()) {
+      this.numbers.forEach((marker) => marker.remove());
+      this.numbers = new Map(
+        hexIds.map((h3Index, i) => {
+          const element = document.createElement("div");
+          element.className = "map-number";
+          element.textContent = String(i + 1);
+          // The list gives keys and screen readers the same areas.
+          element.ariaHidden = "true";
+          // Put the better of two that overlap on top.
+          element.style.zIndex = String(hexIds.length - i);
+          element.addEventListener("click", (event) => {
+            // The map would open whichever area is under the pointer.
+            event.stopPropagation();
+            onPick(h3Index);
+          });
+          const [lat, lng] = cellToLatLng(h3Index);
+          const marker = new maplibregl.Marker({ element });
+          return [h3Index, marker.setLngLat([lng, lat]).addTo(this.map)];
+        }),
+      );
+    }
+    this.numbers.forEach((marker, h3Index) =>
+      marker
+        .getElement()
+        .classList.toggle("is-selected", h3Index === this.selectedHexId),
+    );
+  }
+
+  public getNumbered(): (readonly [lat: number, lng: number])[] {
+    return [...this.numbers.keys()].map((h3Index) => cellToLatLng(h3Index));
+  }
+
   public flyTo(lng: number, lat: number, zoom?: number): void {
     const target = zoom ?? Math.max(this.map.getZoom(), 10.6);
     this.map.easeTo({
@@ -847,6 +931,76 @@ export class CommuteMapController {
       duration: 420,
     });
     this.targetZoom = target;
+  }
+
+  public getView(): MapViewpoint {
+    const { lng, lat } = this.map.getCenter();
+    return { center: [lng, lat], zoom: this.map.getZoom() };
+  }
+
+  public moveTo(view: MapViewpoint): void {
+    this.map.easeTo({ ...view, duration: PHONE_MOVE_MS });
+  }
+
+  /**
+   * Zoom in around an area that was tapped, until its neighbours are easy to
+   * tap too. Keep it in the middle third of the strip, but leaning away from
+   * the workplaces to show more of the way there.
+   */
+  public zoomToArea(
+    [lat, lng]: LatLng,
+    workplaces: readonly LatLng[],
+    { top, bottom }: MapStrip,
+  ): void {
+    const { clientWidth, clientHeight } = this.map.getContainer();
+    const zoom = Math.max(TAP_ZOOM, this.map.getZoom());
+    const area = this.map.project([lng, lat]);
+    const [[west, south], [east, north]] = toBounds(workplaces);
+    const work = this.map.project([(west + east) / 2, (south + north) / 2]);
+    const scale = 2 ** (zoom - this.map.getZoom());
+    const lean = (distance: number, size: number) =>
+      clamp((distance * scale) / 2, -size / 6, size / 6);
+    this.map.easeTo({
+      center: [lng, lat],
+      zoom,
+      offset: [
+        lean(area.x - work.x, clientWidth),
+        (top + bottom - clientHeight) / 2 + lean(area.y - work.y, bottom - top),
+      ],
+      duration: PHONE_MOVE_MS,
+    });
+  }
+
+  /** Show all of these places in the strip, such as an area and its route. */
+  public fitPlaces(places: readonly LatLng[], { top, bottom }: MapStrip): void {
+    const camera = this.map.cameraForBounds(toBounds(places), {
+      // Leave room for the workplace label, which is centred above its pin.
+      padding: {
+        top: top + 50,
+        bottom: this.map.getContainer().clientHeight - bottom + 30,
+        left: 52,
+        right: 52,
+      },
+      maxZoom: 13,
+    });
+    if (camera) this.map.easeTo({ ...camera, duration: PHONE_MOVE_MS });
+  }
+
+  /**
+   * Pan just far enough to show an area in the strip, if it isn't already.
+   * Return false during another move, which this would cut short.
+   */
+  public slideIntoStrip(
+    [lat, lng]: LatLng,
+    { top, bottom }: MapStrip,
+  ): boolean {
+    if (this.map.isMoving()) return false;
+    const { x, y } = this.map.project([lng, lat]);
+    const { clientWidth } = this.map.getContainer();
+    const dx = x - clamp(x, 48, clientWidth - 48);
+    const dy = y - clamp(y, top + 28, bottom - 28);
+    if (dx || dy) this.map.panBy([dx, dy], { duration: 200 });
+    return true;
   }
 
   /**
@@ -868,11 +1022,12 @@ export class CommuteMapController {
       { top, right, bottom, left }: typeof covered,
     ) => {
       const { x, y } = this.map.project([lng, lat]);
+      // Allow for rounding, as the last move can leave a place on the edge.
       return (
-        x >= left &&
-        x <= clientWidth - right &&
-        y >= top &&
-        y <= clientHeight - bottom
+        x >= left - 1 &&
+        x <= clientWidth - right + 1 &&
+        y >= top - 1 &&
+        y <= clientHeight - bottom + 1
       );
     };
     const places = [
@@ -898,18 +1053,15 @@ export class CommuteMapController {
     ) {
       return;
     }
-    const lats = places.map(([lat]) => lat);
-    const lngs = places.map(([, lng]) => lng);
     // Part-way through a move, the current zoom is not the one asked for.
     const maxZoom =
       (this.map.isMoving() && this.targetZoom) || this.map.getZoom();
-    this.map.fitBounds(
-      [
-        [Math.min(...lngs), Math.min(...lats)],
-        [Math.max(...lngs), Math.max(...lats)],
-      ],
-      { padding, maxZoom, linear: true, duration: 420 },
-    );
+    this.map.fitBounds(toBounds(places), {
+      padding,
+      maxZoom,
+      linear: true,
+      duration: 420,
+    });
     this.targetZoom = maxZoom;
   }
 
@@ -1031,6 +1183,33 @@ export class CommuteMapController {
         "fill-outline-color": getHexOutlineColorExpression(),
         "fill-color-transition": { duration: 280, delay: 0 },
         "fill-opacity-transition": { duration: 240, delay: 0 },
+      },
+    });
+
+    this.map.addSource(FIT_LINE_ID, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+      // Keep every side when zoomed out, as MapLibre drops short lines.
+      tolerance: 0,
+    });
+    addUnderNames({
+      id: FIT_LINE_ID,
+      type: "line",
+      source: FIT_LINE_ID,
+      layout: { "line-cap": "round" },
+      paint: {
+        "line-color": FIT_LINE_COLOUR,
+        "line-width": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          8,
+          0.5,
+          10.5,
+          1.3,
+          13,
+          2,
+        ],
       },
     });
 
@@ -1465,12 +1644,21 @@ export class CommuteMapController {
     const nextText = liveStatusText
       ? `${displayName} \u00b7 ${liveStatusText}`
       : displayName;
-    this.showTooltipText(x, y, nextText);
+    this.showTooltip(x, y, [nextText]);
   }
 
-  private showTooltipText(x: number, y: number, nextText: string): void {
+  /** Show a label beside the pointer, with every second part in bold. */
+  private showTooltip(x: number, y: number, parts: readonly string[]): void {
+    const nextText = parts.join("");
     if (nextText !== this.lastTooltipText) {
-      this.tooltipEl.textContent = nextText;
+      this.tooltipEl.replaceChildren(
+        ...parts.map((part, index) => {
+          if (index % 2 === 0) return part;
+          const bold = document.createElement("strong");
+          bold.textContent = part;
+          return bold;
+        }),
+      );
       this.lastTooltipText = nextText;
       this.tooltipEl.hidden = false;
       this.tooltipWidth = this.tooltipEl.offsetWidth;
@@ -1480,11 +1668,22 @@ export class CommuteMapController {
     const pad = 14;
     const maxX = Math.max(
       pad,
-      this.container.clientWidth - this.tooltipWidth - pad,
+      this.getClearWidth() - this.tooltipWidth - pad,
     );
     const clampedX = Math.min(x + pad, maxX);
     const clampedY = Math.max(pad, y - this.tooltipHeight - 8);
     this.tooltipEl.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0)`;
+  }
+
+  /** Measure the map up to an area's details, if they are at its right. */
+  private getClearWidth(): number {
+    const width = this.container.clientWidth;
+    const details = document.getElementById("inspector-card");
+    if (!details || details.hidden) return width;
+    const left =
+      details.getBoundingClientRect().left -
+      this.container.getBoundingClientRect().left;
+    return left > width / 2 ? left : width;
   }
 
   private renderTooltip(
@@ -1500,36 +1699,49 @@ export class CommuteMapController {
     );
     const rentLabel = `Rent (${formatRentBedroomShortLabel(hex.rentBedrooms)})`;
     const rentText = formatHousing(hex.medianRentGbp, "/mo");
-    const priceText = formatHousing(hex.medianPriceKGbp, "k");
-
-    const accessUnit = hex.accessMode ?? "walk";
-    const prefix =
-      station && walkMins !== undefined && walkMins >= 0
-        ? `${tidyAreaName(station)} (${walkMins}m ${accessUnit}) \u00b7 `
-        : "";
-    let overlaySuffix = "";
+    const figures = [minsText, `${rentLabel} ${rentText}`];
     if (this.overlayMode === "crime") {
       const crimeText =
         hex.crimeRatePer1k > 0
           ? `${hex.crimeRatePer1k.toFixed(1)}/1k`
           : "No data";
-      overlaySuffix = ` \u00b7 Crime ${crimeText}`;
+      figures.unshift(`Crime ${crimeText}`);
     } else if (this.overlayMode === "total") {
       const total = hex.totalGbp;
       if (total >= 0) {
-        overlaySuffix = ` \u00b7 Total ${total > 0 ? `${hex.totalUpTo ? "up to " : ""}${formatHousing(total, "/mo")}` : "not known"}`;
+        figures.unshift(
+          `Total ${total > 0 ? `${hex.totalUpTo ? "up to " : ""}${formatHousing(total, "/mo")}` : "not known"}`,
+        );
       }
     } else if (this.overlayMode === "fragility") {
       const fragilityText =
         hex.fragilityMins >= 0
           ? `+${hex.fragilityMins}m on a bad day`
           : "No data";
-      overlaySuffix = ` \u00b7 Delay risk: ${fragilityText}`;
+      figures.unshift(`Delay risk: ${fragilityText}`);
     } else if (isAspect(this.overlayMode)) {
       const { read } = ASPECT_SCALES[this.overlayMode];
-      overlaySuffix = ` \u00b7 ${read(hex.aspect ?? -1, hex.schoolKey ?? DEFAULT_SCHOOL_KEY)}`;
+      figures.unshift(
+        read(hex.aspect ?? -1, hex.schoolKey ?? DEFAULT_SCHOOL_KEY),
+      );
+    } else if (this.overlayMode === "rent") {
+      figures.reverse();
     }
-    const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}${overlaySuffix}${lineStatusSuffix}`;
-    this.showTooltipText(x, y, nextText);
+    figures.push(`Sale ${formatHousing(hex.medianPriceKGbp, "k")}`);
+    const place = namePlace(hex.h3Index, station) ?? "";
+    const stop =
+      nameStop(station, place) ??
+      (isBusStop(station) ? "Bus stop" : "Station");
+    const access =
+      station && walkMins !== undefined && walkMins >= 0
+        ? `\n${stop}: ${walkMins} min ${hex.accessMode ?? "walk"}`
+        : "";
+    this.showTooltip(x, y, [
+      "",
+      place,
+      place && `${access}\n`,
+      figures[0]!,
+      ["", ...figures.slice(1)].join(" \u00b7 ") + lineStatusSuffix,
+    ]);
   }
 }

@@ -7,10 +7,17 @@ import { TflStatusControl } from "./tflStatusControl";
 
 const REFRESH_COOLDOWN_MS = 30_000;
 
+/** Something the map lacks or makes up, and often a button to fix it. */
+export interface MapNotice {
+  readonly text: string;
+  readonly action?: string;
+  readonly onAction?: () => void;
+}
+
 export interface MapNoticesView {
-  readonly isDemo: boolean;
-  /** The real figures need a newer browser. */
-  readonly isBrowserOld?: boolean;
+  readonly notices: readonly MapNotice[];
+  /** What to read out once, even where the words show somewhere else. */
+  readonly news: readonly string[];
   /** What the map lacks, or null to leave that notice out. */
   readonly gap: CoverageGap | null;
   readonly status: TflStatusSnapshot | null;
@@ -21,15 +28,18 @@ export interface MapNoticesHandlers {
   /** Make room for a box that has just opened. */
   readonly onOpen: () => void;
   readonly onRefresh: () => void;
+  /** Say that this is the last search if set, and offer a new one. */
+  readonly onStartAgain?: () => void;
 }
 
 export function createMapNotices(
   root: HTMLElement,
-  { onOpen, onRefresh }: MapNoticesHandlers,
+  { onOpen, onRefresh, onStartAgain }: MapNoticesHandlers,
 ) {
   const react = createRoot(root);
   let view: MapNoticesView = {
-    isDemo: false,
+    notices: [],
+    news: [],
     gap: null,
     status: null,
     isStatusHidden: true,
@@ -37,6 +47,7 @@ export function createMapNotices(
   /** The class of the notice whose box is open. */
   let openNotice: "coverage-badge" | "tfl-status" | null = null;
   let isGapDismissed = false;
+  let isLastSearchShown = onStartAgain !== undefined;
   let isLoading = false;
   let cooldown: ReturnType<typeof setTimeout> | undefined;
   let isDisposed = false;
@@ -53,11 +64,40 @@ export function createMapNotices(
     flushSync(() =>
       react.render(
         <>
-          <span className="pill pill--demo" hidden={!view.isDemo}>
-            {view.isBrowserOld
-              ? "Update your browser to see real figures"
-              : "Demo mode: made-up figures"}
-          </span>
+          <div className="sr-only" aria-live="polite">
+            {view.news.map((text) => (
+              <p key={text}>{text}</p>
+            ))}
+          </div>
+          {view.notices.map(({ text, action, onAction }) => (
+            <div key={text} className="map-notice">
+              {text}
+              {action && (
+                <button type="button" onClick={onAction}>
+                  {action}
+                </button>
+              )}
+            </div>
+          ))}
+          {isLastSearchShown && (
+            <div className="last-search" role="status">
+              Your last search
+              <button
+                type="button"
+                className="home-link"
+                onClick={onStartAgain}
+              >
+                Start again
+              </button>
+              <button
+                type="button"
+                className="last-search__close"
+                aria-label="Dismiss"
+              >
+                {"\u00d7"}
+              </button>
+            </div>
+          )}
           <CoverageBadge
             gap={gap}
             isOpen={openNotice === "coverage-badge"}
@@ -99,6 +139,11 @@ export function createMapNotices(
 
   function onClick({ target }: MouseEvent): void {
     if (!isInside(target)) close();
+    // Any press, its own buttons included, means that someone has read it.
+    if (isLastSearchShown) {
+      isLastSearchShown = false;
+      draw();
+    }
   }
 
   function onKeyDown(event: KeyboardEvent): void {

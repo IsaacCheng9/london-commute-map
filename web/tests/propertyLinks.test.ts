@@ -51,10 +51,10 @@ describe("propertyLinks", () => {
       "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=E14&minBedrooms=2&maxBedrooms=2&maxPrice=2750",
     );
     expect(links2Bed[1]?.href).toBe(
-      "https://www.zoopla.co.uk/to-rent/property/e14/?beds_min=2&beds_max=2&price_max=2750",
+      "https://www.zoopla.co.uk/to-rent/property/e14/?beds_min=2&beds_max=2&price_max=2800",
     );
     expect(links2Bed[2]?.href).toBe(
-      "https://www.openrent.co.uk/properties-to-rent/e14?term=E14&bedrooms_min=2&bedrooms_max=2&prices_max=2750",
+      "https://www.openrent.co.uk/properties-to-rent/e14?term=E14&bedrooms_min=2&bedrooms_max=2&prices_max=2800",
     );
 
     const links3Bed = buildPropertyLinks("SE10", "3bed", 3400);
@@ -91,6 +91,27 @@ describe("propertyLinks", () => {
     expect(buildPropertyLinks("SW11", "1bed", 3700)[0]?.href).toBe(
       "https://www.rightmove.co.uk/property-to-rent/search.html?searchLocation=SW11&minBedrooms=1&maxBedrooms=1&maxPrice=4000",
     );
+  });
+
+  it("rounds what a total leaves for rent down to a price each site takes", () => {
+    const prices = (rentLeftGbp?: number, maxRentGbp = MAX_RENT_UNCAPPED_GBP) =>
+      buildPropertyLinks("SW11", "1bed", maxRentGbp, rentLeftGbp).map(
+        ({ href }) => href.match(/(?:maxPrice|price_max|prices_max)=(.*)/)?.[1],
+      );
+    expect(prices(1293.4)).toEqual(["1250", "1200", "1200"]);
+    expect(prices(1300)).toEqual(["1300", "1300", "1300"]);
+    expect(prices(870)).toEqual(["800", "800", "800"]);
+    // With nothing left, or nothing known, leave the price out.
+    const none = [undefined, undefined, undefined];
+    for (const left of [99, 0, -200, undefined]) {
+      expect(prices(left)).toEqual(none);
+    }
+    // The lower of two limits wins. Rounding up the one on rent must not go
+    // over what the total leaves.
+    expect(prices(1681.07, 1600)).toEqual(["1500", "1600", "1600"]);
+    expect(prices(1700, 1550)).toEqual(["1500", "1600", "1600"]);
+    expect(prices(2100, 1600)).toEqual(["1750", "1600", "1600"]);
+    expect(prices(1450, 1600)).toEqual(["1400", "1400", "1400"]);
   });
 
   it("omits bedroom params for 'all' and omits price caps when uncapped", () => {

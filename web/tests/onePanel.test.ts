@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import peopleFile from "../src/app/people.json?raw";
+import { FLATS_STORAGE_KEY } from "../src/state/flats";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
@@ -12,12 +13,20 @@ import {
 } from "../src/worker/types";
 import { moveSlider } from "./moveSlider";
 import { readStylesCss } from "./readStylesCss";
+import { chooseOffice, pickOnMap } from "./workplaceBoxes";
 
 const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
 const EXPAND_QUERY = "(min-width: 1280px)";
 const engine = new LondonDemoEngine();
 const hatfield = engine.getStationHex("hatfield")!;
 const stratford = engine.getStationHex("stratford")!;
+const surbiton = engine.getStationHex("surbiton")!;
+const five = [
+  stratford,
+  ...["brixton", "richmond", "canary_wharf", "clapham_junction"].map(
+    (id) => engine.getStationHex(id)!,
+  ),
+];
 
 const { map, listeners } = vi.hoisted(() => ({
   listeners: new Map<string, (event: unknown) => void>(),
@@ -42,13 +51,16 @@ vi.mock("maplibre-gl", () => {
     once: on,
     getContainer: () => container,
     getCanvas: () => document.createElement("canvas"),
-    getSource: () => ({ setData: vi.fn(), setTiles: vi.fn() }),
+    getSource: () => ({ setData: vi.fn() }),
     isSourceLoaded: () => true,
+    refreshTiles: () => {},
+    triggerRepaint: () => {},
     queryRenderedFeatures: () => [{ properties: { h3Index: clicked } }],
   };
   class Marker {
     setLngLat = () => this;
     addTo = () => this;
+    getElement = () => document.createElement("div");
     remove = () => this;
   }
   return {
@@ -71,6 +83,8 @@ let compact = true;
 let phone = false;
 let printing = false;
 let hasRoom = true;
+/** Whether Top areas stays open beside an area's details. */
+let docks = false;
 let hasBuses = false;
 /** Changes the next maps that the worker returns. */
 let changeMap: ((map: IsochroneResponse) => WorkerResponse) | null = null;
@@ -149,7 +163,7 @@ function placePanels(): void {
 
 /** Search for a place and choose the first result. */
 function choosePlace(name: string): void {
-  const input = el(".search-input") as HTMLInputElement;
+  const input = el('[aria-label="Search location"]') as HTMLInputElement;
   input.value = name;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   el(".search-result__main").click();
@@ -161,8 +175,8 @@ function lastFit() {
   return { bounds, ...options };
 }
 
-async function open(query: string): Promise<void> {
-  window.history.replaceState(null, "", `/${query}`);
+async function open(query: string, entry: unknown = null): Promise<void> {
+  window.history.replaceState(entry, "", `/${query}`);
   document.body.innerHTML =
     '<main><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
   await import("../src/main");
@@ -183,6 +197,7 @@ beforeEach(() => {
   phone = false;
   printing = false;
   hasRoom = true;
+  docks = false;
   hasBuses = false;
   changeMap = null;
   asked = [];
@@ -203,7 +218,9 @@ beforeEach(() => {
         ? printing
         : query === COMPACT_QUERY
           ? compact
-          : query === (phone ? "(max-width: 768px)" : "(min-width: 769px)"),
+          : query.includes("min-height")
+            ? docks
+            : query === (phone ? "(max-width: 768px)" : "(min-width: 769px)"),
     // Keep the last listener, as the map also has one for its own controls.
     // Two panels expand, so tell both of them.
     addEventListener: (_: string, listener: (event?: object) => void) => {
@@ -268,6 +285,7 @@ afterEach(() => {
   delete (Element.prototype as Partial<Element>).checkVisibility;
   window.history.replaceState(null, "", "/");
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -461,7 +479,7 @@ it("fills the window with the comparison and goes back in steps", async () => {
 it("closes a note before leaving full screen", async () => {
   await open(`?cmp=${hatfield},${stratford}`);
   full().click();
-  const note = el('.comparison-panel [data-metric="times"] .figure-info');
+  const note = el('.comparison-panel [data-metric="group-Commute"] .figure-info');
   note.focus();
   const tip = el(".figure-tip");
   expect(tip.closest("[inert]")).toBeNull();
@@ -561,6 +579,52 @@ it("lays the comparison over everything, inside a phone's safe areas", async () 
     expect(rules).toContain(`env(safe-area-inset-${side}, 0px)`);
   }
   expect(rules).toMatch(/thead th \{\s*position: sticky;\s*top: 0;/);
+});
+
+it.each(["phone", "compact", "wide"] as const)(
+  "opens a link with five areas in the %s layout",
+  async (layout) => {
+    phone = layout === "phone";
+    compact = layout === "compact";
+    const query = `?cmp=${five.join(",")}`;
+    await open(query);
+    // A phone waits to be asked, as the table would cover the map.
+    if (phone) el('[data-mobile-chip="compare"]').click();
+    await settle();
+    expect(texts(".comparison-tray .comparison-col__select")).toHaveLength(5);
+    expect(el(".comparison-toggle").textContent).toContain("Compare (5)");
+    expect(window.location.search).toBe(query);
+    // Only a phone hides some of them, so only it has to say how many.
+    expect(el(".comparison-tray__subtitle").textContent!.startsWith("5 areas")).toBe(
+      phone,
+    );
+  },
+);
+
+it("adds up to three areas on a phone, and five in a larger window", async () => {
+  compact = false;
+  await open(`?cmp=${five.slice(0, 3).join(",")}`);
+  el(".comparison-tray__close").click();
+  const button = () => el(".inspector-card__compare") as HTMLButtonElement;
+  await clickArea(five[3]!);
+  expect([button().textContent, button().disabled]).toEqual(["+ Compare", false]);
+  resize("phone");
+  await settle();
+  expect([button().textContent, button().disabled]).toEqual([
+    "Compare is full",
+    true,
+  ]);
+  resize("wide");
+  await settle();
+  button().click();
+  await clickArea(five[4]!);
+  button().click();
+  expect(window.location.search).toContain(`cmp=${five.join(",")}`);
+
+  // Nothing goes when the window gets narrower.
+  resize("phone");
+  await settle();
+  expect(window.location.search).toContain(`cmp=${five.join(",")}`);
 });
 
 it("leaves the comparison open beside area details in a wide window", async () => {
@@ -936,7 +1000,7 @@ it.each([
   ["phone", "compact", "", ".mobile-chip--filters", ".control-panel__mobile-toggle"],
   // These stay on screen, though the search box moves in the page.
   ["wide", "compact", "", ".inspector-card__close", ".inspector-card__close"],
-  ["compact", "phone", "", ".search-input", ".search-input"],
+  ["compact", "phone", "", '[aria-label="Search location"]', '[aria-label="Search location"]'],
 ] as const)("moves focus from %s to %s%s: %s", async (from, to, query, before, after) => {
   await open(`?hex=${hatfield}${query}`);
   resize(from);
@@ -1073,18 +1137,12 @@ it("stays expanded for another area, but not once closed", async () => {
   expect(expandButton().title).toBe("Expand");
 });
 
-/** Choose a workplace, and stop while the map works out its times. */
-const chooseWorkplace = (name: string) =>
-  [...document.querySelectorAll<HTMLElement>("#control-panel button")]
-    .find((button) => button.textContent === name)!
-    .click();
-
 it("stays expanded through a new calculation, until the area closes", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
   expandButton().click();
   const sections = openSections();
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   expect(isExpanded()).toBe(true);
   await settle();
   expect(el("#inspector-card").hidden).toBe(false);
@@ -1093,7 +1151,7 @@ it("stays expanded through a new calculation, until the area closes", async () =
   expect(openSections()).toEqual(sections);
 
   // Escape still shrinks and then closes them, for good.
-  chooseWorkplace("Bank");
+  chooseOffice("Bank");
   press("Escape");
   expect([el("#inspector-card").hidden, isExpanded()]).toEqual([false, false]);
   press("Escape");
@@ -1117,7 +1175,7 @@ it.each([
   compact = false;
   await open(`?hex=${hatfield}`);
   expandButton().click();
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   act();
   await settle();
   expect(el("#inspector-card").hidden).toBe(false);
@@ -1148,7 +1206,7 @@ it.each(["wide", "phone"])("swaps the figures in place on a %s screen", async (s
     expect([card().hidden, isOld(), isBusy()]).toEqual([false, true, true]);
     expect(answer()).toBe(old);
   };
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   check();
   // Neither the new map nor a wait for the route blanks them.
   await sendAnswers();
@@ -1174,7 +1232,7 @@ it("takes no action from old details, but still folds and closes them", async ()
   const areInert = () => menus().map((menu) => menu.hasAttribute("inert"));
   expect(areInert()).toEqual([false, false]);
   holding = ["COMPUTE_ISOCHRONE"];
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   expect(areInert()).toEqual([true, true]);
   el(".inspector-card__compare").click();
   el(".home-link--set").click();
@@ -1212,7 +1270,7 @@ it("hides old details if the new map is slow", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
   holding = ["COMPUTE_ISOCHRONE"];
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   await vi.advanceTimersByTimeAsync(2900);
   expect([card().hidden, isOld()]).toEqual([false, true]);
   await vi.advanceTimersByTimeAsync(200);
@@ -1229,7 +1287,7 @@ it("shows the new map's times if only the route is slow", async () => {
   summary.focus();
   card().scrollTop = 120;
   holding = ["EXPLAIN_HEX"];
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   await vi.advanceTimersByTimeAsync(3100);
   expect([card().hidden, isOld(), isBusy()]).toEqual([false, false, true]);
   expect(answer()).toContain("Victoria");
@@ -1249,7 +1307,7 @@ function holdCard(): void {
 it("leaves new details alone once the limit on waiting would have passed", async () => {
   phone = true;
   await open(`?hex=${hatfield}`);
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   await settle();
   expect(isOld()).toBe(false);
   holdCard();
@@ -1263,7 +1321,7 @@ it("shows the new map's times even while a finger holds the card", async () => {
   phone = true;
   await open(`?hex=${hatfield}`);
   holding = ["EXPLAIN_HEX"];
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   holdCard();
   await vi.advanceTimersByTimeAsync(3100);
   expect([card().hidden, isOld()]).toEqual([false, false]);
@@ -1277,7 +1335,7 @@ it("hides an area that was making way for another one", async () => {
   holding = ["COMPUTE_ISOCHRONE", "EXPLAIN_HEX"];
   await clickArea(stratford);
   expect([card().hidden, answer()]).toEqual([false, old]);
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   expect(card().hidden).toBe(true);
 });
 
@@ -1285,7 +1343,7 @@ it("doesn't keep one area's old details for another area", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
   holding = ["EXPLAIN_HEX"];
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   await settle();
   expect(isOld()).toBe(true);
   await clickArea(stratford);
@@ -1316,7 +1374,7 @@ it.each([
   hasBuses = withBuses;
   await open(`?hex=${hatfield}`);
   changeMap = change;
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   expect(isOld()).toBe(true);
   await settle();
   expect([card().hidden, isOld()]).toEqual([true, false]);
@@ -1329,14 +1387,14 @@ it("settles on the last of several quick changes", async () => {
   holding = ["COMPUTE_ISOCHRONE", "EXPLAIN_HEX"];
   const old = answer();
   for (const name of ["Victoria", "Bank", "Soho"]) {
-    chooseWorkplace(name);
+    chooseOffice(name);
     await vi.advanceTimersByTimeAsync(1500);
     expect([card().hidden, isOld(), answer()]).toEqual([false, true, old]);
   }
   await sendAnswers();
   expect([isOld(), answer()]).toEqual([true, old]);
   // Change it again while the route for the last one is on its way.
-  chooseWorkplace("Mayfair");
+  chooseOffice("Mayfair");
   await sendAnswers();
   expect([isOld(), answer()]).toEqual([true, old]);
   await sendAnswers();
@@ -1384,7 +1442,7 @@ it("shows the expanded details or another panel, one at a time", async () => {
 
   // Dropping a pin needs the map.
   expandButton().click();
-  el(".pin-drop-btn").click();
+  pickOnMap();
   expect(isExpanded()).toBe(false);
 });
 
@@ -1413,7 +1471,7 @@ it("keeps the area in the strip of map beside the expanded details", async () =>
   const area = lastFit().bounds;
 
   // Choosing a workplace keeps the area there, not the workplace.
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   await settle();
   expect(map.fitBounds).toHaveBeenCalledTimes(3);
   expect(lastFit().bounds).toEqual(area);
@@ -1564,6 +1622,7 @@ it("finds backups for each of the best areas in turn", async () => {
 
 it("ranks Top areas by what matters as soon as it is ticked", async () => {
   compact = false;
+  engineSource = "wasm";
   // Leave every other area unknown, which counts as halfway.
   extras = {
     areaFigures: {
@@ -1683,9 +1742,7 @@ it("clears the expanded Top areas when no area is left, or the workplace changes
   expect(tableNames()).toHaveLength(5);
 
   holding = ["COMPUTE_ISOCHRONE"];
-  [...document.querySelectorAll<HTMLElement>(".hub-chip")]
-    .find((chip) => chip.textContent === "Canary Wharf")!
-    .click();
+  chooseOffice("Canary Wharf");
   await settle();
   expect(tableNames()).toEqual([]);
   await sendHeld();
@@ -1717,7 +1774,7 @@ it("charts the expanded Top areas in place of the table", async () => {
 
 it("opens an area from the expanded Top areas, or adds it to the comparison", async () => {
   compact = false;
-  await open("");
+  await open(`?cmp=${five.slice(0, 2).join(",")}`);
   expandTopAreas();
   await settle();
   const tray = el(".comparison-tray");
@@ -1725,20 +1782,20 @@ it("opens an area from the expanded Top areas, or adds it to the comparison", as
   await settle();
   // Stay here to choose more, even though a second area usually opens it.
   expect([isTopExpanded(), tray.hidden]).toEqual([true, true]);
-  expect(el(".comparison-toggle").textContent).toContain("Compare (3/3)");
+  expect(el(".comparison-toggle").textContent).toContain("Compare (5)");
   expect(compareButtons().map((button) => button.textContent)).toEqual([
-    "Pinned \u2713",
-    "Pinned \u2713",
-    "Pinned \u2713",
-    "Compare (3/3)",
-    "Compare (3/3)",
+    "\u2713 Compare",
+    "\u2713 Compare",
+    "\u2713 Compare",
+    "Compare is full",
+    "Compare is full",
   ]);
   expect(compareButtons()[3]!.disabled).toBe(true);
   expect(compareButtons()[0]!.getAttribute("aria-label")).toContain(
     tableNames()[0],
   );
   compareButtons()[0]!.click();
-  expect(el(".comparison-toggle").textContent).toContain("Compare (2/3)");
+  expect(el(".comparison-toggle").textContent).toContain("Compare (4)");
   // Leaving the comparison keeps an area in this table.
   expect(tableNames()).toHaveLength(5);
 
@@ -1758,7 +1815,7 @@ it("opens an area from the expanded Top areas, or adds it to the comparison", as
   expect([isTopExpanded(), tray.hidden]).toEqual([false, false]);
   expandTopAreas();
   expect([isTopExpanded(), tray.hidden]).toEqual([true, true]);
-  el(".pin-drop-btn").click();
+  pickOnMap();
   expect(isTopExpanded()).toBe(false);
 });
 
@@ -1826,9 +1883,11 @@ it("offers to expand at the width that the stylesheet has room for", async () =>
   expect(block).toMatch(
     /\.expanded-panel \{ right: calc\(54px \+ [^;]+; width: min\( 1400px, 100vw - 442px - clamp\(120px, 8vw, 200px\) - env\(safe-area-inset-left, 0px\) - env\(safe-area-inset-right, 0px\) \);/,
   );
+  // A notice shows above it, such as one saying that the figures are made up.
   expect(block).toContain(
-    ".app-shell:has(> .expanded-panel) .map-top-pills { display: none; }",
+    ".app-shell:has(.map-notice) > .expanded-panel { --notice-room: 48px; }",
   );
+  expect(block).toContain("margin-top: var(--notice-room, 0px);");
   const source = await import("../src/ui/expandButton");
   expect(source.EXPAND_QUERY).toBe(EXPAND_QUERY);
 });
@@ -1844,4 +1903,627 @@ it("keeps the stylesheet and script on the same width range", async () => {
   expect(block).toMatch(
     /\.control-panel__body \{ height: 0; padding-block: 0; visibility: hidden; \}/,
   );
+});
+
+const rows = () => [...document.querySelectorAll<HTMLElement>(".shortlist-row")];
+const rowNames = () =>
+  rows().map((row) => row.querySelector(".shortlist-row__station")!.textContent);
+const title = () => el(".inspector-card__title").textContent;
+
+it("fits the numbers beside the open list once, then holds the map still", async () => {
+  docks = true;
+  await open("");
+  placePanels();
+  el(".shortlist-toggle").click();
+  const drawer = el("#shortlist-drawer");
+  const box = vi.spyOn(drawer, "getBoundingClientRect");
+  box.mockReturnValue({ left: 16, right: 388 } as DOMRect);
+  map.fitBounds.mockClear();
+
+  // Every number starts behind the details.
+  map.project.mockImplementation(() => ({ x: 900, y: 500 }));
+  rows()[0]!.click();
+  await settle();
+  expect(title()).toBe(rowNames()[0]);
+  expect(map.easeTo).not.toHaveBeenCalled();
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+  const { bounds, padding } = lastFit();
+  expect(padding.left).toBeGreaterThan(388);
+  expect(bounds[0]).not.toEqual(bounds[1]);
+
+  // Nothing moves while the next area is in view, whatever else is hidden.
+  map.project.mockImplementation(() => ({ x: 460, y: 500 }));
+  rows()[1]!.click();
+  await settle();
+  expect(title()).toBe(rowNames()[1]);
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+
+  // An area behind a panel comes back into view, even if it was open.
+  map.project.mockImplementation(() => ({ x: 900, y: 500 }));
+  rows()[1]!.click();
+  await settle();
+  expect(map.fitBounds).toHaveBeenCalledTimes(2);
+  expect(lastFit().bounds[0]).toEqual(lastFit().bounds[1]);
+  expect(drawer.hidden).toBe(false);
+
+  // The styles hide these while the list is open, and closing it ends them.
+  expect(el(".area-steps")).not.toBeNull();
+  el(".shortlist-drawer__close").click();
+  expect(el("#inspector-card").hidden).toBe(false);
+  expect(el(".area-steps")).toBeNull();
+});
+
+it("goes through Top areas from the details on a small window", async () => {
+  await open("");
+  const names = rowNames();
+  const steps = () => el(".area-steps");
+  const [previous, next] = [0, 1].map(
+    (i) => () => steps().querySelectorAll("button")[i]!,
+  );
+  el(".shortlist-toggle").click();
+  rows()[0]!.click();
+  await settle();
+  expect(el("#shortlist-drawer").hidden).toBe(true);
+  const status = () => steps().querySelector("[role=status]")!.textContent;
+  expect(status()).toBe(`${names[0]}, 1 of ${names.length} top areas`);
+  expect(previous!().getAttribute("aria-disabled")).toBe("true");
+  expect(next!().getAttribute("aria-label")).toBe(`Next: ${names[1]}`);
+
+  // Two quick presses move on by two, and the focus stays on the button.
+  next!().focus();
+  next!().click();
+  next!().click();
+  await settle();
+  expect(title()).toBe(names[2]);
+  expect(document.activeElement).toBe(next!());
+  previous!().click();
+  await settle();
+  expect(title()).toBe(names[1]);
+
+  // Pressing the map leaves the list, even for one of its areas.
+  await clickArea(engine.getStationHex("tottenham_hale")!);
+  expect(title()).toBe(names[0]);
+  expect(steps()).toBeNull();
+});
+
+const steps = () => window.history.state.steps.length;
+/** Say what is open, in place of looking at the page. */
+const shown = () => {
+  const hex = new URLSearchParams(window.location.search).get("hex");
+  const areas = { [surbiton]: "surbiton", [stratford]: "stratford" };
+  return [
+    hex && (areas[hex] ?? hex),
+    !el(".comparison-tray").hidden && "comparison",
+    !el("#shortlist-drawer").hidden && "list",
+    el(".control-panel--expanded") && "filters",
+    el(".map-pick-banner")?.checkVisibility() && "pick",
+  ]
+    .filter(Boolean)
+    .join(" + ");
+};
+/** Let jsdom reach another entry in its history, which takes two tasks. */
+const finishGoingBack = () => vi.advanceTimersByTimeAsync(5);
+async function go(by: number): Promise<string> {
+  window.history.go(by);
+  await finishGoingBack();
+  return shown();
+}
+/** Press something, and wait for any step back that closing it takes. */
+async function pressOn(selector: string): Promise<string> {
+  el(selector).click();
+  await finishGoingBack();
+  return shown();
+}
+/** Leave an area out of the next maps, as new settings can. */
+const lose = (lost: string) => {
+  changeMap = (payload) => ({
+    type: "ISOCHRONE_RESULT",
+    payload: {
+      ...payload,
+      cells: payload.cells.filter(({ h3Index }) => h3Index !== lost),
+    },
+  });
+};
+const openList = () =>
+  pressOn(phone ? ".mobile-chip--shortlist" : ".shortlist-toggle");
+
+it("goes back through each area on a computer, then to the map", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  await clickArea(surbiton);
+  expect(steps()).toBe(4);
+  expect(await go(-1)).toBe("stratford");
+  expect(el("#inspector-card").hidden).toBe(false);
+  expect(await go(-1)).toBe("surbiton");
+  expect(await go(-1)).toBe("");
+  expect(el("#inspector-card").hidden).toBe(true);
+  // The next press leaves the site, as this is the entry that opened it.
+  expect(steps()).toBe(1);
+  expect(await go(2)).toBe("stratford");
+  // Closing goes to the map, rather than to the area before.
+  expect(await pressOn(".inspector-card__close")).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("only closes an area on a phone, however many were opened", async () => {
+  [phone, compact] = [true, false];
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  expect(steps()).toBe(2);
+  expect(await go(-1)).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it.each(["phone", "compact", "wide"])(
+  "goes back from an area to the list it came from (%s)",
+  async (layout) => {
+    [phone, compact] = [layout === "phone", layout === "compact"];
+    await open("?a=kings_cross");
+    expect(await openList()).toBe("list");
+    expect(await pressOn(".shortlist-list button")).not.toMatch(/^$|list/);
+    expect(await go(-1)).toBe("list");
+    expect(await go(-1)).toBe("");
+    // Opening the list over an area on a phone returns to it instead.
+    await go(2);
+    expect(await openList()).toMatch(layout === "phone" ? /^list/ : / list$/);
+    expect(steps()).toBe(layout === "phone" ? 2 : 4);
+  },
+);
+
+it("goes back through Top areas beside the details, and holds the map still", async () => {
+  docks = true;
+  await open("?a=kings_cross");
+  placePanels();
+  await openList();
+  const names = rowNames();
+  for (const row of [0, 1]) {
+    rows()[row]!.click();
+    await finishGoingBack();
+  }
+  expect([title(), steps()]).toEqual([names[1], 4]);
+  map.easeTo.mockClear();
+  map.fitBounds.mockClear();
+  map.project.mockImplementation(() => ({ x: 460, y: 500 }));
+  expect(await go(-1)).toMatch(/ list$/);
+  expect(title()).toBe(names[0]);
+  expect(map.easeTo).not.toHaveBeenCalled();
+  expect(map.fitBounds).not.toHaveBeenCalled();
+  // Closing the list leaves the area, which Back then closes.
+  expect(await pressOn(".shortlist-drawer__close")).not.toMatch(/^$|list/);
+  expect(steps()).toBe(2);
+  expect(await go(-1)).toBe("");
+});
+
+it.each([
+  ["phone", ["list", ""]],
+  ["compact", ["first", "list", ""]],
+])("goes back after pressing Next above the details (%s)", async (layout, wanted) => {
+  [phone, compact] = [layout === "phone", layout === "compact"];
+  await open("?a=kings_cross");
+  await openList();
+  const names = rowNames();
+  await pressOn(".shortlist-row");
+  await pressOn(".area-steps button:last-child");
+  expect(title()).toBe(names[1]);
+  for (const want of wanted) {
+    const now = await go(-1);
+    if (want === "first") expect(title()).toBe(names[0]);
+    else expect(now).toBe(want);
+  }
+  expect(steps()).toBe(1);
+});
+
+it("goes back from an area to the comparison it came from", async () => {
+  await open(`?cmp=${surbiton},${stratford}`);
+  expect(shown()).toBe("comparison");
+  expect(
+    await pressOn(`.comparison-col__select[data-hex-id="${stratford}"]`),
+  ).toBe("stratford");
+  expect(await go(-1)).toBe("comparison");
+  expect(await go(-1)).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("never reopens a comparison that was closed beside an area", async () => {
+  compact = false;
+  await open(`?cmp=${surbiton},${stratford}`);
+  await pressOn(".comparison-tray__close");
+  await pressOn(".comparison-toggle");
+  await clickArea(surbiton);
+  expect(shown()).toBe("surbiton + comparison");
+  expect(await pressOn(".comparison-tray__close")).toBe("surbiton");
+  expect(await go(-1)).toBe("");
+  expect(steps()).toBe(1);
+});
+
+const three = [surbiton, stratford, five[1]].join();
+
+it.each([
+  ["compact", "surbiton"],
+  ["wide", "surbiton + comparison"],
+])("leaves only from the map after a comparison's link (%s)", async (layout, both) => {
+  compact = layout === "compact";
+  await open(`?cmp=${three}`);
+  expect(steps()).toBe(2);
+  await clickArea(surbiton);
+  expect(shown()).toBe(both);
+  // Closing the comparison leaves the area, which Back then closes.
+  if (!compact) {
+    expect(await pressOn(".comparison-tray__close")).toBe("surbiton");
+    expect(steps()).toBe(2);
+    expect(await go(-1)).toBe("");
+    expect(steps()).toBe(1);
+    await pressOn(".comparison-toggle");
+    await clickArea(surbiton);
+  }
+  await pressOn(".inspector-card__close");
+  if (!compact) await pressOn(".comparison-tray__close");
+  expect([shown(), steps()]).toEqual(["", 1]);
+});
+
+it("closes the area that a link opened before leaving", async () => {
+  await open(`?hex=${surbiton}`);
+  expect([shown(), steps()]).toEqual(["surbiton", 2]);
+  expect(await go(-1)).toBe("");
+  expect([steps(), window.location.search]).toEqual([1, "?a=kings_cross"]);
+});
+
+it("never reopens a comparison that was closed over an area", async () => {
+  await open(`?cmp=${three}`);
+  await clickArea(surbiton);
+  expect(await pressOn(".comparison-toggle")).toMatch(/comparison$/);
+  expect(await pressOn(".comparison-tray__close")).toBe("surbiton");
+  expect(await go(-1)).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("closes an area after a link's own area has left the map", async () => {
+  await open(`?hex=${surbiton}`);
+  await clickArea(stratford);
+  lose(surbiton);
+  await pressOn(".control-panel__mobile-toggle");
+  chooseOffice("Bank");
+  await settle();
+  await pressOn(".control-panel__mobile-toggle");
+  expect(shown()).toBe("stratford");
+  window.history.back();
+  for (let i = 0; i < 3; i += 1) await finishGoingBack();
+  expect([shown(), steps()]).toEqual(["", 1]);
+});
+
+it("gives an area its step if it opens while another closes", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  el(".inspector-card__close").click();
+  // The browser has begun to go back, but hasn't arrived.
+  await Promise.resolve();
+  await clickArea(stratford);
+  await finishGoingBack();
+  expect([shown(), steps()]).toEqual(["stratford", 2]);
+  expect(await go(-1)).toBe("");
+});
+
+it("passes over a comparison that has since been emptied", async () => {
+  await open(`?cmp=${surbiton}`);
+  await pressOn(".comparison-toggle");
+  await clickArea(surbiton);
+  await pressOn(".inspector-card__compare");
+  expect([shown(), steps()]).toEqual(["surbiton", 3]);
+  window.history.back();
+  for (let i = 0; i < 3; i += 1) await finishGoingBack();
+  expect([shown(), steps()]).toEqual(["", 1]);
+});
+
+it("changes something even where the emptied comparison was under the same area", async () => {
+  compact = false;
+  await open(`?cmp=${surbiton}`);
+  await pressOn(".comparison-toggle");
+  await clickArea(surbiton);
+  await openList();
+  expect(await pressOn(".shortlist-drawer__close")).toBe("surbiton");
+  await pressOn(".inspector-card__compare");
+  window.history.back();
+  for (let i = 0; i < 4; i += 1) await finishGoingBack();
+  expect(shown()).not.toBe("surbiton");
+});
+
+it.each([
+  ["moves to the list's button when Back closes it from inside", true],
+  ["stays put when Back closes the list from outside", false],
+])("the focus %s", async (_, isInside) => {
+  await open("?a=kings_cross");
+  await openList();
+  const outside = el(".about-btn");
+  (isInside ? el(".shortlist-list button") : outside).focus();
+  expect(await go(-1)).toBe("");
+  expect(document.activeElement).toBe(
+    isInside ? el(".shortlist-toggle") : outside,
+  );
+});
+
+it("keeps the address and its area for the real map after an example", async () => {
+  extras = { failure: "data" } as SnapshotExtras;
+  const query = `?hex=${five[1]}`;
+  await open(query);
+  await finishGoingBack();
+  lose(five[1]!);
+  await pressOn(".load-failed .home-link");
+  const opened = () => !el("#inspector-card").hidden;
+  expect([opened(), window.location.search]).toEqual([false, query]);
+  await clickArea(surbiton);
+  expect([opened(), window.location.search]).toEqual([true, query]);
+  await go(-1);
+  expect([opened(), window.location.search]).toEqual([false, query]);
+});
+
+it("adds no step for a setting, and keeps it when going back", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await pressOn(".control-panel__mobile-toggle");
+  const before = steps();
+  const slider = el("#cutoff-slider") as HTMLInputElement;
+  for (const mins of [50, 45, 40]) moveSlider(slider, mins);
+  chooseOffice("Bank");
+  await settle();
+  expect(steps()).toBe(before);
+  const { search } = window.location;
+  expect(await go(-1)).toBe("surbiton");
+  expect(window.location.search).toBe(search);
+  await go(-1);
+  expect(window.location.search).toBe("?cutoff=40&a=bank_monument");
+});
+
+it("gives the area back when a phone's filters close", async () => {
+  [phone, compact] = [true, false];
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  expect(await pressOn(".mobile-chip--filters")).toBe("surbiton + filters");
+  chooseOffice("Bank");
+  await settle();
+  expect(await pressOn(".header-action-btn--close")).toBe("surbiton");
+  expect(el("#inspector-card").textContent).toContain("to Bank");
+  expect(steps()).toBe(2);
+  await pressOn(".mobile-chip--filters");
+  expect(await go(-1)).toBe("surbiton");
+  await pressOn(".mobile-chip--filters");
+  // Earlier tests' pages hear this too, and change the address.
+  press("Escape");
+  expect(el(".control-panel--expanded")).toBeNull();
+  expect(el("#inspector-card").hidden).toBe(false);
+});
+
+it("stops picking a place on the map, and returns to the filters", async () => {
+  [phone, compact] = [true, false];
+  await open("?a=kings_cross");
+  await pressOn(".mobile-chip--filters");
+  pickOnMap();
+  await finishGoingBack();
+  expect(shown()).toBe("pick");
+  expect(await go(-1)).toBe("filters");
+  expect(await go(1)).toBe("");
+});
+
+it.each([
+  ["an area", "compact", [surbiton, stratford], "stratford", "surbiton"],
+  // A reload closes the list, so its step goes too.
+  ["a list", "compact", [surbiton, "list"], "surbiton", ""],
+  ["a phone's filters", "phone", [surbiton, "filters"], "surbiton", ""],
+])("carries on after a reload with %s open", async (_, layout, things, now, next) => {
+  [phone, compact] = [layout === "phone", layout === "compact"];
+  await open("?a=kings_cross");
+  for (const thing of things) {
+    if (thing === "list") await openList();
+    else if (thing === "filters") await pressOn(".mobile-chip--filters");
+    else await clickArea(thing);
+  }
+  const { state } = window.history;
+  const { search } = window.location;
+  window.dispatchEvent(new Event("pagehide"));
+  vi.resetModules();
+  await open(search, state);
+  await finishGoingBack();
+  expect(shown()).toBe(now);
+  expect(await go(-1)).toBe(next);
+});
+
+it("skips an area that new settings took off the map", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  lose(surbiton);
+  await pressOn(".control-panel__mobile-toggle");
+  chooseOffice("Bank");
+  await settle();
+  await go(-1);
+  expect(shown()).toBe("stratford");
+  window.history.back();
+  // It takes a second step to pass the missing area.
+  for (let i = 0; i < 3; i += 1) await finishGoingBack();
+  expect(shown()).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("goes back to an area while a new map loads, and then opens it", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  holding = ["COMPUTE_ISOCHRONE"];
+  await pressOn(".control-panel__mobile-toggle");
+  chooseOffice("Bank");
+  await settle();
+  expect(await go(-2)).toBe("surbiton");
+  for (const answer of held.splice(0)) answer();
+  await settle();
+  expect(shown()).toBe("surbiton");
+  expect(el("#inspector-card").textContent).toContain("to Bank");
+  expect(steps()).toBe(2);
+});
+
+it("keeps fewer steps than the browser does", async () => {
+  await open("?a=kings_cross");
+  for (let i = 0; i < 40; i += 1) {
+    await clickArea(i % 2 === 0 ? surbiton : stratford);
+  }
+  expect(steps()).toBe(30);
+  expect(await pressOn(".inspector-card__close")).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("leaves each entry's own address behind when adding a step", async () => {
+  await open("?a=kings_cross");
+  const left: string[] = [];
+  const { pushState } = window.history;
+  vi.spyOn(window.history, "pushState").mockImplementation((...args) => {
+    left.push(window.location.search);
+    pushState.apply(window.history, args);
+  });
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  expect(left).toEqual(["?a=kings_cross", `?hex=${surbiton}`]);
+});
+
+it("still opens areas when the browser refuses another step", async () => {
+  await open("?a=kings_cross");
+  vi.spyOn(window.history, "pushState").mockImplementation(() => {
+    throw new DOMException("Too many", "SecurityError");
+  });
+  await clickArea(surbiton);
+  expect(shown()).toBe("surbiton");
+  expect(steps()).toBe(1);
+  expect(await pressOn(".inspector-card__close")).toBe("");
+});
+
+/** Catch what would be copied, or given to a phone's share menu. */
+function catchLinks(share?: (data: ShareData) => Promise<void>) {
+  const writeText = vi.fn(async (_url: string) => {});
+  vi.stubGlobal(
+    "navigator",
+    Object.create(navigator, {
+      clipboard: { value: { writeText } },
+      share: { value: share },
+    }),
+  );
+  return { writeText, copied: () => new URL(writeText.mock.lastCall![0]).search };
+}
+const keepFlats = (count: number) => {
+  const flat = { lat: 51.5416, lng: -0.0042, rentGbp: 1700, compared: true };
+  const flats = Array.from({ length: count }, (_, i) => ({
+    ...flat,
+    id: `${i}`,
+    name: `Flat ${i}`,
+  }));
+  window.localStorage.setItem(FLATS_STORAGE_KEY, JSON.stringify({ flats }));
+  onTestFinished(() => window.localStorage.removeItem(FLATS_STORAGE_KEY));
+};
+
+it("shares an open area on its own, from a button that names itself", async () => {
+  const { copied } = catchLinks(vi.fn());
+  const areas = `cmp=${surbiton},${stratford}`;
+  await open(`?rent=1800&hex=${surbiton}&${areas}`);
+  // A comparison's link leaves out the area behind it.
+  await pressOn(".comparison-tray .share-button");
+  expect(copied()).toBe(`?a=kings_cross&rent=1800&${areas}&show=compare`);
+  await pressOn(".comparison-tray__close");
+  const button = el(".inspector-card .share-button");
+  expect([button.title, button.getAttribute("aria-label")]).toEqual([
+    "Share this area",
+    "Share this area",
+  ]);
+  await pressOn(".inspector-card .share-button");
+  // A computer copies the link, even where the browser has a share menu.
+  expect(copied()).toBe(`?a=kings_cross&rent=1800&hex=${surbiton}`);
+  expect(button.textContent).toBe("Link copied");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(button.textContent).toBe("");
+  expect(button.title).toBe("Share this area");
+});
+
+it.each([
+  [1, "Your flat isn't in it."],
+  [2, "Your 2 flats aren't in it."],
+])("says that a shared comparison lacks %i flats", async (count, words) => {
+  keepFlats(count);
+  const { copied } = catchLinks();
+  await open(`?cmp=${surbiton},${stratford}`);
+  const subtitle = el(".comparison-tray__subtitle");
+  const usual = subtitle.textContent;
+  await pressOn(".comparison-tray .share-button");
+  expect(subtitle.textContent).toBe(words);
+  expect(el(".comparison-tray .sr-only[role=status]").textContent).toBe(
+    `Link copied to clipboard. ${words}`,
+  );
+  // Neither the link nor the address says anything about a flat.
+  const areas = `cmp=${surbiton},${stratford}`;
+  expect(copied()).toBe(`?a=kings_cross&${areas}&show=compare`);
+  expect(window.location.search).toBe(`?${areas}`);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(subtitle.textContent).toBe(words);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(subtitle.textContent).toBe(usual);
+});
+
+it("says so after a phone's share menu, and makes room for the words", async () => {
+  [phone, compact] = [true, false];
+  keepFlats(2);
+  const share = vi.fn(async () => {});
+  catchLinks(share);
+  await open(`?cmp=${surbiton},${stratford}&show=compare`);
+  const button = el(".comparison-tray .share-button");
+  const actions = el(".comparison-tray__actions");
+  expect(button.getAttribute("aria-label")).toBe("Share this comparison");
+  await pressOn(".comparison-tray .share-button");
+  const words = "Your 2 flats aren't in it.";
+  expect(el(".comparison-tray__subtitle").textContent).toBe(words);
+  expect(actions.textContent).toContain("Add a flat");
+
+  share.mockRejectedValueOnce(new DOMException("No", "NotAllowedError"));
+  await pressOn(".comparison-tray .share-button");
+  expect(button.textContent).toBe("Link copied");
+  expect(actions.textContent).not.toContain("Add a flat");
+});
+
+it("offers no link to a comparison of flats alone", async () => {
+  keepFlats(2);
+  await open("?a=kings_cross");
+  await pressOn(".comparison-toggle");
+  expect(shown()).toBe("comparison");
+  expect(document.querySelector(".comparison-tray .share-button")).toBeNull();
+});
+
+it("opens a phone's own share menu, and copies only if it can't", async () => {
+  [phone, compact] = [true, false];
+  const share = vi.fn<(data: ShareData) => Promise<void>>(async () => {});
+  const { writeText } = catchLinks(share);
+  await open(`?hex=${surbiton}`);
+  const button = el(".inspector-card .share-button");
+  await pressOn(".inspector-card .share-button");
+  const url = `${window.location.origin}/?a=kings_cross&hex=${surbiton}`;
+  expect(share).toHaveBeenCalledExactlyOnceWith({ title: document.title, url });
+
+  // Closing the menu is a choice, so say and copy nothing.
+  share.mockRejectedValueOnce(new DOMException("Closed", "AbortError"));
+  await pressOn(".inspector-card .share-button");
+  expect(button.textContent).toBe("");
+  expect(writeText).not.toHaveBeenCalled();
+
+  share.mockRejectedValueOnce(new DOMException("No", "NotAllowedError"));
+  await pressOn(".inspector-card .share-button");
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
+  expect(button.textContent).toBe("Link copied");
+});
+
+it.each([
+  ["a shared comparison", `&cmp=${surbiton},${stratford}&show=compare`, true],
+  ["a shared comparison of one area", `&cmp=${surbiton}&show=compare`, true],
+  ["a view with compared areas", `&cmp=${surbiton},${stratford}`, false],
+])("opens %s on a phone as it was shared", async (_, query, isOpen) => {
+  [phone, compact] = [true, false];
+  await open(`?a=bank_monument${query}`);
+  expect(shown()).toBe(isOpen ? "comparison" : "");
+  expect(window.location.search).not.toContain("show");
+  expect(steps()).toBe(isOpen ? 2 : 1);
+  if (isOpen) expect(await pressOn(".comparison-tray__close")).toBe("");
+  expect(steps()).toBe(1);
 });

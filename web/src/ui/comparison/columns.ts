@@ -1,16 +1,24 @@
 /** Work out what the comparison's columns are, and which figure is best. */
-import { MAX_COMPARED_HEXES } from "../../state/appState";
 import { getHomeHex } from "../../state/currentHome";
 import type { Flat } from "../../state/flats";
 import type { HexCommuteCell, HexExplanation } from "../../worker/types";
-import { tidyAreaName } from "../areaName";
+import {
+  formatLabel,
+  nameArea,
+  namePlace,
+  nameStop,
+  type AreaLabel,
+} from "../areaName";
 import type { ComparisonPanelViewState } from "./panel";
 
 /**
  * Return the minimum value across at least two valid entries when values
- * differ, so identical ties are not highlighted as a winner.
+ * differ by more than a close gap, so ties are not highlighted as winners.
  */
-export function findBestMin(values: readonly (number | null)[]): number | null {
+export function findBestMin(
+  values: readonly (number | null)[],
+  close = 0,
+): number | null {
   let count = 0;
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
@@ -22,7 +30,7 @@ export function findBestMin(values: readonly (number | null)[]): number | null {
     if (value < min) min = value;
     if (value > max) max = value;
   }
-  if (count < 2 || min >= max) {
+  if (count < 2 || max - min <= close) {
     return null;
   }
   return min;
@@ -34,28 +42,19 @@ function getAreaDisplayName(
   cell: HexCommuteCell | undefined,
   loading: boolean,
 ): string {
-  const name =
-    exp?.bestStationName?.trim() ||
-    cell?.bestStationName?.trim() ||
-    cell?.nearestStationName?.trim();
-  if (name) {
-    return tidyAreaName(name);
-  }
+  const name = nameArea(cell) ?? namePlace(hexId, exp?.bestStationName);
+  if (name) return name;
   if (exp) {
-    return "No route";
+    return exp.neighbourhood?.boroughName?.trim() || "No route";
   }
   return loading ? "Loading..." : hexId.slice(0, 9);
 }
 
-/** Count the columns, with their limit while they are only areas. */
-export function formatCompareLabel(areas: number, flats: number): string {
-  return flats === 0
-    ? `Compare (${areas}/${MAX_COMPARED_HEXES})`
-    : `Compare (${areas + flats})`;
-}
+export const formatCompareLabel = (columns: number): string =>
+  `Compare (${columns})`;
 
 /** One area or saved flat, with what is known about it so far. */
-export interface Column {
+export interface Column extends AreaLabel {
   /** Tell the columns apart, as an imported flat can have any ID. */
   readonly key: string;
   readonly hexId: string;
@@ -63,7 +62,6 @@ export interface Column {
   readonly exp: HexExplanation | undefined;
   /** The area's figures from the map, which arrive before its details. */
   readonly cell: HexCommuteCell | undefined;
-  readonly name: string;
   /** The name, with which column it is if another has the same one. */
   readonly label: string;
   readonly isRepeated: boolean;
@@ -97,16 +95,20 @@ export function getColumns(view: ComparisonPanelViewState): readonly Column[] {
     const cell = areaCell && { ...areaCell, ...own };
     const area = getAreaDisplayName(hexId, exp, cell, view.loading);
     const name = flat?.name ?? area;
+    const station =
+      cell?.bestStationName || cell?.nearestStationName || exp?.bestStationName;
     // Off the map, only what the user typed is known.
     const place = exp || cell || view.loading ? area : "Commute not known";
     const typical = areaExp ?? areaCell;
     const pending = cell || view.loading ? "\u2026" : "Unavailable";
     const key = flat ? `flat-${flat.id}` : `area-${hexId}`;
-    return { key, hexId, exp, cell, name, flat, place, typical, pending };
+    const near = flat ? undefined : nameStop(station, area);
+    return { key, hexId, exp, cell, name, near, flat, place, typical, pending };
   });
+  const labels = known.map(formatLabel);
   return known.map((column, index) => {
-    const { name } = column;
-    const isRepeated = known.filter((other) => other.name === name).length > 1;
+    const name = labels[index]!;
+    const isRepeated = labels.filter((other) => other === name).length > 1;
     const label = isRepeated ? `${name} (${index + 1} of ${known.length})` : name;
     return { ...column, label, isRepeated };
   });

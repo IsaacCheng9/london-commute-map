@@ -6,6 +6,7 @@ import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
   URL_STATE_PARAMS,
   hasUrlState,
+  nameSearch,
   parseUrlState,
   serializeUrlState,
   writeUrlState,
@@ -312,17 +313,17 @@ describe("urlState", () => {
     const spy = vi.spyOn(window.history, "replaceState");
 
     // Default state produces an empty query string, matching current location.
-    writeUrlState(createInitialAppState());
+    writeUrlState(serializeUrlState(createInitialAppState()));
     expect(spy).not.toHaveBeenCalled();
 
     const updated = withPatch({
       mode: "p50",
       maxCutoffMins: 40,
     });
-    writeUrlState(updated);
+    writeUrlState(serializeUrlState(updated));
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith(
-      null,
+      { isOwn: false },
       "",
       "/explore?mode=p50&cutoff=40#details",
     );
@@ -331,11 +332,11 @@ describe("urlState", () => {
     expect(window.location.hash).toBe("#details");
 
     // Calling again with identical state is a no-op.
-    writeUrlState(updated);
+    writeUrlState(serializeUrlState(updated));
     expect(spy).toHaveBeenCalledTimes(1);
 
     // Returning to defaults clears the query string while keeping path and hash.
-    writeUrlState(createInitialAppState());
+    writeUrlState(serializeUrlState(createInitialAppState()));
     expect(spy).toHaveBeenCalledTimes(2);
     expect(window.location.pathname).toBe("/explore");
     expect(window.location.search).toBe("");
@@ -352,8 +353,8 @@ describe("urlState", () => {
     });
     const spy = vi.spyOn(window.history, "replaceState");
 
-    writeUrlState(state);
-    writeUrlState(state);
+    writeUrlState(serializeUrlState(state));
+    writeUrlState(serializeUrlState(state));
 
     expect(spy).toHaveBeenCalledTimes(1);
     expect(window.location.search).toBe("?a=51.5138,-0.0984&al=St.%20Paul%27s");
@@ -415,9 +416,18 @@ describe("urlState", () => {
       });
 
     expect(() =>
-      writeUrlState(withPatch({ mode: "scheduled", maxCutoffMins: 45 })),
+      writeUrlState(serializeUrlState(withPatch({ mode: "scheduled", maxCutoffMins: 45 }))),
     ).not.toThrow();
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("names every workplace for a link, and no other default", () => {
+    expect(nameSearch(createInitialAppState())).toBe("?a=kings_cross");
+    const search = nameSearch(withPatch({ maxCutoffMins: 45 }));
+    expect(search).toBe("?a=kings_cross&cutoff=45");
+    expect(nameSearch(parseUrlState(search, createInitialAppState()))).toBe(search);
+    const pinA = hubToPinInput(getOfficeHub("bank_monument"));
+    expect(nameSearch(withPatch({ pinA }))).toBe("?a=bank_monument");
   });
 
   it("serializes non-default commute times as compact HHMM and omits defaults", () => {
@@ -686,12 +696,15 @@ describe("urlState", () => {
     expect(parseUrlState("?lines=maybe", base)).toEqual(base);
   });
 
-  it("round-trips cmp pinned comparison hexes, deduplicates, caps at 3, and omits when empty", () => {
+  it("round-trips cmp pinned comparison hexes, deduplicates, caps at 5, and omits when empty", () => {
     const base = createInitialAppState();
     const hex1 = latLngToCell(51.515, -0.118, 9);
     const hex2 = latLngToCell(51.5427, -0.0013, 9);
     const hex3 = latLngToCell(51.4613, -0.1145, 9);
     const hex4 = latLngToCell(51.5308, -0.1238, 9);
+    const hex5 = latLngToCell(51.3925, -0.3045, 9);
+    const hex6 = latLngToCell(51.5152, -0.3017, 9);
+    const five = [hex1, hex2, hex3, hex4, hex5];
     const res8Hex = latLngToCell(51.515, -0.118, 8);
 
     expect(serializeUrlState(base)).toBe("");
@@ -711,21 +724,21 @@ describe("urlState", () => {
       parseUrlState(`?hex=${hex1}&cmp=${hex1},${hex2},${hex3}`, base),
     ).toEqual(threeWithSelected);
 
-    // Deduplicates, filters invalid/wrong-res cells, and caps at 3.
+    // Deduplicates, filters invalid/wrong-res cells, and keeps the first 5.
     const messyParsed = parseUrlState(
-      `?cmp=${hex1},invalid,${res8Hex},${hex2},${hex1},${hex3},${hex4}`,
+      `?cmp=${hex1},invalid,${res8Hex},${hex2},${hex1},${hex3},${hex4},${hex5},${hex6}`,
       base,
     );
-    expect(messyParsed.comparedHexIds).toEqual([hex1, hex2, hex3]);
+    expect(messyParsed.comparedHexIds).toEqual(five);
 
-    // Serialization also deduplicates, filters invalid cells, and caps at 3.
+    // Serialization also deduplicates, filters invalid cells, and keeps the first 5.
     expect(
       serializeUrlState(
         withPatch({
-          comparedHexIds: [hex1, "bad", res8Hex, hex2, hex1, hex3, hex4],
+          comparedHexIds: [hex1, "bad", res8Hex, ...five, hex6],
         }),
       ),
-    ).toBe(`?cmp=${hex1},${hex2},${hex3}`);
+    ).toBe(`?cmp=${five.join(",")}`);
 
     // All-invalid or empty cmp leaves base state unchanged.
     expect(parseUrlState("?cmp=bad,000000000000000", base)).toEqual(base);

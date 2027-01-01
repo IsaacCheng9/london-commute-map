@@ -11,6 +11,7 @@ import {
   DEFAULT_SHORTLIST_WEIGHTS,
   type ShortlistWeights,
 } from "../ui/topAreas/weights";
+import type { NearStations } from "../worker/nearStations";
 import {
   DEFAULT_ACCESS_MODE,
   DEFAULT_COMMUTE_TIMES,
@@ -25,6 +26,7 @@ import {
   type EngineSource,
   type HexCommuteCell,
   type HexExplanation,
+  type LoadFailure,
   type MaxChanges,
   type PinInput,
   type ReliabilityMode,
@@ -35,7 +37,9 @@ import {
   type WeekdayTrip,
 } from "../worker/types";
 
-export const MAX_COMPARED_HEXES = 3;
+export const MAX_COMPARED_HEXES = 5;
+/** What fits across a phone. A link can bring more, which then scroll. */
+export const MAX_COMPARED_ON_PHONES = 3;
 export const MAX_QUICK_TRIP_PLACES = 3;
 export const MAX_QUICK_TRIP_NAME_LENGTH = 30;
 
@@ -70,15 +74,23 @@ export interface AppState {
   readonly hasHighSpeed: boolean;
   readonly hasCrime: boolean;
   readonly busesReady: boolean;
-  readonly busesLoading: boolean;
+  /** Whether the map's times still lack the buses, or always will. */
+  readonly busTimes?: "adding" | "failed";
   readonly includeBuses: boolean;
   readonly includeHighSpeed: boolean;
   readonly maxRentGbp: number;
   readonly rentBedrooms: RentBedroomBand;
   readonly maxCrimePer1k: number | null;
   readonly areaLimits: AreaLimits;
+  /**
+   * Whether the budget also covers council tax and travel. It can be on without
+   * a limit, as someone may tick it first, and is always on with a total limit.
+   */
+  readonly isTotalBudget: boolean;
   /** Undefined while loading, or null if the data has no such figures. */
   readonly areaFigures?: AreaFigures | null;
+  /** Undefined while loading, or if the data can't say. */
+  readonly nearStations?: NearStations;
   /** Undefined unless a total cost is needed and has been worked out. */
   readonly areaTravel?: AreaTravel;
   readonly schoolKey: SchoolKey;
@@ -105,6 +117,8 @@ export interface AppState {
   readonly comparedExplanations: Readonly<Record<string, HexExplanation>>;
   readonly comparisonOpen: boolean;
   readonly engineSource: EngineSource;
+  /** Why the figures are made up, if someone chose that over no map. */
+  readonly loadFailure?: LoadFailure;
   readonly computeMs: number;
   readonly routingError?: string;
   readonly snapshotNotice?: string;
@@ -116,6 +130,13 @@ export interface AppState {
   readonly loading: boolean;
   readonly mobileSheetExpanded: boolean;
 }
+
+/** Return whether the times on the map may change once buses are added. */
+export const areBusesComing = (state: AppState): boolean =>
+  state.busTimes === "adding" && state.includeBuses;
+
+/** Say so, in the map key or in the details of an open area. */
+export const ADDING_BUSES = "Adding buses\u2026 times may change";
 
 export function createInitialAppState(): AppState {
   return {
@@ -134,13 +155,13 @@ export function createInitialAppState(): AppState {
     hasHighSpeed: false,
     hasCrime: true,
     busesReady: false,
-    busesLoading: false,
     includeBuses: true,
     includeHighSpeed: true,
     maxRentGbp: 4000,
     rentBedrooms: DEFAULT_RENT_BEDROOM_BAND,
     maxCrimePer1k: null,
     areaLimits: {},
+    isTotalBudget: false,
     schoolKey: DEFAULT_SCHOOL_KEY,
     officeDays: DEFAULT_OFFICE_DAYS,
     railcard: DEFAULT_RAILCARD,
@@ -160,7 +181,8 @@ export function createInitialAppState(): AppState {
     comparedHexIds: [],
     comparedExplanations: {},
     comparisonOpen: false,
-    engineSource: "demo",
+    // Only say that figures are made up once the worker has said so.
+    engineSource: "wasm",
     computeMs: 0,
     resolvedPinA: null,
     resolvedPinB: null,

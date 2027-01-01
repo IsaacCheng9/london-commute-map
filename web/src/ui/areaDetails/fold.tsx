@@ -15,7 +15,9 @@ export interface Section {
   readonly line?: string;
   /** Show a key figure or status in the heading, open or closed. */
   readonly value?: string;
-  /** Say how often trains run, in a second line below the first. */
+  /** Show that figure or status as a warning. */
+  readonly isWarning?: boolean;
+  /** Say how often trains run, in a second line while the section is closed. */
   readonly frequency?: string;
   /** Explain the figures behind an 'i' in the heading. */
   readonly note?: string;
@@ -85,7 +87,11 @@ export function Fold({
   const minHeight = (isLoading && lastHeights.get(key)) || undefined;
   return (
     <details
-      className={classNames("fold", sections && "fold--group")}
+      className={classNames(
+        "fold",
+        sections && "fold--group",
+        section.isWarning && "fold--warning",
+      )}
       data-section={key}
       open={isOpen}
       // The browser opens it, and says so afterwards. React also calls this

@@ -8,6 +8,11 @@ import {
   type AreaFigures,
   type SchoolKey,
 } from "../worker/types";
+import { SCALES } from "./figureScales";
+
+// Only praise a figure with a blue or green dot, or warn of one with an orange
+// or red one, as area details show both.
+const { green, no2, noise, walk } = SCALES;
 
 interface Column {
   /** One figure for each area, where the lowest is best unless it says so. */
@@ -56,12 +61,12 @@ export const getWords = (
 /** Turn 'a park' into 'park', for lists such as 'no park or gym'. */
 export const dropArticle = (words: string): string => words.replace(/^an? /, "");
 
-const walk = (values: Uint8Array | undefined): Column | undefined =>
+const findWalk = (values: Uint8Array | undefined): Column | undefined =>
   values && { values, tooFar: TOO_FAR };
 
-/** Describe the walk to a place: at most 10 minutes is close, 25 is long. */
+/** Call a walk close where its dot is blue or green, and long from 25 minutes. */
 const walkTo = (words: Claim["words"]) => ({
-  good: { form: "near", words, limit: 10 } as const,
+  good: { form: "near", words, limit: walk.starts[1] - 1 } as const,
   bad: { form: "far", words, limit: 25 } as const,
 });
 
@@ -89,8 +94,8 @@ export const ASPECTS = {
     find: ({ noiseDb: values }) => values && { values, unknown: 255 },
     // Match the Low and High that area details show. Don't say quiet, as they
     // leave out aircraft.
-    good: { form: "little", words: "road or rail noise", limit: 54 },
-    bad: { form: "plain", words: "noisy roads or railways", limit: 60 },
+    good: { form: "little", words: "road or rail noise", limit: noise.starts[1] - 1 },
+    bad: { form: "plain", words: "noisy roads or railways", limit: noise.starts[3] },
     figure: {
       name: "noise",
       format: (db) => (db === 0 ? "under 40 dB" : `${db} dB`),
@@ -99,9 +104,8 @@ export const ASPECTS = {
   air: {
     label: "Clean air",
     find: ({ no2Ugm3X10: values }) => values && { values, unknown: 0 },
-    // The World Health Organization's guideline is 10.
-    good: { form: "plain", words: "clean air", limit: 100 },
-    bad: { form: "compared", words: "more air pollution", limit: 101 },
+    good: { form: "plain", words: "clean air", limit: no2.starts[1] - 1 },
+    bad: { form: "compared", words: "more air pollution", limit: no2.starts[2] },
     figure: {
       name: "air quality",
       format: (tenths) => `NO\u2082 ${tenths / 10} \u00b5g/m\u00b3`,
@@ -111,32 +115,32 @@ export const ASPECTS = {
     label: "Green space",
     find: ({ greenSpacePct: values }) =>
       values && { values, unknown: 255, moreIsBetter: true },
-    good: { form: "plain", words: "lots of green space", limit: 20 },
+    good: { form: "plain", words: "lots of green space", limit: green.starts[0] },
     // Say public, as such an area can still be surrounded by farmland.
-    bad: { form: "little", words: "public green space", limit: 5 },
+    bad: { form: "little", words: "public green space", limit: green.starts[3] },
     figure: { name: "green space", format: (pct) => `${pct}% green space` },
   },
   parks: {
     label: "Park",
-    find: (figures) => walk(figures.parkWalkMins),
+    find: (figures) => findWalk(figures.parkWalkMins),
     ...walkTo("a park"),
   },
   schools: {
     label: "School",
     find: ({ schoolWalkMins }, school) => {
       const key = findSchoolKey(schoolWalkMins, school);
-      return key && walk(schoolWalkMins[key]);
+      return key && findWalk(schoolWalkMins[key]);
     },
     ...walkTo(describeSchoolKind),
   },
   supermarket: {
     label: "Supermarket",
-    find: (figures) => walk(figures.supermarketWalkMins),
+    find: (figures) => findWalk(figures.supermarketWalkMins),
     ...walkTo("a supermarket"),
   },
   gym: {
     label: "Gym",
-    find: (figures) => walk(figures.gymWalkMins),
+    find: (figures) => findWalk(figures.gymWalkMins),
     ...walkTo("a gym"),
   },
 } as const satisfies Readonly<Record<string, Aspect>>;

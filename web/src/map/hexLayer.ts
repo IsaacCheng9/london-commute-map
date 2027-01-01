@@ -11,6 +11,12 @@ import {
 } from "../worker/types";
 import { isAspect, type AspectKey } from "./areaAspects";
 import { ASPECT_SCALES } from "./aspectScales";
+import {
+  SCALES,
+  STEP_COLOURS,
+  labelSteps,
+  type FigureScale,
+} from "./figureScales";
 
 export type MapOverlayMode =
   | "commute"
@@ -75,9 +81,8 @@ export const meetsOtherLimits = (
 export interface HexFeatureProperties {
   readonly h3Index: string;
   readonly activeMins: number;
-  readonly reachable: boolean;
-  readonly withinBudget: boolean;
-  readonly withinAreaLimits: boolean;
+  /** Whether the area meets every limit, as the count of areas that fit does. */
+  readonly fits: boolean;
   readonly scheduledMins: number;
   readonly p50Mins: number;
   readonly p90Mins: number;
@@ -103,9 +108,7 @@ export interface HexFeatureProperties {
 /** Figures that decide a hexagon's colours, which the map keeps for each one. */
 export const HEX_COLOUR_KEYS = [
   "activeMins",
-  "reachable",
-  "withinBudget",
-  "withinAreaLimits",
+  "fits",
   "fragilityMins",
   "medianRentGbp",
   "totalGbp",
@@ -149,11 +152,12 @@ export function buildHexProperties(
 
   return cells.map((cell) => {
     const active = getModeMinutes(cell, options.mode);
-    const reachable = active !== null && active <= options.maxCutoffMins;
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
-    const withinAreaLimits = meetsOtherLimits(cell, options);
-    const withinBudget =
-      isWithinRentBudget(activeRentGbp, options.maxRentGbp) && withinAreaLimits;
+    const fits =
+      active !== null &&
+      active <= options.maxCutoffMins &&
+      isWithinRentBudget(activeRentGbp, options.maxRentGbp) &&
+      meetsOtherLimits(cell, options);
     const fragilityMins =
       cell.scheduledMins !== null && cell.p90Mins !== null
         ? Math.max(0, cell.p90Mins - cell.scheduledMins)
@@ -162,9 +166,7 @@ export function buildHexProperties(
     return {
       h3Index: cell.h3Index,
       activeMins: active ?? -1,
-      reachable,
-      withinBudget,
-      withinAreaLimits,
+      fits,
       scheduledMins: cell.scheduledMins ?? -1,
       p50Mins: cell.p50Mins ?? -1,
       p90Mins: cell.p90Mins ?? -1,
@@ -179,8 +181,9 @@ export function buildHexProperties(
       crimeRatePer1k: cell.crimeRatePer1k ?? 0,
       aspect: options.readAspect?.(cell.h3Index),
       schoolKey: options.schoolKey,
-      bestStationName: cell.bestStationName,
-      walkMins: cell.walkMins,
+      // The engine gives the map only the nearest station, not the route's.
+      bestStationName: cell.bestStationName || cell.nearestStationName,
+      walkMins: cell.walkMins ?? cell.nearestStationMins,
       ...(cell.accessMode ? { accessMode: cell.accessMode } : {}),
       pinAMins: cell.pinAMins ?? -1,
       pinBMins: cell.pinBMins ?? -1,
@@ -223,6 +226,8 @@ export function computeReachabilitySummary(
   };
 }
 
+const [BEST, GOOD, MIDDLE, POOR, WORST] = STEP_COLOURS;
+
 interface CommuteRampStop {
   readonly minutes: number;
   readonly color: string;
@@ -234,14 +239,14 @@ interface CommuteRampStop {
  * without a legendLabel extend the map ramp beyond the legend ticks.
  */
 const COMMUTE_RAMP_STOPS: readonly CommuteRampStop[] = [
-  { minutes: 5, color: "#0c3c78" },
-  { minutes: 15, color: "#0f6ea8", legendLabel: "15 min" },
-  { minutes: 30, color: "#3ab05b", legendLabel: "30 min" },
-  { minutes: 45, color: "#eab932", legendLabel: "45 min" },
-  { minutes: 60, color: "#e87030", legendLabel: "60 min" },
-  { minutes: 75, color: "#c23232", legendLabel: "75+ min" },
-  { minutes: 90, color: "#7c1d2e" },
-  { minutes: 120, color: "#3d0f2b" },
+  { minutes: 5, color: "#0f3268" },
+  { minutes: 15, color: BEST, legendLabel: "15 min" },
+  { minutes: 30, color: GOOD, legendLabel: "30 min" },
+  { minutes: 45, color: MIDDLE, legendLabel: "45 min" },
+  { minutes: 60, color: POOR, legendLabel: "60 min" },
+  { minutes: 75, color: WORST, legendLabel: "75+ min" },
+  { minutes: 90, color: "#660f26" },
+  { minutes: 120, color: "#380c26" },
 ];
 
 export const COMMUTE_LEGEND_STOPS: readonly {
@@ -258,7 +263,7 @@ export interface HexFillStyle {
 }
 
 const LIGHT_OUTLINE = "rgba(255, 255, 255, 0.28)";
-const REACHABLE_OPACITY = {
+export const REACHABLE_OPACITY = {
   commute: 0.74,
   rent: 0.8,
   total: 0.8,
@@ -266,17 +271,14 @@ const REACHABLE_OPACITY = {
   fragility: 0.78,
 } as const;
 
+/** Dark enough to stand out from every map colour without relying on hue. */
+export const FIT_LINE_COLOUR = "#393e43";
+
 /**
- * Reduce fill opacity for routable cells beyond the active commute cutoff so
- * the isochrone boundary stays clear while preserving the colour ramp.
+ * Keep the colours of areas outside a limit, as they show how far over it each
+ * one is, but faint enough that the areas that fit stand out.
  */
-export const BEYOND_CUTOFF_OPACITY = {
-  commute: 0.42,
-  rent: 0.44,
-  total: 0.44,
-  crime: 0.44,
-  fragility: 0.44,
-} as const;
+export const OUTSIDE_OPACITY = 0.2;
 
 /**
  * Style cells without a route. The dark outline separates them from the ramps
@@ -288,53 +290,31 @@ export const UNREACHABLE_FILL: HexFillStyle = {
   outline: "#475569",
 };
 
-/** Style routable cells that a rent, crime or area filter excludes. */
-export const RENT_EXCLUDED_FILL: HexFillStyle = {
-  color: "#64748b",
-  opacity: 0.16,
-  outline: LIGHT_OUTLINE,
-};
-
-/** Style routable cells without a rent in the rent overlay. */
+/**
+ * Style routable cells without the figure that the map shows. It is much paler
+ * than the blend from blue to green, which a darker purple looks like to
+ * colour-blind people. Areas outside a limit don't fade, as a fainter purple
+ * comes close to the colour for areas outside the limits.
+ */
 export const NO_RENT_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.rent,
+  color: "#d6c1ff",
+  opacity: 0.85,
   outline: LIGHT_OUTLINE,
 };
-
-/** Style routable cells in the total cost overlay when a part is not known. */
-export const NO_TOTAL_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.total,
-  outline: LIGHT_OUTLINE,
-};
-
-/** Style routable cells without crime data in the crime overlay. */
-export const NO_CRIME_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.crime,
-  outline: LIGHT_OUTLINE,
-};
-
-/** Style routable cells without a figure for the chosen aspect. */
-export const NO_ASPECT_FILL = NO_CRIME_FILL;
-
-/** Style routable cells without P90-Scheduled spread in the fragility overlay. */
-export const NO_FRAGILITY_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.fragility,
-  outline: LIGHT_OUTLINE,
-};
+export const NO_TOTAL_FILL = NO_RENT_FILL;
+export const NO_CRIME_FILL = NO_RENT_FILL;
+export const NO_ASPECT_FILL = NO_RENT_FILL;
+export const NO_FRAGILITY_FILL = NO_RENT_FILL;
 
 export const RENT_LEGEND_STOPS: readonly {
   readonly label: string;
   readonly color: string;
 }[] = [
-  { label: "\u00a31.3k", color: "#1d7874" },
-  { label: "\u00a31.8k", color: "#679e89" },
-  { label: "\u00a32.3k", color: "#e9be6c" },
-  { label: "\u00a32.8k", color: "#df6b4c" },
-  { label: "\u00a33.3k+", color: "#8c2345" },
+  { label: "\u00a31.3k", color: BEST },
+  { label: "\u00a31.8k", color: GOOD },
+  { label: "\u00a32.3k", color: MIDDLE },
+  { label: "\u00a32.8k", color: POOR },
+  { label: "\u00a33.3k+", color: WORST },
 ];
 
 /**
@@ -342,11 +322,11 @@ export const RENT_LEGEND_STOPS: readonly {
  * one-bedroom areas to the dearest twentieth of three-bedroom ones.
  */
 const TOTAL_RAMP_STOPS = [
-  { gbp: 1700, color: "#1d7874", label: "\u00a31.7k" },
-  { gbp: 2000, color: "#679e89", label: "\u00a32k" },
-  { gbp: 2400, color: "#e9be6c", label: "\u00a32.4k" },
-  { gbp: 2900, color: "#df6b4c", label: "\u00a32.9k" },
-  { gbp: 3500, color: "#8c2345", label: "\u00a33.5k+" },
+  { gbp: 1700, color: BEST, label: "\u00a31.7k" },
+  { gbp: 2000, color: GOOD, label: "\u00a32k" },
+  { gbp: 2400, color: MIDDLE, label: "\u00a32.4k" },
+  { gbp: 2900, color: POOR, label: "\u00a32.9k" },
+  { gbp: 3500, color: WORST, label: "\u00a33.5k+" },
 ] as const;
 
 export const TOTAL_LEGEND_STOPS: readonly {
@@ -354,35 +334,34 @@ export const TOTAL_LEGEND_STOPS: readonly {
   readonly color: string;
 }[] = TOTAL_RAMP_STOPS;
 
-interface CrimeRampStop {
-  readonly ratePer1k: number;
-  readonly color: string;
-  readonly legendLabel: string;
-}
+const pairWithColours = (labels: readonly string[]) =>
+  labels.map((label, i) => ({ label, color: STEP_COLOURS[i]! }));
 
-const CRIME_RAMP_STOPS: readonly CrimeRampStop[] = [
-  { ratePer1k: 25, color: "#2b83ba", legendLabel: "25" },
-  { ratePer1k: 50, color: "#4ba39a", legendLabel: "50" },
-  { ratePer1k: 80, color: "#f3a94c", legendLabel: "80" },
-  { ratePer1k: 115, color: "#d73027", legendLabel: "115" },
-  { ratePer1k: 160, color: "#7a0177", legendLabel: "160+" },
-];
+export const CRIME_LEGEND_STOPS = pairWithColours(labelSteps(SCALES.crime));
 
-export const CRIME_LEGEND_STOPS: readonly {
-  readonly label: string;
-  readonly color: string;
-}[] = CRIME_RAMP_STOPS.map((stop) => ({
-  label: stop.legendLabel,
-  color: stop.color,
-}));
-
-/** Reuse the crime colours, the clearest here to people who are colour-blind. */
 export const getAspectLegendStops = (key: AspectKey) =>
-  ASPECT_SCALES[key].stops.map(([value, label], i) => ({
-    value,
-    label,
-    color: CRIME_RAMP_STOPS[i]!.color,
-  }));
+  pairWithColours(ASPECT_SCALES[key].labels);
+
+/**
+ * Give each step one colour, without blending, so that an area looks the same
+ * as the dot in its details.
+ */
+function colourSteps(
+  { starts, moreIsBetter }: FigureScale,
+  input: ExpressionSpecification,
+): ExpressionSpecification {
+  const [first, ...rest] = moreIsBetter
+    ? [...STEP_COLOURS].reverse()
+    : STEP_COLOURS;
+  // The map needs these to rise, but the best figure can be the highest.
+  const rising = moreIsBetter ? [...starts].reverse() : starts;
+  return [
+    "step",
+    input,
+    first,
+    ...rising.flatMap((start, i) => [start, rest[i]]),
+  ] as ExpressionSpecification;
+}
 
 interface FragilityRampStop {
   readonly mins: number;
@@ -391,11 +370,11 @@ interface FragilityRampStop {
 }
 
 const FRAGILITY_RAMP_STOPS: readonly FragilityRampStop[] = [
-  { mins: 0, color: "#2a9d8f", legendLabel: "0 min" },
-  { mins: 5, color: "#74b47e", legendLabel: "5 min" },
-  { mins: 10, color: "#e6b34a", legendLabel: "10 min" },
-  { mins: 15, color: "#e76f51", legendLabel: "15 min" },
-  { mins: 25, color: "#9b1d36", legendLabel: "25+ min" },
+  { mins: 0, color: BEST, legendLabel: "0 min" },
+  { mins: 5, color: GOOD, legendLabel: "5 min" },
+  { mins: 10, color: MIDDLE, legendLabel: "10 min" },
+  { mins: 15, color: POOR, legendLabel: "15 min" },
+  { mins: 25, color: WORST, legendLabel: "25+ min" },
 ];
 
 export const FRAGILITY_LEGEND_STOPS: readonly {
@@ -425,6 +404,7 @@ const unlessHidden = (
 
 /** Tell which areas lack the figure that a colour shows. */
 const MISSING: Readonly<Record<string, ExpressionSpecification>> = {
+  rent: ["==", figure("medianRentGbp"), 0],
   crime: ["==", figure("crimeRatePer1k"), 0],
   total: ["==", figure("totalGbp"), 0],
   fragility: ["<", figure("fragilityMins"), 0],
@@ -434,7 +414,6 @@ const MISSING: Readonly<Record<string, ExpressionSpecification>> = {
 interface HexStateValues {
   readonly unreachable: ExpressionSpecification | string | number;
   readonly noData: ExpressionSpecification | string | number;
-  readonly rentExcluded: ExpressionSpecification | string | number;
   readonly routable: ExpressionSpecification | string | number;
 }
 
@@ -446,27 +425,11 @@ function matchHexState(
   overlayMode: MapOverlayMode,
   values: HexStateValues,
 ): ExpressionSpecification {
-  if (overlayMode === "rent") {
-    return [
-      "case",
-      IS_UNREACHABLE,
-      values.unreachable,
-      ["!", figure("withinAreaLimits")],
-      values.rentExcluded,
-      ["==", figure("medianRentGbp"), 0],
-      values.noData,
-      ["!", figure("withinBudget")],
-      values.rentExcluded,
-      values.routable,
-    ] as ExpressionSpecification;
-  }
   const isMissing = MISSING[isAspect(overlayMode) ? "aspect" : overlayMode];
   return [
     "case",
     IS_UNREACHABLE,
     values.unreachable,
-    ["!", figure("withinBudget")],
-    values.rentExcluded,
     ...(isMissing ? [isMissing, values.noData] : []),
     values.routable,
   ] as ExpressionSpecification;
@@ -486,38 +449,25 @@ export function getHexFillColorExpression(
     ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
   ] as ExpressionSpecification;
   const ramp: ExpressionSpecification = isAspect(overlayMode)
-    ? ([
-        "interpolate",
-        ["linear"],
-        figure("aspect"),
-        // The map needs these to rise, but the best figure can be the highest.
-        ...getAspectLegendStops(overlayMode)
-          .sort((a, b) => a.value - b.value)
-          .flatMap((stop) => [stop.value, stop.color]),
-      ] as ExpressionSpecification)
+    ? colourSteps(ASPECT_SCALES[overlayMode].scale, figure("aspect"))
     : overlayMode === "rent"
       ? [
           "interpolate",
           ["linear"],
           figure("medianRentGbp"),
           1250,
-          "#1d7874",
+          BEST,
           1750,
-          "#679e89",
+          GOOD,
           2250,
-          "#e9be6c",
+          MIDDLE,
           2750,
-          "#df6b4c",
+          POOR,
           3350,
-          "#8c2345",
+          WORST,
         ]
       : overlayMode === "crime"
-        ? ([
-            "interpolate",
-            ["linear"],
-            figure("crimeRatePer1k"),
-            ...CRIME_RAMP_STOPS.flatMap((stop) => [stop.ratePer1k, stop.color]),
-          ] as ExpressionSpecification)
+        ? colourSteps(SCALES.crime, figure("crimeRatePer1k"))
         : overlayMode === "fragility"
           ? ([
               "interpolate",
@@ -544,40 +494,24 @@ export function getHexFillColorExpression(
             : commuteRamp;
   const color = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.color,
-    noData:
-      overlayMode === "crime" || isAspect(overlayMode)
-        ? NO_CRIME_FILL.color
-        : overlayMode === "fragility"
-          ? NO_FRAGILITY_FILL.color
-          : overlayMode === "total"
-            ? NO_TOTAL_FILL.color
-            : NO_RENT_FILL.color,
-    rentExcluded: RENT_EXCLUDED_FILL.color,
+    noData: NO_RENT_FILL.color,
     routable: ramp,
   });
   return unlessHidden("transparent", color);
 }
 
 /**
- * Build the MapLibre fill-opacity expression that keeps within-cutoff hexes
- * vivid, dims routable hexes beyond the cutoff, and mutes unreachable and
- * excluded hexes.
+ * Build the MapLibre fill-opacity expression that keeps hexes within every
+ * limit vivid, and makes the rest pale.
  */
 export function getHexFillOpacityExpression(
   overlayMode: MapOverlayMode,
 ): ExpressionSpecification {
   const look = isAspect(overlayMode) ? "crime" : overlayMode;
-  const routableOpacity: ExpressionSpecification = [
-    "case",
-    figure("reachable"),
-    REACHABLE_OPACITY[look],
-    BEYOND_CUTOFF_OPACITY[look],
-  ];
   const opacity = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.opacity,
-    noData: routableOpacity,
-    rentExcluded: RENT_EXCLUDED_FILL.opacity,
-    routable: routableOpacity,
+    noData: NO_RENT_FILL.opacity,
+    routable: ["case", figure("fits"), REACHABLE_OPACITY[look], OUTSIDE_OPACITY],
   });
   return unlessHidden(0, opacity);
 }

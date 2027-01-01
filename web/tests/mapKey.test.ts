@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import { notes } from "../src/ui/figureInfo";
 import { createMapKey } from "../src/ui/mapKey";
 import { noiseNote } from "../src/ui/noiseFlood";
-import type { HexCommuteCell, SchoolKey } from "../src/worker/types";
+import {
+  SCHOOL_KEYS,
+  type HexCommuteCell,
+  type SchoolKey,
+} from "../src/worker/types";
 import { readStylesCss } from "./readStylesCss";
 
+const DAY = 'select[aria-label="Kind of day"]';
 const HINT = "Choose any area on the map to see its details.";
-const summary = { reachableHexes: 1420 } as ReachabilitySummary;
 const loaded: AppState = {
   ...createInitialAppState(),
   loading: false,
@@ -21,20 +24,21 @@ function mount() {
   document.body.append(root);
   const onColour = vi.fn();
   const onDay = vi.fn();
-  const key = createMapKey(root, onColour, onDay);
+  const onSchool = vi.fn();
+  const key = createMapKey(root, onColour, onDay, onSchool);
   const show = (
     change: Partial<AppState> = {},
     {
-      count = summary.reachableHexes,
       totalsDrawn = true,
       lacksFigures = false,
       drawnMode = change.mode ?? loaded.mode,
+      hasOutside = false,
+      isOutlined = false,
     } = {},
   ) =>
     key.update(
       { ...loaded, ...change },
-      { ...summary, reachableHexes: count },
-      { totalsDrawn, drawnMode, lacksFigures },
+      { totalsDrawn, drawnMode, lacksFigures, hasOutside, isOutlined },
     );
   show();
   const el = <T extends HTMLElement>(selector: string) =>
@@ -43,6 +47,7 @@ function mount() {
     root,
     onColour,
     onDay,
+    onSchool,
     show,
     el,
     text: (selector: string) => el(selector).textContent,
@@ -141,20 +146,45 @@ it("turns off a colour that the data cannot answer, and says why", () => {
   expect(option("schools").disabled).toBe(true);
 });
 
-it("names the kind of school that the map shows", () => {
-  const { show, text } = mount();
-  const title = (schoolWalkMins: object, schoolKey: SchoolKey) => {
+it("offers the kinds of school that the data has", () => {
+  const { root, onSchool, show, text } = mount();
+  const menus = (schoolWalkMins: object, schoolKey: SchoolKey) => {
     const areaFigures = { h3Indexes: ["a"], schoolWalkMins };
     show({ overlayMode: "schools", schoolKey, areaFigures });
-    return text("h2");
+    return [...root.querySelectorAll<HTMLSelectElement>(".map-key__row select")]
+      .filter((menu) => !menu.hidden)
+      .map((menu) => [
+        menu.getAttribute("aria-label"),
+        menu.selectedOptions[0]!.text,
+        menu.options.length,
+      ]);
   };
-  const good_any = Uint8Array.of(4);
-  expect(title({ good_any, outstanding_primary: good_any }, "outstanding_primary")).toBe(
-    "Walk to the nearest school (Outstanding, primary)",
-  );
-  expect(title({ good_any }, "outstanding_primary")).toBe(
-    "Walk to the nearest school (Good+)",
-  );
+  const mins = Uint8Array.of(4);
+  const all = Object.fromEntries(SCHOOL_KEYS.map((key) => [key, mins]));
+  expect(menus(all, "outstanding_primary")).toEqual([
+    ["Minimum rating", "Outstanding only", 3],
+    ["Type of school", "Primary", 3],
+  ]);
+  expect(text("h2")).toBe("Walk to the nearest school");
+
+  // Change one half of the choice, and keep the other.
+  const choose = (name: string, value: string) => {
+    const menu = root.querySelector<HTMLSelectElement>(`[aria-label="${name}"]`)!;
+    menu.value = value;
+    menu.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  choose("Minimum rating", "expected");
+  expect(onSchool).toHaveBeenLastCalledWith("expected_primary");
+  choose("Type of school", "any");
+  expect(onSchool).toHaveBeenLastCalledWith("outstanding_any");
+
+  // Older data shows what it has, whatever was asked for.
+  expect(menus({ good_any: mins }, "outstanding_primary")).toEqual([
+    ["Minimum rating", "Good or better", 1],
+    ["Type of school", "Primary or secondary", 1],
+  ]);
+  show({ overlayMode: "parks" });
+  expect(root.querySelector('[aria-label="Minimum rating"]')).toBeNull();
 });
 
 it.each([
@@ -209,39 +239,79 @@ it.each([
     expect(info.getAttribute("aria-label")).toBe(`Explain ${title}`);
     expect(info.getAttribute("aria-description")).toBe(note);
     // The day is about times, so leave it out when the colours are not.
-    expect(el(".map-key__day").hidden).toBe(note !== notes.commute);
+    expect(el(DAY).hidden).toBe(note !== notes.commute);
   },
 );
+
+it("hides the day's words with its menu", async () => {
+  const style = document.createElement("style");
+  // The print styles hide more, and come after the rest.
+  style.textContent = (await readStylesCss()).split("@media print")[0]!;
+  document.head.append(style);
+  const { show, el } = mount();
+  const display = () => getComputedStyle(el(DAY).parentElement!).display;
+  expect(display()).not.toBe("none");
+  show({ overlayMode: "schools" });
+  expect(display()).toBe("none");
+  style.remove();
+});
 
 it("shows each scale, with only the greys that the map can have", () => {
   const { show, text, scale } = mount();
   const keys = () => text(".legend-keys");
   show({ overlayMode: "crime" });
-  expect(scale()).toEqual(["25", "50", "80", "115", "160+"]);
-  expect(keys()).toBe("No route in timeNo crime figure");
-  show({ overlayMode: "crime", maxRentGbp: 2000 });
-  expect(keys()).toBe("No route in timeNo crime figureOutside your limits");
-  // A crime limit also leaves out areas without a figure.
+  expect(scale()).toEqual([
+    "0\u201340",
+    "40\u201360",
+    "60\u201380",
+    "80\u2013110",
+    "110+",
+  ]);
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNo crime figure");
   show({ overlayMode: "crime", maxCrimePer1k: 80 });
-  expect(keys()).toBe("No route in timeOutside your limits");
-  show({ overlayMode: "rent", hasCrime: false, maxCrimePer1k: 80 });
-  expect(keys()).toBe("No route in timeNo rent figure");
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNo crime figure");
+  show({ overlayMode: "rent" });
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNo rent figure");
   show({ overlayMode: "total" });
-  expect(keys()).toBe("No route in timeTotal not known");
-  show({ overlayMode: "fragility", maxRentGbp: 2000 });
+  expect(keys()).toBe("No route in timeNo homes or station nearbyTotal not known");
+  show({ overlayMode: "fragility" });
   expect(scale()).toEqual(["0 min", "5 min", "10 min", "15 min", "25+ min"]);
-  expect(keys()).toBe("No route in timeNot knownOutside your limits");
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNot known");
   show({ overlayMode: "air" });
-  expect(scale()).toEqual(["10", "14", "18", "22", "26+"]);
-  expect(keys()).toBe("No route in time");
+  expect(scale()).toEqual([
+    "0\u20138",
+    "8\u201310",
+    "10\u201315",
+    "15\u201320",
+    "20+",
+  ]);
+  expect(keys()).toBe("No route in timeNo homes or station nearby");
   show({ overlayMode: "quiet" });
-  expect(scale()).toEqual(["45 dB", "50 dB", "55 dB", "60 dB", "65+ dB"]);
+  expect(scale()).toEqual([
+    "0\u201346 dB",
+    "47\u201350 dB",
+    "51\u201354 dB",
+    "55\u201359 dB",
+    "60+ dB",
+  ]);
   // More green space is better, so its scale starts from the highest.
   show({ overlayMode: "green" });
-  expect(scale()).toEqual(["40%+", "20%", "10%", "5%", "0\u20132%"]);
+  expect(scale()).toEqual([
+    "20%+",
+    "15\u201319%",
+    "10\u201314%",
+    "5\u20139%",
+    "0\u20134%",
+  ]);
   show({ overlayMode: "supermarket" });
-  expect(scale()).toEqual(["5 min", "10 min", "15 min", "20 min", "30+ min"]);
-  expect(keys()).toBe("No route in time");
+  expect(scale()).toEqual([
+    "0\u20135 min",
+    "6\u201310 min",
+    "11\u201320 min",
+    "21\u201330 min",
+    "31+ min",
+  ]);
+  expect(keys()).toBe("No route in timeNo homes or station nearby");
   // Name a gap in the figures only while the map shows one.
   for (const [overlayMode, missing] of [
     ["quiet", "Noise not known"],
@@ -250,8 +320,27 @@ it("shows each scale, with only the greys that the map can have", () => {
     ["supermarket", "Walk not known"],
   ] as const) {
     show({ overlayMode }, { lacksFigures: true });
-    expect(keys()).toBe(`No route in time${missing}`);
+    expect(keys()).toBe(`No route in timeNo homes or station nearby${missing}`);
   }
+});
+
+it("explains the line and the paler colours only while the map has them", () => {
+  const { show, el, text } = mount();
+  const keys = () => text(".legend-keys");
+  show({ overlayMode: "rent", maxRentGbp: 1500 });
+  expect(keys()).not.toMatch(/Fits|Outside/);
+  show({ overlayMode: "rent" }, { hasOutside: true });
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNo rent figureOutside your limits");
+  const drawn = { hasOutside: true, isOutlined: true };
+  show({ overlayMode: "rent", maxRentGbp: 1500 }, drawn);
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNo rent figureFitsOutside your limits");
+
+  const bar = () => el(".legend-bar").style.background;
+  show({ maxCutoffMins: 45 }, drawn);
+  expect(bar()).toMatch(/0\) 50%.* 50%/);
+  // Only the commute scale can show where its own limit is.
+  show({ overlayMode: "rent", maxCutoffMins: 45 }, drawn);
+  expect(bar()).not.toContain("50%");
 });
 
 it("matches the map, which shows commutes until the totals are ready", () => {
@@ -259,31 +348,28 @@ it("matches the map, which shows commutes until the totals are ready", () => {
   show({ overlayMode: "total" }, { totalsDrawn: false });
   expect(button("total").getAttribute("aria-pressed")).toBe("true");
   expect(text("h2")).toBe("Time to King's Cross");
-  expect(el(".map-key__day").hidden).toBe(false);
-  expect(text(".map-key__line")).toBe("Updating\u2026");
+  expect(el(DAY).hidden).toBe(false);
+  expect(text(".legend-keys")).toMatch(/Updating\u2026$/);
   // Some data has no council tax, so no totals are on their way.
   const areaFigures = { ...loaded.areaFigures!, councilTaxBandDGbp: undefined };
   show({ overlayMode: "total", areaFigures }, { totalsDrawn: false });
-  expect(text(".map-key__line")).toBe(HINT);
+  expect(text(".legend-keys")).not.toContain("Updating");
 });
 
-it("describes the old kind of day until the map shows the new one", () => {
+it("says it is updating until the map shows the new one", () => {
   const { show, text, el } = mount();
-  const day = el<HTMLSelectElement>(".map-key__day");
+  const day = el<HTMLSelectElement>(DAY);
   show({ mode: "scheduled" }, { drawnMode: "p90" });
   // The menu keeps the choice, so that arrow keys carry on from it.
   expect(day.value).toBe("scheduled");
-  expect(text(".legend-keys")).toContain("9 in 10 journeys are quicker.");
-  expect(text(".map-key__line")).toBe("Updating\u2026");
+  expect(text(".legend-keys")).toMatch(/Updating\u2026$/);
   show({ mode: "scheduled" });
-  expect(text(".legend-keys")).toContain("Times come from the timetable.");
-  expect(text(".map-key__line")).toBe(HINT);
+  expect(text(".legend-keys")).toMatch(/Times come from the timetable\.$/);
 });
 
 it("changes the kind of day from the menu", () => {
   const { onDay, el } = mount();
-  const day = el<HTMLSelectElement>(".map-key__day");
-  expect(day.getAttribute("aria-label")).toBe("Kind of day");
+  const day = el<HTMLSelectElement>(DAY);
   expect(day.value).toBe("p90");
   day.value = "scheduled";
   day.dispatchEvent(new Event("change", { bubbles: true }));
@@ -292,13 +378,12 @@ it("changes the kind of day from the menu", () => {
 
 it("says how to open an area until someone has, even on a later visit", () => {
   const { show, text, el } = mount();
-  const line = () => text(".map-key__line");
-  expect(line()).toBe(HINT);
+  expect(text(".map-key__line")).toBe(HINT);
+  expect(el(".map-key__line").hidden).toBe(false);
   show({ selectedHexId: "89194ad36c3ffff" });
   show();
-  expect(line()).toBe("1,420 areas within 60 min");
-  expect(el(".map-key__line").className).toBe("map-key__line");
-  expect(mount().text(".map-key__line")).toBe("1,420 areas within 60 min");
+  expect(el(".map-key__line").hidden).toBe(true);
+  expect(mount().el(".map-key__line").hidden).toBe(true);
 });
 
 it("still works when the browser blocks storage", () => {
@@ -308,39 +393,42 @@ it("still works when the browser blocks storage", () => {
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new Error("blocked");
   });
-  const { show, text } = mount();
-  expect(text(".map-key__line")).toBe(HINT);
+  const { show, el } = mount();
+  expect(el(".map-key__line").hidden).toBe(false);
   show({ selectedHexId: "89194ad36c3ffff" });
-  expect(text(".map-key__line")).toBe("1,420 areas within 60 min");
+  expect(el(".map-key__line").hidden).toBe(true);
 });
 
-it("counts the areas that fit, and claims nothing it cannot know", () => {
-  window.localStorage.setItem("lcm.areaOpened.v1", "{}");
+it("leaves the count of areas to the filters, and says when it is behind", () => {
+  const { root, show, text } = mount();
+  for (const change of [
+    {},
+    { maxRentGbp: 1500 },
+    { overlayMode: "crime" },
+    { selectedHexId: "89194ad36c3ffff" },
+  ] satisfies Partial<AppState>[]) {
+    show(change);
+    expect(root.textContent).not.toMatch(/areas? within/);
+    expect(text(".legend-keys")).not.toContain("Updating");
+    // It takes the place of other words, as a new line would move the filters.
+    const parts = root.querySelectorAll("*").length;
+    show({ ...change, loading: true });
+    expect(text(".legend-keys")).toMatch(/Updating\u2026$/);
+    expect(root.querySelectorAll("*")).toHaveLength(parts);
+  }
+});
+
+it("has no area to offer before the first map, or while picking a place", () => {
   const { show, text, el } = mount();
-  const line = () => text(".map-key__line");
-  show({ maxRentGbp: 1500, maxCutoffMins: 45 }, { count: 269 });
-  expect(line()).toBe("269 areas within 45 min and your other limits");
-  show({}, { count: 1 });
-  expect(line()).toBe("1 area within 60 min");
-  // The menu names the day only while the colours are times.
-  show({ overlayMode: "crime" });
-  expect(line()).toBe("1,420 areas within 60 min on a bad day");
-  show({ overlayMode: "rent", maxRentGbp: 1500, mode: "p50" }, { count: 269 });
-  expect(line()).toBe(
-    "269 areas within 60 min on a typical day and your other limits",
-  );
-  show({ loading: true });
-  expect(line()).toBe("Updating\u2026");
-  // Before the first map, or if it fails, there is nothing to choose or count.
-  window.localStorage.clear();
-  const first = mount();
-  first.show({ cells: [], loading: true });
-  expect(first.text(".map-key__line")).toBe("Updating\u2026");
-  first.show(
+  show({ cells: [], loading: true });
+  expect(el(".map-key__line").hidden).toBe(true);
+  expect(text(".legend-keys")).toContain("Updating\u2026");
+  show(
     { cells: [], routingError: "Failed", mode: "scheduled" },
     { drawnMode: "p90" },
   );
-  expect(first.el(".map-key__line").hidden).toBe(true);
+  expect(el(".map-key__line").hidden).toBe(true);
+  expect(text(".legend-keys")).not.toContain("Updating");
   show({ interactionMode: "drop_a" });
   expect(el(".map-key__line").hidden).toBe(true);
 });
@@ -431,6 +519,37 @@ it("makes way for a comparison only where both do not fit", async () => {
     "@media (min-width: 769px) and (max-width: 1039px) { .comparison-panel--expanded ~ .map-key { visibility: hidden; } }",
   );
   expect(css).toContain(
-    "@media (min-width: 1040px) and (max-width: 1639px) and (min-height: 501px) { .comparison-panel .comparison-tray { left: calc(50% + 194px); width: min(720px, calc(100vw - 420px)); } }",
+    "@media (min-width: 1040px) and (max-width: 1639px) and (min-height: 501px) { .comparison-panel .comparison-tray { left: calc(50% + 194px); width: min(max(var(--widest), 720px), 100vw - 420px); } }",
   );
+});
+
+it("explains blank areas, unless a notice does or the figures are made up", () => {
+  const { show, text } = mount();
+  const keys = () => text(".legend-keys");
+  // Say so from the start, so that the key doesn't grow later.
+  show({ loading: true, cells: [] });
+  expect(keys()).toContain("No homes or station nearby");
+  show({ accessMode: "walk,drive" });
+  expect(keys()).toContain("No homes or station nearby");
+  show({ accessMode: "drive" });
+  expect(keys()).not.toContain("No homes");
+  show({ engineSource: "demo" });
+  expect(keys()).not.toContain("No homes");
+});
+
+it("says that times may change until the buses are in them", () => {
+  const { show, el } = mount();
+  const words = () => el(".legend-keys").lastChild!.textContent;
+  const adding = { busTimes: "adding" } as const;
+  show(adding);
+  expect(words()).toBe("Adding buses\u2026 times may change");
+  show({ ...adding, loading: true });
+  expect(words()).toBe("Updating\u2026");
+  show({ ...adding, includeBuses: false });
+  expect(words()).toBe("9 in 10 journeys are quicker.");
+  // An open area says so itself, so don't repeat it.
+  show({ ...adding, selectedHexId: "a" });
+  expect(words()).toBe("Updating\u2026");
+  show({ busTimes: "failed" });
+  expect(words()).toBe("9 in 10 journeys are quicker.");
 });

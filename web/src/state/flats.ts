@@ -44,7 +44,7 @@ export const FLAT_BANDS_STORAGE_KEY = "lcm.flatBands.v1";
 export const OLD_RENTS_STORAGE_KEY = "lcm.listingRents.v1";
 /** Years of viewings, while the list is still short enough to scan. */
 export const MAX_FLATS = 50;
-/** With three areas, the most columns that fit a full screen. */
+/** With five areas, the most columns that fit a full screen on a laptop. */
 export const MAX_COMPARED_FLATS = 5;
 export const MAX_FLAT_NAME_LENGTH = 40;
 export const MAX_FLAT_NOTES_LENGTH = 500;

@@ -76,12 +76,6 @@ export function createLocationSearch(
       searcher.clear(kind);
       inputRef.current!.focus();
     },
-    hasText: (): boolean => searcher.view.query.trim() !== "",
-    /** Do what Enter does in the box, or return false if it is empty. */
-    submit(): boolean {
-      inputRef.current!.focus();
-      return searcher.submit();
-    },
     dispose(): void {
       searcher.dispose();
       document.removeEventListener("pointerdown", onPointerDown);

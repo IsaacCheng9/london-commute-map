@@ -5,13 +5,14 @@ import type { AddedPlace, SearchPlace } from "./places";
 import type { Searcher, SearchList, SearchView } from "./searcher";
 
 const LIST_ID = "location-search-results";
-const optionId = (index: number): string => `search-option-${index}`;
+const optionId = (listId: string, index: number): string =>
+  `${listId}-${index}`;
 
-const DEFAULT_PLACEHOLDER = "Search station, postcode, or place...";
+const DEFAULT_PLACEHOLDER = "Look up an area to live in";
 
 /** Ask for each kind of place, and say what choosing one does. */
 const ADDING_WORDS: Readonly<
-  Record<AddedPlace, { readonly placeholder: string; readonly action: string }>
+  Record<AddedPlace, { readonly placeholder: string; readonly action?: string }>
 > = {
   trip: {
     placeholder: "Search for a place to add...",
@@ -25,11 +26,33 @@ const ADDING_WORDS: Readonly<
     placeholder: "Search for the flat's postcode...",
     action: "Save a flat here",
   },
-  workplace: {
-    placeholder: "Station, postcode or place",
-    action: "Set as workplace",
-  },
+  // Its box already says what a place becomes.
+  workplace: { placeholder: "Station, postcode or place" },
 };
+
+/** What the text box of every search shares. */
+export const inputProps = (
+  listId: string,
+  { isOpen, list, adding }: SearchView,
+) =>
+  ({
+    type: "text",
+    enterKeyHint: "search",
+    className: "search-input",
+    placeholder: adding
+      ? ADDING_WORDS[adding].placeholder
+      : DEFAULT_PLACEHOLDER,
+    autoComplete: "off",
+    spellCheck: false,
+    role: "combobox",
+    "aria-autocomplete": "list",
+    "aria-expanded": isOpen,
+    "aria-controls": listId,
+    "aria-activedescendant":
+      isOpen && list.activeIndex >= 0
+        ? optionId(listId, list.activeIndex)
+        : undefined,
+  }) as const;
 
 interface SearchBoxProps {
   readonly view: SearchView;
@@ -41,13 +64,14 @@ interface SearchBoxProps {
 }
 
 export function SearchBox({
-  view: { query, adding, feedback, isOpen, list },
+  view,
   searcher,
   inputRef,
   listRef,
   onFocus,
   onEscape,
 }: SearchBoxProps) {
+  const { query, isOpen, list } = view;
   return (
     <div
       className="search-box"
@@ -56,33 +80,12 @@ export function SearchBox({
       onKeyDownCapture={(event) => {
         if (event.key === "Escape") onEscape(event);
       }}
-      onBlur={({ currentTarget, relatedTarget }) => {
-        if (relatedTarget && !currentTarget.contains(relatedTarget)) {
-          searcher.leave();
-        }
-      }}
     >
       <div className="search-input-wrap">
         <input
+          {...inputProps(LIST_ID, view)}
           ref={inputRef}
-          type="text"
-          enterKeyHint="search"
-          className="search-input"
-          placeholder={
-            adding ? ADDING_WORDS[adding].placeholder : DEFAULT_PLACEHOLDER
-          }
-          autoComplete="off"
-          spellCheck={false}
           aria-label="Search location"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={isOpen}
-          aria-controls={LIST_ID}
-          aria-activedescendant={
-            isOpen && list.activeIndex >= 0
-              ? optionId(list.activeIndex)
-              : undefined
-          }
           value={query}
           onInput={({ currentTarget }) => searcher.type(currentTarget.value)}
           onFocus={onFocus}
@@ -108,21 +111,25 @@ export function SearchBox({
         role="listbox"
         hidden={!isOpen}
       >
-        <Suggestions list={list} searcher={searcher} />
+        <Suggestions listId={LIST_ID} list={list} searcher={searcher} />
       </ul>
-      <p
-        className="search-feedback"
-        role="status"
-        aria-live="polite"
-        hidden={!feedback}
-      >
-        {feedback}
-      </p>
+      <Feedback message={view.feedback} />
     </div>
   );
 }
 
-function handleKey(event: KeyboardEvent, searcher: Searcher): void {
+export const Feedback = ({ message }: { readonly message: string | null }) => (
+  <p
+    className="search-feedback"
+    role="status"
+    aria-live="polite"
+    hidden={!message}
+  >
+    {message}
+  </p>
+);
+
+export function handleKey(event: KeyboardEvent, searcher: Searcher): void {
   // Leave the keys that pick a character, such as an accent, to the keyboard.
   if (event.nativeEvent.isComposing) return;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -134,21 +141,22 @@ function handleKey(event: KeyboardEvent, searcher: Searcher): void {
 }
 
 interface SuggestionsProps {
+  readonly listId: string;
   readonly list: SearchList;
   readonly searcher: Searcher;
 }
 
-function Suggestions({ list, searcher }: SuggestionsProps) {
+export function Suggestions({ listId, list, searcher }: SuggestionsProps) {
   const { places, activeIndex, adding, status, remote } = list;
   return (
     <>
       {places.map((place, index) => (
         <Suggestion
           key={`place:${place.id}`}
-          id={optionId(index)}
+          id={optionId(listId, index)}
           place={place}
           isActive={index === activeIndex}
-          list={list}
+          adding={adding}
           searcher={searcher}
         />
       ))}
@@ -176,31 +184,35 @@ function Suggestions({ list, searcher }: SuggestionsProps) {
               Addresses, neighbourhoods &amp; landmarks
             </span>
           </button>
-          {remote.isOnEnter && (
-            <div className="search-result__actions">
-              <span className="search-result__meta">Enter</span>
-            </div>
-          )}
+          {remote.isOnEnter && <EnterHint />}
         </li>
       )}
     </>
   );
 }
 
-interface SuggestionProps extends SuggestionsProps {
+const EnterHint = () => (
+  <div className="search-result__actions search-result__enter">
+    <span className="search-result__meta">Enter</span>
+  </div>
+);
+
+interface SuggestionProps {
   readonly id: string;
   readonly place: SearchPlace;
   readonly isActive: boolean;
+  readonly adding: AddedPlace | null;
+  readonly searcher: Searcher;
 }
 
 function Suggestion({
   id,
   place,
   isActive,
-  list: { adding, coupleMode },
+  adding,
   searcher,
 }: SuggestionProps) {
-  const { label } = place;
+  const { label, subtitle } = place;
   const action = adding ? ADDING_WORDS[adding].action : "Check commute";
   return (
     <li
@@ -213,38 +225,15 @@ function Suggestion({
       <button
         type="button"
         className="search-result__main"
-        title={adding ? `${action}: ${label}` : `${action} from ${label}`}
+        title={label}
         onClick={() => searcher.choose(place)}
       >
         <span className="search-result__label">{label}</span>
         <span className="search-result__meta">
-          {`${place.subtitle} \u00b7 ${action}`}
+          {action ? `${subtitle} \u00b7 ${action}` : subtitle}
         </span>
       </button>
-      {!adding && (
-        <div className="search-result__actions">
-          {(coupleMode ? (["A", "B"] as const) : (["A"] as const)).map(
-            (slot) => (
-              <button
-                key={slot}
-                type="button"
-                className={classNames(
-                  "search-result__action",
-                  slot === "B" && "search-result__action--b",
-                )}
-                title={
-                  coupleMode
-                    ? `Set ${label} as Workplace ${slot}`
-                    : `Set ${label} as your workplace`
-                }
-                onClick={() => searcher.chooseWorkplace(slot, place)}
-              >
-                {coupleMode ? `Office ${slot}` : "Set workplace"}
-              </button>
-            ),
-          )}
-        </div>
-      )}
+      {isActive && <EnterHint />}
     </li>
   );
 }

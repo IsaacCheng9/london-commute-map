@@ -1,8 +1,10 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
+import { cellToLatLng } from "h3-js";
 import { createAreaDetails } from "./app/areaDetails";
 import { createAreaFacts } from "./app/areaFacts";
+import { createBackSteps } from "./app/backSteps";
 import { createComparedAreas } from "./app/comparedAreas";
 import { createFilters } from "./app/filters";
 import { createHome } from "./app/home";
@@ -19,16 +21,22 @@ import { createSettings } from "./app/settings";
 import { createSheets } from "./app/sheets";
 import { createStartUp } from "./app/startUp";
 import { createStatusPills } from "./app/statusPills";
-import { onStateChange, setState, state } from "./app/store";
+import {
+  isFirstVisit,
+  isRestored,
+  onStateChange,
+  setState,
+  setStateFromData,
+  state,
+  withoutRemembering,
+} from "./app/store";
 import { createTopAreas } from "./app/topAreas";
-import { isCompactViewport, isShown } from "./app/viewport";
+import { isCompactViewport, isOnePanelViewport, isShown } from "./app/viewport";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
-import { hasUrlState } from "./state/urlState";
 import { createMapKey } from "./ui/mapKey";
 import { setRideSource } from "./ui/trainFrequency";
 import { addWelcomeGuide } from "./ui/welcomeGuide";
-import { hasSeenWelcome } from "./ui/welcomeSeen";
 import { RouterWorkerClient } from "./worker/workerClient";
 
 function requireMountNode(id: string): HTMLElement {
@@ -55,21 +63,22 @@ function bootstrap(): void {
     mapEl,
     panelEl,
     inspectorEl,
+    shortlistEl,
     comparisonEl,
     mapKeyEl,
     makeWayForDetails: () => sheets.makeWayForDetails(),
     selectHex: (h3Index) => areaDetails.selectHex(h3Index),
-    hasShownDetails: () => areaDetails.getShownDetails() !== null,
+    getShownDetails: () => areaDetails.getShownDetails(),
     onPinDropped: (...pin) => mapPick.onPinDropped(...pin),
   });
   const { mapController, flyTo, keepPlacesInView } = mapView;
 
   const totals = createMapTotals({
-    setState,
+    setState: setStateFromData,
     workerClient,
     mapController,
     areExtrasLoading: () => startUp.areExtrasLoading(),
-    isChartShown: () => shortlistPanel.isChartShown(),
+    isListOpen: () => shortlistPanel.isExpanded(),
     updateChart: (view) => shortlistPanel.updateChart(view),
     refreshControlPanel,
     refreshLimits: () => areaDetails.updateDetails("limits"),
@@ -77,7 +86,7 @@ function bootstrap(): void {
   const { refreshTotals, refreshVisualLayers } = totals;
 
   const times = createMapTimes({
-    setState,
+    setState: setStateFromData,
     isRoutingReady: () => startUp.isRoutingReady(),
     workerClient,
     mapController,
@@ -98,7 +107,7 @@ function bootstrap(): void {
       refreshComparedExplanations: () =>
         comparedAreas.refreshComparedExplanations(),
     },
-    updateSearchContext: (context) => locationSearch.updateContext(context),
+    updateSearchContext,
     forgetHomeRequest: () => home.forgetRequest(),
     refreshHome: () => home.refreshHome(),
     refreshControlPanel,
@@ -185,7 +194,6 @@ function bootstrap(): void {
     setState,
     searchForPlace: (...place) => placeSearch.searchForPlace(...place),
     getSearchedPlace: () => placeSearch.getSearchedPlace(),
-    getShownDetails: () => areaDetails.getShownDetails(),
     countCompared: () => comparedAreas.countCompared(),
     setComparisonOpen: (open) => comparedAreas.setComparisonOpen(open),
     refreshComparedExplanations: () =>
@@ -195,18 +203,18 @@ function bootstrap(): void {
     refreshControlPanel,
   });
 
-  const { controlPanel, refreshFilterControls } = createFilters({
+  const filters = createFilters({
     panelEl,
     setState,
     settings,
     mapController,
     flyTo,
+    showWorkplaces: mapView.showWorkplaces,
     savedFlats,
     totals,
     looserLimits,
     loosen,
     updateMapKey: (...view) => mapKey.update(...view),
-    acceptWorkplace: (pin) => placeSearch.acceptWorkplace(pin),
     searchForPlace: (kind) => placeSearch.searchForPlace(kind),
     onToggleDropPin: (mode) => mapPick.onToggleDropPin(mode),
     setHome: (place) => home.setHome(place),
@@ -224,6 +232,8 @@ function bootstrap(): void {
     refreshTotals,
     recomputeIsochrone,
   });
+
+  const { controlPanel, refreshFilterControls } = filters;
 
   const areaDetails = createAreaDetails({
     inspectorEl,
@@ -268,6 +278,8 @@ function bootstrap(): void {
       }
       refreshControlPanel();
     },
+    getSteps: () => shortlistPanel.getSteps(),
+    onStep: (h3Index) => openArea(h3Index, false),
     getLineStatuses: () => statusPills.getLineStatuses(),
     focusShownPanel: () => sheets.focusShownPanel(),
     refreshControlPanel,
@@ -277,12 +289,13 @@ function bootstrap(): void {
   const { selectHex, closeInspector, dismissInspectorForMobileSheet } =
     areaDetails;
 
-  const { shortlistPanel, refreshShortlistPanel } = createTopAreas({
+  const { shortlistPanel, openArea, refreshShortlistPanel } = createTopAreas({
     shortlistEl,
     isDetailsOpen: areaDetails.isOpen,
     setState,
     mapController,
     flyTo,
+    checkAgain: mapView.checkAgain,
     controlPanel,
     focusChip: (chip) => phoneBar.focusChip(chip),
     totals,
@@ -290,6 +303,7 @@ function bootstrap(): void {
     loosen,
     areExtrasLoading: () => startUp.areExtrasLoading(),
     selectHex,
+    refreshSteps: () => areaDetails.updateDetails("steps"),
     dismissInspectorForMobileSheet,
     closePopovers: () => statusPills.closePopovers(),
     closeSheets: () => {
@@ -305,7 +319,10 @@ function bootstrap(): void {
     },
     table,
     refreshHome: () => home.refreshHome(),
-    refreshMobileChrome: () => phoneBar.refreshMobileChrome(),
+    refreshMobileChrome() {
+      phoneBar.refreshMobileChrome();
+      backSteps.queue();
+    },
     refreshControlPanel,
     refreshVisualLayers,
     refreshTotals,
@@ -363,7 +380,9 @@ function bootstrap(): void {
     showLineStatuses: () => areaDetails.updateDetails("lines"),
     closeSheets: () => sheets.closeSheets(),
     dismissInspectorForMobileSheet,
+    addWalking: () => filters.onAccessModeChange("walk,drive"),
     refreshControlPanel,
+    onStartAgain: isRestored ? startAgain : undefined,
   });
   const { closePopovers, refreshStatusPills, topPillsHost } = statusPills;
 
@@ -376,6 +395,7 @@ function bootstrap(): void {
     shortlistPanel.dispose();
     comparedAreas.dispose();
     statusPills.dispose();
+    backSteps.dispose();
   };
   window.addEventListener("pagehide", handlePageHide);
 
@@ -397,11 +417,21 @@ function bootstrap(): void {
 
   // Follow the phone's search box and chips, which are above it on screen.
   bannerHost.append(mapKeyEl);
-  const mapKey = createMapKey(mapKeyEl, changeOverlay, changeMode);
-  new ResizeObserver(() => {
-    // Keep what else sits at the bottom of the map above it.
-    bannerHost.style.setProperty("--map-key", `${mapKeyEl.offsetHeight}px`);
-  }).observe(mapKeyEl);
+  const mapKey = createMapKey(
+    mapKeyEl,
+    changeOverlay,
+    changeMode,
+    onSchoolChange,
+  );
+  // Keep what else sits on the same side of the map clear of both.
+  for (const [name, el] of [
+    ["--map-key", mapKeyEl],
+    ["--filters", panelEl],
+  ] as const) {
+    new ResizeObserver(() => {
+      bannerHost.style.setProperty(name, `${el.offsetHeight}px`);
+    }).observe(el);
+  }
 
   const placeSearch = createPlaceSearch({
     searchSlot: phoneBar.searchSlot,
@@ -418,7 +448,6 @@ function bootstrap(): void {
     setComparisonOpen,
     toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
     showFilters: () => sheets.showFilters(),
-    recomputeIsochrone,
     refreshControlPanel,
   });
   const { locationSearch, syncSearchPlacement } = placeSearch;
@@ -456,6 +485,7 @@ function bootstrap(): void {
     closePopovers,
     countCompared,
     dismissInspectorForMobileSheet,
+    refreshOpenInspector: areaDetails.refreshOpenInspector,
     refreshControlPanel,
   });
   const { focusShownPanel, toggleMobileFiltersSheet } = sheets;
@@ -468,7 +498,7 @@ function bootstrap(): void {
         return;
       }
       if (state.selectedHexId !== null) {
-        if (state.mobileSheetExpanded && isCompactViewport()) {
+        if (state.mobileSheetExpanded && isOnePanelViewport()) {
           toggleMobileFiltersSheet();
           return;
         }
@@ -478,8 +508,36 @@ function bootstrap(): void {
     }
   });
 
+  const backSteps = createBackSteps({
+    countCompared,
+    isTopAreasOpen: shortlistPanel.isExpanded,
+    openArea(h3Index) {
+      const [lat, lng] = cellToLatLng(h3Index);
+      // Beside the open list, only move the map if the area is hidden.
+      if (shortlistPanel.isExpanded()) mapView.checkAgain();
+      else flyTo(lng, lat);
+      areaDetails.openAgain(h3Index);
+    },
+    closeArea: closeInspector,
+    panels: {
+      filters: toggleMobileFiltersSheet,
+      compare: (open) => setComparisonOpen(open && countCompared() > 0),
+      top(open) {
+        if (open) shortlistPanel.expand();
+        else shortlistPanel.collapse(shortlistEl.contains(document.activeElement));
+      },
+      // Leave picking a place on the map to its own button.
+      pick: cancelMapPick,
+    },
+  });
+
   onStateChange((patch, previous) => {
+    backSteps.queue();
     totals.update(patch);
+    // An open area's time is final once no more buses are coming.
+    if (patch.busTimes || patch.includeBuses !== undefined) {
+      areaDetails.updateDetails("limits");
+    }
     // Uncover the comparison, or the map to drop a pin on.
     if (patch.comparisonOpen || (patch.interactionMode ?? "inspect") !== "inspect") {
       areaDetails.shrink();
@@ -490,6 +548,14 @@ function bootstrap(): void {
       (patch.comparisonOpen && !previous.comparisonOpen);
     if (opened) void refreshHome();
   });
+
+  /** Tell every search box about the stations. */
+  function updateSearchContext(
+    context: Parameters<typeof locationSearch.updateContext>[0],
+  ): void {
+    locationSearch.updateContext(context);
+    controlPanel.updateWorkplaces(context);
+  }
 
   /** Redraw the panels. */
   function refreshControlPanel(): void {
@@ -506,7 +572,7 @@ function bootstrap(): void {
     );
     if (state.selectedHexId === null) areaDetails.resetSize();
     refreshStatusPills();
-    locationSearch.updateContext({ coupleMode: state.coupleMode });
+    updateSearchContext({ isLoading: state.loading });
     refreshShortlistPanel();
     refreshComparisonPanel();
     refreshMapPickBanner();
@@ -522,12 +588,21 @@ function bootstrap(): void {
     }
   }
 
+  /** Ask for a workplace, keeping the last search until one is chosen. */
+  function startAgain(): void {
+    withoutRemembering(settings.resetSettings);
+    placeSearch.showOpeningScreen();
+  }
+
   const startUp = createStartUp({
-    setState,
+    bannerHost,
+    setState: setStateFromData,
     workerClient,
     mapController,
     areaFacts,
     statusPills,
+    leaveOpeningScreen: placeSearch.leaveOpeningScreen,
+    hideSelected: areaDetails.hideSelected,
     clearUnmatchedSelectedHex: areaDetails.clearUnmatchedSelectedHex,
     pruneUnmatchedComparedHexes,
     refreshHome,
@@ -539,7 +614,7 @@ function bootstrap(): void {
 
   addWelcomeGuide(bannerHost, (example) => {
     shortlistPanel.collapse();
-    applySavedSearch(example);
+    withoutRemembering(() => applySavedSearch(example));
     if (example.opensTopAreas) {
       shortlistPanel.expand();
       // Move focus off About, which the open sheet covers on phones.
@@ -548,10 +623,8 @@ function bootstrap(): void {
         ?.focus();
     }
   });
-  // Open shared links straight on the map they describe.
-  if (!hasUrlState(window.location.search) && !hasSeenWelcome()) {
-    placeSearch.showOpeningScreen();
-  }
+  // Open links and the last search straight on the map they describe.
+  if (isFirstVisit) placeSearch.showOpeningScreen();
 
   void startUp.start();
 }

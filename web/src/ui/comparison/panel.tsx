@@ -1,5 +1,5 @@
 /**
- * Put the comparison on the page: up to 3 areas and any saved flats, side by
+ * Put the comparison on the page: up to 5 areas and any saved flats, side by
  * side. The app calls this with a new view whenever something changes, and
  * React works out what to change on the page. What must touch the page
  * directly is in here, so that the components only turn a view into elements.
@@ -25,6 +25,7 @@ import type {
 } from "../../worker/types";
 import type { HomeView } from "../homeComparison";
 import type { Railcard } from "../railcard";
+import type { ShareResult } from "../shareButton";
 import type { TravelOptions } from "../travelMenus";
 import { classNames } from "../classNames";
 import { Frame } from "./frame";
@@ -34,10 +35,13 @@ export interface ComparisonPanelHandlers {
   readonly onSelectHex: (h3Index: string) => void;
   readonly onRemoveHex: (h3Index: string) => void;
   readonly onEditFlat?: (flat: Flat) => void;
+  readonly onAddFlat?: () => void;
   /** Take a flat off the comparison, without deleting it. */
   readonly onRemoveFlat?: (flat: Flat) => void;
   readonly onClearAll: () => void;
   readonly onToggleOpen: (open: boolean) => void;
+  /** Share the areas. Its button is left out without this. */
+  readonly onShare?: () => Promise<ShareResult>;
   /** Called after returning to the map, which may have changed size. */
   readonly onExitFullScreen?: () => void;
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */
@@ -72,6 +76,7 @@ export interface ComparisonPanelViewState {
   readonly times: CommuteTimes;
   readonly rentBedrooms: RentBedroomBand;
   readonly maxRentGbp: number;
+  readonly maxTotalGbp?: number;
   readonly coupleMode: boolean;
   readonly pinALabel: string;
   readonly pinBLabel: string;
@@ -82,6 +87,8 @@ export interface ComparisonPanelViewState {
   readonly mapPickActive?: boolean;
   readonly loading: boolean;
   readonly engineSource: EngineSource;
+  /** Whether the times may still change, and so which is the best. */
+  readonly addingBuses?: boolean;
   readonly quickTripPlaces?: readonly PinInput[];
   readonly schoolKey?: SchoolKey;
   /** Whether the reader has a car for places nearby. */
@@ -92,6 +99,8 @@ export interface ComparisonPanelViewState {
   readonly homeView?: HomeView;
   /** Saved flats to show in columns of their own, before the areas. */
   readonly flats?: readonly Flat[];
+  /** Whether to offer another flat, if there is one already and still room. */
+  readonly canAddFlat?: boolean;
   /** Areas whose details could not be worked out. */
   readonly failedHexIds?: readonly string[];
 }

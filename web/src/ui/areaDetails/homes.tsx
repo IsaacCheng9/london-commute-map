@@ -1,14 +1,29 @@
 /** Links to homes to rent in an area, and the flats saved there. */
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { FLATS_FULL, nameFlat } from "../flatsSection";
+import { getRentLeft } from "../monthlyCost";
 import { buildPropertyLinks, normalizeOutcode } from "../propertyLinks";
+import type { AreaCosts } from "./figures";
 import type { AreaActions } from "./panel";
 
-export function Listings({ view }: { readonly view: AreaDetailsView }) {
-  const { details, rentBedrooms, limits } = view;
+export function Listings({
+  view,
+  costs: { monthlyTax, travel },
+}: {
+  readonly view: AreaDetailsView;
+  readonly costs: AreaCosts;
+}) {
+  const { details, rentBedrooms, limits, engineSource } = view;
   const outcode = details.neighbourhood?.outcode;
   const cleaned = normalizeOutcode(outcode);
-  const links = buildPropertyLinks(outcode, rentBedrooms, limits.maxRentGbp);
+  const links = buildPropertyLinks(
+    outcode,
+    rentBedrooms,
+    limits.maxRentGbp,
+    getRentLeft(limits.maxTotalGbp, monthlyTax, travel.gbp),
+  );
+  // Made-up rents are no reason to look at real homes.
+  if (engineSource === "demo") return null;
   if (!details.loading && links.length === 0) return null;
   return (
     <section className="inspector-section inspector-listings">

@@ -4,6 +4,7 @@ import { buildLocalPlaces, matchLocalPlaces } from "../src/ui/search/places";
 import { buildTopAreasShortlist } from "../src/ui/topAreas/ranking";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { estimateDirectWalkMins } from "../src/worker/directWalk";
+import type { PlaceRow } from "../src/worker/areaPlaces";
 import type { loadNearestPlaces } from "../src/worker/nearestPlaces";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
@@ -20,7 +21,6 @@ import {
   getMonthlyCouncilTaxGbp,
   getOfficeHub,
   hubToPinInput,
-  OLD_BROWSER_NOTICE,
   type PinInput,
   type WorkerResponse,
   type HexExplanation,
@@ -233,6 +233,8 @@ describe("routerWorker message handler", () => {
       requestId: 1,
       engineSource: "demo",
     });
+    // Nothing failed, as there is no real data to load here.
+    expect(messages[0]).not.toHaveProperty("failure");
 
     await handler({
       type: "COMPUTE_ISOCHRONE",
@@ -738,6 +740,7 @@ describe("routerWorker message handler", () => {
         neighbourhood: {
           hexH3Indices: [first, second],
           boroughNameIdx: new Uint16Array(2),
+          outcodeIdx: new Uint16Array(2),
           parkWalkMins: new Uint8Array(2),
           no2Ugm3X10: new Uint16Array(2),
           councilTaxBandDGbp: new Uint16Array(2),
@@ -786,6 +789,7 @@ describe("routerWorker message handler", () => {
       type: "INIT_READY",
       requestId: 20,
       engineSource: "demo",
+      failure: "data",
       hasCycles: true,
       hasDrives: false,
       hasBuses: false,
@@ -867,6 +871,7 @@ describe("routerWorker message handler", () => {
       type: "INIT_READY",
       requestId: 30,
       engineSource: "demo",
+      failure: "data",
       hasCycles: true,
       hasDrives: false,
       hasBuses: false,
@@ -897,7 +902,7 @@ describe("routerWorker message handler", () => {
     await handler({ type: "INIT", requestId: 31, config });
     expect(messages[0]).toMatchObject({
       engineSource: "demo",
-      notice: OLD_BROWSER_NOTICE,
+      failure: "browser",
     });
   });
 
@@ -917,6 +922,7 @@ describe("routerWorker message handler", () => {
       expect(messages[0]).toMatchObject({
         type: "INIT_READY",
         engineSource: "demo",
+        failure: "data",
         notice: expect.stringContaining("WebAssembly is not defined"),
       });
     } finally {
@@ -3698,18 +3704,14 @@ describe("routerWorker message handler", () => {
       hexId: second,
       stationId: "0",
       stationName: "Barking",
-      isApproximateStation: true,
       activeMins: 38,
-      walkMins: null,
       rentGbp: 1400,
     });
     expect(shortlist[1]).toMatchObject({
       hexId: farringdonHex,
       stationId: "1",
       stationName: "King's Cross St. Pancras",
-      isApproximateStation: true,
       activeMins: 20,
-      walkMins: null,
       rentGbp: 1950,
     });
   });
@@ -3817,7 +3819,7 @@ describe("routerWorker message handler", () => {
     expect(explanation.bestStationName).toBe("Fast Express");
     expect(explanation.walkMins).toBe(7);
 
-    // Shortlist marks the WASM cell as approximate and omits walkMins.
+    // Top areas names the cell after the station nearest to it.
     const shortlist = buildTopAreasShortlist(response.cells, {
       mode: "p90",
       maxCutoffMins: 60,
@@ -3829,10 +3831,7 @@ describe("routerWorker message handler", () => {
       hexId: second,
       stationId: "0",
       stationName: "Slow Local",
-      isApproximateStation: true,
       activeMins: 30,
-      walkMins: null,
-      accessMode: null,
       rentGbp: 1550,
     });
   });
@@ -4293,8 +4292,6 @@ describe("routerWorker message handler", () => {
       hexId: farringdonHex,
       stationId: "0",
       stationName: "Farringdon",
-      isApproximateStation: true,
-      walkMins: null,
       rentGbp: 1950,
     });
   });
@@ -6344,7 +6341,7 @@ describe("routerWorker message handler", () => {
   });
 
   /** Start with the late files held back, and return a way to send them. */
-  async function startEarly() {
+  async function startEarly(listed: readonly PlaceRow[] = []) {
     const core = makeMockBundle();
     const crime = {
       header: {
@@ -6418,6 +6415,7 @@ describe("routerWorker message handler", () => {
         },
       }),
       loadBusSnapshots,
+      loadAreaPlaces: async () => listed,
       importWasm: async () => ({
         default: async () => undefined,
         WasmRouter: { from_snapshots: fromSnapshots },
@@ -6498,7 +6496,17 @@ describe("routerWorker message handler", () => {
     await vi.waitFor(() => expect(messages).toHaveLength(6));
     expect(messages[2]).toEqual({
       type: "EXTRAS_READY",
-      extras: { hasCycles: false, hasCrime: true },
+      extras: {
+        hasCycles: false,
+        hasCrime: true,
+        nearStations: {
+          byStation: new Map([
+            ["0", new Set(["1"])],
+            ["1", new Set(["0"])],
+          ]),
+          southBank: new Set(),
+        },
+      },
       crimeRates: new Map([[second, 148.5]]),
     });
     expect(messages.find((msg) => msg.type === "EXPLAIN_RESULT")).toMatchObject({
@@ -6511,6 +6519,44 @@ describe("routerWorker message handler", () => {
     expect(fromSnapshots).toHaveBeenCalledTimes(1);
     expect(router.load_walks).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["normal", "slower"] as const)(
+    "names areas after their places at a %s walking speed",
+    async (walkSpeed) => {
+      // The station at the second area is a 12-minute walk away.
+      const [lat, lng] = cellToLatLng(second);
+      const listed: readonly PlaceRow[] = [
+        ["King's Cross", lat + 0.007, lng, 0],
+        ["Elsewhere", lat + 0.005, lng, 0],
+      ];
+      const { core, arrive, handler, init, messages, router } =
+        await startEarly(listed);
+      router.stop_name = (id: number) => ["Neasden", "King's Cross"][id];
+      await handler({ type: "SET_WALK_SPEED", walkSpeed });
+      const neighbourhood = {
+        header: {},
+        hexH3Indices: [first, second],
+        boroughNameIdx: Uint16Array.of(1, 1),
+        outcodeIdx: Uint16Array.of(0, 0),
+        stringTable: ["", "Camden"],
+      } as unknown as RemoteSnapshotBundle["neighbourhood"];
+      const walks = {
+        ...core.walks,
+        stationEdgeOffsets: Uint32Array.of(0, 1, 2),
+        edgeHexIds: Uint16Array.of(0, 1),
+        edgeWalkMins: Uint8Array.of(4, 12),
+      };
+      arrive({ ...core, walks, neighbourhood });
+      await init;
+      const ready = messages.find((msg) => msg.type === "EXTRAS_READY")!;
+      const { names, places } = ready.extras!.areaPlaces!;
+      // The list leaves out Neasden, so it comes from its station.
+      expect([...places].map((place) => names[place])).toEqual([
+        "Neasden",
+        "King's Cross",
+      ]);
+    },
+  );
 
   it("skips a waiting map that a newer one replaced", async () => {
     const { core, arrive, messages, compute, init } = await startEarly();
@@ -6902,8 +6948,14 @@ describe("routerWorker message handler", () => {
       maxCutoffMins: 60,
     });
 
-    const fromA = matchLocalPlaces("Angel", buildLocalPlaces(responseA.cells));
-    const fromB = matchLocalPlaces("Angel", buildLocalPlaces(responseB.cells));
+    const fromA = matchLocalPlaces(
+      "Angel",
+      buildLocalPlaces(responseA.cells),
+    ).places;
+    const fromB = matchLocalPlaces(
+      "Angel",
+      buildLocalPlaces(responseB.cells),
+    ).places;
     expect(fromA[0]).toMatchObject({
       id: "station:0",
       label: "Angel",
@@ -6994,8 +7046,8 @@ describe("routerWorker message handler", () => {
       expect(response.cells[1]?.coLocatedStations).toBeUndefined();
 
       const localPlaces = buildLocalPlaces(response.cells);
-      const euston = matchLocalPlaces("Euston", localPlaces);
-      const eustonSquare = matchLocalPlaces("Euston Square", localPlaces);
+      const euston = matchLocalPlaces("Euston", localPlaces).places;
+      const eustonSquare = matchLocalPlaces("Euston Square", localPlaces).places;
 
       expect(euston.find((place) => place.id === "station:0")).toEqual({
         id: "station:0",
@@ -7254,7 +7306,7 @@ describe("routerWorker message handler", () => {
       const matches = matchLocalPlaces(
         "Brixton",
         buildLocalPlaces(response.cells),
-      );
+      ).places;
       expect(matches[0]).toEqual({
         id: "station:0",
         label: "Brixton",
@@ -7298,7 +7350,7 @@ describe("routerWorker message handler", () => {
     const bondMatches = matchLocalPlaces(
       "Bond Street",
       buildLocalPlaces(kingsCrossWalk.cells),
-    );
+    ).places;
     expect(bondMatches[0]).toEqual({
       id: "station:bond_street",
       label: "Bond Street",
@@ -7354,11 +7406,11 @@ describe("routerWorker message handler", () => {
       const lbFromLb = matchLocalPlaces(
         "London Bridge",
         buildLocalPlaces(fromLondonBridge.cells),
-      );
+      ).places;
       const lbFromWc = matchLocalPlaces(
         "London Bridge",
         buildLocalPlaces(fromWhitechapel.cells),
-      );
+      ).places;
       expect(lbFromLb[0]).toEqual(expectedLondonBridge);
       expect(lbFromWc[0]).toEqual(expectedLondonBridge);
     }
@@ -7381,7 +7433,7 @@ describe("routerWorker message handler", () => {
       expect(cell.nearestStationMins).toEqual(expect.any(Number));
     }
     const couplePlaces = buildLocalPlaces(coupleResponse.cells);
-    expect(matchLocalPlaces("Bond Street", couplePlaces)[0]).toEqual({
+    expect(matchLocalPlaces("Bond Street", couplePlaces).places[0]).toEqual({
       id: "station:bond_street",
       label: "Bond Street",
       subtitle: "Station",
@@ -7389,7 +7441,7 @@ describe("routerWorker message handler", () => {
       lng: bondLng,
       source: "station",
     });
-    expect(matchLocalPlaces("London Bridge", couplePlaces)[0]).toEqual(
+    expect(matchLocalPlaces("London Bridge", couplePlaces).places[0]).toEqual(
       expectedLondonBridge,
     );
   });
@@ -7421,7 +7473,7 @@ describe("routerWorker message handler", () => {
         });
         const localPlaces = buildLocalPlaces(response.cells);
 
-        const woolwich = matchLocalPlaces("Woolwich", localPlaces)[0];
+        const woolwich = matchLocalPlaces("Woolwich", localPlaces).places[0];
         expect(woolwich).toEqual({
           id: "station:woolwich",
           label: "Woolwich",
@@ -7861,6 +7913,9 @@ describe("routerWorker message handler", () => {
       bundle,
     );
 
+    // SW11 is south of the Thames, unlike W1F.
+    expect(wasmEngine.getNearStations().southBank).toEqual(new Set([homeHex]));
+
     // Show borough rents only when the snapshot has them and knows boroughs.
     const wandsworth = { month: "2026-11", oneYearPct: 2.9, fiveYearPct: 36.5 };
     const trendIn = (hex: string, overrides: Partial<RemoteSnapshotBundle>) =>
@@ -7975,9 +8030,9 @@ describe("routerWorker message handler", () => {
       pm25Ugm3: 9.8,
       compared: expect.objectContaining({
         park: expect.objectContaining({ level: 1 }),
-        gigabit: expect.objectContaining({ level: 1 }),
+        gigabit: expect.objectContaining({ level: 2 }),
         // The best of a bad lot isn't good.
-        no2: expect.objectContaining({ level: 3 }),
+        no2: expect.objectContaining({ level: 5 }),
       }),
     });
     expect("medianDownloadMbps" in exp1.neighbourhood!).toBe(false);

@@ -7,7 +7,8 @@ import {
   buildTflStatusSnapshot,
   parseTflStatusResponse,
 } from "../src/ui/tflStatus";
-import type { HexFeatureProperties } from "../src/map/hexLayer";
+import type { HexFeatureProperties, MapOverlayMode } from "../src/map/hexLayer";
+import { HexShapes } from "../src/map/hexShapes";
 import type { SchoolKey, TransitMode } from "../src/worker/types";
 
 const mockState = vi.hoisted(() => {
@@ -158,10 +159,11 @@ vi.mock("maplibre-gl", () => ({
             list.push(data);
             mockState.sourceData.set(id, list);
           },
-          setTiles() {},
         };
       }
       isSourceLoaded = () => true;
+      refreshTiles() {}
+      triggerRepaint() {}
       setFeatureState(_target: unknown, state: unknown) {
         mockState.featureStates.push(state);
       }
@@ -186,13 +188,20 @@ vi.mock("maplibre-gl", () => ({
       remove() {}
     },
     Marker: class {
+      constructor(private options: { element: HTMLElement }) {}
       setLngLat() {
         return this;
       }
+      getElement() {
+        return this.options.element;
+      }
       addTo() {
+        document.body.append(this.options.element);
         return this;
       }
-      remove() {}
+      remove() {
+        this.options.element.remove();
+      }
     },
   },
 }));
@@ -215,9 +224,7 @@ function showHex(
   const hex: HexFeatureProperties = {
     h3Index: HEX_ID,
     activeMins: 42,
-    reachable: true,
-    withinBudget: true,
-    withinAreaLimits: true,
+    fits: true,
     scheduledMins: 30,
     p50Mins: 35,
     p90Mins: 42,
@@ -266,6 +273,7 @@ describe("CommuteMapController attribution and scale controls", () => {
       "https://tiles.example.test/london.pmtiles",
       [
         "commute-hexes-fill",
+        "fit-line",
         "transit-network-lines-casing",
         "transit-network-lines",
         "transit-network-stations",
@@ -282,7 +290,20 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(Object.fromEntries(mockState.layersAbove)).toEqual(
       Object.fromEntries(under.map((id) => [id, "places-labels"])),
     );
-    expect(mockState.addedLayers.length).toBe(11);
+    expect(mockState.addedLayers.length).toBe(12);
+    controller.dispose();
+  });
+
+  it("outlines areas that arrive before the map is ready", () => {
+    const update = vi.spyOn(HexShapes.prototype, "update");
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    controller.setHexData([], true);
+    expect(update).not.toHaveBeenCalled();
+    fireOnce("style.load");
+    expect(update.mock.calls).toEqual([[[], true]]);
     controller.dispose();
   });
 
@@ -559,7 +580,9 @@ describe("CommuteMapController attribution and scale controls", () => {
     for (const index of [fillIdx, selectedIdx]) {
       expect(mockState.addedLayers[index]!["source-layer"]).toBe("hexes");
     }
-    expect(casingIdx).toBeGreaterThan(fillIdx);
+    const fitLineIdx = layerIds.indexOf("fit-line");
+    expect(fitLineIdx).toBeGreaterThan(fillIdx);
+    expect(casingIdx).toBeGreaterThan(fitLineIdx);
     expect(linesIdx).toBeGreaterThan(casingIdx);
     expect(stationsIdx).toBeGreaterThan(linesIdx);
     expect(selectedIdx).toBeGreaterThan(stationsIdx);
@@ -734,7 +757,38 @@ describe("CommuteMapController attribution and scale controls", () => {
 
     showHex(controller, { totalGbp: 2853, activeMins: 40 });
     expect(tooltip.hidden).toBe(true);
-    expect(hover()).toMatch(/^40 min .* Total \u00a32,853\/mo$/);
+    expect(hover()).toMatch(/^Total \u00a32,853\/mo \u00b7 40 min /);
+    controller.dispose();
+  });
+
+  it("keeps the label beside the pointer clear of an area's details", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+    showHex(controller, {});
+    Object.defineProperty(container, "clientWidth", { value: 1000 });
+    const details = document.createElement("aside");
+    details.id = "inspector-card";
+    document.body.append(details);
+    const edge = vi.spyOn(details, "getBoundingClientRect");
+    const tooltip = container.querySelector<HTMLElement>(".map-tooltip")!;
+    Object.defineProperty(tooltip, "offsetWidth", { value: 200 });
+    const findLeft = (left: number) => {
+      edge.mockReturnValue({ left } as DOMRect);
+      mockState.layerListeners.get("mousemove:commute-hexes-fill")!({
+        point: { x: 690, y: 120 },
+        features: [{ properties: { h3Index: HEX_ID } }],
+      });
+      return parseFloat(tooltip.style.transform.split("(")[1]!);
+    };
+    expect(findLeft(700)).toBe(700 - 200 - 14);
+    // On a phone they cover the width, so there is no space to keep to.
+    expect(findLeft(0)).toBe(704);
+    details.hidden = true;
+    expect(findLeft(700)).toBe(704);
+    details.remove();
     controller.dispose();
   });
 
@@ -778,8 +832,9 @@ describe("CommuteMapController attribution and scale controls", () => {
         point: { x: 100, y: 120 },
         features: [showHex(controller, { activeMins: 42, aspect, schoolKey })],
       });
-      const { textContent } = container.querySelector(".map-tooltip")!;
-      return textContent!.split(" \u00b7 ").at(-1);
+      // The figure that the map is coloured by comes first, in bold.
+      return container.querySelector(".map-tooltip strong:last-of-type")!
+        .textContent;
     };
     expect(hoverAspect("quiet", 56)).toBe("Noise 56 dB");
     expect(hoverAspect("quiet", 0)).toBe("Noise <40 dB");
@@ -805,6 +860,18 @@ describe("CommuteMapController attribution and scale controls", () => {
       "School (Good+) not known",
     );
 
+    const firstFigure = (mode: MapOverlayMode) => {
+      controller.setOverlayMode(mode);
+      mockState.onListeners.get("mousemove")?.({
+        point: { x: 100, y: 120 },
+        features: [showHex(controller, { activeMins: 42, medianRentGbp: 1500, fragilityMins: 7 })],
+      });
+      return container.querySelector(".map-tooltip")!.textContent!.split(" \u00b7 ")[0];
+    };
+    expect(firstFigure("commute")).toBe("42 min");
+    expect(firstFigure("rent")).toBe("Rent (1-bed) \u00a31,500/mo");
+    expect(firstFigure("fragility")).toBe("Delay risk: +7m on a bad day");
+
     controller.setOverlayMode("total");
     const hover = (totalGbp: number, totalUpTo = false) => {
       mockState.onListeners.get("mousemove")?.({
@@ -822,11 +889,11 @@ describe("CommuteMapController attribution and scale controls", () => {
       return container.querySelector(".map-tooltip")!.textContent;
     };
     const usual = "42 min \u00b7 Rent (1-bed) \u00a31,500/mo \u00b7 Sale \u00a3365k";
-    expect(hover(1756)).toBe(`${usual} \u00b7 Total \u00a31,756/mo`);
+    expect(hover(1756)).toBe(`Total \u00a31,756/mo \u00b7 ${usual}`);
     expect(hover(1756, true)).toBe(
-      `${usual} \u00b7 Total up to \u00a31,756/mo`,
+      `Total up to \u00a31,756/mo \u00b7 ${usual}`,
     );
-    expect(hover(0)).toBe(`${usual} \u00b7 Total not known`);
+    expect(hover(0)).toBe(`Total not known \u00b7 ${usual}`);
     expect(hover(-1)).toBe(usual);
 
     // Say why a time is missing, as the card does.
@@ -838,7 +905,7 @@ describe("CommuteMapController attribution and scale controls", () => {
       return container.querySelector(".map-tooltip")!.textContent;
     };
     expect(hoverMissing(48)).toMatch(/^Too late to time/);
-    expect(hoverMissing(-1)).toMatch(/^Unreachable/);
+    expect(hoverMissing(-1)).toMatch(/^No route/);
     controller.dispose();
   });
 
@@ -1313,5 +1380,43 @@ describe("CommuteMapController attribution and scale controls", () => {
 
     controller.dispose();
     readyState.mockRestore();
+  });
+
+  it("numbers areas in order, with the open one filled in and the best on top", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    const onPick = vi.fn();
+    const ids = [HEX_ID, "89195da49a3ffff", "89195da49afffff"];
+    const numbers = () =>
+      [...document.querySelectorAll<HTMLElement>(".map-number")];
+    controller.setNumbers(ids, onPick);
+    expect(numbers().map((el) => el.textContent)).toEqual(["1", "2", "3"]);
+    const layers = numbers().map((el) => Number(el.style.zIndex));
+    expect(layers[0]).toBeGreaterThan(layers[1]!);
+    expect(layers[1]).toBeGreaterThan(layers[2]!);
+
+    // The map under the number must not open another area.
+    const onMap = vi.fn();
+    document.body.addEventListener("click", onMap);
+    numbers()[1]!.click();
+    document.body.removeEventListener("click", onMap);
+    expect(onPick).toHaveBeenCalledExactlyOnceWith(ids[1]);
+    expect(onMap).not.toHaveBeenCalled();
+
+    // Keep the same numbers while the list stays the same.
+    const before = numbers();
+    controller.setSelectedHex(ids[1]!);
+    controller.setNumbers([...ids], onPick);
+    expect(numbers()).toEqual(before);
+    expect(numbers().map((el) => el.classList.contains("is-selected"))).toEqual(
+      [false, true, false],
+    );
+    controller.setNumbers([ids[2]!, ids[0]!], onPick);
+    expect(numbers().map((el) => el.textContent)).toEqual(["1", "2"]);
+    controller.setNumbers([], onPick);
+    expect(numbers()).toEqual([]);
+    controller.dispose();
   });
 });

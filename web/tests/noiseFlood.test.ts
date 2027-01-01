@@ -101,20 +101,28 @@ afterEach(() => {
 });
 
 it.each([
-  [0, "Low", "<40 dB"],
-  [54, "Low", "54 dB"],
-  [55, "Medium", "55 dB"],
-  [59, "Medium", "59 dB"],
+  [0, "Very low", "<40 dB"],
+  [46, "Very low", "46 dB"],
+  [47, "Low", "47 dB"],
+  [50, "Low", "50 dB"],
+  [51, "Average", "51 dB"],
+  [54, "Average", "54 dB"],
+  [55, "Fairly high", "55 dB"],
+  [59, "Fairly high", "59 dB"],
   [60, "High", "60 dB"],
 ])("labels %i dB as %s", (db, band, text) => {
   expect(noiseReading(db)).toEqual({ band, text });
 });
 
 it.each([
-  [0, "Low", "<1% of land"],
-  [9, "Low", "9% of land"],
-  [10, "Medium", "10% of land"],
-  [29, "Medium", "29% of land"],
+  [0, "Very low", "<1% of land"],
+  [1, "Very low", "1% of land"],
+  [2, "Low", "2% of land"],
+  [4, "Low", "4% of land"],
+  [5, "Medium", "5% of land"],
+  [9, "Medium", "9% of land"],
+  [10, "Fairly high", "10% of land"],
+  [29, "Fairly high", "29% of land"],
   [30, "High", "30% of land"],
 ])("labels %i%% of land as %s", (pct, band, text) => {
   expect(floodReading(pct)).toEqual({ band, text });
@@ -129,7 +137,7 @@ it("never labels an unknown area", () => {
 
 it("shows both readings in area details and says aircraft are excluded", () => {
   const row = details({ noiseDb: 57, floodPct: 4 });
-  expect(row("noise")).toContain("Medium (57 dB) \u00b7 excludes aircraft");
+  expect(row("noise")).toContain("Fairly high (57 dB) \u00b7 excludes aircraft");
   expect(row("flood")).toContain("Low (4% of land)");
 });
 
@@ -149,11 +157,11 @@ it("compares both readings in one row", () => {
       (line) => line.textContent,
     );
   expect(cell({ noiseDb: 62, floodPct: 12 })).toEqual([
-    "High / Medium",
+    "High / Fairly high",
     "62 dB \u00b7 12% of land",
   ]);
   expect(cell({ noiseDb: null, floodPct: 0 })).toEqual([
-    "\u2014 / Low",
+    "\u2014 / Very low",
     "<1% of land",
   ]);
   expect(cell({ noiseDb: null, floodPct: null })).toEqual(["Unavailable"]);
@@ -178,6 +186,8 @@ it("explains both readings in the comparison's Neighbourhood heading", () => {
       ?.querySelector(".comparison-group .figure-info")
       ?.getAttribute("aria-description");
   const text = note({ noiseDb: 62, floodPct: 12 });
+  expect(text).toContain("Average is 51 to 54 decibels (dB), and High is 60 or more.");
+  expect(text).toContain("Medium is 5% to 9%, and High is 30% or more.");
   expect(text).toContain("Aircraft aren't included");
   expect(text).toContain("flood defences");
   expect(text).toContain("It can't tell you about one home");

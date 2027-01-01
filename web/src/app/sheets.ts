@@ -6,6 +6,7 @@ import type { PhoneBar } from "./phoneBar";
 import { state, type SetState } from "./store";
 import {
   COMPACT_QUERY,
+  canDockList,
   getLayout,
   isCompactViewport,
   isMobileViewport,
@@ -24,6 +25,7 @@ export interface SheetsNeeds {
   readonly closePopovers: () => void;
   readonly countCompared: () => number;
   readonly dismissInspectorForMobileSheet: () => void;
+  readonly refreshOpenInspector: () => void;
   readonly refreshControlPanel: () => void;
 }
 
@@ -38,6 +40,7 @@ export function createSheets({
   closePopovers,
   countCompared,
   dismissInspectorForMobileSheet,
+  refreshOpenInspector,
   refreshControlPanel,
 }: SheetsNeeds) {
   let lastFocused: HTMLElement | null = null;
@@ -53,7 +56,6 @@ export function createSheets({
     if (nextExpanded) {
       shortlistPanel.collapse();
       closePopovers();
-      dismissInspectorForMobileSheet();
     }
     setState({
       mobileSheetExpanded: nextExpanded,
@@ -77,7 +79,7 @@ export function createSheets({
   /** Close whatever would cover the details of an area on the map. */
   function makeWayForDetails(): void {
     controlPanel.closeSavedPopover(false);
-    shortlistPanel.collapse();
+    if (!canDockList()) shortlistPanel.collapse();
     closePopovers();
     if (isOnePanelViewport()) closeSheets();
   }
@@ -134,6 +136,8 @@ export function createSheets({
     const lost = lastFocused;
     const wasShown = lost?.isConnected && !lost.closest("[hidden]");
     reconcileMobileSheetsOnResize();
+    // Phones compare fewer areas, which its Compare button has to say.
+    refreshOpenInspector();
     const active = document.activeElement;
     if (!lost || !wasShown) return;
     if (active !== document.body && active !== lost) return;

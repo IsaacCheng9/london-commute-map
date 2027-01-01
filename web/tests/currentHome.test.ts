@@ -26,6 +26,7 @@ import {
 } from "../src/worker/types";
 import { matchWidth } from "./setup";
 import { moveSlider } from "./moveSlider";
+import { chooseOffice } from "./workplaceBoxes";
 
 const mapListeners = new Map<string, (event: unknown) => void>();
 let clickedHex = "";
@@ -47,8 +48,10 @@ vi.mock("maplibre-gl", () => ({
       addControl() {}
       removeControl() {}
       addSource() {}
-      getSource = () => ({ setData() {}, setTiles() {} });
+      getSource = () => ({ setData() {} });
       isSourceLoaded = () => true;
+      refreshTiles() {}
+      triggerRepaint() {}
       setFeatureState() {}
       setFilter() {}
       setPaintProperty() {}
@@ -57,11 +60,18 @@ vi.mock("maplibre-gl", () => ({
       getCanvas = () => document.body;
       getZoom = () => 10;
       easeTo() {}
+      getContainer = () => document.body;
+      project = () => ({ x: 0, y: 0 });
+      isMoving = () => false;
+      fitBounds() {}
       remove() {}
     },
     Marker: class {
       setLngLat() {
         return this;
+      }
+      getElement() {
+        return document.createElement("div");
       }
       addTo() {
         return this;
@@ -461,7 +471,7 @@ describe("current home in the app", () => {
 
   async function searchFor(text: string) {
     el(".current-home .pin-drop-btn").click();
-    const input = el<HTMLInputElement>(".search-input");
+    const input = el<HTMLInputElement>('[aria-label="Search location"]');
     input.value = text;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.waitFor(() => expect(el(".search-result__main")).not.toBeNull());
@@ -536,7 +546,7 @@ describe("current home in the app", () => {
   it("sets home by search without adding a quick trip", async () => {
     await start();
     el(".current-home .pin-drop-btn").click();
-    const input = el<HTMLInputElement>(".search-input");
+    const input = el<HTMLInputElement>('[aria-label="Search location"]');
     expect(input.placeholder).toBe("Search for your current home...");
     input.value = "Victoria";
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -548,7 +558,7 @@ describe("current home in the app", () => {
     expect(document.activeElement).toBe(cost());
     // Only an open section can show it.
     expect(cost().closest("details:not([open])")).toBeNull();
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     // Adding a place afterwards is a quick trip again.
     el(".quick-trips .pin-drop-btn").click();
     expect(input.placeholder).toBe("Search for a place to add...");
@@ -620,7 +630,7 @@ describe("current home in the app", () => {
     const isOffMap = () => note()!.includes("doesn't cover this place");
     expect(isOffMap()).toBe(true);
     // Asking for new times forgets this until they arrive.
-    el<HTMLElement>(".hub-chip:not(.is-active)").click();
+    chooseOffice("Bank");
     expect(isOffMap()).toBe(false);
     await answerAll();
     expect(isOffMap()).toBe(true);
@@ -736,7 +746,7 @@ describe("current home in the app", () => {
     try {
       await start();
       el(".current-home .pin-drop-btn").click();
-      const input = el<HTMLInputElement>(".search-input");
+      const input = el<HTMLInputElement>('[aria-label="Search location"]');
       input.value = "Victoria";
       input.dispatchEvent(new Event("input", { bubbles: true }));
       el(".search-result__main").click();
@@ -995,7 +1005,7 @@ describe("current home in the app", () => {
   it("still sets home after the search box is cleared", async () => {
     await start();
     el(".current-home .pin-drop-btn").click();
-    const input = el<HTMLInputElement>(".search-input");
+    const input = el<HTMLInputElement>('[aria-label="Search location"]');
     input.value = "Strat";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     el(".search-clear").click();
@@ -1004,7 +1014,7 @@ describe("current home in the app", () => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     el(".search-result__main").click();
     expect(readCurrentHome()?.label).toBe("Victoria");
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
   });
 
   it("follows another tab that changes or removes home", async () => {
@@ -1033,14 +1043,12 @@ describe("current home in the app", () => {
     }
   });
 
-  it("does not name home after the workplace when the route is a walk", async () => {
+  it("names home as its details do, even when the route is a walk", async () => {
     const office = engine.getStationHex("kings_cross")!;
     await start(`?hex=${office}`);
     expect(el(".inspector-card__meta").textContent).toContain("direct walk");
     const station = el(".inspector-card__title").textContent;
-    const [borough] = el(".inspector-card__area").textContent!.split(" \u00b7 ");
     el(".home-link--set").click();
-    expect(readCurrentHome()?.label).toBe(borough);
-    expect(borough).not.toBe(station);
+    expect(readCurrentHome()?.label).toBe(station);
   });
 });

@@ -1,24 +1,19 @@
 /** The journey to each workplace, step by step, and what its trains are like. */
-import { Fragment } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import type { LineStatuses } from "../../app/statusPills";
 import {
   formatClockMins,
   isHomebound,
-  type HexExplanation,
   type RouteLeg,
 } from "../../worker/types";
-import { airConditioningNote, describeAirConditioning } from "../airConditioning";
-import { crowdingNote, describeBusiest } from "../crowding";
 import { describeOtherStation } from "../backupText";
-import { lineNote, notes } from "../figureInfo";
+import { lineNote } from "../figureInfo";
 import { getJourneys, type Journey } from "../journeys";
 import { ModeIcon } from "../modeIcon";
 import { getModeTagClass } from "../modeTag";
 import { nameOffice } from "../officeWalk";
 import { describeTflCheck, type ShownJourney } from "../tflJourneyLink";
 import { formatTiming } from "../trainFrequency";
-import { useCrowding } from "../useCrowding";
 import { getTripMins } from "./figures";
 import { loadingSection, type Section } from "./fold";
 import {
@@ -30,6 +25,7 @@ import {
   nameRoute,
   type WalkStep,
 } from "./journeyText";
+import { TrainFacts } from "./trainFacts";
 
 function Walk({ step: { label, mins, caption } }: { readonly step: WalkStep }) {
   return (
@@ -238,51 +234,6 @@ function Route({
   );
 }
 
-/** Say how busy the trains are, once the figures have downloaded. */
-export function CrowdingLine({
-  exp,
-  redraw,
-}: {
-  readonly exp: HexExplanation;
-  readonly redraw?: object;
-}) {
-  const summary = useCrowding(exp, redraw);
-  return (
-    <p className="inspector-disclosure__text inspector-crowding">
-      {"How busy: "}
-      {summary ? (
-        <>
-          <strong>{summary.band}</strong>
-          {describeBusiest(summary)}
-        </>
-      ) : (
-        "\u2026"
-      )}
-    </p>
-  );
-}
-
-/** Say which trains have air conditioning, as describeAirConditioning found. */
-export function AirConditioningLine({
-  answers,
-}: {
-  readonly answers: ReturnType<typeof describeAirConditioning>;
-}) {
-  return (
-    <p className="inspector-disclosure__text inspector-air-conditioning">
-      {"Air conditioning: "}
-      {answers.map(([answer, lines], index) => (
-        <Fragment key={answer}>
-          {index > 0 && ", "}
-          <strong>{answer}</strong>
-          {lines}
-        </Fragment>
-      ))}
-      .
-    </p>
-  );
-}
-
 export function getJourneySection(view: AreaDetailsView): Section {
   const { details, trip, pinA, pinB, engineSource, trainFrequency } = view;
   const homebound = isHomebound(trip);
@@ -296,9 +247,6 @@ export function getJourneySection(view: AreaDetailsView): Section {
   const isDemo = engineSource === "demo";
   const legs = [...first.legs, ...(second?.legs ?? [])];
   const modes = legs.flatMap(({ mode }) => mode ?? []);
-  const hasCrowding = !isDemo && modes.length > 0;
-  const airConditioning = isDemo ? [] : describeAirConditioning(details);
-  const hasAirConditioning = airConditioning.length > 0;
   const lineA = describeRoute(first, homebound);
   const isDisrupted = legs.some((leg) => findDisruption(leg, view.lineStatuses));
   return {
@@ -310,14 +258,8 @@ export function getJourneySection(view: AreaDetailsView): Section {
       : lineA,
     // Say so even while the journey is closed.
     value: isDisrupted ? "Disrupted now" : "",
-    note: [
-      trainFrequency && notes.frequency,
-      lineNote(modes),
-      hasCrowding && crowdingNote,
-      hasAirConditioning && airConditioningNote,
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
+    isWarning: isDisrupted,
+    note: lineNote(modes),
     // Keep a line for how often trains run until that is known.
     frequency: trainFrequency
       ? formatTiming(trainFrequency)
@@ -326,8 +268,7 @@ export function getJourneySection(view: AreaDetailsView): Section {
         : "",
     content: (
       <>
-        {hasCrowding && <CrowdingLine exp={details} redraw={view} />}
-        {hasAirConditioning && <AirConditioningLine answers={airConditioning} />}
+        {!isDemo && modes.length > 0 && <TrainFacts view={view} />}
         <Route
           view={view}
           journey={first}

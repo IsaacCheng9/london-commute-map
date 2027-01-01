@@ -5,6 +5,7 @@ import type { Figure } from "../figure";
 import { readOpenFolds, saveFold } from "../fold";
 import { classNames } from "../classNames";
 import { findBestMin, type Column } from "./columns";
+import { getCloseGap } from "./standsOut";
 
 /** To add a row to the table, add one of these to its group. */
 export interface Row {
@@ -77,7 +78,9 @@ export function TableRow({
   /** Whether closing the group hides this row. */
   readonly isExtra?: boolean;
 }) {
-  const best = findBestMin(row.figures.map((figure) => figure?.rank ?? null));
+  const close = getCloseGap(row.metric);
+  const ranks = row.figures.map((figure) => figure?.rank ?? null);
+  const best = findBestMin(ranks, close);
   return (
     <tr
       data-metric={row.metric}
@@ -92,7 +95,9 @@ export function TableRow({
           value: exp ? (row.empty ?? "\u2014") : pending,
           isMuted: true,
         };
-        const isBest = best !== null && figure.rank === best;
+        const rank = ranks[index]!;
+        // Mark any that are about as good too.
+        const isBest = best !== null && rank !== null && rank - best <= close;
         return (
           <td
             key={key}
@@ -127,7 +132,7 @@ export function RowGroup({
   /** Leave out a row by putting false in its place. */
   readonly rows: readonly (Row | false)[];
   readonly columns: readonly Column[];
-  /** Start open, and forget it if the reader closes it. */
+  /** Start open, and remember one that is closed only until this goes. */
   readonly opensAll: boolean;
 }) {
   const [isClosedForNow, setClosedForNow] = useState(false);

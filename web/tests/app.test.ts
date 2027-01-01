@@ -23,13 +23,22 @@ import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
   hubToPinInput,
-  OLD_BROWSER_NOTICE,
   type WorkerRequest,
   type WorkerResponse,
+  type SnapshotExtras,
 } from "../src/worker/types";
 import { moveSlider } from "./moveSlider";
+import { matchWidth } from "./setup";
 import { installPopovers, removePopovers } from "./popovers";
+import {
+  chooseOffice,
+  pickOnMap,
+  removeWorkplace,
+  typeWorkplace,
+  workplaceBox,
+} from "./workplaceBoxes";
 import { readStylesCss } from "./readStylesCss";
+import { finishGoingBack } from "./setup";
 
 const engine = new LondonDemoEngine();
 const h3Index = engine.getStationHex("hatfield")!;
@@ -50,6 +59,9 @@ const getSourceSetData = (id: string) => {
   }
   return fn;
 };
+/** Show Reset as if no search is remembered, as it could forget one. */
+const rememberNothing = () =>
+  vi.spyOn(Storage.prototype, "getItem").mockReturnValue(null);
 /** Every set of areas sent to the map, with the newest last. */
 const drawn: (readonly HexFeatureProperties[])[] = [];
 /** Figures for an area that replace its own, for the hover text. */
@@ -59,15 +71,19 @@ const setPaintProperty = vi.fn();
 const setLayoutProperty = vi.fn();
 const addLayer = vi.fn();
 const easeTo = vi.fn();
+const fitBounds = vi.fn();
 
 vi.mock("../src/map/hexShapes", async (load) => {
   const { HexShapes } =
     await load<typeof import("../src/map/hexShapes")>();
   return {
     HexShapes: class extends HexShapes {
-      override update(hexes: readonly HexFeatureProperties[]) {
+      override update(
+        hexes: readonly HexFeatureProperties[],
+        isOutlined?: boolean,
+      ) {
         drawn.push(hexes);
-        super.update(hexes);
+        super.update(hexes, isOutlined);
       }
       override get(h3Index: unknown) {
         return invented.get(h3Index) ?? super.get(h3Index);
@@ -109,9 +125,11 @@ vi.mock("maplibre-gl", () => ({
       removeControl() {}
       addSource() {}
       getSource(id: string) {
-        return { setData: getSourceSetData(id), setTiles() {} };
+        return { setData: getSourceSetData(id) };
       }
       isSourceLoaded = () => true;
+      refreshTiles() {}
+      triggerRepaint() {}
       setFeatureState() {}
       setFilter = setFilter;
       setPaintProperty = setPaintProperty;
@@ -126,12 +144,19 @@ vi.mock("maplibre-gl", () => ({
         return 10;
       }
       easeTo = easeTo;
+      fitBounds = fitBounds;
+      isMoving = () => false;
+      getContainer = () => document.body;
+      project = () => ({ x: -1, y: -1 });
       remove() {}
     },
     Marker: class {
       constructor(private options: { element: HTMLElement }) {}
       setLngLat() {
         return this;
+      }
+      getElement() {
+        return document.createElement("div");
       }
       addTo() {
         document.body.append(this.options.element);
@@ -257,6 +282,7 @@ describe("application routing and map interactions", () => {
     setPaintProperty.mockClear();
     setLayoutProperty.mockClear();
     easeTo.mockClear();
+    fitBounds.mockClear();
     port = new TestWorker();
     vi.spyOn(window, "addEventListener");
     document.body.innerHTML =
@@ -296,9 +322,8 @@ describe("application routing and map interactions", () => {
   });
 
   it("says what the colours mean, and which kind of day they allow for", async () => {
-    const day = el(".map-key__day") as HTMLSelectElement;
+    const day = el('select[aria-label="Kind of day"]') as HTMLSelectElement;
     const keys = el(".map-key .legend-keys");
-    const line = el(".map-key__line");
     const count = el(".reach-stat__value");
     expect(el(".map-key__title").textContent).toBe("Time to King's Cross");
     expect(day.selectedOptions[0]!.textContent).toBe("on a bad day");
@@ -315,19 +340,19 @@ describe("application routing and map interactions", () => {
     expect(count.textContent).toBe("0");
     expect(day.selectedOptions[0]!.textContent).toBe("with no delays");
     // The map keeps its old colours until the new times arrive.
-    expect(keys.textContent).toContain("9 in 10 journeys are quicker.");
-    expect(line.textContent).toBe("Updating\u2026");
+    expect(keys.textContent).toMatch(/Updating\u2026$/);
+    expect(keys.textContent).not.toContain("timetable");
     await route();
     expect(count.textContent).toBe("1");
     expect(keys.textContent).toContain("Times come from the timetable.");
-    expect(line.textContent).not.toBe("Updating\u2026");
+    expect(keys.textContent).not.toContain("Updating");
     day.value = "p50";
     day.dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toBe("?mode=p50&cutoff=45");
     await route();
     expect(keys.textContent).toContain("Half of journeys are quicker.");
     chooseTrip("evening");
-    expect(line.textContent).toBe("Updating\u2026");
+    expect(keys.textContent).toMatch(/Updating\u2026$/);
     await route();
     // The day is about times, so leave it out when the colours are not.
     el('[data-overlay-mode="rent"]').click();
@@ -340,51 +365,50 @@ describe("application routing and map interactions", () => {
     const hint = "Choose any area on the map to see its details.";
     expect(line.textContent).toBe(hint);
     // Tapping the map sets the workplace now, so the hint would be wrong.
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(line.hidden).toBe(true);
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(line.hidden).toBe(false);
 
     clickMap();
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(line.textContent).toMatch(/^[\d,]+ areas? within 60 min$/);
+    expect(line.hidden).toBe(true);
     expect(window.localStorage.getItem("lcm.areaOpened.v1")).not.toBeNull();
   });
 
-  it("says over the map when its figures are made up", async () => {
-    const pill = el(".map-top-pills > .pill--demo");
-    expect(pill.hidden).toBe(false);
-    expect(pill.textContent).toBe("Demo mode: made-up figures");
-    // The engine may still turn out to be real until the areas are drawn.
+  it("keeps saying that figures are made up, whatever the map is doing", async () => {
+    const notice = () => el(".map-notice")?.textContent;
+    expect(notice()).toBe("Made-up figures");
     chooseTrip("evening");
-    expect(pill.hidden).toBe(true);
+    expect(notice()).toBe("Made-up figures");
     await route();
-    expect(pill.hidden).toBe(false);
-    document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
+    expect(notice()).toBe("Made-up figures");
+    chooseTrip("morning");
     await route("wasm");
-    expect(pill.hidden).toBe(true);
+    expect(notice()).toBeUndefined();
   });
 
-  it("asks for a newer browser when the engine can't run in this one", async () => {
-    chooseTrip("evening");
+  it("neither checks an example's figures nor links them to real homes", async () => {
+    clickMap();
+    const q = next("EXPLAIN_HEX");
     await reply({
-      type: "ISOCHRONE_RESULT",
-      payload: {
-        ...engine.computeIsochrone(next("COMPUTE_ISOCHRONE").payload),
-        engineSource: "demo",
-        snapshotNotice: OLD_BROWSER_NOTICE,
-      },
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB),
     });
-    const pill = el(".map-top-pills > .pill--demo");
-    expect(pill.hidden).toBe(false);
-    expect(pill.textContent).toBe("Update your browser to see real figures");
+    expect(el(".area-answer__commute").textContent).toContain("min to");
+    expect(el(".area-answer__limits")).toBeNull();
+    expect(el(".inspector-listings")).toBeNull();
+    el(".inspector-card__compare").click();
+    el(".comparison-toggle").click();
+    expect(el(".comparison-tray").textContent).not.toContain("Rightmove");
   });
 
   it("draws the hexes once when the basemap never finishes loading", () => {
-    expect(addLayer).toHaveBeenCalledTimes(11);
+    expect(addLayer).toHaveBeenCalledTimes(12);
     expect(features()[0]?.h3Index).toBe(h3Index);
     listeners.get("load")?.({});
-    expect(addLayer).toHaveBeenCalledTimes(11);
+    expect(addLayer).toHaveBeenCalledTimes(12);
   });
 
   it("hovers hexes without filter updates, caches tooltip layout, and keeps click selection", () => {
@@ -416,7 +440,7 @@ describe("application routing and map interactions", () => {
 
     const firstProps = {
       h3Index,
-      bestStationName: "Hatfield",
+      bestStationName: "Barking",
       walkMins: 6,
       accessMode: "walk" as const,
       activeMins: 28,
@@ -437,7 +461,7 @@ describe("application routing and map interactions", () => {
     expect(tooltip.hidden).toBe(false);
     expect(document.body.style.cursor).toBe("pointer");
     expect(tooltip.textContent).toBe(
-      "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k",
+      "Barking\nStation: 6 min walk\n28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k",
     );
     expect(tooltip.style.transform).toMatch(/^translate3d\(114px, 164px, 0(px)?\)$/);
     expect(offsetWidthSpy).toHaveBeenCalledTimes(1);
@@ -453,7 +477,7 @@ describe("application routing and map interactions", () => {
     hover({ x: 140, y: 240 }, secondProps);
     expect(tooltip.hidden).toBe(false);
     expect(tooltip.textContent).toBe(
-      "Stratford Bus Station (4m walk) \u00b7 19 min \u00b7 Rent (1-bed) \u00a32,200/mo \u00b7 Sale \u00a3520k",
+      "Stratford Bus Station\nBus stop: 4 min walk\n19 min \u00b7 Rent (1-bed) \u00a32,200/mo \u00b7 Sale \u00a3520k",
     );
     expect(offsetWidthSpy).toHaveBeenCalledTimes(2);
     expect(offsetHeightSpy).toHaveBeenCalledTimes(2);
@@ -481,12 +505,12 @@ describe("application routing and map interactions", () => {
     hover({ x: 150, y: 250 }, secondProps);
     expect(tooltip.hidden).toBe(false);
     expect(document.body.style.cursor).toBe("pointer");
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(tooltip.hidden).toBe(true);
     expect(document.body.style.cursor).toBe("crosshair");
 
     // Exit pin-drop mode so click selection runs in inspect mode and cursor resets.
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(document.body.style.cursor).toBe("");
 
     // Clicking a hex still filters the selected outline layer.
@@ -507,10 +531,10 @@ describe("application routing and map interactions", () => {
     );
     expect(features()[0]?.h3Index).toBe(h3Index);
     expect(el(".control-panel__subtitle").textContent).toContain(
-      "reliability, housing and crime figures are illustrative",
+      "Door-to-door commute times",
     );
     expect(el(".map-pin__label").textContent).toBe("King's Cross");
-    expect(el(".pin-b-section").hidden).toBe(true);
+    expect(workplaceBox("B")).toBeNull();
     expect(el(".legend-keys").textContent).toBe(
       "No route in time9 in 10 journeys are quicker.",
     );
@@ -524,7 +548,7 @@ describe("application routing and map interactions", () => {
     for (const [value, legend] of [
       [
         1900,
-        "No route in timeOutside your limits9 in 10 journeys are quicker.",
+        "No route in timeFits9 in 10 journeys are quicker.",
       ],
       [4000, "No route in time9 in 10 journeys are quicker."],
     ] as const) {
@@ -581,13 +605,12 @@ describe("application routing and map interactions", () => {
       requestId: q.requestId,
       explanation: engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB),
     });
-    el(".pin-drop-btn").click();
+    pickOnMap();
     clickMap();
     const { payload } = next("COMPUTE_ISOCHRONE");
     expect(payload.pinA).toMatchObject({ lat: 51.47, lng: -0.454 });
     expect(features()).toHaveLength(0);
-    // No button names a dropped pin, so its name stays in view.
-    expect(el(".snap-caption").className).toBe("snap-caption");
+    expect(workplaceBox()!.value).toBe("Pinned location (51.470, -0.454)");
     // The old details wait, marked as out of date, and go if it fails.
     expect(el("#inspector-card").hidden).toBe(false);
     expect(el("#inspector-card").getAttribute("aria-busy")).toBe("true");
@@ -599,15 +622,14 @@ describe("application routing and map interactions", () => {
     expect(el("#inspector-card").hidden).toBe(true);
     expect(el('[role="alert"]').textContent).toBe("Outside coverage");
     expect(el(".reach-stat__value").textContent).toBe("\u2014");
-    expect(el(".snap-caption").textContent).not.toContain("via ");
     expect(el(".pill--status").hidden).toBe(false);
     expect(el(".pill--status").textContent).toBe("Routing failed");
     expect(el("#control-panel").textContent).not.toMatch(/\bms\b/);
     clickMap();
     expect(requests).toHaveLength(0);
-    el(".hub-chip:first-child").click();
+    chooseOffice("Bank");
     const stale = next("COMPUTE_ISOCHRONE");
-    el(".hub-chip:nth-child(2)").click();
+    chooseOffice("Liverpool Street");
     await route();
     await reply({
       type: "ERROR",
@@ -618,7 +640,7 @@ describe("application routing and map interactions", () => {
     expect(el('[role="alert"]').hidden).toBe(true);
     expect(el(".pill--status").hidden).toBe(true);
     expect(el(".pill--status").textContent).toBe("");
-    expect(el(".snap-caption").textContent).toContain("via Liverpool Street");
+    expect(workplaceBox()!.value).toBe("Liverpool Street");
   });
 
   it("shows weekday trips home and offers no Saturday trip", async () => {
@@ -635,7 +657,7 @@ describe("application routing and map interactions", () => {
     expect(requests[0]).toMatchObject({ payload: { trip: "evening" } });
     await route();
     expect(tripSelect().value).toBe("evening");
-    expect(el(".trip-note").textContent).toContain("demo assumes");
+    expect(el(".trip-note").textContent).toContain("In the example");
     clickMap();
     const q = next("EXPLAIN_HEX");
     expect(q.trip).toBe("evening");
@@ -657,7 +679,7 @@ describe("application routing and map interactions", () => {
   it("hides the evening trip note for the WASM engine", async () => {
     const tripSelect = () =>
       el('select[aria-label="Trip"]') as HTMLSelectElement;
-    el(".hub-chip:first-child").click();
+    chooseOffice("Bank");
     await route("wasm");
     expect(el(".trip-note").hidden).toBe(true);
 
@@ -695,7 +717,7 @@ describe("application routing and map interactions", () => {
     );
     const card = el("#inspector-card").textContent!;
     expect(el(".inspector-driver .inspector-disclosure__text").textContent).toContain(
-      "Delay, housing and crime figures are made up for this demo.",
+      "Delay, housing and crime figures are made up for this example.",
     );
     expect(card).not.toMatch(
       /empirical|historical|observed|measured|HSP|EJT|service-level|line-level/i,
@@ -778,10 +800,10 @@ describe("application routing and map interactions", () => {
   });
 
   it("shows partner controls and marker only in couple mode", async () => {
-    const toggle = el(".couple-toggle input");
     for (const enabled of [true, false]) {
-      toggle.click();
-      expect(el(".pin-b-section").hidden).toBe(!enabled);
+      if (enabled) chooseOffice("Canary Wharf", "B");
+      else removeWorkplace("B");
+      expect(workplaceBox("B") === null).toBe(!enabled);
       expect(Boolean(el(".map-pin--b"))).toBe(enabled);
       await route();
       expect(features()[0]?.pinBMins === -1).toBe(!enabled);
@@ -837,7 +859,7 @@ describe("application routing and map interactions", () => {
     await inspectActiveHex();
     lineCount = routeLineCalls().length;
     stopCount = routeStopCalls().length;
-    el(".hub-chip:nth-child(2)").click();
+    chooseOffice("Liverpool Street");
     expect(routeLineCalls()).toHaveLength(lineCount + 1);
     expect(routeStopCalls()).toHaveLength(stopCount + 1);
     expect(routeLines()).toEqual(emptyCollection);
@@ -945,7 +967,7 @@ describe("application routing and map interactions", () => {
     expect(
       (el('select[aria-label="Trip"]') as HTMLSelectElement).value,
     ).toBe("evening");
-    expect(el(".pin-b-section").hidden).toBe(false);
+    expect(workplaceBox("B")!.value).toBe("Victoria");
     expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("45");
     expect(
       el('.map-key__colours button[data-overlay-mode="rent"]').classList.contains(
@@ -999,23 +1021,22 @@ describe("application routing and map interactions", () => {
     });
     expect(computeReq.payload.pinB?.hubId).toBeUndefined();
 
-    const hubGrids = document.querySelectorAll("#control-panel .hub-grid");
-    expect(hubGrids).toHaveLength(2);
     // The second workplace is in view, so More options does not count it.
     const more = el("#control-panel .fold");
     expect(more.hasAttribute("open")).toBe(false);
-    expect(more.contains(hubGrids[1]!)).toBe(false);
+    expect(more.contains(workplaceBox("B"))).toBe(false);
     expect(more.querySelector(".fold__value")!.textContent).toBe("");
-    expect(hubGrids[0]?.querySelectorAll(".hub-chip")).toHaveLength(7);
-    expect(hubGrids[1]?.querySelectorAll(".hub-chip")).toHaveLength(7);
-    expect(
-      document.querySelectorAll("#control-panel .hub-chip.is-active"),
-    ).toHaveLength(0);
+    for (const slot of ["A", "B"] as const) {
+      workplaceBox(slot)!.click();
+      const offices = workplaceBox(slot)!.closest(".work-field")!;
+      expect(offices.querySelectorAll(".hub-chip")).toHaveLength(7);
+      expect(offices.querySelector(".hub-chip.is-active")).toBeNull();
+    }
   });
 
   it("syncs control changes to window.location.search via replaceState", async () => {
     const replaceSpy = vi.spyOn(window.history, "replaceState");
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
 
     el(".horizon-pill:first-child").click();
     await route();
@@ -1025,7 +1046,7 @@ describe("application routing and map interactions", () => {
     moveSlider(cutoff, 45);
     expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
 
-    el(".couple-toggle input").click();
+    chooseOffice("Canary Wharf", "B");
     await route();
     expect(window.location.search).toBe("?mode=scheduled&cutoff=45&couple=1");
     expect(replaceSpy).toHaveBeenCalled();
@@ -1140,15 +1161,12 @@ describe("application routing and map interactions", () => {
       "Current Home",
     ]);
     expect(sectionTitles).not.toContain("Office Hub & Pins");
-    expect(el(".pin-drop-btn").textContent).toBe("Pick on map");
-    expect(el(".snap-caption").textContent).not.toContain("Pin A:");
-    expect(el(".snap-caption").textContent).toContain("King's Cross (via ");
-    expect(el(".couple-toggle").textContent).toContain(
-      "Add a second workplace",
-    );
-    expect(el(".couple-toggle").title).toContain(
-      "Shows the longer commute of the two",
-    );
+    expect(workplaceBox()!.value).toBe("King's Cross");
+    // Ways to change it wait until the box is in use.
+    const choices = () => el(".work-field__choices")?.textContent;
+    expect(choices()).toBeUndefined();
+    workplaceBox()!.click();
+    expect(choices()).toMatch(/^BankLiverpool Street.*Pick on map$/);
 
     const banner = el(".map-pick-banner");
     const topBar = el(".mobile-top-chrome");
@@ -1158,8 +1176,9 @@ describe("application routing and map interactions", () => {
     expect(banner.getAttribute("aria-live")).toBe("polite");
 
     // Arm map pick in single-office mode and cancel with Escape.
-    el(".pin-drop-btn").click();
-    expect(el(".pin-drop-btn").textContent).toBe("Cancel map pick");
+    pickOnMap();
+    workplaceBox()!.click();
+    expect(choices()).toContain("Cancel map pick");
     expect(banner.hidden).toBe(false);
     expect(banner.classList.contains("map-pick-banner--b")).toBe(false);
     expect(topBar.hidden).toBe(true);
@@ -1170,32 +1189,23 @@ describe("application routing and map interactions", () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(banner.hidden).toBe(true);
     expect(topBar.hidden).toBe(false);
-    expect(el(".pin-drop-btn").textContent).toBe("Pick on map");
+    expect(choices()).toContain("Pick on map");
 
     // Touchscreens have no Escape key, but the Cancel button stays.
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(pointer: coarse)",
     }));
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(el(".map-pick-banner__text").textContent).toBe(
       "Tap anywhere on the map to set your workplace",
     );
     el(".map-pick-banner__cancel").click();
     expect(banner.hidden).toBe(true);
-    vi.stubGlobal("matchMedia", undefined);
+    vi.stubGlobal("matchMedia", (query: string) => matchWidth(query, 1920));
 
-    // Switch to two workplaces and verify labels and Cancel button.
-    el(".couple-toggle input").click();
-    await route();
-    expect(el(".panel-subsection__title").textContent).toBe("Second Workplace");
-    expect(el(".snap-caption").textContent).toMatch(/^Workplace A: /);
-    expect(el(".pin-b-section .snap-caption").textContent).toMatch(
-      /^Workplace B: /,
-    );
-    expect(el(".pin-b-section").hidden).toBe(false);
-
-    el(".pin-drop-btn--b").click();
-    expect(el(".pin-drop-btn--b").textContent).toBe("Cancel map pick");
+    // Name the second workplace, even before it is chosen.
+    pickOnMap("B");
+    expect(workplaceBox("B")).toBeNull();
     expect(banner.hidden).toBe(false);
     expect(banner.classList.contains("map-pick-banner--b")).toBe(true);
     expect(el(".map-pick-banner__text").textContent).toBe(
@@ -1203,7 +1213,6 @@ describe("application routing and map interactions", () => {
     );
     el(".map-pick-banner__cancel").click();
     expect(banner.hidden).toBe(true);
-    expect(el(".pin-drop-btn--b").textContent).toBe("Pick on map");
   });
 
   it("inspects a mapped location, flags an unmapped area, and sets workplace from search", async () => {
@@ -1239,7 +1248,7 @@ describe("application routing and map interactions", () => {
     ) as HTMLInputElement;
 
     // 1. Selecting a mapped station from instant local suggestions cancels map pick and opens the inspector.
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(el(".map-pick-banner").hidden).toBe(false);
     expect(document.body.style.cursor).toBe("crosshair");
     searchInput.value = "Hatfield";
@@ -1249,7 +1258,6 @@ describe("application routing and map interactions", () => {
     mainBtn.click();
 
     expect(el(".map-pick-banner").hidden).toBe(true);
-    expect(el(".pin-drop-btn").textContent).toBe("Pick on map");
     expect(document.body.style.cursor).toBe("");
     expect(easeTo).toHaveBeenLastCalledWith(
       expect.objectContaining({ zoom: 12 }),
@@ -1275,7 +1283,7 @@ describe("application routing and map interactions", () => {
 
     // Escape cancels armed map pick first without closing the inspector or route overlay,
     // then closes the inspector, clears the route overlay, and removes hex from the URL.
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(el(".map-pick-banner").hidden).toBe(false);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(el(".map-pick-banner").hidden).toBe(true);
@@ -1287,7 +1295,7 @@ describe("application routing and map interactions", () => {
     expect(el("#inspector-card").hidden).toBe(true);
     expect(routeLines()?.features).toEqual([]);
     expect(routeStops()?.features).toEqual([]);
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
 
     // 2. Selecting a postcode outside the loaded hex grid shows an inline note.
     searchInput.value = "SE15 4QN";
@@ -1297,10 +1305,10 @@ describe("application routing and map interactions", () => {
     el(".search-result__main").click();
     expect(el(".search-feedback").hidden).toBe(false);
     expect(el(".search-feedback").textContent).toBe(
-      "SE15 4QN is outside the demo's mapped areas.",
+      "SE15 4QN is outside the example's areas.",
     );
 
-    // 3. Clicking "Set workplace" clears any active route overlay, updates pinA, syncs URL, and recomputes.
+    // 3. Choosing a workplace clears any active route overlay, updates pinA, syncs URL, and recomputes.
     clickMap();
     const explainBeforeWorkplace = next("EXPLAIN_HEX");
     await reply({
@@ -1317,13 +1325,9 @@ describe("application routing and map interactions", () => {
     expect(routeLines()?.features.length).toBeGreaterThan(0);
     expect(routeStops()?.features.length).toBeGreaterThan(0);
 
-    searchInput.value = "SE15 4QN";
-    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
-    await vi.advanceTimersByTimeAsync(220);
-
-    const setWorkplaceBtn = el(".search-result__action");
-    expect(setWorkplaceBtn.textContent).toBe("Set workplace");
-    setWorkplaceBtn.click();
+    typeWorkplace("SE15 4QN");
+    await vi.advanceTimersByTimeAsync(1000);
+    el(".work-field .search-result__main").click();
 
     const { payload } = next("COMPUTE_ISOCHRONE");
     expect(payload.pinA).toMatchObject({
@@ -1337,110 +1341,161 @@ describe("application routing and map interactions", () => {
     expect(routeLines()?.features).toEqual([]);
     expect(routeStops()?.features).toEqual([]);
     expect(easeTo).toHaveBeenLastCalledWith(
-      expect.objectContaining({ center: [-0.0688, 51.4712], zoom: 12 }),
+      expect.objectContaining({ center: [-0.0688, 51.4712] }),
     );
     vi.useRealTimers();
   });
 
-  it("shows a caption for a preset only if its station has another name", async () => {
-    const repeated = () => el(".snap-caption").classList.contains("is-repeat");
-    for (const [chip, caption, repeats] of [
-      [1, "Bank", true],
-      [3, "Soho (via Tottenham Court Road)", false],
-    ] as const) {
-      el(`.hub-chip:nth-child(${chip})`).click();
-      // Decide before the times arrive, so that nothing below moves.
-      expect(repeated()).toBe(repeats);
-      const { payload } = next("COMPUTE_ISOCHRONE");
-      const result = engine.computeIsochrone(payload);
-      await reply({
-        type: "ISOCHRONE_RESULT",
-        payload: {
-          ...result,
-          cells: result.cells.filter((cell) => cell.h3Index === h3Index),
-          pinA: { ...result.pinA, snapWalkMins: 0 },
-        },
-      });
-      expect(el(".snap-caption").textContent).toBe(caption);
-      expect(repeated()).toBe(repeats);
-    }
-    // With two workplaces, it says which one this is.
-    el(".hub-chip:first-child").click();
-    expect(repeated()).toBe(true);
-    el(".couple-toggle input").click();
-    expect(el(".snap-caption").textContent).toBe("Workplace A: Bank");
-    expect(repeated()).toBe(false);
-    // Screen readers still need it, as the buttons only change colour.
-    expect(await readStylesCss()).toMatch(
-      /\.sr-only,\s*\.control-panel \.is-repeat \{/,
-    );
+  it("names an office area's station only if it has another name", () => {
+    const caption = () =>
+      el(".work-field").parentElement!.querySelector(".snap-caption")
+        ?.textContent;
+    expect(caption()).toBeUndefined();
+    chooseOffice("Soho");
+    // Say it before the times arrive, so that nothing below moves.
+    expect(caption()).toBe("Via Tottenham Court Road");
+    chooseOffice("Bank");
+    expect(caption()).toBeUndefined();
   });
 
-  it("sets Workplace B from search in two-workplace mode and guards inspect while loading", async () => {
+  it("sets Workplace B from its own box and keeps both in view", async () => {
     vi.useFakeTimers();
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ type: "FeatureCollection", features: [] }),
-    })) as unknown as typeof fetch;
-    vi.stubGlobal("fetch", fetchMock);
+    typeWorkplace("Soho", "B");
+    // An empty or unfinished box changes nothing.
+    expect(requests).toHaveLength(0);
+    expect(window.location.search).toBe("?a=kings_cross");
+    el(".work-field--b .search-result__main").click();
 
-    // Enable two-workplace mode so search shows Office A / Office B actions.
-    el(".couple-toggle input").click();
-    await route();
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    expect(payload.pinB).toMatchObject({ label: "Soho", hubId: "soho" });
+    expect(window.location.search).toBe("?couple=1&b=soho");
+    expect(fitBounds).toHaveBeenCalledOnce();
+    expect(workplaceBox("B")!.value).toBe("Soho");
 
+    // While that is still in flight, inspecting a place shows loading feedback.
     const searchInput = el(
       'input[aria-label="Search location"]',
     ) as HTMLInputElement;
-    searchInput.value = "Soho";
-    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
-
-    const officeBBtn = el(".search-result__action--b");
-    expect(officeBBtn.textContent).toBe("Office B");
-    officeBBtn.click();
-
-    const { payload } = next("COMPUTE_ISOCHRONE");
-    expect(payload.pinB).toMatchObject({
-      label: "Soho",
-      hubId: "soho",
-    });
-    expect(easeTo).toHaveBeenLastCalledWith(
-      expect.objectContaining({ zoom: 12 }),
-    );
-
-    // While the isochrone request is still in flight, inspecting a place shows loading feedback.
     searchInput.value = "Bank";
     searchInput.dispatchEvent(new Event("input", { bubbles: true }));
-    el(".search-result__main").click();
-
-    expect(el(".search-feedback").hidden).toBe(false);
-    expect(el(".search-feedback").textContent).toBe(
+    el(".control-panel__search .search-result__main").click();
+    expect(el(".control-panel__search .search-feedback").textContent).toBe(
       "Still updating commute times. Try again in a moment.",
     );
     expect(requests).toHaveLength(0);
-
-    // Complete the in-flight recompute and verify Workplace B caption updates.
-    const result = engine.computeIsochrone(payload);
-    await reply({
-      type: "ISOCHRONE_RESULT",
-      payload: {
-        ...result,
-        engineSource: "demo",
-        cells: result.cells.filter((cell) => cell.h3Index === h3Index),
-      },
-    });
-    expect(el(".pin-b-section .snap-caption").textContent).toContain(
-      "Workplace B: Soho (via Tottenham Court Road",
-    );
-
     vi.useRealTimers();
+  });
+
+  it("changes a workplace from the keyboard, as often as asked", () => {
+    const press = (key: string) =>
+      workplaceBox()!.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    workplaceBox()!.focus();
+    expect(el(".work-field__choices")).toBeNull();
+    press("ArrowDown");
+    expect(el(".work-field__choices")).not.toBeNull();
+    for (const name of ["Soho", "Bank"]) {
+      typeWorkplace(name);
+      press("ArrowDown");
+      press("ArrowUp");
+      press("Enter");
+      expect(workplaceBox()!.value).toBe(name);
+      expect(el(".work-field .sr-only").textContent).toBe(name);
+      expect(next("COMPUTE_ISOCHRONE").payload.pinA.label).toBe(name);
+    }
+  });
+
+  it("goes back to the workplace in use when its box is left", () => {
+    typeWorkplace("moorg");
+    expect(workplaceBox()!.value).toBe("moorg");
+    workplaceBox()!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(workplaceBox()!.value).toBe("King's Cross");
+
+    typeWorkplace("moorg");
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(workplaceBox()!.value).toBe("King's Cross");
+
+    // An empty second box goes, as nothing was added.
+    typeWorkplace("", "B");
+    expect(document.activeElement).toBe(workplaceBox("B"));
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(workplaceBox("B")).toBeNull();
+    expect(requests).toHaveLength(0);
+  });
+
+  it("returns to the workplace's box before its suggestions go", () => {
+    const pick = (name: string) => {
+      typeWorkplace(name);
+      const suggestion = el(".work-field .search-result__main");
+      suggestion.focus();
+      suggestion.click();
+      expect(workplaceBox()!.value).toBe(name);
+    };
+    pick("Soho");
+    expect(document.activeElement).toBe(workplaceBox());
+    // A touch screen would open its keyboard over the map.
+    Element.prototype.scrollIntoView = () => {};
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query) => ({ matches: query === "(pointer: coarse)" }) as MediaQueryList,
+    );
+    const focus = vi.spyOn(workplaceBox()!, "focus");
+    pick("Bank");
+    expect(focus).not.toHaveBeenCalled();
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  it("keeps the keyboard's place as the second workplace comes and goes", async () => {
+    typeWorkplace("moorg", "B");
+    const escape = { key: "Escape", bubbles: true };
+    workplaceBox("B")!.dispatchEvent(new KeyboardEvent("keydown", escape));
+    expect(workplaceBox("B")).toBeNull();
+    expect(document.activeElement).toBe(el(".work-add"));
+
+    typeWorkplace("Soho", "B");
+    const box = workplaceBox("B")!;
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await route();
+    expect(box.value).toBe("Soho");
+    expect(document.activeElement).toBe(box);
+
+    removeWorkplace("B");
+    expect(document.activeElement).toBe(el(".work-add"));
+  });
+
+  it("scrolls to all of a workplace's suggestions", () => {
+    const shown: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      shown.push(this);
+    };
+    try {
+      typeWorkplace("", "B");
+      expect(shown.at(-1)).toBe(el(".work-field--b .work-field__choices"));
+      typeWorkplace("Clapham", "B");
+      expect(shown.at(-1)).toBe(el(".work-field--b .search-results"));
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("keeps the second workplace when the first is removed", async () => {
+    chooseOffice("Bank", "B");
+    await route();
+    removeWorkplace("A");
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    expect(payload).toMatchObject({ pinA: { hubId: "bank_monument" }, pinB: null });
+    expect(window.location.search).toBe("?a=bank_monument");
+    expect(workplaceBox()!.value).toBe("Bank");
+    expect(workplaceBox("B")).toBeNull();
   });
 
   it("switches the inline time selector between morning and evening, syncs URL, and refreshes open inspector", async () => {
     const tripSelect = () =>
       el('select[aria-label="Trip"]') as HTMLSelectElement;
     const timeSelect = () => el("#commute-time-select") as HTMLSelectElement;
-    const timeLabel = () => timeSelect().getAttribute("aria-label");
+    const timeLabel = () => timeSelect().labels![0]!.textContent;
     const optionLabels = () =>
       [...timeSelect().options].map((opt) => opt.textContent);
 
@@ -1483,7 +1538,7 @@ describe("application routing and map interactions", () => {
     await route("demo");
     expect(timeSelect().value).toBe("510");
     expect(el(".trip-note").hidden).toBe(false);
-    expect(el(".trip-note").textContent).toContain("fixed synthetic times");
+    expect(el(".trip-note").textContent).toContain("as long at any time");
 
     // Open inspector refreshes automatically with the new morning time.
     const refreshedAmExplain = next("EXPLAIN_HEX");
@@ -1631,7 +1686,7 @@ describe("application routing and map interactions", () => {
     ]);
     expect(bedButtons()[0]!.getAttribute("aria-pressed")).toBe("true");
     expect(rentSliderLabel()).toBe("Max 1-Bed Monthly Rent");
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
 
     // Switch overlay to Rent Band and open inspector on Hatfield.
     overlayRentBtn.click();
@@ -1802,10 +1857,7 @@ describe("application routing and map interactions", () => {
     ) as HTMLInputElement;
     const resultsList = el(".search-results");
 
-    for (const selector of [
-      ".search-result__main",
-      ".search-result__action",
-    ]) {
+    for (const selector of [".search-result__main", ".search-remote-action"]) {
       searchInput.value = "Hatfield";
       searchInput.dispatchEvent(new Event("input", { bubbles: true }));
       expect(resultsList.hidden).toBe(false);
@@ -1840,7 +1892,7 @@ describe("application routing and map interactions", () => {
     expect(routeLines()?.features).toEqual([]);
   });
 
-  it("copies the synced URL via Share link, shows timed feedback, and handles clipboard errors", async () => {
+  it("copies the synced URL via Share, shows timed feedback, and handles clipboard errors", async () => {
     const originalClipboard = Object.getOwnPropertyDescriptor(
       navigator,
       "clipboard",
@@ -1857,9 +1909,9 @@ describe("application routing and map interactions", () => {
         configurable: true,
       });
 
-      const shareBtn = el(".header-action-btn--share") as HTMLButtonElement;
+      const shareBtn = el(".share-button") as HTMLButtonElement;
       const statusEl = el(".header-actions .sr-only");
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
       expect(statusEl.getAttribute("aria-live")).toBe("polite");
 
       // Mutate state so the shared URL includes active parameters.
@@ -1871,7 +1923,7 @@ describe("application routing and map interactions", () => {
 
       expect(writeText).toHaveBeenCalledTimes(1);
       expect(writeText).toHaveBeenCalledWith(
-        expect.stringContaining("?cutoff=45"),
+        expect.stringContaining("?a=kings_cross&cutoff=45"),
       );
       expect(shareBtn.textContent).toBe("Link copied");
       expect(shareBtn.classList.contains("is-copied")).toBe(true);
@@ -1884,7 +1936,7 @@ describe("application routing and map interactions", () => {
       vi.advanceTimersByTime(1000);
       expect(shareBtn.textContent).toBe("Link copied");
       vi.advanceTimersByTime(1000);
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
       expect(shareBtn.classList.contains("is-copied")).toBe(false);
       expect(statusEl.textContent).toBe("");
 
@@ -1902,7 +1954,7 @@ describe("application routing and map interactions", () => {
       expect(shareBtn.textContent).toBe("Link copied");
       expect(document.activeElement).toBe(shareBtn);
       vi.advanceTimersByTime(2000);
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
 
       // When both Clipboard API and execCommand fail, show clean error feedback.
       writeText.mockRejectedValueOnce(new Error("Permission denied"));
@@ -1914,7 +1966,7 @@ describe("application routing and map interactions", () => {
       expect(statusEl.textContent).toBe("Could not copy link to clipboard.");
 
       vi.advanceTimersByTime(2000);
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
       expect(shareBtn.classList.contains("is-error")).toBe(false);
     } finally {
       if (originalClipboard) {
@@ -1933,10 +1985,10 @@ describe("application routing and map interactions", () => {
 
   it("enables Reset when settings diverge from defaults and restores defaults while preserving engine metadata", async () => {
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    expect(resetBtn.disabled).toBe(true);
+    rememberNothing();
 
     // Switch to WASM with a custom snapshot notice to verify Reset preserves them.
-    el(".hub-chip:nth-child(2)").click();
+    chooseOffice("Liverpool Street");
     const hubReq = next("COMPUTE_ISOCHRONE");
     const hubResult = engine.computeIsochrone(hubReq.payload);
     await reply({
@@ -1963,7 +2015,7 @@ describe("application routing and map interactions", () => {
       )[2]!
       .click();
     el('.map-key__colours button[data-overlay-mode="rent"]').click();
-    el(".couple-toggle input").click();
+    chooseOffice("Canary Wharf", "B");
     await route("wasm");
 
     clickMap();
@@ -1981,7 +2033,7 @@ describe("application routing and map interactions", () => {
     });
     expect(el("#inspector-card").hidden).toBe(false);
 
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(el(".map-pick-banner").hidden).toBe(false);
 
     const searchInput = el(
@@ -1998,7 +2050,7 @@ describe("application routing and map interactions", () => {
     expect(resetBtn.disabled).toBe(true);
     expect(el("#inspector-card").hidden).toBe(true);
     expect(el(".map-pick-banner").hidden).toBe(true);
-    expect(el(".pin-b-section").hidden).toBe(true);
+    expect(workplaceBox("B")).toBeNull();
     expect(searchInput.value).toBe("");
     expect(el(".search-results").hidden).toBe(true);
     expect(routeLines()).toEqual({ type: "FeatureCollection", features: [] });
@@ -2022,7 +2074,7 @@ describe("application routing and map interactions", () => {
     expect(el(".control-panel__subtitle").textContent).toBe(
       "Door-to-door commute times, including bad days",
     );
-    expect(el(".pill--demo").hidden).toBe(true);
+    expect(el(".map-notice")).toBeNull();
     expect(el(".pill--status").hidden).toBe(false);
     expect(el(".pill--status").textContent).toBe("Updating...");
     expect(el(".panel-footnote").textContent).toBe(
@@ -2052,7 +2104,7 @@ describe("application routing and map interactions", () => {
       "Door-to-door commute times, including bad days",
     );
     expect(el(".status-pills").hidden).toBe(true);
-    expect(el(".pill--demo").hidden).toBe(true);
+    expect(el(".map-notice")).toBeNull();
     expect(el(".pill--status").hidden).toBe(true);
     expect(el("#control-panel").textContent).not.toContain("WASM Engine");
     expect(el("#control-panel").textContent).not.toMatch(/\bms\b/);
@@ -2063,7 +2115,7 @@ describe("application routing and map interactions", () => {
 
   it("re-disables Reset after clearing selectedHexId via inspector close, Escape, or unmapped URL hex", async () => {
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    expect(resetBtn.disabled).toBe(true);
+    rememberNothing();
 
     // 1. Inspector close button from default state.
     clickMap();
@@ -2102,6 +2154,7 @@ describe("application routing and map interactions", () => {
     expect(resetBtn.disabled).toBe(true);
 
     // 3. Dropping an unmapped ?hex= after recomputeIsochrone from default state.
+    await finishGoingBack();
     vi.resetModules();
     requests.length = 0;
     port = new TestWorker();
@@ -2121,7 +2174,7 @@ describe("application routing and map interactions", () => {
     await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
     await route();
 
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(startupResetBtn.disabled).toBe(true);
   });
 
@@ -2129,7 +2182,7 @@ describe("application routing and map interactions", () => {
     const menu = el("#walk-speed-select") as HTMLSelectElement;
     const changed = () => el(".fold__value").textContent;
     expect(menu.disabled).toBe(true);
-    el(".hub-chip:first-child").click();
+    chooseOffice("Bank");
     await route("wasm");
     expect(menu.disabled).toBe(false);
     expect([...menu.options].map(({ text }) => text)).toEqual([
@@ -2150,7 +2203,7 @@ describe("application routing and map interactions", () => {
     expect(changed()).toBe("1 changed");
 
     // Say it once, as the worker keeps it.
-    el(".hub-chip:nth-child(2)").click();
+    chooseOffice("Liverpool Street");
     await route("wasm");
     el(".header-action-btn--reset").click();
     expect(requests[0]).toEqual({
@@ -2166,21 +2219,20 @@ describe("application routing and map interactions", () => {
 
   it("adds the walk to an office to each preset, and to no other workplace", async () => {
     const walks = () => [
-      ...document.querySelectorAll<HTMLSelectElement>(".office-walk select"),
+      ...document.querySelectorAll<HTMLSelectElement>('[id^="office-walk-"]'),
     ];
     const choose = (index: number, mins: string) => {
       walks()[index]!.value = mins;
       walks()[index]!.dispatchEvent(new Event("change", { bubbles: true }));
     };
-    const hidden = () => walks().map((menu) => menu.closest("[hidden]") !== null);
-    expect(hidden()).toEqual([false, true]);
+    expect(walks()).toHaveLength(1);
     // Start each choice with its number, so typing one finds it.
     expect([...walks()[0]!.options].slice(0, 3).map(({ text }) => text)).toEqual([
       "Not added",
       "1 min",
       "2 min",
     ]);
-    expect(walks()[0]!.parentElement!.textContent).toMatch(/^Walk from station to office/);
+    expect(walks()[0]!.labels![0]!.textContent).toBe("Walk from station to office");
     expect(walks()[0]!.title).toContain("Times stop at the station");
 
     choose(0, "6");
@@ -2190,16 +2242,15 @@ describe("application routing and map interactions", () => {
     await route();
     expect(window.location.search).toBe("?aw=6");
     expect(walks()[0]!.title).toBe("");
-    expect(el(".snap-caption").textContent).not.toContain("min walk");
     const reset = el(".header-action-btn--reset") as HTMLButtonElement;
     expect(reset.disabled).toBe(false);
 
     // Choosing the same preset again keeps the walk.
-    el(".hub-chip.is-active").click();
-    await route();
+    chooseOffice("King's Cross");
+    expect(requests).toHaveLength(0);
     expect(window.location.search).toBe("?aw=6");
 
-    el(".couple-toggle input").click();
+    chooseOffice("Canary Wharf", "B");
     await route();
     choose(1, "12");
     await route();
@@ -2210,7 +2261,7 @@ describe("application routing and map interactions", () => {
     ]);
 
     // Another preset starts without one, and leaves the other workplace alone.
-    el(".hub-chip:first-child").click();
+    chooseOffice("Bank");
     await route();
     expect(window.location.search).toBe("?a=bank_monument&couple=1&bw=12");
     expect(walks().map(({ value }) => value)).toEqual(["0", "12"]);
@@ -2218,39 +2269,38 @@ describe("application routing and map interactions", () => {
     // A place on the map has its own walk, so it needs no menu.
     choose(0, "6");
     await route();
-    el(".pin-drop-btn").click();
+    pickOnMap();
     clickMap();
     expect(next("COMPUTE_ISOCHRONE").payload.pinA).not.toHaveProperty(
       "officeWalkMins",
     );
-    expect(hidden()).toEqual([true, false]);
+    expect(walks().map(({ id }) => id)).toEqual(["office-walk-B"]);
     expect(window.location.search).not.toContain("aw=");
 
     el(".header-action-btn--reset").click();
     await route();
     expect(window.location.search).toBe("");
-    expect(walks().map(({ value }) => value)).toEqual(["0", "0"]);
+    expect(walks().map(({ value }) => value)).toEqual(["0"]);
   });
 
   it("re-disables Reset when couple mode is toggled off after picking a non-default Workplace B", async () => {
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    const coupleToggle = el(".couple-toggle input") as HTMLInputElement;
-    expect(resetBtn.disabled).toBe(true);
+    rememberNothing();
 
     // Enable couple mode and pick a non-default Workplace B (Bank / Monument).
-    coupleToggle.click();
+    chooseOffice("Victoria", "B");
     await route();
     expect(resetBtn.disabled).toBe(false);
 
-    el(".pin-b-section .hub-chip:first-child").click();
+    chooseOffice("Bank", "B");
     await route();
     expect(window.location.search).toBe("?couple=1&b=bank_monument");
     expect(resetBtn.disabled).toBe(false);
 
     // Turning couple mode back off hides Workplace B and returns URL/visible controls to defaults.
-    coupleToggle.click();
+    removeWorkplace("B");
     await route();
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(resetBtn.disabled).toBe(true);
   });
 
@@ -2279,7 +2329,7 @@ describe("application routing and map interactions", () => {
     expect(window.location.search).toBe("");
     expect(resetBtn.disabled).toBe(true);
     expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("60");
-    expect(el(".pin-b-section").hidden).toBe(true);
+    expect(workplaceBox("B")).toBeNull();
 
     // Once INIT_READY resolves, a single default COMPUTE_ISOCHRONE is issued.
     await reply({
@@ -2309,58 +2359,18 @@ describe("application routing and map interactions", () => {
     expect(resetBtn.disabled).toBe(true);
   });
 
-  it("preserves routing error banner and failed status when Reset is clicked after INIT fails", async () => {
-    vi.resetModules();
-    requests.length = 0;
-    port = new TestWorker();
-    window.history.replaceState(null, "", "/?cutoff=45");
-    document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-
-    await import("../src/main");
-    const initReq = next("INIT");
-    await reply({
-      type: "ERROR",
-      requestId: initReq.requestId,
-      message: "WASM failed to load",
-    });
-
-    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    const alertEl = el('[role="alert"]');
-    expect(resetBtn.disabled).toBe(false);
-    expect(alertEl.hidden).toBe(false);
-    expect(alertEl.textContent).toBe(
-      "Routing engine unavailable: WASM failed to load",
-    );
-    expect(el(".pill--status").hidden).toBe(false);
-    expect(el(".pill--status").textContent).toBe("Routing failed");
-
-    resetBtn.click();
-
-    expect(requests).toHaveLength(0);
-    expect(window.location.search).toBe("");
-    expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("60");
-    expect(resetBtn.disabled).toBe(true);
-    expect(alertEl.hidden).toBe(false);
-    expect(alertEl.textContent).toBe(
-      "Routing engine unavailable: WASM failed to load",
-    );
-    expect(el(".pill--status").hidden).toBe(false);
-    expect(el(".pill--status").textContent).toBe("Routing failed");
-  });
-
   it("shows the coverage badge for partial WASM snapshots and preserves snapshotModes across Reset", async () => {
     const badge = el(".coverage-badge");
     expect(badge.hidden).toBe(true);
 
     // Reply with a partial WASM snapshot to surface the badge.
-    el(".hub-chip:nth-child(2)").click();
+    chooseOffice("Liverpool Street");
     await route("wasm", [h3Index], ["Tube", "DLR"]);
     expect(badge.hidden).toBe(false);
     expect(el(".coverage-badge__label").textContent).toBe("Tube & DLR only");
 
     // Resetting clears suppression and preserves snapshotModes even if the follow-up result omits them.
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(badge.hidden).toBe(true);
 
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
@@ -2374,7 +2384,7 @@ describe("application routing and map interactions", () => {
   });
 
   it("suppresses the coverage badge during map-pick and hex inspection and restores it on exit unless dismissed", async () => {
-    el(".hub-chip:first-child").click();
+    chooseOffice("Bank");
     await route("wasm", [h3Index], ["Tube", "DLR"]);
 
     const badge = el(".coverage-badge");
@@ -2386,7 +2396,7 @@ describe("application routing and map interactions", () => {
     toggleBtn.click();
     expect(popover.hidden).toBe(false);
 
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(el(".map-pick-banner").hidden).toBe(false);
     expect(badge.hidden).toBe(true);
     expect(popover.hidden).toBe(true);
@@ -2454,13 +2464,13 @@ describe("application routing and map interactions", () => {
     // Explicitly dismissing the badge keeps it hidden across future suppression cycles.
     el(".coverage-badge__dismiss").click();
     expect(badge.hidden).toBe(true);
-    el(".pin-drop-btn").click();
+    pickOnMap();
     el(".map-pick-banner__cancel").click();
     expect(badge.hidden).toBe(true);
   });
 
   it("closes the coverage popover on Escape without propagating to window handlers or disturbing app state", async () => {
-    el(".hub-chip:first-child").click();
+    chooseOffice("Bank");
     await route("wasm", [h3Index], ["Tube", "DLR"]);
 
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
@@ -2496,7 +2506,7 @@ describe("application routing and map interactions", () => {
       expect(window.location.search).toBe(searchBeforeEscape);
 
       // Once the popover is closed, Escape reaches window map-pick cancellation normally.
-      el(".pin-drop-btn").click();
+      pickOnMap();
       expect(el(".map-pick-banner").hidden).toBe(false);
       document.body.dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -2513,7 +2523,7 @@ describe("application routing and map interactions", () => {
     }
   });
 
-  it("expands #shortlist-panel, selects a row to fly and explain, and updates inspector-open state", async () => {
+  it("expands #shortlist-panel, explains a row beside the open list, and updates inspector-open state", async () => {
     const shortlistPanel = el("#shortlist-panel");
     const toggle = el(".shortlist-toggle");
     const drawer = el("#shortlist-drawer");
@@ -2532,15 +2542,11 @@ describe("application routing and map interactions", () => {
     const row = el(".shortlist-row");
     expect(row.textContent).toContain("Hatfield");
 
+    easeTo.mockClear();
     row.click();
-    const [expectedLat, expectedLon] = cellToLatLng(h3Index);
-    expect(easeTo).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        center: [expectedLon, expectedLat],
-        zoom: 12,
-      }),
-    );
-    expect(drawer.hidden).toBe(true);
+    // The map only moves if a number is hidden, and the list stays.
+    expect(easeTo).not.toHaveBeenCalled();
+    expect(drawer.hidden).toBe(false);
 
     const explainReq = next("EXPLAIN_HEX");
     expect(explainReq.h3Index).toBe(h3Index);
@@ -2570,7 +2576,7 @@ describe("application routing and map interactions", () => {
 
   it("converts uncapped rent (4000) to null for the shortlist while filtering when rent is capped", async () => {
     // Load two distinct stations: one affordable (GBP 1,650) and one above the GBP 4,000 slider ceiling (GBP 4,200).
-    el(".hub-chip:first-child").click();
+    chooseOffice("Bank");
     const { payload } = next("COMPUTE_ISOCHRONE");
     const computed = engine.computeIsochrone(payload);
     const hatfieldCell = computed.cells.find((c) => c.h3Index === h3Index)!;
@@ -2601,7 +2607,7 @@ describe("application routing and map interactions", () => {
         (node) => node.textContent,
       ),
     ).toEqual(["Hatfield", "Stratford"]);
-    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("/mo");
+    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("rent");
 
     // Capping rent at GBP 2,000 filters out Stratford (GBP 4,200) and leaves Hatfield (GBP 1,650).
     moveSlider(rentSlider, 2000);
@@ -2612,7 +2618,7 @@ describe("application routing and map interactions", () => {
       ),
     ).toEqual(["Hatfield"]);
     expect(el(".shortlist-drawer__subtitle").textContent).toContain(
-      "\u2264\u00a32,000/mo",
+      "rent up to \u00a32,000",
     );
 
     // Tightening cap below GBP 1,650 leaves 0 matching areas.
@@ -2650,7 +2656,7 @@ describe("application routing and map interactions", () => {
     // 1. Pick on map collapses and hides the shortlist while the banner is shown.
     toggle.click();
     expect(drawer.hidden).toBe(false);
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(drawer.hidden).toBe(true);
     expect(shortlistPanel.hidden).toBe(true);
     expect(el(".map-pick-banner").hidden).toBe(false);
@@ -2710,6 +2716,8 @@ describe("application routing and map interactions", () => {
 
   it("moves focus to the inspector close button when a shortlist row opens the inspector on narrow viewports", async () => {
     let narrowViewport = true;
+    window.matchMedia = (query) =>
+      matchWidth(query, narrowViewport ? 1100 : 1920);
     const originalGetComputedStyle = window.getComputedStyle.bind(window);
     vi.spyOn(window, "getComputedStyle").mockImplementation(
       (element: Element, pseudoElt?: string | null) => {
@@ -2771,12 +2779,14 @@ describe("application routing and map interactions", () => {
     });
     expect(document.activeElement).toBe(searchInput);
 
-    // 3. Wide viewport: shortlist toggle stays visible and retains focus.
+    // 3. Wide viewport: the list stays open and keeps the focus.
     narrowViewport = false;
     el(".inspector-card__close").click();
     toggle.click();
-    el(".shortlist-row").click();
-    expect(document.activeElement).toBe(toggle);
+    const wideRow = el(".shortlist-row");
+    wideRow.focus();
+    wideRow.click();
+    expect(document.activeElement).toBe(wideRow);
 
     const wideExplain = next("EXPLAIN_HEX");
     await reply({
@@ -2791,10 +2801,11 @@ describe("application routing and map interactions", () => {
       ),
     });
     expect(el("#inspector-card").hidden).toBe(false);
-    expect(document.activeElement).toBe(toggle);
+    expect(document.activeElement).toBe(wideRow);
 
     // 4. Narrow viewport cached selection: pin Hatfield, close inspector, re-select from Top areas.
     narrowViewport = true;
+    el(".shortlist-drawer__close").click();
     el(".inspector-card__compare").click();
     el(".inspector-card__close").click();
     toggle.click();
@@ -2807,7 +2818,7 @@ describe("application routing and map interactions", () => {
   });
 
   it("keeps coverage popover and shortlist drawer mutually exclusive while keeping both pills visible", async () => {
-    el(".hub-chip:first-child").click();
+    chooseOffice("Bank");
     await route("wasm", [h3Index], ["Tube", "DLR"]);
 
     // Pin Hatfield and close inspector so the comparison tray can be opened alongside both pills.
@@ -2881,7 +2892,7 @@ describe("application routing and map interactions", () => {
   });
 
   it("collapses an expanded mobile control sheet when opening the coverage popover", async () => {
-    el(".hub-chip:first-child").click();
+    chooseOffice("Bank");
     await route("wasm", [h3Index], ["Tube", "DLR"]);
 
     // Pin Hatfield and close inspector so the comparison tray can be opened.
@@ -2934,7 +2945,8 @@ describe("application routing and map interactions", () => {
     expect(mobileToggle.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("collapses an open shortlist drawer when selecting a hex directly on the map", async () => {
+  it("collapses an open shortlist drawer when selecting a hex directly on a narrow window's map", async () => {
+    window.matchMedia = (query) => matchWidth(query, 1100);
     const toggle = el(".shortlist-toggle");
     const drawer = el("#shortlist-drawer");
 
@@ -2985,7 +2997,7 @@ describe("application routing and map interactions", () => {
     expect(drawer.hidden).toBe(false);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
-    const searchInput = el(".search-input") as HTMLInputElement;
+    const searchInput = el('[aria-label="Search location"]') as HTMLInputElement;
     searchInput.value = "Hatfield";
     searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     const mainBtn = el(".search-result__main");
@@ -3148,12 +3160,11 @@ function createControlPanelHandlers(
     onToggleTransitLines: vi.fn(),
     onMaxRentChange: vi.fn(),
     onRentBedroomsChange: vi.fn(),
-    onSelectHubA: vi.fn(),
-    onSelectHubB: vi.fn(),
-    onToggleCoupleMode: vi.fn(),
+    onChooseWorkplace: vi.fn(),
+    onRemoveWorkplace: vi.fn(),
     onToggleDropPin: vi.fn(),
     onToggleMobileSheet: vi.fn(),
-    onShareLink: vi.fn(() => true),
+    onShare: vi.fn(async () => "copied" as const),
     onReset: vi.fn(),
     ...overrides,
   };
@@ -3168,15 +3179,15 @@ describe("ControlPanel.dispose()", () => {
   it("ignores pending share resolution and cancels the revert timer after dispose", async () => {
     vi.useFakeTimers();
 
-    // Case 1: Dispose while onShareLink is still pending.
-    let resolvePendingShare: ((copied: boolean) => void) | undefined;
+    // Case 1: Dispose while onShare is still pending.
+    let resolvePendingShare: ((result: "copied") => void) | undefined;
     const pendingContainer = document.createElement("aside");
     document.body.appendChild(pendingContainer);
     const pendingPanel = createControlPanel(
       pendingContainer,
       createControlPanelHandlers({
-        onShareLink: () =>
-          new Promise<boolean>((resolve) => {
+        onShare: () =>
+          new Promise<"copied">((resolve) => {
             resolvePendingShare = resolve;
           }),
       }),
@@ -3184,17 +3195,17 @@ describe("ControlPanel.dispose()", () => {
     expect(pendingContainer.isConnected).toBe(true);
 
     const pendingBtn = pendingContainer.querySelector<HTMLButtonElement>(
-      ".header-action-btn--share",
+      ".share-button",
     )!;
     const pendingStatus = pendingContainer.querySelector<HTMLSpanElement>(
       ".header-actions .sr-only",
     )!;
     pendingBtn.click();
     pendingPanel.dispose();
-    resolvePendingShare?.(true);
+    resolvePendingShare?.("copied");
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(pendingBtn.textContent).toBe("Share link");
+    expect(pendingBtn.textContent).toBe("Share");
     expect(pendingBtn.classList.contains("is-copied")).toBe(false);
     expect(pendingBtn.classList.contains("is-error")).toBe(false);
     expect(pendingStatus.textContent).toBe("");
@@ -3206,13 +3217,13 @@ describe("ControlPanel.dispose()", () => {
     const timerPanel = createControlPanel(
       timerContainer,
       createControlPanelHandlers({
-        onShareLink: vi.fn().mockResolvedValue(true),
+        onShare: async () => "copied",
       }),
     );
     expect(timerContainer.isConnected).toBe(true);
 
     const timerBtn = timerContainer.querySelector<HTMLButtonElement>(
-      ".header-action-btn--share",
+      ".share-button",
     )!;
     const timerStatus = timerContainer.querySelector<HTMLSpanElement>(
       ".header-actions .sr-only",
@@ -3374,11 +3385,11 @@ describe("station access mode and max access time app wiring", () => {
     expect(walkFeatureProps.accessMode).toBe("walk");
     hover({ x: 200, y: 300 }, walkFeatureProps);
     expect(el(".map-tooltip").textContent).toContain(
-      `(${walkFeatureProps.walkMins}m walk)`,
+      `: ${walkFeatureProps.walkMins} min walk\n`,
     );
 
     // Search feedback in WASM walk mode quotes the walk limit for an unmapped cell.
-    const searchInput = el(".search-input") as HTMLInputElement;
+    const searchInput = el('[aria-label="Search location"]') as HTMLInputElement;
     searchInput.value = "SE15 4QN";
     searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
@@ -3409,7 +3420,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(cycleFeatureProps.accessMode).toBe("cycle");
     hover({ x: 200, y: 300 }, cycleFeatureProps);
     expect(el(".map-tooltip").textContent).toContain(
-      `(${cycleFeatureProps.walkMins}m cycle)`,
+      `: ${cycleFeatureProps.walkMins} min cycle\n`,
     );
 
     // Scrub max access slider to 15 min.
@@ -3873,7 +3884,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(note()).toBe("Drive times didn't load. To try again, tick Drive.");
       expect(parking().hidden).toBe(true);
       expect([box("walk").checked, box("drive").checked]).toEqual([true, false]);
-      expect(window.location.search).toBe("");
+      expect(window.location.search).toBe("?a=kings_cross");
 
       // Trying again works, and still has the price from the link.
       requests.length = 0;
@@ -3925,7 +3936,7 @@ describe("station access mode and max access time app wiring", () => {
       await route("wasm");
       const limit = el("#max-access-slider") as HTMLInputElement;
       for (const [way, search, max, mins] of [
-        ["walk", "", "45", "30"],
+        ["walk", "?a=kings_cross", "45", "30"],
         ["drive", "?access=walk,drive", "45", "30"],
         ["walk", "?access=drive-only", "20", "20"],
         ["drive", "?access=drive-only", "20", "20"],
@@ -3969,7 +3980,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
         ...{ accessMode: "walk", maxAccessMins: 30 },
       });
-      expect(window.location.search).toBe("");
+      expect(window.location.search).toBe("?a=kings_cross");
     });
 
     it("walks from a shared link when the data has no driving", async () => {
@@ -4071,7 +4082,7 @@ describe("station access mode and max access time app wiring", () => {
       },
     });
 
-    const searchInput = el(".search-input") as HTMLInputElement;
+    const searchInput = el('[aria-label="Search location"]') as HTMLInputElement;
     const search = async () => {
       searchInput.value = "SE15 4QN";
       searchInput.dispatchEvent(new Event("input", { bubbles: true }));
@@ -4115,9 +4126,9 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#inspector-card").hidden).toBe(true);
 
     // With two workplaces, it may have one to either of them.
-    const coupleToggle = el(".couple-toggle input") as HTMLInputElement;
     const toggleCouple = async () => {
-      coupleToggle.click();
+      if (workplaceBox("B")) removeWorkplace("B");
+      else chooseOffice("Canary Wharf", "B");
       const iso = next("COMPUTE_ISOCHRONE");
       await reply({
         type: "ISOCHRONE_RESULT",
@@ -4260,7 +4271,7 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     // A cell reachable only when nothing is late (scheduledMins: 30) opens.
-    const searchInput = el(".search-input") as HTMLInputElement;
+    const searchInput = el('[aria-label="Search location"]') as HTMLInputElement;
     searchInput.value = "SE15 4QN";
     searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
@@ -4371,13 +4382,13 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     // Unmapped hex in demo mode avoids quoting the slider's cycle limit.
-    const searchInput = el(".search-input") as HTMLInputElement;
+    const searchInput = el('[aria-label="Search location"]') as HTMLInputElement;
     searchInput.value = "SE15 4QN";
     searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
     expect(el(".search-feedback").textContent).toBe(
-      "SE15 4QN is outside the demo's mapped areas.",
+      "SE15 4QN is outside the example's areas.",
     );
 
     // Present hex excluded by maxAccessMins < 30 still reports the access limit.
@@ -4394,7 +4405,7 @@ describe("station access mode and max access time app wiring", () => {
 
   describe("while the cycling, crime and neighbourhood files load", () => {
     /** Open the page, and return a way to answer its search if it is held. */
-    const start = async (query: string, hold = false, change = {}) => {
+    const start = async (query: string, hold = false, change = {}, only = [h3Index]) => {
       vi.resetModules();
       requests.length = 0;
       listeners.clear();
@@ -4428,7 +4439,7 @@ describe("station access mode and max access time app wiring", () => {
             ...result,
             engineSource: "wasm",
             cells: result.cells
-              .filter((cell) => cell.h3Index === h3Index)
+              .filter((cell) => only.includes(cell.h3Index))
               .map(({ crimeRatePer1k: _, ...cell }) => ({ ...cell, ...change })),
           },
         });
@@ -4438,10 +4449,11 @@ describe("station access mode and max access time app wiring", () => {
       return answer;
     };
     const figures = engine.getAreaFigures();
-    const arrive = (crime: number | null) =>
+    const arrive = (crime: number | null, late: SnapshotExtras = {}) =>
       reply({
         type: "EXTRAS_READY",
         extras: {
+          ...late,
           hasCycles: true,
           hasCrime: crime !== null,
           areaFigures: figures,
@@ -4470,6 +4482,48 @@ describe("station access mode and max access time app wiring", () => {
       expect(requests).toEqual([]);
     });
 
+    /** Draw two areas in one place, and compare them with one open. */
+    const openTwo = async () => {
+      const ids = [secondH3Index, engine.getStationHex("canary_wharf")!];
+      await start(`?cmp=${ids.join()}`, false, {}, ids);
+      const texts = (selector: string) =>
+        [...document.querySelectorAll(selector)].map((found) => found.textContent);
+      const label = () => {
+        hover({ x: 200, y: 300 }, { h3Index: ids[1]!, bestStationName: "Canary Wharf", walkMins: 4, accessMode: "walk" });
+        return el(".map-tooltip").textContent!.split("\n").slice(0, 2);
+      };
+      return { texts, label };
+    };
+
+    it("gives an area one name everywhere, once the places are known", async () => {
+      const { texts, label } = await openTwo();
+      expect(label()[0]).toBe("\u2026");
+      expect(texts(".comparison-col__select span")).toEqual(["\u2026", "\u2026"]);
+      const places = new Uint16Array(figures.h3Indexes.length).fill(1);
+      await arrive(42, { areaPlaces: { names: ["Elsewhere", "Stratford"], places } });
+      expect(label()).toEqual(["Stratford", "Canary Wharf: 4 min walk"]);
+      // The station or stop tells apart two areas in one place.
+      const both = ["Stratford", "Stratfordnear Canary Wharf"];
+      expect(texts(".comparison-col__select")).toEqual(both);
+      const removes = document.querySelectorAll(".comparison-col__remove");
+      expect([...removes].map((button) => button.getAttribute("aria-label"))).toEqual([
+        "Remove Stratford from Compare",
+        "Remove Stratford near Canary Wharf from Compare",
+      ]);
+      el(".shortlist-toggle").click();
+      expect(texts(".shortlist-row__station").sort()).toEqual([
+        "Stratford",
+        "Stratford near Canary Wharf",
+      ]);
+    });
+
+    it("names areas after their stations without the list of places", async () => {
+      const { texts, label } = await openTwo();
+      await arrive(42);
+      expect(label()).toEqual(["Canary Wharf", "Station: 4 min walk"]);
+      expect(texts(".comparison-col__select")).toEqual(["Stratford", "Canary Wharf"]);
+    });
+
     it.each([
       "?overlay=crime",
       "?overlay=parks",
@@ -4483,11 +4537,11 @@ describe("station access mode and max access time app wiring", () => {
       await start(query);
       expect(features()).toEqual([]);
       expect(updating()).toBe(true);
-      expect(el(".map-key__line").textContent).toBe("Updating\u2026");
+      expect(el(".legend-keys").textContent).toContain("Updating\u2026");
       await arrive(42);
       expect(features()).toHaveLength(1);
       // The total, as a limit or as the colours, still waits for prices.
-      expect(el(".map-key__line").textContent === "Updating\u2026").toBe(
+      expect(el(".legend-keys").textContent!.includes("Updating")).toBe(
         /total/i.test(query),
       );
     });
@@ -4500,7 +4554,7 @@ describe("station access mode and max access time app wiring", () => {
       await arrive(null);
       expect(features()).toHaveLength(1);
       expect(updating()).toBe(false);
-      expect(window.location.search).toBe("");
+      expect(window.location.search).toBe("?a=kings_cross");
     });
 
     it("draws one aspect at a time, each when it is chosen", async () => {
@@ -4555,15 +4609,16 @@ describe("station access mode and max access time app wiring", () => {
       expect(keys()).not.toContain("not known");
     });
 
-    it.each([
-      ["is outside a limit", "&rent=800", {}],
-      [
-        "has no route",
-        "",
-        { scheduledMins: null, p50Mins: null, p90Mins: null },
-      ],
-    ])("leaves out 'not known' if the only area without a figure %s", async (_, limit, change) => {
-      await start(`?overlay=quiet${limit}`, false, change);
+    it("names areas without a figure only if they have a route", async () => {
+      await start("?overlay=quiet&rent=800");
+      await arrive(42);
+      expect(features()[0]!).toMatchObject({ aspect: -1, fits: false });
+      expect(el(".legend-keys").textContent).toContain("Noise not known");
+      await start("?overlay=quiet", false, {
+        scheduledMins: null,
+        p50Mins: null,
+        p90Mins: null,
+      });
       await arrive(42);
       expect(features()[0]!.aspect).toBe(-1);
       expect(el(".legend-keys").textContent).not.toContain("not known");
@@ -4581,10 +4636,10 @@ describe("station access mode and max access time app wiring", () => {
       await answer();
       expect(features()).toHaveLength(1);
       expect(updating()).toBe(false);
-      expect(window.location.search).toBe("");
+      expect(window.location.search).toBe("?a=kings_cross");
     });
 
-    it("starts again with the demo if the engine failed", async () => {
+    it("offers the example if the engine failed partway through a visit", async () => {
       vi.stubGlobal(
         "fetch",
         vi.fn(async () =>
@@ -4611,18 +4666,25 @@ describe("station access mode and max access time app wiring", () => {
         type: "INIT_READY",
         requestId: next("INIT").requestId,
         engineSource: "demo",
+        failure: "data",
         hasCycles: true,
         hasCrime: true,
         areaFigures: figures,
         notice: "Running the demo.",
       });
+      // Take the real figures off the map, and wait for someone to ask.
+      expect(features()).toEqual([]);
+      chooseTrip("evening");
+      expect(requests).toEqual([]);
+      el(".load-failed .home-link").click();
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
       const { payload } = next("COMPUTE_ISOCHRONE");
       await reply({
         type: "ISOCHRONE_RESULT",
         payload: engine.computeIsochrone(payload),
       });
       expect(features().length).toBeGreaterThan(1);
-      expect(exportButtons()).toEqual([false, false]);
+      expect(exportButtons()).toEqual([true, true]);
       expect(document.body.textContent).toContain("Running the demo.");
     });
 
@@ -4772,8 +4834,12 @@ describe("station access mode and max access time app wiring", () => {
       },
     });
     expect(el("#inspector-card").hidden).toBe(false);
+    // The area keeps its name, and says where the new route starts.
     expect(el("#inspector-card .inspector-card__title").textContent).toBe(
-      "Dalston Junction",
+      railExplanation.bestStationName,
+    );
+    expect(el("#inspector-card .inspector-card__meta").textContent).toContain(
+      "to Dalston Junction",
     );
     expect(el("#inspector-card .mode-tag--bus").textContent).toBe("Bus38");
 
@@ -5145,7 +5211,7 @@ describe("station access mode and max access time app wiring", () => {
         ["get", "h3Index"],
         "",
       ]);
-      expect(window.location.search).toBe("");
+      expect(window.location.search).toBe("?a=kings_cross");
     }
   });
 
@@ -5250,7 +5316,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe(`?hex=${secondH3Index}`);
 
     await reply({ type: "BUSES_READY", available: false });
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(el(".bus-toggle").hidden).toBe(true);
     expect(el("#inspector-card").hidden).toBe(true);
     expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
@@ -5397,7 +5463,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe(`?hex=${secondH3Index}`);
 
     await reply({ type: "BUSES_READY", available: false });
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(el(".bus-toggle").hidden).toBe(true);
     expect(el("#inspector-card").hidden).toBe(true);
     expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
@@ -5459,7 +5525,7 @@ describe("station access mode and max access time app wiring", () => {
     const tooltip = el(".map-tooltip");
     hover({ x: 100, y: 200 }, {
       h3Index,
-      bestStationName: "Hatfield",
+      bestStationName: "Barking",
       walkMins: 6,
       accessMode: "walk" as const,
       activeMins: 28,
@@ -5468,12 +5534,12 @@ describe("station access mode and max access time app wiring", () => {
       crimeRatePer1k: 54.2,
     });
     expect(tooltip.textContent).toBe(
-      "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k \u00b7 Crime 54.2/1k",
+      "Barking\nStation: 6 min walk\nCrime 54.2/1k \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k",
     );
 
     hover({ x: 120, y: 210 }, {
       h3Index,
-      bestStationName: "Hatfield",
+      bestStationName: "Barking",
       walkMins: 6,
       accessMode: "walk" as const,
       activeMins: 28,
@@ -5482,7 +5548,7 @@ describe("station access mode and max access time app wiring", () => {
       crimeRatePer1k: 0,
     });
     expect(tooltip.textContent).toBe(
-      "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k \u00b7 Crime No data",
+      "Barking\nStation: 6 min walk\nCrime No data \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k",
     );
   });
 
@@ -5516,7 +5582,7 @@ describe("station access mode and max access time app wiring", () => {
       hasCrime: false,
     });
 
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     const crimeBtn = el(
       '.map-key__colours button[data-overlay-mode="crime"]',
     ) as HTMLButtonElement;
@@ -5533,7 +5599,7 @@ describe("station access mode and max access time app wiring", () => {
     );
   });
 
-  it("pins up to 3 areas from the inspector, auto-opens on desktop on 2nd pin, syncs ?cmp=, and clears on Reset", async () => {
+  it("pins areas from the inspector, auto-opens on desktop on 2nd pin, syncs ?cmp=, and clears on Reset", async () => {
     const thirdH3Index = engine.getStationHex("brixton")!;
     const fourthH3Index = engine.getStationHex("richmond")!;
 
@@ -5560,7 +5626,7 @@ describe("station access mode and max access time app wiring", () => {
       requestId: initReq.requestId,
       engineSource: "demo",
     });
-    // Load 4 cells so we can pin 3 and verify the 4th shows disabled Compare (3/3).
+    // Load 4 cells so we can pin 3 and verify that the 4th can still join them.
     await route("demo", [h3Index, secondH3Index, thirdH3Index, fourthH3Index]);
 
     const comparisonPanel = el("#comparison-panel");
@@ -5586,9 +5652,9 @@ describe("station access mode and max access time app wiring", () => {
     const compareBtn1 = el(".inspector-card__compare") as HTMLButtonElement;
     expect(compareBtn1.textContent).toBe("+ Compare");
     compareBtn1.click();
-    expect(el(".inspector-card__compare").textContent).toBe("Pinned \u2713");
+    expect(el(".inspector-card__compare").textContent).toBe("\u2713 Compare");
     expect(comparisonPanel.hidden).toBe(false);
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
     expect(comparisonTray.hidden).toBe(true);
     expect(window.location.search).toContain(`cmp=${h3Index}`);
     // Reused active explanation: zero extra worker calls.
@@ -5610,11 +5676,11 @@ describe("station access mode and max access time app wiring", () => {
       ),
     });
     el(".inspector-card__compare").click();
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2)");
     expect(comparisonTray.hidden).toBe(false);
     expect(window.location.search).toContain(`cmp=${h3Index},${secondH3Index}`);
 
-    // 3. Pin 3rd hex (Brixton), then inspect 4th (Richmond): button disabled Compare (3/3).
+    // 3. Pin 3rd hex (Brixton), then inspect 4th (Richmond), which still has room.
     clickedH3Index = thirdH3Index;
     clickMap();
     const exp3 = next("EXPLAIN_HEX");
@@ -5630,7 +5696,7 @@ describe("station access mode and max access time app wiring", () => {
       ),
     });
     el(".inspector-card__compare").click();
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3)");
 
     clickedH3Index = fourthH3Index;
     clickMap();
@@ -5646,9 +5712,9 @@ describe("station access mode and max access time app wiring", () => {
         exp4.pinB,
       ),
     });
-    const fullBtn = el(".inspector-card__compare") as HTMLButtonElement;
-    expect(fullBtn.textContent).toBe("Compare (3/3)");
-    expect(fullBtn.disabled).toBe(true);
+    const compareBtn4 = el(".inspector-card__compare") as HTMLButtonElement;
+    expect(compareBtn4.textContent).toBe("+ Compare");
+    expect(compareBtn4.disabled).toBe(false);
 
     // Clicking a pinned column header flies to and inspects that hex using cached explanation.
     const colSelects = [
@@ -5767,14 +5833,14 @@ describe("station access mode and max access time app wiring", () => {
     listeners.get("style.load")?.({});
     const initReq = next("INIT");
     await reply({ type: "INIT_READY", requestId: initReq.requestId, engineSource: "demo" });
-    // Note: URL was capped at 3 hexes: [h3Index, unmappedHex, secondH3Index].
-    // Return only [h3Index, secondH3Index] so unmappedHex is pruned cleanly.
+    // Note: the link has more areas than a phone can add, and keeps them all.
+    // Return only [h3Index, secondH3Index] so that the others are pruned.
     await route("demo", [h3Index, secondH3Index]);
 
     // Mobile viewport keeps comparison tray closed even with 2 pinned areas.
     expect(el("#comparison-panel").hidden).toBe(false);
     expect(el("#comparison-tray").hidden).toBe(true);
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2)");
     expect(window.location.search).toBe(`?cmp=${h3Index},${secondH3Index}`);
 
     // First pinned hex resolves; second throws an error and is removed cleanly.
@@ -5800,7 +5866,7 @@ describe("station access mode and max access time app wiring", () => {
       message: "Hex not found",
     });
 
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
     expect(window.location.search).toBe(`?cmp=${h3Index}`);
   });
 
@@ -6392,7 +6458,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(document.activeElement).toBe(el(".inspector-card__close"));
   });
 
-  it("preserves keyboard focus intent when BUSES_READY interrupts an in-flight EXPLAIN_HEX from comparison selection", async () => {
+  it("preserves keyboard focus intent when BUSES_READY interrupts an in-flight EXPLAIN_HEX from Compare selection", async () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
@@ -6733,7 +6799,7 @@ describe("station access mode and max access time app wiring", () => {
     await route("wasm", [h3Index]);
     expect(requests).toHaveLength(0);
     expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
 
     // BUSES_READY delivers the bus-enabled isochrone containing the bus-only pinned hex.
     await reply({ type: "BUSES_READY", available: true });
@@ -6769,9 +6835,7 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
     el(".comparison-toggle").click();
-    expect(el(".comparison-col__select").textContent).toBe(
-      "Dalston Junction",
-    );
+    expect(el(".comparison-col__select").textContent).toBe("Stratford");
     expect(el('tr[data-metric="access"] .mode-tag--bus').textContent).toBe(
       "Bus",
     );
@@ -6911,7 +6975,13 @@ describe("station access mode and max access time app wiring", () => {
 
   it("re-enables the open inspector Compare button when BUSES_READY(false) prunes a bus-only pin", async () => {
     const busOnlyHex = engine.getStationHex("brixton")!;
-    const fourthHex = engine.getStationHex("richmond")!;
+    const sixthHex = engine.getStationHex("richmond")!;
+    const railHexes = [
+      h3Index,
+      secondH3Index,
+      engine.getStationHex("clapham_junction")!,
+      engine.getStationHex("canary_wharf")!,
+    ];
 
     vi.resetModules();
     requests.length = 0;
@@ -6919,7 +6989,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(
       null,
       "",
-      `/?cmp=${h3Index},${secondH3Index},${busOnlyHex}`,
+      `/?cmp=${railHexes.join(",")},${busOnlyHex}`,
     );
     port = new TestWorker();
     document.body.innerHTML =
@@ -6944,8 +7014,8 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     // Rail isochrone omits busOnlyHex while busesLoading is true.
-    await route("wasm", [h3Index, secondH3Index, fourthHex]);
-    for (const expectedHex of [h3Index, secondH3Index]) {
+    await route("wasm", [...railHexes, sixthHex]);
+    for (const expectedHex of railHexes) {
       const req = next("EXPLAIN_HEX");
       expect(req.h3Index).toBe(expectedHex);
       await reply({
@@ -6961,43 +7031,49 @@ describe("station access mode and max access time app wiring", () => {
       });
     }
 
-    // Inspect the 4th hex while 3 pins are held (1 deferred bus-only pin).
-    clickedH3Index = fourthHex;
+    // Inspect the 6th hex while 5 pins are held (1 deferred bus-only pin).
+    clickedH3Index = sixthHex;
     clickMap();
-    const expFourth = next("EXPLAIN_HEX");
-    expect(expFourth.h3Index).toBe(fourthHex);
+    const expSixth = next("EXPLAIN_HEX");
+    expect(expSixth.h3Index).toBe(sixthHex);
     await reply({
       type: "EXPLAIN_RESULT",
-      requestId: expFourth.requestId,
+      requestId: expSixth.requestId,
       explanation: engine.explainHex(
-        expFourth.h3Index,
-        expFourth.mode,
-        expFourth.trip,
-        expFourth.pinA,
-        expFourth.pinB,
+        expSixth.h3Index,
+        expSixth.mode,
+        expSixth.trip,
+        expSixth.pinA,
+        expSixth.pinB,
       ),
     });
 
     const compareBtnBefore = el(
       ".inspector-card__compare",
     ) as HTMLButtonElement;
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (5)");
     expect(compareBtnBefore.disabled).toBe(true);
-    expect(compareBtnBefore.textContent).toBe("Compare (3/3)");
+    expect(compareBtnBefore.textContent).toBe("Compare is full");
 
     // BUSES_READY(false) prunes busOnlyHex and must re-enable the open inspector Compare button.
     await reply({ type: "BUSES_READY", available: false });
     const compareBtnAfter = el(
       ".inspector-card__compare",
     ) as HTMLButtonElement;
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (4)");
     expect(compareBtnAfter.disabled).toBe(false);
     expect(compareBtnAfter.textContent).toBe("+ Compare");
   });
 
   it("re-enables the open inspector Compare button when unchecking Include buses prunes a bus-only pin", async () => {
     const busOnlyHex = engine.getStationHex("brixton")!;
-    const fourthHex = engine.getStationHex("richmond")!;
+    const sixthHex = engine.getStationHex("richmond")!;
+    const railHexes = [
+      h3Index,
+      secondH3Index,
+      engine.getStationHex("clapham_junction")!,
+      engine.getStationHex("canary_wharf")!,
+    ];
 
     vi.resetModules();
     requests.length = 0;
@@ -7005,7 +7081,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(
       null,
       "",
-      `/?cmp=${h3Index},${secondH3Index},${busOnlyHex}`,
+      `/?cmp=${railHexes.join(",")},${busOnlyHex}`,
     );
     port = new TestWorker();
     document.body.innerHTML =
@@ -7030,8 +7106,8 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     // Rail isochrone omits busOnlyHex while busesLoading is true.
-    await route("wasm", [h3Index, secondH3Index, fourthHex]);
-    for (const expectedHex of [h3Index, secondH3Index]) {
+    await route("wasm", [...railHexes, sixthHex]);
+    for (const expectedHex of railHexes) {
       const req = next("EXPLAIN_HEX");
       expect(req.h3Index).toBe(expectedHex);
       await reply({
@@ -7047,27 +7123,27 @@ describe("station access mode and max access time app wiring", () => {
       });
     }
 
-    // Inspect the 4th hex while 3 pins are held (1 deferred bus-only pin).
-    clickedH3Index = fourthHex;
+    // Inspect the 6th hex while 5 pins are held (1 deferred bus-only pin).
+    clickedH3Index = sixthHex;
     clickMap();
-    const expFourth = next("EXPLAIN_HEX");
-    expect(expFourth.h3Index).toBe(fourthHex);
+    const expSixth = next("EXPLAIN_HEX");
+    expect(expSixth.h3Index).toBe(sixthHex);
     await reply({
       type: "EXPLAIN_RESULT",
-      requestId: expFourth.requestId,
+      requestId: expSixth.requestId,
       explanation: engine.explainHex(
-        expFourth.h3Index,
-        expFourth.mode,
-        expFourth.trip,
-        expFourth.pinA,
-        expFourth.pinB,
+        expSixth.h3Index,
+        expSixth.mode,
+        expSixth.trip,
+        expSixth.pinA,
+        expSixth.pinB,
       ),
     });
 
     const compareBtnBefore = el(
       ".inspector-card__compare",
     ) as HTMLButtonElement;
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (5)");
     expect(compareBtnBefore.disabled).toBe(true);
 
     // Uncheck Include buses before BUSES_READY arrives: busOnlyHex is pruned and inspector re-enables.
@@ -7077,7 +7153,7 @@ describe("station access mode and max access time app wiring", () => {
     const compareBtnAfter = el(
       ".inspector-card__compare",
     ) as HTMLButtonElement;
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (4)");
     expect(compareBtnAfter.disabled).toBe(false);
     expect(compareBtnAfter.textContent).toBe("+ Compare");
   });
@@ -7274,10 +7350,10 @@ describe("station access mode and max access time app wiring", () => {
       ),
     });
     el(".inspector-card__compare").click();
-    expect(el(".inspector-card__compare").textContent).toBe("Pinned \u2713");
+    expect(el(".inspector-card__compare").textContent).toBe("\u2713 Compare");
     expect(window.location.search).toContain(`cmp=${h3Index}`);
 
-    // Clicking Pinned in the inspector unpins Hatfield.
+    // Pressing it again takes the area out of Compare.
     el(".inspector-card__compare").click();
     expect(el(".inspector-card__compare").textContent).toBe("+ Compare");
     expect(el("#comparison-panel").hidden).toBe(true);
@@ -7317,14 +7393,14 @@ describe("station access mode and max access time app wiring", () => {
     ];
     expect(removeBtns).toHaveLength(2);
     removeBtns[1]!.click();
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
     expect(window.location.search).toBe(`?hex=${secondH3Index}&cmp=${h3Index}`);
     expect(el(".inspector-card__compare").textContent).toBe("+ Compare");
 
     // Re-pin Stratford, then switch to couple mode with WASM-shaped cells (no pinAMins/pinBMins)
     // and Pin B direct walk to verify fallback sub-line and Access & Modes rendering.
     el(".inspector-card__compare").click();
-    el(".couple-toggle input").click();
+    chooseOffice("Canary Wharf", "B");
     const coupleIsoReq = next("COMPUTE_ISOCHRONE");
     const coupleIsoRes = engine.computeIsochrone(coupleIsoReq.payload);
     await reply({
@@ -7883,10 +7959,10 @@ describe("station access mode and max access time app wiring", () => {
         ),
       });
     }
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2)");
 
     // Drop an unsupported workplace pin while buses are loading; lookup fails with empty cells.
-    el(".pin-drop-btn").click();
+    pickOnMap();
     clickMap();
     const failedDropReq = next("COMPUTE_ISOCHRONE");
     await reply({
@@ -7903,11 +7979,11 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toContain(
       `cmp=${h3Index},${secondH3Index}`,
     );
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2)");
     expect(el("#comparison-panel").hidden).toBe(false);
 
     // Selecting a valid workplace recovers both pins cleanly.
-    el(".hub-chip:nth-child(2)").click();
+    chooseOffice("Liverpool Street");
     await route("wasm", [h3Index, secondH3Index]);
     for (const expectedHex of [h3Index, secondH3Index]) {
       const req = next("EXPLAIN_HEX");
@@ -7987,7 +8063,7 @@ describe("station access mode and max access time app wiring", () => {
     const filtersChip = el('[data-mobile-chip="filters"]') as HTMLButtonElement;
     const colour = (mode: string) =>
       el(`.map-key [data-overlay-mode="${mode}"]`) as HTMLButtonElement;
-    const day = el(".map-key__day") as HTMLSelectElement;
+    const day = el('select[aria-label="Kind of day"]') as HTMLSelectElement;
     const shortlistChip = el(
       '[data-mobile-chip="shortlist"]',
     ) as HTMLButtonElement;
@@ -7998,7 +8074,7 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(
       [...el(".mobile-quick-chips").children].map((chip) => chip.textContent),
-    ).toEqual(["Filters", "Top areas (2)", "Compare (0/3)", "Train & tube lines"]);
+    ).toEqual(["Filters", "Top areas (2)", "Compare (0)", "Train & tube lines"]);
     expect(day.value).toBe("p90");
     expect(colour("commute").classList.contains("is-active")).toBe(true);
     expect(colour("crime").disabled).toBe(true);
@@ -8075,19 +8151,23 @@ describe("station access mode and max access time app wiring", () => {
       document.body.classList.contains("app-shell--mobile-sheet-active"),
     ).toBe(true);
 
-    // Pin Hatfield so Compare (1/3) chip appears cleanly in the top row.
+    // Add the open area, so Compare (1) appears cleanly in the top row.
     el(".inspector-card__compare").click();
     expect(compareChip.hidden).toBe(false);
-    expect(compareChip.textContent).toBe("Compare (1/3)");
+    expect(compareChip.textContent).toBe("Compare (1)");
 
-    // 5. Mutual exclusion: tapping Filters closes Inspector; tapping Top areas closes Filters; tapping Compare closes Top areas.
+    // 5. Mutual exclusion: tapping Filters covers Inspector; tapping Top areas closes both; tapping Compare closes Top areas.
     filtersChip.click();
     expect(
       el("#control-panel").classList.contains("control-panel--expanded"),
     ).toBe(true);
-    expect(el("#inspector-card").hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(await readStylesCss()).toMatch(
+      /\.control-panel--expanded ~ \.inspector-card \{\s*visibility: hidden;/,
+    );
 
     shortlistChip.click();
+    expect(el("#inspector-card").hidden).toBe(true);
     expect(el("#shortlist-drawer").hidden).toBe(false);
     expect(
       el("#control-panel").classList.contains("control-panel--expanded"),
@@ -8216,7 +8296,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#inspector-card").hidden).toBe(false);
     expect(el("#comparison-tray").hidden).toBe(false);
 
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(el(".map-pick-banner").hidden).toBe(false);
 
     isMobile = true;
@@ -8545,7 +8625,7 @@ describe("station access mode and max access time app wiring", () => {
       engineSource: "demo",
       areaFigures,
     });
-    await route();
+    await route("wasm");
     listeners.get("style.load")?.({});
 
     clickMap();
@@ -8677,8 +8757,8 @@ describe("station access mode and max access time app wiring", () => {
     expect(shortlistChip.textContent).toBe("Top areas (1)");
     expect(el(".reach-stat__value").textContent).toBe("1");
 
-    // Hexagon properties mark the high-crime hex as withinBudget=false and low-crime hex as true.
-    expect(features().map((f) => f.withinBudget)).toEqual([
+    // Hexagon properties say that only the low-crime hex fits.
+    expect(features().map((f) => f.fits)).toEqual([
       true,
       false,
     ]);
@@ -8689,7 +8769,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(filtersDot.hidden).toBe(true);
     expect(shortlistChip.textContent).toBe("Top areas (2)");
     expect(el(".reach-stat__value").textContent).toBe("2");
-    expect(features().map((f) => f.withinBudget)).toEqual([
+    expect(features().map((f) => f.fits)).toEqual([
       true,
       true,
     ]);
@@ -8787,6 +8867,7 @@ describe("station access mode and max access time app wiring", () => {
     );
 
     await import("../src/main");
+    rememberNothing();
     const initReq = next("INIT");
     await reply({
       type: "INIT_READY",
@@ -8805,7 +8886,7 @@ describe("station access mode and max access time app wiring", () => {
     const cutoffSlider = el("#cutoff-slider") as HTMLInputElement;
     const rentSlider = el("#rent-slider") as HTMLInputElement;
 
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(resetBtn.disabled).toBe(true);
     expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
 
@@ -8839,7 +8920,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // Clicking Best match omits sort from the URL and disables Reset once all state is back at defaults.
     bestBtn.click();
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
     expect(resetBtn.disabled).toBe(true);
   });
@@ -9667,7 +9748,7 @@ describe("live TfL disruption status integration", () => {
     );
 
     // Entering map-pick hides the TfL status pill.
-    el(".pin-drop-btn").click();
+    pickOnMap();
     expect(el(".map-pick-banner").hidden).toBe(false);
     expect(statusRoot.hidden).toBe(true);
 
@@ -9818,6 +9899,57 @@ describe("Best match weights, export, and saved searches integration", () => {
     vi.unstubAllGlobals();
   });
 
+  it("gives nearby stations one row once the worker says which they are", async () => {
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId,
+      engineSource: "wasm",
+      extrasLoading: true,
+    });
+    const near = ["barking", "stratford", "ilford", "whitechapel"];
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    const result = engine.computeIsochrone(payload);
+    const cells = result.cells.filter(({ h3Index: id }) =>
+      near.some((station) => engine.getStationHex(station) === id),
+    );
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: { ...result, engineSource: "wasm", cells },
+    });
+    await reply({
+      type: "EXTRAS_READY",
+      extras: {
+        nearStations: {
+          byStation: new Map(near.map((station) => [station, new Set(near)])),
+          southBank: new Set(),
+        },
+      },
+      crimeRates: new Map(),
+    });
+    el(".shortlist-toggle").click();
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(1);
+    expect(el(".shortlist-row__station").textContent).toBe("Ilford");
+    const names = el(".shortlist-nearby").textContent;
+    expect(names).toMatch(/^also .+ \+[12]$/);
+
+    el("#shortlist-panel .expand-button").click();
+    const headings = document.querySelectorAll("#shortlist-panel .comparison-col");
+    expect(headings).toHaveLength(1);
+    // The headings cover the figures as they scroll, so open the rest apart.
+    const button = headings[0]!.querySelector<HTMLElement>(
+      ".comparison-col__nearby",
+    )!;
+    expect(button.textContent).toBe(names);
+    const { textContent } = headings[0]!;
+    button.click();
+    expect(el(".figure-tip").textContent).toMatch(
+      /^(?=.*Stratford)(?=.*Barking)(?=.*Whitechapel).* are nearby\./,
+    );
+    expect(headings[0]!.textContent).toBe(textContent);
+  });
+
   it("syncs Best match weight presets and custom Tune sliders to URL and restores Balanced on Reset", async () => {
     // Load with ?sort=best&w=60,30,10 in URL.
     window.history.replaceState(null, "", "/?sort=best&w=60,30,10");
@@ -9838,7 +9970,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(weightsSection.hidden).toBe(false);
 
     const tuneBtn = el(".shortlist-weights__tune") as HTMLButtonElement;
-    expect(tuneBtn.classList.contains("is-custom")).toBe(true);
+    expect(el(".shortlist-caption").textContent).toContain("Tuned");
     tuneBtn.click();
     const commuteSlider = el(
       '[data-weight-slider="commute"]',
@@ -9855,6 +9987,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     ) as HTMLButtonElement;
     budgetBtn.click();
     expect(window.location.search).toBe("?w=budget");
+    expect(el(".shortlist-caption").textContent).toContain("Budget");
     expect(budgetBtn.getAttribute("aria-pressed")).toBe("true");
 
     // Tuning a slider updates URL to a custom triple.
@@ -9905,7 +10038,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     });
     await route("demo", [h3Index, secondH3Index]);
 
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     el(".shortlist-toggle").click();
     const safetyBtn = el(
       '[data-weight-preset="safety"]',
@@ -9957,10 +10090,10 @@ describe("Best match weights, export, and saved searches integration", () => {
       await reply({
         type: "INIT_READY",
         requestId: initReq.requestId,
-        engineSource: "demo",
+        engineSource: "wasm",
         hasCrime: true,
       });
-      await route("demo", [h3Index, secondH3Index]);
+      await route("wasm", [h3Index, secondH3Index]);
 
       el(".shortlist-toggle").click();
       const csvBtn = el('[data-shortlist-export="csv"]') as HTMLButtonElement;
@@ -9986,7 +10119,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       );
 
       vi.advanceTimersByTime(2000);
-      await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy MD"));
+      await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy list"));
     } finally {
       if (originalCreateObjectURL) {
         Object.defineProperty(URL, "createObjectURL", originalCreateObjectURL);
@@ -10013,10 +10146,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     await route("demo", [h3Index, secondH3Index]);
 
     // Configure non-default search: Bank, 45m cutoff, Best match + Budget preset.
-    const bankChip = [...document.querySelectorAll<HTMLButtonElement>(".hub-chip")].find(
-      (btn) => btn.textContent === "Bank",
-    )!;
-    bankChip.click();
+    chooseOffice("Bank");
     await route("demo", [h3Index, secondH3Index]);
 
     const cutoffSlider = el("#cutoff-slider") as HTMLInputElement;
@@ -10450,7 +10580,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     }
   });
 
-  it("shares the office days and railcard between area details, comparison, Copy MD, link, saved searches, and Reset", async () => {
+  it("shares the office days and railcard between area details, comparison, Copy list, link, saved searches, and Reset", async () => {
     const hexes = [h3Index, secondH3Index];
     window.history.replaceState(
       null,
@@ -10500,8 +10630,8 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     await import("../src/main");
     const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
-    await route("demo", hexes);
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
+    await route("wasm", hexes);
     await answer();
     expect(shown()).toEqual(costs("3 days a week", "93.60", "2,194"));
 
@@ -10557,25 +10687,25 @@ describe("Best match weights, export, and saved searches integration", () => {
       new Event("submit", { bubbles: true, cancelable: true }),
     );
     el(".header-action-btn--reset").click();
-    await route("demo", hexes);
+    await route("wasm", hexes);
     expect(window.location.search).toBe("");
 
     el(".header-action-btn--saved").click();
     el(".saved-searches-item__apply").click();
     expect(window.location.search).toContain("days=2");
     expect(window.location.search).toContain("railcard=disabled");
-    await route("demo", hexes);
+    await route("wasm", hexes);
     await answer();
     expect(shown()).toEqual(costs("2 days a week", "40.73", "2,141"));
   });
 
-  it("uses the limit on changes in the comparison, Top areas and Copy MD", async () => {
+  it("uses the limit on changes in the comparison, Top areas and Copy list", async () => {
     const hexes = [h3Index, secondH3Index];
     window.history.replaceState(null, "", `/?changes=1&cmp=${hexes.join(",")}`);
     await import("../src/main");
     const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
-    await route("demo", hexes);
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
+    await route("wasm", hexes);
     for (const id of hexes) {
       const request = next("EXPLAIN_HEX");
       expect([request.h3Index, request.maxChanges]).toEqual([id, 1]);
@@ -10588,7 +10718,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     }
 
     expect(el(".shortlist-drawer__subtitle").textContent).toContain(
-      "Up to 1 change",
+      "up to 1 change",
     );
     const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(navigator, "clipboard", {
@@ -10728,9 +10858,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     applyStoredSearch();
     expect(next("COMPUTE_ISOCHRONE").payload.pinA.hubId).toBe("mayfair");
     expect(window.location.search).toBe("?a=mayfair");
-    expect(
-      document.querySelector(".hub-grid .hub-chip.is-active")?.textContent,
-    ).toBe("Mayfair");
+    expect(workplaceBox()!.value).toBe("Mayfair");
   });
 
   it("falls back when an applied search needs crime or cycling data that is missing", async () => {
@@ -10780,5 +10908,269 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(window.location.search).toBe("?cutoff=45");
     expect(filtersChip.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(filtersChip);
+  });
+});
+
+describe("what the map lacks or makes up", () => {
+  const ADDING = "Adding buses\u2026 times may change";
+  const key = () => el(".legend-keys").lastChild!.textContent;
+  const limits = () => el(".area-answer__limits").textContent;
+  const notices = () =>
+    [...document.querySelectorAll(".map-notice")].map((e) => e.textContent);
+  /** Read what a screen reader hears, apart from live TfL status. */
+  const news = () =>
+    [...document.querySelectorAll(".map-top-pills [aria-live] p")].map(
+      (e) => e.textContent,
+    );
+  const button = (name: string) =>
+    [...document.querySelectorAll("button")].find(
+      ({ textContent }) => textContent === name,
+    )!;
+
+  async function start(
+    query: string,
+    ack: Partial<Extract<WorkerResponse, { type: "INIT_READY" }>> = {},
+  ): Promise<void> {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    drawn.length = 0;
+    clickedH3Index = h3Index;
+    window.localStorage.clear();
+    // The plain address would ask for a workplace first.
+    window.history.replaceState(null, "", `/${query || "?a=kings_cross"}`);
+    document.body.innerHTML =
+      '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
+    port = new TestWorker();
+    vi.stubGlobal("Worker", class { constructor() { return port; } });
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Offline"); }));
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({
+      ...{ type: "INIT_READY", requestId, engineSource: "wasm" },
+      ...ack,
+    } as WorkerResponse);
+    listeners.get("style.load")!({});
+  }
+  async function explain(p90Mins: number): Promise<void> {
+    const q = next("EXPLAIN_HEX");
+    const details = engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: { ...details, p90Mins },
+    });
+  }
+  afterEach(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    window.history.replaceState(null, "", "/");
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("says that times may change until the buses are in them", async () => {
+    await start("?cutoff=60", { hasBuses: true });
+    expect(key()).toBe("Updating\u2026");
+    await route("wasm");
+    expect([key(), news()]).toEqual([ADDING, [ADDING]]);
+    expect(el(".reach-stat__label").textContent).toBe("area fits so far");
+    // First, as a phone cuts the end off.
+    expect(el(".shortlist-drawer__subtitle").textContent).toMatch(/^Buses loading/);
+
+    clickMap();
+    await explain(65);
+    expect([limits(), key()]).toEqual([ADDING, "Updating\u2026"]);
+    expect(el(".area-answer .is-missed")).toBeNull();
+    // The file arriving isn't enough, as the times still have to be worked out.
+    await reply({ type: "BUSES_READY", available: true });
+    expect([limits(), key(), news()]).toEqual([ADDING, "Updating\u2026", [ADDING]]);
+    await route("wasm");
+    // Nor may the old time be checked before the new one replaces it.
+    expect(limits()).toBe(ADDING);
+    await explain(55);
+    expect(limits()).toBe("Within your 60 min limit on a bad day.");
+    expect(news()).toEqual([]);
+    expect(el(".reach-stat__label").textContent).toBe("area fits");
+    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("Buses");
+
+    // Nothing waits for buses from now on.
+    chooseTrip("evening");
+    await route("wasm");
+    expect(news()).toEqual([]);
+  });
+
+  it("waits for the buses before saying which limit to loosen", async () => {
+    await start("?cutoff=15", { hasBuses: true });
+    await route("wasm");
+    expect(el(".reach-stat").textContent).toContain("0");
+    expect(el(".looser-limits")).toBeNull();
+    await reply({ type: "BUSES_READY", available: false });
+    expect(el(".looser-limits")).not.toBeNull();
+  });
+
+  it("says nothing about buses that no one asked for", async () => {
+    await start("?buses=0", { hasBuses: true });
+    await route("wasm");
+    expect([news(), key()]).toEqual([[], "9 in 10 journeys are quicker."]);
+    await reply({ type: "BUSES_READY", available: false });
+    expect(notices()).toEqual([]);
+  });
+
+  it.each([
+    ["the buses fail", () => reply({ type: "BUSES_READY", available: false })],
+    ["they are turned off", async () => el(".bus-toggle__input").click()],
+  ])("checks an open area again once %s", async (_, stop) => {
+    await start("", { hasBuses: true });
+    await route("wasm");
+    clickMap();
+    await explain(55);
+    expect(limits()).toBe(ADDING);
+    await stop();
+    expect(limits()).toBe("Within your 60 min limit on a bad day.");
+  });
+
+  it.each(["the file", "the new times"])("offers another go when %s fails", async (what) => {
+    await start("", { hasBuses: true });
+    await route("wasm");
+    await reply({ type: "BUSES_READY", available: what !== "the file" });
+    if (what !== "the file") {
+      const { requestId } = next("COMPUTE_ISOCHRONE").payload;
+      await reply({ type: "ERROR", requestId, message: "Broken." });
+    }
+    expect(notices()).toEqual(["Buses didn't loadTry again"]);
+    expect([news(), key()]).toEqual([
+      ["Buses didn't load"],
+      "9 in 10 journeys are quicker.",
+    ]);
+  });
+
+  async function fail(message: string): Promise<void> {
+    const { requestId } = next("COMPUTE_ISOCHRONE").payload;
+    await reply({ type: "ERROR", requestId, message });
+  }
+
+  it("doesn't blame the buses when the map lacks a workplace", async () => {
+    await start("?a=51.95,-0.75&al=Far", { hasBuses: true });
+    await fail("The map doesn't cover Far.");
+    // No times show, so none can change.
+    expect(news()).toEqual([]);
+    await reply({ type: "BUSES_READY", available: true });
+    await fail("The map doesn't cover Far.");
+    expect([notices(), news()]).toEqual([[], []]);
+    expect(el("#control-panel").textContent).toContain("doesn't cover Far");
+  });
+
+  it("doesn't blame the buses when another kind of day fails", async () => {
+    await start("", { hasBuses: true });
+    await route("wasm");
+    await reply({ type: "BUSES_READY", available: true });
+    await route("wasm");
+    requests.length = 0;
+    document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
+    await fail("Broken.");
+    expect([notices(), news()]).toEqual([[], []]);
+  });
+
+  it("stops waiting for buses when a changed search fails first", async () => {
+    await start("", { hasBuses: true });
+    await route("wasm");
+    await reply({ type: "BUSES_READY", available: true });
+    requests.length = 0;
+    chooseTrip("evening");
+    await fail("Broken.");
+    expect([notices(), news()]).toEqual([[], []]);
+    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("Buses");
+  });
+
+  it("offers to add walking where only driving is ticked", async () => {
+    await start("?cutoff=45&access=drive-only", { hasDrives: true });
+    expect(notices()).toEqual([]);
+    await route("wasm");
+    expect(notices()).toEqual(["No driving times in most of LondonAdd walking"]);
+    // Read it out once, not again after every change.
+    const [said] = document.querySelectorAll(".map-top-pills [aria-live] p");
+    chooseTrip("evening");
+    await route("wasm");
+    expect(el(".map-top-pills [aria-live] p")).toBe(said);
+
+    button("Add walking").click();
+    expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
+      accessMode: "walk,drive",
+      maxCutoffMins: 45,
+      trip: "evening",
+    });
+    expect([notices(), news()]).toEqual([[], []]);
+    expect(window.location.search).toBe("?trip=evening&cutoff=45&access=walk,drive");
+  });
+
+  it("replaces the map with a card when its data fails", async () => {
+    const query = `?cutoff=45&hex=${h3Index}`;
+    await start(query, { engineSource: "demo", failure: "data" });
+    const card = el(".load-failed");
+    const named = ["aria-labelledby", "aria-describedby"].map(
+      (name) => el(`#${card.getAttribute(name)}`).textContent,
+    );
+    expect(named).toEqual([
+      "The map didn't load",
+      "Check your connection, then try again.",
+    ]);
+    expect(document.activeElement).toBe(card);
+    expect(button("Try again")).toBeDefined();
+    // Nothing is made up until someone asks, and the address stays.
+    expect([requests, notices(), features()]).toEqual([[], [], []]);
+    expect(window.location.search).toBe(query);
+
+    button("See an example with made-up figures").click();
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(el(".load-failed")).toBeNull();
+    expect(el(".app-shell").className).not.toContain("load-failed");
+    await route();
+    expect(features()).toHaveLength(1);
+    expect(notices()).toEqual(["Made-up figuresTry the real map"]);
+    expect(news()).toEqual(["Made-up figures"]);
+  });
+
+  it.each([
+    "?cutoff=45&access=walk,drive&speed=faster&parking=10",
+    "?access=drive-only",
+  ])("keeps %s for the real map while the example shows", async (query) => {
+    await start(query, { engineSource: "demo", failure: "data" });
+    button("See an example with made-up figures").click();
+    await vi.waitFor(() => expect(requests).not.toHaveLength(0));
+    chooseTrip("evening");
+    button("Share").click();
+    expect(window.location.search).toBe(query);
+    // A saved search would lack the settings that the example dropped.
+    expect(button("Save current").disabled).toBe(true);
+  });
+
+  it("marks the example's comparison, and won't export its areas", async () => {
+    await start("", { engineSource: "demo" });
+    await route();
+    const exports = () =>
+      [...document.querySelectorAll<HTMLButtonElement>("[data-shortlist-export]")];
+    expect(exports().map(({ disabled }) => disabled)).toEqual([true, true]);
+    expect(el(".shortlist-drawer__footer").textContent).toContain(
+      "Made-up figures can't be exported",
+    );
+    expect(el(".comparison-tray__subtitle").textContent).toContain("Made-up figures");
+  });
+
+  it("says when the browser is too old, where trying again can't help", async () => {
+    await start("", { engineSource: "demo", failure: "browser" });
+    expect(el(".load-failed").textContent).toBe(
+      "Your browser is too oldUpdate it to see this map.See an example with made-up figures",
+    );
+    button("See an example with made-up figures").click();
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(notices()).toEqual(["Made-up figures"]);
+  });
+
+  it("leaves out the example when its worker failed too", async () => {
+    await start("?cutoff=45", { type: "ERROR", message: "Broken." } as never);
+    await vi.waitFor(() => expect(el(".load-failed")).not.toBeNull());
+    expect(button("Try again")).toBeDefined();
+    expect(button("See an example with made-up figures")).toBeUndefined();
+    expect(window.location.search).toBe("?cutoff=45");
   });
 });

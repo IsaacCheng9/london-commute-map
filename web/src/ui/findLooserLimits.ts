@@ -36,6 +36,8 @@ export interface LooserLimits {
   readonly picks: readonly LooserLimit[];
   /** The two limits that most often hide an area together. */
   readonly pair?: string;
+  /** The lowest total that meets every other limit, if a total limit is on. */
+  readonly cheapestTotal?: number;
 }
 
 /** What the engine finds with a looser limit on changes. */
@@ -124,7 +126,12 @@ function listLimits(state: AppState, totals: Trial["totals"], mins?: Trial["mins
       name,
       max,
       read: ({ h3Index }) => read(findArea(figures!, h3Index) ?? -1),
-      steps: [...AREA_LIMIT_CHOICES[key], Infinity]
+      steps: [
+        ...(key === "maxTotal"
+          ? listStops(max, MAX_RENT_UNCAPPED_GBP - 100, 100)
+          : AREA_LIMIT_CHOICES[key]),
+        Infinity,
+      ]
         .filter((choice) => choice > max)
         .sort((a, b) => a - b)
         .map((upTo) =>
@@ -139,7 +146,7 @@ function listLimits(state: AppState, totals: Trial["totals"], mins?: Trial["mins
                 label: isWalk
                   ? `${moreMins(upTo - max)} to a ${name}`
                   : key === "maxTotal"
-                    ? `${formatGbp(upTo - max)} more ${name}`
+                    ? `${formatGbp(upTo - max)} more in total`
                     : `${name} up to ${upTo} \u00b5g/m\u00b3`,
                 settings: { areaLimits: { ...others, [key]: upTo } },
               },
@@ -235,7 +242,13 @@ export function findLooserLimits(
     });
     found.push(...pickStep(counted));
   }
+  const totalLimit = limits.find(({ name }) => name === LIMIT_NAMES.maxTotal);
+  const cheapestTotal = (totalLimit ? hidden.get(totalLimit)! : []).reduce(
+    (lowest, total) => Math.min(lowest, total),
+    Infinity,
+  );
   return {
+    ...(cheapestTotal < Infinity && { cheapestTotal }),
     picks: found
       .sort((a, b) => b.gain! - a.gain! || b.areas - a.areas)
       .slice(0, MAX_PICKS),

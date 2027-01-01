@@ -16,15 +16,17 @@ const OUTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?$/i;
 
 const DEFAULT_NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 
-// Share the Nominatim 1 req/s rate limit across all search boxes.
+// Share each service's limit of 1 request a second across all search boxes.
 let sharedLastNominatimRequestAt: number | null = null;
+let sharedLastPostcodeRequestAt: number | null = null;
 
-/** Reset the shared Nominatim rate-limit timestamp between unit tests. */
-export function resetNominatimRateLimitForTests(): void {
+/** Forget the last requests between unit tests. */
+export function resetRateLimitsForTests(): void {
   sharedLastNominatimRequestAt = null;
+  sharedLastPostcodeRequestAt = null;
 }
 
-export function getRemainingWaitMs(
+function getRemainingWaitMs(
   lastRequestAt: number | null,
   minIntervalMs: number,
 ): number {
@@ -39,6 +41,14 @@ export const getNominatimWaitMs = (minIntervalMs: number): number =>
 
 export function noteNominatimRequest(): void {
   sharedLastNominatimRequestAt = performance.now();
+}
+
+/** Say how long to wait before any search box may ask postcodes.io again. */
+export const getPostcodeWaitMs = (minIntervalMs: number): number =>
+  getRemainingWaitMs(sharedLastPostcodeRequestAt, minIntervalMs);
+
+export function notePostcodeRequest(): void {
+  sharedLastPostcodeRequestAt = performance.now();
 }
 
 export function resolveDefaultNominatimUrl(): string {

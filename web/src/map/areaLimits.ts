@@ -2,11 +2,8 @@ import type { AreaFigures, SchoolKey } from "../worker/types";
 
 const WALK_CHOICES = [5, 10, 15, 20, 30];
 
-/** List the choices for each limit under the name used in links. */
+/** List the choices for each limit with a menu, under its name in links. */
 export const AREA_LIMIT_CHOICES = {
-  // Within an hour of King's Cross in December 2026, half of areas cost under
-  // about 2,000 with one bedroom, 2,350 with two and 2,700 with three.
-  maxTotal: [1750, 2000, 2250, 2500, 2750, 3000, 3500],
   maxPrimary: WALK_CHOICES,
   maxSecondary: WALK_CHOICES,
   maxPark: WALK_CHOICES,
@@ -14,10 +11,16 @@ export const AREA_LIMIT_CHOICES = {
   // areas. Few meet the WHO guideline of 10, and none are near the centre.
   maxNo2: [22, 20, 18, 15],
 };
-export type AreaLimitKey = keyof typeof AREA_LIMIT_CHOICES;
-export const AREA_LIMIT_KEYS = Object.keys(
+export type MenuLimitKey = keyof typeof AREA_LIMIT_CHOICES;
+export const MENU_LIMIT_KEYS = Object.keys(
   AREA_LIMIT_CHOICES,
-) as AreaLimitKey[];
+) as MenuLimitKey[];
+/** The total cost has a slider instead, which it shares with the rent. */
+export type AreaLimitKey = "maxTotal" | MenuLimitKey;
+export const AREA_LIMIT_KEYS: readonly AreaLimitKey[] = [
+  "maxTotal",
+  ...MENU_LIMIT_KEYS,
+];
 
 /** Hold the chosen limits. A missing key means any value is fine. */
 export type AreaLimits = Readonly<Partial<Record<AreaLimitKey, number>>>;
@@ -107,12 +110,16 @@ export function findAllowedAreas(
 }
 
 export const LIMIT_NAMES: Readonly<Record<AreaLimitKey, string>> = {
-  maxTotal: "total cost",
+  maxTotal: "total",
   maxPrimary: "primary school",
   maxSecondary: "secondary school",
   maxPark: "park",
   maxNo2: "NO\u2082",
 };
+
+/** Describe a total limit in the few words that every summary has room for. */
+export const formatTotalLimit = (gbp: number): string =>
+  `\u2264\u00a3${gbp.toLocaleString("en-GB")} total`;
 
 /** Describe the chosen limits, saying so when the data cannot apply one. */
 export function describeAreaLimits(
@@ -129,7 +136,7 @@ export function describeAreaLimits(
       return [`${name} limit not available`];
     }
     return key === "maxTotal"
-      ? [`${name} up to \u00a3${limit.toLocaleString("en-GB")}/mo`]
+      ? [formatTotalLimit(limit)]
       : key === "maxNo2"
         ? [`${name} up to ${limit} \u00b5g/m\u00b3`]
         : [`${name} within ${limit} min`];

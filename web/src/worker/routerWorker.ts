@@ -1,3 +1,5 @@
+import type { PlaceRow } from "./areaPlaces";
+import areaPlacesUrl from "./areaPlaces.json?url";
 import { LondonDemoEngine } from "./demoEngine";
 import { loadLastTrains, type LastTrainFinder } from "./lastTrains";
 import { loadNearestPlaces, type PlaceLookup } from "./nearestPlaces";
@@ -17,11 +19,11 @@ import {
   hasWay,
   hubToPinInput,
   isHomebound,
-  OLD_BROWSER_NOTICE,
   resolveCommuteTimes,
   type AreaRoutes,
   type AreaRoutesRequest,
   type EngineSource,
+  type LoadFailure,
   type ResolvedAccessMode,
   type SnapshotExtras,
   type TransitNetworkOverlay,
@@ -58,7 +60,10 @@ export interface RouterWorkerDeps {
   readonly importWasm?: (url: string) => Promise<WasmRouterBindings>;
   readonly loadPlaces?: typeof loadNearestPlaces;
   readonly loadDrives?: typeof loadRemoteDrives;
+  readonly loadAreaPlaces?: typeof loadAreaPlaces;
 }
+
+const AREA_PLACES_TIMEOUT_MS = 3000;
 
 interface WasmInitResult {
   readonly source: EngineSource;
@@ -69,6 +74,7 @@ interface WasmInitResult {
   readonly hasBuses: boolean;
   readonly transitNetwork?: TransitNetworkOverlay;
   readonly notice?: string;
+  readonly failure?: LoadFailure;
   readonly modes?: readonly string[];
 }
 
@@ -80,6 +86,17 @@ function loadOnce<T>(load: () => Promise<T>): () => Promise<T> {
       loading = undefined;
       throw error;
     }));
+}
+
+/** Load the list of places, or an empty one, as the map works without it. */
+async function loadAreaPlaces(): Promise<readonly PlaceRow[]> {
+  try {
+    // Everything that follows the first map waits for this.
+    const signal = AbortSignal.timeout(AREA_PLACES_TIMEOUT_MS);
+    return await (await fetch(areaPlacesUrl, { signal })).json();
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -221,9 +238,8 @@ export function createRouterWorkerHandler(
         source: "demo",
         railEngine: null,
         hasBuses: false,
-        notice: isOldBrowser
-          ? OLD_BROWSER_NOTICE
-          : `Remote WASM snapshots unavailable (${detail}); running built-in London demo engine.`,
+        failure: isOldBrowser ? "browser" : "data",
+        notice: `Remote WASM snapshots unavailable (${detail}); running built-in London demo engine.`,
       };
     }
   }
@@ -372,6 +388,12 @@ export function createRouterWorkerHandler(
               ? loadLastTrains(baseUrl, manifest, bindings)
               : undefined;
           });
+          // Start this only now, so that it doesn't slow the first map.
+          const loadingPlaces = railEngine
+            ? (deps.loadAreaPlaces ?? loadAreaPlaces)()
+            : [];
+          let listedPlaces = complete ? [] : await loadingPlaces;
+          if (generation !== initGeneration) return;
           const transitNetwork =
             railEngine !== null
               ? initResult.transitNetwork
@@ -391,12 +413,19 @@ export function createRouterWorkerHandler(
                 ? { hasLateTrains: true }
                 : {}),
               ...(areaFigures ? { areaFigures } : {}),
+              ...(railEngine
+                ? {
+                    nearStations: railEngine.getNearStations(),
+                    areaPlaces: railEngine.getAreaPlaces(listedPlaces),
+                  }
+                : {}),
             };
           };
           deps.postMessage({
             type: "INIT_READY",
             requestId: message.requestId,
             engineSource: activeSource,
+            ...(initResult.failure ? { failure: initResult.failure } : {}),
             // Don't swap real drives for made-up ones if the real data fails.
             hasDrives: railEngine
               ? snapshots?.manifest?.hasDrives === true
@@ -408,7 +437,8 @@ export function createRouterWorkerHandler(
             notice: snapshotNotice,
           });
           if (complete) {
-            extras = complete.then((loaded) => {
+            extras = complete.then(async (loaded) => {
+              listedPlaces = await loadingPlaces;
               if (generation !== initGeneration || !railEngine) return;
               extras = undefined;
               snapshots = dropRouterFiles(loaded);

@@ -31,9 +31,6 @@ export interface PlaceSearchNeeds {
     | "interactionMode"
     | "mobileSheetExpanded"
     | "comparisonOpen"
-    | "pinA"
-    | "pinB"
-    | "coupleMode"
   >;
   readonly mapController: Pick<CommuteMapController, "setInteractionMode">;
   readonly flyTo: MapView["flyTo"];
@@ -47,7 +44,6 @@ export interface PlaceSearchNeeds {
   readonly setComparisonOpen: (open: boolean) => void;
   readonly toggleMobileFiltersSheet: () => void;
   readonly showFilters: () => void;
-  readonly recomputeIsochrone: () => Promise<void>;
   readonly refreshControlPanel: () => void;
 }
 
@@ -66,7 +62,6 @@ export function createPlaceSearch({
   setComparisonOpen,
   toggleMobileFiltersSheet,
   showFilters,
-  recomputeIsochrone,
   refreshControlPanel,
 }: PlaceSearchNeeds) {
   let searchedPlace: SearchPlace | null = null;
@@ -112,7 +107,7 @@ export function createPlaceSearch({
       if (!cell || excludedByAccessLimit) {
         if (!cell && state.engineSource === "demo") {
           locationSearch.setFeedback(
-            `${place.label} is outside the demo's mapped areas.`,
+            `${place.label} is outside the example's areas.`,
           );
         } else {
           const accessPhrase = `a ${nameAccessTimes(state.accessMode, state.maxAccessMins)}`;
@@ -133,32 +128,6 @@ export function createPlaceSearch({
       // Set this again, as collapsing refreshes the old area's details.
       setDestination(place.lat, place.lng);
       void selectHex(h3Index);
-    },
-    onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => {
-      if (openingScreen?.accept(place, state.pinA) === false) return;
-      const pin: PinInput = {
-        lng: place.lng,
-        lat: place.lat,
-        label: place.label,
-        ...(place.hubId ? { hubId: place.hubId } : {}),
-      };
-      if (slot === "A") {
-        setState({
-          pinA: pin,
-          interactionMode: "inspect",
-          mobileSheetExpanded: false,
-        });
-      } else {
-        setState({
-          pinB: pin,
-          coupleMode: true,
-          interactionMode: "inspect",
-          mobileSheetExpanded: false,
-        });
-      }
-      mapController.setInteractionMode("inspect");
-      flyTo(place.lng, place.lat, openingScreen ? undefined : 12);
-      void recomputeIsochrone();
     },
     onAddPlace: ({ lng, lat, label }: SearchPlace) => {
       if (state.quickTripPlaces.length >= MAX_QUICK_TRIP_PLACES) {
@@ -207,7 +176,6 @@ export function createPlaceSearch({
   }
 
   function syncSearchPlacement(): void {
-    if (openingScreen) return;
     if (isMobileViewport()) {
       if (controlPanel.searchContainer.parentElement !== searchSlot) {
         searchSlot.appendChild(controlPanel.searchContainer);
@@ -219,18 +187,18 @@ export function createPlaceSearch({
 
   return {
     locationSearch,
+    /** Close the opening screen, but ask again on the next visit. */
+    leaveOpeningScreen: (): void => openingScreen?.leave(),
     searchForPlace,
     syncSearchPlacement,
     getSearchedPlace: (): SearchPlace | null => searchedPlace,
-    /** Ask for a workplace before showing the map to a new visitor. */
+    /** Ask for a workplace before showing the map. */
     showOpeningScreen(): void {
-      openingScreen = showOpeningScreen(controlPanel, locationSearch, () => {
+      openingScreen = showOpeningScreen(controlPanel, () => {
         openingScreen = undefined;
-        syncSearchPlacement();
+        // Reset can now forget the search.
+        refreshControlPanel();
       });
     },
-    /** Return false if the opening screen can't use this place, or has it. */
-    acceptWorkplace: (pin: PinInput): boolean =>
-      openingScreen?.accept(pin, state.pinA) !== false,
   };
 }

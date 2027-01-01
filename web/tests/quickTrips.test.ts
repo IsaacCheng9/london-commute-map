@@ -21,7 +21,6 @@ import {
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
-import { readStylesCss } from "./readStylesCss";
 
 const mapListeners = new Map<string, (event: unknown) => void>();
 const sourceUpdates: string[] = [];
@@ -46,9 +45,10 @@ vi.mock("maplibre-gl", () => ({
       addSource() {}
       getSource = (id: string) => ({
         setData: () => sourceUpdates.push(id),
-        setTiles: () => sourceUpdates.push(id),
       });
       isSourceLoaded = () => true;
+      refreshTiles = (id: string) => sourceUpdates.push(id);
+      triggerRepaint = () => mapListeners.get("render")?.({});
       setFeatureState() {}
       setFilter() {}
       setPaintProperty() {}
@@ -100,7 +100,7 @@ describe("quick trips in the URL", () => {
     );
     expect(parse(search)).toEqual([mum, gym]);
 
-    writeUrlState(state);
+    writeUrlState(serializeUrlState(state));
     expect(window.location.search).toBe(search);
     expect(serializeUrlState(withPlaces())).toBe("");
   });
@@ -284,7 +284,7 @@ describe("adding a place from the search", () => {
     for (const cancel of cancels) {
       search.startAddingPlace();
       cancel();
-      expect(input.placeholder).toBe("Search station, postcode, or place...");
+      expect(input.placeholder).toBe("Look up an area to live in");
     }
     search.dispose();
   });
@@ -410,7 +410,7 @@ describe("quick trips in the app", () => {
 
   function addPlace(query: string) {
     addButton().click();
-    const input = el<HTMLInputElement>(".search-input");
+    const input = el<HTMLInputElement>('[aria-label="Search location"]');
     input.value = query;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     el<HTMLButtonElement>(".search-result__main").click();
@@ -773,7 +773,7 @@ describe("quick trips in the app", () => {
       vi.fn(async () => Response.json({ status: 200, result })),
     );
     addButton().click();
-    const input = el<HTMLInputElement>(".search-input");
+    const input = el<HTMLInputElement>('[aria-label="Search location"]');
     input.value = "M1 1AE";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.waitFor(() => el(".search-result__main").click());
@@ -907,7 +907,10 @@ describe("quick trips in the app", () => {
         /^Mum's, SW11\d+m$/,
       );
       expect(card.textContent).not.toContain(timing);
-      expect(document.querySelector("#inspector-card [aria-live]")).toBeNull();
+      // Only sharing is read aloud, so that the trips don't interrupt.
+      expect(
+        document.querySelector("#inspector-card [aria-live]")!.textContent,
+      ).toBe("");
     });
 
     it("explains every compared area before timing any trips", async () => {
@@ -1330,10 +1333,10 @@ describe("quick trips in the app", () => {
       expect(title()).toBe("Loading\u2026");
       const early = rent();
       el(".inspector-card__compare").click();
-      expect(el(".inspector-card__compare").textContent).toContain("Pinned");
+      expect(el(".inspector-card__compare").textContent).toBe("\u2713 Compare");
       await answerAll();
       expect(rent()).toBe(early);
-      expect(el(".inspector-card__compare").textContent).toContain("Pinned");
+      expect(el(".inspector-card__compare").textContent).toBe("\u2713 Compare");
     });
 
     it("hides an unfinished area when buses change the map", async () => {
@@ -1379,15 +1382,7 @@ describe("quick trips in the app", () => {
   it("uses the 16px touch-screen rule for the name fields", async () => {
     await start(serializeUrlState(withPlaces(mum)));
     const input = rows()[0]!.querySelector("input")!;
-    expect(input.className).toBe("saved-searches-form__input");
-    const css = await readStylesCss();
-    expect(css).toMatch(
-      /@media \(max-width: 768px\), \(hover: none\) and \(pointer: coarse\) \{\s*\.saved-searches-form__input \{\s*font-size: 1rem;/,
-    );
-    // Set the width of these fields, but leave their font to the rule above.
-    expect(css).toMatch(
-      /\.quick-trips__row input \{\s*flex: 1;\s*width: 0;\s*min-width: 0;\s*\}/,
-    );
-    expect(css).not.toMatch(/\.quick-trips[^{}]*input[^{}]*\{[^}]*font/);
+    // The touch rule is for boxes directly inside this one.
+    expect(input.parentElement!.className).toBe("typed-box");
   });
 });

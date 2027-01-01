@@ -16,6 +16,7 @@ import { Explain } from "../explain";
 import { hints, notes, tooLateNote } from "../figureInfo";
 import { formatLastTrain } from "../lastTrainLine";
 import { describeNormalRoute } from "../normalRoute";
+import { describeFrequency } from "../trainFrequency";
 import { StoppedLine, getBackupsSection } from "./backups";
 import { getByTimeSection } from "./byTime";
 import { getTravelOptions, getTripMins } from "./figures";
@@ -150,7 +151,10 @@ export function getCommuteSection(
     key: "commute",
     title: "Commute",
     line: journey.line,
-    value: journey.value,
+    value:
+      journey.value ||
+      (view.trainFrequency ? describeFrequency(view.trainFrequency).value : ""),
+    isWarning: journey.isWarning,
     content: (
       <>
         <Times view={view} onModeChange={onModeChange} />

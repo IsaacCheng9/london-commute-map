@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { TickBoxes } from "../src/ui/filters/fields";
+import { MenuRow, TickBoxes } from "../src/ui/filters/fields";
 import { renderElement } from "./renderElement";
 
 const WALK = { value: "walk", label: "Walk", isTicked: true };
@@ -44,4 +44,31 @@ it("names each box by its label, and hides one with its label", () => {
   expect(box("walk").labels![0]!.textContent).toBe("Walk");
   expect(box("drive").labels![0]!.hidden).toBe(true);
   expect(box("walk").labels![0]!.hidden).toBe(false);
+});
+
+it("shows a menu's choice beside its name, but reads out only the menu", () => {
+  const onChoose = vi.fn<(value: string) => void>();
+  const draw = (value: string) =>
+    createElement(MenuRow, {
+      id: "changes",
+      label: "Changes",
+      value,
+      choices: [["", "Any"], ["0", "Direct only"]],
+      onChoose,
+    });
+  const { root, draw: redraw } = renderElement(draw("0"));
+  document.body.append(root);
+  const menu = root.querySelector("select")!;
+  const words = root.querySelector("[aria-hidden=true]")!;
+  expect(menu.labels![0]!.textContent).toBe("Changes");
+  expect(menu.value).toBe("0");
+  expect(words.textContent).toBe("Direct only");
+  menu.value = "";
+  menu.dispatchEvent(new Event("change", { bubbles: true }));
+  expect(onChoose).toHaveBeenLastCalledWith("");
+  redraw(draw(""));
+  expect(words.textContent).toBe("Any");
+  // A link can hold a value that is not on offer.
+  redraw(draw("9"));
+  expect(words.textContent).toBe("Any");
 });

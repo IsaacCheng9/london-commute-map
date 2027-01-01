@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setPlaceFinder } from "../src/ui/areaName";
 import { formatWorkplaceWithWalk } from "../src/ui/officeWalk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -18,23 +19,36 @@ function makeArea(overrides: Partial<ShortlistArea> = {}): ShortlistArea {
     hexId: "89194ad292fffff",
     stationId: "barking",
     stationName: "Barking",
-    isApproximateStation: false,
     activeMins: 36,
-    walkMins: 5,
-    accessMode: "walk",
     rentGbp: 1450,
     crimeRatePer1k: 62.4,
     lat: 51.539,
     lon: 0.081,
+    nearby: [],
     ...overrides,
   };
 }
 
 describe("exportData", () => {
   afterEach(() => {
+    setPlaceFinder(null);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     document.body.innerHTML = "";
+  });
+
+  it("names the place first, then the stations that tell it apart", () => {
+    setPlaceFinder(() => "Croydon");
+    const areas = [
+      makeArea({ stationName: "East Croydon", nearby: ["West Croydon"] }),
+      makeArea({ stationName: "Croydon" }),
+    ];
+    const csv = formatShortlistCsv(areas);
+    expect(csv).toContain('"Croydon (near East Croydon, also West Croydon)"');
+    expect(csv).toContain("2,Croydon,");
+    expect(formatShortlistMarkdown(areas)).toContain(
+      "| Croydon (near East Croydon, also West Croydon) |",
+    );
   });
 
   it("names what matters, and says how each area does on it", () => {
@@ -86,7 +100,7 @@ describe("exportData", () => {
     expect(formatWorkplaceWithWalk(pin)).toBe("Bank");
   });
 
-  it("formats shortlist CSV and Markdown with and without crime data and handles approximate stations", () => {
+  it("formats shortlist CSV and Markdown with and without crime data and names nearby stations", () => {
     const areas: ShortlistArea[] = [
       makeArea({
         stationName: "Barking",
@@ -97,7 +111,7 @@ describe("exportData", () => {
       makeArea({
         stationId: "st_2",
         stationName: "=Hack, \"North\" | East",
-        isApproximateStation: true,
+        nearby: ["Bow", "Mile End"],
         activeMins: 28,
         rentGbp: 0,
         crimeRatePer1k: 0,
@@ -105,7 +119,6 @@ describe("exportData", () => {
       makeArea({
         stationId: "st_3",
         stationName: "+UnsafePrefix",
-        isApproximateStation: false,
         activeMins: 22,
         rentGbp: 2100,
         crimeRatePer1k: 112.7,
@@ -116,7 +129,7 @@ describe("exportData", () => {
     expect(csvWithCrime.split("\r\n")).toEqual([
       "Rank,Area,Commute (min),Rent (GBP/mo),Crime (/1k/yr)",
       "1,Barking,36,1450,62",
-      '2,"Near =Hack, ""North"" | East",28,,',
+      '2,"\'=Hack, ""North"" | East (also Bow, Mile End)",28,,',
       "3,'+UnsafePrefix,22,2100,113",
     ]);
 
@@ -124,7 +137,7 @@ describe("exportData", () => {
     expect(csvWithoutCrime.split("\r\n")).toEqual([
       "Rank,Area,Commute (min),Rent (GBP/mo)",
       "1,Barking,36,1450",
-      '2,"Near =Hack, ""North"" | East",28,',
+      '2,"\'=Hack, ""North"" | East (also Bow, Mile End)",28,',
       "3,'+UnsafePrefix,22,2100",
     ]);
 
@@ -144,7 +157,7 @@ describe("exportData", () => {
     );
     expect(mdWithCrime).toContain("| 1 | Barking | 36 | 1,450 | 62 |");
     expect(mdWithCrime).toContain(
-      '| 2 | Near =Hack, "North" \\| East | 28 | - | - |',
+      '| 2 | =Hack, "North" \\| East (also Bow, Mile End) | 28 | - | - |',
     );
     expect(mdWithCrime).toContain("| 3 | +UnsafePrefix | 22 | 2,100 | 113 |");
 

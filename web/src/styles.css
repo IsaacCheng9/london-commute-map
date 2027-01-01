@@ -1,5 +1,5 @@
 :root {
-  --bg-surface: rgba(251, 249, 244, 0.92);
+  --bg-surface: #fbf9f4;
   --bg-card: #ffffff;
   --bg-muted: #f1eee7;
   --ink-primary: #1a222b;
@@ -62,6 +62,45 @@ body {
   right: calc(0px + env(safe-area-inset-right, 0px));
 }
 
+/* Every size of text in the panels: for notes and headings, for most words and
+   figures, and for titles. Styles shared with anything else keep their own
+   sizes there. */
+.control-panel,
+.map-key,
+.opening-screen,
+.inspector-card,
+.shortlist-drawer,
+.comparison-tray,
+.last-search {
+  --text-note: 0.75rem;
+  --text-body: 0.8125rem;
+  --text-title: 1rem;
+  /* How much smaller to draw a 16px box, so its text matches the body. */
+  --typed-scale: 0.8125;
+  /* Dark enough to read over the map. */
+  --ink-subtle: #56616e;
+  font-size: var(--text-body);
+}
+
+@media (max-width: 768px) {
+  .control-panel,
+  .map-key,
+  .opening-screen,
+  .inspector-card,
+  .shortlist-drawer,
+  .last-search {
+    --text-note: 0.8125rem;
+    --text-body: 0.875rem;
+    --text-title: 1.0625rem;
+    --typed-scale: 0.875;
+  }
+}
+
+/* Browsers give these a font of their own. */
+:where(.control-panel, .map-key, .opening-screen) :is(button, input, select) {
+  font: inherit;
+}
+
 /* Floating Editorial Control Panel */
 .control-panel {
   position: absolute;
@@ -74,8 +113,6 @@ body {
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
@@ -116,16 +153,18 @@ body {
 .control-panel__title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.12rem;
+  font-size: var(--text-title);
   font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.15;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .control-panel__subtitle {
   margin: 0;
-  font-size: 0.68rem;
+  font-size: var(--text-note);
   line-height: 1.25;
   color: var(--ink-secondary);
   min-width: 0;
@@ -176,7 +215,7 @@ body {
   background: var(--bg-card);
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: 0.68rem;
+  font-size: var(--text-note, 0.68rem);
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: 0.01em;
@@ -187,23 +226,25 @@ body {
     color 140ms ease,
     border-color 140ms ease,
     opacity 140ms ease;
+  min-height: 24px;
 }
 
 .header-action-btn:hover:not(:disabled) {
   border-color: var(--accent-primary);
   color: var(--accent-primary);
-  background: var(--accent-primary-soft);
+  /* Keep this solid, as About sits on the map. */
+  background: #e2eeee;
 }
 
-.header-action-btn--share.is-copied,
-.header-action-btn--share.is-copied:hover:not(:disabled) {
+.share-button.is-copied,
+.share-button.is-copied:hover:not(:disabled) {
   border-color: var(--accent-primary);
   background: var(--accent-primary);
   color: #ffffff;
 }
 
-.header-action-btn--share.is-error,
-.header-action-btn--share.is-error:hover:not(:disabled) {
+.share-button.is-error,
+.share-button.is-error:hover:not(:disabled) {
   border-color: var(--accent-warn);
   background: var(--accent-warn-soft);
   color: var(--accent-warn);
@@ -222,8 +263,7 @@ body {
   cursor: default;
 }
 
-.sr-only,
-.control-panel .is-repeat {
+.sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -240,22 +280,11 @@ body {
   align-items: center;
   padding: 1px 7px;
   border-radius: 999px;
-  font-size: 0.67rem;
+  font-size: var(--text-note);
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: 0.02em;
   white-space: nowrap;
-}
-
-.pill--demo {
-  background: var(--bg-muted);
-  color: var(--ink-secondary);
-  border: 1px solid var(--border-hairline);
-}
-
-/* Phones hide the panel's own pill inside the filters. */
-.map-top-pills > .pill--demo {
-  display: none;
 }
 
 .pill--status {
@@ -272,14 +301,13 @@ body {
 
 .routing-error {
   color: var(--accent-secondary);
-  font-size: 0.82rem;
+  font-size: var(--text-note);
 }
 
 /* Unified Location Search */
 .control-panel__search {
   padding: 7px 14px;
   border-bottom: 1px solid var(--border-hairline);
-  background: rgba(251, 249, 244, 0.72);
   display: flex;
   flex-direction: column;
 }
@@ -311,7 +339,7 @@ body {
   background: var(--bg-card);
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: 0.78rem;
+  font-size: var(--text-body, 0.78rem);
   line-height: 1.25;
 }
 
@@ -328,7 +356,7 @@ body {
   border-radius: 999px;
   background: var(--bg-muted);
   color: var(--ink-secondary);
-  font-size: 0.9rem;
+  font-size: var(--text-title, 0.9rem);
   line-height: 1;
   cursor: pointer;
   display: inline-flex;
@@ -388,7 +416,7 @@ body {
 }
 
 .search-result__label {
-  font-size: 0.78rem;
+  font-size: var(--text-body, 0.78rem);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -397,7 +425,7 @@ body {
 }
 
 .search-result__meta {
-  font-size: 0.68rem;
+  font-size: var(--text-note, 0.68rem);
   color: var(--ink-subtle);
   white-space: nowrap;
   overflow: hidden;
@@ -412,37 +440,16 @@ body {
   flex-shrink: 0;
 }
 
-.search-result__action {
-  padding: 4px 7px;
-  border-radius: 6px;
-  border: 1px solid var(--accent-primary);
-  background: var(--bg-card);
-  color: var(--accent-primary);
-  font-size: 0.68rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.search-result__action:hover {
-  background: var(--accent-primary);
-  color: #ffffff;
-}
-
-.search-result__action--b {
-  border-color: var(--accent-secondary);
-  color: var(--accent-secondary);
-}
-
-.search-result__action--b:hover {
-  background: var(--accent-secondary);
-  color: #ffffff;
+/* Phones name the key on their own keyboards. */
+@media (hover: none) {
+  .search-result__enter {
+    display: none;
+  }
 }
 
 .search-status {
   padding: 8px 10px;
-  font-size: 0.74rem;
+  font-size: var(--text-note, 0.74rem);
   color: var(--ink-subtle);
 }
 
@@ -452,7 +459,7 @@ body {
   border-radius: 6px;
   background: var(--accent-warn-soft);
   color: var(--accent-warn);
-  font-size: 0.72rem;
+  font-size: var(--text-note, 0.72rem);
   line-height: 1.35;
 }
 
@@ -460,18 +467,86 @@ body {
   display: none;
 }
 
-/* Floating Map-Pick Banner */
-.map-pick-banner {
+/* Workplaces */
+.work-field {
+  position: relative;
+  display: block;
+  min-height: auto;
+  /* Keep the heading in view too when a phone scrolls to the box. */
+  scroll-margin-top: 34px;
+}
+
+.work-field__badge {
   position: absolute;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 15;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ink-primary);
+  color: #ffffff;
+  font-size: var(--text-note);
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.work-field--b .work-field__badge {
+  background: var(--accent-secondary);
+}
+
+.work-field .search-input {
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.work-field .search-input::placeholder {
+  font-weight: 400;
+}
+
+.work-field__badge + .search-input {
+  padding-left: 33px;
+}
+
+.work-field > :not(:first-child) {
+  margin-top: 5px;
+}
+
+/* Open below the box and any message. Cover what is below, as moving it would
+   make a tap miss. */
+.work-field .search-results,
+.control-panel .work-field__choices {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 5;
+}
+
+.control-panel .work-field__choices {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 9px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  box-shadow: 0 6px 18px rgba(20, 29, 38, 0.1);
+}
+
+.home-link.work-add {
+  align-self: flex-start;
+  justify-self: start;
+  min-height: 24px;
+  margin: 0;
+}
+
+/* Floating Map-Pick Banner, and Notices Like It */
+.map-pick-banner,
+.map-notice {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  max-width: calc(100vw - 32px);
-  padding: 8px 10px 8px 14px;
   border-radius: 999px;
   background: var(--ink-primary);
   color: #ffffff;
@@ -479,6 +554,25 @@ body {
   font-weight: 600;
   box-shadow: var(--shadow-panel);
   border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.map-pick-banner {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  max-width: calc(100vw - 32px);
+  padding: 8px 10px 8px 14px;
+}
+
+.map-notice {
+  padding: 7px 14px;
+  line-height: 1.3;
+}
+
+.map-notice:has(button) {
+  padding-right: 7px;
 }
 
 .map-pick-banner[hidden] {
@@ -493,7 +587,8 @@ body {
   line-height: 1.3;
 }
 
-.map-pick-banner__cancel {
+.map-pick-banner__cancel,
+.map-notice button {
   padding: 3px 10px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.36);
@@ -505,18 +600,53 @@ body {
   white-space: nowrap;
 }
 
-.map-pick-banner__cancel:hover {
+.map-pick-banner__cancel:hover,
+.map-notice button:hover {
   background: rgba(255, 255, 255, 0.24);
+}
+
+.map-notice button {
+  min-height: 26px;
+  font-family: inherit;
+  pointer-events: auto;
 }
 
 .control-panel__body {
   /* Give way to the search results first, so a short window shows them all. */
   flex-shrink: 9999;
-  overflow-y: auto;
-  padding: 10px 14px 12px;
+  /* Safari counts the fade's margins as more to scroll to sideways. */
+  overflow: hidden auto;
+  padding: 10px 14px 0;
   display: flex;
   flex-direction: column;
   gap: 11px;
+}
+
+/* Leave a gap at the end, and fade what is cut off until then. */
+.control-panel__body::after {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  height: calc(34px + env(safe-area-inset-bottom, 0px));
+  margin: -33px -14px 0;
+  background: linear-gradient(#fbf9f400, #fbf9f4 85%);
+  opacity: 0;
+  pointer-events: none;
+  content: "";
+}
+
+@supports (animation-timeline: scroll()) {
+  .control-panel__body::after {
+    animation: more-below linear;
+    animation-timeline: scroll(nearest);
+  }
+
+  @keyframes more-below {
+    0%,
+    90% {
+      opacity: 1;
+    }
+  }
 }
 
 .panel-section {
@@ -684,18 +814,11 @@ body {
 
 .panel-section__title {
   margin: 0;
-  font-size: 0.71rem;
+  font-size: var(--text-note);
   font-weight: 700;
   letter-spacing: 0.045em;
   text-transform: uppercase;
   color: var(--ink-secondary);
-}
-
-.panel-subsection__title {
-  margin: 0;
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--accent-secondary);
 }
 
 /* Range Inputs */
@@ -703,8 +826,9 @@ body {
   width: 100%;
   accent-color: var(--accent-primary);
   cursor: pointer;
-  margin: 0;
-  height: 16px;
+  /* Grow what can be pressed, but not the row. */
+  margin: -4px 0;
+  height: 24px;
 }
 
 .horizon-pills {
@@ -714,12 +838,11 @@ body {
 }
 
 .horizon-pill {
-  padding: 5px 4px;
+  padding: 3px 4px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
   background: var(--bg-card);
   color: var(--ink-secondary);
-  font-size: 0.73rem;
   font-weight: 600;
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
@@ -745,14 +868,13 @@ body {
 }
 
 .reach-stat__value {
-  font-size: 0.84rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
 }
 
 .reach-stat__label {
-  font-size: 0.68rem;
+  font-size: var(--text-note);
   color: var(--ink-subtle);
 }
 
@@ -769,11 +891,11 @@ body {
   border: 1px solid var(--border-hairline);
   background: var(--bg-card);
   color: var(--ink-primary);
-  font-size: 0.72rem;
-  font-weight: 500;
+  font-size: var(--text-body);
   line-height: 1.25;
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  min-height: 24px;
 }
 
 .hub-chip:hover {
@@ -781,15 +903,15 @@ body {
 }
 
 .hub-chip.is-active {
-  background: var(--ink-primary);
+  background: var(--accent-primary);
   color: #ffffff;
-  border-color: var(--ink-primary);
+  border-color: var(--accent-primary);
+  font-weight: 600;
 }
 
-.hub-chip--b.is-active {
+.work-field--b .hub-chip.is-active {
   background: var(--accent-secondary);
   border-color: var(--accent-secondary);
-  color: #ffffff;
 }
 
 .pin-drop-btn {
@@ -798,25 +920,10 @@ body {
   border: 1px solid var(--accent-primary);
   background: transparent;
   color: var(--accent-primary);
-  font-size: 0.7rem;
   font-weight: 600;
   line-height: 1.2;
   cursor: pointer;
-}
-
-.pin-drop-btn.is-armed {
-  background: var(--accent-primary);
-  color: #ffffff;
-}
-
-.pin-drop-btn--b {
-  border-color: var(--accent-secondary);
-  color: var(--accent-secondary);
-}
-
-.pin-drop-btn--b.is-armed {
-  background: var(--accent-secondary);
-  color: #ffffff;
+  min-height: 24px;
 }
 
 .pin-drop-btn:disabled {
@@ -831,9 +938,8 @@ body {
 }
 
 /* Shrink the name rather than widen the filters at large text sizes. */
-.quick-trips__row input {
+.quick-trips__row .typed-box {
   flex: 1;
-  width: 0;
   min-width: 0;
 }
 
@@ -847,7 +953,6 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.73rem;
   overflow-wrap: anywhere;
 }
 
@@ -855,65 +960,20 @@ body {
   display: none;
 }
 
-.current-home__row .saved-searches-form__input {
+.current-home__row .typed-box {
   flex: 0 0 88px;
 }
 
 .snap-caption,
 .trip-note {
   margin: 0;
-  font-size: 0.69rem;
+  font-size: var(--text-note);
   color: var(--ink-subtle);
   line-height: 1.28;
 }
 
 .trip-note[hidden] {
   display: none;
-}
-
-.couple-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 9px;
-  background: var(--bg-muted);
-  border-radius: var(--radius-sm);
-  font-size: 0.73rem;
-  font-weight: 600;
-  color: var(--ink-primary);
-  cursor: pointer;
-}
-
-.couple-toggle input {
-  accent-color: var(--accent-primary);
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  flex-shrink: 0;
-}
-
-.couple-toggle__copy {
-  display: flex;
-  align-items: baseline;
-  gap: 0 4px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.couple-toggle__hint {
-  font-size: 0.68rem;
-  font-weight: 400;
-  color: var(--ink-subtle);
-}
-
-.pin-b-section:not([hidden]) {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 9px;
-  border-radius: var(--radius-sm);
-  background: var(--accent-secondary-soft);
-  border: 1px solid rgba(140, 47, 75, 0.22);
 }
 
 /* Sections That Open and Close */
@@ -923,7 +983,7 @@ body {
   background: var(--bg-card);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
-  font-size: 0.7rem;
+  font-size: var(--text-note);
   font-variant-numeric: tabular-nums;
 }
 
@@ -946,10 +1006,12 @@ body {
   color: var(--ink-secondary);
   font-size: 1.1rem;
   line-height: 0;
+  content: "\25be";
   content: "\25be" / "";
 }
 
-.fold[open] > .fold__summary::after {
+details[open] > .fold__summary::after {
+  content: "\25b4";
   content: "\25b4" / "";
 }
 
@@ -994,10 +1056,9 @@ body {
   display: none;
 }
 
-/* Show it in full, clear of the info button. */
+/* A row inside gives it in full. */
 .fold[open] > .fold__summary > .fold__frequency {
-  padding-right: 50px;
-  white-space: normal;
+  display: none;
 }
 
 /* Say so only when loading takes long enough to notice. */
@@ -1045,8 +1106,19 @@ body {
   margin: 4px 10px 8px;
 }
 
+.control-panel .fold__body {
+  font-size: var(--text-body);
+}
+
 .control-panel .fold--group .fold__line {
   white-space: normal;
+}
+
+/* Set the second of two workplaces apart from the last row of the first. */
+:is([data-section="journey"], [data-section="backups"])
+  .inspector-section
+  + .inspector-section {
+  margin-top: 8px;
 }
 
 /* Ways to Go If a Line Stops */
@@ -1055,17 +1127,49 @@ body {
   border-top: 1px solid var(--border-hairline);
 }
 
+.backup > .fold__summary {
+  padding: 0;
+  font-size: var(--text-body);
+}
+
+/* Line up what takes as long with the ways that open, but don't look like it. */
+.backup > div.fold__summary {
+  background: none;
+  cursor: auto;
+}
+
+.backup > div.fold__summary::after {
+  visibility: hidden;
+}
+
 .backup__title {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 8px;
   margin: 0;
-  font-size: 0.72rem;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.backup__extra {
+  display: grid;
+  max-width: 11rem;
+  text-align: right;
+}
+
+.backup__extra small {
+  color: var(--ink-subtle);
+  font-size: var(--text-note);
   font-weight: 400;
 }
 
-/* Keep these quieter than the journey itself, which has a box for each step. */
+.backup__title ~ .leg-live-badge {
+  margin: 2px 4px 0 0;
+}
+
+/* Its steps say so too. */
+.backup[open] > .fold__summary .leg-live-badge {
+  display: none;
+}
+
+/* Keep these quieter than the steps of the journey itself. */
 .backup .leg-list {
   gap: 3px;
   margin-top: 3px;
@@ -1076,22 +1180,21 @@ body {
 .backup .leg-item {
   gap: 0;
   padding: 0;
-  background: none;
   border: 0;
 }
 
 .backup :is(.leg-item__route, .leg-item__mins) {
-  font-size: 0.7rem;
+  font-size: var(--text-note);
   font-weight: 400;
 }
 
 .other-station {
   min-height: 18px;
-  font-size: 0.72rem;
+  font-size: var(--text-body);
   line-height: 1.5;
 }
 
-.other-station :is(.backup, summary) {
+.other-station > .backup {
   padding: 0;
   border: 0;
 }
@@ -1105,8 +1208,7 @@ body {
   gap: 2px;
   margin: 0;
   padding: 0;
-  /* Keep a gap between three-digit times on the narrowest phones. */
-  font-size: clamp(0.56rem, 2.8vw, 0.62rem);
+  font-size: var(--text-note);
   list-style: none;
 }
 
@@ -1132,9 +1234,7 @@ body {
   print-color-adjust: exact;
 }
 
-:is([data-section="commute"], [data-section="journey"])
-  > .fold__summary
-  > .fold__value {
+.fold--warning > .fold__summary > .fold__value {
   color: var(--accent-warn);
 }
 
@@ -1146,7 +1246,7 @@ body {
 /* Show a short note or technical name beside a label. */
 [data-hint]::after {
   display: block;
-  font-size: 0.62rem;
+  font-size: var(--text-note);
   font-weight: 400;
   content: attr(data-hint);
 }
@@ -1164,8 +1264,6 @@ body {
   justify-content: space-between;
   align-items: baseline;
   gap: 4px;
-  font-size: 0.73rem;
-  font-weight: 600;
   color: var(--ink-primary);
 }
 
@@ -1175,47 +1273,53 @@ body {
   text-overflow: ellipsis;
 }
 
-.area-limits__fields {
+.budget {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px 10px;
-  margin: 5px 0;
+  gap: 2px;
 }
 
-/* Line up the choices when only one label has an explanation button. */
-.area-limits .slider-field {
-  justify-content: flex-end;
-}
-
-/* Give the total cost its own row, as the other limits come in pairs. */
-.area-limits .slider-field[data-area-limit="maxTotal"] {
-  grid-column: 1 / -1;
-  flex-direction: row;
+.budget__tick {
+  display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 6px;
+  min-height: 24px;
+  cursor: pointer;
+}
+
+/* Line up with the words of the tick box above. */
+.budget p {
+  margin: 0 0 0 20px;
+  color: var(--ink-secondary);
+  font-size: var(--text-note);
 }
 
 .slider-value {
   font-variant-numeric: tabular-nums;
   color: var(--accent-primary);
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .inline-control-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   min-width: 0;
+  min-height: 26px;
 }
 
-.inline-control-row__label {
-  flex-shrink: 0;
-  min-width: 56px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  white-space: nowrap;
+/* Keep the 'i' beside the name, and the trip's time on the right. */
+.inline-control-row > label ~ .label-menu {
+  margin-left: auto;
+}
+
+.inline-control-row > .label-menu + label {
+  margin-left: auto;
+}
+
+.inline-control-row > .label-menu + label + .label-menu {
+  margin-left: 0;
 }
 
 .access-ways {
@@ -1244,8 +1348,6 @@ body {
   min-height: 24px;
   background: var(--bg-muted);
   border-radius: var(--radius-sm);
-  font-size: 0.72rem;
-  font-weight: 600;
   color: var(--ink-primary);
   cursor: pointer;
   min-width: 0;
@@ -1258,6 +1360,7 @@ body {
 }
 
 .access-way input,
+.budget__tick input,
 .what-matters__box input,
 .bus-toggle input {
   accent-color: var(--accent-primary);
@@ -1273,6 +1376,17 @@ body {
   height: 14px;
   margin: 0;
   flex-shrink: 0;
+}
+
+.budget__tick:has(:checked) {
+  color: var(--accent-primary);
+}
+
+:is(.bus-toggle, .access-way, .what-matters__box, .transit-lines-toggle):has(
+    :checked
+  ) {
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
 }
 
 .transit-lines-toggle__label {
@@ -1293,8 +1407,7 @@ body {
 
 .what-matters__box small,
 .bus-toggle__hint {
-  font-size: 0.67rem;
-  font-weight: 400;
+  font-size: var(--text-note);
   color: var(--ink-subtle);
   white-space: nowrap;
 }
@@ -1319,7 +1432,7 @@ body {
   border-radius: 6px;
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 0.71rem;
+  font-size: var(--text-body, 0.71rem);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1346,6 +1459,7 @@ body {
   padding: 4px 4px;
   white-space: nowrap;
   transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  min-height: 24px;
 }
 
 .segmented-control--bedrooms .segmented-control__btn:hover:not(.is-active) {
@@ -1358,83 +1472,42 @@ body {
   box-shadow: 0 1px 2px rgba(11, 110, 110, 0.25);
 }
 
-.time-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px;
-}
-
-.time-row__select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: 5px 24px 5px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-card);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%234c5765' d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 7px center;
-  color: var(--ink-primary);
-  font-family: var(--font-sans);
-  font-size: 0.74rem;
-  font-weight: 600;
-  line-height: 1.25;
-  cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease;
-}
-
-.time-row__trip-select {
-  width: 100%;
-  min-width: 0;
-  text-overflow: ellipsis;
-}
-
-.office-walk {
-  flex-wrap: wrap;
-}
-
-.office-walk[hidden] {
-  display: none;
-}
-
-.time-row__time-select {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.time-row__select:hover:not(:disabled) {
-  border-color: var(--accent-primary);
-}
-
-.time-row__select:disabled {
-  opacity: 0.68;
-  background-color: var(--bg-muted);
-  color: var(--ink-secondary);
-  cursor: default;
-}
-
 /* Legend */
 .legend-bar {
-  height: 8px;
+  /* Printing resets heights. */
+  min-height: 8px;
   border-radius: 999px;
   border: 1px solid var(--border-hairline);
+  print-color-adjust: exact;
 }
 
 .legend-labels {
   display: flex;
   justify-content: space-between;
   /* Keep five labels in one row on narrow phones with large text. */
-  font-size: min(0.67rem, 6vw);
+  font-size: min(var(--text-note, 0.67rem), 6vw);
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
+}
+
+/* Centre each label under its own colour. */
+.legend-labels--steps > span {
+  flex: 1 1 0;
+  text-align: center;
+}
+
+/* The longest labels need more than a fifth of a narrow phone's row. */
+@media (max-width: 768px) {
+  .legend-labels--steps > span {
+    flex-basis: auto;
+  }
 }
 
 .legend-keys {
   display: flex;
   flex-wrap: wrap;
   gap: 3px 10px;
-  font-size: 0.67rem;
+  font-size: var(--text-note);
   color: var(--ink-secondary);
 }
 
@@ -1446,13 +1519,18 @@ body {
 
 .legend-key__swatch {
   width: 10px;
-  height: 10px;
+  min-height: 10px;
   border: 1px solid;
+  print-color-adjust: exact;
+}
+
+.legend-key__swatch--scale {
+  width: 22px;
 }
 
 .panel-footnote {
   margin: 1px 0 0;
-  font-size: 0.66rem;
+  font-size: var(--text-note);
   line-height: 1.3;
   color: var(--ink-subtle);
 }
@@ -1473,8 +1551,6 @@ body {
   gap: 5px;
   padding: 9px 14px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
@@ -1500,7 +1576,6 @@ body {
 .map-key__colours .segmented-control__btn {
   flex: 1 1 auto;
   padding: 5px 6px;
-  font-size: 0.74rem;
   white-space: nowrap;
 }
 
@@ -1547,11 +1622,10 @@ body {
   min-height: 28px;
 }
 
-.map-key__title,
-.map-key__day {
+.map-key__title {
   margin: 0;
-  font-size: 0.82rem;
-  font-weight: 700;
+  font-size: var(--text-body);
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -1560,27 +1634,12 @@ body {
   overflow-wrap: anywhere;
 }
 
-.map-key__day {
-  field-sizing: content;
-  max-width: 100%;
-  padding: 3px 4px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-card);
-  color: var(--accent-primary);
-  font-family: inherit;
-}
-
 .map-key__line {
   margin: 0;
-  font-size: 0.72rem;
+  font-size: var(--text-note);
   line-height: 1.35;
-  color: var(--ink-secondary);
-}
-
-.map-key__line--hint {
-  font-weight: 700;
   color: var(--accent-primary);
+  font-weight: 600;
 }
 
 /* Floating Hex Inspector Card */
@@ -1589,7 +1648,7 @@ body {
   top: 16px;
   right: calc(54px + env(safe-area-inset-right, 0px));
   z-index: 12;
-  width: 376px;
+  width: 392px;
   max-height: calc(100dvh - 80px);
   overflow-y: auto;
   /* Redrawing would move the content, as Chrome follows a pressed button. */
@@ -1599,10 +1658,8 @@ body {
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
@@ -1629,7 +1686,7 @@ body {
 .inspector-card__title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.08rem;
+  font-size: var(--text-title);
   font-weight: 700;
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -1641,7 +1698,7 @@ body {
   flex-wrap: wrap;
   gap: 5px;
   margin-top: 3px;
-  font-size: 0.72rem;
+  font-size: var(--text-note);
   color: var(--ink-secondary);
 }
 
@@ -1674,7 +1731,7 @@ body {
   background: var(--bg-card);
   color: var(--accent-primary);
   font-family: var(--font-sans);
-  font-size: 0.69rem;
+  font-size: var(--text-note);
   font-weight: 700;
   line-height: 1;
   white-space: nowrap;
@@ -1733,7 +1790,7 @@ body {
 
 .inspector-section__title {
   margin: 0;
-  font-size: 0.7rem;
+  font-size: var(--text-note);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1769,19 +1826,19 @@ body {
 }
 
 .horizon-stat__label {
-  font-size: 0.65rem;
+  font-size: var(--text-body);
   font-weight: 700;
   color: var(--ink-secondary);
 }
 
 .horizon-stat__value {
-  font-size: 0.84rem;
+  font-size: var(--text-title);
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
 }
 
 .horizon-stat__delta {
-  font-size: 0.62rem;
+  font-size: var(--text-note);
   font-variant-numeric: tabular-nums;
   color: var(--ink-subtle);
 }
@@ -1791,7 +1848,7 @@ body {
   display: grid;
   gap: 3px;
   padding: 0 2px;
-  font-size: 0.88rem;
+  font-size: var(--text-body);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -1806,22 +1863,27 @@ body {
 }
 
 .area-answer__limits {
-  color: var(--accent-primary);
-  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  font-size: var(--text-body);
   font-weight: 600;
 }
 
 .area-answer__stands-out {
   color: var(--ink-secondary);
-  font-size: 0.78rem;
+  font-size: var(--text-body);
 }
 
 .area-answer__stands-out.is-loading {
   min-height: 2lh;
 }
 
+.area-answer__limits.is-met {
+  color: var(--accent-primary);
+}
+
 /* The words say the same, so keep the marks from screen readers. */
 .area-answer__limits.is-met::before {
+  content: "\2713\00a0";
   content: "\2713\00a0" / "";
 }
 
@@ -1830,6 +1892,7 @@ body {
 }
 
 .area-answer__limits.is-missed::before {
+  content: "\2717\00a0";
   content: "\2717\00a0" / "";
 }
 
@@ -1837,7 +1900,7 @@ body {
 .last-train {
   /* Let an 'i' use its own empty edge, to stay on the line on small phones. */
   margin: 6px -4px 0 2px;
-  font-size: 0.72rem;
+  font-size: var(--text-body);
   line-height: 1.3;
 }
 
@@ -1847,7 +1910,7 @@ body {
   gap: 1px 8px;
   align-items: baseline;
   padding: 0 2px;
-  font-size: 0.72rem;
+  font-size: var(--text-body);
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
@@ -1858,7 +1921,7 @@ body {
 
 .home-line > span {
   grid-column: 1 / -1;
-  font-size: 0.68rem;
+  font-size: var(--text-note);
   color: var(--ink-subtle);
 }
 
@@ -1886,7 +1949,7 @@ body {
   flex-wrap: wrap;
   gap: 4px 12px;
   padding: 0 2px;
-  font-size: 0.72rem;
+  font-size: var(--text-body);
 }
 
 .flats-section ul {
@@ -1902,7 +1965,6 @@ body {
   align-items: center;
   gap: 6px;
   padding: 3px 0;
-  font-size: 0.73rem;
 }
 
 .flats-section .home-link {
@@ -1989,11 +2051,35 @@ body {
   cursor: pointer;
 }
 
+.inspector-card .share-button,
+.comparison-tray .share-button {
+  min-width: 26px;
+  height: 26px;
+}
+
+.share-button--icon {
+  padding: 0;
+  border-color: var(--border-hairline);
+}
+
+/* Take Compare's place for a moment, as more width would wrap the name. */
+.inspector-card .share-button:not(.share-button--icon) {
+  margin-left: -46px;
+}
+
+.inspector-card__compare:has(+ .share-button:not(.share-button--icon)) {
+  visibility: hidden;
+}
+
+.comparison-tray__subtitle strong {
+  color: var(--accent-primary);
+}
+
 /* Sit under the other buttons, beside the area's own lines. */
 .home-link--set {
-  grid-area: 2 / 1 / auto / span 2;
+  grid-area: 2 / 1 / auto / span 3;
   justify-self: end;
-  font-size: 0.72rem;
+  font-size: var(--text-note);
 }
 
 .inspector-housing {
@@ -2015,18 +2101,18 @@ body {
 }
 
 .housing-metric__label {
-  font-size: 0.68rem;
+  font-size: var(--text-note);
   color: var(--ink-subtle);
 }
 
 .housing-metric__value {
-  font-size: 0.94rem;
+  font-size: var(--text-title);
   font-variant-numeric: tabular-nums;
   margin-top: 2px;
 }
 
 .housing-metric__meta {
-  font-size: 0.68rem;
+  font-size: var(--text-note);
   color: var(--ink-subtle);
   line-height: 1.25;
   margin-top: 4px;
@@ -2055,7 +2141,7 @@ body {
 }
 
 .tax-metric__label {
-  font-size: 0.67rem;
+  font-size: var(--text-note);
   color: var(--ink-subtle);
 }
 
@@ -2068,7 +2154,7 @@ body {
 }
 
 .tax-metric__value {
-  font-size: 0.88rem;
+  font-size: var(--text-title);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
@@ -2076,7 +2162,7 @@ body {
 
 .tax-metric__sub,
 .tax-metric__meta {
-  font-size: 0.66rem;
+  font-size: var(--text-note);
   font-variant-numeric: tabular-nums;
   color: var(--ink-subtle);
   line-height: 1.25;
@@ -2099,11 +2185,12 @@ body {
   align-items: baseline;
   justify-content: space-between;
   gap: 0 8px;
-  font-size: 0.7rem;
+  font-size: var(--text-body);
   line-height: 1.32;
 }
 
 .neighbourhood-row__label {
+  position: relative;
   color: var(--ink-subtle);
   font-weight: 600;
   white-space: nowrap;
@@ -2117,6 +2204,60 @@ body {
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.neighbourhood-row__sub,
+.neighbourhood-row__note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-subtle);
+  font-size: var(--text-note);
+  line-height: 1.35;
+}
+
+.neighbourhood-row__note {
+  margin: 2px 0 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--accent-primary);
+  color: var(--ink-secondary);
+}
+
+/* Keep these quieter than the figures, and no taller than their lines. */
+:is(.neighbourhood-row__label, .housing-metric__value, .tax-metric__row)
+  > .figure-info {
+  width: 24px;
+  height: 24px;
+  margin: -5px -4px -5px 0;
+  color: var(--ink-subtle);
+}
+
+:is(.neighbourhood-row__label, .housing-metric__value, .tax-metric__row)
+  > .figure-info::before {
+  width: 12px;
+  font-size: 10px;
+  line-height: 12px;
+}
+
+.figure-info[aria-expanded="true"] {
+  background: var(--accent-primary-soft);
+}
+
+/* Open the explanation from the label too, which is easier to tap. */
+.neighbourhood-row__label > .figure-info::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+/* What the Trains on a Journey Are Like */
+.train-facts .neighbourhood-row {
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.train-facts .neighbourhood-row__value {
+  font-size: var(--text-title);
+  font-weight: 700;
 }
 
 /* Move a figure to the next line with its dot, and only then let it wrap. */
@@ -2136,40 +2277,23 @@ body {
   left: 6px;
 }
 
-/* Use the map's own colours, which also differ in brightness. */
 .compared-dot {
-  --level: #e6b34a;
   display: inline-block;
   width: 7px;
   /* Printing resets heights. */
   min-height: 7px;
   border-radius: 50%;
-  background: var(--level);
+  /* Keep yellow clear on a pale panel, inside the dot to leave the gap. */
+  box-shadow: inset 0 0 0 1px rgba(26, 34, 43, 0.55);
   vertical-align: 1px;
   forced-color-adjust: none;
   print-color-adjust: exact;
-}
-
-.compared-dot[data-level="1"] {
-  --level: #2a9d8f;
-}
-
-.compared-dot[data-level="2"] {
-  --level: #74b47e;
 }
 
 /* Give the worse ones another shape, for people who can't tell the colours. */
 .compared-dot:is([data-level="4"], [data-level="5"]) {
   border-radius: 1px;
   transform: rotate(45deg);
-}
-
-.compared-dot[data-level="4"] {
-  --level: #e76f51;
-}
-
-.compared-dot[data-level="5"] {
-  --level: #9b1d36;
 }
 
 .inspector-quick-trips {
@@ -2180,7 +2304,7 @@ body {
 }
 
 .inspector-quick-trips__value {
-  font-size: 0.74rem;
+  font-size: var(--text-body);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
@@ -2193,7 +2317,7 @@ body {
   flex-basis: 100%;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.74rem;
+  font-size: var(--text-body);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -2216,7 +2340,7 @@ body {
 }
 
 .inspector-listings__label {
-  font-size: 0.69rem;
+  font-size: var(--text-note);
   font-weight: 600;
   color: var(--ink-secondary);
   white-space: nowrap;
@@ -2237,7 +2361,7 @@ body {
   border: 1px solid var(--border-strong);
   background: var(--bg-card);
   color: var(--accent-primary);
-  font-size: 0.68rem;
+  font-size: var(--text-note);
   font-weight: 700;
   line-height: 1.35;
   text-decoration: none;
@@ -2263,7 +2387,7 @@ body {
 }
 
 .inspector-crime__period {
-  font-size: 0.66rem;
+  font-size: var(--text-note);
   color: var(--ink-subtle);
   white-space: nowrap;
 }
@@ -2276,7 +2400,7 @@ body {
 }
 
 .inspector-crime__rate {
-  font-size: 0.94rem;
+  font-size: var(--text-title);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
@@ -2290,7 +2414,7 @@ body {
   border-radius: 999px;
   background: var(--bg-muted);
   border: 1px solid var(--border-hairline);
-  font-size: 0.66rem;
+  font-size: var(--text-note);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
@@ -2298,7 +2422,7 @@ body {
 
 .inspector-crime__breakdown {
   margin: 0;
-  font-size: 0.68rem;
+  font-size: var(--text-note);
   line-height: 1.32;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
@@ -2306,7 +2430,7 @@ body {
 
 .inspector-crime__total {
   margin: 0;
-  font-size: 0.66rem;
+  font-size: var(--text-note);
   line-height: 1.28;
   font-variant-numeric: tabular-nums;
   color: var(--ink-subtle);
@@ -2318,7 +2442,7 @@ body {
   border-radius: 5px;
   background: rgba(217, 119, 6, 0.11);
   color: #92400e;
-  font-size: 0.66rem;
+  font-size: var(--text-note);
   font-weight: 600;
   line-height: 1.3;
 }
@@ -2331,14 +2455,14 @@ body {
 
 .inspector-driver__text {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: var(--text-body);
   line-height: 1.38;
   color: var(--ink-primary);
 }
 
 .inspector-driver__note {
   margin: 2px 0 0;
-  font-size: 0.69rem;
+  font-size: var(--text-note);
   line-height: 1.34;
   color: var(--ink-secondary);
 }
@@ -2349,21 +2473,29 @@ body {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
 }
 
 .leg-item {
-  padding: 6px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-card);
+  padding: 5px 0;
+  border-top: 1px solid var(--border-hairline);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
-.leg-item--walk {
-  background: var(--bg-muted);
+/* Let the rides stand out from what is between them. */
+.inspector-section
+  > .leg-list
+  > .leg-item:not(:has(.mode-tag))
+  :is(.leg-item__route, .leg-item__mins) {
+  font-weight: 500;
+}
+
+/* Other ways to go have theirs further in. */
+.inspector-section > .leave-arrive {
+  color: var(--ink-secondary);
+  font-size: var(--text-body);
+  font-weight: 600;
 }
 
 .leg-item__head {
@@ -2381,31 +2513,31 @@ body {
 }
 
 .leg-item__route {
-  font-size: 0.77rem;
+  font-size: var(--text-body);
 }
 
 /* The label is the line's name here, so make it as easy to read as the rest. */
 .leg-item .mode-tag {
-  font-size: 0.74rem;
+  font-size: var(--text-body);
   text-transform: none;
   letter-spacing: 0;
 }
 
 .leg-item__mins {
   white-space: nowrap;
-  font-size: 0.75rem;
+  font-size: var(--text-body);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
 }
 
 .leg-item__stops {
-  font-size: 0.72rem;
+  font-size: var(--text-note);
   color: var(--ink-secondary);
 }
 
 .leg-item__metrics {
-  font-size: 0.67rem;
+  font-size: var(--text-note);
   font-variant-numeric: tabular-nums;
   color: var(--ink-subtle);
 }
@@ -2638,7 +2770,7 @@ body {
   align-items: center;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 0.62rem;
+  font-size: var(--text-note);
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: 0.01em;
@@ -2659,7 +2791,7 @@ body {
 
 .inspector-disclosure__text {
   margin: 0;
-  font-size: 0.67rem;
+  font-size: var(--text-note);
   line-height: 1.34;
   color: var(--ink-subtle);
 }
@@ -2683,9 +2815,11 @@ body {
 
 .shortlist-panel--inspector-open {
   bottom: 16px;
-  right: auto;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  /* A transform would stop the drawer from being placed on the page. */
+  width: max-content;
+  margin-inline: auto;
   align-items: center;
 }
 
@@ -2698,8 +2832,6 @@ body {
   border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   color: var(--ink-primary);
   font-family: var(--font-sans);
   font-size: 0.78rem;
@@ -2750,8 +2882,6 @@ body {
   gap: 9px;
   padding: 13px 14px 12px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
@@ -2764,23 +2894,22 @@ body {
 
 .shortlist-drawer__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 3px 10px;
   flex-shrink: 0;
 }
 
+/* Put the sentence under the buttons, where it has the whole width. */
 .shortlist-drawer__heading {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: contents;
 }
 
 .shortlist-drawer__title {
+  flex: 1;
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.02rem;
+  font-size: var(--text-title);
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: -0.01em;
@@ -2788,13 +2917,13 @@ body {
 }
 
 .shortlist-drawer__subtitle {
+  order: 1;
+  flex-basis: 100%;
   margin: 0;
-  font-size: 0.71rem;
+  font-size: var(--text-note);
+  line-height: 1.35;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .shortlist-drawer__close {
@@ -2837,7 +2966,7 @@ body {
   background: transparent;
   color: var(--ink-secondary);
   font-family: var(--font-sans);
-  font-size: 0.72rem;
+  font-size: var(--text-note);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -2859,6 +2988,32 @@ body {
   box-shadow: 0 1px 2px rgba(11, 110, 110, 0.25);
 }
 
+.shortlist-caption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: var(--text-note);
+  color: var(--ink-secondary);
+}
+
+.shortlist-caption__cost {
+  margin-left: auto;
+  padding-right: 10px;
+  font-weight: 600;
+}
+
+.shortlist-tuning {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.shortlist-tuning[hidden] {
+  display: none;
+}
+
 .shortlist-crime-filter {
   display: flex;
   align-items: center;
@@ -2872,7 +3027,7 @@ body {
 }
 
 .shortlist-crime-filter__label {
-  font-size: 0.69rem;
+  font-size: var(--text-note);
   font-weight: 600;
   color: var(--ink-secondary);
   white-space: nowrap;
@@ -2897,7 +3052,7 @@ body {
   background: transparent;
   color: var(--ink-secondary);
   font-family: var(--font-sans);
-  font-size: 0.69rem;
+  font-size: var(--text-note);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -2965,40 +3120,112 @@ body {
   background: var(--accent-primary-soft);
 }
 
-/* Let the facts run under the rent too, where no total is in their way. */
 .shortlist-row__main,
 .shortlist-row__cost {
   display: contents;
 }
 
+/* Put the button for the rest of a place on the row, which is a button too. */
+.shortlist-item:has(.shortlist-nearby) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+
+  .shortlist-row {
+    grid-area: 1 / 1 / span 3 / -1;
+    grid-template: subgrid / subgrid;
+    /* Keep the middle of the row above the button, so it opens the area. */
+    padding-block: 8px 4px;
+  }
+}
+
+.shortlist-nearby {
+  position: relative;
+  grid-area: 2 / 2;
+  align-self: center;
+  justify-self: start;
+  display: flex;
+  max-width: calc(100% - 3.4rem);
+  margin-left: 3.4rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-secondary);
+  font: var(--text-note)/1.4 var(--font-sans);
+  white-space: pre;
+  cursor: pointer;
+}
+
+/* Reach 24px without growing the row or covering the middle of it. */
+.shortlist-nearby::after {
+  position: absolute;
+  inset: 0 -8px -9px;
+  content: "";
+}
+
+/* What matters takes a third line, which puts the second in the middle. */
+.shortlist-item:has(.shortlist-row__matters) {
+  .shortlist-row {
+    grid-row-end: span 4;
+  }
+
+  .shortlist-nearby {
+    grid-row: 4;
+    max-width: 100%;
+    margin: 0 0 3px 4.5px;
+  }
+}
+
+.shortlist-nearby__names {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.shortlist-nearby:hover {
+  color: var(--accent-primary);
+}
+
+.shortlist-nearby__all {
+  grid-column: 1 / -1;
+  margin: 4px 10px;
+  font-size: var(--text-note);
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+
 .shortlist-row__meta {
-  grid-area: 2 / 2 / auto / -1;
+  grid-area: 2 / 2;
 }
 
-.shortlist-row:has(.shortlist-row__total, .shortlist-row__rent-saving)
-  .shortlist-row__meta {
-  grid-column-end: 3;
-}
-
-.shortlist-row__rent,
-.shortlist-row__saving {
-  grid-area: 1 / 3;
+.shortlist-row > .shortlist-row__matters {
+  grid-area: 3 / 2 / auto / -1;
+  font-size: var(--text-note);
+  color: var(--ink-secondary);
 }
 
 .shortlist-row__total,
+.shortlist-row__saving,
+.shortlist-row__rent:only-child {
+  grid-area: 1 / 3;
+}
+
+.shortlist-row__rent,
 .shortlist-row__rent-saving {
   grid-area: 2 / 3;
 }
 
-.shortlist-row__rank {
+.shortlist-row__rank,
+.map-number {
   grid-row: span 2;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
+  border: 2px solid #1a222b;
   border-radius: 999px;
-  background: var(--bg-muted);
-  color: var(--ink-secondary);
-  font-size: 0.68rem;
-  font-weight: 700;
+  background: #ffffff;
+  color: #1a222b;
+  font-size: var(--text-note, 0.72rem);
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
@@ -3006,17 +3233,22 @@ body {
 }
 
 .shortlist-row__station {
-  font-size: 0.8rem;
+  font-size: var(--text-body);
   font-weight: 600;
   line-height: 1.25;
   color: var(--ink-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+/* The station, which takes a line of its own if it doesn't fit beside. */
+.shortlist-row__station small {
+  display: inline-block;
+  color: var(--ink-secondary);
+  font-size: var(--text-note);
+  font-weight: 500;
 }
 
 .shortlist-row__meta {
-  font-size: 0.7rem;
+  font-size: var(--text-note);
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
 }
@@ -3029,11 +3261,6 @@ body {
 .shortlist-row__matters.is-primary {
   color: var(--accent-primary);
   font-weight: 700;
-}
-
-/* The card is narrow, and its rows are few enough to let long names wrap. */
-.fold .shortlist-row__station {
-  white-space: normal;
 }
 
 .fold .shortlist-list {
@@ -3057,27 +3284,21 @@ body {
   white-space: normal;
 }
 
-.shortlist-row__walk,
-.shortlist-row__crime,
-.shortlist-row__park,
-.shortlist-row__noise {
-  color: var(--ink-subtle);
-}
-
-.shortlist-row__rent,
-.shortlist-row__saving {
+.shortlist-row__total,
+.shortlist-row__saving,
+.shortlist-row__rent:only-child {
   justify-self: end;
-  font-size: 0.78rem;
+  font-size: var(--text-body);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
   white-space: nowrap;
 }
 
-.shortlist-row__total,
+.shortlist-row__rent,
 .shortlist-row__rent-saving {
   justify-self: end;
-  font-size: 0.7rem;
+  font-size: var(--text-note);
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
   white-space: nowrap;
@@ -3088,13 +3309,13 @@ body {
   color: var(--accent-primary);
 }
 
-.shortlist-row__total.is-primary {
+.shortlist-row__rent.is-primary {
   font-weight: 700;
 }
 
-.shortlist-row__rent.is-missing {
+.shortlist-row__cost > .is-missing {
   font-weight: 500;
-  font-size: 0.72rem;
+  font-size: var(--text-note);
   color: var(--ink-subtle);
 }
 
@@ -3104,7 +3325,7 @@ body {
   border-radius: var(--radius-sm);
   background: var(--bg-card);
   border: 1px solid var(--border-hairline);
-  font-size: 0.76rem;
+  font-size: var(--text-note);
   line-height: 1.4;
   color: var(--ink-secondary);
   text-align: center;
@@ -3122,13 +3343,14 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 0.72rem;
+  font-size: var(--text-body);
   color: var(--ink-secondary);
 }
 
 .looser-limits > p {
   flex-basis: 100%;
   margin: 0;
+  font-size: var(--text-note);
 }
 
 .shortlist-empty > .looser-limits {
@@ -3141,6 +3363,32 @@ body {
   .control-panel
   .looser-limits {
   display: none;
+}
+
+/* Go through Top areas from an area's details */
+.area-steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+
+  button {
+    min-height: 32px;
+    padding: 4px 10px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    color: var(--accent-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  button[aria-disabled="true"] {
+    opacity: 0.45;
+    cursor: default;
+  }
 }
 
 /* Floating Side-by-Side Area Comparison Tray */
@@ -3171,8 +3419,6 @@ body {
   border-radius: 999px;
   border: 1px solid var(--accent-primary);
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   color: var(--accent-primary);
   font-family: var(--font-sans);
   font-size: 0.78rem;
@@ -3220,15 +3466,14 @@ body {
   left: calc(50% + 186px);
   transform: translateX(-50%);
   pointer-events: auto;
-  width: min(620px, calc(100vw - 440px));
+  --widest: 620px;
+  width: min(var(--widest), 100vw - 440px);
   max-height: min(540px, calc(100dvh - 96px));
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
@@ -3259,7 +3504,12 @@ body {
 .comparison-panel--inspector-open .comparison-tray {
   left: calc(50% - 21px);
   transform: translateX(-50%);
-  width: min(620px, calc(100vw - 852px));
+  width: min(var(--widest), 100vw - 852px);
+}
+
+/* Give more than three columns room for most names. */
+.comparison-tray:has(.comparison-table--wide) {
+  --widest: 860px;
 }
 
 .comparison-tray__header {
@@ -3289,7 +3539,7 @@ body {
 
 .comparison-tray__subtitle {
   margin: 0;
-  font-size: 0.7rem;
+  font-size: var(--text-note);
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
   white-space: nowrap;
@@ -3313,7 +3563,7 @@ body {
   background: var(--bg-card);
   color: var(--ink-secondary);
   font-family: var(--font-sans);
-  font-size: 0.69rem;
+  font-size: var(--text-note);
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -3350,6 +3600,7 @@ body {
 }
 
 .comparison-table-wrap {
+  container-type: inline-size;
   overflow-x: auto;
   overflow-y: auto;
   /* Chrome would come back from printing further down the table. On screen,
@@ -3366,7 +3617,7 @@ body {
   min-width: calc(124px + var(--comparison-cols, 3) * 116px);
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 0.74rem;
+  font-size: var(--text-body);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3385,7 +3636,7 @@ body {
 
 .comparison-table__corner {
   width: 124px;
-  font-size: 0.65rem;
+  font-size: var(--text-note);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -3421,13 +3672,24 @@ body {
   background: transparent;
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-body);
   font-weight: 700;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
+}
+
+.comparison-col__select small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--ink-secondary);
+  font-size: var(--text-note);
+  font-weight: 500;
+  white-space: normal;
 }
 
 .comparison-col__select:hover,
@@ -3445,8 +3707,20 @@ body {
   flex-wrap: wrap;
   column-gap: 8px;
   color: var(--ink-secondary);
-  font-size: 0.64rem;
+  font-size: var(--text-note);
   font-weight: 500;
+}
+
+.comparison-col__nearby {
+  display: flex;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-secondary);
+  font: 500 var(--text-note)/24px var(--font-sans);
+  white-space: pre;
+  cursor: help;
 }
 
 /* Some stops have long names, which would push the figures down on phones. */
@@ -3493,7 +3767,7 @@ body {
 }
 
 .comparison-table__label {
-  font-size: 0.7rem;
+  font-size: var(--text-note);
   font-weight: 600;
   line-height: 1.25;
   color: var(--ink-secondary);
@@ -3543,7 +3817,7 @@ body {
 .comparison-cell__sub {
   display: block;
   margin-top: 1px;
-  font-size: 0.64rem;
+  font-size: var(--text-note);
   line-height: 1.25;
   color: var(--ink-subtle);
 }
@@ -3567,7 +3841,7 @@ body {
   border-radius: 4px;
   background: rgba(217, 119, 6, 0.14);
   color: #92400e;
-  font-size: 0.6rem;
+  font-size: var(--text-note);
   font-weight: 700;
   line-height: 1.4;
 }
@@ -3585,7 +3859,7 @@ body {
 
 .comparison-modes .mode-tag {
   min-width: 0;
-  font-size: 0.6rem;
+  font-size: var(--text-note);
   padding: 1px 5px;
   overflow-wrap: anywhere;
 }
@@ -3605,7 +3879,7 @@ body {
 }
 
 .comparison-modes__more {
-  font-size: 0.62rem;
+  font-size: var(--text-note);
   font-weight: 700;
   color: var(--ink-subtle);
   align-self: center;
@@ -3616,7 +3890,7 @@ body {
   align-items: center;
   flex-wrap: wrap;
   gap: 2px 4px;
-  font-size: 0.68rem;
+  font-size: var(--text-note);
   line-height: 1.3;
 }
 
@@ -3677,6 +3951,23 @@ body {
   color: var(--accent-secondary);
 }
 
+/* These look like the numbers in the list. */
+.map-number {
+  box-shadow: 0 2px 6px rgba(17, 24, 39, 0.35);
+  cursor: pointer;
+}
+
+.map-number.is-selected {
+  /* Cover the others, whose order is set on each, but not the panels. */
+  z-index: 9 !important;
+  width: 30px;
+  height: 30px;
+  border-color: #ffffff;
+  background: var(--accent-primary);
+  color: #ffffff;
+  font-size: 0.85rem;
+}
+
 .map-tooltip {
   position: absolute;
   top: 0;
@@ -3685,7 +3976,7 @@ body {
   pointer-events: none;
   padding: 6px 10px;
   border-radius: 6px;
-  background: rgba(26, 34, 43, 0.92);
+  background: var(--ink-primary);
   color: #ffffff;
   font-size: 0.74rem;
   font-weight: 500;
@@ -3693,7 +3984,19 @@ body {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
   max-width: calc(100% - 28px);
   width: max-content;
+  white-space: pre-line;
   will-change: transform;
+}
+
+.map-tooltip strong {
+  font-weight: 700;
+}
+
+/* A tap opens the details, which say more and would cover this label. */
+@media (hover: none) {
+  .map-tooltip {
+    display: none;
+  }
 }
 
 /* School options pop-out */
@@ -3778,11 +4081,12 @@ span:has(+ .school-options-btn) {
   align-items: center;
 }
 
-/* Keep the heading in view while more columns scroll past it. */
+/* Keep the heading and its explanation in view while more columns scroll past
+   them. This is as wide as the part of the table on screen. */
 .comparison-table--wide .comparison-group__head {
   position: sticky;
   left: 8px;
-  width: min(420px, 100vw - 60px);
+  width: calc(100cqi - 16px);
 }
 
 .comparison-group__toggle {
@@ -3803,10 +4107,12 @@ span:has(+ .school-options-btn) {
 }
 
 .comparison-group__toggle::before {
+  content: "\25b4";
   content: "\25b4" / "";
 }
 
 .is-closed .comparison-group__toggle::before {
+  content: "\25be";
   content: "\25be" / "";
 }
 
@@ -3841,8 +4147,51 @@ span:has(+ .school-options-btn) {
 }
 
 /* Drop a group's heading when the data has no rows for it. */
-.comparison-table tbody:has(> tr:only-child) {
+.comparison-table tbody:has(> .comparison-group:only-child) {
   display: none;
+}
+
+.stands-out {
+  background: #fffdf8;
+
+  :is(th, td) {
+    padding-block: 8px;
+    vertical-align: top;
+  }
+
+  ul {
+    display: grid;
+    gap: 3px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    position: relative;
+    padding-left: 1.2em;
+    color: var(--accent-primary);
+    font-size: var(--text-body);
+    font-weight: 600;
+  }
+
+  li.is-bad {
+    color: #92400e;
+  }
+
+  /* Each has hidden words for screen readers as well. */
+  li::before {
+    content: "+";
+    content: "+" / "";
+    position: absolute;
+    left: 0;
+    font-weight: 800;
+  }
+
+  li.is-bad::before {
+    content: "\2212";
+    content: "\2212" / "";
+  }
 }
 
 /* Keep the whole explanation button clickable when it wraps below this one. */
@@ -3896,6 +4245,7 @@ span:has(+ .school-options-btn) {
   position: relative;
   /* Move to a new line as one piece, and wrap only if it still doesn't fit. */
   display: inline-block;
+  white-space: normal;
   color: var(--accent-primary);
   text-decoration: underline dotted;
   text-underline-offset: 2px;
@@ -3924,12 +4274,47 @@ span:has(+ .school-options-btn) {
   cursor: pointer;
 }
 
-.label-menu + .label-menu select {
+.label-menu-start + .label-menu select {
   top: 0;
+}
+
+/* Keep the comma at the end of its line, not the start of the next. */
+.label-menu-start {
+  white-space: nowrap;
 }
 
 .label-menu:hover {
   background: var(--accent-primary-soft);
+}
+
+/* Look like the sliders' values in the filters and the key. */
+:is(.control-panel, .map-key) .label-menu {
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+:is(.inline-control-row, .map-key__row) > .label-menu::after {
+  font-size: 1.6em;
+  line-height: 0;
+}
+
+.label-menu:has(:disabled) {
+  opacity: 0.68;
+}
+
+/* Fill the height of a row that a menu has to itself. */
+:is(.inline-control-row, .map-key__row) > .label-menu:not([hidden]) {
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  border-radius: 4px;
+}
+
+:is(.inline-control-row, .map-key__row) > .label-menu select {
+  inset: 0;
+  height: 100%;
 }
 
 .label-menu:has(:focus-visible) {
@@ -3954,6 +4339,50 @@ select:focus-visible {
   .comparison-panel--inspector-open .comparison-toggle {
     left: 50%;
     transform: translateX(-50%);
+  }
+}
+
+/* Move the open list under the folded filters, beside an area's details.
+   Matches canDockList in app/viewport.ts. */
+@media screen and (min-width: 1221px) and (min-height: 641px) {
+  .app-shell
+    > .shortlist-panel--inspector-open:not(.expanded-panel)
+    .shortlist-drawer {
+    --top: calc(28px + var(--filters, 0px));
+    position: fixed;
+    top: var(--top);
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    width: 372px;
+    max-height: calc(100dvh - var(--top) - 28px - var(--map-key, 0px));
+    transform: none;
+  }
+
+  /* The list is on screen, so these would repeat it. */
+  .app-shell:has(> .shortlist-panel--expanded) .area-steps {
+    display: none;
+  }
+}
+
+/* The filters stay open here, so use the space beside them. */
+@media screen and (min-width: 1640px) and (min-height: 641px) {
+  .app-shell
+    > .shortlist-panel--inspector-open:not(.expanded-panel)
+    .shortlist-drawer {
+    --top: 16px;
+    left: calc(404px + env(safe-area-inset-left, 0px));
+    width: 344px;
+    max-height: min(640px, calc(100dvh - 32px));
+  }
+
+  /* Centre notices between the list and the details. */
+  .app-shell--inspector-open:has(> .shortlist-panel--expanded) .map-top-pills {
+    left: calc(50% + 151px);
+    max-width: calc(100vw - 1210px);
+  }
+
+  /* Expanded details cover the list until they shrink again. */
+  .app-shell:has(> .inspector-card.expanded-panel) .shortlist-drawer {
+    visibility: hidden;
   }
 }
 
@@ -3985,10 +4414,6 @@ select:focus-visible {
     outline-offset: -3px;
   }
 
-  .app-shell--panel-open .mobile-toggle-line {
-    display: block;
-  }
-
   .app-shell--panel-open .control-panel--expanded .mobile-toggle-line,
   .app-shell--panel-open .control-panel--expanded .mobile-toggle-limits,
   .mobile-toggle-count:not(.is-loading) {
@@ -4006,6 +4431,20 @@ select:focus-visible {
 
   .app-shell--panel-open .control-panel--expanded .mobile-toggle-chevron {
     transform: none;
+  }
+
+  /* Use a second line rather than lose the workplace or the budget. */
+  .app-shell--panel-open .mobile-toggle-line {
+    flex-wrap: wrap;
+  }
+
+  .app-shell--panel-open .mobile-toggle-summary > :first-child {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  .app-shell--panel-open .mobile-toggle-summary > :last-child {
+    flex-shrink: 1;
   }
 
   /* Use the space beside the site's name, as the summary fills its own line. */
@@ -4063,7 +4502,7 @@ select:focus-visible {
 
   .comparison-panel .comparison-tray {
     left: 50%;
-    width: min(720px, calc(100vw - 32px));
+    width: min(max(var(--widest), 720px), 100vw - 32px);
     max-height: min(max(50dvh - 74px, 320px), 100dvh - 190px);
     transform: translateX(-50%);
   }
@@ -4073,7 +4512,7 @@ select:focus-visible {
     padding: 0 10px;
     border-color: var(--accent-primary);
     color: var(--accent-primary);
-    font-size: 0.69rem;
+    font-size: var(--text-note);
     font-weight: 700;
   }
 }
@@ -4088,7 +4527,7 @@ select:focus-visible {
 @media (min-width: 1040px) and (max-width: 1639px) and (min-height: 501px) {
   .comparison-panel .comparison-tray {
     left: calc(50% + 194px);
-    width: min(720px, calc(100vw - 420px));
+    width: min(max(var(--widest), 720px), 100vw - 420px);
   }
 }
 
@@ -4141,12 +4580,98 @@ select:focus-visible {
     display: none;
   }
 
+  .work-field .search-input,
+  .home-link.work-add,
+  .work-field__choices .home-link {
+    min-height: 44px;
+  }
+
+  .work-field .search-clear {
+    width: 28px;
+    height: 28px;
+  }
+
+  /* Fit above the keyboard. */
+  .work-field .search-results {
+    max-height: 160px;
+  }
+
+  .work-field .search-result {
+    padding: 6px 7px;
+  }
+
+  .work-field__choices .hub-chip {
+    min-height: 36px;
+    padding-inline: 12px;
+  }
+
   /* Keep at 16px or more: iOS zooms the page when a smaller field is focused,
      and the map swallows the pinch that would zoom back out. */
   .search-input,
-  .time-row__select,
-  .map-key__day {
+  .typed-box > input {
     font-size: 1rem;
+  }
+
+  /* iOS goes by the size of the font, not by how large it looks. Draw these
+     boxes smaller, to match the words beside them. */
+  .typed-box {
+    height: 32px;
+  }
+
+  .work-field .typed-box {
+    height: 44px;
+  }
+
+  .typed-box > input {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: calc(100% / var(--typed-scale));
+    height: calc(100% / var(--typed-scale));
+    transform: scale(var(--typed-scale));
+    transform-origin: 0 0;
+  }
+
+  .work-field__badge + .search-input {
+    padding-left: 38px;
+  }
+
+  .range-input {
+    height: 32px;
+    margin: -8px 0;
+  }
+
+  :is(.control-panel, .map-key) .figure-info {
+    width: 32px;
+    height: 32px;
+    margin: -7px -3px -7px 0;
+  }
+
+  .inline-control-row,
+  .map-key__row,
+  :is(.inline-control-row, .map-key__row) > .label-menu:not([hidden]),
+  .budget__tick,
+  .bus-toggle,
+  .access-way,
+  .what-matters__box,
+  .transit-lines-toggle,
+  .pin-drop-btn,
+  .hub-chip,
+  .saved-searches-form__submit,
+  .saved-searches-item__apply,
+  :is(.control-panel, .map-key) .segmented-control__btn,
+  :is(.control-panel, .opening-screen) .home-link {
+    min-height: 32px;
+  }
+
+  .saved-searches-item__delete,
+  .flats-section label {
+    width: 32px;
+    height: 32px;
+  }
+
+  .budget .label-menu select {
+    inset: -8px 0;
+    height: calc(100% + 16px);
   }
 }
 
@@ -4214,7 +4739,6 @@ select:focus-visible {
   .mobile-search-slot .control-panel__search {
     padding: 0;
     border-bottom: none;
-    background: transparent;
   }
 
   .mobile-search-slot .search-box {
@@ -4224,9 +4748,7 @@ select:focus-visible {
 
   .mobile-search-slot .search-input-wrap {
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.97);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: var(--bg-card);
     border: 1px solid rgba(26, 34, 43, 0.14);
     box-shadow: 0 3px 14px rgba(20, 29, 38, 0.16);
   }
@@ -4281,11 +4803,6 @@ select:focus-visible {
     font-size: 0.74rem;
   }
 
-  .mobile-search-slot .search-result__action {
-    padding: 6px 9px;
-    font-size: 0.73rem;
-  }
-
   .mobile-search-slot .search-feedback {
     position: absolute;
     top: calc(100% + 6px);
@@ -4294,7 +4811,7 @@ select:focus-visible {
     z-index: 24;
     padding: 8px 12px;
     border-radius: 12px;
-    background: rgba(255, 245, 243, 0.96);
+    background: #fff5f3;
     border: 1px solid rgba(196, 69, 54, 0.28);
     box-shadow: 0 4px 12px rgba(20, 29, 38, 0.12);
     font-size: 0.76rem;
@@ -4327,9 +4844,7 @@ select:focus-visible {
     padding: 0 13px;
     border-radius: 999px;
     border: 1px solid rgba(26, 34, 43, 0.14);
-    background: rgba(255, 255, 255, 0.96);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: var(--bg-card);
     color: var(--ink-primary);
     font-family: var(--font-sans);
     font-size: 0.8rem;
@@ -4431,10 +4946,6 @@ select:focus-visible {
     min-height: 36px;
   }
 
-  .map-key__day {
-    min-height: 32px;
-  }
-
   .app-shell--mobile-sheet-active .map-key,
   .control-panel--expanded ~ .map-key {
     visibility: hidden;
@@ -4502,22 +5013,6 @@ select:focus-visible {
     display: none;
   }
 
-  /* Shorten the workplace before the settings, keeping the space between. */
-  .mobile-toggle-summary {
-    display: flex;
-  }
-
-  .mobile-toggle-summary > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: pre;
-  }
-
-  .mobile-toggle-summary > :last-child {
-    flex-shrink: 0;
-    max-width: 100%;
-  }
-
   .mobile-handle {
     width: 40px;
     height: 4px;
@@ -4557,7 +5052,6 @@ select:focus-visible {
   }
 
   .mobile-toggle-count {
-    font-size: 0.73rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     color: var(--accent-primary);
@@ -4570,7 +5064,7 @@ select:focus-visible {
   }
 
   .mobile-toggle-label {
-    font-size: 0.68rem;
+    font-size: var(--text-note);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -4581,13 +5075,33 @@ select:focus-visible {
   .mobile-toggle-summary,
   .mobile-toggle-home {
     max-width: 100%;
-    font-size: 0.73rem;
     font-weight: 600;
     line-height: 1.25;
     color: var(--ink-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* Shorten the workplace before the settings, and both before the budget,
+     keeping the space between. */
+  .mobile-toggle-summary {
+    display: flex;
+  }
+
+  .mobile-toggle-summary > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+
+  .mobile-toggle-summary > :last-child {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  .mobile-toggle-home {
+    flex-shrink: 0;
   }
 
   .mobile-toggle-limits:not(:empty) {
@@ -4638,7 +5152,7 @@ select:focus-visible {
     display: inline;
     margin: 0;
     font-family: var(--font-display);
-    font-size: 1.06rem;
+    font-size: var(--text-title);
     font-weight: 700;
     line-height: 1.2;
     color: var(--ink-primary);
@@ -4646,10 +5160,9 @@ select:focus-visible {
 
   .control-panel--expanded .header-actions .header-action-btn--close {
     display: inline-flex;
-    width: 30px;
-    height: 30px;
+    width: 32px;
     padding: 0;
-    font-size: 1.15rem;
+    font-size: var(--text-title);
     line-height: 1;
     border-color: var(--border-hairline);
   }
@@ -4679,30 +5192,12 @@ select:focus-visible {
     min-height: 28px;
   }
 
-  /* Give each choice a full row, as 16px text needs more than half of one. */
-  .area-limits__fields {
-    grid-template-columns: 1fr;
-  }
-
-  .area-limits .slider-field {
-    flex-flow: row wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .area-limits .time-row__select {
-    flex: none;
-    width: 58%;
-  }
-
   .fold__info.figure-info {
     top: 9px;
   }
 
   .control-panel__body {
     overscroll-behavior-y: contain;
-    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   }
 
   .control-panel:not(.control-panel--expanded) .control-panel__header {
@@ -4718,7 +5213,6 @@ select:focus-visible {
 
   .control-panel:not(.control-panel--expanded) .routing-error:not([hidden]) {
     padding: 0 14px 10px;
-    font-size: 0.75rem;
     line-height: 1.35;
     max-height: 58px;
     overflow-y: auto;
@@ -4745,6 +5239,11 @@ select:focus-visible {
     overflow: hidden;
     box-shadow: 0 -8px 28px rgba(20, 29, 38, 0.18);
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Keep an open area behind the filters, ready for when they close. */
+  .control-panel--expanded ~ .inspector-card {
+    visibility: hidden;
   }
 
   .inspector-card.is-dragging {
@@ -4783,6 +5282,10 @@ select:focus-visible {
     outline-offset: -3px;
   }
 
+  .area-steps {
+    padding-inline: 14px;
+  }
+
   .inspector-card__header {
     padding: 4px 14px 10px;
     flex-shrink: 0;
@@ -4795,10 +5298,15 @@ select:focus-visible {
     font-size: 1.2rem;
   }
 
+  .inspector-card .share-button {
+    min-width: 32px;
+    height: 32px;
+  }
+
   .inspector-card__compare {
     height: 32px;
     padding: 0 11px;
-    font-size: 0.74rem;
+    font-size: var(--text-note);
   }
 
   .inspector-card__body {
@@ -4888,6 +5396,10 @@ select:focus-visible {
     padding: 8px 10px;
   }
 
+  .shortlist-item:has(.shortlist-nearby) .shortlist-row {
+    padding-block: 11px 5px;
+  }
+
   /* Bottom-Anchored Area Comparison Sheet */
   .comparison-panel {
     left: 0;
@@ -4927,8 +5439,18 @@ select:focus-visible {
     will-change: transform;
   }
 
+  /* Put the buttons under the title if they would squeeze it. */
   .comparison-tray__header {
+    flex-wrap: wrap;
     touch-action: none;
+  }
+
+  .comparison-tray__heading {
+    flex: 1 1 110px;
+  }
+
+  .comparison-tray__actions {
+    margin-left: auto;
   }
 
   .comparison-tray__close {
@@ -4938,7 +5460,8 @@ select:focus-visible {
   }
 
   .comparison-tray__clear,
-  .comparison-tray__full {
+  .comparison-tray__full,
+  .comparison-tray .share-button {
     height: 30px;
     padding: 0 10px;
   }
@@ -4954,6 +5477,15 @@ select:focus-visible {
 
   .comparison-table th, .comparison-table td {
     padding: 5px 3px;
+  }
+
+  /* Leave the sizes of the gaps to the rows below, as columns are narrow. */
+  .stands-out__gap {
+    display: none;
+  }
+
+  .stands-out li {
+    font-size: var(--text-note);
   }
 
   /* Wrap names, even mid-word, as phones have no tooltip for a clipped one. */
@@ -4991,35 +5523,20 @@ select:focus-visible {
     padding: 7px 9px 7px 12px;
   }
 
-  .time-row {
-    gap: 6px;
-  }
-
-  .time-row__select {
-    min-height: 34px;
-    padding: 5px 24px 5px 9px;
-  }
-
   .segmented-control--bedrooms .segmented-control__btn {
     min-height: 32px;
-    font-size: 0.74rem;
-  }
-
-  .access-way,
-  .what-matters__box {
-    min-height: 32px;
+    font-size: var(--text-body, 0.74rem);
   }
 
   .header-action-btn {
     padding: 4px 9px;
-    min-height: 28px;
+    min-height: 32px;
   }
 }
 
 @media (max-width: 375px) {
   .map-key__colours .segmented-control__btn {
     padding-inline: 2px;
-    font-size: 0.71rem;
   }
 }
 
@@ -5044,7 +5561,7 @@ select:focus-visible {
     }
 
     .comparison-col__select {
-      font-size: 0.68rem;
+      font-size: var(--text-note);
     }
 
     .comparison-col__remove {
@@ -5056,12 +5573,9 @@ select:focus-visible {
 /* Keep the header title row, status meta row, and reachability strip compact without overflow on 360px phones. */
 @media (max-width: 380px) {
   .comparison-tray__clear,
-  .comparison-tray__full {
+  .comparison-tray__full,
+  .comparison-tray .share-button {
     padding: 0 7px;
-  }
-
-  .control-panel__title {
-    font-size: 1.02rem;
   }
 
   /* Wrap at Safari's larger text sizes, which would push Close off screen. */
@@ -5117,6 +5631,39 @@ select:focus-visible {
   max-width: calc(100vw - 850px);
 }
 
+/* Stay below the banner for picking a place, as phones always do. */
+@media (min-width: 769px) {
+  .app-shell:has(.map-pick-banner:not([hidden])) .map-top-pills {
+    top: 62px;
+  }
+}
+
+.last-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: var(--bg-card);
+  box-shadow: 0 6px 20px rgba(20, 29, 38, 0.12);
+  color: var(--ink-primary);
+  font-size: var(--text-note);
+  font-weight: 600;
+  pointer-events: auto;
+}
+
+.last-search__close {
+  width: 28px;
+  height: 28px;
+  margin: -3px 0;
+  border: none;
+  background: none;
+  color: var(--ink-secondary);
+  font-size: var(--text-title);
+  cursor: pointer;
+}
+
 .map-top-pills > .coverage-badge,
 .map-top-pills > .tfl-status {
   position: static;
@@ -5168,8 +5715,6 @@ select:focus-visible {
   padding: 2px 3px 2px 4px;
   border-radius: 999px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   box-shadow: 0 6px 20px rgba(20, 29, 38, 0.12);
 }
@@ -5267,8 +5812,6 @@ select:focus-visible {
   padding: 10px 13px;
   border-radius: 12px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-panel);
   color: var(--ink-secondary);
@@ -5307,8 +5850,6 @@ select:focus-visible {
   padding: 6px 11px;
   border-radius: 999px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   box-shadow: 0 6px 20px rgba(20, 29, 38, 0.12);
   color: var(--ink-primary);
@@ -5369,8 +5910,6 @@ select:focus-visible {
   padding: 10px 12px;
   border-radius: 12px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-panel);
   color: var(--ink-primary);
@@ -5522,8 +6061,27 @@ select:focus-visible {
   color: var(--ink-secondary);
 }
 
-@media (max-width: 1220px) {
+@media (min-width: 769px) and (max-width: 1220px) {
+  /* Open details only leave room below the filters, which fold up for them.
+     Stay under the search results there. */
   .app-shell--inspector-open .map-top-pills {
+    top: 138px;
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    z-index: 9;
+    max-width: min(372px, 100vw - 462px);
+    transform: none;
+  }
+
+  /* Unfolding the filters hides the details instead. */
+  .app-shell--inspector-open:has(.control-panel--expanded) .map-top-pills {
+    top: 14px;
+    left: calc(400px + env(safe-area-inset-left, 0px));
+    max-width: calc(100vw - 464px);
+  }
+
+  .app-shell--inspector-open
+    .map-top-pills
+    > :is(.coverage-badge, .tfl-status) {
     display: none;
   }
 }
@@ -5541,13 +6099,8 @@ select:focus-visible {
     max-width: none;
   }
 
-  .map-top-pills > .pill--demo:not([hidden]) {
-    display: inline-flex;
-    padding: 6px 12px;
-    background: var(--bg-surface);
-    box-shadow: 0 6px 20px rgba(20, 29, 38, 0.12);
-    font-size: 0.74rem;
-    letter-spacing: normal;
+  .map-notice button {
+    min-height: 32px;
   }
 
   .app-shell--inspector-open .map-top-pills {
@@ -5804,7 +6357,7 @@ select:focus-visible {
   background: transparent;
   color: var(--ink-secondary);
   font-family: var(--font-sans);
-  font-size: 0.67rem;
+  font-size: var(--text-note);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -5835,7 +6388,7 @@ select:focus-visible {
   background: var(--bg-card);
   color: var(--ink-secondary);
   font-family: var(--font-sans);
-  font-size: 0.67rem;
+  font-size: var(--text-note);
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
@@ -5847,11 +6400,6 @@ select:focus-visible {
   border-color: var(--accent-primary);
   color: var(--accent-primary);
   background: var(--accent-primary-soft);
-}
-
-.shortlist-weights__tune.is-custom:not(.is-active) {
-  border-color: rgba(11, 110, 110, 0.5);
-  color: var(--accent-primary);
 }
 
 .shortlist-weights__tune.is-active {
@@ -5870,10 +6418,6 @@ select:focus-visible {
   background: var(--bg-card);
 }
 
-.shortlist-weights__sliders[hidden] {
-  display: none;
-}
-
 .shortlist-weight-row {
   display: grid;
   grid-template-columns: 56px 1fr 34px;
@@ -5886,7 +6430,7 @@ select:focus-visible {
 }
 
 .shortlist-weight-row__label {
-  font-size: 0.69rem;
+  font-size: var(--text-note);
   font-weight: 600;
   color: var(--ink-secondary);
 }
@@ -5899,7 +6443,7 @@ select:focus-visible {
 }
 
 .shortlist-weight-row__value {
-  font-size: 0.69rem;
+  font-size: var(--text-note);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
@@ -5915,6 +6459,8 @@ select:focus-visible {
   padding-top: 6px;
   border-top: 1px solid var(--border-hairline);
   flex-shrink: 0;
+  color: var(--ink-secondary);
+  font-size: var(--text-note);
 }
 
 .shortlist-export-btn {
@@ -5927,7 +6473,7 @@ select:focus-visible {
   background: var(--bg-card);
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: 0.68rem;
+  font-size: var(--text-note);
   font-weight: 600;
   line-height: 1.25;
   white-space: nowrap;
@@ -5972,13 +6518,27 @@ select:focus-visible {
   position: relative;
 }
 
+/* Leave more room for the settings in short windows. */
+@media (min-width: 769px) and (min-height: 501px) and (max-height: 780px) {
+  .control-panel {
+    top: 10px;
+    max-height: calc(100dvh - 28px - var(--map-key, 0px));
+  }
+
+  .map-key {
+    bottom: 10px;
+    gap: 3px;
+    padding-block: 7px;
+  }
+
+  .header-meta-row:not(:has(.status-pills:not([hidden]))) {
+    display: none;
+  }
+}
+
 @media (min-width: 769px) {
   .header-title-row {
     gap: 4px;
-  }
-
-  .control-panel__title {
-    font-size: 1rem;
   }
 
   .header-actions {
@@ -5987,7 +6547,6 @@ select:focus-visible {
 
   .header-action-btn {
     padding: 2px 5px;
-    font-size: 0.66rem;
   }
 }
 
@@ -6015,8 +6574,6 @@ select:focus-visible {
   padding: 10px 11px;
   border-radius: 12px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-panel);
 }
@@ -6033,13 +6590,12 @@ select:focus-visible {
 }
 
 .saved-searches-popover__title {
-  font-size: 0.74rem;
   font-weight: 700;
   color: var(--ink-primary);
 }
 
 .saved-searches-popover__count {
-  font-size: 0.68rem;
+  font-size: var(--text-note);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink-subtle);
@@ -6051,24 +6607,23 @@ select:focus-visible {
   gap: 6px;
 }
 
-.saved-searches-form__input {
+/* A box to type in, which touch screens draw smaller than it is. */
+.typed-box {
+  position: relative;
+}
+
+.saved-searches-form .typed-box {
   flex: 1;
-  min-width: 0;
+}
+
+.saved-searches-form__input {
+  width: 100%;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-card);
   color: var(--ink-primary);
-  font-family: var(--font-sans);
-  font-size: 0.74rem;
   line-height: 1.25;
-}
-
-/* Keep at 16px or more because iOS zooms the page when a smaller field is focused. */
-@media (max-width: 768px), (hover: none) and (pointer: coarse) {
-  .saved-searches-form__input {
-    font-size: 1rem;
-  }
 }
 
 .saved-searches-form__input::placeholder {
@@ -6082,22 +6637,25 @@ select:focus-visible {
   border: 1px solid var(--accent-primary);
   background: var(--accent-primary);
   color: #ffffff;
-  font-family: var(--font-sans);
-  font-size: 0.71rem;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease;
 }
 
-.saved-searches-form__submit:hover {
+.saved-searches-form__submit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.saved-searches-form__submit:hover:not(:disabled) {
   background: #095959;
   border-color: #095959;
 }
 
 .saved-searches-note {
   margin: 0;
-  font-size: 0.69rem;
+  font-size: var(--text-note);
   line-height: 1.35;
   color: var(--accent-warn);
 }
@@ -6139,8 +6697,6 @@ select:focus-visible {
   border-radius: 6px;
   background: transparent;
   color: var(--ink-primary);
-  font-family: var(--font-sans);
-  font-size: 0.73rem;
   font-weight: 600;
   text-align: left;
   white-space: nowrap;
@@ -6162,7 +6718,7 @@ select:focus-visible {
   border-radius: 999px;
   background: transparent;
   color: var(--ink-subtle);
-  font-size: 0.95rem;
+  font-size: var(--text-title);
   line-height: 1;
   display: inline-flex;
   align-items: center;
@@ -6177,7 +6733,7 @@ select:focus-visible {
 
 .saved-searches-empty {
   margin: 0;
-  font-size: 0.72rem;
+  font-size: var(--text-note);
   line-height: 1.4;
   color: var(--ink-secondary);
 }
@@ -6218,7 +6774,7 @@ select:focus-visible {
   background: #fbf9f4;
   box-shadow: var(--shadow-panel);
   color: var(--ink-primary);
-  font-size: 0.84rem;
+  font-size: var(--text-body, 0.84rem);
   line-height: 1.45;
 }
 
@@ -6249,7 +6805,7 @@ select:focus-visible {
 .welcome-guide h2 {
   margin: 2px 0 6px;
   font-family: var(--font-display);
-  font-size: 1.75rem;
+  font-size: var(--text-title, 1.75rem);
   letter-spacing: -0.015em;
   line-height: 1.15;
   outline: none;
@@ -6271,7 +6827,7 @@ select:focus-visible {
   padding-top: 16px;
 }
 
-.welcome-guide h3 {
+.welcome-guide section h3 {
   margin-bottom: 7px;
   font-family: var(--font-display);
   font-size: 1.1rem;
@@ -6412,6 +6968,49 @@ select:focus-visible {
   background: #095959;
 }
 
+/* Card in Place of the Map */
+.app-shell--load-failed > :not(#map, .load-failed),
+.app-shell--load-failed .maplibregl-marker {
+  display: none !important;
+}
+
+.load-failed {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 15;
+  box-sizing: border-box;
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  width: min(360px, 100vw - 32px);
+  padding: 24px;
+  background: #fbf9f4;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+  text-align: center;
+  outline: none;
+}
+
+.load-failed h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+}
+
+.load-failed p {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 0.9rem;
+}
+
+.load-failed .welcome-guide__open {
+  width: 100%;
+  margin: 4px 0 0;
+}
+
 /* Opening Screen, in the welcome guide's frame */
 .opening-screen {
   max-width: 480px;
@@ -6422,27 +7021,13 @@ select:focus-visible {
   gap: 10px;
 }
 
-.opening-screen .control-panel__search {
-  position: relative;
-  padding: 0;
-  border: none;
-}
-
-/* Open below any message, and cover the choices: moving them, even as the list
-   closes, would make a tap miss. */
 .opening-screen .search-results {
-  position: absolute;
-  inset: calc(100% + 4px) 0 auto;
-  z-index: 1;
+  padding: 4px;
 }
 
 .opening-screen
-  :is(button:not([class^="search"], .home-link), .search-input, .access-way) {
+  :is(button:not([class^="search"], .home-link), .search-input, .access-way, .work-add) {
   min-height: 44px;
-}
-
-.opening-screen :is(.hub-chip, .segmented-control__btn, .slider-row, .access-way, p) {
-  font-size: 0.86rem;
 }
 
 /* Leave room for the longer note about driving, so that ticking Drive moves
@@ -6464,28 +7049,8 @@ select:focus-visible {
 
 .opening-screen #opening-name {
   color: var(--accent-primary);
+  font-size: var(--text-note);
   font-weight: 700;
-}
-
-.opening-screen__chosen {
-  font-size: 0.86rem;
-}
-
-.opening-screen__chosen > * {
-  display: inline;
-  font-size: inherit;
-}
-
-/* Anything smaller makes iPhones zoom in on the field. */
-.opening-screen :is(.search-input, #opening-lead) {
-  font-size: 1rem;
-}
-
-/* Nothing is chosen yet, though the map behind starts with a workplace. */
-.opening-screen:has(.opening-screen__chosen:empty) .hub-chip {
-  border-color: var(--border-hairline);
-  background: var(--bg-card);
-  color: var(--ink-primary);
 }
 
 .app-shell:has(~ .opening-screen)
@@ -6522,7 +7087,7 @@ select:focus-visible {
   }
 
   .welcome-guide {
-    font-size: 0.9rem;
+    font-size: var(--text-body, 0.9rem);
   }
 
   .welcome-guide__scroll,
@@ -6558,18 +7123,22 @@ select:focus-visible {
     .comparison-tray {
       position: fixed;
       inset: 0;
+      --half: 620px;
       width: auto;
       max-height: none;
       padding: calc(12px + env(safe-area-inset-top, 0px))
-        max(14px + env(safe-area-inset-right, 0px), 50vw - 620px)
+        max(14px + env(safe-area-inset-right, 0px), 50vw - var(--half))
         calc(12px + env(safe-area-inset-bottom, 0px))
-        max(14px + env(safe-area-inset-left, 0px), 50vw - 620px);
+        max(14px + env(safe-area-inset-left, 0px), 50vw - var(--half));
       border: none;
       border-radius: 0;
       background: #fbf9f4;
       transform: none;
     }
 
+    .comparison-tray:has(.comparison-table--wide) {
+      --half: 800px;
+    }
   }
 
   /* Keep the names in view down a table that fills most of the window. */
@@ -6609,13 +7178,12 @@ select:focus-visible {
       width: 23%;
     }
 
-    .comparison-table__label {
-      font-size: 0.8rem;
+    .comparison-table--wide .comparison-table__corner {
+      width: max(124px, 14%);
     }
 
-    .comparison-cell__sub,
-    .comparison-listings {
-      font-size: 0.74rem;
+    .comparison-table__label {
+      font-size: var(--text-body);
     }
   }
 }
@@ -6624,6 +7192,8 @@ select:focus-visible {
 @media screen and (max-width: 768px) {
   .inspector-card {
     min-height: var(--sheet-low);
+    /* Hide the names and route on the map behind, which cross the text. */
+    background: #fbf9f4;
   }
 
   :is(.inspector-card, .shortlist-drawer, .comparison-tray).sheet--tall {
@@ -6662,7 +7232,8 @@ select:focus-visible {
   display: none;
 }
 
-.expand-button svg {
+.expand-button svg,
+.share-button svg {
   width: 13px;
   fill: none;
   stroke: currentcolor;
@@ -6678,7 +7249,7 @@ select:focus-visible {
   }
 
   .inspector-card__actions > .home-link--set {
-    grid-column-end: span 3;
+    grid-column-end: span 4;
   }
 
   /* Leave the filters, which end 388px across, and a strip of map beside them.
@@ -6690,12 +7261,26 @@ select:focus-visible {
       100vw - 442px - clamp(120px, 8vw, 200px) -
         env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
     );
+    max-height: calc(100dvh - 80px - var(--notice-room, 0px));
+    margin-top: var(--notice-room, 0px);
     background: #fbf9f4;
   }
 
-  /* It would sit behind the panel, out of sight but still in the tab order. */
+  /* The panel makes room for these above it, apart from live TfL status, which
+     would sit behind it, out of sight but still in the tab order. */
   .app-shell:has(> .expanded-panel) .map-top-pills {
-    display: none;
+    right: calc(54px + env(safe-area-inset-right, 0px));
+    left: auto;
+    max-width: none;
+    transform: none;
+
+    > :is(.coverage-badge, .tfl-status) {
+      display: none;
+    }
+  }
+
+  .app-shell:has(.map-notice) > .expanded-panel {
+    --notice-room: 48px;
   }
 
   .expanded-panel .inspector-card__body {
@@ -6771,19 +7356,24 @@ select:focus-visible {
       justify-content: space-between;
       align-items: start;
       width: 100%;
-      height: calc(100dvh - 80px);
+      height: calc(100dvh - 80px - var(--notice-room, 0px));
       max-height: none;
       background: #fbf9f4;
       transform: none;
     }
 
     .shortlist-drawer
-      > :not(.shortlist-sort, .shortlist-weights, .shortlist-crime-filter) {
+      > :not(.shortlist-sort, .shortlist-caption) {
       grid-column: 1 / -1;
     }
 
-    .shortlist-crime-filter {
+    .shortlist-caption {
       grid-area: 2 / 2;
+    }
+
+    .shortlist-tuning {
+      flex-flow: row wrap;
+      gap: 6px 24px;
     }
 
     .shortlist-drawer > :is(.comparison-table-wrap, .shortlist-empty, .cost-chart) {
@@ -6834,7 +7424,30 @@ select:focus-visible {
     grid-template-columns: repeat(3, minmax(0, 1fr));
 
     .inspector-card__column:nth-last-child(3) {
-      grid-column-end: span 2;
+      grid-area: 2 / 1 / auto / span 2;
+    }
+
+    .inspector-card__column:nth-last-child(2) {
+      grid-row-end: span 2;
+    }
+
+    /* Put the short sections side by side below the commute. */
+    .inspector-card__column:last-child {
+      grid-area: 3 / 1 / auto / span 2;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto auto 1fr;
+      gap: 8px 12px;
+      align-items: start;
+    }
+
+    [data-section="similar"] {
+      grid-area: 1 / 2 / span 3;
+    }
+
+    /* Keep the journey in one column, and what can change it in the next. */
+    [data-section="backups"] {
+      break-before: column;
+      border-top: 0;
     }
 
     [data-section="commute"] > .fold__body {
@@ -6857,6 +7470,10 @@ select:focus-visible {
       > :not(.fold__info) + * {
         margin-top: 8px;
       }
+
+      > .inspector-section + .inspector-section {
+        margin-top: 16px;
+      }
     }
   }
 }
@@ -6870,7 +7487,7 @@ select:focus-visible {
 
   @keyframes expand-panel {
     from {
-      clip-path: inset(-40px -40px -40px calc(100% - 376px));
+      clip-path: inset(-40px -40px -40px calc(100% - 392px));
     }
 
     to {
@@ -6912,6 +7529,11 @@ select:focus-visible {
     display: none;
   }
 
+  /* Paper can't cut the filters' summary short, so give it a second line. */
+  .mobile-toggle-line {
+    flex-wrap: wrap;
+  }
+
   .inspector-card:not([hidden]) ~ .comparison-panel--expanded {
     break-before: page;
   }
@@ -6923,6 +7545,20 @@ select:focus-visible {
     transform: none;
   }
 
+  /* Let the panel grow to fit a table that is wider than the page. */
+  .comparison-table-wrap {
+    container-type: normal;
+
+    .comparison-group__head {
+      width: auto;
+    }
+
+    /* Use a phone's column widths, or Chrome cuts the tenth column off. */
+    .comparison-table--wide {
+      min-width: calc(98px + var(--comparison-cols) * 92px);
+    }
+  }
+
   .shortlist-drawer[data-view="table"] {
     width: 100%;
   }
@@ -6932,6 +7568,7 @@ select:focus-visible {
   .home-link,
   .tfl-check,
   .inspector-card__actions,
+  .area-steps,
   .school-options-btn,
   .flats-here,
   .flats-section,
@@ -7000,7 +7637,7 @@ select:focus-visible {
     content: " (" attr(data-name) ")";
   }
 
-  .fold::details-content {
+  :is(.fold, .backup)::details-content {
     content-visibility: visible;
   }
 

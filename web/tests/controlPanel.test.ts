@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NO_TOTALS_TITLE } from "../src/map/areaLimits";
 import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import { createControlPanel, type ControlPanel } from "../src/ui/controlPanel";
@@ -38,12 +39,11 @@ function makeHandlers(): ControlPanelHandlers & {
     onToggleTransitLines: vi.fn(),
     onMaxRentChange: vi.fn(),
     onRentBedroomsChange: vi.fn(),
-    onSelectHubA: vi.fn(),
-    onSelectHubB: vi.fn(),
-    onToggleCoupleMode: vi.fn(),
+    onChooseWorkplace: vi.fn(),
+    onRemoveWorkplace: vi.fn(),
     onToggleDropPin: vi.fn(),
     onToggleMobileSheet: vi.fn(),
-    onShareLink: vi.fn(() => true),
+    onShare: vi.fn(async () => "copied" as const),
     onReset: vi.fn(),
   };
 }
@@ -165,6 +165,8 @@ describe("ControlPanel mobile bottom sheet", () => {
 
   beforeEach(() => {
     vi.stubGlobal("matchMedia", (query: string) => matchWidth(query, 390));
+    // Let the settings alone decide whether there is anything to reset.
+    window.localStorage.clear();
   });
 
   afterEach(() => {
@@ -204,10 +206,9 @@ describe("ControlPanel mobile bottom sheet", () => {
     }
     for (const selector of [
       ".horizon-pills",
-      ".time-row",
-      ".hub-grid",
-      ".couple-toggle",
-      ".pin-b-section",
+      "#trip-select",
+      ".work-field",
+      ".work-add",
       ".reach-stat",
       "#cutoff-slider",
       ".segmented-control--bedrooms",
@@ -253,6 +254,12 @@ describe("ControlPanel mobile bottom sheet", () => {
     // Count each limit, as they are separate choices.
     panel.update({ ...state, areaLimits: { maxPark: 10, maxNo2: 18 } }, EMPTY_SUMMARY);
     expect(count.textContent).toBe("2 changed");
+    // The budget is in view outside the section, whatever it covers.
+    const total = { ...state, isTotalBudget: true, areaLimits: { maxTotal: 1750 } };
+    panel.update(total, EMPTY_SUMMARY);
+    expect(count.textContent).toBe("");
+    expect(hasNonDefaultFilters(total)).toBe(true);
+    expect(hasNonDefaultFilters({ ...state, isTotalBudget: true })).toBe(true);
     // Count only settings inside the section that the data can answer.
     panel.update(
       {
@@ -466,12 +473,10 @@ describe("ControlPanel mobile bottom sheet", () => {
     const timeSelect = container.querySelector<HTMLSelectElement>(
       "#commute-time-select",
     )!;
-    const hubButton = container.querySelector<HTMLButtonElement>(".hub-chip")!;
-    const coupleLabelText = container.querySelector<HTMLElement>(
-      ".couple-toggle__label",
-    )!;
+    const addButton = container.querySelector<HTMLButtonElement>(".work-add")!;
+    const workplace = container.querySelector<HTMLElement>(".work-field input")!;
 
-    for (const target of [cutoffSlider, timeSelect, hubButton, coupleLabelText]) {
+    for (const target of [cutoffSlider, timeSelect, addButton, workplace]) {
       target.dispatchEvent(pointerEvent("pointerdown", { clientY: 300 }));
       now += 30;
       window.dispatchEvent(pointerEvent("pointermove", { clientY: 380 }));
@@ -1006,35 +1011,10 @@ describe("ControlPanel mobile bottom sheet", () => {
     });
 
     const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
-    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
     const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
 
     expect(statusRow.hidden).toBe(true);
-    expect(demoPill.hidden).toBe(true);
     expect(statusPill.hidden).toBe(true);
-    expect(container.textContent).not.toContain("WASM Engine");
-    expect(container.textContent).not.toContain("Demo mode");
-    expect(container.textContent).not.toMatch(/\bms\b/);
-  });
-
-  it("shows Demo mode without compute timing in demo state", () => {
-    const { container } = createPanel({
-      engineSource: "demo",
-      loading: false,
-      computeMs: 4.2,
-      routingError: undefined,
-    });
-
-    const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
-    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
-    const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
-
-    expect(statusRow.hidden).toBe(false);
-    expect(demoPill.hidden).toBe(false);
-    expect(demoPill.textContent).toBe("Demo mode");
-    expect(statusPill.hidden).toBe(true);
-    expect(statusPill.textContent).toBe("");
-    expect(container.textContent).not.toContain("Demo Engine");
     expect(container.textContent).not.toContain("WASM Engine");
     expect(container.textContent).not.toMatch(/\bms\b/);
   });
@@ -1049,11 +1029,9 @@ describe("ControlPanel mobile bottom sheet", () => {
     });
 
     const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
-    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
     const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
 
     expect(statusRow.hidden).toBe(false);
-    expect(demoPill.hidden).toBe(true);
     expect(statusPill.hidden).toBe(false);
     expect(statusPill.textContent).toBe("Updating...");
     expect(statusPill.classList.contains("pill--error")).toBe(false);
@@ -1070,7 +1048,6 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(statusRow.hidden).toBe(false);
-    expect(demoPill.hidden).toBe(true);
     expect(statusPill.hidden).toBe(false);
     expect(statusPill.textContent).toBe("Routing failed");
     expect(statusPill.classList.contains("pill--error")).toBe(true);
@@ -1087,7 +1064,6 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(statusRow.hidden).toBe(true);
-    expect(demoPill.hidden).toBe(true);
     expect(statusPill.hidden).toBe(true);
     expect(statusPill.textContent).toBe("");
     expect(statusPill.classList.contains("pill--error")).toBe(false);
@@ -1191,14 +1167,13 @@ describe("ControlPanel mobile bottom sheet", () => {
     );
     expect(headings).toEqual([
       "Where you work",
-      "Second Workplace",
       "When you travel",
       "Your limits",
       "What matters to you?",
       "More options",
       "Getting to the station",
       "Trains and buses",
-      "Cost, schools, parks and air",
+      "Schools, parks and air",
       "Home, flats and quick trips",
     ]);
     const fit = container.querySelector(".reach-stat")!;
@@ -1225,7 +1200,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       return groups.map((fold) => fold.querySelector(".fold__line")!.textContent);
     };
     expect(groups.map((fold) => fold.open)).toEqual([false, false, false, false]);
-    expect(lines({ hasBuses: true })).toEqual([
+    expect(lines({ hasBuses: true, busesReady: true })).toEqual([
       "Walk, up to 30 min",
       "Any number of changes, with buses",
       "No limits",
@@ -1259,7 +1234,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       "Walk or drive, up to 20 min, \u00a312 a day parking",
     );
     // The map has no buses on it until their file arrives.
-    expect(lines({ hasBuses: true, busesLoading: true })[1]).toBe(
+    expect(lines({ hasBuses: true })[1]).toBe(
       "Any number of changes, buses loading",
     );
     // Do not mention what the data has none of.
@@ -1313,16 +1288,17 @@ describe("ControlPanel mobile bottom sheet", () => {
       "#commute-time-select",
     )!;
     expect(tripSelect).not.toBeNull();
-    expect(tripSelect.parentElement).toBe(timeSelect.parentElement);
+    const row = tripSelect.closest(".inline-control-row")!;
+    expect(row.contains(timeSelect)).toBe(true);
     expect(tripSelect.disabled).toBe(false);
     expect(tripSelect.value).toBe("morning");
     expect(
       [...tripSelect.options].map((o) => [o.value, o.textContent]),
     ).toEqual([
-      ["morning", "To work (arrive)"],
-      ["evening", "Home (leave)"],
+      ["morning", "To work"],
+      ["evening", "Home"],
     ]);
-    expect(timeSelect.getAttribute("aria-label")).toBe("Arrive by");
+    expect(timeSelect.labels![0]!.textContent).toBe("Arrive by");
 
     // Switching trip via compact select invokes onTripChange.
     tripSelect.value = "evening";
@@ -1331,7 +1307,7 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     panel.update({ ...state, trip: "evening" }, EMPTY_SUMMARY);
     expect(tripSelect.value).toBe("evening");
-    expect(timeSelect.getAttribute("aria-label")).toBe("Leave at");
+    expect(timeSelect.labels![0]!.textContent).toBe("Leave at");
 
     expect(pills[2]!.classList.contains("is-active")).toBe(true);
   });
@@ -1356,7 +1332,7 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     // Visible with subtle Loading... hint while buses load in the background.
     panel.update(
-      { ...state, hasBuses: true, busesLoading: true, busesReady: false, includeBuses: true },
+      { ...state, hasBuses: true, busesReady: false, includeBuses: true },
       EMPTY_SUMMARY,
     );
     expect(busRow.hidden).toBe(false);
@@ -1367,7 +1343,7 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     // Hint hides once buses finish loading.
     panel.update(
-      { ...state, hasBuses: true, busesLoading: false, busesReady: true, includeBuses: true },
+      { ...state, hasBuses: true, busesReady: true, includeBuses: true },
       EMPTY_SUMMARY,
     );
     expect(busRow.hidden).toBe(false);
@@ -1380,7 +1356,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     const busesOffState: AppState = {
       ...state,
       hasBuses: true,
-      busesLoading: false,
       busesReady: true,
       includeBuses: false,
     };
@@ -1423,7 +1398,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       ".control-panel__mobile-title",
     )!;
     const shareBtn = container.querySelector<HTMLButtonElement>(
-      ".header-action-btn--share",
+      ".share-button",
     )!;
 
     // Interactive header buttons do not initiate drag.
@@ -1722,20 +1697,20 @@ describe("ControlPanel header", () => {
     return { ...ctx, menu, press };
   }
 
-  it("ignores a late answer to an earlier press of Share link", async () => {
+  it("ignores a late answer to an earlier press of Share", async () => {
     const { container, handlers, panel } = mountPanel();
     mounted.push(panel);
-    let failFirst!: (copied: boolean) => void;
-    vi.mocked(handlers.onShareLink).mockReturnValueOnce(
+    let failFirst!: (result: "error") => void;
+    vi.mocked(handlers.onShare).mockReturnValueOnce(
       new Promise((resolve) => (failFirst = resolve)),
     );
     const button = container.querySelector<HTMLButtonElement>(
-      ".header-action-btn--share",
+      ".share-button",
     )!;
     button.click();
     button.click();
     await vi.waitFor(() => expect(button.textContent).toBe("Link copied"));
-    failFirst(false);
+    failFirst("error");
     await new Promise((resolve) => setTimeout(resolve));
     expect(button.textContent).toBe("Link copied");
   });
@@ -1808,6 +1783,15 @@ describe("ControlPanel settings", () => {
     return { ...ctx, el, type };
   }
 
+  it("offers a second workplace beside the heading, until it has a box", () => {
+    const { el } = mount({});
+    const button = el(".work-add");
+    expect(button.previousElementSibling!.textContent).toBe("Where you work");
+    button.click();
+    expect(button.isConnected).toBe(false);
+    expect(document.activeElement).toBe(el(".work-field--b input"));
+  });
+
   it("offers every commute, rent and office walk that a link can hold", () => {
     const { el } = mount({});
     const range = (selector: string) => {
@@ -1815,8 +1799,8 @@ describe("ControlPanel settings", () => {
       return [min, max, step];
     };
     expect(range("#cutoff-slider")).toEqual(["15", "120", "5"]);
-    expect(range("#rent-slider")).toEqual(["1000", "4000", "100"]);
-    const walks = [...el<HTMLSelectElement>(".office-walk select").options];
+    expect(range("#rent-slider")).toEqual(["1000", "4000", "50"]);
+    const walks = [...el<HTMLSelectElement>("#office-walk-A").options];
     expect(walks.map((walk) => Number(walk.value))).toEqual(
       Array.from({ length: 31 }, (_, mins) => mins),
     );
@@ -1829,6 +1813,102 @@ describe("ControlPanel settings", () => {
     const { maxRentGbp } = createInitialAppState();
     panel.update({ ...state, maxRentGbp }, EMPTY_SUMMARY);
     expect(field()).toContain("All rents");
+  });
+
+  it("keeps the amount as the box changes what it covers", () => {
+    const { el, handlers, panel, state } = mount({
+      maxRentGbp: 1750,
+      areaLimits: { maxPark: 10 },
+    });
+    let now = state;
+    const change = (next: Partial<AppState>) =>
+      panel.update((now = { ...now, ...next }), EMPTY_SUMMARY);
+    Object.assign(handlers, {
+      onBudgetChange: change,
+      onMaxRentChange: (maxRentGbp: number) => change({ maxRentGbp }),
+      onAreaLimitsChange: (areaLimits: AppState["areaLimits"]) => change({ areaLimits }),
+    });
+    const field = () => el("#rent-slider").closest(".slider-field")!.textContent;
+    const box = () => el<HTMLInputElement>(".budget__tick input");
+    const budget = () => [now.isTotalBudget, now.areaLimits, now.maxRentGbp];
+    expect(box().checked).toBe(false);
+    expect(el(".budget").textContent).toBe("Include council tax and travel");
+    expect(field()).toContain("Max 1-Bed Monthly Rent");
+
+    box().click();
+    expect(budget()).toEqual([true, { maxPark: 10, maxTotal: 1750 }, 4000]);
+    expect(box().checked).toBe(true);
+    expect(field()).toContain("Max 1-Bed Monthly Total");
+    expect(field()).toContain("\u2264\u00a31,750/mo");
+
+    moveSlider(el<HTMLInputElement>("#rent-slider"), 1600);
+    expect(budget()).toEqual([true, { maxPark: 10, maxTotal: 1600 }, 4000]);
+    box().click();
+    expect(budget()).toEqual([false, { maxPark: 10 }, 1600]);
+
+    // With no amount there is no limit to move, but the box stays ticked.
+    moveSlider(el<HTMLInputElement>("#rent-slider"), 4000);
+    box().click();
+    expect(budget()).toEqual([true, { maxPark: 10 }, 4000]);
+    expect(field()).toContain("Any total");
+  });
+
+  it("sets the office days and railcard beside a total limit", () => {
+    const { el, handlers, panel, state } = mount({ isTotalBudget: true });
+    const onTravelChange = vi.fn();
+    Object.assign(handlers, { onTravelChange });
+    const menu = (name: string) =>
+      el<HTMLSelectElement>(`.budget select[aria-label="${name}"]`);
+    menu("Days in the office").value = "2";
+    menu("Days in the office").dispatchEvent(new Event("change", { bubbles: true }));
+    expect(onTravelChange).toHaveBeenLastCalledWith({ officeDays: 2 });
+    panel.update({ ...state, officeDays: 2, railcard: "anytime" }, EMPTY_SUMMARY);
+    expect(menu("Days in the office").value).toBe("2");
+    expect(menu("Railcard").value).toBe("anytime");
+  });
+
+  it("applies both limits from a link, and removes the one on rent", () => {
+    const both = { isTotalBudget: true, areaLimits: { maxTotal: 1750 } };
+    const { el, handlers, panel, state } = mount({ ...both, maxRentGbp: 1300 });
+    const onMaxRentChange = vi.fn((maxRentGbp: number) =>
+      panel.update({ ...state, maxRentGbp }, EMPTY_SUMMARY),
+    );
+    Object.assign(handlers, { onMaxRentChange });
+    expect(el(".budget").textContent).toContain("Rent alone up to \u00a31,300.");
+    const remove = el('[aria-label="Remove the rent limit"]');
+    remove.focus();
+    remove.click();
+    expect(onMaxRentChange).toHaveBeenCalledExactlyOnceWith(4000);
+    expect(el(".budget").textContent).not.toContain("Rent alone");
+    expect(document.activeElement).toBe(el("#rent-slider"));
+  });
+
+  it("covers only the rent, and says why, when the data has no totals", () => {
+    const { el, panel, state } = mount({
+      areaFigures: null,
+      isTotalBudget: true,
+      areaLimits: { maxTotal: 1750 },
+    });
+    const box = () => el<HTMLInputElement>(".budget__tick input");
+    expect([box().disabled, box().checked]).toEqual([true, false]);
+    expect(el(".budget").textContent).toContain(NO_TOTALS_TITLE);
+    expect(el("#rent-slider").closest(".slider-field")!.textContent).toContain("All rents");
+    // Leave it usable while the figures load.
+    panel.update({ ...state, areaFigures: undefined }, EMPTY_SUMMARY);
+    expect([box().disabled, box().checked]).toEqual([false, true]);
+  });
+
+  it("names a total limit in the bar that closes the filters", () => {
+    const { el, panel, state } = mount({ maxRentGbp: 1300 });
+    const bar = () => el(".mobile-toggle-home").textContent;
+    expect(bar()).toBe("\u00a0\u00b7 1-bed \u2264\u00a31,300");
+    const areaLimits = { maxTotal: 1750 };
+    const total = { ...state, maxRentGbp: 4000, isTotalBudget: true, areaLimits };
+    panel.update(total, EMPTY_SUMMARY);
+    expect(bar()).toBe("\u00a0\u00b7 1-bed \u2264\u00a31,750 total");
+    // Leave out a limit that the data can't apply.
+    panel.update({ ...total, areaFigures: null }, EMPTY_SUMMARY);
+    expect(bar()).toBe("\u00a0\u00b7 1-bed");
   });
 
   it("takes a parking price only if it is one", () => {
@@ -1901,12 +1981,19 @@ describe("ControlPanel explanations", () => {
   it.each([
     ["When you travel", notes.times],
     ["areas that fit", notes.reach],
-    ["Max total cost", notes.areaTotal],
     ["Air quality (NO\u2082)", notes.no2],
   ] as const)("explains %s", (label, note) => {
     const { container, panel } = mountPanel();
     expect(noteFor(container, label)).toBe(note);
-    expect(container.querySelectorAll(".figure-info")).toHaveLength(4);
+    expect(container.querySelectorAll(".figure-info")).toHaveLength(3);
+    panel.dispose();
+  });
+
+  it("explains a total, once the budget is one", () => {
+    const { container, panel, state } = mountPanel();
+    expect(noteFor(container, "total cost")).toBeUndefined();
+    panel.update({ ...state, isTotalBudget: true }, EMPTY_SUMMARY);
+    expect(noteFor(container, "total cost")).toBe(notes.areaTotal);
     panel.dispose();
   });
 

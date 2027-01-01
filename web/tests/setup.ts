@@ -1,5 +1,14 @@
 import { afterAll, beforeEach, vi } from "vitest";
-import { WELCOME_SEEN_STORAGE_KEY } from "../src/ui/welcomeSeen";
+import { LAST_SEARCH_STORAGE_KEY } from "../src/state/lastSearch";
+
+const wait = setTimeout; // Tests may fake it.
+
+/** Let jsdom reach another entry in its history, which takes two tasks. */
+export async function finishGoingBack(): Promise<void> {
+  for (let task = 0; task < 4; task += 1) {
+    await new Promise((resolve) => wait(resolve));
+  }
+}
 
 // Draw no areas, as jsdom has no workers and some tests count their messages.
 vi.mock("../src/map/hexTileWorker?worker&inline", () => ({
@@ -9,9 +18,18 @@ vi.mock("../src/map/hexTileWorker?worker&inline", () => ({
 }));
 
 // Start every DOM test as a returning visitor so the map is not covered.
-beforeEach(() => {
+beforeEach(async () => {
   if (typeof window !== "undefined") {
-    window.localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, "1");
+    // Close the last test's page, and let any step back that it took finish.
+    window.dispatchEvent(new Event("pagehide"));
+    if (window.history.length > 1) {
+      await finishGoingBack();
+      window.history.replaceState(null, "", "/");
+    }
+    window.localStorage.setItem(
+      LAST_SEARCH_STORAGE_KEY,
+      '{"query":"?a=kings_cross"}',
+    );
     // Run tests in a wide window, as jsdom's 1024px one folds the filters.
     window.matchMedia = (query) => matchWidth(query, 1920);
     // Stand in for the browser's size reports, as jsdom has no layout.

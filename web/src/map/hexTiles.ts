@@ -10,11 +10,15 @@ export const HEX_TILE_LAYER = "hexes";
 export const RING_LENGTH = 14;
 /** Almost twice as wide as any area, in degrees. */
 const AREA_DEGREES = 0.01;
+/** Degrees to round to, as the middles of two sides are 0.001 or more apart. */
+const SIDE_DEGREES = 1e-4;
 const EXTENT = 8192;
 /** Room for the outline round an area, which is under 2 pixels each side. */
 const OUTLINE = 32;
 /** Match the options MapLibre uses for GeoJSON, so the shapes look the same. */
 const TILE_OPTIONS = { extent: EXTENT, tolerance: 6, maxZoom: 18, clip: true };
+
+type Point = [lng: number, lat: number];
 
 const lngAt = (x: number): number => (x - 0.5) * 360;
 const latAt = (y: number): number =>
@@ -82,8 +86,26 @@ export class HexTiles {
     return fromGeojsonVt(layers, { version: 2, extent: EXTENT });
   }
 
-  private ring(id: number): [number, number][] {
-    const ring: [number, number][] = [];
+  /** Return the sides that only one of these areas has, which go round them. */
+  outline(ids: readonly number[]): Point[][] {
+    const sides = new Map<number, Point[]>();
+    for (const id of ids) {
+      const ring = this.ring(id);
+      for (let i = 1; i < ring.length; i++) {
+        const side = ring.slice(i - 1, i + 1) as [Point, Point];
+        // Know a side by its middle, which is the same from both areas.
+        const [lng, lat] = ([0, 1] as const).map((n) =>
+          Math.round((side[0][n] + side[1][n]) / 2 / SIDE_DEGREES),
+        );
+        const middle = lng! * 1e7 + lat!;
+        if (!sides.delete(middle)) sides.set(middle, side);
+      }
+    }
+    return [...sides.values()];
+  }
+
+  private ring(id: number): Point[] {
+    const ring: Point[] = [];
     const start = id * RING_LENGTH;
     for (let i = start; i < start + RING_LENGTH; i += 2) {
       ring.push([this.corners[i]!, this.corners[i + 1]!]);

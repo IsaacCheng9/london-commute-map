@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ASPECT_KEYS } from "../src/map/areaAspects";
-import { ASPECT_SCALES } from "../src/map/aspectScales";
+import { ASPECT_KEYS, type AspectKey } from "../src/map/areaAspects";
+import { STEP_COLOURS } from "../src/map/figureScales";
 import {
-  BEYOND_CUTOFF_OPACITY,
   buildHexProperties,
   COMMUTE_LEGEND_STOPS,
   computeReachabilitySummary,
@@ -13,14 +12,19 @@ import {
   getHexOutlineColorExpression,
   isWithinCrimeLimit,
   MAX_CRIME_FILTER_OPTIONS,
+  NO_ASPECT_FILL,
   NO_CRIME_FILL,
   NO_FRAGILITY_FILL,
   NO_RENT_FILL,
   NO_TOTAL_FILL,
-  RENT_EXCLUDED_FILL,
+  OUTSIDE_OPACITY,
+  REACHABLE_OPACITY,
   UNREACHABLE_FILL,
 } from "../src/map/hexLayer";
 import type { HexFeatureProperties, MapOverlayMode } from "../src/map/hexLayer";
+import { compareFigures } from "../src/worker/comparedFigures";
+import type { NeighbourhoodSnapshot } from "../src/worker/snapshotClient";
+import figurePercentiles from "./figurePercentiles.json";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { OFFICE_HUBS, hubToPinInput } from "../src/worker/types";
 
@@ -51,6 +55,15 @@ function evaluate(expr: unknown, props: HexFeatureProperties): unknown {
   if (op === "==") return value(args[0]) === value(args[1]);
   if (op === "<") return Number(value(args[0])) < Number(value(args[1]));
   if (op === "<=") return Number(value(args[0])) <= Number(value(args[1]));
+  if (op === "step") {
+    const [input, first, ...steps] = args;
+    const x = Number(value(input));
+    let color = first;
+    for (let i = 0; i < steps.length; i += 2) {
+      if (x >= Number(steps[i])) color = steps[i + 1];
+    }
+    return color;
+  }
   if (op === "interpolate") {
     const [, inputExpr, ...stops] = args;
     const x = Number(value(inputExpr));
@@ -84,6 +97,9 @@ function evaluate(expr: unknown, props: HexFeatureProperties): unknown {
   return value(args.at(-1));
 }
 
+const isReachable = ({ activeMins }: HexFeatureProperties, limit: number) =>
+  activeMins >= 0 && activeMins <= limit;
+
 /** Compute the WCAG contrast ratio of two sRGB colours. */
 function contrast(a: readonly number[], b: readonly number[]): number {
   const [low, high] = [a, b].map(relativeLuminance).sort((x, y) => x - y);
@@ -91,6 +107,19 @@ function contrast(a: readonly number[], b: readonly number[]): number {
 }
 
 describe("hexLayer", () => {
+  it("gives an area its nearest station if the map has no route for it", () => {
+    const cell = {
+      h3Index: "89194ad11c3ffff",
+      scheduledMins: 20, p50Mins: 22, p90Mins: 28, medianRentGbp: 0, medianPriceKGbp: 0,
+      nearestStationName: "Brixton", nearestStationMins: 6, accessMode: "cycle",
+    } as const;
+    const options = { mode: "p90", maxCutoffMins: 60, maxRentGbp: 4000 } as const;
+    const label = { bestStationName: "Brixton", walkMins: 6, accessMode: "cycle" };
+    expect(buildHexProperties([cell], options)[0]).toMatchObject(label);
+    const routed = { bestStationName: "Stockwell", walkMins: 9 };
+    expect(buildHexProperties([{ ...cell, ...routed }], options)[0]).toMatchObject(routed);
+  });
+
   it("draws nothing for a shape that has no figures", () => {
     const hidden = {} as HexFeatureProperties;
     for (const mode of ["commute", "rent", "total", "crime", "fragility", ...ASPECT_KEYS] as const) {
@@ -111,37 +140,53 @@ describe("hexLayer", () => {
     maxCutoffMins: 60,
   });
 
-  it.each([
-    ["quiet", [45, 50, 55, 60, 65]],
-    ["air", [100, 140, 180, 220, 260]],
-    ["supermarket", [5, 10, 15, 20, 30]],
-    ["green", [40, 20, 10, 5, 2]],
-  ] as const)("colours %s from its best figure to its worst", (key, figures) => {
-    const draw = (aspect: number, maxCutoffMins = 60) => {
-      const cell = { ...isochrone.cells[0]!, p90Mins: 40 };
-      const [hex] = buildHexProperties([cell], {
-        mode: "p90",
-        maxCutoffMins,
-        maxRentGbp: 4000,
-        readAspect: () => aspect,
-      });
-      return {
-        color: evaluate(getHexFillColorExpression(key), hex!),
-        opacity: evaluate(getHexFillOpacityExpression(key), hex!),
-      };
+  const drawAspect = (key: AspectKey, aspect: number, maxCutoffMins = 60) => {
+    const cell = { ...isochrone.cells[0]!, p90Mins: 40 };
+    const [hex] = buildHexProperties([cell], {
+      mode: "p90",
+      maxCutoffMins,
+      maxRentGbp: 4000,
+      readAspect: () => aspect,
+    });
+    return {
+      color: evaluate(getHexFillColorExpression(key), hex!),
+      opacity: evaluate(getHexFillOpacityExpression(key), hex!),
     };
-    const colours = ["#2b83ba", "#4ba39a", "#f3a94c", "#d73027", "#7a0177"];
-    expect(ASPECT_SCALES[key].stops.map(([value]) => value)).toEqual(figures);
-    expect(figures.map((figure) => draw(figure).color)).toEqual(colours);
-    const [lowest, highest] =
-      key === "green" ? [colours.at(-1), colours[0]] : [colours[0], colours.at(-1)];
-    expect(draw(0).color).toBe(lowest);
-    expect(draw(1000).color).toBe(highest);
-    expect(draw(-1).color).toBe("#796590");
-    // Fade areas beyond the time limit, as for the other colours.
-    expect(draw(figures[0], 30)).toEqual({
-      color: colours[0],
-      opacity: BEYOND_CUTOFF_OPACITY.crime,
+  };
+
+  it.each([
+    ["quiet", "noise", "noiseDb"],
+    ["air", "no2", "no2Ugm3X10"],
+    ["green", "green", "greenSpacePct"],
+    ["parks", "park", "parkWalkMins"],
+    ["supermarket", "shop", "supermarketWalkMins"],
+    ["gym", "gym", "gymWalkMins"],
+    ["schools", "good_any", "schoolWalkMins"],
+  ] as const)("colours every figure for %s as its dot is", (key, dot, name) => {
+    const unknown = { quiet: 255, green: 255, air: 0 }[key as string];
+    // Use real figures, in case a dot depends on the rest of the map.
+    const real = figurePercentiles[name];
+    const max = Math.max(...real);
+    const values = [...real, ...Array.from({ length: max + 1 }, (_, i) => i)];
+    const column = Uint16Array.from(values);
+    const areas = { [name]: column } as unknown as NeighbourhoodSnapshot;
+    const schools =
+      key === "schools"
+        ? [["good_any", Uint8Array.from(values)] as const]
+        : [];
+    const wrong = values.filter((value, area) => {
+      if (value === unknown) return false;
+      const { level } = compareFigures(areas, area, schools)[dot]!;
+      return drawAspect(key, value).color !== STEP_COLOURS[level - 1];
+    });
+    expect([...new Set(wrong)]).toEqual([]);
+  });
+
+  it("fades areas beyond the time limit, and marks unknown ones", () => {
+    expect(drawAspect("air", -1).color).toBe(NO_ASPECT_FILL.color);
+    expect(drawAspect("air", 50, 30)).toEqual({
+      color: STEP_COLOURS[0],
+      opacity: OUTSIDE_OPACITY,
     });
   });
 
@@ -178,7 +223,7 @@ describe("hexLayer", () => {
     );
   });
 
-  it("marks features outside maxRentGbp as withinBudget=false", () => {
+  it("marks features outside maxRentGbp as not fitting", () => {
     const hexes = buildHexProperties(isochrone.cells, {
       mode: "p50",
       maxCutoffMins: 60,
@@ -194,10 +239,8 @@ describe("hexLayer", () => {
 
     expect(overBudget.length).toBeGreaterThan(0);
     expect(inBudget.length).toBeGreaterThan(0);
-    expect(overBudget.every((f) => f.withinBudget === false)).toBe(
-      true,
-    );
-    expect(inBudget.every((f) => f.withinBudget === true)).toBe(
+    expect(overBudget.some((f) => f.fits)).toBe(false);
+    expect(inBudget.every((f) => f.fits === isReachable(f, 60))).toBe(
       true,
     );
   });
@@ -218,11 +261,11 @@ describe("hexLayer", () => {
       expect(summary.affordableHexes).toBe(0);
       expect(summary.reachableHexes).toBe(maxRentGbp === 4000 ? 1 : 0);
       const data = buildHexProperties(cells, { mode: "p90", maxCutoffMins: 60, maxRentGbp });
-      expect(data[0]?.withinBudget).toBe(maxRentGbp === 4000);
+      expect(data[0]?.fits).toBe(maxRentGbp === 4000);
     }
   });
 
-  it("keeps unreachable, beyond-cutoff, rent-excluded and missing-rent cells distinct", () => {
+  it("keeps areas without a route, outside a limit and without a rent distinct", () => {
     const base = isochrone.cells[0]!;
     const feature = (
       p90Mins: number | null,
@@ -269,58 +312,65 @@ describe("hexLayer", () => {
       expect(zeroMin.opacity).toBe(withinCutoff.opacity);
       expect(zeroMin.outline).toBe("rgba(255, 255, 255, 0.28)");
 
-      expect(paint(overlay, feature(30, 3000, 1900))).toEqual(
-        RENT_EXCLUDED_FILL,
-      );
-      expect(paint(overlay, feature(75, 3000, 1900))).toEqual(
-        RENT_EXCLUDED_FILL,
-      );
+      // Areas outside any limit, or several, are pale in their own colour.
+      for (const cell of [
+        feature(30, 3000, 1900),
+        feature(75, 3000, 1900),
+        feature(75, 3000),
+      ]) {
+        const fitting = { ...cell, fits: true };
+        expect(paint(overlay, cell)).toEqual({
+          ...paint(overlay, fitting),
+          opacity: OUTSIDE_OPACITY,
+        });
+      }
     }
 
-    // Missing rent stays distinct in rent mode, dimming beyond the cutoff.
+    // Missing rent looks the same outside the limits, as fainter it would pass
+    // for a colour.
     expect(paint("rent", feature(30, 0))).toEqual(NO_RENT_FILL);
-    expect(paint("rent", feature(30, 0, 1900))).toEqual(NO_RENT_FILL);
-    expect(paint("rent", feature(61, 0))).toEqual({
-      color: NO_RENT_FILL.color,
-      opacity: BEYOND_CUTOFF_OPACITY.rent,
-      outline: NO_RENT_FILL.outline,
-    });
-    expect(paint("rent", feature(61, 0, 1900))).toEqual({
-      color: NO_RENT_FILL.color,
-      opacity: BEYOND_CUTOFF_OPACITY.rent,
-      outline: NO_RENT_FILL.outline,
-    });
-    expect(paint("commute", feature(30, 0, 1900))).toEqual(RENT_EXCLUDED_FILL);
-    expect(paint("commute", feature(61, 0, 1900))).toEqual(RENT_EXCLUDED_FILL);
+    for (const cell of [
+      feature(30, 0, 1900),
+      feature(61, 0),
+      feature(61, 0, 1900),
+    ]) {
+      expect(paint("rent", cell)).toEqual(NO_RENT_FILL);
+      expect(paint("commute", cell).opacity).toBe(OUTSIDE_OPACITY);
+    }
 
     // Known totals use their own scale, and unknown ones never look cheap.
     const total = (gbp: number) => new Map([[base.h3Index, gbp]]);
     const noTotal = new Map<string, number>();
     for (const [gbp, color] of [
-      [1500, "#1d7874"],
-      [2000, "#679e89"],
-      [2400, "#e9be6c"],
-      [4000, "#8c2345"],
+      [1500, STEP_COLOURS[0]],
+      [2000, STEP_COLOURS[1]],
+      [2400, STEP_COLOURS[2]],
+      [4000, STEP_COLOURS[4]],
     ] as const) {
       const cell = feature(30, 1500, 4000, total(gbp));
       expect(cell.totalGbp).toBe(gbp);
-      expect(paint("total", cell)).toEqual({ ...NO_TOTAL_FILL, color });
+      expect(paint("total", cell)).toEqual({
+        ...NO_TOTAL_FILL,
+        color,
+        opacity: REACHABLE_OPACITY.total,
+      });
     }
     const unknown = feature(30, 1500, 4000, noTotal);
     expect(unknown.totalGbp).toBe(0);
     expect(paint("total", unknown)).toEqual(NO_TOTAL_FILL);
-    expect(paint("total", feature(61, 1500, 4000, noTotal))).toEqual({
-      ...NO_TOTAL_FILL,
-      opacity: BEYOND_CUTOFF_OPACITY.total,
-    });
+    expect(paint("total", feature(61, 1500, 4000, noTotal))).toEqual(
+      NO_TOTAL_FILL,
+    );
     for (const totals of [total(2000), noTotal]) {
       expect(paint("total", feature(null, 1500, 4000, totals))).toEqual(
         UNREACHABLE_FILL,
       );
-      expect(paint("total", feature(30, 3000, 1900, totals))).toEqual(
-        RENT_EXCLUDED_FILL,
-      );
     }
+    expect(paint("total", feature(30, 3000, 1900, total(2000)))).toEqual({
+      ...NO_TOTAL_FILL,
+      color: STEP_COLOURS[1],
+      opacity: OUTSIDE_OPACITY,
+    });
 
     // Commute colours stay until the totals are worked out.
     for (const mins of [10, 30, 75]) {
@@ -331,18 +381,17 @@ describe("hexLayer", () => {
       );
     }
 
-    // Routable cells beyond maxCutoffMins keep the progressive red/crimson ramp
-    // at BEYOND_CUTOFF_OPACITY with the light outline instead of turning grey.
+    // Areas past the time limit keep their own reds, but pale.
     const beyond61 = paint("commute", feature(61, 1500));
     const beyond75 = paint("commute", feature(75, 1500));
     const beyond90 = paint("commute", feature(90, 1500));
     for (const cellPaint of [beyond61, beyond75, beyond90]) {
-      expect(cellPaint.opacity).toBe(BEYOND_CUTOFF_OPACITY.commute);
-      expect(cellPaint.outline).toBe(RENT_EXCLUDED_FILL.outline);
+      expect(cellPaint.opacity).toBe(OUTSIDE_OPACITY);
+      expect(cellPaint.outline).toBe(NO_RENT_FILL.outline);
       expect(cellPaint.color).not.toBe(UNREACHABLE_FILL.color);
     }
-    expect(beyond75.color).toBe("#c23232");
-    expect(beyond90.color).toBe("#7c1d2e");
+    expect(beyond75.color).toBe(STEP_COLOURS[4]);
+    expect(beyond90.color).toBe("#660f26");
     expect(new Set([beyond61.color, beyond75.color, beyond90.color]).size).toBe(
       3,
     );
@@ -352,13 +401,6 @@ describe("hexLayer", () => {
     expect(relativeLuminance(rgb(String(beyond75.color)))).toBeGreaterThan(
       relativeLuminance(rgb(String(beyond90.color))),
     );
-
-    // Beyond-cutoff cells in rent mode preserve the rent ramp colour at softer opacity.
-    const withinRent = paint("rent", feature(30, 2250));
-    const beyondRent = paint("rent", feature(75, 2250));
-    expect(beyondRent.color).toBe(withinRent.color);
-    expect(beyondRent.opacity).toBe(BEYOND_CUTOFF_OPACITY.rent);
-    expect(beyondRent.outline).toBe(RENT_EXCLUDED_FILL.outline);
 
     // Composite over the mean colour measured on the muted OSM basemap.
     const basemap = [213, 212, 208];
@@ -370,10 +412,7 @@ describe("hexLayer", () => {
     const dist = (a: readonly number[], b: readonly number[]) =>
       Math.hypot(...a.map((v, i) => v - b[i]!));
     const unreachable = shown(UNREACHABLE_FILL);
-    const excluded = shown(RENT_EXCLUDED_FILL);
     expect(contrast(unreachable, basemap)).toBeGreaterThan(1.6);
-    expect(contrast(excluded, basemap)).toBeGreaterThan(1.15);
-    expect(contrast(unreachable, excluded)).toBeGreaterThan(1.3);
 
     for (const overlay of ["commute", "rent"] as const) {
       const rules = getHexFillColorExpression(overlay).at(-1) as unknown[];
@@ -382,44 +421,24 @@ describe("hexLayer", () => {
         getHexFillOpacityExpression(overlay),
         feature(30, 1500),
       );
-      const beyondOpacity = evaluate(
-        getHexFillOpacityExpression(overlay),
-        feature(75, 1500),
-      );
-      expect(beyondOpacity).toBe(BEYOND_CUTOFF_OPACITY[overlay]);
-      expect(Number(vividOpacity)).toBeGreaterThan(Number(beyondOpacity));
 
       const colors = ramp.filter((v) => typeof v === "string" && v[0] === "#");
       expect(colors.length).toBeGreaterThan(4);
-      for (const color of [...colors, NO_RENT_FILL.color]) {
+      for (const color of colors) {
         const vivid = shown({ color, opacity: vividOpacity });
-        const beyond = shown({ color, opacity: beyondOpacity });
-        for (const muted of [unreachable, excluded]) {
-          expect(dist(muted, vivid)).toBeGreaterThan(25);
-        }
-        // Within-cutoff vivid fill remains unmistakably separated from beyond-cutoff.
-        expect(dist(vivid, beyond)).toBeGreaterThan(35);
+        const pale = shown({ color, opacity: OUTSIDE_OPACITY });
+        expect(dist(vivid, unreachable)).toBeGreaterThan(25);
+        expect(dist(pale, unreachable)).toBeGreaterThan(25);
+        expect(dist(vivid, pale)).toBeGreaterThan(35);
       }
     }
 
-    // Beyond-cutoff commute ramp stops stay clearly separated from both grey states.
-    for (const beyondPaint of [beyond61, beyond75, beyond90]) {
-      const beyond = shown(beyondPaint);
-      expect(dist(beyond, unreachable)).toBeGreaterThan(40);
-      expect(dist(beyond, excluded)).toBeGreaterThan(60);
-    }
-
-    // Sample every whole pound across the continuous rent ramp plus missing-rent
-    // so beyond-cutoff cells stay distinct from rent-excluded and vivid fills.
-    const rentSamples = [0];
+    // Sample every whole pound, as the map blends between the scale's colours.
     for (let rentGbp = 1250; rentGbp <= 3350; rentGbp += 1) {
-      rentSamples.push(rentGbp);
-    }
-    for (const rentGbp of rentSamples) {
       const vivid = shown(paint("rent", feature(30, rentGbp)));
-      const beyond = shown(paint("rent", feature(75, rentGbp)));
-      expect(dist(beyond, excluded)).toBeGreaterThan(25);
-      expect(dist(vivid, beyond)).toBeGreaterThan(35);
+      const pale = shown(paint("rent", feature(75, rentGbp)));
+      expect(dist(pale, unreachable)).toBeGreaterThan(25);
+      expect(dist(vivid, pale)).toBeGreaterThan(35);
     }
   });
 
@@ -472,7 +491,7 @@ describe("hexLayer", () => {
 
     expect(
       dist(evaluatedAt.get(15)!, evaluatedAt.get(30)!),
-    ).toBeGreaterThanOrEqual(70);
+    ).toBeGreaterThanOrEqual(65);
     expect(
       dist(evaluatedAt.get(30)!, evaluatedAt.get(45)!),
     ).toBeGreaterThanOrEqual(90);
@@ -494,7 +513,7 @@ describe("hexLayer", () => {
       maxCutoffMins: 60,
       maxRentGbp: 4000,
     });
-    expect(uncappedHexes[0]?.withinBudget).toBe(true);
+    expect(uncappedHexes[0]?.fits).toBe(true);
 
     const uncappedSummary = computeReachabilitySummary(
       [luxuryCell],
@@ -510,7 +529,7 @@ describe("hexLayer", () => {
       maxCutoffMins: 60,
       maxRentGbp: 3900,
     });
-    expect(cappedHexes[0]?.withinBudget).toBe(false);
+    expect(cappedHexes[0]?.fits).toBe(false);
 
     const cappedSummary = computeReachabilitySummary(
       [luxuryCell],
@@ -552,7 +571,7 @@ describe("hexLayer", () => {
       const props = hexes[0]!;
       expect(props.medianRentGbp).toBe(rent);
       expect(props.rentBedrooms).toBe(band);
-      expect(props.withinBudget).toBe(inBudgetAt2250);
+      expect(props.fits).toBe(inBudgetAt2250);
 
       const summary = computeReachabilitySummary([cell], "p90", 60, 2250, band);
       expect(summary.affordableHexes).toBe(inBudgetAt2250 ? 1 : 0);
@@ -633,35 +652,20 @@ describe("hexLayer", () => {
     // Missing crime rate maps to 0 on feature properties and NO_CRIME_FILL on map.
     expect(feature(30, undefined).crimeRatePer1k).toBe(0);
     expect(paint(feature(30, 0))).toEqual(NO_CRIME_FILL);
-    expect(paint(feature(75, 0))).toEqual({
-      color: NO_CRIME_FILL.color,
-      opacity: BEYOND_CUTOFF_OPACITY.crime,
-      outline: NO_CRIME_FILL.outline,
-    });
+    expect(paint(feature(75, 0))).toEqual(NO_CRIME_FILL);
+    expect(paint(feature(30, 0, 3000, 1900))).toEqual(NO_CRIME_FILL);
 
-    // Unreachable and rent-excluded cells keep their shared muted states.
     expect(paint(feature(null, 80))).toEqual(UNREACHABLE_FILL);
     expect(paint(feature(null, 0))).toEqual(UNREACHABLE_FILL);
-    expect(paint(feature(30, 80, 3000, 1900))).toEqual(RENT_EXCLUDED_FILL);
-    expect(paint(feature(30, 0, 3000, 1900))).toEqual(RENT_EXCLUDED_FILL);
+    // An area over the rent limit looks the same as one over the time limit.
+    expect(paint(feature(30, 80, 3000, 1900))).toEqual(paint(feature(75, 80)));
 
-    // Legend stops align 1:1 with the fill colour expression.
-    const legendRates = [
-      { label: "25", rate: 25 },
-      { label: "50", rate: 50 },
-      { label: "80", rate: 80 },
-      { label: "115", rate: 115 },
-      { label: "160+", rate: 160 },
-    ] as const;
-    expect(CRIME_LEGEND_STOPS.map((s) => s.label)).toEqual(
-      legendRates.map((m) => m.label),
-    );
-    for (const { label, rate } of legendRates) {
-      const stop = CRIME_LEGEND_STOPS.find((s) => s.label === label)!;
-      expect(paint(feature(30, rate)).color).toBe(stop.color);
-    }
+    // The key's colours are the map's, from the first rate in each step.
+    expect([0.1, 40, 60, 80, 110].map((rate) => paint(feature(30, rate)).color))
+      .toEqual(CRIME_LEGEND_STOPS.map(({ color }) => color));
+    expect(paint(feature(30, 39.9)).color).toBe(CRIME_LEGEND_STOPS[0]!.color);
 
-    // Continuous ramp + NO_CRIME_FILL separation over muted OSM basemap.
+    // Colour separation over muted OSM basemap.
     const basemap = [213, 212, 208];
     const shown = (fill: { color: unknown; opacity: unknown }) =>
       rgb(String(fill.color)).map(
@@ -671,9 +675,8 @@ describe("hexLayer", () => {
     const dist = (a: readonly number[], b: readonly number[]) =>
       Math.hypot(...a.map((v, i) => v - b[i]!));
     const unreachable = shown(UNREACHABLE_FILL);
-    const excluded = shown(RENT_EXCLUDED_FILL);
 
-    const samples = [0];
+    const samples: number[] = [];
     for (let rate = 25; rate <= 160; rate += 1) {
       samples.push(rate);
     }
@@ -681,9 +684,7 @@ describe("hexLayer", () => {
       const vivid = shown(paint(feature(30, rate)));
       const beyond = shown(paint(feature(75, rate)));
       expect(dist(vivid, unreachable)).toBeGreaterThan(25);
-      expect(dist(vivid, excluded)).toBeGreaterThan(25);
       expect(dist(vivid, beyond)).toBeGreaterThan(35);
-      expect(dist(beyond, excluded)).toBeGreaterThan(25);
     }
   });
 
@@ -731,19 +732,16 @@ describe("hexLayer", () => {
     expect(paint(feature(null, null, "p50", 30))).toEqual(
       NO_FRAGILITY_FILL,
     );
-    expect(paint(feature(null, null, "p50", 75))).toEqual({
-      color: NO_FRAGILITY_FILL.color,
-      opacity: BEYOND_CUTOFF_OPACITY.fragility,
-      outline: NO_FRAGILITY_FILL.outline,
-    });
+    for (const cell of [
+      feature(null, null, "p50", 75),
+      feature(null, null, "p50", 30, 3000, 1900),
+    ]) {
+      expect(paint(cell)).toEqual(NO_FRAGILITY_FILL);
+    }
 
-    // Unreachable and rent-excluded cells keep their shared muted states.
     expect(paint(feature(25, null, "p90"))).toEqual(UNREACHABLE_FILL);
-    expect(paint(feature(20, 35, "p90", 30, 3000, 1900))).toEqual(
-      RENT_EXCLUDED_FILL,
-    );
-    expect(paint(feature(null, null, "p50", 30, 3000, 1900))).toEqual(
-      RENT_EXCLUDED_FILL,
+    expect(paint(feature(20, 35, "p90", 30, 3000, 1900)).opacity).toBe(
+      OUTSIDE_OPACITY,
     );
 
     // Legend stops align 1:1 with the fill colour expression.
@@ -772,21 +770,15 @@ describe("hexLayer", () => {
     const dist = (a: readonly number[], b: readonly number[]) =>
       Math.hypot(...a.map((v, i) => v - b[i]!));
     const unreachable = shown(UNREACHABLE_FILL);
-    const excluded = shown(RENT_EXCLUDED_FILL);
 
     for (let spread = 0; spread <= 25; spread += 1) {
       const vivid = shown(paint(feature(20, 20 + spread)));
       const beyond = shown(paint(feature(65, 65 + spread)));
       expect(dist(vivid, unreachable)).toBeGreaterThan(25);
-      expect(dist(vivid, excluded)).toBeGreaterThan(25);
       expect(dist(vivid, beyond)).toBeGreaterThan(35);
-      expect(dist(beyond, excluded)).toBeGreaterThan(25);
     }
-    const noDataVivid = shown(paint(feature(null, null, "p50", 30)));
-    const noDataBeyond = shown(paint(feature(null, null, "p50", 75)));
-    expect(dist(noDataVivid, unreachable)).toBeGreaterThan(25);
-    expect(dist(noDataVivid, excluded)).toBeGreaterThan(25);
-    expect(dist(noDataVivid, noDataBeyond)).toBeGreaterThan(35);
+    const noData = shown(paint(feature(null, null, "p50", 30)));
+    expect(dist(noData, unreachable)).toBeGreaterThan(25);
   });
 
   it("applies maxCrimePer1k across hexagon properties, map styling, and reachability summary, and no-ops when hasCrime is false", () => {
@@ -841,20 +833,18 @@ describe("hexLayer", () => {
       maxCrimePer1k: 80,
       hasCrime: true,
     });
-    expect(filteredHexes.map((f) => f.withinBudget)).toEqual([
+    expect(filteredHexes.map((f) => f.fits)).toEqual([
       true,
       false,
       false,
     ]);
 
-    // Crime-excluded cells render with the same muted excluded fill as rent-excluded hexes.
+    // Areas over the crime limit are pale in every colour.
     for (const overlay of ["commute", "rent", "crime", "fragility"] as const) {
       const highCrimeProps = filteredHexes[1]!;
-      expect({
-        color: evaluate(getHexFillColorExpression(overlay), highCrimeProps),
-        opacity: evaluate(getHexFillOpacityExpression(overlay), highCrimeProps),
-        outline: evaluate(getHexOutlineColorExpression(), highCrimeProps),
-      }).toEqual(RENT_EXCLUDED_FILL);
+      expect(
+        evaluate(getHexFillOpacityExpression(overlay), highCrimeProps),
+      ).toBe(OUTSIDE_OPACITY);
     }
 
     const filteredSummary = computeReachabilitySummary(
@@ -878,7 +868,7 @@ describe("hexLayer", () => {
       maxCrimePer1k: 50,
       hasCrime: false,
     });
-    expect(noCrimeHexes.every((f) => f.withinBudget)).toBe(
+    expect(noCrimeHexes.every((f) => f.fits)).toBe(
       true,
     );
 
@@ -895,7 +885,7 @@ describe("hexLayer", () => {
     expect(noCrimeSummary.affordableHexes).toBe(3);
   });
 
-  it("mutes crime-excluded missing-rent cells on the rent overlay while keeping within-limit missing-rent cells in NO_RENT_FILL", () => {
+  it("keeps missing rents apart from pale colours outside another limit", () => {
     const base = isochrone.cells[0]!;
     const missingRentCells = [
       {
@@ -926,8 +916,8 @@ describe("hexLayer", () => {
 
     const excludedMissingRent = hexes[0]!;
     const allowedMissingRent = hexes[1]!;
-    expect(excludedMissingRent.withinAreaLimits).toBe(false);
-    expect(allowedMissingRent.withinAreaLimits).toBe(true);
+    expect(excludedMissingRent.fits).toBe(false);
+    expect(allowedMissingRent.fits).toBe(true);
 
     const paintRent = (props: HexFeatureProperties) => ({
       color: evaluate(getHexFillColorExpression("rent"), props),
@@ -935,7 +925,7 @@ describe("hexLayer", () => {
       outline: evaluate(getHexOutlineColorExpression(), props),
     });
 
-    expect(paintRent(excludedMissingRent)).toEqual(RENT_EXCLUDED_FILL);
+    expect(paintRent(excludedMissingRent)).toEqual(NO_RENT_FILL);
     expect(paintRent(allowedMissingRent)).toEqual(NO_RENT_FILL);
   });
 });

@@ -2,9 +2,10 @@
 import type { ReactNode } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { isHomebound } from "../../worker/types";
-import { isBusStop, tidyAreaName } from "../areaName";
+import { isBusStop, NAME_LOADING, nameStop } from "../areaName";
 import { classNames } from "../classNames";
 import { formatHomeZone } from "../monthlyCost";
+import { ShareButton, useShare } from "../shareButton";
 import { getAreaNames, isShownWalkOnly } from "./figures";
 import { LOADING } from "./fold";
 import type { AreaActions } from "./panel";
@@ -17,7 +18,7 @@ export interface CompareState {
 }
 
 function Heading({ view }: { readonly view: AreaDetailsView }) {
-  const { details, trip } = view;
+  const { areaName, details, trip } = view;
   const { bestStationName, walkMins, accessMode = "walk" } = details;
   if (details.loading) {
     return (
@@ -33,16 +34,18 @@ function Heading({ view }: { readonly view: AreaDetailsView }) {
   }
   const homebound = isHomebound(trip);
   const names = getAreaNames(view);
+  // Without a place or a route, name it after its borough.
+  const title = areaName ?? names.shift() ?? "No route available";
   const zone = formatHomeZone(details);
-  const stop = isBusStop(bestStationName) ? "the bus stop" : "station";
+  const stop = nameStop(bestStationName, areaName);
+  const from = stop ? ` from ${stop}` : "";
+  const to = stop ?? (isBusStop(bestStationName) ? "the bus stop" : "station");
   const access = isShownWalkOnly(view)
     ? `direct walk${homebound ? " home" : ""}`
-    : `${accessMode} ${homebound ? "home" : `to ${stop}`}`;
+    : `${accessMode} ${homebound ? `home${from}` : `to ${to}`}`;
   return (
     <div className="inspector-card__heading">
-      <h2 className="inspector-card__title">
-        {tidyAreaName(bestStationName ?? "No route available")}
-      </h2>
+      <h2 className="inspector-card__title">{title}</h2>
       <div className="inspector-card__meta">
         {names.length > 0 && (
           <span className="inspector-card__area">{names.join(" \u00b7 ")}</span>
@@ -66,13 +69,14 @@ export function CompareButton({
 }) {
   const isFull = !pinned && count >= max;
   const [text, title] = pinned
-    ? ["Pinned \u2713", "Remove this area from comparison"]
+    ? ["\u2713 Compare", "Take this area out of Compare"]
     : isFull
       ? [
-          `Compare (${count}/${max})`,
-          "Maximum 3 areas pinned \u2013 remove one to add another",
+          "Compare is full",
+          // A phone can show more areas than it adds.
+          `Take ${count > max ? "areas" : "an area"} out of Compare to add another`,
         ]
-      : ["+ Compare", "Pin this area for side-by-side comparison"];
+      : ["+ Compare", "Put this area beside others"];
   return (
     <button
       type="button"
@@ -88,15 +92,6 @@ export function CompareButton({
   );
 }
 
-/** Name an area to use as home. */
-function nameHome(view: AreaDetailsView): string {
-  const { bestStationName } = view.details;
-  // A route that is only a walk names the workplace, not a station here.
-  const station =
-    !isShownWalkOnly(view) && bestStationName && tidyAreaName(bestStationName);
-  return station || (getAreaNames(view)[0] ?? "This area");
-}
-
 export function Header({
   view,
   actions,
@@ -108,6 +103,9 @@ export function Header({
   readonly children: ReactNode;
 }) {
   const { h3Index, loading } = view.details;
+  // An area that is only walked from can be far from any station.
+  const name = view.areaName ?? getAreaNames(view)[0] ?? "This area";
+  const sharing = useShare(actions.onShare);
   return (
     <header className="inspector-card__header">
       <Heading view={view} />
@@ -116,6 +114,7 @@ export function Header({
           compare={view.compare}
           onToggle={() => actions.onToggleCompare(h3Index)}
         />
+        <ShareButton sharing={sharing} iconName="Share this area" />
         {children}
         <button
           type="button"
@@ -125,12 +124,12 @@ export function Header({
         >
           {"\u00d7"}
         </button>
-        {!view.home.home && !loading && (
+        {!view.home.home && !loading && view.areaName !== NAME_LOADING && (
           <button
             type="button"
             className="home-link home-link--set"
             title="Compare other areas with this one. Kept only in this browser."
-            onClick={() => actions.onSetHome(h3Index, nameHome(view))}
+            onClick={() => actions.onSetHome(h3Index, name)}
           >
             Set as home
           </button>

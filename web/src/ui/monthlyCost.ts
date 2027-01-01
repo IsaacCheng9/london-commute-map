@@ -644,6 +644,16 @@ export function getMonthlyTotal(
   };
 }
 
+/** Return what a total limit leaves for rent, or undefined if not known. */
+export const getRentLeft = (
+  maxTotalGbp: number | undefined,
+  monthlyTaxGbp: number | null,
+  travelGbp: number | null,
+): number | undefined =>
+  maxTotalGbp === undefined || monthlyTaxGbp === null || travelGbp === null
+    ? undefined
+    : maxTotalGbp - monthlyTaxGbp - travelGbp;
+
 /** Price the route behind every area, once for each different route. */
 export function getAreaTravel(
   { h3Indexes, routes, pinA, pinB, drives }: AreaRoutes,

@@ -1,9 +1,11 @@
-/** Set the longest commute and the highest rent, beside how many areas fit. */
+/** Set the longest commute and the highest rent or total, beside how many areas fit. */
 import { useRef } from "react";
+import { NO_TOTALS_TITLE, lacksTotals } from "../../map/areaLimits";
 import {
   MAX_RENT_UNCAPPED_GBP,
   type ReachabilitySummary,
 } from "../../map/hexLayer";
+import { areBusesComing } from "../../state/appState";
 import { MAX_CUTOFF_MINS } from "../../state/urlState";
 import {
   RENT_BEDROOM_BANDS,
@@ -15,13 +17,103 @@ import { Explain } from "../explain";
 import { notes } from "../figureInfo";
 import type { LooserLimits as Looser } from "../findLooserLimits";
 import { LooserLimits } from "../looserLimits";
+import { TravelMenus } from "../travelMenus";
 import { Slider } from "./fields";
 import type { FilterProps, LendingProps } from "./view";
 import { hasRoutingFailed } from "./words";
 
+/** Set the highest rent, or the highest total if the budget covers more. */
+function Budget({ state, handlers }: Pick<FilterProps, "state" | "handlers">) {
+  const { maxRentGbp, areaLimits, officeDays, railcard, parkingGbp } = state;
+  const { maxTotal = MAX_RENT_UNCAPPED_GBP, ...otherLimits } = areaLimits;
+  // Keep a link's total limit, but don't offer to change one with no effect.
+  const isUnavailable = lacksTotals(state.areaFigures);
+  const isTotal = state.isTotalBudget && !isUnavailable;
+  const hasRentLimit = maxRentGbp < MAX_RENT_UNCAPPED_GBP;
+  const limitTotal = (gbp: number) =>
+    gbp < MAX_RENT_UNCAPPED_GBP ? { ...otherLimits, maxTotal: gbp } : otherLimits;
+  const value = isTotal ? maxTotal : maxRentGbp;
+  const size = formatRentBedroomMetricLabel(state.rentBedrooms);
+  return (
+    <>
+      <Slider
+        id="rent-slider"
+        label={`Max ${size} Monthly ${isTotal ? "Total" : "Rent"}`}
+        min={1000}
+        max={MAX_RENT_UNCAPPED_GBP}
+        step={50}
+        value={value}
+        valueText={
+          value < MAX_RENT_UNCAPPED_GBP
+            ? `\u2264\u00a3${value.toLocaleString("en-GB")}/mo`
+            : isTotal
+              ? "Any total"
+              : "All rents"
+        }
+        onMove={(gbp) =>
+          isTotal
+            ? handlers.onAreaLimitsChange?.(limitTotal(gbp))
+            : handlers.onMaxRentChange(gbp)
+        }
+      />
+      <div className="budget">
+        <label className="budget__tick">
+          <input
+            type="checkbox"
+            checked={isTotal}
+            disabled={isUnavailable}
+            onChange={({ currentTarget: { checked } }) =>
+              // Move the amount to the limit it is now for.
+              handlers.onBudgetChange?.({
+                isTotalBudget: checked,
+                areaLimits: checked ? limitTotal(maxRentGbp) : otherLimits,
+                maxRentGbp: checked
+                  ? MAX_RENT_UNCAPPED_GBP
+                  : hasRentLimit
+                    ? maxRentGbp
+                    : maxTotal,
+              })
+            }
+          />
+          Include council tax and travel
+        </label>
+        {isUnavailable && <p>{NO_TOTALS_TITLE}</p>}
+        {isTotal && (
+          <p>
+            <TravelMenus
+              options={{ officeDays, railcard, parkingGbp }}
+              onChange={(options) => handlers.onTravelChange?.(options)}
+            />
+            . Bills are extra.{" "}
+            <Explain name="total cost" note={notes.areaTotal} />
+          </p>
+        )}
+        {/* Only a link can hold both limits. */}
+        {isTotal && hasRentLimit && (
+          <p>
+            {`Rent alone up to \u00a3${maxRentGbp.toLocaleString("en-GB")}. `}
+            <button
+              type="button"
+              className="home-link"
+              aria-label="Remove the rent limit"
+              onClick={() => {
+                // The button is about to go, so move on to the slider.
+                document.getElementById("rent-slider")!.focus();
+                handlers.onMaxRentChange(MAX_RENT_UNCAPPED_GBP);
+              }}
+            >
+              Remove
+            </button>
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
 /** The limits themselves, which the opening screen asks for too. */
 export function CommuteAndRent({ state, handlers }: FilterProps) {
-  const { maxCutoffMins, maxRentGbp, rentBedrooms } = state;
+  const { maxCutoffMins, rentBedrooms } = state;
   return (
     <>
       <Slider
@@ -51,20 +143,7 @@ export function CommuteAndRent({ state, handlers }: FilterProps) {
           </Choice>
         ))}
       </div>
-      <Slider
-        id="rent-slider"
-        label={`Max ${formatRentBedroomMetricLabel(rentBedrooms)} Monthly Rent`}
-        min={1000}
-        max={MAX_RENT_UNCAPPED_GBP}
-        step={100}
-        value={maxRentGbp}
-        valueText={
-          maxRentGbp >= MAX_RENT_UNCAPPED_GBP
-            ? "All rents"
-            : `\u2264\u00a3${maxRentGbp.toLocaleString("en-GB")}/mo`
-        }
-        onMove={handlers.onMaxRentChange}
-      />
+      <Budget state={state} handlers={handlers} />
     </>
   );
 }
@@ -92,6 +171,7 @@ export function Limits({
           </strong>
           <span className="reach-stat__label">
             {reachableHexes === 1 ? "area fits" : "areas fit"}
+            {!isUnknown && areBusesComing(props.state) && " so far"}
           </span>
           <Explain
             name="areas that fit"

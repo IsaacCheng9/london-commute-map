@@ -73,6 +73,9 @@ export function describeStops({ mode, routeName, fromStop, toStop }: RouteLeg): 
     : `${nameStop(fromStop)} \u2192 ${nameStop(toStop)}`;
 }
 
+export const capitalise = (text: string): string =>
+  text[0]!.toUpperCase() + text.slice(1);
+
 /** Return what is wrong on a ride's line now, or null if nothing is. */
 export function findDisruption(
   { mode, routeName }: RouteLeg,

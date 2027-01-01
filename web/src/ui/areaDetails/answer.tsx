@@ -30,7 +30,7 @@ export function Answer({
 }) {
   const { areaFigures, schoolKey } = view;
   const { loading, h3Index, crime } = view.details;
-  const limits = describeLimits(view);
+  const limits = describeLimits(view, costs);
   // Wait for the area's crime, or the words would change as it arrives.
   const standsOut = loading
     ? ""

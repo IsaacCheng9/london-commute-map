@@ -13,21 +13,27 @@ To run it, follow [Run It Locally](../README.md#run-it-locally) in the main READ
 | [`src/main.ts`](src/main.ts) | Creates the parts below and connects them |
 | `src/app/` | What the app does: one file for each job, such as opening an area (`areaDetails.ts`), working out the map's times (`mapTimes.ts`) or deciding which panels are open (`sheets.ts`). They share the state in `store.ts` |
 | `src/ui/` | What people see: panels, sections and wording, plus the fares and other typed-in figures |
-| `src/map/` | Drawing the map, its colours, the routes and the area limits. `hexTiles.ts` cuts the areas into map tiles in a worker, each when the map asks for it, as MapLibre would keep a copy of every area at every zoom. `areaAspects.ts` compares areas on things such as noise and green space, `aspectScales.ts` gives each one its colours, `areaDescription.ts` turns what stands out into a sentence, `whatMatters.ts` ranks areas by the ones someone picks, and `similarAreas.ts` finds places much like an area for less |
+| `src/map/` | Drawing the map, its colours, the routes and the area limits. `hexTiles.ts` cuts the areas into map tiles in a worker, each when the map asks for it, as MapLibre would keep a copy of every area at every zoom. The same worker finds the line round the areas that fit, so it can appear a moment after a limit changes. `areaAspects.ts` compares areas on things such as noise and green space, `figureScales.ts` sets the five steps that give each figure its dot, word and colour, `aspectScales.ts` describes them for the map's key, `areaDescription.ts` turns what stands out into a sentence, `whatMatters.ts` ranks areas by the ones someone picks, and `similarAreas.ts` finds places much like an area for less |
 | `src/state/` | The settings, links, and what the browser stores |
 | `src/worker/` | Loading the data and running the engine, away from the page |
 | `tests/` | Vitest tests |
 | `bench/` | [Speed checks](#speed-checks) |
 
-Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. Files that end in `.tsx` are drawn with [React](https://react.dev): the area details, the comparison, Top areas, the map's key, the live TfL status and notices on the map, the search box, the dialogs, the filters, the phone's top bar and the map picker's banner. Their components turn the latest settings and results into the page, and keep no copy of them. React changes only what differs, and so keeps focus and open boxes. In windows at least 1,280 pixels wide, `ui/expandButton.tsx` lets a panel grow over most of the map: the area details then open every section in two or three columns, and `Top areas` sets its best five side by side in the comparison's own table, until they shrink again.
+Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. Files that end in `.tsx` are drawn with [React](https://react.dev): the area details, the comparison, Top areas, the map's key, the live TfL status and notices on the map, the search box, the dialogs, the filters, the phone's top bar and the map picker's banner. Their components turn the latest settings and results into the page, and keep no copy of them. React changes only what differs, and so keeps focus and open boxes. In windows at least 1,280 pixels wide, `ui/expandButton.tsx` lets a panel grow over most of the map: the area details then open every section in two or three columns, with what can change the journey always starting a column of its own beside it when there are three, and `Top areas` sets its best five side by side in the comparison's own table, until they shrink again.
+
+The area details take every text size from the `--text-…` variables on `.inspector-card` in `styles.css`, where nothing is smaller than 12 pixels, or 13 on a phone. A style shared with another panel falls back to that panel's own size, as in `var(--text-note, 0.7rem)`.
+
+An `i` beside a row, such as `How often` or `Flood Risk`, opens its explanation underneath (`explainedRow.tsx`), so that it covers nothing. Headings and the boxes under Monthly cost keep the floating box of `ui/explain.tsx`, as a heading's is about everything below it and a box is too narrow for a paragraph.
 
 The filters, in `src/ui/filters/`, have a file for each section, and `controlPanel.tsx` puts them together. To add a setting under More options, add two things to its group's file, such as `trains.tsx`: an entry that says when it counts as changed and how to describe it, and its control. That covers the drawing. A new setting also needs its starting value in `state/appState.ts`, its place in links in `state/urlState.ts` and `URL_SYNCED_KEYS` in `app/store.ts`, its handler's type in `ui/filters/view.ts`, and what happens when it changes in `app/filters.ts` and `app/settings.ts`. One that changes travel times must also reach the router, usually through `app/routeRequest.ts`. `fields.tsx` has the sliders, menus, tick boxes and text boxes to build it from.
 
-The search, in `src/ui/search/`, keeps its rules away from its drawing: `places.ts` matches and joins places, `lookups.ts` asks other sites for them, and `searcher.ts` decides what the box shows and what each key does.
+Every panel, the map's key and the opening screen share three sizes of text, set at the top of `src/styles.css`: `--text-note`, `--text-body` and `--text-title`. iPhones zoom in on a field whose text is smaller than 16px, so menus and boxes stay at 16px underneath. `ui/menu.tsx` lays the device's own menu, unseen, over smaller words, and styles shrink the boxes with `--typed-scale`. A test fails if anything in the filters, the key or the opening screen sets a size of its own.
+
+The search, in `src/ui/search/`, keeps its rules away from its drawing: `places.ts` matches and joins places, `stationNames.ts` scores how well a name fits what was typed, `lookups.ts` asks other sites for them, and `searcher.ts` decides what the box shows and what each key does. Each workplace has a box of its own, kept in `workplaceSearch.ts` and drawn by `workplaceField.tsx` in both the filters and the opening screen. The box at the top only looks up areas, or adds the places and flats that other panels ask for.
 
 ## Demo and Real Data
 
-By default the map uses a small built-in network with made-up figures. It needs no API keys, only an internet connection for the base map. Dropped pins must be within about a 25-minute walk of a demo station. The demo has no timetable, so it uses fixed times, assumes that evening trips match morning ones, and leaves out anything that depends on real trains.
+By default the map uses a small built-in network, marked `Made-up figures` on screen. Its areas have no tick or cross against your limits, and no links to homes. It needs no API keys, only an internet connection for the base map. Dropped pins must be within about a 25-minute walk of a demo station. The demo has no timetable, so it uses fixed times, assumes that evening trips match morning ones, and leaves out anything that depends on real trains.
 
 To use real data files or another base map, copy `.env.example` to `.env.local` and set:
 
@@ -50,23 +56,25 @@ The first map waits only for the engine, `manifest.json` and the [four core file
 | `h3_cycles.bin` | `hasCycles` | After the first map | No cycling |
 | `crime.bin` | `hasCrime` | After the first map | No crime figures |
 | `neighbourhood.bin` | `hasNeighbourhood` | After the first map | No neighbourhood figures, council tax or listing links |
-| `timetable_buses.bin`, `h3_walks_buses.bin` | `hasBuses` | After those three | Trains only |
+| `timetable_buses.bin`, `h3_walks_buses.bin` | `hasBuses` | After those three | Trains only, with a notice and `Try again` |
 | `h3_drives.bin` | `hasDrives` | When someone ticks `Drive` | Clears `Drive`, keeps the other ways and says so. Ticking `Drive` again retries |
 | `places.bin` | `placesSha256` | When an area is opened or compared | Walking times without place names. It tries again at the next drawing |
 | `timetable_late.bin` | `hasLateTrains` | When an area is opened or compared | No last train home |
 
 - Until the first three arrive, panels say that they are loading, and a map that needs them says `Updating…`.
+- Buses can make a time shorter or longer. Until the map's times include them, the key says `Adding buses… times may change`, an open area says so instead of checking your limits, and Top areas and the comparison say `Buses loading`.
 - A snapshot whose manifest has no usable `stationAreas` loads the first three before the first map, because cycling times help to place its stations.
 - On a slow connection, the street map waits for the core files and the engine, so that it doesn't slow them down. A connection counts as slow if the small file that lists the map's tiles takes 500 ms or more. The tiles then load as soon as the core files arrive or fail, or after 10 seconds, whichever comes first. OpenStreetMap's tiles don't wait.
 - The cycling, crime and neighbourhood files have 30 seconds to arrive, and the page goes without any that take longer.
 - When the manifest lists `compactFiles`, the worker downloads the smaller [compact copies](../etl/README.md#compact-copies), restores them and checks their SHA-256. If one is missing or wrong, it downloads the original, and if that is wrong too, the file counts as failed.
 - Who lives near each area comes with the site instead ([`people.json`](../etl/README.md#who-lives-nearby), about 300 KB), so any snapshot works with it. It loads when an area is opened or compared. If that fails, the figures are left out and the next drawing tries again.
+- The names of places also come with the site (`areaPlaces.json`, 33 KB compressed). They load after the first map's files, and every area is then named at once. Until then, an area's name shows as `…`. If the list doesn't arrive within 3 seconds, or the map's data has no boroughs, areas are named after their stations.
 - The engine makes its own copy of each file, so the worker keeps only what the page still reads. A new walking speed replaces the engine's walks, not the whole engine.
 - The panel's footer shows the date of the data. A missing or unreadable manifest doesn't stop the core files from loading.
 
 ### When Something Can't Load
 
-- **The data or engine:** if the data can't be loaded, the worker tries once more without the browser's cache, in case its manifest was out of date. If that fails too, or the engine can't start, the map falls back to the demo and says so.
+- **The data or engine:** if the data can't be loaded, the worker tries once more without the browser's cache, in case its manifest was out of date. If that fails too, or the engine can't start, a card says `The map didn't load`. `Try again` reloads the page with the same settings, and a link shows the demo as an example. A browser too old for the engine is asked to update instead.
 - **The site's own files:** after an update, a saved copy of the page can ask for scripts that are gone. A short script in [`index.html`](index.html) then reloads the page once. If that doesn't help, it asks the reader to reload in a minute. It relies on missing files returning a 404, which [`public/404.html`](public/404.html) makes sure of.
 
 ## How Results Are Calculated
@@ -112,8 +120,12 @@ The page calls the three kinds of day `Scheduled`, `Typical day` and `Bad day`. 
 
 ### Workplaces
 
+- Each workplace has a box that names it. Click the box to see the office buttons and `Pick on map`, or type over the name to change it. Escape, or leaving the box without choosing, brings back the workplace in use.
+- `Add a second workplace` opens an empty box. It changes nothing on the map, and isn't part of a link, until a place is chosen in it. Removing the first workplace keeps the second.
 - Each of the seven office buttons stands for one station, such as Tottenham Court Road for Soho. Times stop at that station until you choose a `Walk from station to office` of 1 to 30 minutes, which then counts both ways and everywhere.
 - A searched or dropped workplace uses whichever station within a 30-minute walk, or bus stop within 15, makes the journey shortest. Different homes can therefore use different stations. This also means that a button and a nearby address can differ.
+- Enter or `Show the map` takes a station whose whole name was typed, with or without short forms or extra words, such as `Old St` or `Farringdon tube station`. It asks `Which one?` about anything else that fits, such as part of a name or a misspelling, as `Barker Street` is a real street as well as a slip for Baker Street. A few small stations share a better-known place's name, such as Abbey Road or Birkbeck, so it asks about those too.
+- Anything else is looked up online, and the only answer is taken. The stations arrive with the first map, so an earlier press waits for them.
 - Walking all the way from home to an office button goes to its station first and then adds the office walk, because the map doesn't know which side of the station the office is on.
 
 ### How Close to TfL's Planner
@@ -139,7 +151,7 @@ For example, `4 an hour, up to 23 min apart · 16 min later if missed`.
 
 ### How Busy Trains Are
 
-Area details name the fullest part of the journey at the time you would be there, such as `Very busy between Bethnal Green and Liverpool Street, about 600 people on a train with 272 seats`. The figures are TfL's averages for a typical autumn 2025 day, estimated from ticket data. The cut-offs are this project's own:
+Area details give the fullest part of the journey at the time you would be there, such as `Very busy` and, in smaller text, `Between Bethnal Green and Liverpool Street, about 600 people on a train with 272 seats`. The figures are TfL's averages for a typical autumn 2025 day, estimated from ticket data. The cut-offs are this project's own:
 
 | Label | Average train |
 | --- | --- |
@@ -153,7 +165,7 @@ They cover the Tube, the Elizabeth line and the Mildmay, Suffragette and Windrus
 
 ### Air Conditioning
 
-Area details say which trains in the journey have it. `Some trains` means that the timetable can't tell which train will come. Fans and air cooling don't count, and buses, river buses and the comparison leave it out. Answers and sources are in [`airConditioning.ts`](src/ui/airConditioning.ts). Look again by 31 March 2027, when new Piccadilly line and DLR trains may have started, and after each May and December timetable change.
+Area details say which trains in the journey have it, after one answer such as `On some lines`, which needs at least one line where every train has it. With two workplaces, it covers both journeys. `Some trains` means that the timetable can't tell which train will come. Fans and air cooling don't count, and buses, river buses and the comparison leave it out. Answers and sources are in [`airConditioning.ts`](src/ui/airConditioning.ts). Look again by 31 March 2027, when new Piccadilly line and DLR trains may have started, and after each May and December timetable change.
 
 ### Last Train Home
 
@@ -180,7 +192,7 @@ Under the journey, a line such as `Or walk to Clapham North: 44 min, 7 longer` g
 
 ### If a Line Stops
 
-`If a line stops`, in the area details and the comparison, closes each line, train company or bus on the journey in turn and gives the quickest way without it, by the timetable. A bus counts only if losing it costs at least 5 minutes, and near the timetable's edges a missing or slow way is marked as uncertain.
+`If a line stops`, in the area details and the comparison, closes each line, train company or bus on the journey in turn and gives the quickest way without it, by the timetable. A bus counts only if losing it costs at least 5 minutes, and near the timetable's edges a missing or slow way is marked as uncertain. Each way in the area details is one row, such as `Without the Victoria line: 11 min longer`, which opens to its steps. A row names any line on that way which is in trouble now, and every way prints in full.
 
 ### Check This Journey on TfL
 
@@ -246,7 +258,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 ### Totals for Every Area
 
-`Max total cost`, the `Total cost` colour, the `Total cost` ranking and the chart use the same total as area details. The map works them out only while one of these is in use, and [similar areas](#similar-but-cheaper) once for each change of settings, without showing them on the map. It finds the route behind every area in one go and prices each different route once, so changing the days, railcard or bedrooms finds no new routes. An area where any part isn't known has no total. The limit hides it, the colour marks it `Total not known`, and the ranking and chart leave it out.
+A total limit, the `Total cost` colour, the `Total cost` ranking and the chart use the same total as area details. The map works them out only while one of these is in use, and [similar areas](#similar-but-cheaper) once for each change of settings, without showing them on the map. It finds the route behind every area in one go and prices each different route once, so changing the days, railcard or bedrooms finds no new routes. An area where any part isn't known has no total. The limit hides it, the colour marks it `Total not known`, and the ranking and chart leave it out.
 
 ### Similar but Cheaper
 
@@ -266,9 +278,9 @@ Area details list up to three places that save at least £50 a month, such as `N
 
 ### Neighbourhood
 
-- **Coloured dots** compare a figure with the rest of the map, from green for the best fifth to red for the worst, with diamonds for the orange and red ones. A figure that is good in itself, such as a 10-minute walk, is never orange or red, and a poor one is never green. The limits are in [`comparedFigures.ts`](src/worker/comparedFigures.ts), and are the ones that the sentence at the top uses where it covers the same thing. Pubs, restaurants, cafés and who lives nearby have no dot, as more isn't better for everyone. Nor does a time by car, as the map compares walks. The dot for crime compares areas in London, and busy areas have none.
+- **Coloured dots** put a figure in one of five steps, from blue for the best to red for the worst, with diamonds for the orange and red ones. The words for noise and flood risk and the map's colours use the same steps, so they always agree. For example, 51 dB is `Average`, with a yellow dot and a yellow area on the map. The limits are fixed, in [`figureScales.ts`](src/map/figureScales.ts), and some are near the fifths of the map in December 2026. Every walk except the one to a hospital shares the same ones. A figure that is good in itself, such as a 10-minute walk, is never orange or red, and a poor one is never blue or green. The maps for commutes, rent, total cost and delay risk blend the same five colours. Colour-blind people can tell the steps apart too, because neighbouring steps differ in brightness, and the good side looks bluer and the poor side yellower. Areas without a figure are pale purple, which doesn't fade outside your limits, as a darker purple would look like part of a blend, and a fainter one like `Outside your limits`. A [test](tests/figureScales.test.ts) checks both. The sentence at the top uses the same limits where it covers the same thing. Pubs, restaurants, cafés and who lives nearby have no dot, as more isn't better for everyone. Nor does a time by car, as the map compares walks. The limits for crime are near the fifths of London instead, and busy areas have no dot.
 - **Crime** is the police-recorded rate for each 1,000 residents a year, compared with areas in London. `Busy area` warns that visitors can raise it.
-- **Noise and flood risk** are `Low`, `Medium` or `High`. Noise is what at least half the area reaches from roads and railways (`Medium` from 55 dB, `High` from 60 dB), without aircraft. Flood risk is the share of land with at least a 1 in 100 chance of flooding each year (`Medium` from 10%, `High` from 30%, which are this project's own cut-offs). See [the sources and limits](../etl/README.md#noise-and-flood-risk).
+- **Noise and flood risk** run from `Very low` to `High`, with this project's own limits. Noise is what at least half the area reaches from roads and railways, without aircraft. Flood risk is the share of land with at least a 1 in 100 chance of flooding each year. Its middle step is `Medium` rather than `Average`, which could make a risk sound safe. See [the sources and limits](../etl/README.md#noise-and-flood-risk).
 - **Air quality** labels compare yearly estimates with [WHO guidelines](https://www.who.int/news/item/07-09-2022-who-releases-new-repository-of-resources-for-air-quality-management), [UK limits](https://www.gov.uk/government/publications/air-pollution-in-the-uk-2025/methods-for-compliance-assessment-against-the-air-quality-standards-regulations-2010) and [England's 2040 target](https://uk-air.defra.gov.uk/air-pollution/uk-policy-context.php). They don't indicate a safe level.
 - **Nearest places:** hover over, tap or tab to a walking time with a dotted underline to see which park, supermarket, convenience store, gym, school, GP or hospital it leads to and the next two nearest, each with a link to Google Maps. The times on the page are for the nearest. With `Drive` ticked, they are for the drive where that saves at least 5 minutes, and the box gives both. A drive is [estimated from the distance](src/ui/placeFigure.tsx), with 5 minutes to park and walk in. Names come from `places.bin` (about 510 KB), and are left out if it doesn't match `manifest.json` and `neighbourhood.bin`.
 - **Supermarket** is the nearest [major one](../etl/README.md#supermarkets-and-convenience-stores), and smaller shops count as a **Convenience store**. Data older than version 5 of `neighbourhood.bin` can't tell them apart, so it shows one **Shop**.
@@ -276,7 +288,7 @@ Area details list up to three places that save at least £50 a month, such as `N
 - **Pubs, restaurants and cafés** within a 15-minute walk are counted from version 7 of `neighbourhood.bin`. Counts of 10 or more are rounded to the nearest 5, and those of 100 or more to the nearest 50, because [OpenStreetMap misses some](../etl/README.md#pubs-restaurants-and-cafés).
 - **Green space** is the share of the land within 900 metres, about a 15-minute walk, that is public parks, woods or commons, from version 8 of `neighbourhood.bin`. [Farmland and private gardens aren't counted](../etl/README.md#green-space), so a low figure in the country doesn't mean built-up. More is better, so its map colours run from the highest figure to the lowest.
 - **Who lives nearby** gives the share of people in four age groups, and of homes with children or rented privately, from the [March 2021 Census](../etl/README.md#who-lives-nearby). These figures are never ranked, coloured, marked as best or used in `Best match`, because no mix of people is better than another. Areas with too few people leave them out.
-- **Schools:** the button beside the figure sets the minimum Ofsted rating and the type. `Any` leaves out special schools and pupil referral units, and [some schools with older grades](../etl/README.md#school-ratings-and-types) are missing from `Outstanding only`. The rating also applies to the school limits, but the type doesn't.
+- **Schools:** the button beside the figure sets the minimum Ofsted rating and the type. So do the menus in the map key when the map shows `Schools`, and the filters have the rating too. `Any`, or `Primary or secondary` in the key, leaves out special schools and pupil referral units, and [some schools with older grades](../etl/README.md#school-ratings-and-types) are missing from `Outstanding only`. The rating also applies to the school limits, but the type doesn't.
 - `none within 5 km` means that a school or hospital isn't near. A missing figure stays blank or says `Unavailable`, and is never treated as zero.
 
 ### Quick Trips
@@ -292,14 +304,17 @@ Area details list up to three places that save at least £50 a month, such as `N
 
 ### First Visit and Guide
 
-- The opening screen moves the panel's own controls onto itself while it is open, so each choice reaches the map straight away and stays however the screen is closed. A link with any map setting skips it. Its wording is in `src/ui/openingScreen.tsx`.
+- The opening screen moves the panel's own controls onto itself while it is open, so each choice reaches the map straight away and stays however the screen is closed. A link with any map setting skips it, and so does a remembered search. Its wording is in `src/ui/openingScreen.tsx`.
 - The guide behind `About` is in `src/ui/welcomeGuide.tsx`. When a feature changes, check both.
 
 ### Filters and Limits
 
 - `More options` counts the settings that differ from the defaults, such as `2 changed`, so that a link or saved search never hides one.
-- The limits on cost, schools, parks, air, rent and crime all fade an area on the map and remove it from the count, `Top areas` and its exports. An area without a figure for a limit is hidden too.
-- When nothing fits, the filters offer up to three single changes that would bring areas back, such as `10 more minutes: 16 areas`, and `Top areas` offers them instead while it is open. Each goes only as far as is worthwhile: `findLooserLimits.ts` picks the step that adds the most areas for its size, and counts no more than ten, as that is enough to choose from. It leaves out going far for very little, such as `65 more minutes` for one area. The page already holds every figure for this. If no single change is worthwhile, it names the two limits that most often hide an area together.
+- An area outside any limit gets a paler version of its colour on the map, and leaves the count, `Top areas` and its exports. So does an area without a figure for a limit. Areas without a route stay grey, and those without the figure that the map shows stay purple.
+- Once someone changes a limit, a dark line surrounds exactly the areas that the count has, and the map's key explains it. At the default limits there is no line, as one round so many areas would be busy.
+- The rent slider holds one amount, and `Include council tax and travel` changes what it covers: ticked, it is a total limit of the same amount, with the office days and railcard beside it. Only a link, such as `?rent=1300&maxTotal=1750`, can set both limits. Both then apply, and `Remove` takes the one on rent off.
+- With a total limit, the links to Rightmove, Zoopla and OpenRent ask for what it leaves for rent in that area after council tax and travel, rounded down to a price the site takes. They leave the price out if nothing is left or a cost isn't known.
+- When nothing fits, the filters offer up to three single changes that would bring areas back, such as `10 more minutes: 16 areas`, and `Top areas` offers them instead while it is open. Each goes only as far as is worthwhile: `findLooserLimits.ts` picks the step that adds the most areas for its size, and counts no more than ten, as that is enough to choose from. It leaves out going far for very little, such as `65 more minutes` for one area. The page already holds every figure for this. With a total limit, it also names the cheapest total that meets the other limits. If no single change is enough, it names the two limits that most often hide an area together.
 - A looser limit on changes needs new routes, so the engine tries one more change in the background, once for each map and again if total costs change. There is no offer for a longer trip to the station, because it hardly ever helps.
 - A limit that the data can't answer is shown as unavailable and isn't applied. It stays in the link in case a later visit can use it.
 - There is no choice for the WHO nitrogen dioxide guideline, because few areas meet it and none are near the centre.
@@ -311,40 +326,87 @@ Area details list up to three places that save at least £50 a month, such as `N
 - The map's card tells first-time visitors to choose an area. Once they have, it counts the areas that fit the limits instead.
 - A printed page opens every section and leaves out the buttons.
 
+### Names of Areas
+
+Each area is named after the place it is in, such as Walthamstow, wherever the site shows it. The name doesn't depend on the workplace, buses or any other setting. The station or stop beneath it can, as it is the one that the route uses.
+
+- **The list:** [`areaPlaces.json`](src/worker/areaPlaces.json) holds 2,551 places from OpenStreetMap, each with its position and how many metres to add to its distance. Less important places add more, as do those without a Wikidata entry or a station of the same name.
+- **The rule:** `findAreaPlaces` in [`areaPlaces.ts`](src/worker/areaPlaces.ts) picks the closest place after adding those metres, and 600 m for a place in another borough. A station within a 15-minute walk pulls the area towards the place it is named after, so the area around Enfield Chase station is Enfield.
+- **Adding a place:** OpenStreetMap leaves out some places, such as Neasden. To add one that has a station, add the station's name to `MISSING_PLACES` in the same file.
+- **Refreshing the list** is optional, and can rename some areas. [`scripts/area_places.mjs`](../scripts/area_places.mjs) makes it again from a new download, and says how to get one.
+- **In the code:** use `labelArea`, `nameArea` or `namePlace` from [`src/ui/areaName.ts`](src/ui/areaName.ts) wherever an area is named, so that the names agree.
+
 ### Top Areas and the Chart
 
-- `Top areas` has one row for each station, and starts with `Best match`, which combines commute, rent and crime: `Balanced` weighs them 45/35/20, or 55/45 without crime data. A row also gives the walk to the nearest park and the road and rail noise, such as `park 6m walk · 54 dB`. Once expanded, the table asks the engine only for its own areas, and not at all while it is closed.
-- `What matters to you?` in the filters makes `Best match` count what is ticked for 40% of the score, both between stations and among the areas around each one. Ticking something switches back to `Best match`, as the other orders don't count it, and each row then gives those figures in place of the park and noise. The boxes come from `ASPECTS` in `src/map/areaAspects.ts`, leaving out any that the data can't answer. The opening screen doesn't ask, because on most phones and laptops the limits would no longer fit.
+- `Top areas` starts with `Best match`, which combines commute, rent and crime: `Balanced` weighs them 45/35/20, or 55/45 without crime data. `Tune` changes the weights and sets a limit on crime. Each row gives the commute, the month's total and the rent. The total needs every area's fares, so the list asks for them when it opens.
+- Stations in the same place share a row, such as `Canary Wharf` with `also South Quay +3`. Going down the ranking, a station joins the first place whose own station is within about a 15-minute walk, and otherwise starts a place. The row's figures are therefore always the best of its place, apart from piers. `src/worker/nearStations.ts` finds which stations are near each other from `h3_walks.bin`, and tells the two sides of the Thames apart by postcode. Bus stops have no such walks, so one joins a place if their best areas are within 1 km and on the same side. A pier is left out if a listed station is near it.
+- A row is named after the place that its best area is in, with the station beside it, such as `Croydon near East Croydon`. The other stations in the row keep their own names, as they can be in other places.
+- The rows, or the chart's best deals, have the same numbers on the map, each of which opens its area. Where two overlap, the better one is on top.
+- From 1221px wide and 641px high, the list stays open on the left while you go through areas, and the map moves only if the next one is hidden. Smaller windows close the list and put `Previous` and `Next` above the details instead, until you close them or press another area on the map.
+- Once expanded, the table asks the engine only for its own areas, and not at all while it is closed.
+- `What matters to you?` in the filters makes `Best match` count what is ticked for 40% of the score, both between stations and among the areas around each one. Ticking something switches back to `Best match`, as the other orders don't count it, and each row then gives those figures on a line of its own. The boxes come from `ASPECTS` in `src/map/areaAspects.ts`, leaving out any that the data can't answer. The opening screen doesn't ask, because on most phones and laptops the limits would no longer fit.
 - `Show chart` plots commute against total cost. A numbered best deal needs at least three areas around one station that do as well, so one area just inside a cheaper borough doesn't count. The other rules are at the top of `src/ui/topAreas/deals.ts`.
-- `Export CSV` and `Copy MD` include totals once they have been worked out.
+- `Export CSV` and `Copy list`, which copies a Markdown table, include totals once they have been worked out.
 
 ### Comparison, Home and Flats
 
-- The comparison holds up to 3 areas and 5 of the 50 flats that can be saved. Ticking a sixth flat takes the oldest off the comparison without deleting it.
+- The comparison holds up to 5 areas and 5 of the 50 flats that can be saved. Ticking a sixth flat takes the oldest off the comparison without deleting it.
+- A phone adds up to 3 areas, as its columns are narrow, but shows all 5 from a link, a saved search or a wider window. A link edited to hold more than 5 keeps the first 5.
+- Full screen opens every section. One that you close stays closed until the comparison does. The small version starts folded and remembers its own choices.
+- `What stands out`, at the top of the full screen, names the best and worst area on commute, total cost, rent, a stopped line, the last train home, crime, green space and noise. For example, `Cheapest, by £77` comes straight from the totals below it. [`standsOut.tsx`](src/ui/comparison/standsOut.tsx) lists how big a gap has to be, such as more than 2 minutes or £25 a month, and why. Within that gap of the best, every figure in a row is marked green, except noise, which shares its row with flood risk.
+- It claims nothing from a row with a figure that is missing, `At most` or `Up to`, and nothing at all in the demo or while figures load. It never says `Most crime` of a `Busy area`. If nothing stands out, the row is left out. A flat that ties with its own area gets the same points, as they are in the same place. Between two areas, only the better one is named.
 - Home uses the same settings as the area. Differences under 3 minutes or £50 a month say `about the same`, because both sides are estimates. If you don't enter your own rent and council tax, it uses typical ones and says so.
 - A flat uses its own rent and council tax band, worked out from the Band D bill by the [proportions set in law](https://www.legislation.gov.uk/ukpga/1992/14/section/5), and without discounts. Its commute is for the area around its postcode. Map colours, limits and rankings keep using typical figures.
 - The page never opens a flat's link itself. If two tabs edit the same flat, both changes are kept, and the last save wins where they clash.
 
 ### Links and What the Browser Stores
 
-Settings that differ from the defaults go into the page's address, and [`urlState.ts`](src/state/urlState.ts) reads and writes them. For example, `?mode=p50&cutoff=45&maxTotal=2000&maxPark=10` shows a typical day, up to 45 minutes and £2,000 a month, within a 10-minute walk of a park.
+Settings that differ from the defaults go into the page's address, and [`urlState.ts`](src/state/urlState.ts) reads and writes them. For example, `?mode=p50&cutoff=45&maxTotal=2000&maxPark=10` shows a typical day, up to 45 minutes and £2,000 a month, within a 10-minute walk of a park. `maxTotal=any` keeps the box for council tax and travel ticked before there is an amount.
+
+- The plain address opens your last search, without its open area, and says `Your last search · Start again` until you press something. It asks for a workplace if there is none, if its workplace has gone, or if storage is blocked. It never plans another workplace first.
+- A search is remembered once you choose its workplace. Someone else's link never replaces yours unless you then choose a workplace, as [`store.ts`](src/app/store.ts) explains.
+- `Start again` keeps the old search until you choose a workplace, and `Reset` forgets it.
+- If a file fails to load, the map drops the settings that need it. The remembered search then stays as it was for the rest of that visit, and so it does in the demo.
+- The example shown when the map can't load changes neither the address nor the remembered search, so `Try the real map` brings both back.
+- An example from About isn't remembered until you change its workplace.
+- A shared link always names its workplace, as a link to the default one would otherwise open the reader's own search. Older links without one still mean King's Cross, and their address stays as it was.
+
+#### Sharing
+
+- An open area, the comparison and the filters each have a `Share` button. A phone opens its own share menu, and everything else copies the link, as a phone does if its menu can't open.
+- A link to an area leaves out the compared areas, which would cover it. One to the comparison adds `show=compare`, so that it opens on a phone too.
+- Flats are never in a link, so the comparison says `Your 2 flats aren't in it.` after sharing. With only flats in it, there is no `Share` button.
+
+#### Going Back
+
+- Back closes what was opened last: an area, `Top areas`, the comparison, or a phone's filters and map pick. It then brings back the area or list before it, then the map, and the next press leaves the site. That includes an area or comparison that a link opened. On a phone, choosing one area after another adds a single step. Beside the open list of `Top areas`, the map moves only if the area is hidden.
+- Closing something drops every step that has it, so that Back never reopens it. Forward does.
+- Settings add no steps, and keep their latest values when going back. An area that new settings took off the map is skipped, and so is a comparison that has since been emptied.
+- The browser's history holds the steps, so they outlast a reload, up to 30. The rules are in [`backSteps.ts`](src/app/backSteps.ts).
+- On a phone, `Filters` opens over an area, which returns with its new times.
+
+#### What Stays in the Browser
 
 These stay in `localStorage`, and home and flats never go into links, exports or saved searches:
 
 | Key | Holds |
 | --- | --- |
+| `lcm.lastSearch.v1` | The last search |
 | `lcm.savedSearches.v1` | Up to 10 named searches |
 | `lcm.currentHome.v1` | Home and what it costs |
 | `lcm.flats.v1`, `lcm.flatBands.v1` | Saved flats and their council tax bands |
 | `lcm.listingRents.v1` | Rents from an older version, which become flats |
 | `lcm.openSections.v1` | Which sections are open |
-| `lcm.welcomeSeen.v1`, `lcm.areaOpened.v1` | Whether someone has seen the opening screen and opened an area |
+| `lcm.areaOpened.v1` | Whether someone has opened an area |
 
 `Reset` keeps home and flats. Safari can delete all of this after seven days of use without a visit, which is why flats have `Save to a file`.
 
 ### Screen Sizes
 
 - **Up to 768 px wide:** a search bar, a row of buttons, and sheets that swipe up and down.
+  - `app/phoneMap.ts` keeps an open area in the strip of map above its sheet. A tap zooms in until areas are about 25 px wide. An area from a list, a search or a link is shown with its whole route and the workplaces.
+  - Closing the area goes back to the view from before the first one opened, unless someone has moved the map since.
+  - New times don't move the map, and nor does a new workplace while an area is open. A taller sheet or a turned phone slides the area back into view, if at least 100 px of map is left.
 - **769 to 1639 px:** one panel at a time. Opening an area or the comparison folds the filters into a small bar.
 - **From 1640 px:** every panel fits side by side.
 
@@ -356,8 +418,8 @@ Each visitor's browser calls these directly, without a key:
 
 | Service | Used for | Limit in each tab |
 | --- | --- | --- |
-| [postcodes.io](https://postcodes.io) | Postcodes | One request a second |
-| Nominatim | Addresses and places, only when the search is submitted | One request a second |
+| [postcodes.io](https://postcodes.io) | Postcodes | One request a second, shared by every search box |
+| Nominatim | Addresses and places, only when the search is submitted | One request a second, shared by every search box |
 | TfL line status | Live Tube and DLR disruption | Every 5 minutes while the tab is visible, and 30 seconds between manual refreshes |
 
 Recent answers are reused. These limits stop accidental flooding, not someone calling a service outside the app. If the status can't be loaded, it is hidden, and the demo doesn't ask for it.

@@ -9,7 +9,6 @@ import type {
   SchoolKey,
   SchoolWalks,
 } from "../../worker/types";
-import { Explain } from "../explain";
 import { AIR_UNIT, airReading, notes, rateAir } from "../figureInfo";
 import {
   formatMedianSpeed,
@@ -34,6 +33,7 @@ import {
 import { SchoolOptions, describeSchool } from "../schoolOptions";
 import { ComparedDot } from "./comparedDot";
 import { getCrimeSection } from "./crime";
+import { ExplainedRow } from "./explainedRow";
 import { loadingSection, type Section } from "./fold";
 import type { AreaActions } from "./panel";
 import { getPeopleSection } from "./people";
@@ -54,7 +54,7 @@ interface Part {
 interface AreaRow {
   readonly key: string;
   readonly label: string;
-  /** Explain the row. Most rows share the note in the group's heading. */
+  /** Explain the row. */
   readonly note: string;
   /** Words that go for every figure. */
   readonly lead?: string | null;
@@ -342,17 +342,13 @@ export function getNeighbourhoodSection(
     const line = crimeLine || people?.line;
     return line === undefined ? null : { key, title, line, sections };
   }
-  // Explain school ratings beside them, and the other rows together.
-  const others = rows.filter((row) => row.key !== "schools-health");
+  const first = rows.find((row) => row.key !== "schools-health");
   return {
     key,
     title,
-    line: join(others[0] ? readRow(others[0]) : rows[0]!.label, crimeLine),
+    line: join(first ? readRow(first) : rows[0]!.label, crimeLine),
     value: engineSource === "demo" ? "Illustrative" : "",
-    note: [
-      ...(area?.compared ? [notes.compared] : []),
-      ...others.map(({ note }) => note),
-    ].join("\n\n"),
+    note: area?.compared ? notes.compared : "",
     content: (
       <section className="inspector-section inspector-neighbourhood">
         <dl className="neighbourhood-list">
@@ -362,13 +358,7 @@ export function getNeighbourhoodSection(
               className="neighbourhood-row"
               data-neighbourhood-row={row.key}
             >
-              <dt className="neighbourhood-row__label">
-                {row.label}
-                {row.key === "schools-health" && (
-                  <Explain name={row.label} note={row.note} />
-                )}
-              </dt>
-              <dd className="neighbourhood-row__value">
+              <ExplainedRow label={row.label} note={row.note}>
                 <Figures
                   row={row}
                   places={places}
@@ -376,7 +366,7 @@ export function getNeighbourhoodSection(
                   schoolKey={schoolKey}
                   onSchoolChange={onSchoolChange}
                 />
-              </dd>
+              </ExplainedRow>
             </div>
           ))}
         </dl>

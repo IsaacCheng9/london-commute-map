@@ -9,11 +9,12 @@ interface BannerProps {
 }
 
 function Banner({ state, onCancel }: BannerProps) {
-  const target = !state.coupleMode
-    ? "your workplace"
-    : state.interactionMode === "drop_b"
+  const target =
+    state.interactionMode === "drop_b"
       ? "Workplace B"
-      : "Workplace A";
+      : state.coupleMode
+        ? "Workplace A"
+        : "your workplace";
   // The banner's own Cancel button is enough on a touchscreen.
   const text = window.matchMedia?.("(pointer: coarse)").matches
     ? `Tap anywhere on the map to set ${target}`

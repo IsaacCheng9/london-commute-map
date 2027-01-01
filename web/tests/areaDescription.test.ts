@@ -137,10 +137,10 @@ describe("describeArea", () => {
   });
 
   it.each([
-    ["noise", 54, 55, 65, "Little road or rail noise"],
+    ["noise", 50, 51, 65, "Little road or rail noise"],
     ["noise", 60, 59, 45, "Noisy roads or railways"],
     ["air", 100, 101, 200, "Clean air"],
-    ["air", 101, 100, 50, "More air pollution than most of the map"],
+    ["air", 151, 150, 50, "More air pollution than most of the map"],
     ["green", 20, 19, 5, "Lots of green space"],
     ["green", 5, 6, 30, "Little public green space"],
     ["park", 10, 11, 30, "A park close by"],

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildHexProperties } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import * as chartFigures from "../src/ui/topAreas/chartFigures";
+import { setPlaceFinder } from "../src/ui/areaName";
 import {
   describeDeals,
   findBestDeals,
@@ -10,7 +11,10 @@ import {
 } from "../src/ui/topAreas/deals";
 import type { ShortlistPanel } from "../src/ui/topAreas/panel";
 import type { AreaFigures, HexCommuteCell } from "../src/worker/types";
+import { matchWidth } from "./setup";
 import { createPanel, makeViewState } from "./topAreasPanel";
+
+afterEach(() => setPlaceFinder(null));
 
 /** Put a few areas with the same time and cost around one station. */
 const around = (station: string, mins: number, gbp: number, count = 3) =>
@@ -95,6 +99,16 @@ describe("describeDeals", () => {
     expect(describeDeals([slow, hackney, leyton])).toBe(text);
   });
 
+  it("names the place, or the stations if both are in one place", () => {
+    setPlaceFinder((h3Index) => (h3Index === barking.h3Index ? "Essex" : "Lea"));
+    expect(describeDeals([hackney, barking])).toContain(
+      "50 min near Essex, against 22 min near Lea.",
+    );
+    expect(describeDeals([hackney, leyton])).toContain(
+      "32 min near Leyton stop, against 22 min near Hackney.",
+    );
+  });
+
   it("says so when a longer commute isn't worth it, or areas are too few", () => {
     expect(describeDeals([hackney])).toBe(
       "Within your limits, a longer commute doesn't save much. The best deal is 22 min, near Hackney.",
@@ -131,6 +145,7 @@ describe("chart", () => {
   const areaFigures = { councilTaxBandDGbp: Uint16Array.of(1) } as unknown as AreaFigures;
   const onShow = vi.fn();
   const onPick = vi.fn();
+  const onNumber = vi.fn();
   /** What redraws each canvas, which browsers only call once it is observed. */
   const observed = new Map<object, { canvas: Element; redraw: () => void }>();
   let drawer: HTMLElement;
@@ -180,7 +195,7 @@ describe("chart", () => {
     );
     const root = document.createElement("aside");
     document.body.replaceChildren(root);
-    panel = createPanel(root, { onShowChart: onShow, onSelectHex: onPick });
+    panel = createPanel(root, { onNeedTotals: onShow, onNumber, onSelectHex: onPick });
     panel.update(makeViewState());
     panel.expand();
     drawer = root.querySelector("section")!;
@@ -192,12 +207,11 @@ describe("chart", () => {
     expect(text("summary")).toBe("");
     panel.collapse();
     toggle();
+    onShow.mockClear();
     update();
-    expect(panel.isChartShown()).toBe(false);
     expect(text("summary")).toBe("");
     expect(onShow).not.toHaveBeenCalled();
     panel.expand();
-    expect(panel.isChartShown()).toBe(true);
     expect(onShow).toHaveBeenCalledOnce();
     expect(text("summary")).toContain("20 more minutes saves about \u00a3200");
   });
@@ -208,7 +222,7 @@ describe("chart", () => {
     expect(text("count")).toMatch(/^6 areas shown\. 1 left out/);
     expect(drawer.querySelectorAll(".cost-chart li")).toHaveLength(2);
     expect(drawer.querySelector(".cost-chart li:last-child")!.textContent).toContain(
-      "Near Leyton40m",
+      "Leyton40 min",
     );
     expect(drawer.querySelector(".cost-chart .figure-info")!.getAttribute("aria-label")).toBe(
       "Explain this chart",
@@ -307,12 +321,36 @@ describe("chart", () => {
     expect(describeDeal).toHaveBeenCalledTimes(4);
   });
 
+  it("numbers its own deals on the map, and goes through them on a phone", () => {
+    window.matchMedia = (query) => matchWidth(query, 390);
+    toggle();
+    update();
+    const ids = ["Hackney 2", "Leyton 2"];
+    expect(onNumber).toHaveBeenLastCalledWith(ids);
+    drawer.querySelectorAll<HTMLElement>(".cost-chart li button")[1]!.click();
+    panel.update(makeViewState({ selectedHexId: ids[1]! }));
+    expect(panel.isExpanded()).toBe(false);
+    expect(onNumber).toHaveBeenLastCalledWith(ids);
+    expect(panel.getSteps()).toMatchObject({
+      rank: 2,
+      total: "2 best deals",
+      previous: { hexId: ids[0], name: "Hackney" },
+    });
+    setPlaceFinder(() => "Lea");
+    expect(panel.getSteps()!.previous!.name).toBe("Lea near Hackney");
+    // New limits change what is listed, even behind the details.
+    update({ maxCutoffMins: 30 });
+    panel.update(makeViewState({ selectedHexId: ids[1]! }));
+    expect(onNumber).toHaveBeenLastCalledWith([expect.any(String)]);
+    expect(panel.getSteps()).toBeUndefined();
+  });
+
   it("opens a deal's own area from the list", () => {
     toggle();
     update();
     drawer.querySelectorAll<HTMLElement>(".cost-chart li button")[1]!.click();
     expect(onPick).toHaveBeenCalledExactlyOnceWith("Leyton 2");
-    expect(panel.isExpanded()).toBe(false);
+    expect(panel.isExpanded()).toBe(true);
   });
 
   it("opens the dot under a mouse, or the deal nearest to a finger", () => {

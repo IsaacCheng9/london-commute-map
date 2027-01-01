@@ -59,14 +59,16 @@ export function ExportButtons({
     if (thisCopy === lastCopy.current) setCopy({ worked });
   }
 
-  const isEmpty = areas.length === 0;
+  const isExample = view.engineSource === "demo";
+  const isDisabled = isExample || areas.length === 0;
   return (
     <div className="shortlist-drawer__footer">
+      {isExample && <span>{"Made-up figures can't be exported"}</span>}
       <button
         type="button"
         className="shortlist-export-btn"
         data-shortlist-export="csv"
-        disabled={isEmpty}
+        disabled={isDisabled}
         onClick={saveCsv}
       >
         Export CSV
@@ -78,16 +80,16 @@ export function ExportButtons({
           copy && (copy.worked ? "is-copied" : "is-error"),
         )}
         data-shortlist-export="markdown"
-        disabled={isEmpty}
+        disabled={isDisabled}
         onClick={() => void copyMarkdown()}
       >
-        {copy ? (copy.worked ? "Copied" : "Copy failed") : "Copy MD"}
+        {copy ? (copy.worked ? "Copied" : "Copy failed") : "Copy list"}
       </button>
       <span className="sr-only" role="status" aria-live="polite">
         {copy &&
           (copy.worked
-            ? "Shortlist copied as Markdown."
-            : "Could not copy shortlist to clipboard.")}
+            ? "Top areas copied as a Markdown table."
+            : "Could not copy Top areas.")}
       </span>
     </div>
   );

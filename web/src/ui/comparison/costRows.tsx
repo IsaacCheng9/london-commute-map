@@ -21,6 +21,7 @@ import {
   formatHomeZone,
   formatMonthlyGbp,
   getMonthlyTotal,
+  getRentLeft,
   getTravelCost,
 } from "../monthlyCost";
 import { DEFAULT_OFFICE_DAYS } from "../officeDays";
@@ -117,13 +118,16 @@ function Listings({ links }: { readonly links: readonly Link[] }) {
 
 function getLinks(
   { flat, exp }: Column,
-  { rentBedrooms, maxRentGbp }: ComparisonPanelViewState,
+  { rentBedrooms, maxRentGbp, engineSource }: ComparisonPanelViewState,
+  rentLeftGbp: number | undefined,
 ): readonly Link[] {
   if (flat) {
     return flat.link ? [{ label: getHost(flat.link), href: flat.link }] : [];
   }
+  // Made-up rents are no reason to look at real homes.
+  if (engineSource === "demo") return [];
   const outcode = exp?.neighbourhood?.outcode;
-  return buildPropertyLinks(outcode, rentBedrooms, maxRentGbp);
+  return buildPropertyLinks(outcode, rentBedrooms, maxRentGbp, rentLeftGbp);
 }
 
 /** Return whether the data covers borough rents, even if not for each area. */
@@ -177,7 +181,11 @@ export function listCostRows(
     return trend ? formatRentTrend(trend) : null;
   });
   const trendMonth = trends.find((trend) => trend !== null)?.month;
-  const links = columns.map((column) => getLinks(column, view));
+  const links = columns.map((column, index) => {
+    const travelGbp = travelCosts[index]?.gbp ?? null;
+    const left = getRentLeft(view.maxTotalGbp, taxes[index]!, travelGbp);
+    return getLinks(column, view, left);
+  });
 
   return [
     totals.some((total) => total !== null) && {
@@ -197,6 +205,7 @@ export function listCostRows(
           // which band a flat's council tax is for.
           sub: (!total.complete || flat) && nameTaxBand(total.parts, flat),
           rank: canRankTotals ? total.gbp : null,
+          isUnsure: !total.complete || travelCosts[index]?.upTo,
         };
       }),
     },

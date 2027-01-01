@@ -1,6 +1,7 @@
 /** Say how long an area takes, what it costs and if it fits, in sentences. */
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { MAX_RENT_UNCAPPED_GBP } from "../../map/hexLayer";
+import { ADDING_BUSES } from "../../state/appState";
 import {
   formatRentBedroomShortLabel,
   getModeMinutes,
@@ -15,10 +16,14 @@ import type { AreaCosts } from "./figures";
 export interface AnswerLimits {
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number;
-  /** False if the map greys the area out for crime, cost, schools or air. */
+  /** Undefined without a total limit, or if this map has no totals. */
+  readonly maxTotalGbp?: number;
+  /** False if the map fades the area for crime, schools or air. */
   readonly fitsOthers: boolean;
   /** True while the figures behind those other limits are on their way. */
   readonly pending: boolean;
+  /** True while the area's times may still change. */
+  readonly addingBuses?: boolean;
 }
 
 /** Some words of a sentence, which are bold if they are its main figure. */
@@ -118,21 +123,25 @@ export function describeCost(
 
 /**
  * Say whether the area meets the limits, or by how much it misses them. Leave
- * out whether it missed any until that is known.
+ * out whether it missed any until that is known, and always for made-up figures.
  */
 export function describeLimits(
   view: AreaDetailsView,
+  { total }: Pick<AreaCosts, "total">,
 ): { readonly text: string; readonly isMissed?: boolean } | null {
-  const { details, mode, rentBedrooms, limits } = view;
-  const { maxCutoffMins, maxRentGbp, fitsOthers, pending } = limits;
+  const { details, mode, rentBedrooms, limits, engineSource } = view;
+  const { maxCutoffMins, maxRentGbp, maxTotalGbp, fitsOthers, pending } = limits;
+  if (engineSource === "demo") return null;
   // Hold the space, as nothing is within a limit until its figures arrive.
   if (details.loading || pending) return { text: "\u00a0" };
+  if (limits.addingBuses) return { text: ADDING_BUSES };
   const mins = getModeMinutes(details, mode);
   const rent = getRentForBand(details, rentBedrooms);
   const hasRentLimit = maxRentGbp < MAX_RENT_UNCAPPED_GBP;
-  const [rentLimit, extraRent] = [maxRentGbp, rent - maxRentGbp].map(
-    (gbp) => `\u00a3${gbp.toLocaleString("en-GB")}`,
-  );
+  const formatGbp = (gbp: number) => `\u00a3${gbp.toLocaleString("en-GB")}`;
+  const rentLimit = `your ${formatGbp(maxRentGbp)} rent limit`;
+  const totalLimit =
+    maxTotalGbp !== undefined && `your ${formatGbp(maxTotalGbp)} total limit`;
   const commuteLimit = `your ${maxCutoffMins} min limit ${DAYS[mode]}`;
   const misses = [
     mins !== null &&
@@ -140,14 +149,23 @@ export function describeLimits(
       `${mins - maxCutoffMins} min over ${commuteLimit}.`,
     hasRentLimit &&
       (!(rent > 0)
-        ? `No rent figure to check against your ${rentLimit} limit.`
-        : rent > maxRentGbp && `${extraRent} over your ${rentLimit} rent limit.`),
+        ? `No rent figure to check against your ${formatGbp(maxRentGbp)} limit.`
+        : rent > maxRentGbp && `${formatGbp(rent - maxRentGbp)} over ${rentLimit}.`),
+    // Without a route, the other sentences already say why there is no total.
+    totalLimit &&
+      mins !== null &&
+      (!total?.complete
+        ? `No total to check against ${totalLimit}.`
+        : total.gbp > maxTotalGbp! &&
+          `${formatGbp(total.gbp - maxTotalGbp!)} over ${totalLimit}.`),
     // An area out of reach is grey for that reason instead.
-    mins !== null && !fitsOthers && "Greyed out on the map by your other limits.",
+    mins !== null && !fitsOthers && "Outside your other limits.",
   ].filter(Boolean);
   if (misses.length > 0) return { text: misses.join(" "), isMissed: true };
   // The other sentences already say when there is no time to check.
   if (mins === null) return null;
-  const rentToo = hasRentLimit ? `, and your ${rentLimit} rent limit` : "";
-  return { text: `Within ${commuteLimit}${rentToo}.`, isMissed: false };
+  const both = hasRentLimit && totalLimit;
+  const rentToo = hasRentLimit ? `,${both ? "" : " and"} ${rentLimit}` : "";
+  const totalToo = totalLimit ? `, and ${totalLimit}` : "";
+  return { text: `Within ${commuteLimit}${rentToo}${totalToo}.`, isMissed: false };
 }

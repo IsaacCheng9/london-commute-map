@@ -1,11 +1,11 @@
 /** Show the pills over the map: what the data covers, and live TfL status. */
 import type { CommuteMapController } from "../map/mapController";
 import type { ControlPanel } from "../ui/controlPanel";
+import { ADDING_BUSES, areBusesComing } from "../state/appState";
 import { describeCoverageGap } from "../ui/coverageBadge";
-import { createMapNotices } from "../ui/mapNotices";
+import { createMapNotices, type MapNotice } from "../ui/mapNotices";
 import type { ShortlistPanel } from "../ui/topAreas/panel";
 import { TflStatusPoller, type TflStatusSnapshot } from "../ui/tflStatus";
-import { OLD_BROWSER_NOTICE } from "../worker/types";
 import { state } from "./store";
 import { isMobileViewport } from "./viewport";
 
@@ -20,7 +20,10 @@ export interface StatusPillsNeeds {
   readonly showLineStatuses: () => void;
   readonly closeSheets: () => boolean;
   readonly dismissInspectorForMobileSheet: () => void;
+  readonly addWalking: () => void;
   readonly refreshControlPanel: () => void;
+  /** Set only when this visit carries on with the last search. */
+  readonly onStartAgain?: () => void;
 }
 
 export type StatusPills = ReturnType<typeof createStatusPills>;
@@ -33,7 +36,9 @@ export function createStatusPills({
   showLineStatuses,
   closeSheets,
   dismissInspectorForMobileSheet,
+  addWalking,
   refreshControlPanel,
+  onStartAgain,
 }: StatusPillsNeeds) {
   let liveTflStatus: TflStatusSnapshot | null = null;
 
@@ -50,6 +55,7 @@ export function createStatusPills({
       if (closeSheets() || hidesDetails) refreshControlPanel();
     },
     onRefresh: () => void tflStatusPoller.refresh(),
+    onStartAgain,
   });
 
   const tflStatusPoller = new TflStatusPoller({
@@ -62,12 +68,38 @@ export function createStatusPills({
     onLoadingChange: notices.setLoading,
   });
 
+  /** List what the map lacks or makes up, and what to do about it. */
+  function listNotices(): MapNotice[] {
+    // The address keeps the real map's settings, so they all come back.
+    const onAction = (): void => window.location.reload();
+    if (state.engineSource === "demo") {
+      const retry = { action: "Try the real map", onAction };
+      const canRetry = state.loadFailure === "data";
+      return [{ text: "Made-up figures", ...(canRetry ? retry : {}) }];
+    }
+    const notices: MapNotice[] = [];
+    if (state.accessMode === "drive" && state.drivesReady) {
+      const text = "No driving times in most of London";
+      notices.push({ text, action: "Add walking", onAction: addWalking });
+    }
+    if (state.busTimes === "failed" && state.includeBuses) {
+      notices.push({ text: "Buses didn't load", action: "Try again", onAction });
+    }
+    return notices;
+  }
+
   function refreshStatusPills(): void {
     const isPicking = state.interactionMode !== "inspect";
+    const shown = listNotices();
     notices.update({
-      // The source starts as the demo, so wait until its areas are drawn.
-      isDemo: state.engineSource === "demo" && state.cells.length > 0,
-      isBrowserOld: state.snapshotNotice === OLD_BROWSER_NOTICE,
+      notices: shown,
+      // The key and the area details show this one.
+      news: [
+        ...shown.map(({ text }) => text),
+        ...(areBusesComing(state) && state.cells.length > 0
+          ? [ADDING_BUSES]
+          : []),
+      ],
       gap:
         isPicking || state.selectedHexId !== null
           ? null

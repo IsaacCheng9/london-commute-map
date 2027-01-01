@@ -28,6 +28,7 @@ export function hasNonDefaultFilters(state: AppState): boolean {
     state.eveningDepartMins !== DEFAULTS.eveningDepartMins ||
     state.maxCutoffMins !== DEFAULTS.maxCutoffMins ||
     state.maxRentGbp !== DEFAULTS.maxRentGbp ||
+    state.isTotalBudget ||
     state.rentBedrooms !== DEFAULTS.rentBedrooms ||
     (state.hasCrime &&
       state.maxCrimePer1k !== DEFAULTS.maxCrimePer1k) ||

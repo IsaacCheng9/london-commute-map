@@ -12,6 +12,7 @@ import type { Flat } from "../../state/flats";
 import type { ReliabilityMode, SchoolKey } from "../../worker/types";
 import { closeTip } from "../figureInfo";
 import { EXPANDED_CLASS, onTooNarrowToExpand } from "../expandButton";
+import type { ShareResult } from "../shareButton";
 import { attachSheetSwipeDismiss, createSheetHandle } from "../sheetSwipe";
 import type { TravelOptions } from "../travelMenus";
 import { Card } from "./card";
@@ -23,6 +24,7 @@ export interface AreaActions {
   /** Make way for the expanded details, or follow their return. */
   readonly onExpandChange: (isExpanded: boolean) => void;
   readonly onToggleCompare: (h3Index: string) => void;
+  readonly onShare: () => Promise<ShareResult>;
   readonly onModeChange: (mode: ReliabilityMode) => void;
   readonly onSchoolChange: (key: SchoolKey) => void;
   readonly onTravelChange: (options: Partial<TravelOptions>) => void;
@@ -31,6 +33,8 @@ export interface AreaActions {
   readonly onAddFlat: (h3Index: string) => void;
   readonly onEditFlat: (flat: Flat) => void;
   readonly onOpenArea: (h3Index: string) => void;
+  /** Open the next area in Top areas, or the one before. */
+  readonly onStep: (h3Index: string) => void;
 }
 
 const NO_HEIGHTS: LastHeights = new Map();

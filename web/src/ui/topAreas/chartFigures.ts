@@ -3,12 +3,12 @@ import { NO_TOTALS_TITLE, lacksTotals } from "../../map/areaLimits";
 import type { HexFeatureProperties } from "../../map/hexLayer";
 import type { AppState } from "../../state/appState";
 import { formatReliabilityLabel } from "../../worker/types";
+import { labelArea } from "../areaName";
 import { formatMonthlyGbp } from "../monthlyCost";
 import type { AreaRow } from "./areaRows";
 import {
   describeDeals,
   findBestDeals,
-  formatPlace,
   formatSaving,
   type ChartDot,
 } from "./deals";
@@ -39,7 +39,7 @@ export interface ChartFigures {
 export function getChartFigures(view: ChartView): ChartFigures {
   const { cells, hexes } = view;
   const areas = hexes.flatMap((hex, i): ChartDot[] => {
-    if (!hex.reachable || !hex.withinBudget) return [];
+    if (!hex.fits) return [];
     const { bestStationName, nearestStationName } = cells[i]!;
     const station = bestStationName || nearestStationName;
     const { h3Index, activeMins: mins, totalGbp: gbp, totalUpTo: upTo } = hex;
@@ -73,15 +73,14 @@ export function getChartFigures(view: ChartView): ChartFigures {
 /** Describe a deal, and what it saves over the quicker one before it. */
 export function describeDeal(deal: ChartDot, last?: ChartDot): AreaRow {
   return {
-    name: `Near ${formatPlace(deal)}`,
+    ...labelArea(deal.h3Index, deal.station),
     facts: [
-      { id: "commute", text: `${deal.mins}m` },
+      { id: "commute", text: `${deal.mins} min` },
       last !== undefined && {
-        id: "saving",
-        text: `${deal.mins - last.mins}m more, ${formatSaving(last, deal)} less`,
+        id: "step",
+        text: `${deal.mins - last.mins} min more, ${formatSaving(last, deal)} less`,
       },
     ],
-    // The total borrows the look of the rent in the list.
-    costs: [{ id: "rent", text: formatMonthlyGbp(deal.gbp, deal.upTo) }],
+    costs: [{ id: "total", text: formatMonthlyGbp(deal.gbp, deal.upTo) }],
   };
 }

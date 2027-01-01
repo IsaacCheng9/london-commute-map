@@ -86,6 +86,7 @@ async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
     onClose: noop,
     onExpandChange: noop,
     onToggleCompare: noop,
+    onShare: async () => "idle" as const,
     onModeChange: noop,
     onSetHome: noop,
     onEditHome: noop,
@@ -94,6 +95,7 @@ async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
     onAddFlat: noop,
     onEditFlat: noop,
     onOpenArea: noop,
+    onStep: noop,
   };
   createAreaPanel(root, actions).draw(view);
   // Let the download of how busy trains are finish.
@@ -154,6 +156,7 @@ async function open(extra: Partial<HexExplanation> = {}) {
     setState: store.setState,
     showFlatsInDetails: () => details.updateDetails("flats"),
     countCompared: () => 0,
+    getSearchedPlace: () => null,
     refreshControlPanel: () => {},
     refreshComparedExplanations: async () => {},
   } as unknown as SavedFlatsNeeds);
@@ -177,6 +180,8 @@ async function open(extra: Partial<HexExplanation> = {}) {
       loadNearestPlaces: async () => {},
     },
     phoneBar: noop,
+    getSteps: () => undefined,
+    onStep: noop,
     getLineStatuses: () => facts.lineStatuses,
     refreshControlPanel: () => {},
     refreshShortlistPanel: () => {},
@@ -402,6 +407,26 @@ describe("what the area details say they show", () => {
     expect(save().title).toContain("50 flats are saved");
   });
 
+  it("names a new flat after its area, but not before that has its name", async () => {
+    const { card, choose, arrive } = await open();
+    const { setPlaceFinder } = await import("../src/ui/areaName");
+    // jsdom can't open dialogs.
+    HTMLDialogElement.prototype.showModal = () => {};
+    choose(hexA);
+    await arrive();
+    const nameNewFlat = () => {
+      card.querySelector<HTMLElement>(".flats-here button")!.click();
+      const dialog = document.querySelector(".flat-dialog")!;
+      const { value } = dialog.querySelector<HTMLInputElement>('[name="name"]')!;
+      dialog.remove();
+      return value;
+    };
+    setPlaceFinder("loading");
+    expect(nameNewFlat()).toBe("Flat");
+    setPlaceFinder(() => "Essex");
+    expect(nameNewFlat()).toBe("Essex");
+  });
+
   it("says what each time assumes", async () => {
     const { card, choose, arrive } = await open();
     choose(hexA);
@@ -530,14 +555,14 @@ describe("what the area details say they show", () => {
 
   it("focuses Close when no more areas can be compared", async () => {
     const { choose, arrive, details, store } = await open();
-    store.setState({ comparedHexIds: ["1", "2", "3"] });
+    store.setState({ comparedHexIds: ["1", "2", "3", "4", "5"] });
     choose(hexA);
     await arrive();
     expect(details.focusCard()).toBe(true);
     expect(document.activeElement!.className).toBe("inspector-card__close");
   });
 
-  it("says an area is grey on the map only while it is", async () => {
+  it("says an area is outside other limits only while it is", async () => {
     const { card, choose, arrive, details, store, totals } = await open();
     const { setState } = store;
     const limits = () => card.querySelector(".area-answer__limits")!.textContent;
@@ -547,7 +572,7 @@ describe("what the area details say they show", () => {
       return limits();
     };
     const within = "Within your 90 min limit on a typical day.";
-    const grey = "Greyed out on the map by your other limits.";
+    const outside = "Outside your other limits.";
     setState({ mode: "p50", maxCutoffMins: 90 });
     choose(hexA);
     // Nothing is within a limit before the details arrive.
@@ -564,7 +589,7 @@ describe("what the area details say they show", () => {
     expect(check({ hasCrime: false, maxCrimePer1k: 1 })).toBe("\u00a0");
     expect(check({ hasCrime: true })).toBe("\u00a0");
     totals.awaitsExtras = () => false;
-    expect(check()).toBe(grey);
+    expect(check()).toBe(outside);
     // Without crime data, the map leaves this limit out.
     expect(check({ hasCrime: false })).toBe(within);
     expect(check({ hasCrime: true, maxCrimePer1k: 9999 })).toBe(within);
@@ -574,7 +599,7 @@ describe("what the area details say they show", () => {
     expect(check()).toBe("\u00a0");
     totals.areasPending = () => false;
     totals.allowedAreas = new Set([hexB]);
-    expect(check()).toBe(grey);
+    expect(check()).toBe(outside);
     totals.allowedAreas = new Set([hexA]);
     expect(check()).toBe(within);
     expect(check({ cells: [], maxCrimePer1k: 1 })).toBe(within);
@@ -632,9 +657,19 @@ describe("what the area details say they show", () => {
     await wait();
     expect(findTotals).not.toHaveBeenCalled();
     totals.areasPending = () => false;
+    store.setState({ busTimes: "adding" });
     details.updateDetails("limits");
     await wait();
-    expect(line()).toMatch(/^\u00a3\d+\/mo less rent near /);
+    expect(findTotals).not.toHaveBeenCalled();
+    const { setPlaceFinder } = await import("../src/ui/areaName");
+    setPlaceFinder(() => "Essex");
+    store.setState({ busTimes: undefined });
+    details.updateDetails("limits");
+    await wait();
+    expect(line()).toMatch(/^\u00a3\d+\/mo less rent near Essex$/);
+    expect(card.querySelector(".shortlist-row__station")!.textContent).toMatch(
+      /^Essex near ./,
+    );
 
     // Nothing is worked out again for the same settings, or while dragging.
     details.refreshOpenInspector();

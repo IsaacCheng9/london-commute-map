@@ -1,4 +1,6 @@
+import { flushSync } from "react-dom";
 import type { AreaDetailsView } from "../src/app/areaDetails";
+import { namePlace } from "../src/ui/areaName";
 import { DEFAULT_PARKING_GBP } from "../src/ui/monthlyCost";
 import type { HomeView } from "../src/ui/homeComparison";
 import type { CompareState } from "../src/ui/areaDetails/header";
@@ -22,6 +24,27 @@ import {
 
 const noop = () => {};
 
+/** Read an explanation, opening it under its row if that is where it goes. */
+export function readNote(root: Element, label: string): string | undefined {
+  const button = [...root.querySelectorAll<HTMLButtonElement>(".figure-info")].find(
+    (node) => node.getAttribute("aria-label") === `Explain ${label}`,
+  );
+  if (!button?.hasAttribute("aria-expanded")) {
+    return button?.getAttribute("aria-description") ?? undefined;
+  }
+  flushSync(() => button.click());
+  const row = button.closest(".neighbourhood-row")!;
+  const text = row.querySelector(".neighbourhood-row__note")!.textContent;
+  flushSync(() => button.click());
+  return text;
+}
+
+/** Read what the trains are like, as an answer and the rest. */
+export function readFact(root: Element, id: string): string[] | undefined {
+  const row = root.querySelector(`[data-train-fact="${id}"]`);
+  return row ? [...row.querySelectorAll("dd")].map((one) => one.textContent) : undefined;
+}
+
 /** Fill in what a test leaves out of the area details. */
 export class TestCard {
   private readonly card: ReturnType<typeof createAreaPanel>;
@@ -40,6 +63,7 @@ export class TestCard {
       onClose,
       onExpandChange: noop,
       onToggleCompare,
+      onShare: async () => "idle",
       onModeChange: noop,
       onSchoolChange: noop,
       onTravelChange: noop,
@@ -48,6 +72,7 @@ export class TestCard {
       onAddFlat: noop,
       onEditFlat: noop,
       onOpenArea: noop,
+      onStep: noop,
       ...actions,
     });
   }
@@ -67,6 +92,7 @@ export class TestCard {
   ): void {
     this.view = {
       details,
+      areaName: namePlace(details.h3Index, details.bestStationName),
       mode,
       chosenMode: mode,
       trip,

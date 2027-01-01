@@ -6,7 +6,7 @@ import {
   fetchNominatimPlaces,
   fetchOutcodePlace,
   fetchPostcodePlace,
-  resetNominatimRateLimitForTests,
+  resetRateLimitsForTests,
 } from "../src/ui/search/lookups";
 import {
   buildLocalPlaces,
@@ -26,6 +26,12 @@ function jsonResponse(body: unknown, ok = true, status = 200): Response {
   } as Response;
 }
 
+/** Return the place that Enter took, which closes the list and fills the box. */
+function takenPlace(host: HTMLElement): string {
+  expect(host.querySelector<HTMLElement>(".search-results")!.hidden).toBe(true);
+  return host.querySelector<HTMLInputElement>(".search-input")!.value;
+}
+
 function nominatimUrl(query: string): string {
   return (
     `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}` +
@@ -42,21 +48,21 @@ describe("search helpers", () => {
   });
 
   it("matches preset office hubs synchronously without network calls", () => {
-    const soho = matchLocalPlaces("Soho", localPlaces);
+    const soho = matchLocalPlaces("Soho", localPlaces).places;
     expect(soho[0]).toMatchObject({
       label: "Soho",
       hubId: "soho",
       source: "hub",
     });
 
-    const bank = matchLocalPlaces("Bank", localPlaces);
+    const bank = matchLocalPlaces("Bank", localPlaces).places;
     expect(bank[0]).toMatchObject({
       label: "Bank",
       hubId: "bank_monument",
       source: "hub",
     });
 
-    const kingsCross = matchLocalPlaces("kings cross", localPlaces);
+    const kingsCross = matchLocalPlaces("kings cross", localPlaces).places;
     expect(kingsCross[0]).toMatchObject({
       label: "King's Cross",
       hubId: "kings_cross",
@@ -91,7 +97,7 @@ describe("search helpers", () => {
         walkMins: 1,
       },
     ]);
-    const farringdon = matchLocalPlaces("Farringdon", withStations);
+    const farringdon = matchLocalPlaces("Farringdon", withStations).places;
     expect(farringdon[0]).toMatchObject({
       id: "station:farringdon",
       label: "Farringdon",
@@ -329,8 +335,8 @@ describe("search helpers", () => {
     const placesA = buildLocalPlaces(workplaceACells);
     const placesB = buildLocalPlaces(workplaceBCells);
 
-    const angelA = matchLocalPlaces("Angel", placesA);
-    const angelB = matchLocalPlaces("Angel", placesB);
+    const angelA = matchLocalPlaces("Angel", placesA).places;
+    const angelB = matchLocalPlaces("Angel", placesB).places;
     const [expectedLat, expectedLng] = cellToLatLng(closeAngelHex);
     expect(angelA[0]).toEqual({
       id: "station:stn-angel",
@@ -342,7 +348,7 @@ describe("search helpers", () => {
     });
     expect(angelB[0]).toEqual(angelA[0]);
 
-    const colocated = matchLocalPlaces("Angel Annex", placesA);
+    const colocated = matchLocalPlaces("Angel Annex", placesA).places;
     expect(colocated[0]).toEqual({
       id: "station:stn-colocated",
       label: "Angel Annex",
@@ -352,8 +358,8 @@ describe("search helpers", () => {
       source: "station",
     });
 
-    const stratfordA = matchLocalPlaces("Stratford", placesA);
-    const stratfordB = matchLocalPlaces("Stratford", placesB);
+    const stratfordA = matchLocalPlaces("Stratford", placesA).places;
+    const stratfordB = matchLocalPlaces("Stratford", placesB).places;
     const [tieLat, tieLng] = cellToLatLng(expectedTieHex);
     expect(stratfordA[0]).toMatchObject({
       id: "station:stn-stratford",
@@ -837,7 +843,7 @@ describe("search helpers", () => {
       bankFetch as typeof fetch,
     );
     const bankResults = mergePlaces(
-      matchLocalPlaces("Bank", placesWithAngel),
+      matchLocalPlaces("Bank", placesWithAngel).places,
       bankRemote ?? [],
     );
 
@@ -876,7 +882,7 @@ describe("search helpers", () => {
       angelFetch as typeof fetch,
     );
     const angelResults = mergePlaces(
-      matchLocalPlaces("Angel", placesWithAngel),
+      matchLocalPlaces("Angel", placesWithAngel).places,
       angelRemote ?? [],
     );
 
@@ -1082,7 +1088,7 @@ describe("search helpers", () => {
 
 describe("Searcher", () => {
   afterEach(() => {
-    resetNominatimRateLimitForTests();
+    resetRateLimitsForTests();
     vi.useRealTimers();
   });
 
@@ -1092,7 +1098,7 @@ describe("Searcher", () => {
       jsonResponse([], false, 404),
     );
     const searcher = new Searcher(
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn(), ...handlers },
+      { onInspectPlace: vi.fn(), ...handlers },
       { debounceMs: 50, fetchImpl },
       vi.fn(),
     );
@@ -1105,7 +1111,7 @@ describe("Searcher", () => {
         source: "station" as const,
       }),
     );
-    searcher.updateContext({ coupleMode: false, localPlaces });
+    searcher.updateContext({ localPlaces });
     searcher.type("O2");
     return { searcher, fetchImpl };
   }
@@ -1158,7 +1164,7 @@ describe("Searcher", () => {
 
 describe("LocationSearch UI", () => {
   afterEach(() => {
-    resetNominatimRateLimitForTests();
+    resetRateLimitsForTests();
     vi.unstubAllEnvs();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -1173,6 +1179,200 @@ describe("LocationSearch UI", () => {
       await Promise.resolve();
     }
   }
+
+  it("takes a clear station on Enter, but searches for an area named in part", async () => {
+    const area = (name: string, lat: string) => ({
+      place_id: name,
+      lat,
+      lon: "-0.1",
+      name,
+      address: { city: "London" },
+    });
+    const fetchMock = vi.fn(async () =>
+      jsonResponse([area("Clapham", "51.46"), area("Clapham Park", "51.45")]),
+    );
+    const onInspectPlace = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const search = createLocationSearch(
+      host,
+      { onInspectPlace },
+      { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
+    );
+    const station = (label: string) => ({
+      id: label,
+      label,
+      lat: 51.4,
+      lng: -0.1,
+      source: "station" as const,
+    });
+    search.updateContext({
+      localPlaces: ["Farringdon", "Clapham Common"].map(station),
+    });
+    const input = host.querySelector<HTMLInputElement>(".search-input")!;
+    const enter = (text: string) => {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    };
+    enter("farringdon station");
+    expect(takenPlace(host)).toBe("Farringdon");
+    expect(onInspectPlace).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    enter("Clapham");
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(placeItems(host)).toHaveLength(3);
+    expect(onInspectPlace).toHaveBeenCalledOnce();
+
+    search.dispose();
+  });
+
+  it.each([
+    ["found nothing", () => jsonResponse([])],
+    ["failed", () => jsonResponse({}, false, 500)],
+  ])(
+    "doesn't take Yalding for 'Aldi' when the online search %s",
+    async (_, answer) => {
+      const onSetWorkplace = vi.fn();
+      const searcher = new Searcher(
+        { onSetWorkplace },
+        {
+          adding: "workplace",
+          nominatimMinIntervalMs: 0,
+          fetchImpl: async () => answer(),
+        },
+        () => {},
+      );
+      const yalding = { lat: 51.2, lng: 0.4, source: "station" as const };
+      searcher.updateContext({
+        localPlaces: [{ id: "yalding", label: "Yalding", ...yalding }],
+      });
+      searcher.type("Aldi");
+      for (let press = 0; press < 2; press += 1) {
+        searcher.submit();
+        await flushMicrotasks();
+        expect(searcher.view.list.activeIndex).toBe(-1);
+      }
+      expect(onSetWorkplace).not.toHaveBeenCalled();
+    },
+  );
+
+  it("asks about a station again when the online search finds nothing", async () => {
+    const onSetWorkplace = vi.fn();
+    const searcher = new Searcher(
+      { onSetWorkplace },
+      { nominatimMinIntervalMs: 0, fetchImpl: async () => jsonResponse([]) },
+      () => {},
+    );
+    const station = { lat: 51.5, lng: -0.2, source: "station" as const };
+    searcher.updateContext({
+      localPlaces: [{ id: "wharf", label: "Imperial Wharf", ...station }],
+    });
+    searcher.clear("workplace");
+    searcher.type("Imperial");
+    // Enter would ask, so the row that searches online must not claim it.
+    expect(searcher.view.list.remote).toMatchObject({ isOnEnter: false });
+    searcher.submit();
+    expect(searcher.view.feedback).toBe("Which one?");
+
+    searcher.searchOnline();
+    expect(searcher.view.list.activeIndex).toBe(-1);
+    searcher.submit();
+    await flushMicrotasks();
+    expect(searcher.view.feedback).toBe("Which one?");
+
+    searcher.type("Imperial");
+    searcher.submit();
+    expect(searcher.view.feedback).toBe("Which one?");
+    expect(onSetWorkplace).not.toHaveBeenCalled();
+  });
+
+  it("takes an online search's only answer again without asking twice", async () => {
+    const onSetWorkplace = vi.fn();
+    const office = {
+      place_id: 1,
+      lat: "51.49",
+      lon: "-0.17",
+      name: "Google",
+      address: { city: "London" },
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse([office]));
+    const searcher = new Searcher(
+      { onSetWorkplace },
+      { nominatimMinIntervalMs: 0, fetchImpl },
+      () => {},
+    );
+    for (let time = 1; time <= 2; time += 1) {
+      searcher.clear("workplace");
+      searcher.type("Google");
+      expect(searcher.view.list.remote?.isOnEnter).toBe(
+        time === 1 ? true : undefined,
+      );
+      searcher.submit();
+      await flushMicrotasks();
+      expect(onSetWorkplace).toHaveBeenCalledTimes(time);
+    }
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't take a postcode area when the search for more fails", async () => {
+    vi.useFakeTimers();
+    const onSetWorkplace = vi.fn();
+    const area = { outcode: "SE1", latitude: 51.5, longitude: -0.1 };
+    const fetchImpl = async (input: string | URL | Request) =>
+      String(input).includes("postcodes.io")
+        ? jsonResponse({ status: 200, result: area })
+        : jsonResponse({}, false, 503);
+    const searcher = new Searcher(
+      { onInspectPlace: vi.fn(), onSetWorkplace },
+      { debounceMs: 50, nominatimMinIntervalMs: 0, fetchImpl },
+      () => {},
+    );
+    searcher.clear("workplace");
+    searcher.type("SE1");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(searcher.view.list.places).toHaveLength(1);
+    searcher.searchOnline();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(searcher.view.feedback).toContain("Search isn't working");
+    expect(onSetWorkplace).not.toHaveBeenCalled();
+  });
+
+  it("doesn't take a workplace from one letter", () => {
+    const onSetWorkplace = vi.fn();
+    const handlers = { onSetWorkplace };
+    const searcher = new Searcher(handlers, {}, () => {});
+    searcher.clear("workplace");
+    searcher.type("B");
+    searcher.submit();
+    expect(searcher.view.feedback).toBe("Which one?");
+    expect(onSetWorkplace).not.toHaveBeenCalled();
+  });
+
+  it("waits for the stations before taking an office area", () => {
+    const onSetWorkplace = vi.fn();
+    const handlers = { onSetWorkplace };
+    const searcher = new Searcher(handlers, { adding: "workplace" }, () => {});
+    searcher.updateContext({ isLoading: true });
+    // Mayfair uses this station, but the station was named.
+    searcher.type("Oxford Circus");
+    searcher.submit();
+    expect(onSetWorkplace).not.toHaveBeenCalled();
+    const station = { lat: 51.5, lng: -0.1, source: "station" as const };
+    searcher.updateContext({
+      localPlaces: [
+        ...buildLocalPlaces(),
+        { id: "oxford", label: "Oxford Circus", ...station },
+      ],
+    });
+    expect(onSetWorkplace).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ label: "Oxford Circus" }),
+    );
+  });
 
   it("never auto-queries Nominatim while typing, debounces postcodes.io with abort, and supports explicit submit and keyboard navigation", async () => {
     vi.useFakeTimers();
@@ -1189,13 +1389,12 @@ describe("LocationSearch UI", () => {
     );
 
     const onInspectPlace = vi.fn((_place: SearchPlace) => {});
-    const onSetWorkplace = vi.fn((_slot: "A" | "B", _place: SearchPlace) => {});
 
     const host = document.createElement("div");
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace, onSetWorkplace },
+      { onInspectPlace },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -1204,7 +1403,7 @@ describe("LocationSearch UI", () => {
     )!;
     expect(input.type).toBe("text");
     expect(input.getAttribute("enterkeyhint")).toBe("search");
-    expect(input.placeholder).toBe("Search station, postcode, or place...");
+    expect(input.placeholder).toBe("Look up an area to live in");
 
     // Instant local match appears with an explicit OpenStreetMap action row;
     // Nominatim is never called as-you-type, even after waiting.
@@ -1286,23 +1485,6 @@ describe("LocationSearch UI", () => {
       true,
     );
 
-    // Couple mode swaps "Set workplace" for "Office A" and "Office B".
-    search.updateContext({ coupleMode: true });
-    input.value = "Soho";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    const actions = [
-      ...host.querySelectorAll<HTMLButtonElement>(".search-result__action"),
-    ].map((btn) => btn.textContent);
-    expect(actions).toEqual(["Office A", "Office B"]);
-
-    host
-      .querySelectorAll<HTMLButtonElement>(".search-result__action")[1]!
-      .click();
-    expect(onSetWorkplace).toHaveBeenCalledWith(
-      "B",
-      expect.objectContaining({ label: "Soho" }),
-    );
-
     search.dispose();
   });
 
@@ -1313,7 +1495,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -1364,7 +1546,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -1434,7 +1616,7 @@ describe("LocationSearch UI", () => {
     document.body.append(host, outside);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -1489,7 +1671,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -1536,7 +1718,6 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(host, {
       onInspectPlace,
-      onSetWorkplace: vi.fn(),
     });
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     const isKeyUsed = (key: string): boolean =>
@@ -1596,7 +1777,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { onInspectPlace },
       { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -1665,11 +1846,10 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { onInspectPlace },
       { fetchImpl: fetchMock as typeof fetch },
     );
     search.updateContext({
-      coupleMode: false,
       localPlaces: localWithPeckhamRye,
     });
 
@@ -1752,7 +1932,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { onInspectPlace },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -1768,10 +1948,9 @@ describe("LocationSearch UI", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onInspectPlace).not.toHaveBeenCalled();
 
-    await vi.waitFor(() => {
-      expect(placeItems(host)).toHaveLength(1);
-    });
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    await flushMicrotasks();
+    expect(onInspectPlace).toHaveBeenCalledOnce();
+    expect(takenPlace(host)).toBe(
       "SE15 4QN",
     );
 
@@ -1800,7 +1979,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -1824,10 +2003,8 @@ describe("LocationSearch UI", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    await vi.waitFor(() => {
-      expect(placeItems(host)).toHaveLength(1);
-    });
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    await flushMicrotasks();
+    expect(takenPlace(host)).toBe(
       "Peckham",
     );
 
@@ -1842,7 +2019,6 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(host, {
       onInspectPlace: vi.fn(),
-      onSetWorkplace: vi.fn(),
     });
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
@@ -1851,7 +2027,7 @@ describe("LocationSearch UI", () => {
     try {
       for (const selector of [
         ".search-result__main",
-        ".search-result__action",
+        ".search-remote-action",
       ]) {
         input.value = "Bank";
         input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1920,7 +2096,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -1950,7 +2126,7 @@ describe("LocationSearch UI", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     await flushMicrotasks();
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "Google",
     );
 
@@ -1985,7 +2161,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as unknown as typeof fetch },
     );
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
@@ -2015,6 +2191,23 @@ describe("LocationSearch UI", () => {
     search.dispose();
   });
 
+  it("shares the limit on postcodes.io between search boxes", async () => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ status: 404 }, false, 404),
+    );
+    const searchers = ["SE1 9SG", "N1 9GU"].map((postcode) => {
+      const searcher = new Searcher({}, { debounceMs: 50, fetchImpl }, () => {});
+      searcher.type(postcode);
+      return searcher;
+    });
+    await vi.advanceTimersByTimeAsync(900);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    searchers.forEach((searcher) => searcher.dispose());
+  });
+
   it.each(["SE1 9SG", "E14", "Peckham"])(
     "ignores a late answer for %s once something else is typed",
     async (query) => {
@@ -2024,7 +2217,7 @@ describe("LocationSearch UI", () => {
       document.body.appendChild(host);
       const search = createLocationSearch(
         host,
-        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { onInspectPlace: vi.fn() },
         {
           debounceMs: 50,
           fetchImpl: () => new Promise((resolve) => (answer = resolve)),
@@ -2077,7 +2270,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -2130,7 +2323,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -2191,7 +2384,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -2260,7 +2453,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       {
         debounceMs: 10,
         nominatimMinIntervalMs: 0,
@@ -2276,7 +2469,7 @@ describe("LocationSearch UI", () => {
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
       );
       await flushMicrotasks();
-      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      expect(takenPlace(host)).toBe(
         `Place ${i}`,
       );
     }
@@ -2296,7 +2489,7 @@ describe("LocationSearch UI", () => {
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );
     await flushMicrotasks();
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "Place 64",
     );
     expect(fetchMock).toHaveBeenCalledTimes(65);
@@ -2324,7 +2517,7 @@ describe("LocationSearch UI", () => {
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );
     await flushMicrotasks();
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "Place 1",
     );
     expect(fetchMock).toHaveBeenCalledTimes(66);
@@ -2414,7 +2607,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { onInspectPlace },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -2456,7 +2649,7 @@ describe("LocationSearch UI", () => {
     );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "Zo\u00eb Cafe",
     );
 
@@ -2467,7 +2660,7 @@ describe("LocationSearch UI", () => {
     );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "Zo Bar",
     );
 
@@ -2479,7 +2672,7 @@ describe("LocationSearch UI", () => {
     );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(5);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "KOKO Camden",
     );
 
@@ -2490,7 +2683,7 @@ describe("LocationSearch UI", () => {
     );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(6);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "Kaka Kitchen",
     );
 
@@ -2523,7 +2716,7 @@ describe("LocationSearch UI", () => {
       document.body.appendChild(host);
       const search = createLocationSearch(
         host,
-        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { onInspectPlace: vi.fn() },
         { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
       );
 
@@ -2545,12 +2738,12 @@ describe("LocationSearch UI", () => {
       );
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      expect(takenPlace(host)).toBe(
         "The O2",
       );
 
       search.dispose();
-      resetNominatimRateLimitForTests();
+      resetRateLimitsForTests();
     }
 
     // (b) Press Enter before debounce fires -> 404 falls straight through to Nominatim.
@@ -2576,7 +2769,7 @@ describe("LocationSearch UI", () => {
       document.body.appendChild(host);
       const search = createLocationSearch(
         host,
-        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { onInspectPlace: vi.fn() },
         { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
       );
 
@@ -2589,12 +2782,12 @@ describe("LocationSearch UI", () => {
       await flushMicrotasks();
 
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      expect(takenPlace(host)).toBe(
         "The O2",
       );
 
       search.dispose();
-      resetNominatimRateLimitForTests();
+      resetRateLimitsForTests();
     }
 
     // (c) Retype cached empty outcode O2 -> Enter goes straight to Nominatim without re-calling postcodes.io.
@@ -2620,7 +2813,7 @@ describe("LocationSearch UI", () => {
       document.body.appendChild(host);
       const search = createLocationSearch(
         host,
-        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { onInspectPlace: vi.fn() },
         { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
       );
 
@@ -2645,12 +2838,12 @@ describe("LocationSearch UI", () => {
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(String(fetchMock.mock.calls[1]?.[0])).toBe(nominatimUrl("O2"));
-      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      expect(takenPlace(host)).toBe(
         "The O2",
       );
 
       search.dispose();
-      resetNominatimRateLimitForTests();
+      resetRateLimitsForTests();
     }
 
     // (d) Press Enter while debounced outcode fetch is in-flight -> 404 falls through to Nominatim.
@@ -2681,7 +2874,7 @@ describe("LocationSearch UI", () => {
       document.body.appendChild(host);
       const search = createLocationSearch(
         host,
-        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { onInspectPlace: vi.fn() },
         { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
       );
 
@@ -2705,7 +2898,7 @@ describe("LocationSearch UI", () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(String(fetchMock.mock.calls[1]?.[0])).toBe(nominatimUrl("O2"));
-      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      expect(takenPlace(host)).toBe(
         "The O2",
       );
 
@@ -2736,12 +2929,12 @@ describe("LocationSearch UI", () => {
 
     const searchA = createLocationSearch(
       hostA,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { nominatimUrl: customEndpoint, fetchImpl: fetchMock as typeof fetch },
     );
     const searchB = createLocationSearch(
       hostB,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { nominatimUrl: customEndpoint, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -2806,7 +2999,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -2820,8 +3013,14 @@ describe("LocationSearch UI", () => {
     expect(host.querySelector(".search-remote-action")).not.toBeNull();
     expect(enterHint()?.textContent).toBe("Enter");
 
-    // Arrow navigation with a local match: Enter selects the highlighted row -> no Enter hint.
+    // A clear match is highlighted at once: Enter takes it -> no Enter hint.
     input.value = "Bank";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(host.querySelector(".search-remote-action")).not.toBeNull();
+    expect(enterHint()).toBeNull();
+
+    // Arrow navigation with a local match: Enter selects the highlighted row -> no Enter hint.
+    input.value = "Ba";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(enterHint()?.textContent).toBe("Enter");
     input.dispatchEvent(
@@ -2845,10 +3044,11 @@ describe("LocationSearch UI", () => {
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );
     await flushMicrotasks();
-    expect(placeItems(host)).toHaveLength(1);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "E14",
     );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(placeItems(host)).toHaveLength(1);
     expect(host.querySelector(".search-remote-action")).not.toBeNull();
     expect(enterHint()).toBeNull();
 
@@ -2861,7 +3061,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -2886,7 +3086,7 @@ describe("LocationSearch UI", () => {
       },
     ]);
 
-    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+    search.updateContext({ localPlaces: loadedPlaces });
 
     expect(placeItems(host)).toHaveLength(1);
     expect(host.querySelector(".search-result__label")?.textContent).toBe(
@@ -2909,7 +3109,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -2950,7 +3150,7 @@ describe("LocationSearch UI", () => {
         nearestStationMins: 0,
       },
     ]);
-    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+    search.updateContext({ localPlaces: loadedPlaces });
 
     // Highlight the non-first local row ("Angel Road") before the remote fetch resolves.
     input.dispatchEvent(
@@ -2988,7 +3188,7 @@ describe("LocationSearch UI", () => {
     expect(afterItems[0]?.getAttribute("aria-selected")).toBe("false");
     expect(afterItems[1]?.getAttribute("aria-selected")).toBe("true");
     expect(afterItems[2]?.getAttribute("aria-selected")).toBe("false");
-    expect(input.getAttribute("aria-activedescendant")).toBe("search-option-1");
+    expect(input.getAttribute("aria-activedescendant")).toBe("location-search-results-1");
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     search.dispose();
@@ -3019,7 +3219,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { onInspectPlace },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -3055,7 +3255,7 @@ describe("LocationSearch UI", () => {
         nearestStationMins: 0,
       },
     ]);
-    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+    search.updateContext({ localPlaces: loadedPlaces });
 
     const updatedItems = placeItems(host);
     expect(updatedItems).toHaveLength(3);
@@ -3067,7 +3267,7 @@ describe("LocationSearch UI", () => {
     expect(updatedItems[0]?.getAttribute("aria-selected")).toBe("false");
     expect(updatedItems[1]?.getAttribute("aria-selected")).toBe("false");
     expect(updatedItems[2]?.getAttribute("aria-selected")).toBe("true");
-    expect(input.getAttribute("aria-activedescendant")).toBe("search-option-2");
+    expect(input.getAttribute("aria-activedescendant")).toBe("location-search-results-2");
 
     // Pressing Enter selects the highlighted remote result with no extra fetch.
     input.dispatchEvent(
@@ -3110,7 +3310,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { onInspectPlace },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -3159,7 +3359,7 @@ describe("LocationSearch UI", () => {
         nearestStationMins: 0,
       },
     ]);
-    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+    search.updateContext({ localPlaces: loadedPlaces });
 
     const updatedItems = placeItems(host);
     expect(updatedItems).toHaveLength(3);
@@ -3171,7 +3371,7 @@ describe("LocationSearch UI", () => {
     expect(updatedItems[0]?.getAttribute("aria-selected")).toBe("false");
     expect(updatedItems[1]?.getAttribute("aria-selected")).toBe("true");
     expect(updatedItems[2]?.getAttribute("aria-selected")).toBe("false");
-    expect(input.getAttribute("aria-activedescendant")).toBe("search-option-1");
+    expect(input.getAttribute("aria-activedescendant")).toBe("location-search-results-1");
 
     // Pressing Enter inspects the local "Peckham Rye" station row.
     input.dispatchEvent(
@@ -3193,20 +3393,13 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(host, {
       onInspectPlace: vi.fn(),
-      onSetWorkplace: vi.fn(),
     });
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Bank";
     input.dispatchEvent(new Event("input", { bubbles: true }));
 
-    const initialWorkplaceBtn = host.querySelector<HTMLButtonElement>(
-      ".search-result__action",
-    )!;
-    initialWorkplaceBtn.focus();
-    expect(document.activeElement).toBe(initialWorkplaceBtn);
-
-    // Refresh localPlaces with an additional matching station; focus must stay on Bank's workplace button.
+    // Refresh localPlaces with an additional matching station.
     const banksideHex = latLngToCell(51.507, -0.097, 9);
     const updatedPlaces = buildLocalPlaces([
       {
@@ -3221,19 +3414,13 @@ describe("LocationSearch UI", () => {
         nearestStationMins: 0,
       },
     ]);
-    search.updateContext({ coupleMode: false, localPlaces: updatedPlaces });
+    search.updateContext({ localPlaces: updatedPlaces });
 
     const bankRow = [...placeItems(host)].find(
       (row) => row.querySelector(".search-result__label")?.textContent === "Bank",
     )!;
-    const updatedBankWorkplaceBtn = bankRow.querySelector<HTMLButtonElement>(
-      ".search-result__action",
-    )!;
-    expect(document.activeElement).toBe(updatedBankWorkplaceBtn);
-    expect(document.activeElement).not.toBe(document.body);
-
     // Focus Bank's main inspect button, refresh localPlaces with a new array,
-    // and assert focus stays on that main button (not the workplace button).
+    // and assert focus stays on it.
     const bankMainBtn = bankRow.querySelector<HTMLButtonElement>(
       ".search-result__main",
     )!;
@@ -3241,7 +3428,6 @@ describe("LocationSearch UI", () => {
     expect(document.activeElement).toBe(bankMainBtn);
 
     search.updateContext({
-      coupleMode: false,
       localPlaces: [...updatedPlaces],
     });
 
@@ -3251,13 +3437,8 @@ describe("LocationSearch UI", () => {
     const refreshedBankMainBtn = refreshedBankRow.querySelector<HTMLButtonElement>(
       ".search-result__main",
     )!;
-    const refreshedBankWorkplaceBtn =
-      refreshedBankRow.querySelector<HTMLButtonElement>(
-        ".search-result__action",
-      )!;
     expect(refreshedBankMainBtn).toBe(bankMainBtn);
     expect(document.activeElement).toBe(refreshedBankMainBtn);
-    expect(document.activeElement).not.toBe(refreshedBankWorkplaceBtn);
 
     // Focus the station row, then remove it via updateContext; focus must return to the input.
     const banksideRow = [...placeItems(host)].find(
@@ -3270,7 +3451,7 @@ describe("LocationSearch UI", () => {
     banksideInspectBtn.focus();
     expect(document.activeElement).toBe(banksideInspectBtn);
 
-    search.updateContext({ coupleMode: false, localPlaces: buildLocalPlaces([]) });
+    search.updateContext({ localPlaces: buildLocalPlaces([]) });
     expect(document.activeElement).toBe(input);
 
     // When the focused station is the only result and disappears (empty list),
@@ -3289,7 +3470,7 @@ describe("LocationSearch UI", () => {
         nearestStationMins: 0,
       },
     ]);
-    search.updateContext({ coupleMode: false, localPlaces: angelPlaces });
+    search.updateContext({ localPlaces: angelPlaces });
     input.value = "Angel";
     input.dispatchEvent(new Event("input", { bubbles: true }));
 
@@ -3301,7 +3482,7 @@ describe("LocationSearch UI", () => {
     angelInspectBtn.focus();
     expect(document.activeElement).toBe(angelInspectBtn);
 
-    search.updateContext({ coupleMode: false, localPlaces: buildLocalPlaces([]) });
+    search.updateContext({ localPlaces: buildLocalPlaces([]) });
     expect(placeItems(host)).toHaveLength(0);
     expect(document.activeElement).toBe(input);
 
@@ -3312,7 +3493,6 @@ describe("LocationSearch UI", () => {
     const host = document.body.appendChild(document.createElement("div"));
     const search = createLocationSearch(host, {
       onInspectPlace: vi.fn(),
-      onSetWorkplace: vi.fn(),
     });
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.focus();
@@ -3321,7 +3501,7 @@ describe("LocationSearch UI", () => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(input.selectionStart).toBe(2);
 
-    search.updateContext({ coupleMode: true, localPlaces: buildLocalPlaces([]) });
+    search.updateContext({ localPlaces: buildLocalPlaces([]) });
     search.setFeedback("Still updating commute times.");
     expect(host.querySelector(".search-input")).toBe(input);
     expect(document.activeElement).toBe(input);
@@ -3340,7 +3520,6 @@ describe("LocationSearch UI", () => {
           host.querySelector<HTMLInputElement>(".search-input")!.value,
           document.activeElement?.closest(".search-box") !== null,
         ]),
-      onSetWorkplace: vi.fn(),
     });
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     input.value = "Ban";
@@ -3361,7 +3540,7 @@ describe("LocationSearch UI", () => {
     document.body.append(host, outside);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -3390,7 +3569,7 @@ describe("LocationSearch UI", () => {
         nearestStationMins: 0,
       },
     ]);
-    search.updateContext({ coupleMode: false, localPlaces: loadedPlaces });
+    search.updateContext({ localPlaces: loadedPlaces });
     expect(resultsList.hidden).toBe(true);
 
     // Refocusing the input immediately opens the dropdown with the loaded station.
@@ -3422,7 +3601,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -3442,7 +3621,7 @@ describe("LocationSearch UI", () => {
     );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "London Eye",
     );
 
@@ -3478,7 +3657,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { onInspectPlace },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -3492,12 +3671,11 @@ describe("LocationSearch UI", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".search-remote-action")).not.toBeNull();
 
-    // 2. Click OpenStreetMap action -> displays The O2 and caches place:o2.
+    // 2. Click OpenStreetMap action -> takes The O2 and caches place:o2.
     host.querySelector<HTMLButtonElement>(".search-remote-action")!.click();
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(placeItems(host)).toHaveLength(1);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "The O2",
     );
 
@@ -3561,7 +3739,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -3621,7 +3799,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -3634,7 +3812,7 @@ describe("LocationSearch UI", () => {
     await flushMicrotasks();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "Peckham",
     );
 
@@ -3651,15 +3829,15 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { onInspectPlace },
       { nominatimMinIntervalMs: 0, fetchImpl: rejectFetch as typeof fetch },
     );
 
     const input = host.querySelector<HTMLInputElement>(".search-input")!;
     const feedback = host.querySelector<HTMLElement>(".search-feedback")!;
 
-    // Type Bank -> first Enter attempts Nominatim once, shows feedback, and highlights Bank.
-    input.value = "Bank";
+    // Type Ba -> first Enter attempts Nominatim once, shows feedback, and highlights Bank.
+    input.value = "Ba";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(feedback.hidden).toBe(true);
 
@@ -3713,7 +3891,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host2);
     const search2 = createLocationSearch(
       host2,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: rateLimitFetch as typeof fetch },
     );
 
@@ -3739,7 +3917,7 @@ describe("LocationSearch UI", () => {
     await flushMicrotasks();
     expect(rateLimitFetch).toHaveBeenCalledTimes(2);
     expect(feedback2.hidden).toBe(true);
-    expect(host2.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host2)).toBe(
       "Rye Lane",
     );
 
@@ -3777,7 +3955,7 @@ describe("LocationSearch UI", () => {
       document.body.appendChild(host);
       const search = createLocationSearch(
         host,
-        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { onInspectPlace: vi.fn() },
         { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
       );
 
@@ -3800,7 +3978,7 @@ describe("LocationSearch UI", () => {
       );
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      expect(takenPlace(host)).toBe(
         "E14",
       );
 
@@ -3809,6 +3987,7 @@ describe("LocationSearch UI", () => {
 
     // (b) Enter before debounce when postcodes.io rejects -> no Nominatim, retry hits postcodes.io.
     {
+      resetRateLimitsForTests();
       let attempt = 0;
       const fetchMock = vi.fn(async (input: string | URL | Request) => {
         expect(String(input)).toBe("https://api.postcodes.io/outcodes/E14");
@@ -3831,7 +4010,7 @@ describe("LocationSearch UI", () => {
       document.body.appendChild(host);
       const search = createLocationSearch(
         host,
-        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { onInspectPlace: vi.fn() },
         { debounceMs: 220, fetchImpl: fetchMock as typeof fetch },
       );
 
@@ -3853,7 +4032,7 @@ describe("LocationSearch UI", () => {
       );
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      expect(takenPlace(host)).toBe(
         "E14",
       );
 
@@ -3862,6 +4041,7 @@ describe("LocationSearch UI", () => {
 
     // (c) Enter while outcode fetch is in-flight and returns 503 or rejects -> no Nominatim, retry hits postcodes.io.
     for (const mode of ["503", "reject"] as const) {
+      resetRateLimitsForTests();
       let attempt = 0;
       let resolveFirst!: (res: Response) => void;
       let rejectFirst!: (err: unknown) => void;
@@ -3891,7 +4071,7 @@ describe("LocationSearch UI", () => {
       document.body.appendChild(host);
       const search = createLocationSearch(
         host,
-        { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+        { onInspectPlace: vi.fn() },
         { debounceMs: 100, fetchImpl: fetchMock as typeof fetch },
       );
 
@@ -3925,7 +4105,7 @@ describe("LocationSearch UI", () => {
       );
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(host.querySelector(".search-result__label")?.textContent).toBe(
+      expect(takenPlace(host)).toBe(
         "E14",
       );
 
@@ -3952,7 +4132,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -4032,7 +4212,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -4048,7 +4228,7 @@ describe("LocationSearch UI", () => {
     );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "The O2",
     );
 
@@ -4075,7 +4255,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -4092,7 +4272,6 @@ describe("LocationSearch UI", () => {
     expect(document.activeElement).toBe(initialActionBtn);
 
     search.updateContext({
-      coupleMode: false,
       localPlaces: buildLocalPlaces([]),
     });
     const emptyActionBtn = host.querySelector<HTMLButtonElement>(
@@ -4116,7 +4295,7 @@ describe("LocationSearch UI", () => {
         nearestStationMins: 0,
       },
     ]);
-    search.updateContext({ coupleMode: false, localPlaces: angelPlaces });
+    search.updateContext({ localPlaces: angelPlaces });
     expect(placeItems(host)).toHaveLength(1);
     const withLocalActionBtn = host.querySelector<HTMLButtonElement>(
       ".search-remote-action",
@@ -4134,7 +4313,6 @@ describe("LocationSearch UI", () => {
 
     // Clicking .search-remote-action from 0 local results also returns focus to input.
     search.updateContext({
-      coupleMode: false,
       localPlaces: buildLocalPlaces([]),
     });
     input.value = "Shoreditch";
@@ -4151,10 +4329,10 @@ describe("LocationSearch UI", () => {
     search.dispose();
   });
 
-  it("inspects highlighted The O2 on Enter after outcode 503 and resets Enter to Nominatim when updateContext removes the highlighted station", async () => {
+  it("takes a lone answer after outcode 503 and resets Enter to Nominatim when updateContext removes the highlighted station", async () => {
     vi.useFakeTimers();
 
-    // (a) O2 -> postcodes.io 503 -> click OSM -> The O2 highlighted -> Enter inspects The O2.
+    // (a) O2 -> postcodes.io 503 -> click OSM -> The O2 taken, as the only answer.
     {
       const onInspectPlace = vi.fn();
       const fetchMock = vi.fn(async (input: string | URL | Request) => {
@@ -4178,7 +4356,7 @@ describe("LocationSearch UI", () => {
       document.body.appendChild(host);
       const search = createLocationSearch(
         host,
-        { onInspectPlace, onSetWorkplace: vi.fn() },
+        { onInspectPlace },
         { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
       );
 
@@ -4192,72 +4370,66 @@ describe("LocationSearch UI", () => {
       host.querySelector<HTMLButtonElement>(".search-remote-action")!.click();
       await flushMicrotasks();
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(placeItems(host)[0]?.classList.contains("is-active")).toBe(true);
-
-      input.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-      );
-      expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(onInspectPlace).toHaveBeenCalledWith(
         expect.objectContaining({ label: "The O2", source: "area" }),
       );
 
       search.dispose();
-      resetNominatimRateLimitForTests();
+      resetRateLimitsForTests();
     }
 
     // (b) updateContext removing the highlighted station resets activeIndex so Enter triggers Nominatim and restores the Enter badge.
     {
       const onInspectPlace = vi.fn();
       const fetchMock = vi.fn(async (input: string | URL | Request) => {
-        expect(String(input)).toBe(nominatimUrl("Angel"));
+        expect(String(input)).toBe(nominatimUrl("Park Street"));
         return jsonResponse([
           {
             place_id: 515,
             lat: "51.5322",
             lon: "-0.1058",
-            name: "Angel Islington",
+            name: "Park Street, Islington",
             address: { suburb: "Islington", city: "London" },
           },
         ]);
       });
 
-      const angelHex = latLngToCell(51.5322, -0.1058, 9);
-      const angelRoadHex = latLngToCell(51.6122, -0.0488, 9);
+      const parkHex = latLngToCell(51.5322, -0.1058, 9);
+      const eastHex = latLngToCell(51.6122, -0.0488, 9);
       const bothStations = buildLocalPlaces([
         {
-          h3Index: angelHex,
+          h3Index: parkHex,
           scheduledMins: 18,
           p50Mins: 20,
           p90Mins: 24,
           medianRentGbp: 2500,
           medianPriceKGbp: 700,
-          nearestStationId: "stn-angel",
-          nearestStationName: "Angel",
+          nearestStationId: "stn-park-street",
+          nearestStationName: "Park Street",
           nearestStationMins: 0,
         },
         {
-          h3Index: angelRoadHex,
+          h3Index: eastHex,
           scheduledMins: 28,
           p50Mins: 30,
           p90Mins: 35,
           medianRentGbp: 1800,
           medianPriceKGbp: 450,
-          nearestStationId: "stn-angel-road",
-          nearestStationName: "Angel Road",
+          nearestStationId: "stn-park-street-east",
+          nearestStationName: "Park Street East",
           nearestStationMins: 0,
         },
       ]);
-      const onlyAngel = buildLocalPlaces([
+      const onlyPark = buildLocalPlaces([
         {
-          h3Index: angelHex,
+          h3Index: parkHex,
           scheduledMins: 18,
           p50Mins: 20,
           p90Mins: 24,
           medianRentGbp: 2500,
           medianPriceKGbp: 700,
-          nearestStationId: "stn-angel",
-          nearestStationName: "Angel",
+          nearestStationId: "stn-park-street",
+          nearestStationName: "Park Street",
           nearestStationMins: 0,
         },
       ]);
@@ -4266,20 +4438,21 @@ describe("LocationSearch UI", () => {
       document.body.appendChild(host);
       const search = createLocationSearch(
         host,
-        { onInspectPlace, onSetWorkplace: vi.fn() },
+        { onInspectPlace },
         { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
       );
-      search.updateContext({ coupleMode: false, localPlaces: bothStations });
+      search.updateContext({ localPlaces: bothStations });
 
       const input = host.querySelector<HTMLInputElement>(".search-input")!;
       const enterHint = () =>
         host.querySelector(".search-result--remote .search-result__actions");
 
-      input.value = "Angel";
+      // A street so named is likelier than the station, so Enter searches.
+      input.value = "Park Street";
       input.dispatchEvent(new Event("input", { bubbles: true }));
       expect(enterHint()?.textContent).toBe("Enter");
 
-      // Highlight Angel Road (row 1); Enter hint hides.
+      // Highlight Park Street East (row 1); Enter hint hides.
       input.dispatchEvent(
         new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
       );
@@ -4289,13 +4462,13 @@ describe("LocationSearch UI", () => {
       expect(placeItems(host)[1]?.getAttribute("aria-selected")).toBe("true");
       expect(enterHint()).toBeNull();
 
-      // Remove Angel Road via updateContext -> activeIndex resets to -1 and Enter hint reappears.
-      search.updateContext({ coupleMode: false, localPlaces: onlyAngel });
+      // Remove Park Street East via updateContext -> activeIndex resets to -1 and Enter hint reappears.
+      search.updateContext({ localPlaces: onlyPark });
       expect(placeItems(host)).toHaveLength(1);
       expect(placeItems(host)[0]?.getAttribute("aria-selected")).toBe("false");
       expect(enterHint()?.textContent).toBe("Enter");
 
-      // Pressing Enter now cleanly submits Nominatim instead of inspecting Angel.
+      // Pressing Enter now cleanly submits Nominatim instead of inspecting Park Street.
       input.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
       );
@@ -4306,7 +4479,7 @@ describe("LocationSearch UI", () => {
       expect(
         placeItems(host)[1]?.querySelector(".search-result__label")
           ?.textContent,
-      ).toBe("Angel Islington");
+      ).toBe("Park Street, Islington");
 
       search.dispose();
     }
@@ -4352,7 +4525,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { nominatimMinIntervalMs: 0, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -4365,7 +4538,7 @@ describe("LocationSearch UI", () => {
     );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "South Bank West",
     );
 
@@ -4376,7 +4549,7 @@ describe("LocationSearch UI", () => {
     );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "Thamesmead East",
     );
 
@@ -4388,7 +4561,7 @@ describe("LocationSearch UI", () => {
     );
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(host.querySelector(".search-result__label")?.textContent).toBe(
+    expect(takenPlace(host)).toBe(
       "Caf\u00e9 Soho",
     );
 
@@ -4424,17 +4597,17 @@ describe("LocationSearch UI", () => {
 
     const searchA = createLocationSearch(
       hostA,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
     );
     const searchB = createLocationSearch(
       hostB,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
     );
     const searchC = createLocationSearch(
       hostC,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -4487,7 +4660,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace: vi.fn(), onSetWorkplace: vi.fn() },
+      { onInspectPlace: vi.fn() },
       { fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -4538,7 +4711,7 @@ describe("LocationSearch UI", () => {
     document.body.appendChild(host);
     const search = createLocationSearch(
       host,
-      { onInspectPlace, onSetWorkplace: vi.fn() },
+      { onInspectPlace },
       { debounceMs: 50, fetchImpl: fetchMock as typeof fetch },
     );
 
@@ -4555,9 +4728,8 @@ describe("LocationSearch UI", () => {
     host.querySelector<HTMLButtonElement>(".search-remote-action")!.click();
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(
-      placeItems(host)[0]?.querySelector(".search-result__label")?.textContent,
-    ).toBe("The O2");
+    expect(takenPlace(host)).toBe("The O2");
+    onInspectPlace.mockClear();
 
     await vi.advanceTimersByTimeAsync(1000);
 

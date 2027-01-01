@@ -29,7 +29,7 @@ Time for the simulated days only, for a trip to work with buses. The engine's ow
 | **64 days side by side, 1 byte for each** | **About 130 ms** |
 
 - **Fewer steps weren't enough.** Eight days at once halved the steps, and 50 cut them to about a fifth, but both moved so much memory that they took longer.
-- **Single bytes made the difference.** Times are counted from the soonest arrival at work, so they nearly always fit in a byte. 64 days then fill one cache line, the block of memory that a typical processor loads at once. If arrivals are over four hours apart, the engine makes a second pass for the later ones.
+- **Single bytes made the difference.** Times are counted from the soonest arrival at work, so they nearly always fit in a byte. The processor then compares 16 days at once instead of 8, and moves half as much memory as with 2 bytes each. If arrivals are over four hours apart, the engine makes a second pass for the later ones.
 - **Lists by minute helped too.** Keeping the trains due each minute together, instead of linking them across memory, took the time from 168 to 137 ms.
 - **Smaller passes were slower.** An early version took 165 ms with 64 days a pass, 220 with 32 and 235 with 16.
 
@@ -57,7 +57,7 @@ A whole search in WebAssembly:
 ## What This Doesn't Show
 
 - **Phones weren't timed.** They should gain too, but a smaller cache or slower memory could change by how much.
-- **Older browsers lose the real map.** Without SIMD the engine can't start, so they show the demo. How many visitors that affects isn't known.
+- **Older browsers lose the real map.** Without SIMD the engine can't start, so the page asks for an update. How many visitors that affects isn't known.
 - **More days might now be worth it.** A rail search could use 128 days in the same two passes as 100. That would change the figures, so it wasn't done here.
 
 The ideas that lost aren't in this repository, as nothing uses them.

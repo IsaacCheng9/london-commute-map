@@ -1,19 +1,22 @@
 /** Open an area, load its details, and say what they show. */
 import { cellToLatLng } from "h3-js";
 import { lacksAspect } from "../map/areaAspects";
+import { findAllowedAreas, lacksTotals } from "../map/areaLimits";
 import { meetsOtherLimits } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { findSimilarAreas, type SimilarAreas } from "../map/similarAreas";
 import {
-  MAX_COMPARED_HEXES,
+  areBusesComing,
   cleanQuickTripName,
   type AppState,
 } from "../state/appState";
 import type { FlatStore } from "../state/flats";
+import { nameArea, namePlace } from "../ui/areaName";
 import type { AnswerLimits } from "../ui/areaDetails/answerText";
 import type { HomeView } from "../ui/homeComparison";
 import type { CompareState } from "../ui/areaDetails/header";
 import { createAreaPanel, type AreaActions } from "../ui/areaDetails/panel";
+import type { Steps } from "../ui/areaDetails/steps";
 import { getKnownTiming, getTiming } from "../ui/trainFrequency";
 import type { TravelOptions } from "../ui/travelMenus";
 import type { RideTiming } from "../worker/rideTiming";
@@ -47,9 +50,14 @@ import type { PhoneBar, PhoneChip } from "./phoneBar";
 import { withCurrentPlaces } from "./quickTrips";
 import { getRouteRequest } from "./routeRequest";
 import type { SavedFlats } from "./savedFlats";
+import { share } from "./share";
 import type { LineStatuses } from "./statusPills";
 import { state, type SetState } from "./store";
-import { isCompactViewport, isMobileViewport } from "./viewport";
+import {
+  getMaxCompared,
+  isCompactViewport,
+  isMobileViewport,
+} from "./viewport";
 
 /** Longer than most details take, so that few areas are drawn twice. */
 const EARLY_DETAILS_MS = 50;
@@ -60,6 +68,10 @@ const SIMILAR_DELAY_MS = 200;
 /** Everything that an open area's details show. */
 export interface AreaDetailsView {
   readonly details: HexExplanation;
+  /** The name that Top areas uses, or nothing if the map has none. */
+  readonly areaName?: string;
+  /** Left out unless the list of Top areas is in use and has this area. */
+  readonly steps?: Steps;
   readonly mode: ReliabilityMode;
   /** Marked as chosen at once, while the rest waits for new details. */
   readonly chosenMode: ReliabilityMode;
@@ -111,6 +123,7 @@ const PARTS = {
   people: "people",
   similar: "similar",
   quickTrips: "details",
+  steps: "steps",
 } as const satisfies Record<string, keyof AreaDetailsView>;
 export type DetailsPart = keyof typeof PARTS;
 
@@ -177,6 +190,8 @@ export interface AreaDetailsNeeds {
   readonly setHome: ReturnType<typeof createHome>["setHome"];
   readonly editHome: () => void;
   readonly onExpandChange: AreaActions["onExpandChange"];
+  readonly getSteps: () => Steps | undefined;
+  readonly onStep: AreaActions["onStep"];
   readonly getLineStatuses: () => LineStatuses | undefined;
   readonly focusShownPanel: () => void;
   readonly refreshControlPanel: () => void;
@@ -207,6 +222,8 @@ export function createAreaDetails({
   setHome,
   editHome,
   onExpandChange,
+  getSteps,
+  onStep,
   getLineStatuses,
   focusShownPanel,
   refreshControlPanel,
@@ -239,6 +256,7 @@ export function createAreaDetails({
     onClose: () => closeInspector(),
     onExpandChange,
     onToggleCompare: (h3Index) => comparedAreas.toggleComparedHex(h3Index),
+    onShare: () => share("area"),
     onModeChange: changeMode,
     onSetHome: (h3Index, name) => {
       const [lat, lng] = cellToLatLng(h3Index);
@@ -259,6 +277,7 @@ export function createAreaDetails({
       flyTo(lng, lat, 12);
       void selectHex(h3Index, { focusInspectorClose: true });
     },
+    onStep,
   });
 
   function hideCard(): void {
@@ -399,7 +418,8 @@ export function createAreaDetails({
   async function findSimilar(): Promise<void> {
     const { selectedHexId, areaFigures } = state;
     // The limits are checked again once what these wait for arrives.
-    const isWaiting = totals.awaitsExtras() || totals.areasPending();
+    const isWaiting =
+      totals.awaitsExtras() || totals.areasPending() || areBusesComing(state);
     if (!areaFigures || isWaiting || lacksSimilar()) return;
     if (!view || !hasCurrentDetails() || awaitsWorker(view.details)) return;
     const from = getSimilarInputs();
@@ -448,15 +468,28 @@ export function createAreaDetails({
       : null;
   }
 
-  /** Return the limits, with whether the map greys an area out for others. */
+  /** Return the limits, with whether the map fades an area for others. */
   function getLimits(h3Index: string): AnswerLimits {
     const { maxCutoffMins, maxRentGbp, maxCrimePer1k, hasCrime } = state;
+    const { areaFigures, areaLimits, schoolKey } = state;
     const cell = state.cells.find((cell) => cell.h3Index === h3Index);
-    const { allowedAreas } = totals;
+    const maxTotalGbp = lacksTotals(areaFigures) ? undefined : areaLimits.maxTotal;
+    // The details say on their own how the total compares with its limit.
+    const allowedAreas =
+      maxTotalGbp === undefined
+        ? totals.allowedAreas
+        : findAllowedAreas(areaFigures, { ...areaLimits, maxTotal: undefined }, schoolKey);
     const fitsOthers =
       !cell || meetsOtherLimits(cell, { maxCrimePer1k, hasCrime, allowedAreas });
     const pending = totals.awaitsExtras() || totals.areasPending();
-    return { maxCutoffMins, maxRentGbp, fitsOthers, pending };
+    return {
+      maxCutoffMins,
+      maxRentGbp,
+      maxTotalGbp,
+      fitsOthers,
+      pending,
+      addingBuses: areBusesComing(state),
+    };
   }
 
   /** Work out what to draw, or return null to leave the card as it is. */
@@ -464,8 +497,13 @@ export function createAreaDetails({
     if (!details || !state.resolvedPinA) {
       return null;
     }
+    const { h3Index } = details;
     return {
       details,
+      areaName:
+        nameArea(state.cells.find((cell) => cell.h3Index === h3Index)) ??
+        namePlace(h3Index, details.bestStationName),
+      steps: getSteps(),
       mode: state.mode,
       chosenMode: state.mode,
       trip: state.trip,
@@ -480,7 +518,7 @@ export function createAreaDetails({
       compare: {
         pinned: state.comparedHexIds.includes(details.h3Index),
         count: state.comparedHexIds.length,
-        max: MAX_COMPARED_HEXES,
+        max: getMaxCompared(),
       },
       limits: getLimits(details.h3Index),
       lineStatuses: getLineStatuses(),
@@ -526,15 +564,18 @@ export function createAreaDetails({
   /** Change one thing in the area details, as the rest may still load. */
   function updateDetails(only: DetailsPart): void {
     const isTrips = only === "quickTrips";
+    // Adding buses leaves the old times up for a moment, so don't check those.
+    const isOldTime = only === "limits" && !view?.details.loading;
     // Old details stay as they were, and new ones will have every change.
-    if (!view || oldTimer || (isTrips && !state.explanation)) return;
+    if (!view || oldTimer) return;
+    if (!state.explanation && (isTrips || isOldTime)) return;
     // New limits and prices change these, and late figures make way for them.
-    if (only !== "similar") loadSimilar();
+    if (only !== "similar" && only !== "steps") loadSimilar();
     const next = getNextView(isTrips ? undefined : view.details);
-    // The map is drawn for more than its limits, and often while dragging.
+    // The map is drawn for more than these, and often while dragging.
     const isSame =
-      only === "limits" &&
-      JSON.stringify(next?.limits) === JSON.stringify(view.limits);
+      (only === "limits" || only === "steps") &&
+      JSON.stringify(next?.[only]) === JSON.stringify(view[only]);
     if (next && !isSame) draw({ ...view, [PARTS[only]]: next[PARTS[only]] });
   }
 
@@ -794,7 +835,7 @@ export function createAreaDetails({
         void selectHex(state.selectedHexId, deferredFocusOptions);
       } else {
         hideSelected();
-        if (!(state.busesLoading && state.includeBuses)) {
+        if (!areBusesComing(state)) {
           clearSelected();
           refreshControlPanel();
         }
@@ -805,7 +846,16 @@ export function createAreaDetails({
     return explainingSelected;
   }
 
+  /** Open an area from an earlier step. */
+  function openAgain(h3Index: string): void {
+    if (!state.loading) return void selectHex(h3Index);
+    // The new map opens it, or closes it if it has gone.
+    setState({ selectedHexId: h3Index, explanation: null });
+    mapController.setSelectedHex(h3Index);
+  }
+
   return {
+    openAgain,
     /** Return everything that the card shows, or null while it is hidden. */
     getView: (): AreaDetailsView | null => view,
     /** Whether the card is on screen, even with old details. */

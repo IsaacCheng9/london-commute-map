@@ -676,7 +676,8 @@ describe("TflStatusControl", () => {
       dispose: notices.dispose,
       update(status: TflStatusSnapshot | null, suppressed = false): void {
         notices.update({
-          isDemo: false,
+          notices: [],
+          news: [],
           gap: { label: "Tube only", detail: "No trains." },
           status,
           isStatusHidden: suppressed,

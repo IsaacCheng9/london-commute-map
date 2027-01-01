@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_RENT_UNCAPPED_GBP } from "../src/map/hexLayer";
-import { airConditioningNote } from "../src/ui/airConditioning";
 import {
   createComparisonPanel,
   type ComparisonPanelViewState,
 } from "../src/ui/comparison/panel";
-import { crowdingNote } from "../src/ui/crowding";
-import { lineNote, notes } from "../src/ui/figureInfo";
-import { TestCard as HexInspectorCard } from "./areaCard";
+import { notes } from "../src/ui/figureInfo";
+import { TestCard as HexInspectorCard, readFact, readNote } from "./areaCard";
 import { formatFrequency, getTiming, setRideSource } from "../src/ui/trainFrequency";
 import {
   pickRide,
@@ -512,7 +510,6 @@ describe("figures in the panels", () => {
     degradationDriver: "",
     reliabilityNotice: "",
   } as unknown as HexExplanation;
-  const usualNote = `${lineNote(["national_rail"])}\n\n${crowdingNote}\n\n${airConditioningNote}`;
   /** Make an area whose rides board at stop 0, then 1, and so on. */
   const asking = (
     ...places: Omit<RidesRequest["rides"][number], "args">[]
@@ -555,12 +552,13 @@ describe("figures in the panels", () => {
       });
     };
     open(explanation);
-    const find = (selector: string) =>
-      container.querySelector(`[data-section="journey"] ${selector}`);
+    const find = (selector: string) => container.querySelector(selector)?.textContent;
     return {
       open,
-      line: () => find(".fold__frequency")?.textContent,
-      note: () => find(".figure-info")?.getAttribute("aria-description"),
+      line: () => find('[data-section="journey"] .fold__frequency'),
+      fact: () => readFact(container, "frequency"),
+      note: () => readNote(container, "How often"),
+      commute: () => find('[data-section="commute"] > summary > .fold__value'),
     };
   }
 
@@ -568,15 +566,13 @@ describe("figures in the panels", () => {
     const source = vi.fn(async () => halfHourly);
     setRideSource(source);
     const area = asking();
-    const { open, line, note } = openDetails(area);
-    expect([line(), note()]).toEqual(["\u2026", usualNote]);
+    const { open, line, fact, note, commute } = openDetails(area);
+    expect([line(), fact(), commute()]).toEqual(["\u2026", ["\u2026"], ""]);
     await settle();
     expect(line()).toBe("Every 30 min \u00b7 27 min later if missed");
-    expect(note()).toBe(`${notes.frequency}\n\n${usualNote}`);
-    document
-      .querySelector<HTMLElement>('[data-section="journey"] .figure-info')!
-      .focus();
-    expect(document.querySelector("#figure-tip")!.textContent).toBe(note());
+    expect(fact()).toEqual(["Every 30 min", "27 min later if missed"]);
+    expect(commute()).toBe("Every 30 min");
+    expect(note()).toBe(notes.frequency);
     // Drawing the same details again must neither ask nor add twice.
     open(area);
     await settle();
@@ -613,14 +609,25 @@ describe("figures in the panels", () => {
     expect(line()).toBe(text);
   });
 
+  it("keeps a second line only for a ride that will have one", async () => {
+    setRideSource(async () => tube);
+    const [alone, named] = [openDetails(asking()), openDetails(asking({ to: "Hub" }))];
+    expect([alone.fact(), named.fact()]).toEqual([["\u2026"], ["\u2026", "\u00a0"]]);
+    await settle();
+    expect([alone.fact(), named.fact()]).toEqual([
+      ["Every 2\u20133 min"],
+      ["Every 2\u20133 min", "To Hub"],
+    ]);
+  });
+
   it("leaves neither a line nor a note without figures", async () => {
     const source = vi.fn(async () => []);
     setRideSource(source);
-    const { open, line, note } = openDetails(asking());
+    const { open, line, fact, commute } = openDetails(asking());
     await settle();
-    expect([line(), note()]).toEqual([undefined, usualNote]);
+    expect([line(), fact(), commute()]).toEqual([undefined, undefined, ""]);
     open(exp);
-    expect([line(), note()]).toEqual([undefined, usualNote]);
+    expect([line(), fact(), commute()]).toEqual([undefined, undefined, ""]);
     expect(source).toHaveBeenCalledOnce();
   });
 

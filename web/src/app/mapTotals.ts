@@ -4,6 +4,7 @@ import { findAllowedAreas, lacksTotals } from "../map/areaLimits";
 import { buildHexProperties } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import type { AppState } from "../state/appState";
+import { hasChangedLimits } from "../ui/mapKey";
 import { getAreaTotals } from "../ui/monthlyCost";
 import type { ShortlistPanel } from "../ui/topAreas/panel";
 import {
@@ -32,7 +33,7 @@ export interface MapTotalsNeeds {
     "setHexData" | "setOverlayMode"
   >;
   readonly areExtrasLoading: () => boolean;
-  readonly isChartShown: () => boolean;
+  readonly isListOpen: () => boolean;
   readonly updateChart: ShortlistPanel["updateChart"];
   readonly refreshControlPanel: () => void;
   /** Check an open area against the limits again. */
@@ -52,7 +53,7 @@ export function createMapTotals({
   workerClient,
   mapController,
   areExtrasLoading,
-  isChartShown,
+  isListOpen,
   updateChart,
   refreshControlPanel,
   refreshLimits,
@@ -63,6 +64,8 @@ export function createMapTotals({
   let totalsDrawn = false;
   let drawnMode = state.mode;
   let lacksFigures = false;
+  let hasOutside = false;
+  let isOutlined = false;
   let oldTotalsTimer: number | undefined;
   let travelSeq = 0;
   /** The latest prices asked for, which the map and open details share. */
@@ -178,15 +181,15 @@ export function createMapTotals({
   }
 
   /**
-   * Price travel for every area, but only while a limit, the map colours or the
-   * ranking needs it. Return undefined if it does not, or if the settings
-   * change before the answer arrives.
+   * Price travel for every area, but only while a limit, the map colours, Top
+   * areas or its ranking needs it. Return undefined if it does not, or if the
+   * settings change before the answer arrives.
    */
   async function loadAreaTravel(): Promise<AreaTravel | undefined> {
     const needed =
       state.areaLimits.maxTotal !== undefined ||
       state.overlayMode === "total" ||
-      isChartShown() ||
+      isListOpen() ||
       state.shortlistSort === "total";
     if (!needed || !state.areaFigures?.councilTaxBandDGbp) return undefined;
     const seq = ++travelSeq;
@@ -238,12 +241,14 @@ export function createMapTotals({
       schoolKey: findSchoolKey(areaFigures?.schoolWalkMins, schoolKey),
     });
     lacksFigures = hexes.some(
-      ({ aspect, activeMins, withinBudget }) =>
-        aspect === -1 && activeMins >= 0 && withinBudget,
+      ({ aspect, activeMins }) => aspect === -1 && activeMins >= 0,
     );
+    hasOutside = hexes.some(({ fits, activeMins }) => !fits && activeMins >= 0);
+    // The line is busy round the many areas that fit the usual limits.
+    isOutlined = hasChangedLimits(state) && hexes.some(({ fits }) => fits);
     totalsDrawn = areaTotals !== null;
     drawnMode = state.mode;
-    mapController.setHexData(hexes);
+    mapController.setHexData(hexes, isOutlined);
     updateChart({ ...state, hexes });
     refreshLimits();
     refreshControlPanel();
@@ -267,6 +272,14 @@ export function createMapTotals({
     /** Whether the map colours an area whose aspect is not known. */
     get lacksFigures(): boolean {
       return lacksFigures;
+    },
+    /** Whether the map shows an area in a paler colour. */
+    get hasOutside(): boolean {
+      return hasOutside;
+    },
+    /** Whether the map has a line round the areas that fit. */
+    get isOutlined(): boolean {
+      return isOutlined;
     },
     update,
     areasPending,

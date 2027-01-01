@@ -72,6 +72,28 @@ function answer(
 }
 
 describe("the answer above an area's figures", () => {
+  it("doesn't judge a time that may change, or one that is made up", () => {
+    const adding = { limits: { ...limits, addingBuses: true } };
+    for (const p90Mins of [35, 90]) {
+      const { root, limits } = answer({ p90Mins }, adding);
+      expect(limits).toBe("Adding buses\u2026 times may change");
+      expect(root.querySelector(".is-met, .is-missed")).toBeNull();
+    }
+    expect(answer({}, { engineSource: "demo" }).limits).toBeUndefined();
+  });
+
+  it("names an area without a route after its borough", () => {
+    const none = { bestStationName: undefined, walkMins: undefined };
+    const read = (neighbourhood: HexExplanation["neighbourhood"]) => {
+      const { root } = answer({ ...none, neighbourhood });
+      return ["title", "area"].map(
+        (name) => root.querySelector(`.inspector-card__${name}`)?.textContent,
+      );
+    };
+    expect(read({ boroughName: "Dartford", outcode: "DA2" })).toEqual(["Dartford", "DA2"]);
+    expect(read(undefined)).toEqual(["No route available", undefined]);
+  });
+
   it.each<[string, string, Partial<HexExplanation>, Partial<AreaDetailsView>]>([
     ["a usual area", "30 min to Bank on a typical day, 35 min on a bad day.", {}, {}],
     [
@@ -240,9 +262,9 @@ describe("the answer above an area's figures", () => {
       { medianRent1BedGbp: 0, medianRentGbp: 0 },
       { maxRentGbp: 1400 },
     ],
-    ["Greyed out on the map by your other limits.", {}, { fitsOthers: false }],
+    ["Outside your other limits.", {}, { fitsOthers: false }],
     [
-      "5 min over your 30 min limit on a bad day. \u00a335 over your \u00a31,400 rent limit. Greyed out on the map by your other limits.",
+      "5 min over your 30 min limit on a bad day. \u00a335 over your \u00a31,400 rent limit. Outside your other limits.",
       {},
       { maxCutoffMins: 30, maxRentGbp: 1400, fitsOthers: false },
     ],
@@ -250,6 +272,52 @@ describe("the answer above an area's figures", () => {
     const shown = answer(details, { limits: { ...limits, ...missed } });
     expect(shown.limits).toBe(text);
     expect(shown.isMissed).toBe(true);
+  });
+
+  it("compares the total with its limit", () => {
+    const against = (
+      maxTotalGbp: number,
+      others: Partial<AreaDetailsView["limits"]> = {},
+      details: Partial<HexExplanation> = {},
+    ) => {
+      const shown = answer(details, { limits: { ...limits, maxTotalGbp, ...others } });
+      return [shown.limits, shown.isMissed];
+    };
+    const shownTotal = answer().cost!.match(/\u00a3([\d,]+)/)![1]!;
+    const total = Number(shownTotal.replace(",", ""));
+    const commute = "Within your 60 min limit on a bad day";
+    expect(against(total)).toEqual([
+      `${commute}, and your \u00a3${shownTotal} total limit.`,
+      false,
+    ]);
+    expect(against(1500)).toEqual([
+      `\u00a3${total - 1500} over your \u00a31,500 total limit.`,
+      true,
+    ]);
+    expect(against(3000, { maxRentGbp: 1500 })).toEqual([
+      `${commute}, your \u00a31,500 rent limit, and your \u00a33,000 total limit.`,
+      false,
+    ]);
+    // An area with a rent but no total is neither within nor over the limit.
+    expect(against(1500, {}, { neighbourhood: {} })).toEqual([
+      "No total to check against your \u00a31,500 total limit.",
+      true,
+    ]);
+    for (const maxTotalGbp of [1500, 3000]) {
+      expect(against(maxTotalGbp, { pending: true })).toEqual(["\u00a0", false]);
+    }
+  });
+
+  it("looks for homes at what a total limit leaves for rent", () => {
+    const shown = answer(
+      { neighbourhood: { councilTaxBandDGbp: 2388, outcode: "E10" } },
+      { limits: { ...limits, maxTotalGbp: 1500 } },
+    );
+    const total = Number(shown.cost!.match(/\u00a3([\d,]+)/)![1]!.replace(",", ""));
+    const left = 1500 - (total - leyton.medianRent1BedGbp!);
+    expect(left).toBeGreaterThan(1000);
+    const zoopla = shown.root.querySelectorAll<HTMLAnchorElement>(".listing-pill")[1]!;
+    expect(zoopla.href).toContain(`price_max=${Math.floor(left / 100) * 100}`);
   });
 
   it("says nothing about the limits while the figures for one arrive", () => {

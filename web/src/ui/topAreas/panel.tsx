@@ -8,13 +8,15 @@
 import { createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { isShown } from "../../app/viewport";
+import { canDockList, isShown } from "../../app/viewport";
 import type {
-  AreaFigures,
+  EngineSource,
   HexCommuteCell,
   MaxChanges,
   RentBedroomBand,
 } from "../../worker/types";
+import type { ListedArea, Steps } from "../areaDetails/steps";
+import { formatLabel, labelArea } from "../areaName";
 import { classNames } from "../classNames";
 import type {
   ComparisonPanelViewState,
@@ -44,13 +46,15 @@ export interface ShortlistPanelHandlers {
   readonly onSelectArea: (area: ShortlistArea) => void;
   /** Open an area picked on the chart, which can be any on the map. */
   readonly onSelectHex: (h3Index: string) => void;
+  /** Number the listed areas on the map, or none once the list is closed. */
+  readonly onNumber: (hexIds: readonly string[]) => void;
   readonly onSortChange: (sortBy: ShortlistSortBy) => void;
   readonly onWeightsChange: (weights: ShortlistWeights) => void;
   readonly onLoosen: (settings: LooserLimit["settings"]) => void;
   readonly onMaxCrimeChange: (maxCrimePer1k: number | null) => void;
   readonly onExpandChange: (expanded: boolean) => void;
-  /** Ask for totals, as nothing prices areas until the chart is on screen. */
-  readonly onShowChart: () => void;
+  /** Ask for totals, as nothing may have needed them while this was closed. */
+  readonly onNeedTotals: () => void;
   /** Restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus: () => boolean;
   /** Return what is known so far about areas to set side by side. */
@@ -72,8 +76,6 @@ export interface ShortlistPanelViewState
   readonly hasCrime: boolean;
   readonly sortBy: ShortlistSortBy;
   readonly weights: ShortlistWeights;
-  /** Missing while their file loads, and null if it could not. */
-  readonly areaFigures?: AreaFigures | null;
   readonly maxChanges: MaxChanges;
   /** What would bring areas back, if no area fits and it is worked out. */
   readonly looser?: LooserLimits;
@@ -81,6 +83,9 @@ export interface ShortlistPanelViewState
   readonly totalsUnavailable?: boolean;
   /** Describe the area limits when any apply. */
   readonly areaLimitsLabel?: string;
+  /** Whether the times may still change, and so which areas fit. */
+  readonly addingBuses?: boolean;
+  readonly engineSource?: EngineSource;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
   /** Daily parking price, while driving is on. */
@@ -114,7 +119,10 @@ export function createShortlistPanel(
   let figures: ChartFigures | undefined;
   let isExpanded = false;
   let isLarge = false;
+  /** Whether the list only closed to make way for one of its areas. */
+  let isStepping = false;
   let shownTable = "";
+  let shownPlace = "";
   let isChart = false;
   let isTuning = false;
   let listTop = 0;
@@ -139,14 +147,38 @@ export function createShortlistPanel(
     },
     onToggleLarge: () => setLarge(!isLarge),
     onPickArea(area) {
-      collapse(true);
+      makeWay();
       handlers.onSelectArea(area);
     },
-    onPickHex(h3Index) {
-      collapse(true);
-      handlers.onSelectHex(h3Index);
-    },
+    onPickHex: pickHex,
   };
+
+  function pickHex(h3Index: string): void {
+    makeWay();
+    handlers.onSelectHex(h3Index);
+  }
+
+  /** Move beside the details of an area, or close if there is no room. */
+  function makeWay(): void {
+    if (isLarge) setLarge(false);
+    if (canDockList()) return;
+    collapse(true);
+    isStepping = true;
+  }
+
+  /** Return the areas in the list or under the chart, whichever is chosen. */
+  function getListed(): readonly ListedArea[] {
+    if (view?.mapPickActive || !(isExpanded || isStepping)) return [];
+    return isChart
+      ? (figures?.deals ?? []).map((deal) => ({
+          hexId: deal.h3Index,
+          name: formatLabel(labelArea(deal.h3Index, deal.station)),
+        }))
+      : areas.map(({ hexId, stationName }) => ({
+          hexId,
+          name: formatLabel(labelArea(hexId, stationName)),
+        }));
+  }
 
   /**
    * Draw the latest view before returning. The app redraws its panels, then
@@ -186,6 +218,15 @@ export function createShortlistPanel(
     // Chrome goes to the top if the focused row goes, or follows a row to its
     // new rank.
     if (list?.clientHeight) list.scrollTop = listTop;
+    handlers.onNumber(getListed().map(({ hexId }) => hexId));
+    const place = `${view.selectedHexId} ${view.inspectorOpen}`;
+    if (place !== shownPlace) {
+      shownPlace = place;
+      // The list can lose height as it moves, or a number can be pressed.
+      container
+        .querySelectorAll(".shortlist-row.is-selected")
+        .forEach((row) => row.scrollIntoView?.({ block: "nearest" }));
+    }
     if (shownTable === tableIds.join()) return;
     shownTable = tableIds.join();
     if (shownTable) handlers.onTableChange();
@@ -216,7 +257,7 @@ export function createShortlistPanel(
 
   const hasFocus = () => container.contains(document.activeElement);
 
-  const isChartShown = () => isChart && isExpanded;
+  const isChartShown = () => isChart && (isExpanded || isStepping);
 
   /** Catch up with the map, which the chart ignores while it is hidden. */
   function refreshFigures(): void {
@@ -227,7 +268,6 @@ export function createShortlistPanel(
   function drawChosen(): void {
     refreshFigures();
     draw();
-    if (isChartShown()) handlers.onShowChart();
   }
 
   function expand(): void {
@@ -236,9 +276,11 @@ export function createShortlistPanel(
     draw();
     handlers.onExpandChange(true);
     if (isChart) drawChosen();
+    handlers.onNeedTotals();
   }
 
   function collapse(shouldRestoreFocus = false): void {
+    isStepping = false;
     if (!isExpanded) return;
     isExpanded = false;
     isLarge = false;
@@ -251,10 +293,12 @@ export function createShortlistPanel(
 
   // Listen from the start, to hear Escape before the area details behind this.
   function closeOnEscape(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !isExpanded) return;
+    // Leave the key to what hides the list, such as expanded details.
+    const drawer = container.querySelector(".shortlist-drawer")!;
     if (
-      event.key !== "Escape" ||
-      !isExpanded ||
-      getComputedStyle(container).display === "none"
+      getComputedStyle(container).display === "none" ||
+      getComputedStyle(drawer).visibility === "hidden"
     ) {
       return;
     }
@@ -268,6 +312,7 @@ export function createShortlistPanel(
   return {
     update(next: ShortlistPanelViewState): void {
       view = next;
+      if (next.selectedHexId === null) isStepping = false;
       areas = buildTopAreasShortlist(next.cells, next);
       // Totals take a moment after a change in the table's own menus, so keep
       // it, and with it the reader's place, until the new ranking is known.
@@ -289,8 +334,20 @@ export function createShortlistPanel(
     refreshTable(): void {
       if (shownTable) draw();
     },
-    /** Whether the chart is on screen, so that it needs totals. */
-    isChartShown,
+    pickHex,
+    /** Return the open area's place in the list while the list is in use. */
+    getSteps(): Steps | undefined {
+      const listed = getListed();
+      const at = listed.findIndex(({ hexId }) => hexId === view?.selectedHexId);
+      if (at < 0) return undefined;
+      return {
+        ...listed[at]!,
+        rank: at + 1,
+        total: `${listed.length} ${isChart ? "best deals" : "top areas"}`,
+        previous: listed[at - 1],
+        next: listed[at + 1],
+      };
+    },
     isExpanded: () => isExpanded,
     getItemCount: () => areas.length,
     expand,

@@ -2,9 +2,9 @@
 import type { AreaLimits } from "../map/areaLimits";
 import { computeReachabilitySummary } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
-import { serializeUrlState, writeUrlState } from "../state/urlState";
+import { saveLastSearch } from "../state/lastSearch";
+import { serializeUrlState } from "../state/urlState";
 import { createControlPanel } from "../ui/controlPanel";
-import { copyTextToClipboard } from "../ui/exportData";
 import type { ControlPanelHandlers } from "../ui/filters/view";
 import type { MapKey } from "../ui/mapKey";
 import { withOfficeWalk } from "../ui/officeWalk";
@@ -19,10 +19,8 @@ import {
 import type { AddedPlace } from "../ui/search/places";
 import {
   chooseAccess,
-  hubToPinInput,
   type AccessMode,
   type MaxChanges,
-  type OfficeHub,
   type PinInput,
   type RentBedroomBand,
   type WeekdayTrip,
@@ -32,7 +30,8 @@ import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { SavedFlats } from "./savedFlats";
 import type { Settings } from "./settings";
-import { state, type SetState } from "./store";
+import { share } from "./share";
+import { state, withoutRemembering, type SetState } from "./store";
 
 export interface FiltersNeeds {
   readonly panelEl: HTMLElement;
@@ -53,6 +52,7 @@ export interface FiltersNeeds {
     | "maxRentGbp"
     | "rentBedrooms"
     | "areaLimits"
+    | "isTotalBudget"
     | "whatMatters"
     | "shortlistSort"
     | "coupleMode"
@@ -63,13 +63,18 @@ export interface FiltersNeeds {
   >;
   readonly settings: Pick<
     Settings,
-    "applySavedSearch" | "changeMode" | "onTravelChange" | "resetSettings"
+    | "applySavedSearch"
+    | "changeMode"
+    | "onSchoolChange"
+    | "onTravelChange"
+    | "resetSettings"
   >;
   readonly mapController: Pick<
     CommuteMapController,
     "setInteractionMode" | "setTransitLinesVisible"
   >;
   readonly flyTo: MapView["flyTo"];
+  readonly showWorkplaces: MapView["showWorkplaces"];
   readonly savedFlats: Pick<
     SavedFlats,
     "addFile" | "compare" | "openFlat" | "showFlats" | "store"
@@ -80,6 +85,8 @@ export interface FiltersNeeds {
     | "areasPending"
     | "awaitsExtras"
     | "drawnMode"
+    | "hasOutside"
+    | "isOutlined"
     | "lacksFigures"
     | "totalsDrawn"
   >;
@@ -87,7 +94,6 @@ export interface FiltersNeeds {
   /** Loosen a limit, with the same effects as its own control. */
   readonly loosen: NonNullable<ControlPanelHandlers["onLoosen"]>;
   readonly updateMapKey: MapKey["update"];
-  readonly acceptWorkplace: (pin: PinInput) => boolean;
   readonly searchForPlace: (kind: AddedPlace) => void;
   readonly onToggleDropPin: ControlPanelHandlers["onToggleDropPin"];
   readonly setHome: NonNullable<ControlPanelHandlers["onHomeChange"]>;
@@ -111,12 +117,12 @@ export function createFilters({
   settings,
   mapController,
   flyTo,
+  showWorkplaces,
   savedFlats,
   totals,
   looserLimits,
   loosen,
   updateMapKey,
-  acceptWorkplace,
   searchForPlace,
   onToggleDropPin,
   setHome,
@@ -134,6 +140,15 @@ export function createFilters({
   recomputeIsochrone,
 }: FiltersNeeds) {
   const unsyncedSearches = createUnsyncedSearches();
+
+  function onAccessModeChange(accessMode: AccessMode): void {
+    const access = chooseAccess(state, state, accessMode);
+    if (access.accessMode === state.accessMode) {
+      return;
+    }
+    setState({ ...access, drivesFailed: false });
+    void recomputeIsochrone();
+  }
 
   const controlPanel = createControlPanel(panelEl, {
     onModeChange: settings.changeMode,
@@ -162,14 +177,7 @@ export function createFilters({
       setState({ maxCutoffMins });
       refreshVisualLayers();
     },
-    onAccessModeChange: (accessMode: AccessMode) => {
-      const access = chooseAccess(state, state, accessMode);
-      if (access.accessMode === state.accessMode) {
-        return;
-      }
-      setState({ ...access, drivesFailed: false });
-      void recomputeIsochrone();
-    },
+    onAccessModeChange,
     onParkingChange: (parkingGbp) => settings.onTravelChange({ parkingGbp }),
     onMaxAccessMinsChange: (maxAccessMins: number) => {
       if (maxAccessMins === state.maxAccessMins) {
@@ -222,6 +230,12 @@ export function createFilters({
       setState({ maxRentGbp });
       refreshVisualLayers();
     },
+    onBudgetChange: (budget) => {
+      setState(budget);
+      refreshVisualLayers();
+      void refreshTotals();
+    },
+    onTravelChange: settings.onTravelChange,
     onRentBedroomsChange: (rentBedrooms: RentBedroomBand) => {
       if (rentBedrooms === state.rentBedrooms) {
         return;
@@ -230,45 +244,44 @@ export function createFilters({
       refreshVisualLayers();
       refreshOpenInspector();
     },
-    onSelectHubA: (hub: OfficeHub) => {
-      if (!acceptWorkplace(hubToPinInput(hub))) return;
+    onChooseWorkplace: (slot, pin) => {
+      const old = slot === "A" ? state.pinA : state.coupleMode && state.pinB;
+      // Choosing the same preset again keeps its walk, and needs no new search.
+      const isSame = old && pin.hubId !== undefined && pin.hubId === old.hubId;
+      // Set it even so, as choosing it is what has the search remembered.
+      const chosen = isSame ? old : pin;
       setState({
-        // Choosing the same preset again keeps its walk.
-        pinA: state.pinA.hubId === hub.id ? state.pinA : hubToPinInput(hub),
+        ...(slot === "A" ? { pinA: chosen } : { pinB: chosen, coupleMode: true }),
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
-      flyTo(hub.lng, hub.lat);
-      void recomputeIsochrone();
+      if (state.coupleMode) showWorkplaces();
+      else flyTo(pin.lng, pin.lat);
+      if (isSame) refreshControlPanel();
+      else void recomputeIsochrone();
     },
-    onSelectHubB: (hub: OfficeHub) => {
+    onRemoveWorkplace: (slot) => {
       setState({
-        pinB: state.pinB.hubId === hub.id ? state.pinB : hubToPinInput(hub),
+        ...(slot === "A" && { pinA: state.pinB }),
+        coupleMode: false,
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
-      flyTo(hub.lng, hub.lat);
       void recomputeIsochrone();
     },
     onOfficeWalkChange: (pin, mins) => {
       setState({ [pin]: withOfficeWalk(state[pin], mins) });
       void recomputeIsochrone();
     },
-    onToggleCoupleMode: (coupleMode: boolean) => {
-      setState({
-        coupleMode,
-        interactionMode: "inspect",
-      });
-      mapController.setInteractionMode("inspect");
-      void recomputeIsochrone();
-    },
     onToggleDropPin: onToggleDropPin,
     onToggleMobileSheet: toggleMobileFiltersSheet,
-    onShareLink: async () => {
-      writeUrlState(state);
-      return copyTextToClipboard(window.location.href);
+    onShare: () => share("view"),
+    onReset() {
+      // Forget it first, as Reset stays on while there is one. The example keeps
+      // it, as the real map may still come back.
+      if (!state.loadFailure) saveLastSearch(null);
+      withoutRemembering(settings.resetSettings);
     },
-    onReset: () => settings.resetSettings(),
     onSaveSearch: (name: string) => {
       const result = saveSavedSearch(
         {
@@ -305,6 +318,7 @@ export function createFilters({
       refreshVisualLayers();
       void refreshTotals();
     },
+    onSchoolChange: settings.onSchoolChange,
     onWhatMattersChange: (whatMatters) => {
       // Only Best match counts these, so a tick would otherwise do nothing.
       const isNew = whatMatters.length > state.whatMatters.length;
@@ -346,8 +360,8 @@ export function createFilters({
     );
     const looser = looserLimits.latest;
     controlPanel.update(view, summary, savedFlats.store, looser);
-    updateMapKey(view, summary, totals);
+    updateMapKey(view, totals);
   }
 
-  return { controlPanel, refreshFilterControls };
+  return { controlPanel, refreshFilterControls, onAccessModeChange };
 }

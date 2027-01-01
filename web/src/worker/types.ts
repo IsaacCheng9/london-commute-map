@@ -1,5 +1,8 @@
+import type { Step } from "../map/figureScales";
 import type { CouncilTaxBand } from "../state/councilTax";
 import type { TravelOptions } from "../ui/travelMenus";
+import type { AreaPlaces } from "./areaPlaces";
+import type { NearStations } from "./nearStations";
 import type { RentTrend } from "./rentTrends";
 import type { RideFigures, RidesRequest, RideTimingArgs } from "./rideTiming";
 import type { TransitNetworkOverlay } from "./transitNetwork";
@@ -113,9 +116,8 @@ export function defaultMaxAccessMinsFor(mode: AccessMode): number {
   return Math.min(DEFAULT_MAX_ACCESS_MINS, maxAccessMinsFor(mode));
 }
 
-/** Say why the demo is showing when the browser can't run the engine. */
-export const OLD_BROWSER_NOTICE =
-  "Your browser is too old for the real map, so these figures are made up. Update it to see real times.";
+/** Why the real map can't be shown: its data or the browser. */
+export type LoadFailure = "data" | "browser";
 
 /** Ways to get to the station, with their longest time. */
 export interface AccessChoice {
@@ -584,8 +586,7 @@ export interface NeighbourhoodSummary {
 
 /** A figure's place among every area on the map. */
 export interface ComparedFigure {
-  /** 1 for the best fifth of the map to 5 for the worst. */
-  readonly level: 1 | 2 | 3 | 4 | 5;
+  readonly level: Step;
   /** The share of areas that it is as good as or better than. */
   readonly matchesPct: number;
 }
@@ -699,7 +700,7 @@ export function formatCommuteMins(
   scheduledMins: number | null = null,
 ): string {
   if (typeof mins === "number") return `${mins} min`;
-  return scheduledMins === null ? "Unreachable" : "Too late to time";
+  return scheduledMins === null ? "No route" : "Too late to time";
 }
 
 /** Format a quick trip time, stating plainly when no route exists. */
@@ -1018,6 +1019,8 @@ export interface SnapshotExtras {
   readonly hasPlaces?: boolean;
   readonly hasLateTrains?: boolean;
   readonly areaFigures?: AreaFigures;
+  readonly nearStations?: NearStations;
+  readonly areaPlaces?: AreaPlaces;
 }
 
 export interface WorkerInitConfig {
@@ -1111,6 +1114,8 @@ export type WorkerResponse =
       readonly type: "INIT_READY";
       readonly requestId: number;
       readonly engineSource: EngineSource;
+      /** Set if the demo is only standing in for the real map. */
+      readonly failure?: LoadFailure;
       readonly hasDrives?: boolean;
       readonly hasBuses?: boolean;
       readonly hasHighSpeed?: boolean;

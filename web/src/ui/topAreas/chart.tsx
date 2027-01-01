@@ -10,10 +10,12 @@ import { Row } from "./list";
 /** Drawn again only for new figures, as the list redraws far more often. */
 export const Chart = memo(function Chart({
   figures,
+  selectedHexId,
   onPick,
 }: {
   /** Nothing until the chart is first on screen with a map behind it. */
   readonly figures: ChartFigures | undefined;
+  readonly selectedHexId: string | null;
   readonly onPick: (h3Index: string) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -54,6 +56,7 @@ export const Chart = memo(function Chart({
               key={deal.h3Index}
               rank={i + 1}
               row={describeDeal(deal, deals[i - 1])}
+              isSelected={deal.h3Index === selectedHexId}
               onPick={() => onPick(deal.h3Index)}
             />
           ))}

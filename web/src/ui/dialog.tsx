@@ -12,7 +12,7 @@ interface DialogOptions {
   /** Leave Escape to the browser, for contents that use the key themselves. */
   readonly leavesEscape?: boolean;
   /** Called however it closes, while its contents are still on the page. */
-  readonly onClose: () => void;
+  readonly onClose?: () => void;
 }
 
 /**
@@ -49,7 +49,7 @@ export function showDialog(
   // Cover every way of closing, including the Android back gesture.
   dialog.addEventListener("close", () => {
     window.removeEventListener("keydown", onKeyDown, true);
-    onClose();
+    onClose?.();
     root.unmount();
     dialog.remove();
   });

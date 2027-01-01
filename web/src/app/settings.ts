@@ -13,7 +13,7 @@ import {
   type SchoolKey,
 } from "../worker/types";
 import { withoutMissingFigures } from "./missingFigures";
-import { state, type SetState } from "./store";
+import { state, stopRemembering, type SetState } from "./store";
 import { isMobileViewport } from "./viewport";
 
 export interface SettingsNeeds {
@@ -86,7 +86,11 @@ export function createSettings({
       setQuickTripPlaces(parsed.quickTripPlaces);
       return;
     }
-    const shown = withoutMissingFigures(parsed, state);
+    const shown = {
+      ...chooseAccess(parsed, state),
+      ...withoutMissingFigures(parsed, state),
+    };
+    if (serializeUrlState({ ...parsed, ...shown }) !== target) stopRemembering();
     const comparisonOpen =
       parsed.comparedHexIds.length >= 2 && !isMobileViewport();
 
@@ -106,7 +110,6 @@ export function createSettings({
       morningArriveMins: parsed.morningArriveMins,
       eveningDepartMins: parsed.eveningDepartMins,
       maxCutoffMins: parsed.maxCutoffMins,
-      ...chooseAccess(parsed, state),
       drivesFailed: false,
       walkSpeed: parsed.walkSpeed,
       maxChanges: parsed.maxChanges,
@@ -115,6 +118,7 @@ export function createSettings({
       maxRentGbp: parsed.maxRentGbp,
       rentBedrooms: parsed.rentBedrooms,
       areaLimits: parsed.areaLimits,
+      isTotalBudget: parsed.isTotalBudget,
       schoolKey: parsed.schoolKey,
       officeDays: parsed.officeDays,
       railcard: parsed.railcard,
@@ -171,6 +175,7 @@ export function createSettings({
       rentBedrooms: defaults.rentBedrooms,
       maxCrimePer1k: defaults.maxCrimePer1k,
       areaLimits: defaults.areaLimits,
+      isTotalBudget: defaults.isTotalBudget,
       schoolKey: defaults.schoolKey,
       officeDays: defaults.officeDays,
       railcard: defaults.railcard,

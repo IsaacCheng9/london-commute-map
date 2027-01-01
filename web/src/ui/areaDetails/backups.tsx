@@ -1,4 +1,5 @@
 /** Show another way to go if a line on the journey stops. */
+import { useState, type ReactNode } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { nameService } from "../../worker/services";
 import {
@@ -11,7 +12,7 @@ import { findWorst, listLosses, type Loss } from "../backupText";
 import { getTripMins } from "./figures";
 import { loadingSection, type Section } from "./fold";
 import { Steps } from "./journey";
-import { findDisruption } from "./journeyText";
+import { capitalise, findDisruption } from "./journeyText";
 
 const TITLE = "If a line stops";
 const NO_RIDES = "This journey uses no trains or buses";
@@ -19,35 +20,148 @@ const NO_ROUTE = "No route available";
 /** TfL's codes for suspended, part suspended and severe delays. */
 const STOPPED_CODES = new Set([2, 3, 6]);
 
-const capitalise = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+/** Lead with what another way costs, then the rest in smaller text. */
+function describeCost({
+  time,
+  change,
+  longerMins,
+  drive,
+  backup,
+  isDoubtful,
+}: Loss): [cost: string, rest?: string] {
+  if (longerMins !== undefined) {
+    return [
+      `${isDoubtful ? "At most " : ""}${longerMins} min longer`,
+      [`${backup!.mins} min`, drive].filter(Boolean).join(", "),
+    ];
+  }
+  return change ? [capitalise(change), time] : [time];
+}
+
+/** Name the lines on another way that are in trouble now, once each. */
+function LiveBadges({ view, loss }: { readonly view: AreaDetailsView; readonly loss: Loss }) {
+  const disrupted = new Map(
+    loss.backup?.legs.flatMap((leg) => {
+      const status = findDisruption(leg, view.lineStatuses);
+      return status ? [[nameService(leg.routeName), status]] : [];
+    }),
+  );
+  return [...disrupted].map(([name, { severity, reason, statusDescription }]) => (
+    <span
+      key={name}
+      className={`leg-live-badge leg-live-badge--${severity}`}
+      title={reason || undefined}
+    >
+      {`${name}: ${statusDescription}`}
+    </span>
+  ));
+}
 
 function Backup({
   view,
-  loss: { without, time, change, backup },
+  loss,
   pin,
   headingTag: Heading,
+  isOpen,
+  onToggle,
 }: {
   readonly view: AreaDetailsView;
   readonly loss: Loss;
   readonly pin: ResolvedPin;
   readonly headingTag: "h5" | "h6";
+  readonly isOpen: boolean;
+  readonly onToggle: (isOpen: boolean) => void;
 }) {
+  const { without, backup } = loss;
+  const [cost, rest] = describeCost(loss);
+  const row = (
+    <>
+      <div>
+        <Heading className="backup__title">{capitalise(without)}</Heading>
+        <LiveBadges view={view} loss={loss} />
+      </div>
+      <span className="sr-only">: </span>
+      <strong className="backup__extra">
+        {cost}
+        {rest && <small>{rest}</small>}
+      </strong>
+    </>
+  );
+  if (!backup || backup.mins === null) {
+    return (
+      <div className="backup">
+        <div className="fold__summary">{row}</div>
+      </div>
+    );
+  }
   return (
-    <section className="backup">
-      <Heading className="backup__title">
-        <span>{capitalise(without)}</span>
-        <span className="sr-only">: </span>
-        <strong>{[time, change].filter(Boolean).join(", ")}</strong>
-      </Heading>
-      {backup && backup.mins !== null && (
-        <Steps
-          journey={{ accessMode: "walk", ...backup, pin } as Journey}
-          homebound={isHomebound(view.trip)}
-          lineStatuses={view.lineStatuses}
-          isBackup
-        />
-      )}
-    </section>
+    <details
+      className="backup"
+      open={isOpen}
+      onToggle={({ currentTarget }) => onToggle(currentTarget.open)}
+    >
+      <summary className="fold__summary">{row}</summary>
+      <Steps
+        journey={{ accessMode: "walk", ...backup, pin } as Journey}
+        homebound={isHomebound(view.trip)}
+        lineStatuses={view.lineStatuses}
+        isBackup
+      />
+    </details>
+  );
+}
+
+type AllLosses = readonly (readonly Loss[])[];
+
+/** List the ways to each workplace, and remember which of them are open. */
+function Ways({
+  view,
+  losses,
+  children,
+}: {
+  readonly view: AreaDetailsView;
+  readonly losses: AllLosses;
+  readonly children: ReactNode;
+}) {
+  const { pinA, pinB, backups } = view;
+  const [openWays, setOpenWays] = useState<Record<string, boolean>>({});
+  return (
+    <>
+      {children}
+      {losses.map((list, index) => {
+        const pin = index === 0 ? pinA : pinB!;
+        return (
+          <section key={index} className="inspector-section">
+            {pinB && (
+              <h5 className="inspector-section__title">
+                {`Workplace ${"AB"[index]}: ${pin.label}`}
+              </h5>
+            )}
+            {list.length === 0 && (
+              <p className="inspector-disclosure__text">
+                {`${backups!.workplaces[index]!.main.mins === null ? NO_ROUTE : NO_RIDES}.`}
+              </p>
+            )}
+            {list.map((loss) => {
+              const way = `${index} ${loss.without}`;
+              return (
+                <Backup
+                  key={way}
+                  view={view}
+                  loss={loss}
+                  pin={pin}
+                  headingTag={pinB ? "h6" : "h5"}
+                  isOpen={openWays[way] ?? false}
+                  onToggle={(isOpen) =>
+                    setOpenWays((ways) => ({ ...ways, [way]: isOpen }))
+                  }
+                />
+              );
+            })}
+          </section>
+        );
+      })}
+    </>
   );
 }
 
@@ -75,10 +189,17 @@ export function StoppedLine({ view }: { readonly view: AreaDetailsView }) {
 }
 
 export function getBackupsSection(view: AreaDetailsView): Section | null {
-  const { details, engineSource, trip, pinA, pinB, backups } = view;
+  const { details, engineSource, trip, backups } = view;
   if (engineSource === "demo") return null;
   const key = "backups";
-  if (details.loading) return loadingSection(key, TITLE);
+  // Draw this while it loads too, as it remembers what is open.
+  const drawWays = (losses: AllLosses = [], text?: ReactNode) => (
+    <Ways key={details.h3Index} view={view} losses={losses}>
+      {text}
+    </Ways>
+  );
+  const loading = loadingSection(key, TITLE, { content: drawWays() });
+  if (details.loading) return loading;
   const say = (line: string, more = `${line}.`): Section => ({
     ...{ key, title: TITLE, line },
     content: <p className="inspector-disclosure__text">{more}</p>,
@@ -87,7 +208,7 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
   if (!getLegs(view).some(({ mode }) => mode)) {
     return say(details.walkMins === undefined ? NO_ROUTE : NO_RIDES);
   }
-  if (backups === undefined) return loadingSection(key, TITLE);
+  if (backups === undefined) return loading;
   if (backups === null) {
     const failed = "Couldn't look for other ways";
     return say(failed, `${failed}. Reload the page to try again.`);
@@ -108,39 +229,12 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
         ? `${worst.workplace}${worst.time} ${worst.without}`
         : `${worst.workplace}${capitalise(worst.without)}: ${[worst.time.toLowerCase(), worst.change].filter(Boolean).join(", ")}`,
     value: "Scheduled",
-    content: (
-      <>
-        <p className="inspector-disclosure__text">
-          {"Other lines get busier when one stops, and a track fault can stop more than one company."}
-          {losses.flat().some(({ isDoubtful }) => isDoubtful) && ` ${edge}`}
-        </p>
-        {losses.map((list, index) => {
-          const pin = index === 0 ? pinA : pinB!;
-          return (
-            <section key={index} className="inspector-section">
-              {pinB && (
-                <h5 className="inspector-section__title">
-                  {`Workplace ${"AB"[index]}: ${pin.label}`}
-                </h5>
-              )}
-              {list.length === 0 && (
-                <p className="inspector-disclosure__text">
-                  {`${workplaces[index]!.main.mins === null ? NO_ROUTE : NO_RIDES}.`}
-                </p>
-              )}
-              {list.map((loss) => (
-                <Backup
-                  key={loss.without}
-                  view={view}
-                  loss={loss}
-                  pin={pin}
-                  headingTag={pinB ? "h6" : "h5"}
-                />
-              ))}
-            </section>
-          );
-        })}
-      </>
+    content: drawWays(
+      losses,
+      <p className="inspector-disclosure__text">
+        {"Other lines get busier when one stops, and a track fault can stop more than one company."}
+        {losses.flat().some(({ isDoubtful }) => isDoubtful) && ` ${edge}`}
+      </p>,
     ),
   };
 }
