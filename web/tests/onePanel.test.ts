@@ -2419,7 +2419,7 @@ const keepFlats = (count: number) => {
 
 it("shares an open area on its own, from a button that names itself", async () => {
   const { copied } = catchLinks(vi.fn());
-  await open(`?rent=1800&hex=${hatfield}&cmp=${hatfield},${stratford}`);
+  await open(`?rent=1800&hex=${surbiton}&cmp=${surbiton},${stratford}`);
   await pressOn(".comparison-tray__close");
   const button = el(".inspector-card .share-button");
   expect([button.title, button.getAttribute("aria-label")]).toEqual([
@@ -2428,7 +2428,7 @@ it("shares an open area on its own, from a button that names itself", async () =
   ]);
   await pressOn(".inspector-card .share-button");
   // A computer copies the link, even where the browser has a share menu.
-  expect(copied()).toBe(`?a=kings_cross&rent=1800&hex=${hatfield}`);
+  expect(copied()).toBe(`?a=kings_cross&rent=1800&hex=${surbiton}`);
   expect(button.textContent).toBe("Link copied");
   await vi.advanceTimersByTimeAsync(2000);
   expect(button.textContent).toBe("");
@@ -2441,7 +2441,7 @@ it.each([
 ])("says that a shared comparison lacks %i flats", async (count, words) => {
   keepFlats(count);
   const { copied } = catchLinks();
-  await open(`?cmp=${hatfield},${stratford}`);
+  await open(`?cmp=${surbiton},${stratford}`);
   const subtitle = el(".comparison-tray__subtitle");
   const usual = subtitle.textContent;
   await pressOn(".comparison-tray .share-button");
@@ -2450,7 +2450,7 @@ it.each([
     `Link copied to clipboard. ${words}`,
   );
   // Neither the link nor the address says anything about a flat.
-  const areas = `cmp=${hatfield},${stratford}`;
+  const areas = `cmp=${surbiton},${stratford}`;
   expect(copied()).toBe(`?a=kings_cross&${areas}&show=compare`);
   expect(window.location.search).toBe(`?${areas}`);
   await vi.advanceTimersByTimeAsync(5000);
@@ -2471,10 +2471,10 @@ it("opens a phone's own share menu, and copies only if it can't", async () => {
   [phone, compact] = [true, false];
   const share = vi.fn<(data: ShareData) => Promise<void>>(async () => {});
   const { writeText } = catchLinks(share);
-  await open(`?hex=${hatfield}`);
+  await open(`?hex=${surbiton}`);
   const button = el(".inspector-card .share-button");
   await pressOn(".inspector-card .share-button");
-  const url = `${window.location.origin}/?a=kings_cross&hex=${hatfield}`;
+  const url = `${window.location.origin}/?a=kings_cross&hex=${surbiton}`;
   expect(share).toHaveBeenCalledExactlyOnceWith({ title: document.title, url });
 
   // Closing the menu is a choice, so say and copy nothing.
@@ -2490,9 +2490,9 @@ it("opens a phone's own share menu, and copies only if it can't", async () => {
 });
 
 it.each([
-  ["a shared comparison", `&cmp=${hatfield},${stratford}&show=compare`, true],
-  ["a shared comparison of one area", `&cmp=${hatfield}&show=compare`, true],
-  ["a view with compared areas", `&cmp=${hatfield},${stratford}`, false],
+  ["a shared comparison", `&cmp=${surbiton},${stratford}&show=compare`, true],
+  ["a shared comparison of one area", `&cmp=${surbiton}&show=compare`, true],
+  ["a view with compared areas", `&cmp=${surbiton},${stratford}`, false],
 ])("opens %s on a phone as it was shared", async (_, query, isOpen) => {
   [phone, compact] = [true, false];
   await open(`?a=bank_monument${query}`);
