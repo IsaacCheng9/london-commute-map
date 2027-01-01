@@ -140,7 +140,8 @@ function HowToRead() {
         You can also colour the map by rent, by delay risk (how many minutes a
         bad day adds to the timetable) or, where available, by crime, noise, air
         quality, green space and the walk to parks, schools, supermarkets and
-        gyms. In the rent view, pale purple areas have no rent figure.
+        gyms. In the rent view, pale purple areas have no rent figure and don't
+        fade.
       </p>
     </section>
   );

@@ -290,10 +290,10 @@ export const UNREACHABLE_FILL: HexFillStyle = {
 };
 
 /**
- * Style routable cells without the figure that the map shows. It is paler than
- * any map colour, as to colour-blind people a darker purple looks like part of
- * the blend from blue to green. Areas outside a limit don't fade, as a
- * fainter purple would look like a faded colour.
+ * Style routable cells without the figure that the map shows. It is much paler
+ * than the blend from blue to green, which a darker purple looks like to
+ * colour-blind people. Areas outside a limit don't fade, as a fainter purple
+ * comes close to the colour for areas outside the limits.
  */
 export const NO_RENT_FILL: HexFillStyle = {
   color: "#d6c1ff",
