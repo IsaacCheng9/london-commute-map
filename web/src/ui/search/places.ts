@@ -11,7 +11,7 @@ import {
   scoreMisspelling,
   scoreName,
   simplify,
-  withoutNote,
+  type TypedName,
 } from "./stationNames";
 
 export type PlaceSource = "hub" | "station" | "postcode" | "outcode" | "area";
@@ -334,8 +334,8 @@ export function matchLocalPlaces(
   query: string,
   localPlaces: readonly LocalPlace[],
 ): LocalMatches {
-  const typed = simplify(query);
-  if (!typed) return { places: [], isClear: false, isLikely: false };
+  const typed = { written: normalizeQuery(query), simplified: simplify(query) };
+  if (!typed.written) return { places: [], isClear: false, isLikely: false };
 
   const rank = (score: typeof scoreName) =>
     localPlaces
@@ -373,31 +373,27 @@ export function matchLocalPlaces(
   };
 }
 
-// Streets, shortened, that are better known than the small stop so named.
-const BETTER_KNOWN_STREET = /^((abbey|avenue) rd|(church|george|pk) st)$/;
+// Streets that are better known than the small stop so named.
+const BETTER_KNOWN_STREET =
+  /^((abbey|avenue) road|(church|george|park|wood) street)$/;
 
 /**
  * Take a whole name, or the only one that is unfinished or has a slip in it,
  * but ask about anything else. 'Imperial' could be a college, not a wharf.
  */
 function isClearMatch(
-  typed: string,
+  { simplified: typed }: TypedName,
   matches: readonly { readonly place: LocalPlace; readonly fit: number }[],
 ): boolean {
   const [first, ...others] = matches;
   if (!first || BETTER_KNOWN_STREET.test(typed)) return false;
   const fit = Math.floor(first.fit);
   if (fit === FIT.exact) return true;
-  if (fit !== FIT.unfinished && fit !== FIT.misspelt) return false;
-  const name = withoutNote(first.place.label);
-  return (
-    typed.length >= 3 &&
-    others.every(
-      ({ place }) =>
-        place.source === "hub" || // Near the station, not named after it.
-        withoutNote(place.label) === name,
-    )
-  );
+  // 'Banks' is more likely to be a slip than the start of Bankside Pier.
+  const isStart = fit === FIT.unfinished && !first.place.label.endsWith(" Pier");
+  if ((!isStart && fit !== FIT.misspelt) || typed.length < 3) return false;
+  // An office area only uses the station, rather than being named after it.
+  return others.every(({ place }) => place.source === "hub");
 }
 
 export function isRemotePlace(place: SearchPlace): boolean {

@@ -7,6 +7,11 @@ import {
 
 const STATIONS = [
   "Abbey Road",
+  "Bankside Pier",
+  "Battersea Power Station",
+  "Bethnal Green",
+  "Bethnal Green Rail",
+  "Bond Street",
   "Canary Wharf DLR",
   "Clapham Common",
   "Clapham Junction",
@@ -17,16 +22,20 @@ const STATIONS = [
   "Imperial Wharf",
   "Kennington",
   "Kensington (Olympia)",
+  "Leicester Square",
   "Milford (Surrey)",
+  "Old Street",
   "Oxford Circus",
   "Paddington",
   "Park Street",
+  "Sloane Square",
   "South Kensington",
   "St. Paul's",
   "Stratford",
   "Stratford International",
   "Tottenham Court Road",
   "Waterloo",
+  "Wood Street",
 ];
 const places: readonly LocalPlace[] = [
   ...buildLocalPlaces(),
@@ -47,6 +56,12 @@ describe("matching what someone typed to a station", () => {
   it.each([
     ["farringdon station", "Farringdon"],
     ["Farringdon tube", "Farringdon"],
+    ["Farringdon train station", "Farringdon"],
+    ["Bethnal Green Rail", "Bethnal Green Rail"],
+    ["Bond Stree", "Bond Street"],
+    ["Battersea Power Sta", "Battersea Power Station"],
+    ["Old St", "Old Street"],
+    ["Leicester Sq", "Leicester Square"],
     ["Farringdo", "Farringdon"],
     ["Faringdon", "Farringdon"],
     ["Padington", "Paddington"],
@@ -88,12 +103,16 @@ describe("matching what someone typed to a station", () => {
     // The street is better known than the small stop.
     ["Abbey Road", ["Abbey Road"]],
     ["Park Street", ["Park Street"]],
+    ["Wood Street", ["Wood Street"]],
+    // It could be a slip for Bank, or two stations.
+    ["Banks", ["Bankside Pier"]],
+    ["Stratfor", ["Stratford", "Stratford International"]],
     ["Fa", ["Farringdon", "Mayfair"]],
   ])("offers what '%s' could be without taking one", (typed, labels) => {
     expect(match(typed)).toEqual({ isClear: false, labels });
   });
 
-  it.each(["Google", "25 Shoe Lane", "station", "   "])(
+  it.each(["Google", "25 Shoe Lane", "Sloane Street", "   "])(
     "finds no station in '%s'",
     (typed) => expect(match(typed).labels).toEqual([]),
   );

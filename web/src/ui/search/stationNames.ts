@@ -1,21 +1,23 @@
 /** Score how well what someone typed fits a station's or an office area's name. */
 
-// Short forms, each written one way in both names and what was typed.
+// Short forms and the words they stand for. 'St' can mean 'Saint' as well, so
+// write both as 'street'.
 const SHORT_FORMS = new Map([
-  ["road", "rd"],
-  ["street", "st"],
-  ["saint", "st"],
-  ["square", "sq"],
-  ["court", "ct"],
-  ["great", "gt"],
-  ["lane", "ln"],
-  ["park", "pk"],
-  ["junction", "jct"],
+  ["rd", "road"],
+  ["st", "street"],
+  ["saint", "street"],
+  ["sq", "square"],
+  ["ct", "court"],
+  ["ln", "lane"],
+  ["pk", "park"],
+  ["gt", "great"],
+  ["jct", "junction"],
   ["x", "cross"],
 ]);
 
 // Words that people add to a station's name.
-const EXTRA_WORDS = /\b(station|stn|tube|underground|overground|dlr)\b/g;
+const EXTRA_WORDS =
+  /\b(station|stn|tube|underground|overground|dlr|train|rail|railway)\b/g;
 
 /** How well a name fits, from best to worst. */
 export const FIT = {
@@ -40,6 +42,12 @@ export function normalizeQuery(text: string): string {
     .trim();
 }
 
+/** What someone typed, as written and with short forms in full. */
+export interface TypedName {
+  readonly written: string;
+  readonly simplified: string;
+}
+
 /** Write a name one way, without words such as 'station'. */
 export function simplify(text: string): string {
   const words = normalizeQuery(text);
@@ -49,9 +57,19 @@ export function simplify(text: string): string {
     .join(" ");
 }
 
-/** Score a name against simplified text, or return Infinity if it can't fit. */
-export function scoreName(typed: string, label: string): number {
-  const name = simplify(label);
+/**
+ * Score a name against what was typed, or return Infinity if it can't fit. Try
+ * both as written first, as 'St' could be the start of 'Station', and Bethnal
+ * Green Rail isn't Bethnal Green.
+ */
+export function scoreName(query: TypedName, label: string): number {
+  return Math.min(
+    scoreText(query.written, normalizeQuery(label)),
+    scoreText(query.simplified, simplify(label)) + 0.1,
+  );
+}
+
+function scoreText(typed: string, name: string): number {
   if (name === typed || `london ${name}` === typed) return FIT.exact;
   if (name.startsWith(`${typed} `)) return FIT.firstWords;
   if (name.startsWith(typed)) return FIT.unfinished;
@@ -60,7 +78,10 @@ export function scoreName(typed: string, label: string): number {
 }
 
 /** Score a name that may have one slip in it. */
-export function scoreMisspelling(typed: string, label: string): number {
+export function scoreMisspelling(
+  { simplified: typed }: TypedName,
+  label: string,
+): number {
   // Too many short names are one letter apart.
   if (typed.length < 5) return Infinity;
   if (hasOneSlip(typed, simplify(label))) return FIT.misspelt;
@@ -69,7 +90,7 @@ export function scoreMisspelling(typed: string, label: string): number {
     : Infinity;
 }
 
-export const withoutNote = (label: string): string =>
+const withoutNote = (label: string): string =>
   simplify(label.replace(/ \(.*/, ""));
 
 /** Return whether one letter was added, missed, changed or swapped. */
