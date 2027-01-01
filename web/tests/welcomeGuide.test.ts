@@ -7,7 +7,6 @@ import {
   addWelcomeGuide,
   type WelcomeExample,
 } from "../src/ui/welcomeGuide";
-import { WELCOME_SEEN_STORAGE_KEY, hasSeenWelcome } from "../src/ui/welcomeSeen";
 import {
   BUS_WASM_NUM_DRAWS,
   DEFAULT_WASM_NUM_DRAWS,
@@ -35,7 +34,6 @@ const pressEscape = () =>
   );
 
 beforeEach(() => {
-  window.localStorage.removeItem(WELCOME_SEEN_STORAGE_KEY);
   // Add the modal methods that jsdom leaves out of <dialog>.
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
@@ -153,10 +151,8 @@ describe("WelcomeGuide", () => {
     expect(guide()).toBeNull();
     el(".about-btn").click();
     expect(guide().open).toBe(true);
-    expect(hasSeenWelcome()).toBe(false);
     el(".welcome-guide__open").click();
     expect(guide()).toBeNull();
-    expect(hasSeenWelcome()).toBe(true);
   });
 
   it("closes on Escape without passing the key to other panels", () => {
@@ -174,21 +170,6 @@ describe("WelcomeGuide", () => {
   it("lets a press outside close it", () => {
     mount();
     expect(guide().getAttribute("closedby")).toBe("any");
-  });
-
-  it("still opens and closes when storage throws", () => {
-    vi.stubGlobal("localStorage", {
-      getItem: () => {
-        throw new DOMException("Blocked", "SecurityError");
-      },
-      setItem: () => {
-        throw new DOMException("Full", "QuotaExceededError");
-      },
-    });
-    expect(hasSeenWelcome()).toBe(false);
-    mount();
-    el(".welcome-guide__open").click();
-    expect(guide()).toBeNull();
   });
 
   it("closes before running the chosen example", () => {
@@ -238,6 +219,7 @@ describe("welcome guide on app start", () => {
   });
 
   it("waits for About, even on a first visit", async () => {
+    window.localStorage.clear();
     await startApp("/");
     expect(guide()).toBeNull();
     el(".opening-screen .home-link").click();

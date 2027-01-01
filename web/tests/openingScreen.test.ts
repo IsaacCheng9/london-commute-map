@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hasSeenWelcome, WELCOME_SEEN_STORAGE_KEY } from "../src/ui/welcomeSeen";
+import { LAST_SEARCH_STORAGE_KEY } from "../src/state/lastSearch";
 import {
   OFFICE_HUBS,
   type WorkerRequest,
@@ -9,7 +9,12 @@ import {
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { moveSlider } from "./moveSlider";
 import { readStylesCss } from "./readStylesCss";
-import { chooseOffice, typeWorkplace, workplaceBox } from "./workplaceBoxes";
+import {
+  chooseOffice,
+  removeWorkplace,
+  typeWorkplace,
+  workplaceBox,
+} from "./workplaceBoxes";
 
 const flyTo = vi.hoisted(() => vi.fn());
 vi.mock("../src/map/mapController", () => ({
@@ -121,8 +126,18 @@ async function startApp(url = "/"): Promise<void> {
   await import("../src/main");
 }
 
+/** Keep a search as an earlier visit would have. */
+const keep = (query: string) =>
+  window.localStorage.setItem(
+    LAST_SEARCH_STORAGE_KEY,
+    JSON.stringify({ query }),
+  );
+const kept = () =>
+  JSON.parse(window.localStorage.getItem(LAST_SEARCH_STORAGE_KEY) ?? "null")
+    ?.query;
+
 beforeEach(() => {
-  window.localStorage.removeItem(WELCOME_SEEN_STORAGE_KEY);
+  window.localStorage.removeItem(LAST_SEARCH_STORAGE_KEY);
   requests = [];
   flyTo.mockClear();
   vi.stubGlobal(
@@ -232,16 +247,9 @@ describe("opening screen", () => {
     async (url) => {
       await startApp(url);
       expect(screen()).toBeNull();
-      expect(hasSeenWelcome()).toBe(false);
+      expect(kept()).toBeUndefined();
     },
   );
-
-  it("shows nothing to a returning visitor", async () => {
-    window.localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, "1");
-    await startApp();
-    expect(screen()).toBeNull();
-    expect(el("#control-panel").contains(workplaceBox())).toBe(true);
-  });
 
   it("opens when the URL holds only unrelated parameters", async () => {
     await startApp("/?utm_source=newsletter");
@@ -249,15 +257,12 @@ describe("opening screen", () => {
   });
 
   it("keeps the usual map and puts every control back when skipped", async () => {
-    window.localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, "1");
-    await startApp();
+    await startApp("/?a=kings_cross");
     const usual = el("#control-panel").innerHTML;
     window.dispatchEvent(new Event("pagehide"));
-    window.localStorage.removeItem(WELCOME_SEEN_STORAGE_KEY);
     await startApp();
     button("Just show me the map").click();
     expect(screen()).toBeNull();
-    expect(hasSeenWelcome()).toBe(true);
     expect(el("#control-panel").innerHTML).toBe(usual);
     expect(window.location.search).toBe("");
     await finishLoading();
@@ -272,14 +277,16 @@ describe("opening screen", () => {
     const days = el<HTMLSelectElement>('.budget [aria-label="Days in the office"]');
     days.value = "2";
     days.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(window.location.search).toBe("?maxTotal=1500&days=2");
+    expect(window.location.search).toBe(
+      "?a=kings_cross&maxTotal=1500&days=2",
+    );
   });
 
   it("makes way for the card if the map fails, and comes back next time", async () => {
     await startApp();
     await failLoading();
     expect(screen()).toBeNull();
-    expect(hasSeenWelcome()).toBe(false);
+    expect(kept()).toBeUndefined();
     expect(document.activeElement).toBe(el(".load-failed"));
     // The filters have their controls back, ready for the example.
     expect(el("#control-panel").contains(el("#cutoff-slider"))).toBe(true);
@@ -606,5 +613,156 @@ describe("opening screen", () => {
     document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(part(".search-results").hidden).toBe(true);
     expect(workplace()).toBe("vic");
+  });
+});
+
+describe("last search", () => {
+  const line = () => el(".last-search");
+  const press = (name: string) =>
+    [...line().querySelectorAll("button")]
+      .find((b) => b.textContent === name)!
+      .click();
+
+  it("comes back without planning any other workplace first", async () => {
+    await startApp();
+    button("Bank").click();
+    slide("#cutoff-slider", 45);
+    button("Show the map").click();
+    requests = [];
+    await startApp();
+    expect(screen()).toBeNull();
+    expect(line().textContent).toContain("Your last search");
+    expect(window.location.search).toBe("?cutoff=45&a=bank_monument");
+    await finishLoading();
+    expect(asked()).toEqual(["Bank"]);
+    // Any press means that the line has been read.
+    el("#map").click();
+    expect(line()).toBeNull();
+  });
+
+  it("brings back the compared areas, but opens nothing over the map", async () => {
+    const areas = "89194ad998fffff,89194e69a0fffff";
+    keep(`?a=victoria&cmp=${areas}`);
+    await startApp(`/?a=victoria&hex=89194ad2ecfffff&cmp=${areas}`);
+    slide("#cutoff-slider", 45);
+    await startApp();
+    expect(window.location.search).toBe(`?cutoff=45&a=victoria&cmp=${areas}`);
+    expect(el("#inspector-card").textContent).toBe("");
+    expect(el(".comparison-toggle").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("remembers King's Cross only once it is chosen", async () => {
+    await startApp();
+    button("Just show me the map").click();
+    slide("#cutoff-slider", 45);
+    expect(kept()).toBeUndefined();
+    await startApp();
+    button("King's Cross").click();
+    button("Show the map").click();
+    expect(window.location.search).toBe("?a=kings_cross");
+    await startApp();
+    expect(screen()).toBeNull();
+    expect(line()).not.toBeNull();
+  });
+
+  it.each([
+    ["with another workplace", "/?cutoff=30", "King's Cross"],
+    ["with the same workplace", "/?cutoff=30&a=bank_monument", "Bank"],
+  ])("is kept when a link %s is opened", async (_, url, workplace) => {
+    keep("?rent=1500&a=bank_monument");
+    await startApp(url);
+    expect(line()).toBeNull();
+    await finishLoading();
+    expect(asked()).toEqual([workplace]);
+    slide("#cutoff-slider", 40);
+    expect(kept()).toBe("?rent=1500&a=bank_monument");
+    chooseOffice("Canary Wharf");
+    expect(kept()).toBe("?cutoff=40&a=canary_wharf");
+  });
+
+  it("follows the workplaces' boxes, but not an empty second one", async () => {
+    await startApp("/?a=bank_monument&cutoff=45");
+    el(".work-add").click();
+    expect(workplaceBox("B")).not.toBeNull();
+    typeWorkplace("Farringdon", "B");
+    typeWorkplace("", "B");
+    expect(kept()).toBeUndefined();
+    chooseOffice("Victoria", "B");
+    expect(kept()).toBe("?cutoff=45&a=bank_monument&couple=1&b=victoria");
+    removeWorkplace("A");
+    expect(kept()).toBe("?cutoff=45&a=victoria");
+    chooseOffice("Soho");
+    expect(kept()).toBe("?cutoff=45&a=soho");
+  });
+
+  it("is a friend's search once its workplace is chosen again", async () => {
+    await startApp("/?a=kings_cross&cutoff=45");
+    await finishLoading();
+    chooseOffice("King's Cross");
+    expect(asked()).toEqual(["King's Cross"]);
+    expect(kept()).toBe("?a=kings_cross&cutoff=45");
+  });
+
+  it("still follows changes after a reload", async () => {
+    keep("?cutoff=45&a=bank_monument");
+    await startApp();
+    await startApp(window.location.href);
+    expect(line()).toBeNull();
+    slide("#cutoff-slider", 50);
+    expect(kept()).toBe("?cutoff=50&a=bank_monument");
+  });
+
+  it("is kept after Start again until a workplace is chosen", async () => {
+    keep("?cutoff=45&a=bank_monument");
+    await startApp();
+    press("Start again");
+    expect(line()).toBeNull();
+    expect(screen().open).toBe(true);
+    expect(el<HTMLInputElement>("#cutoff-slider").value).toBe("60");
+    slide("#cutoff-slider", 50);
+    expect(kept()).toBe("?cutoff=45&a=bank_monument");
+    button("Canary Wharf").click();
+    expect(kept()).toBe("?cutoff=50&a=canary_wharf");
+  });
+
+  it("is forgotten by Reset", async () => {
+    keep("?cutoff=45&a=bank_monument");
+    await startApp();
+    el(".header-action-btn--reset").click();
+    expect(window.location.search).toBe("");
+    await startApp();
+    expect(screen().open).toBe(true);
+  });
+
+  it.each([
+    "{",
+    "null",
+    '"?a=bank_monument"',
+    '{"query":5}',
+    '{"query":"?cutoff=45"}',
+    '{"query":"?a=closed_station"}',
+    '{"query":"?a=bank_monument&couple=1&b=closed_station"}',
+  ])("asks again when the browser holds %s", async (stored) => {
+    window.localStorage.setItem(LAST_SEARCH_STORAGE_KEY, stored);
+    await startApp();
+    expect(screen().open).toBe(true);
+    expect(window.location.search).toBe("");
+  });
+
+  it("asks each time when storage is blocked", async () => {
+    const fail = () => {
+      throw new DOMException("Blocked", "SecurityError");
+    };
+    vi.stubGlobal("localStorage", {
+      getItem: fail,
+      setItem: fail,
+      removeItem: fail,
+    });
+    await startApp();
+    button("Bank").click();
+    button("Show the map").click();
+    expect(window.location.search).toBe("?a=bank_monument");
+    el(".header-action-btn--reset").click();
+    expect(window.location.search).toBe("");
   });
 });

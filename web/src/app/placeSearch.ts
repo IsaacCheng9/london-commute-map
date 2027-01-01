@@ -192,7 +192,7 @@ export function createPlaceSearch({
     searchForPlace,
     syncSearchPlacement,
     getSearchedPlace: (): SearchPlace | null => searchedPlace,
-    /** Ask for a workplace before showing the map to a new visitor. */
+    /** Ask for a workplace before showing the map. */
     showOpeningScreen(): void {
       openingScreen = showOpeningScreen(controlPanel, () => {
         openingScreen = undefined;

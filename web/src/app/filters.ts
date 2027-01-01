@@ -2,7 +2,8 @@
 import type { AreaLimits } from "../map/areaLimits";
 import { computeReachabilitySummary } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
-import { serializeUrlState, writeUrlState } from "../state/urlState";
+import { saveLastSearch } from "../state/lastSearch";
+import { nameSearch, serializeUrlState } from "../state/urlState";
 import { createControlPanel } from "../ui/controlPanel";
 import { copyTextToClipboard } from "../ui/exportData";
 import type { ControlPanelHandlers } from "../ui/filters/view";
@@ -30,7 +31,7 @@ import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { SavedFlats } from "./savedFlats";
 import type { Settings } from "./settings";
-import { state, type SetState } from "./store";
+import { state, withoutRemembering, type SetState } from "./store";
 
 export interface FiltersNeeds {
   readonly panelEl: HTMLElement;
@@ -247,9 +248,10 @@ export function createFilters({
       const old = slot === "A" ? state.pinA : state.coupleMode && state.pinB;
       // Choosing the same preset again keeps its walk, and needs no new search.
       const isSame = old && pin.hubId !== undefined && pin.hubId === old.hubId;
+      // Set it even so, as choosing it is what has the search remembered.
+      const chosen = isSame ? old : pin;
       setState({
-        ...(!isSame &&
-          (slot === "A" ? { pinA: pin } : { pinB: pin, coupleMode: true })),
+        ...(slot === "A" ? { pinA: chosen } : { pinB: chosen, coupleMode: true }),
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
@@ -274,10 +276,14 @@ export function createFilters({
     onToggleDropPin: onToggleDropPin,
     onToggleMobileSheet: toggleMobileFiltersSheet,
     onShareLink: async () => {
-      writeUrlState(state);
-      return copyTextToClipboard(window.location.href);
+      const { href } = new URL(nameSearch(state), window.location.href);
+      return copyTextToClipboard(href);
     },
-    onReset: () => settings.resetSettings(),
+    onReset() {
+      withoutRemembering(settings.resetSettings);
+      // Trying the real map again brings back the search from before.
+      if (!state.loadFailure) saveLastSearch(null);
+    },
     onSaveSearch: (name: string) => {
       const result = saveSavedSearch(
         {

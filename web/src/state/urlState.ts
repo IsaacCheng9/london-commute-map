@@ -865,16 +865,21 @@ export function serializeUrlState(state: AppState): string {
 }
 
 /**
- * Synchronize the browser URL query string using history.replaceState when the
- * serialized state differs from the current query string.
+ * Serialize the state, always naming the workplace. A link to the default one
+ * would otherwise be the plain address, which opens the reader's last search.
  */
-export function writeUrlState(state: AppState): void {
+export function nameSearch(state: AppState): string {
+  const query = serializeUrlState(state);
+  return new URLSearchParams(query).has("a")
+    ? query
+    : `?a=${DEFAULT_STATE.pinA.hubId}${query.replace("?", "&")}`;
+}
+
+/** Put a query in the browser's address, without adding a step to Back. */
+export function writeUrlState(nextSearch: string): void {
   if (typeof window === "undefined" || !window.history?.replaceState) {
     return;
   }
-  // The example drops settings that the real map needs again, such as driving.
-  if (state.loadFailure) return;
-  const nextSearch = serializeUrlState(state);
   if (nextSearch === window.location.search) {
     return;
   }

@@ -1,7 +1,14 @@
 /** Hold what every part of the app shares: the settings and their results. */
 import { createInitialAppState, type AppState } from "../state/appState";
 import { readCurrentHome } from "../state/currentHome";
-import { parseUrlState, writeUrlState } from "../state/urlState";
+import { readLastSearch, saveLastSearch } from "../state/lastSearch";
+import {
+  hasUrlState,
+  nameSearch,
+  parseUrlState,
+  serializeUrlState,
+  writeUrlState,
+} from "../state/urlState";
 import { isMobileViewport } from "./viewport";
 
 const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
@@ -38,8 +45,17 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "quickTripPlaces",
 ];
 
+const lastSearch = readLastSearch();
+/** Whether this visit follows a link, whose settings then win. */
+let isLink = hasUrlState(window.location.search);
+/** Whether this visit carries on with the last search. */
+export const isRestored = !isLink && lastSearch !== null;
+/** Whether nothing says yet where the reader works. */
+export const isFirstVisit = !isLink && lastSearch === null;
+
+// Start with the last search, so that no other workplace is planned first.
 const initialParsed = parseUrlState(
-  window.location.search,
+  isLink ? window.location.search : (lastSearch ?? ""),
   createInitialAppState(),
 );
 
@@ -48,8 +64,46 @@ export let state: AppState = {
   ...initialParsed,
   home: readCurrentHome(),
   comparisonOpen:
-    initialParsed.comparedHexIds.length >= 2 && !isMobileViewport(),
+    isLink &&
+    initialParsed.comparedHexIds.length >= 2 &&
+    !isMobileViewport(),
 };
+
+/** Describe the search, without the open area, as that would hide the map. */
+const describeSearch = () => nameSearch({ ...state, selectedHexId: null });
+
+/**
+ * Whether the reader chose this search, so that it is remembered. A friend's
+ * link isn't, until its workplace changes. Reloading the page is not a link.
+ */
+let isOwn = isRestored || describeSearch() === lastSearch;
+if (isRestored) writeAddress();
+
+/** Show the search, but leave a reload to ask for a workplace never chosen. */
+function writeAddress(): void {
+  // The example drops settings that the real map needs again, such as driving.
+  if (state.loadFailure) return;
+  const query = serializeUrlState(state);
+  writeUrlState(query || isLink || isOwn ? nameSearch(state) : "");
+}
+
+/** Remember this search from now on, as the reader has chosen it. */
+function rememberSearch(): void {
+  isOwn = true;
+  if (!state.loadFailure) saveLastSearch(describeSearch());
+  writeAddress();
+}
+
+let isResetting = false;
+
+/** Reset the search, without that replacing the one remembered. */
+export function withoutRemembering(reset: () => void): void {
+  isOwn = false;
+  isLink = false;
+  isResetting = true;
+  reset();
+  isResetting = false;
+}
 
 /**
  * A setState that can change only these, to show what each part may change.
@@ -84,7 +138,9 @@ export function setState(patch: Partial<AppState>): void {
     state = { ...state, areaTravel: patch.areaTravel };
   }
   if (URL_SYNCED_KEYS.some((key) => key in patch)) {
-    writeUrlState(state);
+    const isChosen = ["pinA", "pinB", "coupleMode"].some((key) => key in patch);
+    if (isOwn || (isChosen && !isResetting)) rememberSearch();
+    else writeAddress();
   }
   onChange(patch, previous);
 }

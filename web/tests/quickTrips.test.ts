@@ -100,7 +100,7 @@ describe("quick trips in the URL", () => {
     );
     expect(parse(search)).toEqual([mum, gym]);
 
-    writeUrlState(state);
+    writeUrlState(serializeUrlState(state));
     expect(window.location.search).toBe(search);
     expect(serializeUrlState(withPlaces())).toBe("");
   });

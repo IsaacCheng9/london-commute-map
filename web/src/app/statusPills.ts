@@ -22,6 +22,8 @@ export interface StatusPillsNeeds {
   readonly dismissInspectorForMobileSheet: () => void;
   readonly addWalking: () => void;
   readonly refreshControlPanel: () => void;
+  /** Set only when this visit carries on with the last search. */
+  readonly onStartAgain?: () => void;
 }
 
 export type StatusPills = ReturnType<typeof createStatusPills>;
@@ -36,6 +38,7 @@ export function createStatusPills({
   dismissInspectorForMobileSheet,
   addWalking,
   refreshControlPanel,
+  onStartAgain,
 }: StatusPillsNeeds) {
   let liveTflStatus: TflStatusSnapshot | null = null;
 
@@ -52,6 +55,7 @@ export function createStatusPills({
       if (closeSheets() || hidesDetails) refreshControlPanel();
     },
     onRefresh: () => void tflStatusPoller.refresh(),
+    onStartAgain,
   });
 
   const tflStatusPoller = new TflStatusPoller({
