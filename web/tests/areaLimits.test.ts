@@ -621,7 +621,7 @@ describe("area limits in the app", () => {
       const totals = totalsFor(officeDays, "1bed");
       return drawn
         .at(-1)!
-        .filter((hex) => hex.reachable && totals.get(hex.h3Index)! <= 1750).length;
+        .filter((hex) => isInTime(hex) && totals.get(hex.h3Index)! <= 1750).length;
     };
     expect(count()).toBe(`${within(5)}`);
     const days = el<HTMLSelectElement>('.budget [aria-label="Days in the office"]');

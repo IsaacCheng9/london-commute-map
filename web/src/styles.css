@@ -4149,6 +4149,20 @@ select:focus-visible {
     transform: none;
   }
 
+  /* Use a second line rather than lose the workplace or the budget. */
+  .app-shell--panel-open .mobile-toggle-line {
+    flex-wrap: wrap;
+  }
+
+  .app-shell--panel-open .mobile-toggle-summary > :first-child {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  .app-shell--panel-open .mobile-toggle-summary > :last-child {
+    flex-shrink: 1;
+  }
+
   /* Use the space beside the site's name, as the summary fills its own line. */
   .mobile-toggle-limits {
     position: absolute;

@@ -1,5 +1,6 @@
 /** Compare areas and saved flats side by side. */
 import { cellToLatLng } from "h3-js";
+import { lacksTotals } from "../map/areaLimits";
 import type { CommuteMapController } from "../map/mapController";
 import { getHomeHex } from "../state/currentHome";
 import { MAX_COMPARED_FLATS } from "../state/flats";
@@ -424,7 +425,9 @@ export function createComparedAreas({
       },
       rentBedrooms: state.rentBedrooms,
       maxRentGbp: state.maxRentGbp,
-      maxTotalGbp: state.areaLimits.maxTotal,
+      maxTotalGbp: lacksTotals(state.areaFigures)
+        ? undefined
+        : state.areaLimits.maxTotal,
       coupleMode: state.coupleMode,
       pinALabel: state.pinA.label,
       pinBLabel: state.pinB.label,
