@@ -7873,6 +7873,9 @@ describe("routerWorker message handler", () => {
       bundle,
     );
 
+    // SW11 is south of the Thames, unlike W1F.
+    expect(wasmEngine.getNearStations().southBank).toEqual(new Set([homeHex]));
+
     // Show borough rents only when the snapshot has them and knows boroughs.
     const wandsworth = { month: "2026-11", oneYearPct: 2.9, fiveYearPct: 36.5 };
     const trendIn = (hex: string, overrides: Partial<RemoteSnapshotBundle>) =>

@@ -96,6 +96,17 @@ it("stays open while the pointer is over the button or the box", () => {
   expect(tooltip()).toBeNull();
 });
 
+it("closes on a second press of the words inside its button", () => {
+  const button = setup();
+  const words = document.createElement("span");
+  button.append(words);
+  for (const isOpen of [true, false]) {
+    pointer(words, "pointerdown");
+    words.click();
+    expect(tooltip() !== null).toBe(isOpen);
+  }
+});
+
 it("ignores touch hover, leaving the tap to open it", () => {
   const button = setup();
   pointer(button, "pointerenter", "touch");
