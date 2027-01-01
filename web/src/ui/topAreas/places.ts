@@ -26,13 +26,19 @@ export function groupPlaces<T extends Station>(
   if (!nearStations) {
     return ranked.slice(0, limit).map((area) => ({ ...area, nearby: [] }));
   }
+  // Work out each position once, as every stop is compared with many places.
+  const positions = new Map<string, [number, number]>();
+  const locate = ({ hexId }: Station): [number, number] => {
+    const known = positions.get(hexId) ?? cellToLatLng(hexId);
+    positions.set(hexId, known);
+    return known;
+  };
   const areNear = (a: Station, b: Station): boolean => {
     const near = nearStations.get(a.stationId);
     if (near && nearStations.has(b.stationId)) return near.has(b.stationId);
     // Nothing gives the walk between bus stops, which list only areas that are
     // too far from a station.
-    const [from, to] = [cellToLatLng(a.hexId), cellToLatLng(b.hexId)];
-    return greatCircleDistance(from, to, "m") < PLACE_METRES;
+    return greatCircleDistance(locate(a), locate(b), "m") < PLACE_METRES;
   };
   const stationIds = new Set(
     ranked.flatMap((area) => (isPier(area.stationName) ? [] : area.stationId)),
