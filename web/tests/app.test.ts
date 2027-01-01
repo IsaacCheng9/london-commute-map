@@ -9879,6 +9879,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     ) as HTMLButtonElement;
     budgetBtn.click();
     expect(window.location.search).toBe("?w=budget");
+    expect(el(".shortlist-caption").textContent).toContain("Budget");
     expect(budgetBtn.getAttribute("aria-pressed")).toBe("true");
 
     // Tuning a slider updates URL to a custom triple.

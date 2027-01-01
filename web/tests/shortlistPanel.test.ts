@@ -1520,7 +1520,7 @@ describe("ShortlistPanel", () => {
       expect(button.getAttribute("aria-expanded")).toBe("true"),
     );
     expect(host.querySelector(".shortlist-nearby__all")!.textContent).toBe(
-      "Ilford and Barking are within about a 15-minute walk. The time and costs here are for Finsbury Park.",
+      "Ilford and Barking are nearby. The time and costs here are for Finsbury Park.",
     );
     expect(onSelectArea).not.toHaveBeenCalled();
     button.click();
@@ -1698,6 +1698,9 @@ describe("ShortlistPanel", () => {
       return host.querySelector(".shortlist-drawer__subtitle")!.textContent;
     };
     expect(say({})).toBe("1-bed within 60 min of Bank on a bad day");
+    expect(say({ rentBedrooms: "all" })).toBe(
+      "Any size within 60 min of Bank on a bad day",
+    );
     expect(say({ coupleMode: true, mode: "p50" })).toBe(
       "1-bed within 60 min of both workplaces on a typical day",
     );

@@ -54,7 +54,7 @@ function Nearby({
       </button>
       {isOpen && (
         <p className="shortlist-nearby__all">
-          {`${LIST.format(nearby)} ${nearby.length > 1 ? "are" : "is"} within about a 15-minute walk. The time and costs here are for ${name}.`}
+          {`${LIST.format(nearby)} ${nearby.length > 1 ? "are" : "is"} nearby. The time and costs here are for ${name}.`}
         </p>
       )}
     </>

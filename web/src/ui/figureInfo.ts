@@ -50,7 +50,7 @@ export const notes = {
   people:
     "Who lives nearby is from the March 2021 Census. That was during a lockdown, so some students and renters may have been counted elsewhere. Quiet areas count people up to about 900 metres away, and have no figures if there are still too few. Ages 15 to 19 and 50 to 64 aren't shown.",
   best:
-    "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Anything you tick in the filters under What matters to you counts for 40%. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Stations within about a 15-minute walk of each other share a row, which shows the best one, unless the Thames is between them.",
+    "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Anything you tick in the filters under What matters to you counts for 40%. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Nearby stations share a row, which shows the best one, unless the Thames is between them.",
   compared:
     "The dots go from blue for the best to red for the worst, in the same steps as the map's colours. Orange and red ones are diamonds. On a computer, hover over a dot to compare it with the rest of the map.",
   amenities:
