@@ -175,6 +175,9 @@ export function showOpeningScreen(
     /** Close without counting as seen, as there is no map to show. */
     leave(): void {
       isSeen = false;
+      // Forget what was typed now, as browsers report the closing later.
+      A.leave();
+      B.leave();
       dialog.close();
     },
   };

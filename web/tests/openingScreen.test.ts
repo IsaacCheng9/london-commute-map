@@ -83,6 +83,19 @@ async function finishLoading(): Promise<void> {
   await vi.waitFor(() => expect(asked()).not.toHaveLength(0));
 }
 
+/** Say that the map's data didn't load. */
+async function failLoading(): Promise<void> {
+  const init = requests.find(({ type }) => type === "INIT")!;
+  const data: WorkerResponse = {
+    type: "INIT_READY",
+    requestId: (init as { requestId: number }).requestId,
+    engineSource: "demo",
+    failure: "data",
+  };
+  port.dispatchEvent(new MessageEvent("message", { data }));
+  await vi.waitFor(() => expect(el(".load-failed")).not.toBeNull());
+}
+
 /** Draw the map last asked for, which brings the stations. */
 async function drawMap(): Promise<void> {
   const payload = requests
@@ -219,21 +232,34 @@ describe("opening screen", () => {
 
   it("makes way for the card if the map fails, and comes back next time", async () => {
     await startApp();
-    const { requestId } = requests.find(({ type }) => type === "INIT") as {
-      requestId: number;
-    };
-    const data: WorkerResponse = {
-      ...{ type: "INIT_READY", requestId, engineSource: "demo" },
-      failure: "data",
-    };
-    port.dispatchEvent(new MessageEvent("message", { data }));
-    await vi.waitFor(() => expect(el(".load-failed")).not.toBeNull());
+    await failLoading();
     expect(screen()).toBeNull();
     expect(hasSeenWelcome()).toBe(false);
     expect(document.activeElement).toBe(el(".load-failed"));
     // The filters have their controls back, ready for the example.
     expect(el("#control-panel").contains(el("#cutoff-slider"))).toBe(true);
   });
+
+  it.each(["A", "B"] as const)(
+    "doesn't search online for Workplace %s when the stations fail to load",
+    async (slot) => {
+      const fetchMock = answer([]);
+      vi.stubGlobal("fetch", fetchMock);
+      // Report the closing later, as browsers do.
+      HTMLDialogElement.prototype.close = function () {
+        this.open = false;
+        setTimeout(() => this.dispatchEvent(new Event("close")));
+      };
+      await startApp();
+      if (slot === "B") chooseOffice("Bank");
+      typeWorkplace("Farringdon station", slot);
+      button("Show the map").click();
+      expect(screen().textContent).toContain("Loading stations...");
+      await failLoading();
+      await vi.waitFor(() => expect(screen()).toBeNull());
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("asks for a workplace before showing the map", async () => {
     await startApp();
