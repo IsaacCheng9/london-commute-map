@@ -2,7 +2,7 @@
 import { cellToLatLng } from "h3-js";
 import { getHomeHex } from "../state/currentHome";
 import { FlatStore, createFlat, type Flat } from "../state/flats";
-import { nameArea } from "../ui/areaName";
+import { NAME_LOADING, nameArea, namePlace } from "../ui/areaName";
 import { openFlatDialog, type FlatDialogHandlers } from "../ui/flatDialog";
 import type { SearchPlace } from "../ui/search/places";
 import { state, type SetState } from "./store";
@@ -74,8 +74,10 @@ export function createSavedFlats({
     const searchedPlace = getSearchedPlace();
     const isSearched =
       searchedPlace !== null && getHomeHex(searchedPlace) === h3Index;
-    const label =
-      nameArea(state.cells.find((cell) => cell.h3Index === h3Index)) ?? "Flat";
+    const name =
+      nameArea(state.cells.find((cell) => cell.h3Index === h3Index)) ??
+      namePlace(h3Index);
+    const label = name && name !== NAME_LOADING ? name : "Flat";
     openNewFlat(isSearched ? searchedPlace : { lat, lng, label });
   }
 

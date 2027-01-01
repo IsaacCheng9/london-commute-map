@@ -5,7 +5,7 @@ import {
   MIN_SAVING_GBP,
   type SimilarArea,
 } from "../../map/similarAreas";
-import { tidyAreaName } from "../areaName";
+import { namePlace, nameStop, tidyAreaName } from "../areaName";
 import { formatMonthlyGbp } from "../monthlyCost";
 import type { AreaRow } from "../topAreas/areaRows";
 import { Row } from "../topAreas/list";
@@ -56,8 +56,10 @@ function describeRent({ savingGbp, rentSavingGbp }: SimilarArea): string {
 
 function describeArea(area: SimilarArea, usesTotals: boolean): AreaRow {
   const rent = describeRent(area);
+  const place = namePlace(area.h3Index);
   return {
-    name: `Near ${tidyAreaName(area.stationName)}`,
+    name: place ?? `Near ${tidyAreaName(area.stationName)}`,
+    near: place && nameStop(area.stationName, place),
     facts: [{ id: "match", text: describeMatch(area) }],
     costs: [
       { id: "saving", text: `${formatSaving(area)}${usesTotals ? "" : " rent"}` },
@@ -89,7 +91,7 @@ export function getSimilarSection(
   return {
     key,
     title,
-    line: `${saving.text} ${first.name.replace("Near", "near")}`,
+    line: `${saving.text} ${first.name.replace(/^(?:Near )?/, "near ")}`,
     note,
     content: (
       <ol className="shortlist-list">

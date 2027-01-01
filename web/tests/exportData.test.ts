@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setPlaceFinder } from "../src/ui/areaName";
 import { formatWorkplaceWithWalk } from "../src/ui/officeWalk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -30,9 +31,24 @@ function makeArea(overrides: Partial<ShortlistArea> = {}): ShortlistArea {
 
 describe("exportData", () => {
   afterEach(() => {
+    setPlaceFinder(null);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     document.body.innerHTML = "";
+  });
+
+  it("names the place first, then the stations that tell it apart", () => {
+    setPlaceFinder(() => "Croydon");
+    const areas = [
+      makeArea({ stationName: "East Croydon", nearby: ["West Croydon"] }),
+      makeArea({ stationName: "Croydon" }),
+    ];
+    const csv = formatShortlistCsv(areas);
+    expect(csv).toContain('"Croydon (near East Croydon, also West Croydon)"');
+    expect(csv).toContain("2,Croydon,");
+    expect(formatShortlistMarkdown(areas)).toContain(
+      "| Croydon (near East Croydon, also West Croydon) |",
+    );
   });
 
   it("names what matters, and says how each area does on it", () => {

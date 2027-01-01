@@ -2,7 +2,13 @@
 import { getHomeHex } from "../../state/currentHome";
 import type { Flat } from "../../state/flats";
 import type { HexCommuteCell, HexExplanation } from "../../worker/types";
-import { nameArea, tidyAreaName } from "../areaName";
+import {
+  formatLabel,
+  nameArea,
+  namePlace,
+  nameStop,
+  type AreaLabel,
+} from "../areaName";
 import type { ComparisonPanelViewState } from "./panel";
 
 /**
@@ -36,8 +42,8 @@ function getAreaDisplayName(
   cell: HexCommuteCell | undefined,
   loading: boolean,
 ): string {
-  const name = nameArea(cell) ?? exp?.bestStationName?.trim();
-  if (name) return tidyAreaName(name);
+  const name = nameArea(cell) ?? namePlace(hexId, exp?.bestStationName);
+  if (name) return name;
   if (exp) {
     return exp.neighbourhood?.boroughName?.trim() || "No route";
   }
@@ -48,7 +54,7 @@ export const formatCompareLabel = (columns: number): string =>
   `Compare (${columns})`;
 
 /** One area or saved flat, with what is known about it so far. */
-export interface Column {
+export interface Column extends AreaLabel {
   /** Tell the columns apart, as an imported flat can have any ID. */
   readonly key: string;
   readonly hexId: string;
@@ -56,7 +62,6 @@ export interface Column {
   readonly exp: HexExplanation | undefined;
   /** The area's figures from the map, which arrive before its details. */
   readonly cell: HexCommuteCell | undefined;
-  readonly name: string;
   /** The name, with which column it is if another has the same one. */
   readonly label: string;
   readonly isRepeated: boolean;
@@ -90,16 +95,20 @@ export function getColumns(view: ComparisonPanelViewState): readonly Column[] {
     const cell = areaCell && { ...areaCell, ...own };
     const area = getAreaDisplayName(hexId, exp, cell, view.loading);
     const name = flat?.name ?? area;
+    const station =
+      cell?.bestStationName || cell?.nearestStationName || exp?.bestStationName;
     // Off the map, only what the user typed is known.
     const place = exp || cell || view.loading ? area : "Commute not known";
     const typical = areaExp ?? areaCell;
     const pending = cell || view.loading ? "\u2026" : "Unavailable";
     const key = flat ? `flat-${flat.id}` : `area-${hexId}`;
-    return { key, hexId, exp, cell, name, flat, place, typical, pending };
+    const near = flat ? undefined : nameStop(station, area);
+    return { key, hexId, exp, cell, name, near, flat, place, typical, pending };
   });
+  const labels = known.map(formatLabel);
   return known.map((column, index) => {
-    const { name } = column;
-    const isRepeated = known.filter((other) => other.name === name).length > 1;
+    const name = labels[index]!;
+    const isRepeated = labels.filter((other) => other === name).length > 1;
     const label = isRepeated ? `${name} (${index + 1} of ${known.length})` : name;
     return { ...column, label, isRepeated };
   });

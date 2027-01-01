@@ -2830,7 +2830,7 @@ describe("HexInspectorCard from one area to the next", () => {
     );
     const open = (
       h3Index: string,
-      bestStationName: string,
+      bestStationName: string | undefined,
       outcode: string,
       homeCoords: readonly [number, number],
     ) => {
@@ -2849,7 +2849,7 @@ describe("HexInspectorCard from one area to the next", () => {
       card,
       onSetHome,
       onToggleCompare,
-      openNext: () => open("b", "Luton", "LU1", [-0.414, 51.882]),
+      openNext: () => open("b", undefined, "LU1", [-0.414, 51.882]),
       find: <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
         root.querySelector<T>(selector)!,
     };

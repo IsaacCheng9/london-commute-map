@@ -1,5 +1,5 @@
 /** Say what each area's row shows. To show more, add a fact to its list. */
-import { tidyAreaName } from "../areaName";
+import { labelArea, type AreaLabel } from "../areaName";
 import type { ShortlistPanelViewState } from "./panel";
 import type { ShortlistArea } from "./ranking";
 
@@ -13,8 +13,7 @@ export interface Fact {
   readonly isMissing?: boolean;
 }
 
-export interface AreaRow {
-  readonly name: string;
+export interface AreaRow extends AreaLabel {
   /** Facts under the name, in order. */
   readonly facts: readonly (Fact | false)[];
   /** Facts on the right, one above the other. */
@@ -49,7 +48,7 @@ export function describeArea(area: ShortlistArea, view: RowView): AreaRow {
   const { activeMins, nearby, rentGbp } = area;
   const rent = `\u00a3${rentGbp.toLocaleString("en-GB")}`;
   return {
-    name: tidyAreaName(area.stationName),
+    ...labelArea(area.hexId, area.stationName),
     nearby,
     facts: [
       {

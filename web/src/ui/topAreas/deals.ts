@@ -1,5 +1,5 @@
 /** Find the longer commutes that save the most, and describe them. */
-import { tidyAreaName } from "../areaName";
+import { namePlace } from "../areaName";
 
 /** Few enough to list on a phone. */
 const MAX_DEALS = 5;
@@ -48,8 +48,8 @@ export function findBestDeals(dots: readonly ChartDot[]): ChartDot[] {
   }
 }
 
-/** Name the station or bus stop that an area uses. */
-export const formatPlace = ({ station = "" }: ChartDot) => tidyAreaName(station);
+export const formatPlace = ({ h3Index, station }: ChartDot) =>
+  namePlace(h3Index, station)!;
 
 /** Format what a step saves, to the nearest 10 pounds. */
 export const formatSaving = (from: ChartDot, to: ChartDot) =>
