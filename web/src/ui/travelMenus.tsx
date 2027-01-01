@@ -1,3 +1,4 @@
+import { Menu } from "./menu";
 import { DEFAULT_OFFICE_DAYS, formatOfficeDays, OFFICE_DAY_OPTIONS } from "./officeDays";
 import { DEFAULT_RAILCARD, formatRailcard, RAILCARD_OPTIONS, type Railcard } from "./railcard";
 
@@ -7,41 +8,6 @@ export interface TravelOptions {
   readonly railcard: Railcard;
   /** Daily price of station parking, for areas that drive there. */
   readonly parkingGbp: number;
-}
-
-/** Lay a menu over the words for what it is set to. */
-function LabelMenu({
-  name,
-  words,
-  value,
-  choices,
-  onChange,
-}: {
-  readonly name: string;
-  readonly words: string;
-  readonly value: string;
-  readonly choices: readonly (readonly [value: string, text: string])[];
-  readonly onChange: (value: string) => void;
-}) {
-  return (
-    <span className="label-menu">
-      {/* Read only the menu aloud, because it already says the chosen value. */}
-      <span aria-hidden="true">{words}</span>
-      {/* It is see-through, to keep the device's own picker. Its 16px text
-          stops iOS zooming without making the label bigger. */}
-      <select
-        aria-label={name}
-        value={value}
-        onChange={({ currentTarget }) => onChange(currentTarget.value)}
-      >
-        {choices.map(([choice, text]) => (
-          <option key={choice} value={choice}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </span>
-  );
 }
 
 const DAY_CHOICES = OFFICE_DAY_OPTIONS.map(
@@ -60,21 +26,20 @@ export function TravelMenus({
   return (
     <>
       <span className="label-menu-start">
-        <LabelMenu
-          name="Days in the office"
-          words={formatOfficeDays(officeDays)}
+        <Menu
+          aria-label="Days in the office"
           value={String(officeDays)}
           choices={DAY_CHOICES}
-          onChange={(value) => onChange({ officeDays: Number(value) })}
+          onChoose={(value) => onChange({ officeDays: Number(value) })}
         />
         ,
       </span>{" "}
-      <LabelMenu
-        name="Railcard"
+      <Menu
+        aria-label="Railcard"
         words={formatRailcard(railcard)}
         value={railcard}
         choices={RAILCARD_CHOICES}
-        onChange={(value) => onChange({ railcard: value as Railcard })}
+        onChoose={(value) => onChange({ railcard: value as Railcard })}
       />
     </>
   );

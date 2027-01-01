@@ -32,7 +32,12 @@ import {
   findColourProblem,
   nameColour,
 } from "./mapColours";
-import { SchoolSelect } from "./schoolOptions";
+import { Menu } from "./menu";
+import { offerSchools } from "./schoolOptions";
+
+const DAY_CHOICES = RELIABILITY_MODES.map(
+  (day) => [day, dayText[day][0]] as const,
+);
 
 /** The street map's own colour, which shows where there are no areas. */
 const BLANK_FILL: HexFillStyle = {
@@ -217,31 +222,24 @@ function Key({
       <div className="map-key__row">
         <h2 className="map-key__title">{title}</h2>
         <Explain name={title} note={note} />
-        <select
-          className="map-key__day"
+        <Menu
           aria-label="Kind of day"
           hidden={!isCommute}
           value={mode}
-          onChange={({ currentTarget }) =>
-            onDay(currentTarget.value as ReliabilityMode)
-          }
-        >
-          {RELIABILITY_MODES.map((day) => (
-            <option key={day} value={day}>
-              {dayText[day][0]}
-            </option>
-          ))}
-        </select>
+          choices={DAY_CHOICES}
+          onChoose={(day) => onDay(day as ReliabilityMode)}
+        />
         {colour === "schools" &&
           (["rating", "type"] as const).map((part) => (
-            <SchoolSelect
+            <Menu
               key={part}
-              part={part}
-              known={state.areaFigures?.schoolWalkMins}
-              schoolKey={state.schoolKey}
-              onChange={onSchool}
-              className="map-key__day"
               aria-label={part === "rating" ? "Minimum rating" : "Type of school"}
+              {...offerSchools(
+                part,
+                state.areaFigures?.schoolWalkMins,
+                state.schoolKey,
+                onSchool,
+              )}
             />
           ))}
       </div>
@@ -286,7 +284,7 @@ function Key({
         {progress || (isCommute && dayText[drawnMode][1])}
       </div>
       <p
-        className="map-key__line map-key__line--hint"
+        className="map-key__line"
         // Choosing the map sets a workplace while picking one, so say nothing.
         hidden={
           areaOpened ||

@@ -6,6 +6,13 @@ import type { OptionGroup } from "./options";
 import type { FilterProps } from "./view";
 import { DEFAULTS, count } from "./words";
 
+const CHANGES = [
+  ["", "Any"] as const,
+  ...MAX_CHANGES_OPTIONS.map(
+    (n) => [String(n), n === 0 ? "Direct only" : `Up to ${n}`] as const,
+  ),
+];
+
 function Toggle({
   className,
   isOn,
@@ -39,20 +46,14 @@ function TrainControls({ state, handlers }: FilterProps) {
         id="max-changes-select"
         label="Changes"
         rowTitle="Most changes on each commute"
-        value={state.maxChanges ?? ""}
-        onChange={({ currentTarget: { value } }) =>
+        value={String(state.maxChanges ?? "")}
+        choices={CHANGES}
+        onChoose={(value) =>
           handlers.onMaxChangesChange?.(
             MAX_CHANGES_OPTIONS.find((n) => String(n) === value) ?? null,
           )
         }
-      >
-        <option value="">Any</option>
-        {MAX_CHANGES_OPTIONS.map((n) => (
-          <option key={n} value={n}>
-            {n === 0 ? "Direct only" : `Up to ${n}`}
-          </option>
-        ))}
-      </MenuRow>
+      />
       <div className="panel-toggles-row">
         <Toggle
           className="bus-toggle"

@@ -1469,7 +1469,7 @@ describe("application routing and map interactions", () => {
     const tripSelect = () =>
       el('select[aria-label="Trip"]') as HTMLSelectElement;
     const timeSelect = () => el("#commute-time-select") as HTMLSelectElement;
-    const timeLabel = () => timeSelect().getAttribute("aria-label");
+    const timeLabel = () => timeSelect().labels![0]!.textContent;
     const optionLabels = () =>
       [...timeSelect().options].map((opt) => opt.textContent);
 
@@ -2192,21 +2192,20 @@ describe("application routing and map interactions", () => {
 
   it("adds the walk to an office to each preset, and to no other workplace", async () => {
     const walks = () => [
-      ...document.querySelectorAll<HTMLSelectElement>(".office-walk select"),
+      ...document.querySelectorAll<HTMLSelectElement>('[id^="office-walk-"]'),
     ];
     const choose = (index: number, mins: string) => {
       walks()[index]!.value = mins;
       walks()[index]!.dispatchEvent(new Event("change", { bubbles: true }));
     };
-    const hidden = () => walks().map((menu) => menu.closest("[hidden]") !== null);
-    expect(hidden()).toEqual([false]);
+    expect(walks()).toHaveLength(1);
     // Start each choice with its number, so typing one finds it.
     expect([...walks()[0]!.options].slice(0, 3).map(({ text }) => text)).toEqual([
       "Not added",
       "1 min",
       "2 min",
     ]);
-    expect(walks()[0]!.parentElement!.textContent).toMatch(/^Walk from station to office/);
+    expect(walks()[0]!.labels![0]!.textContent).toBe("Walk from station to office");
     expect(walks()[0]!.title).toContain("Times stop at the station");
 
     choose(0, "6");
@@ -2248,7 +2247,7 @@ describe("application routing and map interactions", () => {
     expect(next("COMPUTE_ISOCHRONE").payload.pinA).not.toHaveProperty(
       "officeWalkMins",
     );
-    expect(hidden()).toEqual([true, false]);
+    expect(walks().map(({ id }) => id)).toEqual(["office-walk-B"]);
     expect(window.location.search).not.toContain("aw=");
 
     el(".header-action-btn--reset").click();

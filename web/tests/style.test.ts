@@ -117,27 +117,42 @@ it("makes cities and towns stand out from smaller places", () => {
 });
 
 it("keeps touch-screen fields at 16px so iOS does not zoom on focus", async () => {
-  const css = await readStylesCss();
+  const css = (await readStylesCss()).replace(/\/\*.*?\*\//gs, "");
   const touch = "@media (max-width: 768px), (hover: none) and (pointer: coarse) {";
-  expect(css).toContain(touch);
-  const touchOnwards = css.slice(css.indexOf(touch));
+  const [, touchOnwards] = css.split(touch);
   expect(touchOnwards).toMatch(
-    /\.search-input,\s*\.time-row__select,\s*\.map-key__day \{\s*font-size: 1rem;/,
-  );
-  expect(touchOnwards).toContain(
-    `${touch}\n  .saved-searches-form__input {\n    font-size: 1rem;`,
+    /\.search-input,\s*\.typed-box > input \{\s*font-size: 1rem;/,
   );
   // Any later rule for these fields would win over the touch rule, so none
   // may set its own size.
   const rules = [
-    ...touchOnwards.matchAll(
-      /([^{}]*\.(?:search-input|time-row__select|map-key__day)(?![\w-])[^{}]*)\{([^}]*)\}/g,
+    ...touchOnwards!.matchAll(
+      /([^{}]*(?:\.search-input|\.typed-box > input|__input)(?![\w-])[^{}]*)\{([^}]*)\}/g,
     ),
   ];
   expect(rules.length).toBeGreaterThan(1);
   for (const [, , body] of rules) {
-    expect(body).not.toMatch(/font-size: (?!1rem;)/);
+    expect(body).not.toMatch(/font(-size)?: (?!1rem;)/);
   }
+  // Menus are see-through, so they can keep 16px on every screen.
+  for (const menu of [".label-menu", ".map-key__more"]) {
+    const [, body] = css.split(`\n${menu} select {`);
+    expect(body!.split("}")[0]).toMatch(/font-size: 1rem;\s*opacity: 0;/);
+  }
+});
+
+it("draws 16px boxes at the size of the words beside them", async () => {
+  const css = await readStylesCss();
+  const sizes = [
+    ...css.matchAll(/--text-body: ([\d.]+)rem;[^}]*--typed-scale: ([\d.]+);/g),
+  ];
+  expect(sizes.map(([, body, scale]) => [body, scale])).toEqual([
+    ["0.8125", "0.8125"],
+    ["0.875", "0.875"],
+  ]);
+  expect(css).toMatch(
+    /\.typed-box > input \{[^}]*width: calc\(100% \/ var\(--typed-scale\)\);[^}]*transform: scale\(var\(--typed-scale\)\);/,
+  );
 });
 
 it("leaves the TfL link and its note out of print", async () => {

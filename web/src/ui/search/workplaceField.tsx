@@ -114,7 +114,7 @@ export function WorkplaceField({
         }
       }}
     >
-      <div className="search-input-wrap">
+      <div className="search-input-wrap typed-box">
         {!isOnly && (
           <span className="work-field__badge" aria-hidden="true">
             {slot}
@@ -174,7 +174,6 @@ export function WorkplaceField({
                 type="button"
                 className={classNames(
                   "hub-chip",
-                  slot === "B" && "hub-chip--b",
                   pin?.hubId === hub.id && "is-active",
                 )}
                 onClick={() => search.choose(hubToPinInput(hub))}
