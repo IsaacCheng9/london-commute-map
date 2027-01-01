@@ -169,7 +169,8 @@ it("has no text too small to read in area details", async () => {
   const css = await readStylesCss();
   const listSizes = (text: string, name: string) =>
     [...text.matchAll(new RegExp(`${name}: ([\\d.]+)rem`, "g"))].map(([, rem]) => Number(rem));
-  const [computer, phone] = [...css.matchAll(/\.inspector-card \{[^}]*--text-note[^}]*/g)];
+  // Every panel shares one list of sizes, so find the list that names this one.
+  const [computer, phone] = [...css.matchAll(/\.inspector-card,[^{}]*\{[^}]*--text-note[^}]*/g)];
   expect(Math.min(...listSizes(computer![0], "--text-\\w+"))).toBe(0.75);
   expect(Math.min(...listSizes(phone![0], "--text-\\w+"))).toBe(0.8125);
   // A shared style may be smaller in other panels, if it takes the size set

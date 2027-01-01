@@ -222,7 +222,7 @@ describe("opening screen", () => {
     expect(checked).toBeGreaterThan(40);
     // The sizes themselves, for computers and then phones.
     const sizes = [...css.matchAll(/--text-(?:note|body|title): ([\d.]+)rem/g)];
-    expect(sizes.slice(0, 6).map(([, rem]) => Number(rem) * 16)).toEqual([
+    expect(sizes.map(([, rem]) => Number(rem) * 16)).toEqual([
       12, 13, 16, 13, 14, 17,
     ]);
   });
