@@ -537,7 +537,7 @@ describe("what the area details say they show", () => {
     expect(document.activeElement!.className).toBe("inspector-card__close");
   });
 
-  it("says an area is grey on the map only while it is", async () => {
+  it("says an area is outside other limits only while it is", async () => {
     const { card, choose, arrive, details, store, totals } = await open();
     const { setState } = store;
     const limits = () => card.querySelector(".area-answer__limits")!.textContent;
@@ -547,7 +547,7 @@ describe("what the area details say they show", () => {
       return limits();
     };
     const within = "Within your 90 min limit on a typical day.";
-    const grey = "Greyed out on the map by your other limits.";
+    const outside = "Outside your other limits.";
     setState({ mode: "p50", maxCutoffMins: 90 });
     choose(hexA);
     // Nothing is within a limit before the details arrive.
@@ -564,7 +564,7 @@ describe("what the area details say they show", () => {
     expect(check({ hasCrime: false, maxCrimePer1k: 1 })).toBe("\u00a0");
     expect(check({ hasCrime: true })).toBe("\u00a0");
     totals.awaitsExtras = () => false;
-    expect(check()).toBe(grey);
+    expect(check()).toBe(outside);
     // Without crime data, the map leaves this limit out.
     expect(check({ hasCrime: false })).toBe(within);
     expect(check({ hasCrime: true, maxCrimePer1k: 9999 })).toBe(within);
@@ -574,7 +574,7 @@ describe("what the area details say they show", () => {
     expect(check()).toBe("\u00a0");
     totals.areasPending = () => false;
     totals.allowedAreas = new Set([hexB]);
-    expect(check()).toBe(grey);
+    expect(check()).toBe(outside);
     totals.allowedAreas = new Set([hexA]);
     expect(check()).toBe(within);
     expect(check({ cells: [], maxCrimePer1k: 1 })).toBe(within);

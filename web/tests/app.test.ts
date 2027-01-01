@@ -65,9 +65,12 @@ vi.mock("../src/map/hexShapes", async (load) => {
     await load<typeof import("../src/map/hexShapes")>();
   return {
     HexShapes: class extends HexShapes {
-      override update(hexes: readonly HexFeatureProperties[]) {
+      override update(
+        hexes: readonly HexFeatureProperties[],
+        isOutlined?: boolean,
+      ) {
         drawn.push(hexes);
-        super.update(hexes);
+        super.update(hexes, isOutlined);
       }
       override get(h3Index: unknown) {
         return invented.get(h3Index) ?? super.get(h3Index);
@@ -383,10 +386,10 @@ describe("application routing and map interactions", () => {
   });
 
   it("draws the hexes once when the basemap never finishes loading", () => {
-    expect(addLayer).toHaveBeenCalledTimes(11);
+    expect(addLayer).toHaveBeenCalledTimes(12);
     expect(features()[0]?.h3Index).toBe(h3Index);
     listeners.get("load")?.({});
-    expect(addLayer).toHaveBeenCalledTimes(11);
+    expect(addLayer).toHaveBeenCalledTimes(12);
   });
 
   it("hovers hexes without filter updates, caches tooltip layout, and keeps click selection", () => {
@@ -526,7 +529,7 @@ describe("application routing and map interactions", () => {
     for (const [value, legend] of [
       [
         1900,
-        "No route in timeOutside your limits9 in 10 journeys are quicker.",
+        "No route in timeFits9 in 10 journeys are quicker.",
       ],
       [4000, "No route in time9 in 10 journeys are quicker."],
     ] as const) {
@@ -4557,15 +4560,16 @@ describe("station access mode and max access time app wiring", () => {
       expect(keys()).not.toContain("not known");
     });
 
-    it.each([
-      ["is outside a limit", "&rent=800", {}],
-      [
-        "has no route",
-        "",
-        { scheduledMins: null, p50Mins: null, p90Mins: null },
-      ],
-    ])("leaves out 'not known' if the only area without a figure %s", async (_, limit, change) => {
-      await start(`?overlay=quiet${limit}`, false, change);
+    it("names areas without a figure only if they have a route", async () => {
+      await start("?overlay=quiet&rent=800");
+      await arrive(42);
+      expect(features()[0]!).toMatchObject({ aspect: -1, fits: false });
+      expect(el(".legend-keys").textContent).toContain("Noise not known");
+      await start("?overlay=quiet", false, {
+        scheduledMins: null,
+        p50Mins: null,
+        p90Mins: null,
+      });
       await arrive(42);
       expect(features()[0]!.aspect).toBe(-1);
       expect(el(".legend-keys").textContent).not.toContain("not known");
@@ -8679,8 +8683,8 @@ describe("station access mode and max access time app wiring", () => {
     expect(shortlistChip.textContent).toBe("Top areas (1)");
     expect(el(".reach-stat__value").textContent).toBe("1");
 
-    // Hexagon properties mark the high-crime hex as withinBudget=false and low-crime hex as true.
-    expect(features().map((f) => f.withinBudget)).toEqual([
+    // Hexagon properties say that only the low-crime hex fits.
+    expect(features().map((f) => f.fits)).toEqual([
       true,
       false,
     ]);
@@ -8691,7 +8695,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(filtersDot.hidden).toBe(true);
     expect(shortlistChip.textContent).toBe("Top areas (2)");
     expect(el(".reach-stat__value").textContent).toBe("2");
-    expect(features().map((f) => f.withinBudget)).toEqual([
+    expect(features().map((f) => f.fits)).toEqual([
       true,
       true,
     ]);

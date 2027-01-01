@@ -80,6 +80,8 @@ export interface FiltersNeeds {
     | "areasPending"
     | "awaitsExtras"
     | "drawnMode"
+    | "hasOutside"
+    | "isOutlined"
     | "lacksFigures"
     | "totalsDrawn"
   >;

@@ -29,12 +29,14 @@ function mount() {
       totalsDrawn = true,
       lacksFigures = false,
       drawnMode = change.mode ?? loaded.mode,
+      hasOutside = false,
+      isOutlined = false,
     } = {},
   ) =>
     key.update(
       { ...loaded, ...change },
       { ...summary, reachableHexes: count },
-      { totalsDrawn, drawnMode, lacksFigures },
+      { totalsDrawn, drawnMode, lacksFigures, hasOutside, isOutlined },
     );
   show();
   const el = <T extends HTMLElement>(selector: string) =>
@@ -225,18 +227,15 @@ it("shows each scale, with only the greys that the map can have", () => {
     "110+",
   ]);
   expect(keys()).toBe("No route in timeNo crime figure");
-  show({ overlayMode: "crime", maxRentGbp: 2000 });
-  expect(keys()).toBe("No route in timeNo crime figureOutside your limits");
-  // A crime limit also leaves out areas without a figure.
   show({ overlayMode: "crime", maxCrimePer1k: 80 });
-  expect(keys()).toBe("No route in timeOutside your limits");
-  show({ overlayMode: "rent", hasCrime: false, maxCrimePer1k: 80 });
+  expect(keys()).toBe("No route in timeNo crime figure");
+  show({ overlayMode: "rent" });
   expect(keys()).toBe("No route in timeNo rent figure");
   show({ overlayMode: "total" });
   expect(keys()).toBe("No route in timeTotal not known");
-  show({ overlayMode: "fragility", maxRentGbp: 2000 });
+  show({ overlayMode: "fragility" });
   expect(scale()).toEqual(["0 min", "5 min", "10 min", "15 min", "25+ min"]);
-  expect(keys()).toBe("No route in timeNot knownOutside your limits");
+  expect(keys()).toBe("No route in timeNot known");
   show({ overlayMode: "air" });
   expect(scale()).toEqual([
     "0\u20138",
@@ -282,6 +281,25 @@ it("shows each scale, with only the greys that the map can have", () => {
     show({ overlayMode }, { lacksFigures: true });
     expect(keys()).toBe(`No route in time${missing}`);
   }
+});
+
+it("explains the line and the paler colours only while the map has them", () => {
+  const { show, el, text } = mount();
+  const keys = () => text(".legend-keys");
+  show({ overlayMode: "rent", maxRentGbp: 1500 });
+  expect(keys()).not.toMatch(/Fits|Outside/);
+  show({ overlayMode: "rent" }, { hasOutside: true });
+  expect(keys()).toBe("No route in timeNo rent figureOutside your limits");
+  const drawn = { hasOutside: true, isOutlined: true };
+  show({ overlayMode: "rent", maxRentGbp: 1500 }, drawn);
+  expect(keys()).toBe("No route in timeNo rent figureFitsOutside your limits");
+
+  const bar = () => el(".legend-bar").style.background;
+  show({ maxCutoffMins: 45 }, drawn);
+  expect(bar()).toMatch(/0\) 50%.* 50%/);
+  // Only the commute scale can show where its own limit is.
+  show({ overlayMode: "rent", maxCutoffMins: 45 }, drawn);
+  expect(bar()).not.toContain("50%");
 });
 
 it("matches the map, which shows commutes until the totals are ready", () => {

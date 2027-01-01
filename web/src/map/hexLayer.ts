@@ -81,9 +81,8 @@ export const meetsOtherLimits = (
 export interface HexFeatureProperties {
   readonly h3Index: string;
   readonly activeMins: number;
-  readonly reachable: boolean;
-  readonly withinBudget: boolean;
-  readonly withinAreaLimits: boolean;
+  /** Whether the area meets every limit, as the count of areas that fit does. */
+  readonly fits: boolean;
   readonly scheduledMins: number;
   readonly p50Mins: number;
   readonly p90Mins: number;
@@ -109,9 +108,7 @@ export interface HexFeatureProperties {
 /** Figures that decide a hexagon's colours, which the map keeps for each one. */
 export const HEX_COLOUR_KEYS = [
   "activeMins",
-  "reachable",
-  "withinBudget",
-  "withinAreaLimits",
+  "fits",
   "fragilityMins",
   "medianRentGbp",
   "totalGbp",
@@ -155,11 +152,12 @@ export function buildHexProperties(
 
   return cells.map((cell) => {
     const active = getModeMinutes(cell, options.mode);
-    const reachable = active !== null && active <= options.maxCutoffMins;
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
-    const withinAreaLimits = meetsOtherLimits(cell, options);
-    const withinBudget =
-      isWithinRentBudget(activeRentGbp, options.maxRentGbp) && withinAreaLimits;
+    const fits =
+      active !== null &&
+      active <= options.maxCutoffMins &&
+      isWithinRentBudget(activeRentGbp, options.maxRentGbp) &&
+      meetsOtherLimits(cell, options);
     const fragilityMins =
       cell.scheduledMins !== null && cell.p90Mins !== null
         ? Math.max(0, cell.p90Mins - cell.scheduledMins)
@@ -168,9 +166,7 @@ export function buildHexProperties(
     return {
       h3Index: cell.h3Index,
       activeMins: active ?? -1,
-      reachable,
-      withinBudget,
-      withinAreaLimits,
+      fits,
       scheduledMins: cell.scheduledMins ?? -1,
       p50Mins: cell.p50Mins ?? -1,
       p90Mins: cell.p90Mins ?? -1,
@@ -274,17 +270,14 @@ export const REACHABLE_OPACITY = {
   fragility: 0.78,
 } as const;
 
+/** Dark enough to stand out from every map colour without relying on hue. */
+export const FIT_LINE_COLOUR = "#393e43";
+
 /**
- * Reduce fill opacity for routable cells beyond the active commute cutoff so
- * the isochrone boundary stays clear while preserving the colour ramp.
+ * Keep the colours of areas outside a limit, as they show how far over it each
+ * one is, but faint enough that the areas that fit stand out.
  */
-export const BEYOND_CUTOFF_OPACITY = {
-  commute: 0.42,
-  rent: 0.44,
-  total: 0.44,
-  crime: 0.44,
-  fragility: 0.44,
-} as const;
+export const OUTSIDE_OPACITY = 0.2;
 
 /**
  * Style cells without a route. The dark outline separates them from the ramps
@@ -296,18 +289,11 @@ export const UNREACHABLE_FILL: HexFillStyle = {
   outline: "#475569",
 };
 
-/** Style routable cells that a rent, crime or area filter excludes. */
-export const RENT_EXCLUDED_FILL: HexFillStyle = {
-  color: "#64748b",
-  opacity: 0.16,
-  outline: LIGHT_OUTLINE,
-};
-
 /**
- * Style routable cells without the figure that the map shows. It is paler than
- * any map colour, as to colour-blind people a darker purple looks like part of
- * the blend from blue to green. Areas beyond the time limit don't fade, as a
- * fainter purple would look like a faded colour.
+ * Style routable cells without the figure that the map shows. It is much paler
+ * than the blend from blue to green, which a darker purple looks like to
+ * colour-blind people. Areas outside a limit don't fade, as a fainter purple
+ * comes close to the colour for areas outside the limits.
  */
 export const NO_RENT_FILL: HexFillStyle = {
   color: "#d6c1ff",
@@ -417,6 +403,7 @@ const unlessHidden = (
 
 /** Tell which areas lack the figure that a colour shows. */
 const MISSING: Readonly<Record<string, ExpressionSpecification>> = {
+  rent: ["==", figure("medianRentGbp"), 0],
   crime: ["==", figure("crimeRatePer1k"), 0],
   total: ["==", figure("totalGbp"), 0],
   fragility: ["<", figure("fragilityMins"), 0],
@@ -426,7 +413,6 @@ const MISSING: Readonly<Record<string, ExpressionSpecification>> = {
 interface HexStateValues {
   readonly unreachable: ExpressionSpecification | string | number;
   readonly noData: ExpressionSpecification | string | number;
-  readonly rentExcluded: ExpressionSpecification | string | number;
   readonly routable: ExpressionSpecification | string | number;
 }
 
@@ -438,27 +424,11 @@ function matchHexState(
   overlayMode: MapOverlayMode,
   values: HexStateValues,
 ): ExpressionSpecification {
-  if (overlayMode === "rent") {
-    return [
-      "case",
-      IS_UNREACHABLE,
-      values.unreachable,
-      ["!", figure("withinAreaLimits")],
-      values.rentExcluded,
-      ["==", figure("medianRentGbp"), 0],
-      values.noData,
-      ["!", figure("withinBudget")],
-      values.rentExcluded,
-      values.routable,
-    ] as ExpressionSpecification;
-  }
   const isMissing = MISSING[isAspect(overlayMode) ? "aspect" : overlayMode];
   return [
     "case",
     IS_UNREACHABLE,
     values.unreachable,
-    ["!", figure("withinBudget")],
-    values.rentExcluded,
     ...(isMissing ? [isMissing, values.noData] : []),
     values.routable,
   ] as ExpressionSpecification;
@@ -524,32 +494,23 @@ export function getHexFillColorExpression(
   const color = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.color,
     noData: NO_RENT_FILL.color,
-    rentExcluded: RENT_EXCLUDED_FILL.color,
     routable: ramp,
   });
   return unlessHidden("transparent", color);
 }
 
 /**
- * Build the MapLibre fill-opacity expression that keeps within-cutoff hexes
- * vivid, dims routable hexes beyond the cutoff, and mutes unreachable and
- * excluded hexes.
+ * Build the MapLibre fill-opacity expression that keeps hexes within every
+ * limit vivid, and makes the rest pale.
  */
 export function getHexFillOpacityExpression(
   overlayMode: MapOverlayMode,
 ): ExpressionSpecification {
   const look = isAspect(overlayMode) ? "crime" : overlayMode;
-  const routableOpacity: ExpressionSpecification = [
-    "case",
-    figure("reachable"),
-    REACHABLE_OPACITY[look],
-    BEYOND_CUTOFF_OPACITY[look],
-  ];
   const opacity = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.opacity,
     noData: NO_RENT_FILL.opacity,
-    rentExcluded: RENT_EXCLUDED_FILL.opacity,
-    routable: routableOpacity,
+    routable: ["case", figure("fits"), REACHABLE_OPACITY[look], OUTSIDE_OPACITY],
   });
   return unlessHidden(0, opacity);
 }

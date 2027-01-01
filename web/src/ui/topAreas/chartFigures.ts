@@ -39,7 +39,7 @@ export interface ChartFigures {
 export function getChartFigures(view: ChartView): ChartFigures {
   const { cells, hexes } = view;
   const areas = hexes.flatMap((hex, i): ChartDot[] => {
-    if (!hex.reachable || !hex.withinBudget) return [];
+    if (!hex.fits) return [];
     const { bestStationName, nearestStationName } = cells[i]!;
     const station = bestStationName || nearestStationName;
     const { h3Index, activeMins: mins, totalGbp: gbp, totalUpTo: upTo } = hex;

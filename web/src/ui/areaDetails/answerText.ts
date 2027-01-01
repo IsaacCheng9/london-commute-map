@@ -15,7 +15,7 @@ import type { AreaCosts } from "./figures";
 export interface AnswerLimits {
   readonly maxCutoffMins: number;
   readonly maxRentGbp: number;
-  /** False if the map greys the area out for crime, cost, schools or air. */
+  /** False if the map fades the area for crime, cost, schools or air. */
   readonly fitsOthers: boolean;
   /** True while the figures behind those other limits are on their way. */
   readonly pending: boolean;
@@ -143,7 +143,7 @@ export function describeLimits(
         ? `No rent figure to check against your ${rentLimit} limit.`
         : rent > maxRentGbp && `${extraRent} over your ${rentLimit} rent limit.`),
     // An area out of reach is grey for that reason instead.
-    mins !== null && !fitsOthers && "Greyed out on the map by your other limits.",
+    mins !== null && !fitsOthers && "Outside your other limits.",
   ].filter(Boolean);
   if (misses.length > 0) return { text: misses.join(" "), isMissed: true };
   // The other sentences already say when there is no time to check.

@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { STEP_COLOURS } from "../src/map/figureScales";
 import {
-  BEYOND_CUTOFF_OPACITY,
   getHexFillColorExpression,
   NO_RENT_FILL,
+  OUTSIDE_OPACITY,
   REACHABLE_OPACITY,
-  RENT_EXCLUDED_FILL,
   UNREACHABLE_FILL,
 } from "../src/map/hexLayer";
 
@@ -74,7 +73,6 @@ describe("areas without a colour", () => {
     ),
   );
   const full = Object.values(REACHABLE_OPACITY);
-  const faded = Object.values(BEYOND_CUTOFF_OPACITY);
 
   it.each(Object.entries(SIGHTS))("stand out in %s sight", (_, sight) => {
     const draw = ({ color, opacity }: { color: string; opacity: number }) =>
@@ -87,16 +85,13 @@ describe("areas without a colour", () => {
       );
     const noFigure = draw(NO_RENT_FILL);
     const noRoute = draw(UNREACHABLE_FILL);
-    const outside = draw(RENT_EXCLUDED_FILL);
 
     // A darker purple was 0.006 from the blend between blue and green.
-    expect(nearest(noFigure, [...full, ...faded])).toBeGreaterThan(0.07);
+    expect(nearest(noFigure, full)).toBeGreaterThan(0.07);
+    // Pale blues and greens are nearer, but look greyer than the purple.
+    expect(nearest(noFigure, [OUTSIDE_OPACITY])).toBeGreaterThan(0.04);
     expect(measure(noFigure, noRoute)).toBeGreaterThan(0.07);
-    expect(measure(noFigure, outside)).toBeGreaterThan(0.07);
-    // The greys are nearer, as some colours look grey to colour-blind people.
-    // Faded ones can match 'no route', which only its dark outline sets apart.
-    expect(nearest(outside, [...full, ...faded])).toBeGreaterThan(0.04);
-    expect(nearest(noRoute, full)).toBeGreaterThan(0.04);
-    expect(measure(noRoute, outside)).toBeGreaterThan(0.1);
+    // Grey is nearer, as some colours look grey to colour-blind people.
+    expect(nearest(noRoute, [...full, OUTSIDE_OPACITY])).toBeGreaterThan(0.04);
   });
 });

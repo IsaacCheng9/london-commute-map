@@ -448,7 +448,7 @@ export function createAreaDetails({
       : null;
   }
 
-  /** Return the limits, with whether the map greys an area out for others. */
+  /** Return the limits, with whether the map fades an area for others. */
   function getLimits(h3Index: string): AnswerLimits {
     const { maxCutoffMins, maxRentGbp, maxCrimePer1k, hasCrime } = state;
     const cell = state.cells.find((cell) => cell.h3Index === h3Index);
