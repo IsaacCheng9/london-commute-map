@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  CoverageBadge,
-  describeCoverageGap,
-} from "../src/ui/coverageBadge";
+import { describeCoverageGap } from "../src/ui/coverageBadge";
+import { createMapNotices } from "../src/ui/mapNotices";
+import type { EngineSource } from "../src/worker/types";
 
 describe("describeCoverageGap", () => {
   it("returns null in demo mode even when snapshotModes is partial", () => {
@@ -118,11 +117,34 @@ describe("describeCoverageGap", () => {
 });
 
 describe("CoverageBadge", () => {
-  const badges: CoverageBadge[] = [];
+  type Badge = ReturnType<typeof createBadge>;
+  const badges: Badge[] = [];
+
+  function createBadge(host: HTMLElement, onOpen = vi.fn()) {
+    const notices = createMapNotices(host, { onOpen, onRefresh: vi.fn() });
+    return {
+      closePopover: notices.close,
+      dispose: notices.dispose,
+      update(
+        engineSource: EngineSource,
+        snapshotModes?: readonly string[],
+        suppressed = false,
+      ): void {
+        notices.update({
+          isDemo: false,
+          gap: suppressed
+            ? null
+            : describeCoverageGap(engineSource, snapshotModes),
+          status: null,
+          isStatusHidden: suppressed,
+        });
+      },
+    };
+  }
 
   function mountBadge(): {
     host: HTMLDivElement;
-    badge: CoverageBadge;
+    badge: Badge;
     root: HTMLDivElement;
     toggleBtn: HTMLButtonElement;
     dismissBtn: HTMLButtonElement;
@@ -130,7 +152,7 @@ describe("CoverageBadge", () => {
   } {
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const badge = new CoverageBadge(host);
+    const badge = createBadge(host);
     badges.push(badge);
     const root = host.querySelector<HTMLDivElement>(".coverage-badge")!;
     const toggleBtn = host.querySelector<HTMLButtonElement>(
@@ -294,11 +316,11 @@ describe("CoverageBadge", () => {
     expect(root.hidden).toBe(true);
   });
 
-  it("notifies onPopoverOpenChange on transitions and supports closePopover()", () => {
+  it("calls onOpen only when the popover opens and supports closePopover()", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const onPopoverOpenChange = vi.fn();
-    const badge = new CoverageBadge(host, { onPopoverOpenChange });
+    const onOpen = vi.fn();
+    const badge = createBadge(host, onOpen);
     badges.push(badge);
 
     const toggleBtn = host.querySelector<HTMLButtonElement>(
@@ -309,22 +331,20 @@ describe("CoverageBadge", () => {
     )!;
 
     badge.update("wasm", ["Tube", "DLR"]);
-    expect(onPopoverOpenChange).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
 
     // Closing when already closed is a no-op.
     badge.closePopover();
-    expect(onPopoverOpenChange).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
 
     toggleBtn.click();
     expect(popover.hidden).toBe(false);
-    expect(onPopoverOpenChange).toHaveBeenCalledTimes(1);
-    expect(onPopoverOpenChange).toHaveBeenLastCalledWith(true);
+    expect(onOpen).toHaveBeenCalledTimes(1);
 
     badge.closePopover();
     expect(popover.hidden).toBe(true);
     expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
-    expect(onPopoverOpenChange).toHaveBeenCalledTimes(2);
-    expect(onPopoverOpenChange).toHaveBeenLastCalledWith(false);
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   it("removes DOM elements and global listeners on dispose", () => {
