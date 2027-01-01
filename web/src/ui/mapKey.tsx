@@ -170,7 +170,7 @@ function Key({
   // Match the map, which shows commutes until the totals are worked out.
   const colour =
     overlayMode === "total" && !totalsDrawn ? "commute" : overlayMode;
-  const { title, stops, note, missing } = describeColour(
+  const { title, stops, inSteps, note, missing } = describeColour(
     colour,
     state,
     lacksFigures,
@@ -207,10 +207,16 @@ function Key({
       <div
         className="legend-bar"
         style={{
-          background: `linear-gradient(90deg, ${stops.map((stop) => stop.color).join(", ")})`,
+          background: `linear-gradient(90deg, ${stops
+            .map(({ color }, i) =>
+              inSteps ? `${color} ${i * 20}% ${i * 20 + 20}%` : color,
+            )
+            .join(", ")})`,
         }}
       />
-      <div className="legend-labels">
+      <div
+        className={classNames("legend-labels", inSteps && "legend-labels--steps")}
+      >
         {stops.map(({ label }, index) => (
           <span key={index}>{label}</span>
         ))}

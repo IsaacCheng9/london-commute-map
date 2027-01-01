@@ -360,7 +360,7 @@ it("puts a dot beside each figure that it can compare", () => {
     "1 100 Mbps 95%",
     "5 NO\u2082 22.0",
     "5 High (65 dB)",
-    "1 Low (<1% of land)",
+    "1 Very low (<1% of land)",
   ]);
   // A dot sets its figure apart, so only one without a dot needs a separator.
   expect(onFoot.row("amenities")).toBe("Park 3m Gym 60m");
@@ -384,16 +384,16 @@ it("puts a dot beside each figure that it can compare", () => {
   expect(card(plain).note).not.toContain(notes.compared);
 });
 
-it("compares crime with London, except where visitors raise it", () => {
-  const dot = (percentileRank: number, highFootfall: boolean) => {
+it("gives crime a dot, except where visitors raise it", () => {
+  const dot = (residentialRatePer1k: number, highFootfall = false) => {
     const root = document.createElement("aside");
     const exp = {
       ...explain(OLD),
       crime: {
-        ...{ residentialRatePer1k: 40, totalRatePer1k: 60 },
+        ...{ residentialRatePer1k, totalRatePer1k: 200 },
         ...{ violenceRatePer1k: 9, asbOrderRatePer1k: 9 },
         ...{ burglaryRobberyRatePer1k: 9, vehicleRatePer1k: 9 },
-        ...{ percentileRank, highFootfall },
+        ...{ percentileRank: 50, highFootfall },
         ...{ monthsCovered: 12, latestYearMonth: 24322 },
       },
     };
@@ -401,8 +401,8 @@ it("compares crime with London, except where visitors raise it", () => {
     return root.querySelector<HTMLElement>(".inspector-crime .compared-dot")
       ?.dataset.level;
   };
-  expect([1, 20, 21, 80, 100].map((rank) => dot(rank, false))).toEqual([
-    "1", "1", "2", "4", "5",
+  expect([39.9, 40, 60, 80, 110].map((rate) => dot(rate))).toEqual([
+    "1", "2", "3", "4", "5",
   ]);
-  expect(dot(90, true)).toBeUndefined();
+  expect(dot(110, true)).toBeUndefined();
 });

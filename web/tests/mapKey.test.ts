@@ -217,7 +217,13 @@ it("shows each scale, with only the greys that the map can have", () => {
   const { show, text, scale } = mount();
   const keys = () => text(".legend-keys");
   show({ overlayMode: "crime" });
-  expect(scale()).toEqual(["25", "50", "80", "115", "160+"]);
+  expect(scale()).toEqual([
+    "0\u201340",
+    "40\u201360",
+    "60\u201380",
+    "80\u2013110",
+    "110+",
+  ]);
   expect(keys()).toBe("No route in timeNo crime figure");
   show({ overlayMode: "crime", maxRentGbp: 2000 });
   expect(keys()).toBe("No route in timeNo crime figureOutside your limits");
@@ -232,15 +238,39 @@ it("shows each scale, with only the greys that the map can have", () => {
   expect(scale()).toEqual(["0 min", "5 min", "10 min", "15 min", "25+ min"]);
   expect(keys()).toBe("No route in timeNot knownOutside your limits");
   show({ overlayMode: "air" });
-  expect(scale()).toEqual(["10", "14", "18", "22", "26+"]);
+  expect(scale()).toEqual([
+    "0\u20138",
+    "8\u201310",
+    "10\u201315",
+    "15\u201320",
+    "20+",
+  ]);
   expect(keys()).toBe("No route in time");
   show({ overlayMode: "quiet" });
-  expect(scale()).toEqual(["45 dB", "50 dB", "55 dB", "60 dB", "65+ dB"]);
+  expect(scale()).toEqual([
+    "0\u201346 dB",
+    "47\u201350 dB",
+    "51\u201354 dB",
+    "55\u201359 dB",
+    "60+ dB",
+  ]);
   // More green space is better, so its scale starts from the highest.
   show({ overlayMode: "green" });
-  expect(scale()).toEqual(["40%+", "20%", "10%", "5%", "0\u20132%"]);
+  expect(scale()).toEqual([
+    "20%+",
+    "15\u201319%",
+    "10\u201314%",
+    "5\u20139%",
+    "0\u20134%",
+  ]);
   show({ overlayMode: "supermarket" });
-  expect(scale()).toEqual(["5 min", "10 min", "15 min", "20 min", "30+ min"]);
+  expect(scale()).toEqual([
+    "0\u20135 min",
+    "6\u201310 min",
+    "11\u201320 min",
+    "21\u201330 min",
+    "31+ min",
+  ]);
   expect(keys()).toBe("No route in time");
   // Name a gap in the figures only while the map shows one.
   for (const [overlayMode, missing] of [

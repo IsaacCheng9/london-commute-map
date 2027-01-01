@@ -1,3 +1,4 @@
+import type { Step } from "../map/figureScales";
 import type { CouncilTaxBand } from "../state/councilTax";
 import type { TravelOptions } from "../ui/travelMenus";
 import type { RentTrend } from "./rentTrends";
@@ -584,8 +585,7 @@ export interface NeighbourhoodSummary {
 
 /** A figure's place among every area on the map. */
 export interface ComparedFigure {
-  /** 1 for the best fifth of the map to 5 for the worst. */
-  readonly level: 1 | 2 | 3 | 4 | 5;
+  readonly level: Step;
   /** The share of areas that it is as good as or better than. */
   readonly matchesPct: number;
 }

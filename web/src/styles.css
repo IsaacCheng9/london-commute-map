@@ -1430,6 +1430,12 @@ body {
   color: var(--ink-secondary);
 }
 
+/* Centre each label under its own colour. */
+.legend-labels--steps > span {
+  flex: 1 1 0;
+  text-align: center;
+}
+
 .legend-keys {
   display: flex;
   flex-wrap: wrap;
@@ -2136,40 +2142,21 @@ body {
   left: 6px;
 }
 
-/* Use the map's own colours, which also differ in brightness. */
 .compared-dot {
-  --level: #e6b34a;
   display: inline-block;
   width: 7px;
   /* Printing resets heights. */
   min-height: 7px;
   border-radius: 50%;
-  background: var(--level);
   vertical-align: 1px;
   forced-color-adjust: none;
   print-color-adjust: exact;
-}
-
-.compared-dot[data-level="1"] {
-  --level: #2a9d8f;
-}
-
-.compared-dot[data-level="2"] {
-  --level: #74b47e;
 }
 
 /* Give the worse ones another shape, for people who can't tell the colours. */
 .compared-dot:is([data-level="4"], [data-level="5"]) {
   border-radius: 1px;
   transform: rotate(45deg);
-}
-
-.compared-dot[data-level="4"] {
-  --level: #e76f51;
-}
-
-.compared-dot[data-level="5"] {
-  --level: #9b1d36;
 }
 
 .inspector-quick-trips {

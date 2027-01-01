@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASPECT_KEYS } from "../src/map/areaAspects";
-import { ASPECT_SCALES } from "../src/map/aspectScales";
+import { ASPECT_KEYS, type AspectKey } from "../src/map/areaAspects";
 import {
   BEYOND_CUTOFF_OPACITY,
   buildHexProperties,
@@ -21,6 +20,9 @@ import {
   UNREACHABLE_FILL,
 } from "../src/map/hexLayer";
 import type { HexFeatureProperties, MapOverlayMode } from "../src/map/hexLayer";
+import { compareFigures } from "../src/worker/comparedFigures";
+import type { NeighbourhoodSnapshot } from "../src/worker/snapshotClient";
+import figurePercentiles from "./figurePercentiles.json";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { OFFICE_HUBS, hubToPinInput } from "../src/worker/types";
 
@@ -51,6 +53,15 @@ function evaluate(expr: unknown, props: HexFeatureProperties): unknown {
   if (op === "==") return value(args[0]) === value(args[1]);
   if (op === "<") return Number(value(args[0])) < Number(value(args[1]));
   if (op === "<=") return Number(value(args[0])) <= Number(value(args[1]));
+  if (op === "step") {
+    const [input, first, ...steps] = args;
+    const x = Number(value(input));
+    let color = first;
+    for (let i = 0; i < steps.length; i += 2) {
+      if (x >= Number(steps[i])) color = steps[i + 1];
+    }
+    return color;
+  }
   if (op === "interpolate") {
     const [, inputExpr, ...stops] = args;
     const x = Number(value(inputExpr));
@@ -111,36 +122,53 @@ describe("hexLayer", () => {
     maxCutoffMins: 60,
   });
 
-  it.each([
-    ["quiet", [45, 50, 55, 60, 65]],
-    ["air", [100, 140, 180, 220, 260]],
-    ["supermarket", [5, 10, 15, 20, 30]],
-    ["green", [40, 20, 10, 5, 2]],
-  ] as const)("colours %s from its best figure to its worst", (key, figures) => {
-    const draw = (aspect: number, maxCutoffMins = 60) => {
-      const cell = { ...isochrone.cells[0]!, p90Mins: 40 };
-      const [hex] = buildHexProperties([cell], {
-        mode: "p90",
-        maxCutoffMins,
-        maxRentGbp: 4000,
-        readAspect: () => aspect,
-      });
-      return {
-        color: evaluate(getHexFillColorExpression(key), hex!),
-        opacity: evaluate(getHexFillOpacityExpression(key), hex!),
-      };
+  const drawAspect = (key: AspectKey, aspect: number, maxCutoffMins = 60) => {
+    const cell = { ...isochrone.cells[0]!, p90Mins: 40 };
+    const [hex] = buildHexProperties([cell], {
+      mode: "p90",
+      maxCutoffMins,
+      maxRentGbp: 4000,
+      readAspect: () => aspect,
+    });
+    return {
+      color: evaluate(getHexFillColorExpression(key), hex!),
+      opacity: evaluate(getHexFillOpacityExpression(key), hex!),
     };
-    const colours = ["#2b83ba", "#4ba39a", "#f3a94c", "#d73027", "#7a0177"];
-    expect(ASPECT_SCALES[key].stops.map(([value]) => value)).toEqual(figures);
-    expect(figures.map((figure) => draw(figure).color)).toEqual(colours);
-    const [lowest, highest] =
-      key === "green" ? [colours.at(-1), colours[0]] : [colours[0], colours.at(-1)];
-    expect(draw(0).color).toBe(lowest);
-    expect(draw(1000).color).toBe(highest);
-    expect(draw(-1).color).toBe("#796590");
-    // Fade areas beyond the time limit, as for the other colours.
-    expect(draw(figures[0], 30)).toEqual({
-      color: colours[0],
+  };
+
+  it.each([
+    ["quiet", "noise", "noiseDb"],
+    ["air", "no2", "no2Ugm3X10"],
+    ["green", "green", "greenSpacePct"],
+    ["parks", "park", "parkWalkMins"],
+    ["supermarket", "shop", "supermarketWalkMins"],
+    ["gym", "gym", "gymWalkMins"],
+    ["schools", "good_any", "schoolWalkMins"],
+  ] as const)("colours every figure for %s as its dot is", (key, dot, name) => {
+    const unknown = { quiet: 255, green: 255, air: 0 }[key as string];
+    // Use real figures, in case a dot depends on the rest of the map.
+    const real = figurePercentiles[name];
+    const max = Math.max(...real);
+    const values = [...real, ...Array.from({ length: max + 1 }, (_, i) => i)];
+    const column = Uint16Array.from(values);
+    const areas = { [name]: column } as unknown as NeighbourhoodSnapshot;
+    const schools =
+      key === "schools"
+        ? [["good_any", Uint8Array.from(values)] as const]
+        : [];
+    const colours = ["#2a9d8f", "#74b47e", "#e6b34a", "#e76f51", "#9b1d36"];
+    const wrong = values.filter((value, area) => {
+      if (value === unknown) return false;
+      const { level } = compareFigures(areas, area, schools)[dot]!;
+      return drawAspect(key, value).color !== colours[level - 1];
+    });
+    expect([...new Set(wrong)]).toEqual([]);
+  });
+
+  it("fades areas beyond the time limit, and marks unknown ones", () => {
+    expect(drawAspect("air", -1).color).toBe("#796590");
+    expect(drawAspect("air", 50, 30)).toEqual({
+      color: "#2a9d8f",
       opacity: BEYOND_CUTOFF_OPACITY.crime,
     });
   });
@@ -645,21 +673,10 @@ describe("hexLayer", () => {
     expect(paint(feature(30, 80, 3000, 1900))).toEqual(RENT_EXCLUDED_FILL);
     expect(paint(feature(30, 0, 3000, 1900))).toEqual(RENT_EXCLUDED_FILL);
 
-    // Legend stops align 1:1 with the fill colour expression.
-    const legendRates = [
-      { label: "25", rate: 25 },
-      { label: "50", rate: 50 },
-      { label: "80", rate: 80 },
-      { label: "115", rate: 115 },
-      { label: "160+", rate: 160 },
-    ] as const;
-    expect(CRIME_LEGEND_STOPS.map((s) => s.label)).toEqual(
-      legendRates.map((m) => m.label),
-    );
-    for (const { label, rate } of legendRates) {
-      const stop = CRIME_LEGEND_STOPS.find((s) => s.label === label)!;
-      expect(paint(feature(30, rate)).color).toBe(stop.color);
-    }
+    // The key's colours are the map's, from the first rate in each step.
+    expect([0.1, 40, 60, 80, 110].map((rate) => paint(feature(30, rate)).color))
+      .toEqual(CRIME_LEGEND_STOPS.map(({ color }) => color));
+    expect(paint(feature(30, 39.9)).color).toBe(CRIME_LEGEND_STOPS[0]!.color);
 
     // Continuous ramp + NO_CRIME_FILL separation over muted OSM basemap.
     const basemap = [213, 212, 208];
