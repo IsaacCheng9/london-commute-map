@@ -1985,7 +1985,7 @@ it("goes through Top areas from the details on a small window", async () => {
   expect(title()).toBe(names[1]);
 
   // Pressing the map leaves the list, even for one of its areas.
-  await clickArea(hatfield);
-  expect(el("#inspector-card").hidden).toBe(false);
+  await clickArea(engine.getStationHex("tottenham_hale")!);
+  expect(title()).toBe(names[0]);
   expect(steps()).toBeNull();
 });
