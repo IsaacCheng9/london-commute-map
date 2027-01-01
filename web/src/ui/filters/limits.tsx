@@ -31,9 +31,7 @@ function Budget({ state, handlers }: Pick<FilterProps, "state" | "handlers">) {
   const isTotal = state.isTotalBudget && !isUnavailable;
   const hasRentLimit = maxRentGbp < MAX_RENT_UNCAPPED_GBP;
   const limitTotal = (gbp: number) =>
-    gbp < MAX_RENT_UNCAPPED_GBP
-      ? { ...otherLimits, maxTotal: gbp }
-      : otherLimits;
+    gbp < MAX_RENT_UNCAPPED_GBP ? { ...otherLimits, maxTotal: gbp } : otherLimits;
   const value = isTotal ? maxTotal : maxRentGbp;
   const size = formatRentBedroomMetricLabel(state.rentBedrooms);
   return (

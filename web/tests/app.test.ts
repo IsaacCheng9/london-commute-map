@@ -1421,6 +1421,39 @@ describe("application routing and map interactions", () => {
     expect(requests).toHaveLength(0);
   });
 
+  it("keeps the keyboard's place as the second workplace comes and goes", async () => {
+    typeWorkplace("moorg", "B");
+    const escape = { key: "Escape", bubbles: true };
+    workplaceBox("B")!.dispatchEvent(new KeyboardEvent("keydown", escape));
+    expect(workplaceBox("B")).toBeNull();
+    expect(document.activeElement).toBe(el(".work-add"));
+
+    typeWorkplace("Soho", "B");
+    const box = workplaceBox("B")!;
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await route();
+    expect(box.value).toBe("Soho");
+    expect(document.activeElement).toBe(box);
+
+    removeWorkplace("B");
+    expect(document.activeElement).toBe(el(".work-add"));
+  });
+
+  it("scrolls to all of a workplace's suggestions", () => {
+    const shown: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      shown.push(this);
+    };
+    try {
+      typeWorkplace("", "B");
+      expect(shown.at(-1)).toBe(el(".work-field--b .work-field__choices"));
+      typeWorkplace("Clapham", "B");
+      expect(shown.at(-1)).toBe(el(".work-field--b .search-results"));
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
   it("keeps the second workplace when the first is removed", async () => {
     chooseOffice("Bank", "B");
     await route();

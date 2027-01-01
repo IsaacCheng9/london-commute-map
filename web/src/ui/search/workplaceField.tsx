@@ -53,6 +53,22 @@ export function WorkplaceField({
     input.current!.select();
   }
 
+  /** Do something that may take this box away, and keep the keyboard nearby. */
+  function mayGo(action: () => void): void {
+    const parent = root.current!.parentElement!;
+    action();
+    if (!root.current) parent.querySelector<HTMLElement>(".work-add")?.focus();
+  }
+
+  // Scroll to what opens below the box, as a short window can cut it off.
+  const { length } = view.list.places;
+  useEffect(() => {
+    if (!isOpen || isTouch()) return;
+    root.current!
+      .querySelector(".search-results:not([hidden]), .work-field__choices")
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [isOpen, view.isOpen, length]);
+
   useEffect(() => {
     if (!isOpen) return;
     // Fit the list above a phone's keyboard.
@@ -79,7 +95,7 @@ export function WorkplaceField({
         event.preventDefault();
         event.stopPropagation();
         input.current!.focus();
-        search.leave();
+        mayGo(() => search.leave());
       }}
       onBlur={({ currentTarget, relatedTarget }) => {
         // The suggestions cover the office areas, so close them there too.
@@ -129,8 +145,10 @@ export function WorkplaceField({
                 search.type("");
                 input.current!.focus();
               } else {
-                search.leave();
-                onRemove!();
+                mayGo(() => {
+                  search.leave();
+                  onRemove!();
+                });
               }
             }}
           >

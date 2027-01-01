@@ -59,9 +59,14 @@ export class WorkplaceSearch {
   }
 
   public choose({ lng, lat, label, hubId }: PinInput): void {
-    this.leave();
+    this.isTyped = false;
+    this.searcher.startAgain();
     if (isWithinLondonBounds(lat, lng)) {
+      // Close it after this. A second workplace's box goes if it is closed with
+      // no workplace, and would take the keyboard's place with it.
       this.onChoose({ lng, lat, label, ...(hubId && { hubId }) });
+      this.isOpen = false;
+      this.onChange();
     } else {
       this.searcher.setFeedback(`${label} is too far from London for this map.`);
     }
