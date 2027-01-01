@@ -76,6 +76,7 @@ export function createLocationSearch(
       searcher.clear(kind);
       inputRef.current!.focus();
     },
+    isWaiting: (): boolean => searcher.isWaiting,
     hasText: (): boolean => searcher.view.query.trim() !== "",
     /** Do what Enter does in the box, or return false if it is empty. */
     submit(): boolean {

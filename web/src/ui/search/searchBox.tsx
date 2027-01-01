@@ -139,14 +139,9 @@ interface SuggestionsProps {
 }
 
 function Suggestions({ list, searcher }: SuggestionsProps) {
-  const { places, activeIndex, adding, isAsking, status, remote } = list;
+  const { places, activeIndex, adding, status, remote } = list;
   return (
     <>
-      {isAsking && (
-        <li key="asking" className="search-status" role="status">
-          Which one?
-        </li>
-      )}
       {places.map((place, index) => (
         <Suggestion
           key={`place:${place.id}`}

@@ -23,6 +23,7 @@ import {
   matchLocalPlaces,
   mergePlaces,
   type AddedPlace,
+  type LocalMatches,
   type LocalPlace,
   type SearchPlace,
 } from "./places";
@@ -49,8 +50,6 @@ export interface SearchList {
   readonly activeIndex: number;
   readonly adding: AddedPlace | null;
   readonly coupleMode: boolean;
-  /** Ask which place was meant, as Enter found several. */
-  readonly isAsking?: boolean;
   /** Say that a search is under way, or found nothing. */
   readonly status?: string;
   /** Offer to search OpenStreetMap, which is never asked while typing. */
@@ -165,6 +164,11 @@ export class Searcher {
       this.isLoading &&
       !this.localPlaces.some(({ source }) => source === "station")
     );
+  }
+
+  /** Whether the last Enter still waits for a place. */
+  public get isWaiting(): boolean {
+    return this.entered !== null;
   }
 
   public setFeedback(message: string | null): void {
@@ -346,7 +350,8 @@ export class Searcher {
   }
 
   private updateView(): void {
-    const { query, adding, feedback, isOpen } = this;
+    const { query, adding, isOpen } = this;
+    const feedback = this.entered === "choice" ? "Which one?" : this.feedback;
     // Keep a closed list as it was. The button just pressed in it still has
     // the focus, which tells the app that the choice came from a search.
     const list = isOpen ? this.describeList() : this.view.list;
@@ -356,8 +361,7 @@ export class Searcher {
 
   private describeList(): SearchList {
     const { results: places, activeIndex, adding, coupleMode } = this;
-    const isAsking = this.entered === "choice";
-    const list = { places, activeIndex, adding, coupleMode, isAsking };
+    const list = { places, activeIndex, adding, coupleMode };
     if (this.entered === "stations") {
       return { ...list, status: "Loading stations..." };
     }
@@ -447,10 +451,7 @@ export class Searcher {
   private suggest(trimmed: string): void {
     this.isOpen = trimmed.length > 0;
     this.searching = false;
-    const { places: local, isClear } = matchLocalPlaces(
-      trimmed,
-      this.localPlaces,
-    );
+    const { places: local, isClear } = this.matchLocal(trimmed);
     const show = (places: readonly SearchPlace[], hasDefault: boolean) => {
       this.results = places;
       this.activeIndex = hasDefault && places.length > 0 ? 0 : -1;
@@ -494,10 +495,7 @@ export class Searcher {
   ): void {
     const activePlace =
       this.activeIndex >= 0 ? this.results[this.activeIndex] : undefined;
-    const { places: local, isClear } = matchLocalPlaces(
-      query,
-      this.localPlaces,
-    );
+    const { places: local, isClear, isLikely } = this.matchLocal(query);
     const merged = mergePlaces(local, remoteSource.filter(isRemotePlace));
     this.results = merged;
     let nextIndex = activePlace
@@ -511,10 +509,22 @@ export class Searcher {
     this.activeIndex =
       nextIndex >= 0
         ? nextIndex
-        : (allowDefaultSelection || (isClear && !this.searching)) &&
+        : ((allowDefaultSelection && (isLikely || local.length === 0)) ||
+              (isClear && !this.searching)) &&
             merged.length > 0
           ? 0
           : -1;
+  }
+
+  /**
+   * Match known places. Once a search online has answered, leave out those that
+   * only have the same letters in them, as 'Aldi' isn't Yalding.
+   */
+  private matchLocal(trimmed: string): LocalMatches {
+    const matches = matchLocalPlaces(trimmed, this.localPlaces);
+    return matches.isLikely || !this.hasNominatimCache(trimmed)
+      ? matches
+      : { ...matches, places: [] };
   }
 
   private schedulePostcodeLookup(
@@ -718,7 +728,7 @@ export class Searcher {
         this.choose(only);
         return;
       }
-      this.entered = only ? "choice" : null;
+      this.entered = only && this.adding === "workplace" ? "choice" : null;
     }
     this.updateView();
   }

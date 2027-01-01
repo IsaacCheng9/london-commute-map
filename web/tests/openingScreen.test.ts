@@ -360,11 +360,48 @@ describe("opening screen", () => {
     await drawMap();
     type("Clapham");
     button("Show the map").click();
-    expect(el(".search-status").textContent).toBe("Which one?");
+    // A double-click only asks.
+    button("Show the map").dispatchEvent(
+      new MouseEvent("click", { bubbles: true, detail: 2 }),
+    );
+    expect(feedback()).toBe("Which one?");
     expect(screen().open).toBe(true);
     el(".search-result__main").click();
     expect(screen()).toBeNull();
     expect(asked().at(-1)).toMatch(/^Clapham/);
+  });
+
+  it.each([
+    ["is too far away", "M1 1AE"],
+    ["isn't found", "Nowhere at all"],
+    ["is cleared", "Clapham"],
+  ])("stays open for the next choice once a place %s", async (_, text) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () =>
+          String(url).includes("postcodes")
+            ? { result: { postcode: text, longitude: -2.23, latitude: 53.48 } }
+            : [],
+      })),
+    );
+    await startApp();
+    await finishLoading();
+    await drawMap();
+    type(text);
+    button("Show the map").click();
+    if (text === "Clapham") {
+      el(".search-clear").click();
+    } else {
+      await vi.waitFor(() =>
+        expect(screen().textContent).toMatch(/too far|No matching/),
+      );
+    }
+    button("Bank").click();
+    expect(chosen()).toContain("Bank");
+    expect(screen().open).toBe(true);
   });
 
   it("shows the map once an address is found, but not after an edit", async () => {

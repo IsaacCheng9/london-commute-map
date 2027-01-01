@@ -1226,13 +1226,62 @@ describe("LocationSearch UI", () => {
     enter("Clapham");
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledOnce();
-    expect(host.querySelector(".search-status")?.textContent).toBe(
-      "Which one?",
-    );
     expect(placeItems(host)).toHaveLength(3);
     expect(onInspectPlace).toHaveBeenCalledOnce();
 
     search.dispose();
+  });
+
+  it.each([
+    ["found nothing", () => jsonResponse([])],
+    ["failed", () => jsonResponse({}, false, 500)],
+  ])(
+    "doesn't take Yalding for 'Aldi' when the online search %s",
+    async (_, answer) => {
+      const onSetWorkplace = vi.fn();
+      const searcher = new Searcher(
+        { onInspectPlace: vi.fn(), onSetWorkplace },
+        { nominatimMinIntervalMs: 0, fetchImpl: async () => answer() },
+        () => {},
+      );
+      searcher.clear("workplace");
+      const yalding = { lat: 51.2, lng: 0.4, source: "station" as const };
+      searcher.updateContext({
+        coupleMode: false,
+        localPlaces: [{ id: "yalding", label: "Yalding", ...yalding }],
+      });
+      searcher.type("Aldi");
+      for (let press = 0; press < 2; press += 1) {
+        searcher.submit();
+        await flushMicrotasks();
+        expect(searcher.view.list.activeIndex).toBe(-1);
+      }
+      expect(onSetWorkplace).not.toHaveBeenCalled();
+    },
+  );
+
+  it("waits for the stations before taking an office area", () => {
+    const onSetWorkplace = vi.fn();
+    const handlers = { onInspectPlace: vi.fn(), onSetWorkplace };
+    const searcher = new Searcher(handlers, {}, () => {});
+    searcher.clear("workplace");
+    searcher.updateContext({ coupleMode: false, isLoading: true });
+    // Mayfair uses this station, but the station was named.
+    searcher.type("Oxford Circus");
+    searcher.submit();
+    expect(onSetWorkplace).not.toHaveBeenCalled();
+    const station = { lat: 51.5, lng: -0.1, source: "station" as const };
+    searcher.updateContext({
+      coupleMode: false,
+      localPlaces: [
+        ...buildLocalPlaces(),
+        { id: "oxford", label: "Oxford Circus", ...station },
+      ],
+    });
+    expect(onSetWorkplace).toHaveBeenCalledExactlyOnceWith(
+      "A",
+      expect.objectContaining({ label: "Oxford Circus" }),
+    );
   });
 
   it("never auto-queries Nominatim while typing, debounces postcodes.io with abort, and supports explicit submit and keyboard navigation", async () => {

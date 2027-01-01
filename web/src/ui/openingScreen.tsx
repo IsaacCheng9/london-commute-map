@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import type { PinInput } from "../worker/types";
 import type { ControlPanel } from "./controlPanel";
 import { focusFirst, showDialog } from "./dialog";
@@ -16,7 +17,7 @@ interface QuestionsProps {
   /** Whether the visitor has chosen where they work. */
   readonly isChosen: boolean;
   readonly onSkip: () => void;
-  readonly onShowMap: () => void;
+  readonly onShowMap: (event: MouseEvent) => void;
 }
 
 function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
@@ -84,7 +85,9 @@ export function showOpeningScreen(
     screen?.draw(ask());
   });
 
-  function showMap(): void {
+  function showMap({ detail }: MouseEvent): void {
+    // Don't let a double-click answer a question that the first click asked.
+    if (detail > 1) return;
     // Look up what was typed but not chosen, rather than ignore it.
     wantsMap = search.hasText();
     if (!wantsMap && isChosen) dialog.close();
@@ -121,7 +124,14 @@ export function showOpeningScreen(
   );
   const { dialog, draw } = screen;
   dialog.querySelector(".hub-grid")!.before(searchContainer);
-  dialog.addEventListener("input", () => (wantsMap = false));
+  // Forget that press once its search has ended or its text has changed.
+  for (const type of ["click", "keydown"]) {
+    dialog.addEventListener(
+      type,
+      () => (wantsMap &&= search.isWaiting()),
+      true,
+    );
+  }
   search.clear("workplace");
 
   return {
@@ -135,7 +145,6 @@ export function showOpeningScreen(
       const searched = document.activeElement?.closest(".search-box");
       search.clear("workplace");
       if (!isWithinLondonBounds(lat, lng)) {
-        wantsMap = false;
         search.setFeedback(`${label} is too far from London for this map.`);
         return false;
       }
