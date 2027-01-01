@@ -1,0 +1,144 @@
+/** Show the notices over the map, and open one of their boxes at a time. */
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { CoverageBadge, type CoverageGap } from "./coverageBadge";
+import type { TflStatusSnapshot } from "./tflStatus";
+import { TflStatusControl } from "./tflStatusControl";
+
+const REFRESH_COOLDOWN_MS = 30_000;
+
+export interface MapNoticesView {
+  readonly isDemo: boolean;
+  /** What the map lacks, or null to leave that notice out. */
+  readonly gap: CoverageGap | null;
+  readonly status: TflStatusSnapshot | null;
+  readonly isStatusHidden: boolean;
+}
+
+export interface MapNoticesHandlers {
+  /** Make room for a box that has just opened. */
+  readonly onOpen: () => void;
+  readonly onRefresh: () => void;
+}
+
+export function createMapNotices(
+  root: HTMLElement,
+  { onOpen, onRefresh }: MapNoticesHandlers,
+) {
+  const react = createRoot(root);
+  let view: MapNoticesView = {
+    isDemo: false,
+    gap: null,
+    status: null,
+    isStatusHidden: true,
+  };
+  /** The class of the notice whose box is open. */
+  let openNotice: "coverage-badge" | "tfl-status" | null = null;
+  let isGapDismissed = false;
+  let isLoading = false;
+  let cooldown: ReturnType<typeof setTimeout> | undefined;
+  let isDisposed = false;
+
+  /** Finish before returning, as the app may then move the focus. */
+  function draw(): void {
+    if (isDisposed) return;
+    const gap = isGapDismissed ? null : view.gap;
+    const isStatusHidden = view.isStatusHidden || !view.status;
+    // A notice that comes back later starts with its box closed.
+    if (openNotice === "coverage-badge" ? !gap : isStatusHidden) {
+      openNotice = null;
+    }
+    flushSync(() =>
+      react.render(
+        <>
+          <span className="pill pill--demo" hidden={!view.isDemo}>
+            Demo mode: made-up figures
+          </span>
+          <CoverageBadge
+            gap={gap}
+            isOpen={openNotice === "coverage-badge"}
+            onToggle={() => toggle("coverage-badge")}
+            onDismiss={() => {
+              isGapDismissed = true;
+              draw();
+            }}
+          />
+          <TflStatusControl
+            status={view.status}
+            isHidden={isStatusHidden}
+            isOpen={openNotice === "tfl-status"}
+            isLoading={isLoading}
+            isCoolingDown={cooldown !== undefined}
+            onToggle={() => toggle("tfl-status")}
+            onRefresh={onRefresh}
+          />
+        </>,
+      ),
+    );
+  }
+
+  function toggle(notice: NonNullable<typeof openNotice>): void {
+    if (openNotice === notice) return close();
+    openNotice = notice;
+    draw();
+    onOpen();
+  }
+
+  function close(): void {
+    if (!openNotice) return;
+    openNotice = null;
+    draw();
+  }
+
+  const isInside = (target: EventTarget | null): boolean =>
+    target instanceof Element && target.closest(`.${openNotice}`) !== null;
+
+  function onClick({ target }: MouseEvent): void {
+    if (!isInside(target)) close();
+  }
+
+  function onKeyDown(event: KeyboardEvent): void {
+    if (!openNotice || event.key !== "Escape") return;
+    const focused = document.activeElement;
+    const restoresFocus =
+      isInside(focused) ||
+      (openNotice === "tfl-status" && focused === document.body);
+    const button = root.querySelector<HTMLElement>(`.${openNotice}__toggle`)!;
+    close();
+    if (restoresFocus) button.focus();
+    // Leave the panels behind open.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  document.addEventListener("click", onClick);
+  document.addEventListener("keydown", onKeyDown);
+  draw();
+
+  return {
+    close,
+    update(newView: MapNoticesView): void {
+      view = newView;
+      draw();
+    },
+    /** Keep Refresh off for a while after a load, to not flood TfL. */
+    setLoading(loading: boolean): void {
+      if (isLoading && !loading) {
+        clearTimeout(cooldown);
+        cooldown = setTimeout(() => {
+          cooldown = undefined;
+          draw();
+        }, REFRESH_COOLDOWN_MS);
+      }
+      isLoading = loading;
+      draw();
+    },
+    dispose(): void {
+      isDisposed = true;
+      clearTimeout(cooldown);
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("keydown", onKeyDown);
+      react.unmount();
+    },
+  };
+}
