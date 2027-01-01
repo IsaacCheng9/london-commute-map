@@ -224,9 +224,14 @@ function rank(column: Column): Float32Array {
     shares[value] = moreIsBetter ? share : 1 - share;
     before += count;
   });
-  return Float32Array.from(values, (value) =>
-    value === unknown ? NaN : shares[value]!,
-  );
+  // Fill these in a loop, as Float32Array.from is several times slower here, and
+  // the first area opened waits for every aspect.
+  const ranks = new Float32Array(values.length);
+  for (let i = 0; i < values.length; i += 1) {
+    const value = values[i]!;
+    ranks[i] = value === unknown ? NaN : shares[value]!;
+  }
+  return ranks;
 }
 
 const cache = new WeakMap<AreaFigures, Map<string, RankedAspect | null>>();
