@@ -99,16 +99,6 @@ export function CompareButton({
   );
 }
 
-/** Name an area to use as home. */
-function nameHome(view: AreaDetailsView): string {
-  if (view.areaName) return view.areaName;
-  const { bestStationName } = view.details;
-  // A route that is only a walk names the workplace, not a station here.
-  const station =
-    !isShownWalkOnly(view) && bestStationName && tidyAreaName(bestStationName);
-  return station || (getAreaNames(view)[0] ?? "This area");
-}
-
 export function Header({
   view,
   actions,
@@ -120,6 +110,8 @@ export function Header({
   readonly children: ReactNode;
 }) {
   const { h3Index, loading } = view.details;
+  // An area that is only walked from can be far from any station.
+  const name = view.areaName ?? getAreaNames(view)[0] ?? "This area";
   return (
     <header className="inspector-card__header">
       <Heading view={view} />
@@ -142,7 +134,7 @@ export function Header({
             type="button"
             className="home-link home-link--set"
             title="Compare other areas with this one. Kept only in this browser."
-            onClick={() => actions.onSetHome(h3Index, nameHome(view))}
+            onClick={() => actions.onSetHome(h3Index, name)}
           >
             Set as home
           </button>

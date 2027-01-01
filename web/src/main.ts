@@ -185,7 +185,6 @@ function bootstrap(): void {
     setState,
     searchForPlace: (...place) => placeSearch.searchForPlace(...place),
     getSearchedPlace: () => placeSearch.getSearchedPlace(),
-    getShownDetails: () => areaDetails.getShownDetails(),
     countCompared: () => comparedAreas.countCompared(),
     setComparisonOpen: (open) => comparedAreas.setComparisonOpen(open),
     refreshComparedExplanations: () =>
