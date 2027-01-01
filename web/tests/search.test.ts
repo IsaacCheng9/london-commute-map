@@ -1260,6 +1260,76 @@ describe("LocationSearch UI", () => {
     },
   );
 
+  it("asks about a station again when the online search finds nothing", async () => {
+    const onSetWorkplace = vi.fn();
+    const searcher = new Searcher(
+      { onInspectPlace: vi.fn(), onSetWorkplace },
+      { nominatimMinIntervalMs: 0, fetchImpl: async () => jsonResponse([]) },
+      () => {},
+    );
+    const station = { lat: 51.5, lng: -0.2, source: "station" as const };
+    searcher.updateContext({
+      coupleMode: false,
+      localPlaces: [{ id: "wharf", label: "Imperial Wharf", ...station }],
+    });
+    searcher.clear("workplace");
+    searcher.type("Imperial");
+    // Enter would ask, so the row that searches online must not claim it.
+    expect(searcher.view.list.remote).toMatchObject({ isOnEnter: false });
+    searcher.submit();
+    expect(searcher.view.feedback).toBe("Which one?");
+
+    searcher.searchOnline();
+    expect(searcher.view.list.activeIndex).toBe(-1);
+    searcher.submit();
+    await flushMicrotasks();
+    expect(searcher.view.feedback).toBe("Which one?");
+
+    searcher.type("Imperial");
+    searcher.submit();
+    expect(searcher.view.feedback).toBe("Which one?");
+    expect(onSetWorkplace).not.toHaveBeenCalled();
+  });
+
+  it("takes an online search's only answer again without asking twice", async () => {
+    const onSetWorkplace = vi.fn();
+    const office = {
+      place_id: 1,
+      lat: "51.49",
+      lon: "-0.17",
+      name: "Google",
+      address: { city: "London" },
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse([office]));
+    const searcher = new Searcher(
+      { onInspectPlace: vi.fn(), onSetWorkplace },
+      { nominatimMinIntervalMs: 0, fetchImpl },
+      () => {},
+    );
+    for (let time = 1; time <= 2; time += 1) {
+      searcher.clear("workplace");
+      searcher.type("Google");
+      expect(searcher.view.list.remote?.isOnEnter).toBe(
+        time === 1 ? true : undefined,
+      );
+      searcher.submit();
+      await flushMicrotasks();
+      expect(onSetWorkplace).toHaveBeenCalledTimes(time);
+    }
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't take a workplace from one letter", () => {
+    const onSetWorkplace = vi.fn();
+    const handlers = { onInspectPlace: vi.fn(), onSetWorkplace };
+    const searcher = new Searcher(handlers, {}, () => {});
+    searcher.clear("workplace");
+    searcher.type("B");
+    searcher.submit();
+    expect(searcher.view.feedback).toBe("Which one?");
+    expect(onSetWorkplace).not.toHaveBeenCalled();
+  });
+
   it("waits for the stations before taking an office area", () => {
     const onSetWorkplace = vi.fn();
     const handlers = { onInspectPlace: vi.fn(), onSetWorkplace };
