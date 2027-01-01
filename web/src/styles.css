@@ -1221,12 +1221,31 @@ details[open] > .fold__summary::after {
   justify-content: flex-end;
 }
 
-/* Give the total cost its own row, as the other limits come in pairs. */
-.area-limits .slider-field[data-area-limit="maxTotal"] {
-  grid-column: 1 / -1;
-  flex-direction: row;
+.budget {
+  display: grid;
+  gap: 2px;
+  font-size: 0.72rem;
+}
+
+.budget__tick {
+  display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 6px;
+  min-height: 24px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Line up with the words of the tick box above. */
+.budget p {
+  margin: 0 0 0 20px;
+  color: var(--ink-secondary);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .budget__tick {
+    min-height: 44px;
+  }
 }
 
 .slider-value {
@@ -1292,6 +1311,7 @@ details[open] > .fold__summary::after {
 }
 
 .access-way input,
+.budget__tick input,
 .what-matters__box input,
 .bus-toggle input {
   accent-color: var(--accent-primary);
@@ -2869,7 +2889,8 @@ details[open] > .fold__summary::after {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  /* Leave room for the size, commute and budget on one line. */
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -6579,7 +6600,8 @@ select:focus-visible {
   min-height: 44px;
 }
 
-.opening-screen :is(.hub-chip, .segmented-control__btn, .slider-row, .access-way, p) {
+.opening-screen
+  :is(.hub-chip, .segmented-control__btn, .slider-row, .budget, .access-way, p) {
   font-size: 0.86rem;
 }
 

@@ -20,6 +20,7 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "rentBedrooms",
   "maxCrimePer1k",
   "areaLimits",
+  "isTotalBudget",
   "schoolKey",
   "officeDays",
   "railcard",

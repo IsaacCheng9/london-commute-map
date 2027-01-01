@@ -34,8 +34,8 @@ const find = (
   totals: Trial["totals"] = null,
 ) => {
   const state = { ...createInitialAppState(), hasCrime: true, ...settings };
-  const { picks, pair } = findLooserLimits(state, totals, trial);
-  return { labels: picks.map(({ label }) => label), picks, pair };
+  const found = findLooserLimits(state, totals, trial);
+  return { labels: found.picks.map(({ label }) => label), ...found };
 };
 
 describe("findLooserLimits", () => {
@@ -49,7 +49,7 @@ describe("findLooserLimits", () => {
     expect(at([1, 45, 1400])).toEqual(["15 more minutes: 1 area"]);
     // Nobody wants an hour more for a single area.
     expect(at([1, 90, 1400])).toEqual([]);
-    // The rent slider moves in hundreds, whatever the areas cost.
+    // Offer round hundreds, whatever the areas cost.
     expect(at([3, 20, 1610])).toEqual(["\u00a3200 more rent: 3 areas"]);
   });
 
@@ -105,7 +105,7 @@ describe("findLooserLimits", () => {
       "Any NO\u2082: 2 areas with no known NO\u2082",
     ]);
     expect(area({ maxTotal: 3500 }, new Map()).labels).toEqual([
-      "Any total cost: 2 areas with no known total cost",
+      "Any total: 2 areas with no known total",
     ]);
     // Keep the other limits when one goes.
     const { picks, labels } = area({ maxPrimary: 10, maxNo2: 22 });
@@ -174,6 +174,31 @@ describe("findLooserLimits", () => {
     expect(find(settings, { mins: [], totals: null }, totals).labels).toEqual([
       "20 more minutes: 3 areas",
     ]);
+  });
+
+  it("names the cheapest total that meets every other limit", () => {
+    // The last three areas are too far, too dear to rent, and not priced.
+    const cells = makeCells([2, 20, 1400], [1, 50, 1300], [1, 20, 1700], [1, 20, 1400]);
+    const areaFigures = {
+      h3Indexes: cells.map(({ h3Index }) => h3Index),
+      councilTaxBandDGbp: Uint16Array.of(1, 1, 1, 1, 1),
+      schoolWalkMins: {},
+    };
+    const settings = { maxCutoffMins: 30, maxRentGbp: 1500, cells, areaFigures };
+    const totals = new Map([
+      ["area0", 1910],
+      ["area1", 1870],
+      ["area2", 1600],
+      ["area3", 1650],
+    ]);
+    const areaLimits = { maxTotal: 1550 };
+    const found = find({ ...settings, areaLimits }, undefined, totals);
+    expect(found.cheapestTotal).toBe(1870);
+    expect(found.labels).toContain("\u00a3450 more in total: 2 areas");
+    // Without a total limit there is no need to name one.
+    expect(find(settings, undefined, totals).cheapestTotal).toBeUndefined();
+    // None is known to be the cheapest before the totals arrive.
+    expect(find({ ...settings, areaLimits }).cheapestTotal).toBeUndefined();
   });
 
   it("allows one more change at a time", () => {

@@ -18,6 +18,7 @@ import type {
 import type { LooserLimit } from "../findLooserLimits";
 import type { FlatsSectionHandlers } from "../flatsSection";
 import type { SavedSearch } from "../savedSearches";
+import type { TravelOptions } from "../travelMenus";
 
 export interface ControlPanelHandlers {
   readonly onModeChange: (mode: ReliabilityMode) => void;
@@ -34,6 +35,11 @@ export interface ControlPanelHandlers {
   readonly onToggleIncludeHighSpeed?: (enabled: boolean) => void;
   readonly onToggleTransitLines: (enabled: boolean) => void;
   readonly onMaxRentChange: (rentGbp: number) => void;
+  /** Change what the budget covers, and so which limit holds its amount. */
+  readonly onBudgetChange?: (
+    budget: Pick<AppState, "maxRentGbp" | "areaLimits" | "isTotalBudget">,
+  ) => void;
+  readonly onTravelChange?: (options: Partial<TravelOptions>) => void;
   readonly onRentBedroomsChange: (band: RentBedroomBand) => void;
   readonly onSelectHubA: (hub: OfficeHub) => void;
   readonly onSelectHubB: (hub: OfficeHub) => void;

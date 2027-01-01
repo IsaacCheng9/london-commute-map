@@ -127,7 +127,12 @@ describe("opening screen", () => {
     expect(
       [...screen().querySelectorAll(".hub-chip")].map((b) => b.textContent),
     ).toEqual(OFFICE_HUBS.map((hub) => hub.shortName));
-    for (const only of [".search-input", "#cutoff-slider", "#rent-slider"]) {
+    for (const only of [
+      ".search-input",
+      "#cutoff-slider",
+      "#rent-slider",
+      ".budget__tick input",
+    ]) {
       expect(document.querySelectorAll(only)).toHaveLength(1);
       expect(screen().contains(el(only))).toBe(true);
     }
@@ -169,6 +174,17 @@ describe("opening screen", () => {
     expect(window.location.search).toBe("");
     await finishLoading();
     expect(asked()).toEqual(["King's Cross"]);
+  });
+
+  it("takes a budget for the whole month, and the days it is for", async () => {
+    await startApp();
+    slide("#rent-slider", 1500);
+    el(".budget__tick input").click();
+    expect(el(".budget").textContent).toContain("5 days a week");
+    const days = el<HTMLSelectElement>('.budget [aria-label="Days in the office"]');
+    days.value = "2";
+    days.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(window.location.search).toBe("?maxTotal=1500&days=2");
   });
 
   it("returns the search box to a phone's top bar", async () => {

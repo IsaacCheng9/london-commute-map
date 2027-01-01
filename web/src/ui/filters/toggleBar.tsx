@@ -1,4 +1,5 @@
 /** The bar that opens and closes the filters, and sums them up while closed. */
+import { formatTotalLimit } from "../../map/areaLimits";
 import {
   MAX_RENT_UNCAPPED_GBP,
   type ReachabilitySummary,
@@ -63,6 +64,8 @@ export function ToggleBar({
     maxRentGbp < MAX_RENT_UNCAPPED_GBP
       ? ` \u2264\u00a3${maxRentGbp.toLocaleString("en-GB")}`
       : "";
+  const { maxTotal } = state.areaLimits;
+  const total = maxTotal === undefined ? "" : ` ${formatTotalLimit(maxTotal)}`;
   return (
     <button
       type="button"
@@ -95,7 +98,7 @@ export function ToggleBar({
             </span>
             {/* Show the home settings too where the bar has room for them. */}
             <span className="mobile-toggle-home">
-              {`\u00a0\u00b7 ${formatRentBedroomShortLabel(state.rentBedrooms)}${rent}`}
+              {`\u00a0\u00b7 ${formatRentBedroomShortLabel(state.rentBedrooms)}${rent}${total}`}
             </span>
           </span>
           {/* Explain missing areas while the limits that hide them are out of

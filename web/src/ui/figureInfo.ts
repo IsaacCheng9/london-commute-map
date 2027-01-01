@@ -38,7 +38,7 @@ export const notes = {
   total:
     "The total is rent, council tax and travel for a month, without bills. If tax or travel isn't known, it says so. A saved flat uses its own rent, and its own band if you set one.",
   areaTotal:
-    "Typical rent for the chosen bedrooms, council tax (Band D) and travel for a month, without bills. An area has no total if any part isn't known. 'Up to' leaves out a season ticket or weekly cap, so it will often be less. Change the office days and railcard under Monthly cost in an area's details.",
+    "Typical rent for the chosen bedrooms, council tax (Band D) and travel for a month, without bills. An area has no total if any part isn't known. 'Up to' leaves out a season ticket or weekly cap, so it will often be less. Change the office days and railcard beside a total limit, or under Monthly cost in an area's details.",
   travel:
     "Travel is the cheapest way for an adult to pay on the days shown. Trains cost more if you touch in from 06:30 to 09:29 or 16:00 to 18:59, except on evening trips into Zone 1. A season ticket between two National Rail stations can be cheaper, but isn't included. 'Up to' means that a season ticket, and sometimes a weekly cap, is left out, so you will often pay less. Driving adds parking, but not petrol. Two workplaces add both people's costs.",
   railcard:

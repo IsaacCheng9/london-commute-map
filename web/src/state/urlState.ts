@@ -3,6 +3,7 @@ import { ASPECT_KEYS, type AspectKey } from "../map/areaAspects";
 import {
   AREA_LIMIT_CHOICES,
   AREA_LIMIT_KEYS,
+  MENU_LIMIT_KEYS,
   type AreaLimits,
 } from "../map/areaLimits";
 import { MAX_RENT_UNCAPPED_GBP, type MapOverlayMode } from "../map/hexLayer";
@@ -198,10 +199,10 @@ function parseMaxCrimePer1k(raw: string | null): number | null {
   return clamp(value, MIN_CRIME_PER_1K, MAX_CRIME_PER_1K);
 }
 
-/** Read the limits, ignoring any value the controls do not offer. */
-function parseAreaLimits(params: URLSearchParams): AreaLimits {
+/** Read the limits with menus, ignoring any value they do not offer. */
+function parseMenuLimits(params: URLSearchParams): AreaLimits {
   return Object.fromEntries(
-    AREA_LIMIT_KEYS.flatMap((key) => {
+    MENU_LIMIT_KEYS.flatMap((key) => {
       const raw = params.get(key);
       const limit = AREA_LIMIT_CHOICES[key].find((c) => String(c) === raw);
       return limit === undefined ? [] : [[key, limit]];
@@ -620,6 +621,9 @@ export function parseUrlState(search: string, base: AppState): AppState {
     MAX_RENT_GBP,
   );
   const rentBedrooms = parseRentBedroomBand(params.get("beds"));
+  const rawTotal = params.get("maxTotal") ?? "";
+  const maxTotal = STRICT_INT_RE.test(rawTotal) ? Number(rawTotal) : 0;
+  const hasTotal = maxTotal >= MIN_RENT_GBP && maxTotal < MAX_RENT_GBP;
   const maxCrimePer1k = parseMaxCrimePer1k(params.get("maxCrime"));
   const school = params.get("school");
   const schoolKey = SCHOOL_KEYS.find((key) => key === school);
@@ -658,7 +662,12 @@ export function parseUrlState(search: string, base: AppState): AppState {
     maxRentGbp: maxRentGbp ?? base.maxRentGbp,
     rentBedrooms: rentBedrooms ?? base.rentBedrooms,
     maxCrimePer1k: maxCrimePer1k ?? base.maxCrimePer1k,
-    areaLimits: { ...base.areaLimits, ...parseAreaLimits(params) },
+    areaLimits: {
+      ...base.areaLimits,
+      ...(hasTotal && { maxTotal }),
+      ...parseMenuLimits(params),
+    },
+    isTotalBudget: hasTotal || rawTotal === "any" || base.isTotalBudget,
     schoolKey: schoolKey ?? base.schoolKey,
     officeDays: officeDays ?? base.officeDays,
     railcard: railcard ?? base.railcard,
@@ -773,6 +782,9 @@ export function serializeUrlState(state: AppState): string {
     if (limit !== undefined) {
       parts.push(`${key}=${limit}`);
     }
+  }
+  if (state.isTotalBudget && state.areaLimits.maxTotal === undefined) {
+    parts.push("maxTotal=any");
   }
 
   if (state.schoolKey !== DEFAULT_STATE.schoolKey) {

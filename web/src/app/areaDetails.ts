@@ -1,6 +1,7 @@
 /** Open an area, load its details, and say what they show. */
 import { cellToLatLng } from "h3-js";
 import { lacksAspect } from "../map/areaAspects";
+import { findAllowedAreas, lacksTotals } from "../map/areaLimits";
 import { meetsOtherLimits } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { findSimilarAreas, type SimilarAreas } from "../map/similarAreas";
@@ -454,12 +455,18 @@ export function createAreaDetails({
   /** Return the limits, with whether the map fades an area for others. */
   function getLimits(h3Index: string): AnswerLimits {
     const { maxCutoffMins, maxRentGbp, maxCrimePer1k, hasCrime } = state;
+    const { areaFigures, areaLimits, schoolKey } = state;
     const cell = state.cells.find((cell) => cell.h3Index === h3Index);
-    const { allowedAreas } = totals;
+    const maxTotalGbp = lacksTotals(areaFigures) ? undefined : areaLimits.maxTotal;
+    // The details say on their own how the total compares with its limit.
+    const allowedAreas =
+      maxTotalGbp === undefined
+        ? totals.allowedAreas
+        : findAllowedAreas(areaFigures, { ...areaLimits, maxTotal: undefined }, schoolKey);
     const fitsOthers =
       !cell || meetsOtherLimits(cell, { maxCrimePer1k, hasCrime, allowedAreas });
     const pending = totals.awaitsExtras() || totals.areasPending();
-    return { maxCutoffMins, maxRentGbp, fitsOthers, pending };
+    return { maxCutoffMins, maxRentGbp, maxTotalGbp, fitsOthers, pending };
   }
 
   /** Work out what to draw, or return null to leave the card as it is. */
