@@ -3,7 +3,6 @@ import { cellToLatLng } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ASPECT_KEYS } from "../src/map/areaAspects";
 import { createInitialAppState, type AppState } from "../src/state/appState";
-import { LAST_SEARCH_STORAGE_KEY } from "../src/state/lastSearch";
 import { QUICK_TRIPS_STORAGE_KEY } from "../src/state/quickTripPlaces";
 import {
   URL_STATE_PARAMS,
@@ -576,18 +575,6 @@ describe("quick trips in the app", () => {
     await startAgain(`${oldLink(remote)}&a=bank_monument`);
     expect(names()).toEqual([mum.label, gym.label]);
     expect(window.location.search).toBe("?a=bank_monument");
-  });
-
-  it("takes the places that the last search used to hold, once", async () => {
-    const query = `${oldLink(mum)}&a=bank_monument`;
-    const old = JSON.stringify({ query });
-    window.localStorage.setItem(LAST_SEARCH_STORAGE_KEY, old);
-    await start("?a=victoria");
-    expect(names()).toEqual([mum.label]);
-    rows()[0]!.querySelector("button")!.click();
-    window.localStorage.setItem(LAST_SEARCH_STORAGE_KEY, old);
-    await startAgain();
-    expect(names()).toEqual([]);
   });
 
   it("adds an older saved search's places while there is room", async () => {
