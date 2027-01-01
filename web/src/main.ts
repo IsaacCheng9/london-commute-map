@@ -99,7 +99,7 @@ function bootstrap(): void {
       refreshComparedExplanations: () =>
         comparedAreas.refreshComparedExplanations(),
     },
-    updateSearchContext: (context) => locationSearch.updateContext(context),
+    updateSearchContext,
     forgetHomeRequest: () => home.forgetRequest(),
     refreshHome: () => home.refreshHome(),
     refreshControlPanel,
@@ -201,12 +201,12 @@ function bootstrap(): void {
     settings,
     mapController,
     flyTo,
+    showWorkplaces: mapView.showWorkplaces,
     savedFlats,
     totals,
     looserLimits,
     loosen,
     updateMapKey: (...view) => mapKey.update(...view),
-    acceptWorkplace: (pin) => placeSearch.acceptWorkplace(pin),
     searchForPlace: (kind) => placeSearch.searchForPlace(kind),
     onToggleDropPin: (mode) => mapPick.onToggleDropPin(mode),
     setHome: (place) => home.setHome(place),
@@ -435,7 +435,6 @@ function bootstrap(): void {
     setComparisonOpen,
     toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
     showFilters: () => sheets.showFilters(),
-    recomputeIsochrone,
     refreshControlPanel,
   });
   const { locationSearch, syncSearchPlacement } = placeSearch;
@@ -513,6 +512,14 @@ function bootstrap(): void {
     if (opened) void refreshHome();
   });
 
+  /** Tell every search box about the stations. */
+  function updateSearchContext(
+    context: Parameters<typeof locationSearch.updateContext>[0],
+  ): void {
+    locationSearch.updateContext(context);
+    controlPanel.updateWorkplaces(context);
+  }
+
   /** Redraw the panels. */
   function refreshControlPanel(): void {
     const focused = document.activeElement;
@@ -528,10 +535,7 @@ function bootstrap(): void {
     );
     if (state.selectedHexId === null) areaDetails.resetSize();
     refreshStatusPills();
-    locationSearch.updateContext({
-      coupleMode: state.coupleMode,
-      isLoading: state.loading,
-    });
+    updateSearchContext({ isLoading: state.loading });
     refreshShortlistPanel();
     refreshComparisonPanel();
     refreshMapPickBanner();

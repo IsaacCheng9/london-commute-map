@@ -285,7 +285,7 @@ describe("adding a place from the search", () => {
     for (const cancel of cancels) {
       search.startAddingPlace();
       cancel();
-      expect(input.placeholder).toBe("Search station, postcode, or place...");
+      expect(input.placeholder).toBe("Look up an area to live in");
     }
     search.dispose();
   });
@@ -411,7 +411,7 @@ describe("quick trips in the app", () => {
 
   function addPlace(query: string) {
     addButton().click();
-    const input = el<HTMLInputElement>(".search-input");
+    const input = el<HTMLInputElement>('[aria-label="Search location"]');
     input.value = query;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     el<HTMLButtonElement>(".search-result__main").click();
@@ -774,7 +774,7 @@ describe("quick trips in the app", () => {
       vi.fn(async () => Response.json({ status: 200, result })),
     );
     addButton().click();
-    const input = el<HTMLInputElement>(".search-input");
+    const input = el<HTMLInputElement>('[aria-label="Search location"]');
     input.value = "M1 1AE";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.waitFor(() => el(".search-result__main").click());

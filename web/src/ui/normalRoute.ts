@@ -32,7 +32,7 @@ export function describeNormalRoute(
     (way) => normalRoute[way] === "drive" && details[way] !== "drive",
   );
   const workplace =
-    drivesA && drivesB ? "both workplaces" : `workplace ${drivesB ? "B" : "A"}`;
+    drivesA && drivesB ? "both workplaces" : `Workplace ${drivesB ? "B" : "A"}`;
   const drive =
     drivesA || drivesB
       ? `${describeDrive(options.homebound)}${twoWorkplaces ? ` for ${workplace}` : ""}, `

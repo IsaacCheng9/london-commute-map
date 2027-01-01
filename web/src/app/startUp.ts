@@ -143,11 +143,13 @@ export function createStartUp({
 
   /** Show a card over the plain map, in place of everything else. */
   function showFailure(failure: LoadFailure, onExample?: () => void): void {
+    // Do this first, or its search would stop waiting for the stations and
+    // look online instead.
+    leaveOpeningScreen();
     setState({ cells: [], loading: false, busTimes: undefined });
     hideSelected();
     refreshVisualLayers();
     refreshControlPanel();
-    leaveOpeningScreen();
     showLoadFailed(bannerHost, failure, onExample);
   }
 

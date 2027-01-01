@@ -23,7 +23,7 @@ import type { FilterProps, LendingProps } from "./view";
 import { hasRoutingFailed } from "./words";
 
 /** Set the highest rent, or the highest total if the budget covers more. */
-function Budget({ state, handlers }: FilterProps) {
+function Budget({ state, handlers }: Pick<FilterProps, "state" | "handlers">) {
   const { maxRentGbp, areaLimits, officeDays, railcard, parkingGbp } = state;
   const { maxTotal = MAX_RENT_UNCAPPED_GBP, ...otherLimits } = areaLimits;
   // Keep a link's total limit, but don't offer to change one with no effect.

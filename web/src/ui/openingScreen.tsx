@@ -1,13 +1,11 @@
-import type { MouseEvent } from "react";
-import type { PinInput } from "../worker/types";
+import type { MouseEventHandler } from "react";
 import type { ControlPanel } from "./controlPanel";
 import { focusFirst, showDialog } from "./dialog";
 import { AccessWays } from "./filters/accessWays";
 import { CommuteAndRent } from "./filters/limits";
 import type { FilterProps } from "./filters/view";
-import { WorkplaceCaption, WorkplaceHubs } from "./filters/workplaces";
-import type { LocationSearch } from "./search/locationSearch";
-import { isWithinLondonBounds } from "./search/places";
+import { AddWorkplace } from "./filters/workplaces";
+import { WorkplaceField } from "./search/workplaceField";
 import { rememberWelcomeSeen } from "./welcomeSeen";
 
 export type OpeningScreen = ReturnType<typeof showOpeningScreen>;
@@ -17,10 +15,16 @@ interface QuestionsProps {
   /** Whether the visitor has chosen where they work. */
   readonly isChosen: boolean;
   readonly onSkip: () => void;
-  readonly onShowMap: (event: MouseEvent) => void;
+  readonly onShowMap: MouseEventHandler;
 }
 
 function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
+  const { handlers, state, workplaces } = filters;
+  const { pinA, pinB, coupleMode } = state;
+  const { A, B } = workplaces;
+  const hasB = coupleMode || B.isOpen || B.text !== "";
+  // Keep the office areas under the box that they would fill.
+  const isOnB = B.isOpen || (B.text !== "" && !A.isOpen);
   return (
     <>
       <div className="welcome-guide__scroll">
@@ -32,15 +36,33 @@ function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
           This map shows how long it takes to get to work from areas in and
           around London, allowing for delays, and what homes there cost to rent.
         </p>
-        <WorkplaceHubs {...filters} />
-        <div className="opening-screen__chosen" role="status">
-          {isChosen && (
-            <>
-              {"Your workplace: "}
-              <WorkplaceCaption {...filters} />
-            </>
-          )}
-        </div>
+        <WorkplaceField
+          slot="A"
+          search={A}
+          pin={isChosen ? pinA : null}
+          isOnly={!hasB}
+          showsHubs={!isOnB}
+          keepsText
+          onRemove={
+            coupleMode && isChosen
+              ? () => handlers.onRemoveWorkplace("A")
+              : undefined
+          }
+        />
+        {hasB ? (
+          <WorkplaceField
+            slot="B"
+            search={B}
+            pin={coupleMode ? pinB : null}
+            showsHubs={isOnB}
+            keepsText
+            onRemove={
+              coupleMode ? () => handlers.onRemoveWorkplace("B") : undefined
+            }
+          />
+        ) : (
+          <AddWorkplace {...filters} />
+        )}
         <h3 id="opening-access">How would you get to the station?</h3>
         <AccessWays {...filters} />
         <h3 id="opening-limits">Limits (optional)</h3>
@@ -69,8 +91,7 @@ function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
  * as two copies on the page would share their names.
  */
 export function showOpeningScreen(
-  { searchContainer, lend }: ControlPanel,
-  search: LocationSearch,
+  { lend }: ControlPanel,
   onClose: () => void,
 ) {
   let filters!: FilterProps;
@@ -80,20 +101,34 @@ export function showOpeningScreen(
   let wantsMap = false;
   let screen: ReturnType<typeof showDialog> | undefined;
 
-  const takeBack = lend((newFilters) => {
-    filters = newFilters;
-    screen?.draw(ask());
+  const takeBack = lend({
+    draw(newFilters) {
+      filters = newFilters;
+      screen?.draw(ask());
+    },
+    onChooseWorkplace(slot) {
+      if (slot === "A") isChosen = true;
+      draw(ask());
+      // Otherwise put a phone's keyboard away after a search, and move on to the
+      // next question.
+      if (wantsMap) showMap();
+      else if (!document.activeElement?.closest(".hub-grid")) {
+        dialog.querySelector<HTMLElement>(".access-ways input")!.focus();
+      }
+    },
   });
+  const { A, B } = filters.workplaces;
 
-  function showMap({ detail }: MouseEvent): void {
-    // Don't let a double-click answer a question that the first click asked.
-    if (detail > 1) return;
+  function showMap(): void {
     // Look up what was typed but not chosen, rather than ignore it.
-    wantsMap = search.hasText();
-    if (!wantsMap && isChosen) dialog.close();
-    else if (!search.submit()) {
-      search.setFeedback("Choose where you work first.");
-    }
+    const typed = [A, B].find(({ text }) => text);
+    wantsMap = typed !== undefined;
+    if (!typed && isChosen) return dialog.close();
+    if (typed) typed.submit();
+    else A.searcher.setFeedback("Choose where you work first.");
+    if (typed && !typed.isOpen) return;
+    const box = typed === B ? ".work-field--b" : ".work-field";
+    dialog.querySelector<HTMLElement>(`${box} input`)!.focus();
   }
 
   const ask = () => (
@@ -101,7 +136,10 @@ export function showOpeningScreen(
       filters={filters}
       isChosen={isChosen}
       onSkip={() => dialog.close()}
-      onShowMap={showMap}
+      onShowMap={({ detail }) => {
+        // Don't let a double-click answer what the first click asked.
+        if (detail <= 1) showMap();
+      }}
     />
   );
 
@@ -111,52 +149,36 @@ export function showOpeningScreen(
       className: "welcome-guide opening-screen",
       labelledBy: "opening-name opening-title",
       describedBy: "opening-lead",
-      // The search box closes its suggestions on Escape first.
+      // The workplaces' boxes close their suggestions on Escape first.
       leavesEscape: true,
       onClose() {
         if (isSeen) rememberWelcomeSeen();
         takeBack();
-        search.clear();
+        A.leave();
+        B.leave();
         onClose();
       },
     },
     ask(),
   );
   const { dialog, draw } = screen;
-  dialog.querySelector(".hub-grid")!.before(searchContainer);
   // Forget that press once its search has ended or its text has changed.
   for (const type of ["click", "keydown"]) {
     dialog.addEventListener(
       type,
-      () => (wantsMap &&= search.isWaiting()),
+      () => (wantsMap &&= A.searcher.isWaiting || B.searcher.isWaiting),
       true,
     );
   }
-  search.clear("workplace");
 
   return {
     /** Close without counting as seen, as there is no map to show. */
     leave(): void {
       isSeen = false;
+      // Forget what was typed now, as browsers report the closing later.
+      A.leave();
+      B.leave();
       dialog.close();
-    },
-    /** Show a workplace, or return false if the map can't use or has it. */
-    accept({ label, lat, lng, hubId }: PinInput, current: PinInput): boolean {
-      const searched = document.activeElement?.closest(".search-box");
-      search.clear("workplace");
-      if (!isWithinLondonBounds(lat, lng)) {
-        search.setFeedback(`${label} is too far from London for this map.`);
-        return false;
-      }
-      isChosen = true;
-      draw(ask());
-      // Otherwise put a phone's keyboard away after a search, and move on to the
-      // next question.
-      if (wantsMap) dialog.close();
-      else if (searched) {
-        dialog.querySelector<HTMLElement>(".access-ways input")!.focus();
-      }
-      return !hubId || hubId !== current.hubId;
     },
   };
 }

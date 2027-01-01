@@ -27,7 +27,7 @@ An `i` beside a row, such as `How often` or `Flood Risk`, opens its explanation 
 
 The filters, in `src/ui/filters/`, have a file for each section, and `controlPanel.tsx` puts them together. To add a setting under More options, add two things to its group's file, such as `trains.tsx`: an entry that says when it counts as changed and how to describe it, and its control. That covers the drawing. A new setting also needs its starting value in `state/appState.ts`, its place in links in `state/urlState.ts` and `URL_SYNCED_KEYS` in `app/store.ts`, its handler's type in `ui/filters/view.ts`, and what happens when it changes in `app/filters.ts` and `app/settings.ts`. `fields.tsx` has the sliders, menus, tick boxes and text boxes to build it from.
 
-The search, in `src/ui/search/`, keeps its rules away from its drawing: `places.ts` matches and joins places, `stationNames.ts` scores how well a name fits what was typed, `lookups.ts` asks other sites for them, and `searcher.ts` decides what the box shows and what each key does.
+The search, in `src/ui/search/`, keeps its rules away from its drawing: `places.ts` matches and joins places, `stationNames.ts` scores how well a name fits what was typed, `lookups.ts` asks other sites for them, and `searcher.ts` decides what the box shows and what each key does. Each workplace has a box of its own, kept in `workplaceSearch.ts` and drawn by `workplaceField.tsx` in both the filters and the opening screen. The box at the top only looks up areas, or adds the places and flats that other panels ask for.
 
 ## Demo and Real Data
 
@@ -117,6 +117,8 @@ The page calls the three kinds of day `Scheduled`, `Typical day` and `Bad day`. 
 
 ### Workplaces
 
+- Each workplace has a box that names it. Click the box to see the office buttons and `Pick on map`, or type over the name to change it. Escape, or leaving the box without choosing, brings back the workplace in use.
+- `Add a second workplace` opens an empty box. It changes nothing on the map, and isn't part of a link, until a place is chosen in it. Removing the first workplace keeps the second.
 - Each of the seven office buttons stands for one station, such as Tottenham Court Road for Soho. Times stop at that station until you choose a `Walk from station to office` of 1 to 30 minutes, which then counts both ways and everywhere.
 - A searched or dropped workplace uses whichever station within a 30-minute walk, or bus stop within 15, makes the journey shortest. Different homes can therefore use different stations. This also means that a button and a nearby address can differ.
 - Enter or `Show the map` takes a station whose whole name was typed, with or without short forms or extra words, such as `Old St` or `Farringdon tube station`. It asks `Which one?` about anything else that fits, such as part of a name or a misspelling, as `Barker Street` is a real street as well as a slip for Baker Street. A few small stations share a better-known place's name, such as Abbey Road or Birkbeck, so it asks about those too.
@@ -378,8 +380,8 @@ Each visitor's browser calls these directly, without a key:
 
 | Service | Used for | Limit in each tab |
 | --- | --- | --- |
-| [postcodes.io](https://postcodes.io) | Postcodes | One request a second |
-| Nominatim | Addresses and places, only when the search is submitted | One request a second |
+| [postcodes.io](https://postcodes.io) | Postcodes | One request a second, shared by every search box |
+| Nominatim | Addresses and places, only when the search is submitted | One request a second, shared by every search box |
 | TfL line status | Live Tube and DLR disruption | Every 5 minutes while the tab is visible, and 30 seconds between manual refreshes |
 
 Recent answers are reused. These limits stop accidental flooding, not someone calling a service outside the app. If the status can't be loaded, it is hidden, and the demo doesn't ask for it.

@@ -8,7 +8,6 @@ import type { FlatStore } from "../../state/flats";
 import type {
   AccessMode,
   MaxChanges,
-  OfficeHub,
   PinInput,
   ReliabilityMode,
   RentBedroomBand,
@@ -19,6 +18,7 @@ import type {
 import type { LooserLimit } from "../findLooserLimits";
 import type { FlatsSectionHandlers } from "../flatsSection";
 import type { SavedSearch } from "../savedSearches";
+import type { WorkplaceSearch, WorkplaceSlot } from "../search/workplaceSearch";
 import type { TravelOptions } from "../travelMenus";
 
 export interface ControlPanelHandlers {
@@ -42,10 +42,9 @@ export interface ControlPanelHandlers {
   ) => void;
   readonly onTravelChange?: (options: Partial<TravelOptions>) => void;
   readonly onRentBedroomsChange: (band: RentBedroomBand) => void;
-  readonly onSelectHubA: (hub: OfficeHub) => void;
-  readonly onSelectHubB: (hub: OfficeHub) => void;
+  readonly onChooseWorkplace: (slot: WorkplaceSlot, pin: PinInput) => void;
+  readonly onRemoveWorkplace: (slot: WorkplaceSlot) => void;
   readonly onOfficeWalkChange?: (pin: "pinA" | "pinB", mins: string) => void;
-  readonly onToggleCoupleMode: (enabled: boolean) => void;
   readonly onToggleDropPin: (mode: MapInteractionMode) => void;
   readonly onToggleMobileSheet: () => void;
   readonly onShareLink: () => Promise<boolean> | boolean;
@@ -72,6 +71,7 @@ export interface FilterView {
 
 export interface FilterProps extends FilterView {
   readonly handlers: ControlPanelHandlers;
+  readonly workplaces: Readonly<Record<WorkplaceSlot, WorkplaceSearch>>;
 }
 
 /** Props for a section with controls that the opening screen can borrow. */

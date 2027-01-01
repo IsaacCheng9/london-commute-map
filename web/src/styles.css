@@ -222,8 +222,7 @@ body {
   cursor: default;
 }
 
-.sr-only,
-.control-panel .is-repeat {
+.sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -401,34 +400,6 @@ body {
   flex-shrink: 0;
 }
 
-.search-result__action {
-  padding: 4px 7px;
-  border-radius: 6px;
-  border: 1px solid var(--accent-primary);
-  background: var(--bg-card);
-  color: var(--accent-primary);
-  font-size: 0.68rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.search-result__action:hover {
-  background: var(--accent-primary);
-  color: #ffffff;
-}
-
-.search-result__action--b {
-  border-color: var(--accent-secondary);
-  color: var(--accent-secondary);
-}
-
-.search-result__action--b:hover {
-  background: var(--accent-secondary);
-  color: #ffffff;
-}
-
 /* Phones name the key on their own keyboards. */
 @media (hover: none) {
   .search-result__enter {
@@ -454,6 +425,82 @@ body {
 
 .search-feedback[hidden] {
   display: none;
+}
+
+/* Workplaces */
+.work-field {
+  position: relative;
+  display: block;
+  min-height: auto;
+  /* Keep the heading in view too when a phone scrolls to the box. */
+  scroll-margin-top: 34px;
+}
+
+.work-field__badge {
+  position: absolute;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ink-primary);
+  color: #ffffff;
+  font-size: 0.64rem;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.work-field--b .work-field__badge {
+  background: var(--accent-secondary);
+}
+
+.work-field .search-input {
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.work-field .search-input::placeholder {
+  font-weight: 400;
+}
+
+.work-field__badge + .search-input {
+  padding-left: 33px;
+}
+
+.work-field > :not(:first-child) {
+  margin-top: 5px;
+}
+
+/* Open below the box and any message. Cover what is below, as moving it would
+   make a tap miss. */
+.work-field .search-results,
+.control-panel .work-field__choices {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 5;
+}
+
+.control-panel .work-field__choices {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 9px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  box-shadow: 0 6px 18px rgba(20, 29, 38, 0.1);
+  font-size: 0.73rem;
+}
+
+/* As tall as the box that takes its place, so that nothing below moves. */
+.home-link.work-add {
+  align-self: flex-start;
+  justify-self: start;
+  min-height: 30px;
+  margin: 0;
+  font-size: 0.73rem;
 }
 
 /* Floating Map-Pick Banner, and Notices Like It */
@@ -708,13 +755,6 @@ body {
   color: var(--ink-secondary);
 }
 
-.panel-subsection__title {
-  margin: 0;
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--accent-secondary);
-}
-
 /* Range Inputs */
 .range-input {
   width: 100%;
@@ -821,21 +861,6 @@ body {
   cursor: pointer;
 }
 
-.pin-drop-btn.is-armed {
-  background: var(--accent-primary);
-  color: #ffffff;
-}
-
-.pin-drop-btn--b {
-  border-color: var(--accent-secondary);
-  color: var(--accent-secondary);
-}
-
-.pin-drop-btn--b.is-armed {
-  background: var(--accent-secondary);
-  color: #ffffff;
-}
-
 .pin-drop-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -886,51 +911,6 @@ body {
 
 .trip-note[hidden] {
   display: none;
-}
-
-.couple-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 9px;
-  background: var(--bg-muted);
-  border-radius: var(--radius-sm);
-  font-size: 0.73rem;
-  font-weight: 600;
-  color: var(--ink-primary);
-  cursor: pointer;
-}
-
-.couple-toggle input {
-  accent-color: var(--accent-primary);
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  flex-shrink: 0;
-}
-
-.couple-toggle__copy {
-  display: flex;
-  align-items: baseline;
-  gap: 0 4px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.couple-toggle__hint {
-  font-size: 0.68rem;
-  font-weight: 400;
-  color: var(--ink-subtle);
-}
-
-.pin-b-section:not([hidden]) {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 9px;
-  border-radius: var(--radius-sm);
-  background: var(--accent-secondary-soft);
-  border: 1px solid rgba(140, 47, 75, 0.22);
 }
 
 /* Sections That Open and Close */
@@ -4557,6 +4537,32 @@ select:focus-visible {
     display: none;
   }
 
+  .work-field .search-input,
+  .home-link.work-add,
+  .work-field__choices .home-link {
+    min-height: 44px;
+  }
+
+  .work-field .search-clear {
+    width: 28px;
+    height: 28px;
+  }
+
+  /* Fit above the keyboard. */
+  .work-field .search-results {
+    max-height: 160px;
+  }
+
+  .work-field .search-result {
+    padding: 6px 7px;
+  }
+
+  .work-field__choices .hub-chip {
+    min-height: 36px;
+    padding-inline: 12px;
+    font-size: 0.8rem;
+  }
+
   /* Keep at 16px or more: iOS zooms the page when a smaller field is focused,
      and the map swallows the pinch that would zoom back out. */
   .search-input,
@@ -4695,11 +4701,6 @@ select:focus-visible {
 
   .mobile-search-slot .search-result__meta {
     font-size: 0.74rem;
-  }
-
-  .mobile-search-slot .search-result__action {
-    padding: 6px 9px;
-    font-size: 0.73rem;
   }
 
   .mobile-search-slot .search-feedback {
@@ -6941,23 +6942,12 @@ select:focus-visible {
   gap: 10px;
 }
 
-.opening-screen .control-panel__search {
-  position: relative;
-  padding: 0;
-  border: none;
-}
-
-/* Open below any message, and cover the choices: moving them, even as the list
-   closes, would make a tap miss. */
 .opening-screen .search-results {
   padding: 4px;
-  position: absolute;
-  inset: calc(100% + 4px) 0 auto;
-  z-index: 1;
 }
 
 .opening-screen
-  :is(button:not([class^="search"], .home-link), .search-input, .access-way) {
+  :is(button:not([class^="search"], .home-link), .search-input, .access-way, .work-add) {
   min-height: 44px;
 }
 
@@ -6988,25 +6978,9 @@ select:focus-visible {
   font-weight: 700;
 }
 
-.opening-screen__chosen {
-  font-size: 0.86rem;
-}
-
-.opening-screen__chosen > * {
-  display: inline;
-  font-size: inherit;
-}
-
 /* Anything smaller makes iPhones zoom in on the field. */
 .opening-screen :is(.search-input, #opening-lead) {
   font-size: 1rem;
-}
-
-/* Nothing is chosen yet, though the map behind starts with a workplace. */
-.opening-screen:has(.opening-screen__chosen:empty) .hub-chip {
-  border-color: var(--border-hairline);
-  background: var(--bg-card);
-  color: var(--ink-primary);
 }
 
 .app-shell:has(~ .opening-screen)

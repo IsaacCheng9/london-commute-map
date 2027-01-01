@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { expect, it, vi } from "vitest";
 import { ASPECTS, ASPECT_KEYS, type AspectKey } from "../src/map/areaAspects";
 import { createInitialAppState } from "../src/state/appState";
-import type { ControlPanelHandlers } from "../src/ui/filters/view";
+import type { ControlPanelHandlers, FilterProps } from "../src/ui/filters/view";
 import { WhatMatters } from "../src/ui/filters/whatMatters";
 import type { AreaFigures } from "../src/worker/types";
 import { renderElement } from "./renderElement";
@@ -25,6 +25,7 @@ function build() {
     createElement(WhatMatters, {
       state: { ...createInitialAppState(), areaFigures, whatMatters },
       handlers: handlers as ControlPanelHandlers,
+      workplaces: {} as FilterProps["workplaces"],
     });
   const { root: host, draw } = renderElement(view());
   const root = host.querySelector("section")!;

@@ -91,6 +91,10 @@ vi.mock("maplibre-gl", () => ({
         ]);
         return { center, zoom };
       }
+      fitBounds(bounds: [Point, Point], options: never) {
+        Object.assign(fake, this.cameraForBounds(bounds, options));
+        fake.moves += 1;
+      }
       queryRenderedFeatures() {}
     },
   },
@@ -171,7 +175,7 @@ beforeEach(() => {
     disconnect() {}
   };
   document.body.innerHTML =
-    '<main style="--sheet-top: 108px"><div id="map"></div><aside id="filters"></aside><aside id="sheet" hidden></aside><aside id="comparison"><div class="comparison-tray"></div></aside><div id="key"></div></main>';
+    '<main style="--sheet-top: 108px"><div id="map"></div><aside id="filters"></aside><aside id="sheet" hidden></aside><aside id="list"></aside><aside id="comparison"><div class="comparison-tray"></div></aside><div id="key"></div></main>';
   const el = (id: string) => document.getElementById(id)!;
   Object.defineProperty(el("map"), "clientHeight", { get: () => fake.size[1] });
   Object.defineProperty(sheet(), "offsetHeight", { get: () => sheetHeight });
@@ -185,7 +189,7 @@ beforeEach(() => {
     mapEl: el("map"),
     panelEl: el("filters"),
     inspectorEl: sheet(),
-    shortlistEl: document.createElement("div"),
+    shortlistEl: el("list"),
     comparisonEl: el("comparison"),
     mapKeyEl: el("key"),
     makeWayForDetails: () => {},
@@ -343,6 +347,54 @@ describe("the map above a phone's details", () => {
     expect(getView()).toEqual({ center: [-0.0187, 51.5035], zoom: 12 });
   });
 
+  it.each([
+    ["shows both workplaces, and stays there", false],
+    ["stays on an open area when a second workplace is added", true],
+  ])("%s", (_, isOpen) => {
+    tap(EAST_DULWICH);
+    if (!isOpen) close();
+    const before = getView();
+    setState({ coupleMode: true });
+    view.showWorkplaces();
+    const after = getView();
+    if (isOpen) return expect(after).toEqual(before);
+    for (const { lat, lng } of [state.pinA, state.pinB]) {
+      const [x, y] = project([lng, lat]);
+      expect(x).toBe(Math.min(Math.max(x, 0), 390));
+      expect(y).toBe(Math.min(Math.max(y, 120), 844 - 190));
+    }
+    tap(EAST_DULWICH);
+    close();
+    expect(getView()).toEqual(after);
+  });
+
+  it("goes back to the first view after a search opens an area", async () => {
+    view.flyTo(-0.0925, 51.3755, 12);
+    choose(EAST_CROYDON);
+    await Promise.resolve();
+    close();
+    expect(getView()).toEqual(OPENING_VIEW);
+  });
+
+  it("forgets the view when an area closes in a wide window", () => {
+    tap(EAST_DULWICH);
+    windowWidth = 1920;
+    close();
+    windowWidth = 390;
+    fake.center = [-0.2, 51.4];
+    tap(EAST_DULWICH);
+    close();
+    expect(getView().center).toEqual([-0.2, 51.4]);
+  });
+
+  it("fits the route of an area that was tapped and closed too soon", () => {
+    view.mapController["callbacks"].onHexClick!(EAST_CROYDON);
+    setState({ selectedHexId: EAST_CROYDON });
+    close();
+    choose(EAST_CROYDON);
+    expect(fake.zoom).toBeLessThan(11);
+  });
+
   it("flies straight to an area on wide windows, and not back", () => {
     windowWidth = 1920;
     fake.size = [1920, 1080];
@@ -355,5 +407,27 @@ describe("the map above a phone's details", () => {
     close();
     expect(fake.moves).toBe(moves);
     expect(getView()).toEqual({ center: [-0.0925, 51.3755], zoom: 12 });
+  });
+
+  it("shows both workplaces between the list and the details on a computer", () => {
+    windowWidth = 1640;
+    fake.size = [1640, 1000];
+    window.innerWidth = 1640;
+    const place = (element: Element, left: number, right: number) =>
+      (element.getBoundingClientRect = () => new DOMRect(left, 16, right - left, 600));
+    const list = document.querySelector("#list")!;
+    list.innerHTML =
+      '<div class="shortlist-panel--expanded"><div class="shortlist-drawer"></div></div>';
+    place(document.querySelector("#filters")!, 16, 388);
+    place(list.querySelector(".shortlist-drawer")!, 404, 748);
+    place(sheet(), 1194, 1586);
+    choose(EAST_DULWICH);
+    // Richmond would otherwise be under the list, or Canary Wharf the details.
+    setState({ coupleMode: true, pinA: { lat: 51.463, lng: -0.3014, label: "Richmond" } });
+    view.showWorkplaces();
+    for (const { lat, lng } of [state.pinA, state.pinB]) {
+      const [x] = project([lng, lat]);
+      expect(x).toBe(Math.min(Math.max(x, 748), 1194));
+    }
   });
 });

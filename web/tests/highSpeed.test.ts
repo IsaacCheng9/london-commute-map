@@ -148,9 +148,9 @@ describe("the route without high-speed trains", () => {
     expect(describeWays({}, a, { two: false })).toContain(
       "33 min, driving to the station, travel",
     );
-    expect(describeWays({}, a)).toContain("driving to the station for workplace A, ");
-    expect(describeWays({}, b)).toContain("driving to the station for workplace B, ");
-    expect(describeWays(a, { ...a, ...b })).toContain("for workplace B, ");
+    expect(describeWays({}, a)).toContain("driving to the station for Workplace A, ");
+    expect(describeWays({}, b)).toContain("driving to the station for Workplace B, ");
+    expect(describeWays(a, { ...a, ...b })).toContain("for Workplace B, ");
     expect(describeWays({}, { ...a, ...b }, { homebound: true })).toContain(
       "driving from the station for both workplaces, ",
     );

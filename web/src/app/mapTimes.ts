@@ -162,7 +162,6 @@ export function createMapTimes({
         areaDetails.hideOldDetails();
       }
       updateSearchContext({
-        coupleMode: state.coupleMode,
         localPlaces: buildLocalPlaces(result.cells),
       });
 

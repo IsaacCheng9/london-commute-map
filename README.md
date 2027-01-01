@@ -18,8 +18,8 @@ Most commute maps assume that every train runs on time. This one also shows what
 
 ### Find Areas
 
-- Search for your workplace, choose one of seven office areas or pick a point on the map
-- Add a second workplace, and each area shows the longer of the two commutes
+- Type a station, postcode or address into the workplace box, or click it to choose one of seven office areas or a point on the map. Type over it when you change jobs
+- Add a second workplace in a box of its own, and each area shows the longer of the two commutes
 - Switch between the trip to work and the trip home, and choose the time
 - Switch between three kinds of day:
 

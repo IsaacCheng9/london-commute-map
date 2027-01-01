@@ -86,6 +86,14 @@ export function createMapView({
     destination = [lat, lng];
   }
 
+  /** Return the open list, if the window has room for the map beside it. */
+  const findList = () =>
+    canDockList()
+      ? shortlistEl.querySelector(
+          ".shortlist-panel--expanded:not(.expanded-panel) > .shortlist-drawer",
+        )
+      : null;
+
   /** Keep the chosen place and workplaces clear of a panel that opens. */
   function keepPlacesInView(resized = false): void {
     phoneMap.follow();
@@ -106,12 +114,7 @@ export function createMapView({
     }
     resized ||= resizedInFullScreen;
     resizedInFullScreen = false;
-    // Smaller windows leave no room for the map beside the list.
-    const list = canDockList()
-      ? shortlistEl.querySelector(
-          ".shortlist-panel--expanded:not(.expanded-panel) > .shortlist-drawer",
-        )
-      : null;
+    const list = findList();
     const front = comparing
       ? "comparison"
       : state.mobileSheetExpanded
@@ -190,6 +193,38 @@ export function createMapView({
     mapController,
     flyTo,
     keepPlacesInView,
+    /** Show both workplaces at once, clear of the panels. */
+    showWorkplaces(): void {
+      const isPhone = isMobileViewport();
+      if (isPhone) {
+        // An open area decides what a phone shows.
+        if (state.selectedHexId !== null) return;
+        phoneMap.forgetView();
+      }
+      const pins = [state.pinA, state.pinB].map(
+        ({ lat, lng }) => [lat, lng] as const,
+      );
+      let left = isPhone ? 0 : panelEl.getBoundingClientRect().right;
+      let right = innerWidth;
+      // Expanded details leave too little of the map to fit both in.
+      const isExpanded = inspectorEl.classList.contains(EXPANDED_CLASS);
+      for (const panel of isPhone || isExpanded ? [] : [findList(), inspectorEl]) {
+        const box = panel?.getBoundingClientRect();
+        if (!box?.width) continue;
+        // The list moves to the left while details are open on the right.
+        if (box.left < innerWidth / 2) left = Math.max(left, box.right);
+        else right = box.left;
+      }
+      // Fit the list's numbers again once the new ones are known.
+      wasDocked = false;
+      mapController.keepInView(pins, [], {
+        top: isPhone ? 120 : 0,
+        left,
+        right: innerWidth - right,
+        // Open filters hide the map's key, which comes back when they close.
+        bottom: isPhone ? mapKeyEl.offsetHeight || 190 : 0,
+      });
+    },
     /** Keep this place in view once its details show. */
     setDestination(lat: number, lng: number): void {
       destination = [lat, lng];
