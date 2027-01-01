@@ -18,6 +18,7 @@ export interface StartUpNeeds {
   readonly setState: SetState<
     | "accessMode"
     | "areaFigures"
+    | "nearStations"
     | "busesReady"
     | "busTimes"
     | "cells"
@@ -113,6 +114,7 @@ export function createStartUp({
       hasCycles,
       hasCrime,
       areaFigures,
+      nearStations: extras.nearStations,
       ...chooseAccess(state, { hasCycles, hasDrives: state.hasDrives }),
       ...shown,
     });

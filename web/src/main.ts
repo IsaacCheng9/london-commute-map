@@ -69,7 +69,7 @@ function bootstrap(): void {
     workerClient,
     mapController,
     areExtrasLoading: () => startUp.areExtrasLoading(),
-    isChartShown: () => shortlistPanel.isChartShown(),
+    isListOpen: () => shortlistPanel.isExpanded(),
     updateChart: (view) => shortlistPanel.updateChart(view),
     refreshControlPanel,
     refreshLimits: () => areaDetails.updateDetails("limits"),

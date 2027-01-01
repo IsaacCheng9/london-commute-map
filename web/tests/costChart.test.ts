@@ -180,7 +180,7 @@ describe("chart", () => {
     );
     const root = document.createElement("aside");
     document.body.replaceChildren(root);
-    panel = createPanel(root, { onShowChart: onShow, onSelectHex: onPick });
+    panel = createPanel(root, { onNeedTotals: onShow, onSelectHex: onPick });
     panel.update(makeViewState());
     panel.expand();
     drawer = root.querySelector("section")!;
@@ -192,12 +192,11 @@ describe("chart", () => {
     expect(text("summary")).toBe("");
     panel.collapse();
     toggle();
+    onShow.mockClear();
     update();
-    expect(panel.isChartShown()).toBe(false);
     expect(text("summary")).toBe("");
     expect(onShow).not.toHaveBeenCalled();
     panel.expand();
-    expect(panel.isChartShown()).toBe(true);
     expect(onShow).toHaveBeenCalledOnce();
     expect(text("summary")).toContain("20 more minutes saves about \u00a3200");
   });
@@ -208,7 +207,7 @@ describe("chart", () => {
     expect(text("count")).toMatch(/^6 areas shown\. 1 left out/);
     expect(drawer.querySelectorAll(".cost-chart li")).toHaveLength(2);
     expect(drawer.querySelector(".cost-chart li:last-child")!.textContent).toContain(
-      "Near Leyton40m",
+      "Leyton40 min",
     );
     expect(drawer.querySelector(".cost-chart .figure-info")!.getAttribute("aria-label")).toBe(
       "Explain this chart",

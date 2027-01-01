@@ -11,6 +11,7 @@ import {
   DEFAULT_SHORTLIST_WEIGHTS,
   type ShortlistWeights,
 } from "../ui/topAreas/weights";
+import type { NearStations } from "../worker/nearStations";
 import {
   DEFAULT_ACCESS_MODE,
   DEFAULT_COMMUTE_TIMES,
@@ -88,6 +89,8 @@ export interface AppState {
   readonly isTotalBudget: boolean;
   /** Undefined while loading, or null if the data has no such figures. */
   readonly areaFigures?: AreaFigures | null;
+  /** Undefined while loading, or if the data can't say. */
+  readonly nearStations?: NearStations;
   /** Undefined unless a total cost is needed and has been worked out. */
   readonly areaTravel?: AreaTravel;
   readonly schoolKey: SchoolKey;

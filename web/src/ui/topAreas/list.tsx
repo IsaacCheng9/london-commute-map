@@ -1,5 +1,5 @@
 /** List areas in order, each a button that opens it. */
-import { Fragment, useLayoutEffect, useRef } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { classNames } from "../classNames";
 import { LooserLimits } from "../looserLimits";
 import { describeArea, type AreaRow, type Fact } from "./areaRows";
@@ -18,6 +18,46 @@ function FactText({ fact }: { readonly fact: Fact }) {
     >
       {fact.text}
     </span>
+  );
+}
+
+/** Two names longer than this together don't fit on a row. */
+const MAX_NAMES_LENGTH = 18;
+const LIST = new Intl.ListFormat("en-GB");
+
+/**
+ * Name the other stations in a row's place, with a button to see them all. A
+ * hover would hide them from a finger, and cover the next row.
+ */
+function Nearby({
+  name,
+  nearby,
+}: {
+  readonly name: string;
+  readonly nearby: readonly string[];
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [first, second] = nearby;
+  const both = `${first}, ${second}`;
+  const shown = second && both.length <= MAX_NAMES_LENGTH ? both : first;
+  const more = nearby.length - (shown === both ? 2 : 1);
+  return (
+    <>
+      <button
+        type="button"
+        className="shortlist-nearby"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(!isOpen)}
+      >
+        <span className="shortlist-nearby__names">also {shown}</span>
+        {more > 0 && ` +${more}`}
+      </button>
+      {isOpen && (
+        <p className="shortlist-nearby__all">
+          {`${LIST.format(nearby)} ${nearby.length > 1 ? "are" : "is"} within about a 15-minute walk. The time and costs here are for ${name}.`}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -59,7 +99,9 @@ export function Row({
             <FactText key={fact.id} fact={fact} />
           ))}
         </span>
+        {row.note && <FactText fact={row.note} />}
       </button>
+      {row.nearby?.[0] && <Nearby name={row.name} nearby={row.nearby} />}
     </li>
   );
 }

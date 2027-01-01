@@ -2564,7 +2564,7 @@ describe("application routing and map interactions", () => {
         (node) => node.textContent,
       ),
     ).toEqual(["Hatfield", "Stratford"]);
-    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("/mo");
+    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("rent");
 
     // Capping rent at GBP 2,000 filters out Stratford (GBP 4,200) and leaves Hatfield (GBP 1,650).
     moveSlider(rentSlider, 2000);
@@ -2575,7 +2575,7 @@ describe("application routing and map interactions", () => {
       ),
     ).toEqual(["Hatfield"]);
     expect(el(".shortlist-drawer__subtitle").textContent).toContain(
-      "\u2264\u00a32,000/mo",
+      "rent up to \u00a32,000",
     );
 
     // Tightening cap below GBP 1,650 leaves 0 matching areas.
@@ -9823,7 +9823,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(weightsSection.hidden).toBe(false);
 
     const tuneBtn = el(".shortlist-weights__tune") as HTMLButtonElement;
-    expect(tuneBtn.classList.contains("is-custom")).toBe(true);
+    expect(el(".shortlist-caption").textContent).toContain("Tuned");
     tuneBtn.click();
     const commuteSlider = el(
       '[data-weight-slider="commute"]',
@@ -10573,7 +10573,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     }
 
     expect(el(".shortlist-drawer__subtitle").textContent).toContain(
-      "Up to 1 change",
+      "up to 1 change",
     );
     const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(navigator, "clipboard", {

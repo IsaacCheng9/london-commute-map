@@ -3,6 +3,7 @@ import { formatParkingGbp } from "./parkingPrice";
 import { DEFAULT_RAILCARD, formatRailcard, type Railcard } from "./railcard";
 import type { WhatMattersRanking } from "../map/whatMatters";
 import { formatMaxChanges, type MaxChanges } from "../worker/types";
+import { tidyAreaName } from "./areaName";
 import type { ShortlistArea } from "./topAreas/ranking";
 
 export interface ShortlistExportContext {
@@ -79,10 +80,12 @@ function formatMarkdownRow(
   return `| ${cells.map((cell) => escapeMarkdownCell(cell)).join(" | ")} |`;
 }
 
+/** Name an area and the others in its place, as the list does. */
 function formatShortlistAreaLabel(area: ShortlistArea): string {
-  return area.isApproximateStation
-    ? `Near ${area.stationName}`
-    : area.stationName;
+  const name = tidyAreaName(area.stationName);
+  return area.nearby.length > 0
+    ? `${name} (also ${area.nearby.join(", ")})`
+    : name;
 }
 
 function formatCrimeInt(crimeRatePer1k: number | null | undefined): number | null {

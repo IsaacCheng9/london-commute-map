@@ -10,6 +10,7 @@ import {
 import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
 import { compareFigures } from "./comparedFigures";
 import { nameService, splitStop } from "./services";
+import { findNearStations, type NearStations } from "./nearStations";
 import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
@@ -1311,6 +1312,21 @@ export class WasmEngine {
     );
   }
 
+  /** Find the stations near each other, to list them as one place. */
+  public getNearStations(): NearStations {
+    return findNearStations(
+      this.snapshots.walks,
+      this.canonicalRailStationsByHex,
+      (h3) => this.boroughName(h3),
+    );
+  }
+
+  private boroughName(h3: string): string | undefined {
+    const id = this.neighbourhoodIds.get(h3);
+    const nb = this.neighbourhood;
+    return id === undefined ? undefined : nb?.stringTable[nb.boroughNameIdx[id]!];
+  }
+
   private crimeSummary(h3: string): CrimeSummary | undefined {
     if (!this.crime) return undefined;
     const id = this.crimeIds.get(h3);
@@ -1337,7 +1353,7 @@ export class WasmEngine {
     const id = this.neighbourhoodIds.get(h3);
     if (id === undefined) return undefined;
     const nb = this.neighbourhood;
-    const boroughRaw = nb.stringTable[nb.boroughNameIdx[id]!];
+    const boroughRaw = this.boroughName(h3);
     const outcodeRaw = nb.stringTable[nb.outcodeIdx[id]!];
     const bandD = nb.councilTaxBandDGbp[id]!;
     const parkRaw = nb.parkWalkMins[id]!;

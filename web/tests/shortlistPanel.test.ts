@@ -123,7 +123,6 @@ describe("buildTopAreasShortlist", () => {
     expect(picked!.stationName).toBe("Ilford");
     expect(picked!.rentGbp).toBe(1450);
     expect(picked!.activeMins).toBe(39);
-    expect(picked!.walkMins).toBe(5);
     const [expectedLat, expectedLon] = cellToLatLng(cheapShorterWalk.h3Index);
     expect(picked!.lat).toBeCloseTo(expectedLat, 6);
     expect(picked!.lon).toBeCloseTo(expectedLon, 6);
@@ -174,7 +173,6 @@ describe("buildTopAreasShortlist", () => {
     expect(result[0]!.hexId).toBe(fastPricedShortWalk.h3Index);
     expect(result[0]!.activeMins).toBe(32);
     expect(result[0]!.rentGbp).toBe(1400);
-    expect(result[0]!.walkMins).toBe(4);
   });
 
   it("ranks cheapest vs fastest across stations with exact tie-breaking", () => {
@@ -384,37 +382,7 @@ describe("buildTopAreasShortlist", () => {
     ).toEqual([]);
   });
 
-  it("preserves null walkMins when missing while keeping explicit zero walkMins", () => {
-    const missingWalk = makeCell(51.539, 0.081, {
-      bestStationId: "barking",
-      bestStationName: "Barking",
-      p90Mins: 40,
-      medianRent1BedGbp: 1400,
-      walkMins: undefined,
-    });
-    const zeroWalk = makeCell(51.559, 0.07, {
-      bestStationId: "ilford",
-      bestStationName: "Ilford",
-      p90Mins: 36,
-      medianRent1BedGbp: 1500,
-      walkMins: 0,
-    });
-
-    const result = buildTopAreasShortlist([missingWalk, zeroWalk], {
-      mode: "p90",
-      maxCutoffMins: 60,
-      maxRentGbp: null,
-      rentBedrooms: "1bed",
-    });
-
-    expect(result).toHaveLength(2);
-    expect(result[0]!.stationName).toBe("Barking");
-    expect(result[0]!.walkMins).toBeNull();
-    expect(result[1]!.stationName).toBe("Ilford");
-    expect(result[1]!.walkMins).toBe(0);
-  });
-
-  it("falls back to nearestStation as approximate with null walkMins and omits walkMins exceeding activeMins", () => {
+  it("falls back to the nearest station where the map knows no route", () => {
     const wasmNearestOnly = makeCell(51.539, 0.081, {
       bestStationId: undefined,
       bestStationName: undefined,
@@ -443,16 +411,12 @@ describe("buildTopAreasShortlist", () => {
     expect(result[0]).toMatchObject({
       stationId: "0",
       stationName: "Slow Local",
-      isApproximateStation: true,
       activeMins: 30,
-      walkMins: null,
     });
     expect(result[1]).toMatchObject({
       stationId: "kings_cross",
       stationName: "King's Cross",
-      isApproximateStation: false,
       activeMins: 2,
-      walkMins: null,
     });
   });
 
@@ -480,8 +444,6 @@ describe("buildTopAreasShortlist", () => {
     expect(fastestKingsCross[0]).toMatchObject({
       stationId: "kings_cross",
       stationName: "King's Cross St Pancras",
-      isApproximateStation: true,
-      walkMins: null,
     });
     expect(fastestKingsCross[0]!.activeMins).toBeLessThanOrEqual(5);
 
@@ -1166,6 +1128,100 @@ describe("buildTopAreasShortlist", () => {
   });
 });
 
+describe("grouping stations into places", () => {
+  /** List a station for each of these, quickest first. */
+  const list = (
+    names: readonly string[],
+    near: readonly (readonly [string, string])[],
+    limit?: number,
+  ) => {
+    const nearStations = new Map(names.map((name) => [name, new Set<string>()]));
+    for (const [a, b] of near) {
+      nearStations.get(a)!.add(b);
+      nearStations.get(b)!.add(a);
+    }
+    const cells = names.map((name, i) =>
+      makeCell(51.4 + i / 50, 0, {
+        bestStationId: name,
+        bestStationName: name,
+        p90Mins: 10 + i,
+      }),
+    );
+    return buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      sortBy: "commute",
+      nearStations,
+      limit,
+    }).map(({ stationName, activeMins, nearby }) => [
+      stationName,
+      activeMins,
+      nearby.join(),
+    ]);
+  };
+
+  it("keeps the best station of each place, so its figures fit the order", () => {
+    expect(
+      list(
+        ["Greenwich", "Bow", "Maze Hill", "Deptford"],
+        [
+          ["Greenwich", "Maze Hill"],
+          // Near a station in the place, but not near its first.
+          ["Maze Hill", "Deptford"],
+        ],
+      ),
+    ).toEqual([
+      ["Greenwich", 10, "Maze Hill"],
+      ["Bow", 11, ""],
+      ["Deptford", 13, ""],
+    ]);
+  });
+
+  it("names nobody's place after a pier, unless no station is listed near it", () => {
+    const names = ["Canary Wharf Pier", "Canary Wharf", "Rotherhithe Pier"];
+    expect(list(names, [["Canary Wharf Pier", "Canary Wharf"]])).toEqual([
+      ["Canary Wharf", 11, ""],
+      ["Rotherhithe Pier", 12, ""],
+    ]);
+  });
+
+  it("names stations with one name once, and fills the list after grouping", () => {
+    const names = ["Stratford", "Stratford DLR", "Maryland", "Bow", "Leyton"];
+    const near = [
+      ["Stratford", "Stratford DLR"],
+      ["Stratford", "Maryland"],
+    ] as const;
+    expect(list(names, near, 2)).toEqual([
+      ["Stratford", 10, "Maryland"],
+      ["Bow", 13, ""],
+    ]);
+  });
+
+  it("groups bus stops by distance, as nothing gives the walk between them", () => {
+    const stop = (name: string, lat: number, p90Mins: number) =>
+      makeCell(lat, 0.3, {
+        bestStationId: name,
+        bestStationName: `${name} (Bus)`,
+        p90Mins,
+      });
+    const options = {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      sortBy: "commute",
+    } as const;
+    const cells = [stop("A", 51.5, 20), stop("B", 51.505, 21), stop("C", 51.52, 22)];
+    const names = (nearStations?: ReadonlyMap<string, ReadonlySet<string>>) =>
+      buildTopAreasShortlist(cells, { ...options, nearStations }).map(
+        ({ stationId, nearby }) => [stationId, ...nearby],
+      );
+    expect(names(new Map())).toEqual([["A", "B"], ["C"]]);
+    // Older data can't say which stations are near each other.
+    expect(names()).toEqual([["A"], ["B"], ["C"]]);
+  });
+});
+
 describe("ShortlistPanel", () => {
   let host: HTMLElement;
 
@@ -1255,7 +1311,6 @@ describe("ShortlistPanel", () => {
         (row) => ({
           station: row.querySelector(".shortlist-row__station")!.textContent,
           commute: row.querySelector(".shortlist-row__commute")!.textContent,
-          walk: row.querySelector(".shortlist-row__walk")!.textContent,
           rent: row.querySelector(".shortlist-row__rent")!.textContent,
         }),
       );
@@ -1275,21 +1330,18 @@ describe("ShortlistPanel", () => {
     expect(readRows()).toEqual([
       {
         station: "Barking",
-        commute: "44m",
-        walk: "6m walk",
-        rent: "\u00a31,400/mo",
+        commute: "44 min",
+        rent: "rent \u00a31,400",
       },
       {
         station: "Finsbury Park",
-        commute: "22m",
-        walk: "4m walk",
-        rent: "\u00a31,950/mo",
+        commute: "22 min",
+        rent: "rent \u00a31,950",
       },
       {
         station: "Ilford",
-        commute: "35m",
-        walk: "5m walk",
-        rent: "No data",
+        commute: "35 min",
+        rent: "Not known",
       },
     ]);
 
@@ -1316,9 +1368,9 @@ describe("ShortlistPanel", () => {
     cheapestBtn!.click();
     update({ rentBedrooms: "2bed" });
     expect(readRows().map((r) => [r.station, r.rent])).toEqual([
-      ["Ilford", "\u00a31,700/mo"],
-      ["Barking", "\u00a31,850/mo"],
-      ["Finsbury Park", "\u00a32,550/mo"],
+      ["Ilford", "rent \u00a31,700"],
+      ["Barking", "rent \u00a31,850"],
+      ["Finsbury Park", "rent \u00a32,550"],
     ]);
 
     panel.dispose();
@@ -1379,80 +1431,7 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
-  it("omits the walk subtitle fragment when walkMins is missing and renders 0m walk when zero", () => {
-    const panel = createPanel(host);
-    panel.update(
-      makeViewState({
-        cells: [
-          makeCell(51.539, 0.081, {
-            bestStationId: "barking",
-            bestStationName: "Barking",
-            p90Mins: 41,
-            walkMins: undefined,
-            medianRent1BedGbp: 1400,
-          }),
-          makeCell(51.559, 0.07, {
-            bestStationId: "ilford",
-            bestStationName: "Ilford",
-            p90Mins: 35,
-            walkMins: 0,
-            medianRent1BedGbp: 1550,
-          }),
-        ],
-      }),
-    );
-    panel.expand();
-
-    const rows = [...host.querySelectorAll<HTMLButtonElement>(".shortlist-row")];
-    expect(rows).toHaveLength(2);
-    expect(rows[0]!.querySelector(".shortlist-row__meta")!.textContent).toBe(
-      "41m",
-    );
-    expect(rows[0]!.querySelector(".shortlist-row__walk")).toBeNull();
-
-    expect(rows[1]!.querySelector(".shortlist-row__meta")!.textContent).toBe(
-      "35m \u00b7 0m walk",
-    );
-    expect(rows[1]!.querySelector(".shortlist-row__walk")!.textContent).toBe(
-      "0m walk",
-    );
-
-    panel.dispose();
-  });
-
-  it("adds each area's walk to a park and noise, where they are known", () => {
-    const cells = sampleCells().map((cell) => ({ ...cell, crimeRatePer1k: 50 }));
-    const show = (areaFigures: ShortlistPanelViewState["areaFigures"]) => {
-      panel.update(makeViewState({ cells, areaFigures, sortBy: "commute" }));
-      return [...host.querySelectorAll(".shortlist-row__meta")].map(
-        (el) => el.textContent,
-      );
-    };
-    const panel = createPanel(host);
-    panel.expand();
-    const [barking, finsbury, ilford] = cells.map((cell) => cell.h3Index);
-
-    // Fastest first, with every figure that was there before.
-    const before = ["22m \u00b7 4m walk", "35m \u00b7 5m walk", "44m \u00b7 6m walk"];
-    const plain = before.map((text) => `${text} \u00b7 50/1k`);
-    expect(show(undefined)).toEqual(plain);
-    expect(show(null)).toEqual(plain);
-    expect(
-      show({
-        h3Indexes: [barking!, finsbury!, ilford!],
-        parkWalkMins: Uint8Array.of(255, 6, 0),
-        noiseDb: Uint8Array.of(0, 54, 255),
-        schoolWalkMins: {},
-      }),
-    ).toEqual([
-      `${plain[0]} \u00b7 park 6m walk \u00b7 54 dB`,
-      `${plain[1]} \u00b7 park <1m walk`,
-      `${plain[2]} \u00b7 no park \u00b7 under 40 dB`,
-    ]);
-    panel.dispose();
-  });
-
-  it("says how each area does on what matters, in place of the park and noise", () => {
+  it("says how each area does on what matters, on a line of its own", () => {
     const cells = sampleCells();
     const h3Indexes = cells.map((cell) => cell.h3Index);
     const areaFigures = {
@@ -1466,63 +1445,88 @@ describe("ShortlistPanel", () => {
     const panel = createPanel(host);
     panel.expand();
     const show = (sortBy: "best" | "commute") => {
-      panel.update(makeViewState({ cells, areaFigures, whatMatters, sortBy }));
-      return host.querySelector(".shortlist-row__meta")!;
+      panel.update(makeViewState({ cells, whatMatters, sortBy }));
+      return host.querySelector(".shortlist-row__matters")!;
     };
-    expect(show("best").textContent).toMatch(/walk \u00b7 54 dB, gym 9 min walk$/);
+    expect(show("best").textContent).toBe("54 dB, gym 9 min walk");
     // Stress it only while it helps to choose the order.
-    const reason = () => host.querySelector(".shortlist-row__matters")!;
-    expect(reason().classList.contains("is-primary")).toBe(true);
-    expect(show("commute").textContent).toMatch(/54 dB, gym 9 min walk$/);
-    expect(reason().classList.contains("is-primary")).toBe(false);
+    expect(show("best").classList.contains("is-primary")).toBe(true);
+    expect(show("commute").classList.contains("is-primary")).toBe(false);
     panel.dispose();
   });
 
-  it("renders Near <station> without walk suffix for approximate cells and omits walk suffix when walkMins > activeMins", () => {
+  it("labels the rent, and never shows a wrong total while one is on its way", () => {
+    const cells = sampleCells();
+    const [barking, finsbury] = cells.map((cell) => cell.h3Index);
     const panel = createPanel(host);
-    panel.update(
-      makeViewState({
-        cells: [
-          makeCell(51.539, 0.081, {
-            bestStationId: undefined,
-            bestStationName: undefined,
-            nearestStationId: "0",
-            nearestStationName: "Slow Local (Bus)",
-            walkMins: undefined,
-            p90Mins: 30,
-            medianRent1BedGbp: 1400,
-          }),
-          makeCell(51.53, -0.123, {
-            bestStationId: "kings_cross",
-            bestStationName: "King's Cross Station (Bus)",
-            p90Mins: 2,
-            walkMins: 10,
-            medianRent1BedGbp: 1500,
-          }),
-        ],
-      }),
-    );
     panel.expand();
+    const show = (patch: Partial<ShortlistPanelViewState>) => {
+      panel.update(makeViewState({ cells, sortBy: "commute", ...patch }));
+      return [...host.querySelectorAll(".shortlist-row__cost")].map((el) =>
+        [...el.children].map((fact) => fact.textContent),
+      );
+    };
+    const caption = () =>
+      host.querySelector(".shortlist-caption__cost")!.textContent;
+    const ilford = ["Not known"];
 
-    const rows = [...host.querySelectorAll<HTMLButtonElement>(".shortlist-row")];
-    expect(rows).toHaveLength(2);
+    const waiting = show({ areaTotals: null });
+    expect(waiting).toEqual([
+      ["\u2026", "rent \u00a31,950"],
+      ilford,
+      ["\u2026", "rent \u00a31,400"],
+    ]);
+    expect(caption()).toBe("Total a month");
+    expect(
+      show({
+        areaTotals: new Map([[finsbury!, 2250]]),
+        upTo: new Set([finsbury!]),
+      }),
+    ).toEqual([
+      ["Up to \u00a32,250", "rent \u00a31,950"],
+      ilford,
+      ["Not known", "rent \u00a31,400"],
+    ]);
+    expect(show({ areaTotals: new Map([[barking!, 1700]]) })[2]).toEqual([
+      "\u00a31,700",
+      "rent \u00a31,400",
+    ]);
+    expect(show({ totalsUnavailable: true })).toEqual([
+      ["\u00a31,950"],
+      ilford,
+      ["\u00a31,400"],
+    ]);
+    expect(caption()).toBe("Rent a month");
+    panel.dispose();
+  });
 
-    expect(rows[0]!.querySelector(".shortlist-row__station")!.textContent).toBe(
-      "Near Slow Local",
+  it("names every station in a place, and says which one the figures are for", async () => {
+    const cells = sampleCells();
+    const nearStations = new Map([
+      ["finsbury_park", new Set(["barking", "ilford"])],
+      ["barking", new Set(["finsbury_park"])],
+      ["ilford", new Set(["finsbury_park"])],
+    ]);
+    const onSelectArea = vi.fn();
+    const panel = createPanel(host, { onSelectArea });
+    panel.update(makeViewState({ cells, nearStations, sortBy: "commute" }));
+    panel.expand();
+    expect(host.querySelectorAll(".shortlist-row")).toHaveLength(1);
+    const button = host.querySelector<HTMLElement>(".shortlist-nearby")!;
+    expect(button.textContent).toBe("also Ilford, Barking");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    button.click();
+    await vi.waitFor(() =>
+      expect(button.getAttribute("aria-expanded")).toBe("true"),
     );
-    expect(rows[0]!.querySelector(".shortlist-row__meta")!.textContent).toBe(
-      "30m",
+    expect(host.querySelector(".shortlist-nearby__all")!.textContent).toBe(
+      "Ilford and Barking are within about a 15-minute walk. The time and costs here are for Finsbury Park.",
     );
-    expect(rows[0]!.querySelector(".shortlist-row__walk")).toBeNull();
-
-    expect(rows[1]!.querySelector(".shortlist-row__station")!.textContent).toBe(
-      "King's Cross",
+    expect(onSelectArea).not.toHaveBeenCalled();
+    button.click();
+    await vi.waitFor(() =>
+      expect(host.querySelector(".shortlist-nearby__all")).toBeNull(),
     );
-    expect(rows[1]!.querySelector(".shortlist-row__meta")!.textContent).toBe(
-      "2m",
-    );
-    expect(rows[1]!.querySelector(".shortlist-row__walk")).toBeNull();
-
     panel.dispose();
   });
 
@@ -1687,65 +1691,26 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
-  it("includes Both pins in the drawer subtitle only when coupleMode is enabled", () => {
+  it("says in words what it searched for", () => {
     const panel = createPanel(host);
-    panel.update(makeViewState({ cells: sampleCells(), coupleMode: false }));
-    const subtitle = host.querySelector(".shortlist-drawer__subtitle")!;
-    expect(subtitle.textContent).not.toContain("Both pins");
-
-    panel.update(makeViewState({ cells: sampleCells(), coupleMode: true }));
-    expect(subtitle.textContent).toContain("Both pins");
-    expect(subtitle.textContent).not.toContain("change");
-
-    panel.update(makeViewState({ cells: sampleCells(), maxChanges: 1 }));
-    expect(subtitle.textContent).toContain("Up to 1 change");
-
-    panel.dispose();
-  });
-
-  it("labels cycle rows as Nm cycle and walk rows as Nm walk", () => {
-    const panel = createPanel(host);
-    const cycleCell = makeCell(51.539, 0.081, {
-      bestStationId: "barking",
-      bestStationName: "Barking",
-      p90Mins: 34,
-      walkMins: 12,
-      accessMode: "cycle",
-      medianRent1BedGbp: 1400,
-    });
-    const walkCell = makeCell(51.559, 0.07, {
-      bestStationId: "ilford",
-      bestStationName: "Ilford",
-      p90Mins: 38,
-      walkMins: 7,
-      accessMode: "walk",
-      medianRent1BedGbp: 1550,
-    });
-
-    const shortlist = buildTopAreasShortlist([cycleCell, walkCell], {
-      mode: "p90",
-      maxCutoffMins: 60,
-      maxRentGbp: null,
-      rentBedrooms: "1bed",
-    });
-    expect(shortlist[0]).toMatchObject({
-      stationName: "Barking",
-      walkMins: 12,
-      accessMode: "cycle",
-    });
-    expect(shortlist[1]).toMatchObject({
-      stationName: "Ilford",
-      walkMins: 7,
-      accessMode: "walk",
-    });
-
-    panel.update(makeViewState({ cells: [cycleCell, walkCell] }));
-    panel.expand();
-
-    const walkLabels = [
-      ...host.querySelectorAll(".shortlist-row__walk"),
-    ].map((node) => node.textContent);
-    expect(walkLabels).toEqual(["12m cycle", "7m walk"]);
+    const say = (patch: Partial<ShortlistPanelViewState>) => {
+      panel.update(makeViewState({ workplaceLabel: "Bank", ...patch }));
+      return host.querySelector(".shortlist-drawer__subtitle")!.textContent;
+    };
+    expect(say({})).toBe("1-bed within 60 min of Bank on a bad day");
+    expect(say({ coupleMode: true, mode: "p50" })).toBe(
+      "1-bed within 60 min of both workplaces on a typical day",
+    );
+    expect(
+      say({
+        mode: "scheduled",
+        maxRentGbp: 1500,
+        maxChanges: 1,
+        areaLimitsLabel: "Park within 10 min",
+      }),
+    ).toBe(
+      "1-bed within 60 min of Bank with no delays, rent up to \u00a31,500, up to 1 change. Park within 10 min",
+    );
 
     panel.dispose();
   });
@@ -1988,7 +1953,7 @@ describe("ShortlistPanel", () => {
     }
   });
 
-  it("renders compact crime metric on rows, Max crime segmented filter, empty message, callbacks, and hides row when !hasCrime", () => {
+  it("limits crime, says so beside Tune, and explains an empty list", () => {
     const onSortChange = vi.fn();
     const onMaxCrimeChange = vi.fn();
     const onLoosen = vi.fn();
@@ -2027,15 +1992,11 @@ describe("ShortlistPanel", () => {
     );
     panel.expand();
 
-    // Sort buttons reflect controlled view.sortBy="best" and rows show XX/1k crime metric.
+    // Sort buttons reflect controlled view.sortBy="best".
     const bestBtn = host.querySelector<HTMLButtonElement>(
       '[data-shortlist-sort="best"]',
     )!;
     expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
-    const crimeMetrics = [
-      ...host.querySelectorAll(".shortlist-row__crime"),
-    ].map((el) => el.textContent);
-    expect(crimeMetrics).toEqual(["48/1k", "105/1k"]);
 
     // Max crime filter row renders Any, <=50, <=80, <=110.
     const crimeRow = host.querySelector<HTMLElement>(".shortlist-crime-filter")!;
@@ -2066,8 +2027,8 @@ describe("ShortlistPanel", () => {
       }),
     );
     expect(crimeButtons[1]!.getAttribute("aria-pressed")).toBe("true");
-    expect(host.querySelector(".shortlist-drawer__subtitle")!.textContent).toContain(
-      "\u226450/1k",
+    expect(host.querySelector(".shortlist-caption")!.textContent).toContain(
+      "Crime up to 50 per 1,000",
     );
     expect(
       [...host.querySelectorAll(".shortlist-row__station")].map(
@@ -2142,7 +2103,6 @@ describe("ShortlistPanel", () => {
     );
     expect(crimeRow.hidden).toBe(true);
     expect(host.querySelectorAll(".shortlist-row")).toHaveLength(2);
-    expect(host.querySelectorAll(".shortlist-row__crime")).toHaveLength(0);
 
     panel.dispose();
 
@@ -2155,8 +2115,8 @@ describe("ShortlistPanel", () => {
     )!;
     cap50.click();
     expect(cap50.getAttribute("aria-pressed")).toBe("true");
-    expect(host.querySelector(".shortlist-drawer__subtitle")!.textContent).toContain(
-      "\u226450/1k",
+    expect(host.querySelector(".shortlist-caption")!.textContent).toContain(
+      "Crime up to 50 per 1,000",
     );
     expect(
       [...host.querySelectorAll(".shortlist-row__station")].map(
@@ -2357,7 +2317,7 @@ describe("ShortlistPanel", () => {
     );
   });
 
-  it("shows Best match weight presets and collapsible Tune sliders only when sortBy is best and hides Low crime without crime data", () => {
+  it("keeps the weights under Tune, for Best match only, and hides Low crime without crime data", () => {
     const onWeightsChange = vi.fn();
     const panel = createPanel(host, {
       onWeightsChange,
@@ -2379,9 +2339,7 @@ describe("ShortlistPanel", () => {
     const tuneBtn = host.querySelector<HTMLButtonElement>(
       ".shortlist-weights__tune",
     )!;
-    const slidersEl = host.querySelector<HTMLElement>(
-      ".shortlist-weights__sliders",
-    )!;
+    const tuning = host.querySelector<HTMLElement>(".shortlist-tuning")!;
     const safetyBtn = host.querySelector<HTMLButtonElement>(
       '[data-weight-preset="safety"]',
     )!;
@@ -2402,7 +2360,7 @@ describe("ShortlistPanel", () => {
     expect(weightsSection.hidden).toBe(false);
     expect(safetyBtn.hidden).toBe(false);
     expect(safetyBtn.disabled).toBe(false);
-    expect(slidersEl.hidden).toBe(true);
+    expect(tuning.hidden).toBe(true);
     expect(tuneBtn.getAttribute("aria-expanded")).toBe("false");
 
     // Clicking Budget invokes onWeightsChange with Budget preset weights.
@@ -2416,7 +2374,7 @@ describe("ShortlistPanel", () => {
     // Expanding Tune reveals the 3 sliders with normalised percentage labels.
     tuneBtn.click();
     expect(tuneBtn.getAttribute("aria-expanded")).toBe("true");
-    expect(slidersEl.hidden).toBe(false);
+    expect(tuning.hidden).toBe(false);
 
     const commuteSlider = host.querySelector<HTMLInputElement>(
       '[data-weight-slider="commute"]',
@@ -2453,7 +2411,7 @@ describe("ShortlistPanel", () => {
     // Reset collapses Tune and restores Balanced weights.
     panel.reset();
     expect(tuneBtn.getAttribute("aria-expanded")).toBe("false");
-    expect(slidersEl.hidden).toBe(true);
+    expect(tuning.hidden).toBe(true);
 
     panel.dispose();
   });

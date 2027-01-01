@@ -531,9 +531,7 @@ describe("area limits in the app", () => {
         weights: state.shortlistWeights,
         whatMatters: null,
         allowedAreas,
-      }).map((area) =>
-        area.isApproximateStation ? `Near ${area.stationName}` : area.stationName,
-      );
+      }).map((area) => area.stationName);
     const rows = () =>
       [...document.querySelectorAll(".shortlist-row__station")].map(
         (row) => row.textContent,
@@ -805,11 +803,10 @@ describe("area limits in the app", () => {
     expect(sentTypes().filter((type) => type === "AREA_TRAVEL")).toHaveLength(1);
   });
 
-  it("charts the map's own figures, priced only once the chart opens", async () => {
+  it("charts the map's own figures, priced only once Top areas opens", async () => {
     await start("");
-    el(".shortlist-toggle").click();
-    await settle();
     expect(sentTypes()).not.toContain("AREA_TRAVEL");
+    el(".shortlist-toggle").click();
     el(".cost-chart-toggle").click();
     expect(el(".cost-chart__summary").textContent).toContain("Working out");
     await settle();
@@ -830,8 +827,8 @@ describe("area limits in the app", () => {
     // Open a deal, which must show the same time and cost as its row.
     const row = el(".cost-chart li button");
     const station = row.querySelector(".shortlist-row__station")!.textContent!;
-    const [, mins] = /^(\d+)m/.exec(row.querySelector(".shortlist-row__meta")!.textContent!)!;
-    const [, gbp] = /\u00a3([\d,]+)/.exec(row.querySelector(".shortlist-row__rent")!.textContent!)!;
+    const [, mins] = /^(\d+) min/.exec(row.querySelector(".shortlist-row__meta")!.textContent!)!;
+    const [, gbp] = /\u00a3([\d,]+)/.exec(row.querySelector(".shortlist-row__total")!.textContent!)!;
     row.click();
     await settle();
     expect(el(".shortlist-drawer").hidden).toBe(true);
@@ -839,10 +836,10 @@ describe("area limits in the app", () => {
     const opened = drawn.at(-1)!.find((area) => area.h3Index === hex)!;
     expect(opened.activeMins).toBe(Number(mins));
     expect(totals.get(hex)).toBe(Number(gbp!.replace(",", "")));
-    expect(station).toMatch(/^Near ./);
+    expect(el(".inspector-card__title").textContent).toBe(station);
     expect(el("#inspector-card").textContent).toContain(`\u00a3${gbp}`);
 
-    // Price new settings again only while the chart is open.
+    // Price new settings again only while Top areas is open.
     sent.length = 0;
     el(".inspector-card__close").click();
     document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
@@ -858,7 +855,6 @@ describe("area limits in the app", () => {
     const hex = engine.getStationHex("clapham_junction")!;
     await start(`?hex=${hex}`);
     expect(sentTypes()).not.toContain("AREA_TRAVEL");
-    expect(document.querySelector(".shortlist-row__total")).toBeNull();
 
     sent.length = 0;
     overlayBtn("total").click();

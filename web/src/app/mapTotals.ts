@@ -33,7 +33,7 @@ export interface MapTotalsNeeds {
     "setHexData" | "setOverlayMode"
   >;
   readonly areExtrasLoading: () => boolean;
-  readonly isChartShown: () => boolean;
+  readonly isListOpen: () => boolean;
   readonly updateChart: ShortlistPanel["updateChart"];
   readonly refreshControlPanel: () => void;
   /** Check an open area against the limits again. */
@@ -53,7 +53,7 @@ export function createMapTotals({
   workerClient,
   mapController,
   areExtrasLoading,
-  isChartShown,
+  isListOpen,
   updateChart,
   refreshControlPanel,
   refreshLimits,
@@ -181,15 +181,15 @@ export function createMapTotals({
   }
 
   /**
-   * Price travel for every area, but only while a limit, the map colours or the
-   * ranking needs it. Return undefined if it does not, or if the settings
+   * Price travel for every area, but only while a limit, the map colours, Top
+   * areas or its ranking needs it. Return undefined if it does not, or if the settings
    * change before the answer arrives.
    */
   async function loadAreaTravel(): Promise<AreaTravel | undefined> {
     const needed =
       state.areaLimits.maxTotal !== undefined ||
       state.overlayMode === "total" ||
-      isChartShown() ||
+      isListOpen() ||
       state.shortlistSort === "total";
     if (!needed || !state.areaFigures?.councilTaxBandDGbp) return undefined;
     const seq = ++travelSeq;

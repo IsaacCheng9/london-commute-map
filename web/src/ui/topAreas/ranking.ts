@@ -2,6 +2,7 @@
 import { cellToLatLng } from "h3-js";
 import { isWithinCrimeLimit } from "../../map/hexLayer";
 import type { WhatMattersRanking } from "../../map/whatMatters";
+import type { NearStations } from "../../worker/nearStations";
 import {
   DEFAULT_RENT_BEDROOM_BAND,
   getModeMinutes,
@@ -9,8 +10,8 @@ import {
   type HexCommuteCell,
   type ReliabilityMode,
   type RentBedroomBand,
-  type ResolvedAccessMode,
 } from "../../worker/types";
+import { groupPlaces } from "./places";
 import {
   resolveEffectiveShortlistWeights,
   type ShortlistWeights,
@@ -34,10 +35,7 @@ export interface ShortlistArea {
   readonly hexId: string;
   readonly stationId: string;
   readonly stationName: string;
-  readonly isApproximateStation: boolean;
   readonly activeMins: number;
-  readonly walkMins: number | null;
-  readonly accessMode: ResolvedAccessMode | null;
   readonly rentGbp: number;
   /** Rent, council tax and travel, left out unless all are known. */
   readonly totalGbp?: number;
@@ -46,6 +44,8 @@ export interface ShortlistArea {
   readonly crimeRatePer1k: number;
   readonly lat: number;
   readonly lon: number;
+  /** Other listed stations in the same place, best first. */
+  readonly nearby: readonly string[];
 }
 
 export interface BuildTopAreasShortlistOptions {
@@ -64,9 +64,12 @@ export interface BuildTopAreasShortlistOptions {
   /** Monthly total by area where known, or null until worked out. */
   readonly areaTotals?: ReadonlyMap<string, number> | null;
   readonly upTo?: ReadonlySet<string>;
+  /** Which stations are close enough to share a row. Each has its own if not. */
+  readonly nearStations?: NearStations;
 }
 
-interface CandidateArea extends Omit<ShortlistArea, "lat" | "lon"> {
+interface CandidateArea
+  extends Omit<ShortlistArea, "lat" | "lon" | "nearby"> {
   readonly walkSort: number;
   bestScore: number;
 }
@@ -245,7 +248,8 @@ function assignBestMatchScores(
 }
 
 /**
- * Aggregate reachable cells by station and rank the best matching areas.
+ * Aggregate reachable cells by station, rank the best matching areas, and keep
+ * the best one in each place.
  *
  * Groups cells by routed bestStationId when available, falling back to
  * nearestStationId for approximate station labels when routing only resolves
@@ -288,7 +292,6 @@ export function buildTopAreasShortlist(
 
     const stationId = hasRoutedStation ? routedId! : nearestId!;
     const stationName = hasRoutedStation ? routedName! : nearestName!;
-    const isApproximateStation = !hasRoutedStation;
 
     const rentGbp = getRentForBand(cell, rentBedrooms);
     if (maxRentGbp !== null && (rentGbp <= 0 || rentGbp > maxRentGbp)) {
@@ -312,26 +315,14 @@ export function buildTopAreasShortlist(
     const crimeRatePer1k =
       Number.isFinite(rawCrime) && rawCrime > 0 ? rawCrime : 0;
 
-    const walkMins =
-      !isApproximateStation &&
-      cell.walkMins !== undefined &&
-      cell.walkMins <= activeMins
-        ? cell.walkMins
-        : null;
-    const accessMode: ResolvedAccessMode | null =
-      walkMins === null
-        ? null
-        : (cell.accessMode ?? "walk");
+    const walkMins = hasRoutedStation ? (cell.walkMins ?? Infinity) : Infinity;
 
     eligible.push({
       hexId: cell.h3Index,
       stationId,
       stationName,
-      isApproximateStation,
       activeMins,
-      walkMins,
-      accessMode,
-      walkSort: walkMins ?? Number.POSITIVE_INFINITY,
+      walkSort: walkMins <= activeMins ? walkMins : Infinity,
       rentGbp,
       ...(totalGbp === undefined
         ? {}
@@ -363,20 +354,17 @@ export function buildTopAreasShortlist(
     }
   }
 
-  const ranked = [...bestByStation.values()]
-    .sort((a, b) => compareAcrossStations(a, b, sortBy))
-    .slice(0, limit);
+  const ranked = [...bestByStation.values()].sort((a, b) =>
+    compareAcrossStations(a, b, sortBy),
+  );
 
-  return ranked.map((item) => {
+  return groupPlaces(ranked, options.nearStations, limit).map((item) => {
     const [lat, lon] = cellToLatLng(item.hexId);
     return {
       hexId: item.hexId,
       stationId: item.stationId,
       stationName: item.stationName,
-      isApproximateStation: item.isApproximateStation,
       activeMins: item.activeMins,
-      walkMins: item.walkMins,
-      accessMode: item.accessMode,
       rentGbp: item.rentGbp,
       ...(item.totalGbp === undefined
         ? {}
@@ -384,6 +372,7 @@ export function buildTopAreasShortlist(
       crimeRatePer1k: item.crimeRatePer1k,
       lat,
       lon,
+      nearby: item.nearby,
     };
   });
 }
