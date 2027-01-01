@@ -1,5 +1,5 @@
 :root {
-  --bg-surface: rgba(251, 249, 244, 0.92);
+  --bg-surface: #fbf9f4;
   --bg-card: #ffffff;
   --bg-muted: #f1eee7;
   --ink-primary: #1a222b;
@@ -113,8 +113,6 @@ body {
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
@@ -234,7 +232,8 @@ body {
 .header-action-btn:hover:not(:disabled) {
   border-color: var(--accent-primary);
   color: var(--accent-primary);
-  background: var(--accent-primary-soft);
+  /* Keep this solid, as About sits on the map. */
+  background: #e2eeee;
 }
 
 .header-action-btn--share.is-copied,
@@ -309,7 +308,6 @@ body {
 .control-panel__search {
   padding: 7px 14px;
   border-bottom: 1px solid var(--border-hairline);
-  background: rgba(251, 249, 244, 0.72);
   display: flex;
   flex-direction: column;
 }
@@ -1553,8 +1551,6 @@ details[open] > .fold__summary::after {
   gap: 5px;
   padding: 9px 14px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
@@ -1664,8 +1660,6 @@ details[open] > .fold__summary::after {
   flex-direction: column;
   gap: 8px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
@@ -2814,8 +2808,6 @@ details[open] > .fold__summary::after {
   border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   color: var(--ink-primary);
   font-family: var(--font-sans);
   font-size: 0.78rem;
@@ -2866,8 +2858,6 @@ details[open] > .fold__summary::after {
   gap: 9px;
   padding: 13px 14px 12px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
@@ -3405,8 +3395,6 @@ details[open] > .fold__summary::after {
   border-radius: 999px;
   border: 1px solid var(--accent-primary);
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   color: var(--accent-primary);
   font-family: var(--font-sans);
   font-size: 0.78rem;
@@ -3462,8 +3450,6 @@ details[open] > .fold__summary::after {
   gap: 8px;
   padding: 12px 14px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
@@ -3966,7 +3952,7 @@ details[open] > .fold__summary::after {
   pointer-events: none;
   padding: 6px 10px;
   border-radius: 6px;
-  background: rgba(26, 34, 43, 0.92);
+  background: var(--ink-primary);
   color: #ffffff;
   font-size: 0.74rem;
   font-weight: 500;
@@ -4729,7 +4715,6 @@ select:focus-visible {
   .mobile-search-slot .control-panel__search {
     padding: 0;
     border-bottom: none;
-    background: transparent;
   }
 
   .mobile-search-slot .search-box {
@@ -4739,9 +4724,7 @@ select:focus-visible {
 
   .mobile-search-slot .search-input-wrap {
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.97);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: var(--bg-card);
     border: 1px solid rgba(26, 34, 43, 0.14);
     box-shadow: 0 3px 14px rgba(20, 29, 38, 0.16);
   }
@@ -4804,7 +4787,7 @@ select:focus-visible {
     z-index: 24;
     padding: 8px 12px;
     border-radius: 12px;
-    background: rgba(255, 245, 243, 0.96);
+    background: #fff5f3;
     border: 1px solid rgba(196, 69, 54, 0.28);
     box-shadow: 0 4px 12px rgba(20, 29, 38, 0.12);
     font-size: 0.76rem;
@@ -4837,9 +4820,7 @@ select:focus-visible {
     padding: 0 13px;
     border-radius: 999px;
     border: 1px solid rgba(26, 34, 43, 0.14);
-    background: rgba(255, 255, 255, 0.96);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: var(--bg-card);
     color: var(--ink-primary);
     font-family: var(--font-sans);
     font-size: 0.8rem;
@@ -5703,8 +5684,6 @@ select:focus-visible {
   padding: 2px 3px 2px 4px;
   border-radius: 999px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   box-shadow: 0 6px 20px rgba(20, 29, 38, 0.12);
 }
@@ -5802,8 +5781,6 @@ select:focus-visible {
   padding: 10px 13px;
   border-radius: 12px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-panel);
   color: var(--ink-secondary);
@@ -5842,8 +5819,6 @@ select:focus-visible {
   padding: 6px 11px;
   border-radius: 999px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   box-shadow: 0 6px 20px rgba(20, 29, 38, 0.12);
   color: var(--ink-primary);
@@ -5904,8 +5879,6 @@ select:focus-visible {
   padding: 10px 12px;
   border-radius: 12px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-panel);
   color: var(--ink-primary);
@@ -6570,8 +6543,6 @@ select:focus-visible {
   padding: 10px 11px;
   border-radius: 12px;
   background: var(--bg-surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-panel);
 }

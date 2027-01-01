@@ -173,6 +173,14 @@ it("gives symbols a plain version for Safari before 17.4", async () => {
   for (const [before, plain] of symbols) expect(before).toBe(plain);
 });
 
+it("doesn't let the map show through the panels", async () => {
+  const css = await readStylesCss();
+  expect(css).toMatch(/--bg-surface: #[0-9a-f]{6};/);
+  expect(css).not.toContain("backdrop-filter");
+  // About has this style, and sits on the map.
+  expect(css).toMatch(/\.header-action-btn:hover[^}]*background: #[0-9a-f]{6};/);
+});
+
 it("leaves the TfL link and its note out of print", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   expect(print).toMatch(/\.tfl-check,[^{}]*\{\s*display: none !important;/);
