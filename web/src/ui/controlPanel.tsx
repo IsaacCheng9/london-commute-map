@@ -19,11 +19,20 @@ import { TravelTimes } from "./filters/travelTimes";
 import type { ControlPanelHandlers, FilterProps } from "./filters/view";
 import { WhatMatters } from "./filters/whatMatters";
 import { Workplaces } from "./filters/workplaces";
+import type { PinInput } from "../worker/types";
 import type { HomeView } from "./homeComparison";
 import type { LooserLimits } from "./findLooserLimits";
 import type { SavedSearch } from "./savedSearches";
+import type { Searcher } from "./search/searcher";
+import { WorkplaceSearch, type WorkplaceSlot } from "./search/workplaceSearch";
 
 export type ControlPanel = ReturnType<typeof createControlPanel>;
+
+/** Draws some of the controls elsewhere, while they are out of the filters. */
+interface Borrower {
+  readonly draw: (props: FilterProps) => void;
+  readonly onChooseWorkplace: (slot: WorkplaceSlot) => void;
+}
 
 export function createControlPanel(
   root: HTMLElement,
@@ -40,14 +49,26 @@ export function createControlPanel(
   };
   let flats: FlatStore | undefined;
   let looser: LooserLimits | undefined;
-  /** Draws some of the controls elsewhere, while they are out of here. */
-  let borrower: ((props: FilterProps) => void) | undefined;
+  let borrower: Borrower | undefined;
   let isDisposed = false;
+  const workplaces = {
+    A: new WorkplaceSearch((pin) => chooseWorkplace("A", pin), draw),
+    B: new WorkplaceSearch((pin) => chooseWorkplace("B", pin), draw),
+  };
+
+  function chooseWorkplace(slot: WorkplaceSlot, pin: PinInput): void {
+    // Put a phone's keyboard away.
+    if (window.matchMedia("(pointer: coarse)").matches) {
+      (document.activeElement as HTMLElement | null)?.blur();
+    }
+    handlers.onChooseWorkplace(slot, pin);
+    borrower?.onChooseWorkplace(slot);
+  }
 
   /** Finish before returning, as the app then moves the focus into it. */
   function draw(): void {
     if (isDisposed) return;
-    const props = { state, flats, handlers };
+    const props = { state, flats, handlers, workplaces };
     const lendingProps = { ...props, isLent: borrower !== undefined };
     flushSync(() =>
       react.render(
@@ -75,7 +96,7 @@ export function createControlPanel(
         </>,
       ),
     );
-    borrower?.(props);
+    borrower?.draw(props);
   }
 
   draw();
@@ -102,6 +123,11 @@ export function createControlPanel(
   return {
     searchContainer,
     attachSearchContainer,
+    /** Tell the workplaces' boxes which stations there are. */
+    updateWorkplaces(context: Parameters<Searcher["updateContext"]>[0]): void {
+      workplaces.A.searcher.updateContext(context);
+      workplaces.B.searcher.updateContext(context);
+    },
     closeSavedPopover: saved.close,
     setSavedSearches: (searches: readonly SavedSearch[]): void =>
       saved.show({ searches }),
@@ -129,10 +155,10 @@ export function createControlPanel(
       draw();
     },
     /**
-     * Leave out what the opening screen asks for, and call it with the settings
+     * Leave out what the opening screen asks for, and have it draw the settings
      * now and after each change instead. Return a way to take them back.
      */
-    lend(newBorrower: (props: FilterProps) => void): () => void {
+    lend(newBorrower: Borrower): () => void {
       borrower = newBorrower;
       draw();
       return () => {
@@ -142,6 +168,8 @@ export function createControlPanel(
     },
     dispose(): void {
       saved.destroy();
+      workplaces.A.searcher.dispose();
+      workplaces.B.searcher.dispose();
       isDisposed = true;
       drag.destroy();
       react.unmount();

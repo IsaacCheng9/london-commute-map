@@ -39,9 +39,8 @@ function makeHandlers(): ControlPanelHandlers & {
     onToggleTransitLines: vi.fn(),
     onMaxRentChange: vi.fn(),
     onRentBedroomsChange: vi.fn(),
-    onSelectHubA: vi.fn(),
-    onSelectHubB: vi.fn(),
-    onToggleCoupleMode: vi.fn(),
+    onChooseWorkplace: vi.fn(),
+    onRemoveWorkplace: vi.fn(),
     onToggleDropPin: vi.fn(),
     onToggleMobileSheet: vi.fn(),
     onShareLink: vi.fn(() => true),
@@ -206,9 +205,8 @@ describe("ControlPanel mobile bottom sheet", () => {
     for (const selector of [
       ".horizon-pills",
       ".time-row",
-      ".hub-grid",
-      ".couple-toggle",
-      ".pin-b-section",
+      ".work-field",
+      ".work-add",
       ".reach-stat",
       "#cutoff-slider",
       ".segmented-control--bedrooms",
@@ -473,12 +471,10 @@ describe("ControlPanel mobile bottom sheet", () => {
     const timeSelect = container.querySelector<HTMLSelectElement>(
       "#commute-time-select",
     )!;
-    const hubButton = container.querySelector<HTMLButtonElement>(".hub-chip")!;
-    const coupleLabelText = container.querySelector<HTMLElement>(
-      ".couple-toggle__label",
-    )!;
+    const addButton = container.querySelector<HTMLButtonElement>(".work-add")!;
+    const workplace = container.querySelector<HTMLElement>(".work-field input")!;
 
-    for (const target of [cutoffSlider, timeSelect, hubButton, coupleLabelText]) {
+    for (const target of [cutoffSlider, timeSelect, addButton, workplace]) {
       target.dispatchEvent(pointerEvent("pointerdown", { clientY: 300 }));
       now += 30;
       window.dispatchEvent(pointerEvent("pointermove", { clientY: 380 }));
@@ -1169,7 +1165,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     );
     expect(headings).toEqual([
       "Where you work",
-      "Second Workplace",
       "When you travel",
       "Your limits",
       "What matters to you?",

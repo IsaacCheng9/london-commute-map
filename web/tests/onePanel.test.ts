@@ -12,6 +12,7 @@ import {
 } from "../src/worker/types";
 import { moveSlider } from "./moveSlider";
 import { readStylesCss } from "./readStylesCss";
+import { chooseOffice, pickOnMap } from "./workplaceBoxes";
 
 const COMPACT_QUERY = "(min-width: 769px) and (max-width: 1639px)";
 const EXPAND_QUERY = "(min-width: 1280px)";
@@ -160,7 +161,7 @@ function placePanels(): void {
 
 /** Search for a place and choose the first result. */
 function choosePlace(name: string): void {
-  const input = el(".search-input") as HTMLInputElement;
+  const input = el('[aria-label="Search location"]') as HTMLInputElement;
   input.value = name;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   el(".search-result__main").click();
@@ -996,7 +997,7 @@ it.each([
   ["phone", "compact", "", ".mobile-chip--filters", ".control-panel__mobile-toggle"],
   // These stay on screen, though the search box moves in the page.
   ["wide", "compact", "", ".inspector-card__close", ".inspector-card__close"],
-  ["compact", "phone", "", ".search-input", ".search-input"],
+  ["compact", "phone", "", '[aria-label="Search location"]', '[aria-label="Search location"]'],
 ] as const)("moves focus from %s to %s%s: %s", async (from, to, query, before, after) => {
   await open(`?hex=${hatfield}${query}`);
   resize(from);
@@ -1133,18 +1134,12 @@ it("stays expanded for another area, but not once closed", async () => {
   expect(expandButton().title).toBe("Expand");
 });
 
-/** Choose a workplace, and stop while the map works out its times. */
-const chooseWorkplace = (name: string) =>
-  [...document.querySelectorAll<HTMLElement>("#control-panel button")]
-    .find((button) => button.textContent === name)!
-    .click();
-
 it("stays expanded through a new calculation, until the area closes", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
   expandButton().click();
   const sections = openSections();
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   expect(isExpanded()).toBe(true);
   await settle();
   expect(el("#inspector-card").hidden).toBe(false);
@@ -1153,7 +1148,7 @@ it("stays expanded through a new calculation, until the area closes", async () =
   expect(openSections()).toEqual(sections);
 
   // Escape still shrinks and then closes them, for good.
-  chooseWorkplace("Bank");
+  chooseOffice("Bank");
   press("Escape");
   expect([el("#inspector-card").hidden, isExpanded()]).toEqual([false, false]);
   press("Escape");
@@ -1177,7 +1172,7 @@ it.each([
   compact = false;
   await open(`?hex=${hatfield}`);
   expandButton().click();
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   act();
   await settle();
   expect(el("#inspector-card").hidden).toBe(false);
@@ -1208,7 +1203,7 @@ it.each(["wide", "phone"])("swaps the figures in place on a %s screen", async (s
     expect([card().hidden, isOld(), isBusy()]).toEqual([false, true, true]);
     expect(answer()).toBe(old);
   };
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   check();
   // Neither the new map nor a wait for the route blanks them.
   await sendAnswers();
@@ -1234,7 +1229,7 @@ it("takes no action from old details, but still folds and closes them", async ()
   const areInert = () => menus().map((menu) => menu.hasAttribute("inert"));
   expect(areInert()).toEqual([false, false]);
   holding = ["COMPUTE_ISOCHRONE"];
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   expect(areInert()).toEqual([true, true]);
   el(".inspector-card__compare").click();
   el(".home-link--set").click();
@@ -1272,7 +1267,7 @@ it("hides old details if the new map is slow", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
   holding = ["COMPUTE_ISOCHRONE"];
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   await vi.advanceTimersByTimeAsync(2900);
   expect([card().hidden, isOld()]).toEqual([false, true]);
   await vi.advanceTimersByTimeAsync(200);
@@ -1289,7 +1284,7 @@ it("shows the new map's times if only the route is slow", async () => {
   summary.focus();
   card().scrollTop = 120;
   holding = ["EXPLAIN_HEX"];
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   await vi.advanceTimersByTimeAsync(3100);
   expect([card().hidden, isOld(), isBusy()]).toEqual([false, false, true]);
   expect(answer()).toContain("Victoria");
@@ -1309,7 +1304,7 @@ function holdCard(): void {
 it("leaves new details alone once the limit on waiting would have passed", async () => {
   phone = true;
   await open(`?hex=${hatfield}`);
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   await settle();
   expect(isOld()).toBe(false);
   holdCard();
@@ -1323,7 +1318,7 @@ it("shows the new map's times even while a finger holds the card", async () => {
   phone = true;
   await open(`?hex=${hatfield}`);
   holding = ["EXPLAIN_HEX"];
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   holdCard();
   await vi.advanceTimersByTimeAsync(3100);
   expect([card().hidden, isOld()]).toEqual([false, false]);
@@ -1337,7 +1332,7 @@ it("hides an area that was making way for another one", async () => {
   holding = ["COMPUTE_ISOCHRONE", "EXPLAIN_HEX"];
   await clickArea(stratford);
   expect([card().hidden, answer()]).toEqual([false, old]);
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   expect(card().hidden).toBe(true);
 });
 
@@ -1345,7 +1340,7 @@ it("doesn't keep one area's old details for another area", async () => {
   compact = false;
   await open(`?hex=${hatfield}`);
   holding = ["EXPLAIN_HEX"];
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   await settle();
   expect(isOld()).toBe(true);
   await clickArea(stratford);
@@ -1376,7 +1371,7 @@ it.each([
   hasBuses = withBuses;
   await open(`?hex=${hatfield}`);
   changeMap = change;
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   expect(isOld()).toBe(true);
   await settle();
   expect([card().hidden, isOld()]).toEqual([true, false]);
@@ -1389,14 +1384,14 @@ it("settles on the last of several quick changes", async () => {
   holding = ["COMPUTE_ISOCHRONE", "EXPLAIN_HEX"];
   const old = answer();
   for (const name of ["Victoria", "Bank", "Soho"]) {
-    chooseWorkplace(name);
+    chooseOffice(name);
     await vi.advanceTimersByTimeAsync(1500);
     expect([card().hidden, isOld(), answer()]).toEqual([false, true, old]);
   }
   await sendAnswers();
   expect([isOld(), answer()]).toEqual([true, old]);
   // Change it again while the route for the last one is on its way.
-  chooseWorkplace("Mayfair");
+  chooseOffice("Mayfair");
   await sendAnswers();
   expect([isOld(), answer()]).toEqual([true, old]);
   await sendAnswers();
@@ -1444,7 +1439,7 @@ it("shows the expanded details or another panel, one at a time", async () => {
 
   // Dropping a pin needs the map.
   expandButton().click();
-  el(".pin-drop-btn").click();
+  pickOnMap();
   expect(isExpanded()).toBe(false);
 });
 
@@ -1473,7 +1468,7 @@ it("keeps the area in the strip of map beside the expanded details", async () =>
   const area = lastFit().bounds;
 
   // Choosing a workplace keeps the area there, not the workplace.
-  chooseWorkplace("Victoria");
+  chooseOffice("Victoria");
   await settle();
   expect(map.fitBounds).toHaveBeenCalledTimes(3);
   expect(lastFit().bounds).toEqual(area);
@@ -1744,9 +1739,7 @@ it("clears the expanded Top areas when no area is left, or the workplace changes
   expect(tableNames()).toHaveLength(5);
 
   holding = ["COMPUTE_ISOCHRONE"];
-  [...document.querySelectorAll<HTMLElement>(".hub-chip")]
-    .find((chip) => chip.textContent === "Canary Wharf")!
-    .click();
+  chooseOffice("Canary Wharf");
   await settle();
   expect(tableNames()).toEqual([]);
   await sendHeld();
@@ -1819,7 +1812,7 @@ it("opens an area from the expanded Top areas, or adds it to the comparison", as
   expect([isTopExpanded(), tray.hidden]).toEqual([false, false]);
   expandTopAreas();
   expect([isTopExpanded(), tray.hidden]).toEqual([true, true]);
-  el(".pin-drop-btn").click();
+  pickOnMap();
   expect(isTopExpanded()).toBe(false);
 });
 

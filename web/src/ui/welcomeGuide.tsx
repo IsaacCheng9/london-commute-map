@@ -36,7 +36,7 @@ export const WELCOME_EXAMPLES: readonly WelcomeExample[] = [
 const STEPS = [
   [
     "Choose your workplace.",
-    "Search for it, pick a preset or drop a pin. If you see a Filters button, tap it for presets, pins and limits. If there are two of you, add a second workplace below the first and each area shows the longer commute.",
+    "Click its box and type a station, postcode or address, or pick an office area or a point on the map. If you see a Filters button, tap it to find the box. If there are two of you, add a second workplace below the first and each area shows the longer commute.",
   ],
   [
     "Set a time limit and budget.",

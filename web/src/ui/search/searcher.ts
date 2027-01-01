@@ -10,8 +10,9 @@ import {
   fetchOutcodePlace,
   fetchPostcodePlace,
   getNominatimWaitMs,
-  getRemainingWaitMs,
+  getPostcodeWaitMs,
   noteNominatimRequest,
+  notePostcodeRequest,
   remoteCacheKey,
   resolveDefaultNominatimUrl,
   type RemoteQueryKind,
@@ -29,8 +30,8 @@ import {
 } from "./places";
 
 export interface SearchHandlers {
-  readonly onInspectPlace: (place: SearchPlace) => void;
-  readonly onSetWorkplace: (slot: "A" | "B", place: SearchPlace) => void;
+  readonly onInspectPlace?: (place: SearchPlace) => void;
+  readonly onSetWorkplace?: (place: SearchPlace) => void;
   readonly onAddPlace?: (place: SearchPlace) => void;
   readonly onSetHome?: (place: SearchPlace) => void;
   readonly onAddFlat?: (place: SearchPlace) => void;
@@ -41,6 +42,8 @@ export interface SearchOptions {
   readonly nominatimMinIntervalMs?: number;
   readonly nominatimUrl?: string;
   readonly fetchImpl?: typeof fetch;
+  /** What a chosen result becomes, unless it is for something else once. */
+  readonly adding?: AddedPlace;
 }
 
 /** The suggestions under the box, as they were when last open. */
@@ -49,7 +52,6 @@ export interface SearchList {
   /** Which place Enter chooses, or -1 for none. */
   readonly activeIndex: number;
   readonly adding: AddedPlace | null;
-  readonly coupleMode: boolean;
   /** Say that a search is under way, or found nothing. */
   readonly status?: string;
   /** Offer to search OpenStreetMap, which is never asked while typing. */
@@ -69,7 +71,7 @@ const EMPTY_VIEW: SearchView = {
   adding: null,
   feedback: null,
   isOpen: false,
-  list: { places: [], activeIndex: -1, adding: null, coupleMode: false },
+  list: { places: [], activeIndex: -1, adding: null },
 };
 
 const POSTCODE_DEBOUNCE_MS = 220;
@@ -84,19 +86,19 @@ const MAX_REMOTE_CACHE_ENTRIES = 64;
  * Only a call to a handler comes after that, as handlers can look at the page.
  */
 export class Searcher {
+  private readonly usualAdding: AddedPlace | null;
   private readonly customDebounceMs?: number;
   private readonly nominatimMinIntervalMs: number;
   private readonly nominatimUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly remoteCache = new Map<string, readonly SearchPlace[]>();
 
-  private latestView = EMPTY_VIEW;
+  private latestView: SearchView;
   private query = "";
-  private adding: AddedPlace | null = null;
+  private adding: AddedPlace | null;
   private feedback: string | null = null;
   private isOpen = false;
   private localPlaces: readonly LocalPlace[] = buildLocalPlaces();
-  private coupleMode = false;
   private results: readonly SearchPlace[] = [];
   /** Whether a known place is likely to be the one typed. */
   private isLikely = false;
@@ -110,7 +112,6 @@ export class Searcher {
   private entered: "stations" | "answer" | "choice" | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastPostcodeRequestAt: number | null = null;
   private abortController: AbortController | null = null;
   private inFlightQueryKind: RemoteQueryKind | null = null;
   private pendingOutcodeNominatimFallback = false;
@@ -121,6 +122,9 @@ export class Searcher {
     options: SearchOptions,
     private readonly onChange: () => void,
   ) {
+    this.usualAdding = options.adding ?? null;
+    this.adding = this.usualAdding;
+    this.latestView = { ...EMPTY_VIEW, adding: this.adding };
     this.customDebounceMs = options.debounceMs;
     this.nominatimMinIntervalMs =
       options.nominatimMinIntervalMs ?? NOMINATIM_MIN_INTERVAL_MS;
@@ -135,21 +139,15 @@ export class Searcher {
   }
 
   public updateContext(context: {
-    readonly coupleMode: boolean;
     readonly localPlaces?: readonly LocalPlace[];
     /** Whether the map, which brings the stations, is on its way. */
     readonly isLoading?: boolean;
   }): void {
-    const {
-      coupleMode,
-      localPlaces = this.localPlaces,
-      isLoading = false,
-    } = context;
+    const { localPlaces = this.localPlaces, isLoading = false } = context;
     const placesChanged = localPlaces !== this.localPlaces;
     this.isLoading = isLoading;
     const canGoOn = this.entered === "stations" && !this.lacksStations;
-    if (coupleMode === this.coupleMode && !placesChanged && !canGoOn) return;
-    this.coupleMode = coupleMode;
+    if (!placesChanged && !canGoOn) return;
     this.localPlaces = localPlaces;
     const trimmed = this.query.trim();
     if (placesChanged && trimmed) {
@@ -179,7 +177,7 @@ export class Searcher {
   }
 
   /** Empty the search box, and say what the next chosen result becomes. */
-  public clear(adding: AddedPlace | null = null): void {
+  public clear(adding = this.usualAdding): void {
     this.adding = adding;
     this.query = "";
     this.results = [];
@@ -215,8 +213,7 @@ export class Searcher {
    * null if there was nothing to do.
    */
   public dismiss(): "closed" | "cleared" | null {
-    // The opening screen always asks for a workplace, so keep asking.
-    if (this.adding && this.adding !== "workplace") {
+    if (this.adding) {
       this.clear();
       return "cleared";
     }
@@ -226,9 +223,8 @@ export class Searcher {
     return "closed";
   }
 
-  /** Uncover the opening screen's other choices when Tab moves on to them. */
+  /** Close the suggestions, but keep what was typed. */
   public leave(): void {
-    if (this.adding !== "workplace" || !this.isOpen) return;
     this.close();
     this.updateView();
   }
@@ -325,27 +321,18 @@ export class Searcher {
   public choose(place: SearchPlace): void {
     const { adding, handlers } = this;
     if (!adding) {
-      this.showChosen(place);
-      handlers.onInspectPlace(place);
+      this.query = place.label;
+      this.feedback = null;
+      this.close();
+      this.updateView();
+      handlers.onInspectPlace?.(place);
       return;
     }
     this.clear();
     if (adding === "home") handlers.onSetHome?.(place);
     else if (adding === "flat") handlers.onAddFlat?.(place);
-    else if (adding === "workplace") handlers.onSetWorkplace("A", place);
+    else if (adding === "workplace") handlers.onSetWorkplace?.(place);
     else handlers.onAddPlace?.(place);
-  }
-
-  public chooseWorkplace(slot: "A" | "B", place: SearchPlace): void {
-    this.showChosen(place);
-    this.handlers.onSetWorkplace(slot, place);
-  }
-
-  private showChosen(place: SearchPlace): void {
-    this.query = place.label;
-    this.feedback = null;
-    this.close();
-    this.updateView();
   }
 
   private close(): void {
@@ -366,8 +353,8 @@ export class Searcher {
   }
 
   private describeList(): SearchList {
-    const { results: places, activeIndex, adding, coupleMode } = this;
-    const list = { places, activeIndex, adding, coupleMode };
+    const { results: places, activeIndex, adding } = this;
+    const list = { places, activeIndex, adding };
     if (this.entered === "stations") {
       return { ...list, status: "Loading stations..." };
     }
@@ -568,10 +555,7 @@ export class Searcher {
     this.inFlightQueryKind = kind;
 
     // Cap postcodes.io at 1 req/s, as the debounce alone still allows several.
-    const remainingMs = getRemainingWaitMs(
-      this.lastPostcodeRequestAt,
-      POSTCODE_MIN_INTERVAL_MS,
-    );
+    const remainingMs = getPostcodeWaitMs(POSTCODE_MIN_INTERVAL_MS);
     if (remainingMs > 0) {
       this.rateLimitTimer = setTimeout(() => {
         this.rateLimitTimer = null;
@@ -581,7 +565,7 @@ export class Searcher {
     }
 
     const controller = this.startAbortController();
-    this.lastPostcodeRequestAt = performance.now();
+    notePostcodeRequest();
     if (kind === "postcode") {
       const remote = await fetchPostcodePlace(
         query,

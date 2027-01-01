@@ -23,7 +23,7 @@ import type { FilterProps, LendingProps } from "./view";
 import { hasRoutingFailed } from "./words";
 
 /** Set the highest rent, or the highest total if the budget covers more. */
-function Budget({ state, handlers }: FilterProps) {
+function Budget({ state, handlers }: Pick<FilterProps, "state" | "handlers">) {
   const { maxRentGbp, areaLimits, officeDays, railcard, parkingGbp } = state;
   const { maxTotal = MAX_RENT_UNCAPPED_GBP, ...otherLimits } = areaLimits;
   // Keep a link's total limit, but don't offer to change one with no effect.
@@ -31,7 +31,9 @@ function Budget({ state, handlers }: FilterProps) {
   const isTotal = state.isTotalBudget && !isUnavailable;
   const hasRentLimit = maxRentGbp < MAX_RENT_UNCAPPED_GBP;
   const limitTotal = (gbp: number) =>
-    gbp < MAX_RENT_UNCAPPED_GBP ? { ...otherLimits, maxTotal: gbp } : otherLimits;
+    gbp < MAX_RENT_UNCAPPED_GBP
+      ? { ...otherLimits, maxTotal: gbp }
+      : otherLimits;
   const value = isTotal ? maxTotal : maxRentGbp;
   const size = formatRentBedroomMetricLabel(state.rentBedrooms);
   return (

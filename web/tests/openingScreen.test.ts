@@ -6,9 +6,9 @@ import {
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
-import { matchWidth } from "./setup";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { moveSlider } from "./moveSlider";
+import { chooseOffice, typeWorkplace, workplaceBox } from "./workplaceBoxes";
 
 const flyTo = vi.hoisted(() => vi.fn());
 vi.mock("../src/map/mapController", () => ({
@@ -25,17 +25,18 @@ vi.mock("../src/map/mapController", () => ({
 const el = <T extends HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!;
 const screen = () => el<HTMLDialogElement>(".opening-screen");
-const input = () => el<HTMLInputElement>(".search-input");
+/** Find part of the screen, as the panel behind it has a search box too. */
+const part = <T extends HTMLElement>(selector: string) =>
+  screen().querySelector<T>(selector)!;
 const button = (name: string) =>
   [...screen().querySelectorAll("button")].find(
     ({ textContent }) => textContent === name,
   )!;
-const chosen = () => el(".opening-screen__chosen").textContent;
-const feedback = () => el(".search-feedback").textContent;
+const workplace = (slot: "A" | "B" = "A") => workplaceBox(slot)!.value;
+const feedback = () => part(".search-feedback").textContent;
 const type = (text: string) => {
-  input().focus();
-  input().value = text;
-  input().dispatchEvent(new Event("input", { bubbles: true }));
+  workplaceBox()!.focus();
+  typeWorkplace(text);
 };
 const press = (key: string) => {
   const event = new KeyboardEvent("keydown", {
@@ -157,7 +158,7 @@ describe("opening screen", () => {
       [...screen().querySelectorAll(".hub-chip")].map((b) => b.textContent),
     ).toEqual(OFFICE_HUBS.map((hub) => hub.shortName));
     for (const only of [
-      ".search-input",
+      ".work-field",
       "#cutoff-slider",
       "#rent-slider",
       ".budget__tick input",
@@ -181,7 +182,7 @@ describe("opening screen", () => {
     window.localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, "1");
     await startApp();
     expect(screen()).toBeNull();
-    expect(el("#control-panel").contains(input())).toBe(true);
+    expect(el("#control-panel").contains(workplaceBox())).toBe(true);
   });
 
   it("opens when the URL holds only unrelated parameters", async () => {
@@ -234,28 +235,20 @@ describe("opening screen", () => {
     expect(el("#control-panel").contains(el("#cutoff-slider"))).toBe(true);
   });
 
-  it("returns the search box to a phone's top bar", async () => {
-    window.matchMedia = (query) => matchWidth(query, 390);
-    await startApp();
-    expect(screen().contains(input())).toBe(true);
-    button("Just show me the map").click();
-    expect(el(".mobile-search-slot").contains(input())).toBe(true);
-  });
-
   it("asks for a workplace before showing the map", async () => {
     await startApp();
-    expect(chosen()).toBe("");
+    expect(workplace()).toBe("");
     button("Show the map").click();
     expect(screen().open).toBe(true);
     expect(feedback()).toBe("Choose where you work first.");
-    expect(document.activeElement).toBe(input());
+    expect(document.activeElement).toBe(workplaceBox());
     button("King's Cross").click();
     expect(feedback()).toBe("");
-    expect(chosen()).toContain("King's Cross");
+    expect(workplace()).toBe("King's Cross");
     // Going to the search box would bring up a phone's keyboard.
     const onFocus = vi.fn();
-    input().blur();
-    input().addEventListener("focus", onFocus);
+    workplaceBox()!.blur();
+    workplaceBox()!.addEventListener("focus", onFocus);
     button("Show the map").click();
     expect(screen()).toBeNull();
     expect(onFocus).not.toHaveBeenCalled();
@@ -280,8 +273,8 @@ describe("opening screen", () => {
     await finishLoading();
     button("King's Cross").click();
     type("king's cross");
-    el(".search-result__main").click();
-    expect(chosen()).toContain("King's Cross");
+    part(".search-result__main").click();
+    expect(workplace()).toBe("King's Cross");
     expect(asked()).toEqual(["King's Cross"]);
     button("Bank").click();
     button("King's Cross").click();
@@ -296,14 +289,12 @@ describe("opening screen", () => {
     await startApp();
     await finishLoading();
     type("SE1 9SG");
-    await vi.waitFor(() => expect(el(".search-result__main")).not.toBeNull());
-    expect(el(".search-result__meta").textContent).toContain("Set as workplace");
-    el(".search-result__main").click();
-    expect(chosen()).toMatch(/^Your workplace: SE1 9SG/);
+    await vi.waitFor(() => expect(part(".search-result__main")).not.toBeNull());
+    part(".search-result__main").click();
+    expect(workplace()).toBe("SE1 9SG");
     // Keep the whole map in view behind the screen.
     expect(flyTo).toHaveBeenCalledExactlyOnceWith(-0.0865, 51.5045, undefined);
-    expect(input().value).toBe("");
-    expect(document.activeElement).toBe(el(".access-ways input"));
+    expect(document.activeElement).toBe(part(".access-ways input"));
     expect(asked()).toEqual(["King's Cross", "SE1 9SG"]);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
@@ -318,10 +309,10 @@ describe("opening screen", () => {
     await startApp();
     await finishLoading();
     type("M1 1AE");
-    await vi.waitFor(() => expect(el(".search-result__main")).not.toBeNull());
-    el(".search-result__main").click();
+    await vi.waitFor(() => expect(part(".search-result__main")).not.toBeNull());
+    part(".search-result__main").click();
     expect(feedback()).toBe("M1 1AE is too far from London for this map.");
-    expect(chosen()).toBe("");
+    expect(workplace()).toBe("");
     expect(asked()).toEqual(["King's Cross"]);
   });
 
@@ -333,7 +324,7 @@ describe("opening screen", () => {
     button("Bank").click();
     await drawMap();
     type("Somewhere new");
-    expect(el(".search-remote-action").textContent).toContain(
+    expect(part(".search-remote-action").textContent).toContain(
       'Search all places for "Somewhere new"',
     );
     button("Show the map").click();
@@ -353,13 +344,43 @@ describe("opening screen", () => {
     expect(asked().at(-1)).toBe("Farringdon");
   });
 
+  it("asks for a second workplace in a box of its own", async () => {
+    await startApp();
+    await finishLoading();
+    await drawMap();
+    type("Farringdon");
+    button("+ Add a second workplace").click();
+    // Moving on keeps what was typed, and an empty box changes nothing.
+    expect(workplace()).toBe("Farringdon");
+    expect(workplace("B")).toBe("");
+    expect(window.location.search).toBe("");
+    typeWorkplace("Paddington", "B");
+    // One press takes both.
+    button("Show the map").click();
+    expect(screen()).toBeNull();
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("couple")).toBe("1");
+    expect(asked().at(-1)).toBe("Farringdon");
+    expect(workplaceBox("B")!.value).toBe("Paddington");
+  });
+
+  it("shows the map with an empty second box left out", async () => {
+    await startApp();
+    button("+ Add a second workplace").click();
+    chooseOffice("Bank");
+    button("Show the map").click();
+    expect(screen()).toBeNull();
+    expect(workplaceBox("B")).toBeNull();
+    expect(window.location.search).toBe("?a=bank_monument");
+  });
+
   it("waits for the stations rather than ignoring an early press", async () => {
     const fetchMock = answer([]);
     vi.stubGlobal("fetch", fetchMock);
     await startApp();
     type("Farringdon");
     button("Show the map").click();
-    expect(el(".search-results").textContent).toContain("Loading stations...");
+    expect(part(".search-results").textContent).toContain("Loading stations...");
     expect(screen().open).toBe(true);
     await finishLoading();
     await drawMap();
@@ -374,10 +395,10 @@ describe("opening screen", () => {
     await drawMap();
     type("Clapham");
     doubleClick(button("Show the map"));
-    expect(el(".search-results").hidden).toBe(false);
+    expect(part(".search-results").hidden).toBe(false);
     expect(feedback()).toBe("Which one?");
     expect(screen().open).toBe(true);
-    el(".search-result__main").click();
+    part(".search-result__main").click();
     expect(screen()).toBeNull();
     expect(asked().at(-1)).toMatch(/^Clapham/);
   });
@@ -393,7 +414,7 @@ describe("opening screen", () => {
     await drawMap();
     type("25 Shoe Lane");
     doubleClick(button("Show the map"));
-    expect(el(".search-results").textContent).toContain("Searching places...");
+    expect(part(".search-results").textContent).toContain("Searching places...");
     const place = { place_id: 1, lat: "51.5155", lon: "-0.1066" };
     reply({
       ok: true,
@@ -427,14 +448,14 @@ describe("opening screen", () => {
     type(text);
     button("Show the map").click();
     if (text === "Clapham") {
-      el(".search-clear").click();
+      part(".search-clear").click();
     } else {
       await vi.waitFor(() =>
         expect(screen().textContent).toMatch(/too far|No matching/),
       );
     }
     button("Bank").click();
-    expect(chosen()).toContain("Bank");
+    expect(workplace()).toBe("Bank");
     expect(screen().open).toBe(true);
   });
 
@@ -454,7 +475,7 @@ describe("opening screen", () => {
     await finishLoading();
     await drawMap();
     press("Enter");
-    await vi.waitFor(() => expect(chosen()).toContain("25 Shoe Lane"));
+    await vi.waitFor(() => expect(asked().at(-1)).toContain("25 Shoe Lane"));
     expect(screen().open).toBe(true);
     type("25 Shoe Lane");
     button("Show the map").click();
@@ -469,7 +490,7 @@ describe("opening screen", () => {
     await startApp();
     button("Bank").click();
     type("E1 1ZZ");
-    const results = el(".search-results");
+    const results = part(".search-results");
     await vi.waitFor(() =>
       expect(results.textContent).toContain("No matching places found."),
     );
@@ -502,24 +523,15 @@ describe("opening screen", () => {
     await startApp();
     type("vic");
     expect(press("Escape").defaultPrevented).toBe(true);
-    expect(el(".search-results").hidden).toBe(true);
+    expect(part(".search-results").hidden).toBe(true);
     // The browser closes the screen itself if nothing cancels the key.
     expect(press("Escape").defaultPrevented).toBe(false);
     type("vic");
     button("Bank").focus();
-    expect(el(".search-results").hidden).toBe(true);
+    expect(part(".search-results").hidden).toBe(true);
     type("vic");
     document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    expect(el(".search-results").hidden).toBe(true);
-    expect(input().value).toBe("vic");
-    expect(input().placeholder).toBe("Station, postcode or place");
-  });
-
-  it("goes back to checking commutes from the search box afterwards", async () => {
-    await startApp();
-    button("Just show me the map").click();
-    expect(input().placeholder).toBe("Search station, postcode, or place...");
-    type("vic");
-    expect(el(".search-result__meta").textContent).toContain("Check commute");
+    expect(part(".search-results").hidden).toBe(true);
+    expect(workplace()).toBe("vic");
   });
 });

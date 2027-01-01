@@ -19,10 +19,8 @@ import {
 import type { AddedPlace } from "../ui/search/places";
 import {
   chooseAccess,
-  hubToPinInput,
   type AccessMode,
   type MaxChanges,
-  type OfficeHub,
   type PinInput,
   type RentBedroomBand,
   type WeekdayTrip,
@@ -75,6 +73,7 @@ export interface FiltersNeeds {
     "setInteractionMode" | "setTransitLinesVisible"
   >;
   readonly flyTo: MapView["flyTo"];
+  readonly showWorkplaces: MapView["showWorkplaces"];
   readonly savedFlats: Pick<
     SavedFlats,
     "addFile" | "compare" | "openFlat" | "showFlats" | "store"
@@ -94,7 +93,6 @@ export interface FiltersNeeds {
   /** Loosen a limit, with the same effects as its own control. */
   readonly loosen: NonNullable<ControlPanelHandlers["onLoosen"]>;
   readonly updateMapKey: MapKey["update"];
-  readonly acceptWorkplace: (pin: PinInput) => boolean;
   readonly searchForPlace: (kind: AddedPlace) => void;
   readonly onToggleDropPin: ControlPanelHandlers["onToggleDropPin"];
   readonly setHome: NonNullable<ControlPanelHandlers["onHomeChange"]>;
@@ -118,12 +116,12 @@ export function createFilters({
   settings,
   mapController,
   flyTo,
+  showWorkplaces,
   savedFlats,
   totals,
   looserLimits,
   loosen,
   updateMapKey,
-  acceptWorkplace,
   searchForPlace,
   onToggleDropPin,
   setHome,
@@ -245,36 +243,32 @@ export function createFilters({
       refreshVisualLayers();
       refreshOpenInspector();
     },
-    onSelectHubA: (hub: OfficeHub) => {
-      if (!acceptWorkplace(hubToPinInput(hub))) return;
+    onChooseWorkplace: (slot, pin) => {
+      const old = slot === "A" ? state.pinA : state.coupleMode && state.pinB;
+      // Choosing the same preset again keeps its walk, and needs no new search.
+      const isSame = old && pin.hubId !== undefined && pin.hubId === old.hubId;
       setState({
-        // Choosing the same preset again keeps its walk.
-        pinA: state.pinA.hubId === hub.id ? state.pinA : hubToPinInput(hub),
+        ...(!isSame &&
+          (slot === "A" ? { pinA: pin } : { pinB: pin, coupleMode: true })),
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
-      flyTo(hub.lng, hub.lat);
-      void recomputeIsochrone();
+      if (state.coupleMode) showWorkplaces();
+      else flyTo(pin.lng, pin.lat);
+      if (isSame) refreshControlPanel();
+      else void recomputeIsochrone();
     },
-    onSelectHubB: (hub: OfficeHub) => {
+    onRemoveWorkplace: (slot) => {
       setState({
-        pinB: state.pinB.hubId === hub.id ? state.pinB : hubToPinInput(hub),
+        ...(slot === "A" && { pinA: state.pinB }),
+        coupleMode: false,
         interactionMode: "inspect",
       });
       mapController.setInteractionMode("inspect");
-      flyTo(hub.lng, hub.lat);
       void recomputeIsochrone();
     },
     onOfficeWalkChange: (pin, mins) => {
       setState({ [pin]: withOfficeWalk(state[pin], mins) });
-      void recomputeIsochrone();
-    },
-    onToggleCoupleMode: (coupleMode: boolean) => {
-      setState({
-        coupleMode,
-        interactionMode: "inspect",
-      });
-      mapController.setInteractionMode("inspect");
       void recomputeIsochrone();
     },
     onToggleDropPin: onToggleDropPin,

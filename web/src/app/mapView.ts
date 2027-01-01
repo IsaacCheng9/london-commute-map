@@ -190,6 +190,20 @@ export function createMapView({
     mapController,
     flyTo,
     keepPlacesInView,
+    /** Show both workplaces at once, clear of the filters. */
+    showWorkplaces(): void {
+      const isPhone = isMobileViewport();
+      const pins = [state.pinA, state.pinB].map(
+        ({ lat, lng }) => [lat, lng] as const,
+      );
+      mapController.keepInView(pins, [], {
+        top: isPhone ? 120 : 0,
+        left: isPhone ? 0 : panelEl.getBoundingClientRect().right,
+        right: 0,
+        // Open filters hide the map's key, which comes back when they close.
+        bottom: isPhone ? mapKeyEl.offsetHeight || 190 : 0,
+      });
+    },
     /** Keep this place in view once its details show. */
     setDestination(lat: number, lng: number): void {
       destination = [lat, lng];

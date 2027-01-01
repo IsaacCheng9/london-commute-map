@@ -26,6 +26,7 @@ import {
 } from "../src/worker/types";
 import { matchWidth } from "./setup";
 import { moveSlider } from "./moveSlider";
+import { chooseOffice } from "./workplaceBoxes";
 
 const mapListeners = new Map<string, (event: unknown) => void>();
 let clickedHex = "";
@@ -470,7 +471,7 @@ describe("current home in the app", () => {
 
   async function searchFor(text: string) {
     el(".current-home .pin-drop-btn").click();
-    const input = el<HTMLInputElement>(".search-input");
+    const input = el<HTMLInputElement>('[aria-label="Search location"]');
     input.value = text;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.waitFor(() => expect(el(".search-result__main")).not.toBeNull());
@@ -545,7 +546,7 @@ describe("current home in the app", () => {
   it("sets home by search without adding a quick trip", async () => {
     await start();
     el(".current-home .pin-drop-btn").click();
-    const input = el<HTMLInputElement>(".search-input");
+    const input = el<HTMLInputElement>('[aria-label="Search location"]');
     expect(input.placeholder).toBe("Search for your current home...");
     input.value = "Victoria";
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -629,7 +630,7 @@ describe("current home in the app", () => {
     const isOffMap = () => note()!.includes("doesn't cover this place");
     expect(isOffMap()).toBe(true);
     // Asking for new times forgets this until they arrive.
-    el<HTMLElement>(".hub-chip:not(.is-active)").click();
+    chooseOffice("Bank");
     expect(isOffMap()).toBe(false);
     await answerAll();
     expect(isOffMap()).toBe(true);
@@ -745,7 +746,7 @@ describe("current home in the app", () => {
     try {
       await start();
       el(".current-home .pin-drop-btn").click();
-      const input = el<HTMLInputElement>(".search-input");
+      const input = el<HTMLInputElement>('[aria-label="Search location"]');
       input.value = "Victoria";
       input.dispatchEvent(new Event("input", { bubbles: true }));
       el(".search-result__main").click();
@@ -1004,7 +1005,7 @@ describe("current home in the app", () => {
   it("still sets home after the search box is cleared", async () => {
     await start();
     el(".current-home .pin-drop-btn").click();
-    const input = el<HTMLInputElement>(".search-input");
+    const input = el<HTMLInputElement>('[aria-label="Search location"]');
     input.value = "Strat";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     el(".search-clear").click();
