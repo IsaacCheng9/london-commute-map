@@ -1396,7 +1396,7 @@ describe("application routing and map interactions", () => {
       press("ArrowUp");
       press("Enter");
       expect(workplaceBox()!.value).toBe(name);
-      expect(el('.work-field [role="status"]').textContent).toBe(name);
+      expect(el(".work-field .sr-only").textContent).toBe(name);
       expect(next("COMPUTE_ISOCHRONE").payload.pinA.label).toBe(name);
     }
   });

@@ -397,6 +397,8 @@ describe("opening screen", () => {
     doubleClick(button("Show the map"));
     expect(part(".search-results").hidden).toBe(false);
     expect(feedback()).toBe("Which one?");
+    // The list would cover a message that came after it.
+    expect(part(".search-feedback + .search-results")).not.toBeNull();
     expect(screen().open).toBe(true);
     part(".search-result__main").click();
     expect(screen()).toBeNull();

@@ -138,6 +138,7 @@ export function WorkplaceField({
           </button>
         )}
       </div>
+      <Feedback message={view.feedback} />
       <ul
         id={listId}
         className="search-results"
@@ -182,7 +183,6 @@ export function WorkplaceField({
       <span className="sr-only" role="status">
         {pin?.label}
       </span>
-      <Feedback message={view.feedback} />
     </div>
   );
 }
