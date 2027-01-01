@@ -367,6 +367,7 @@ The workplace and any settings that differ from the defaults go into the page's 
 - A search is remembered once you choose its workplace. Someone else's link never replaces yours unless you then change the link's workplace, as [`store.ts`](src/app/store.ts) explains.
 - `Start again` keeps the old search until you choose a workplace, and `Reset` forgets it.
 - If a file fails to load, the map drops the settings that need it. The remembered search then stays as it was for the rest of that visit, and so it does in the demo.
+- The example shown when the map can't load changes neither the address nor the remembered search, so `Try the real map` brings both back.
 - An example from About isn't remembered until you change its workplace.
 - A link always names its workplace, as a link to the default one would otherwise open the reader's own search. Older links without one still mean King's Cross.
 

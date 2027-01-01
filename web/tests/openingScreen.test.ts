@@ -836,6 +836,67 @@ describe("last search", () => {
     expect(kept()).toBe("?cutoff=50&a=bank_monument");
   });
 
+  const pressOver = (name: string) =>
+    [...document.querySelectorAll<HTMLElement>(".load-failed button, .map-notice button")]
+      .find(({ textContent }) => textContent === name)!
+      .click();
+  const showExample = async () => {
+    pressOver("See an example with made-up figures");
+    await vi.waitFor(() => expect(asked()).not.toHaveLength(0));
+  };
+
+  it.each<[string, string, string | undefined]>([
+    ["the last search", "/", "?access=walk,drive&a=victoria"],
+    ["a link", "/?cutoff=30&a=soho", "?cutoff=45&a=victoria"],
+    ["a first visit", "/", undefined],
+  ])("is kept when the map fails on %s, whatever is tried next", async (_, url, query) => {
+    if (query) keep(query);
+    await startApp(url);
+    const address = window.location.search;
+    const unchanged = () =>
+      expect([kept(), window.location.search]).toEqual([query, address]);
+    await failLoading();
+    // Nothing behind the card may change them either.
+    slide("#cutoff-slider", 55);
+    unchanged();
+    // Reloading does nothing in these tests, so this checks what it would read.
+    pressOver("Try again");
+    unchanged();
+    await showExample();
+    await finishMap("demo");
+    unchanged();
+    slide("#cutoff-slider", 50);
+    chooseOffice("Bank");
+    unchanged();
+    el(".header-action-btn--reset").click();
+    chooseOffice("Canary Wharf");
+    unchanged();
+    pressOver("Try the real map");
+    unchanged();
+
+    requests = [];
+    await startApp(window.location.href, true);
+    await finishLoading(allFiles);
+    if (!query) return expect(screen().open).toBe(true);
+    expect(window.location.search).toBe(address);
+    if (url !== "/") return;
+    slide("#cutoff-slider", 45);
+    expect(kept()).toBe(query.replace("?", "?cutoff=45&"));
+  });
+
+  it("shows beside what the map lacks", async () => {
+    keep("?a=victoria");
+    await startApp();
+    await finishLoading(allFiles);
+    await finishMap("wasm");
+    reply({ type: "BUSES_READY", available: false });
+    const shown = [...el(".map-top-pills").querySelectorAll(".map-notice, .last-search")];
+    expect(shown.map(({ textContent }) => textContent)).toEqual([
+      "Buses didn't loadTry again",
+      "Your last searchStart again\u00d7",
+    ]);
+  });
+
   it("is kept when an example is opened, until its workplace changes", async () => {
     keep("?rent=1500&a=soho");
     await startApp();
