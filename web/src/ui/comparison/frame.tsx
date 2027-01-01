@@ -150,6 +150,7 @@ export function Frame({
                 handlers={handlers}
                 headingActions={headingActions}
                 opensAll={isFullScreen}
+                hasSummary={isFullScreen}
               />
             </KeepNote>
           )}

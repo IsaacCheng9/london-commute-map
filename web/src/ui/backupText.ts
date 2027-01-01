@@ -27,6 +27,8 @@ export interface Loss {
   readonly longerMins?: number;
   /** Which end to drive, if only this way needs a car. The change says so too. */
   readonly drive?: string;
+  /** Minutes that the change says are lost, or 0 if it says nothing. */
+  readonly shownMins?: number;
   /** Whether the timetable may be missing a quicker way. */
   readonly isDoubtful: boolean;
   /** How bad it is, to find the worst: Infinity if nothing else gets there. */
@@ -123,6 +125,8 @@ export function listLosses(
       ...{ without, backup, drive, isDoubtful, rank: lossMins },
       time: `${isDoubtful ? "At most " : ""}${mins} min`,
       change: change.filter(Boolean).join(", "),
+      shownMins:
+        lossMins > 0 ? Math.max(extraMins, lossMins - Math.min(extraMins, 0)) : 0,
       ...(isLonger && { longerMins: extraMins }),
     };
   });

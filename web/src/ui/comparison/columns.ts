@@ -7,9 +7,12 @@ import type { ComparisonPanelViewState } from "./panel";
 
 /**
  * Return the minimum value across at least two valid entries when values
- * differ, so identical ties are not highlighted as a winner.
+ * differ by more than a close gap, so ties are not highlighted as winners.
  */
-export function findBestMin(values: readonly (number | null)[]): number | null {
+export function findBestMin(
+  values: readonly (number | null)[],
+  close = 0,
+): number | null {
   let count = 0;
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
@@ -21,7 +24,7 @@ export function findBestMin(values: readonly (number | null)[]): number | null {
     if (value < min) min = value;
     if (value > max) max = value;
   }
-  if (count < 2 || min >= max) {
+  if (count < 2 || max - min <= close) {
     return null;
   }
   return min;

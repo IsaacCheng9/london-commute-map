@@ -242,10 +242,11 @@ export function listNeighbourhoodRows(
       figures: columns.map(({ exp }) => {
         const crime = exp?.crime;
         if (!crime) return null;
-        const rate = crime.residentialRatePer1k;
+        const rate = crime.residentialRatePer1k.toFixed(1);
         return {
-          value: rate.toFixed(1),
-          rank: rate,
+          value: rate,
+          // Judge what is shown, in whole tenths, as 64.4 - 54.4 isn't quite 10.
+          rank: Math.round(Number(rate) * 10),
           sub: <CrimeRank crime={crime} />,
         };
       }),

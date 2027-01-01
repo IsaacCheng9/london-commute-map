@@ -124,11 +124,14 @@ export function Headings({
   selectedHexId,
   isLoading,
   actions,
+  hasCorner,
 }: {
   readonly columns: readonly Column[];
   readonly selectedHexId: string | null;
   readonly isLoading: boolean;
   readonly actions: HeadingActions;
+  /** Whether the corner names the first rows, which follow at once. */
+  readonly hasCorner: boolean;
 }) {
   return (
     <thead>
@@ -136,10 +139,14 @@ export function Headings({
         <th
           scope="col"
           className="comparison-table__corner"
-          aria-label="Commute"
+          aria-label={hasCorner ? "Commute" : "Figure"}
         >
-          Commute
-          <Explain name="Commute" note={notes.times} />
+          {hasCorner && (
+            <>
+              Commute
+              <Explain name="Commute" note={notes.times} />
+            </>
+          )}
         </th>
         {columns.map((column) => (
           <Heading
