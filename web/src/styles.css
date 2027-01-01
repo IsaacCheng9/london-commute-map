@@ -3264,7 +3264,8 @@ body {
   left: calc(50% + 186px);
   transform: translateX(-50%);
   pointer-events: auto;
-  width: min(620px, calc(100vw - 440px));
+  --widest: 620px;
+  width: min(var(--widest), 100vw - 440px);
   max-height: min(540px, calc(100dvh - 96px));
   display: flex;
   flex-direction: column;
@@ -3303,7 +3304,12 @@ body {
 .comparison-panel--inspector-open .comparison-tray {
   left: calc(50% - 21px);
   transform: translateX(-50%);
-  width: min(620px, calc(100vw - 852px));
+  width: min(var(--widest), 100vw - 852px);
+}
+
+/* Give more than three columns room for most names. */
+.comparison-tray:has(.comparison-table--wide) {
+  --widest: 860px;
 }
 
 .comparison-tray__header {
@@ -3394,6 +3400,7 @@ body {
 }
 
 .comparison-table-wrap {
+  container-type: inline-size;
   overflow-x: auto;
   overflow-y: auto;
   /* Chrome would come back from printing further down the table. On screen,
@@ -3829,11 +3836,12 @@ span:has(+ .school-options-btn) {
   align-items: center;
 }
 
-/* Keep the heading in view while more columns scroll past it. */
+/* Keep the heading and its explanation in view while more columns scroll past
+   them. This is as wide as the part of the table on screen. */
 .comparison-table--wide .comparison-group__head {
   position: sticky;
   left: 8px;
-  width: min(420px, 100vw - 60px);
+  width: calc(100cqi - 16px);
 }
 
 .comparison-group__toggle {
@@ -4120,7 +4128,7 @@ select:focus-visible {
 
   .comparison-panel .comparison-tray {
     left: 50%;
-    width: min(720px, calc(100vw - 32px));
+    width: min(max(var(--widest), 720px), 100vw - 32px);
     max-height: min(max(50dvh - 74px, 320px), 100dvh - 190px);
     transform: translateX(-50%);
   }
@@ -4145,7 +4153,7 @@ select:focus-visible {
 @media (min-width: 1040px) and (max-width: 1639px) and (min-height: 501px) {
   .comparison-panel .comparison-tray {
     left: calc(50% + 194px);
-    width: min(720px, calc(100vw - 420px));
+    width: min(max(var(--widest), 720px), 100vw - 420px);
   }
 }
 
@@ -4988,8 +4996,18 @@ select:focus-visible {
     will-change: transform;
   }
 
+  /* Put the buttons under the title if they would squeeze it. */
   .comparison-tray__header {
+    flex-wrap: wrap;
     touch-action: none;
+  }
+
+  .comparison-tray__heading {
+    flex: 1 1 110px;
+  }
+
+  .comparison-tray__actions {
+    margin-left: auto;
   }
 
   .comparison-tray__close {
@@ -6619,18 +6637,22 @@ select:focus-visible {
     .comparison-tray {
       position: fixed;
       inset: 0;
+      --half: 620px;
       width: auto;
       max-height: none;
       padding: calc(12px + env(safe-area-inset-top, 0px))
-        max(14px + env(safe-area-inset-right, 0px), 50vw - 620px)
+        max(14px + env(safe-area-inset-right, 0px), 50vw - var(--half))
         calc(12px + env(safe-area-inset-bottom, 0px))
-        max(14px + env(safe-area-inset-left, 0px), 50vw - 620px);
+        max(14px + env(safe-area-inset-left, 0px), 50vw - var(--half));
       border: none;
       border-radius: 0;
       background: #fbf9f4;
       transform: none;
     }
 
+    .comparison-tray:has(.comparison-table--wide) {
+      --half: 800px;
+    }
   }
 
   /* Keep the names in view down a table that fills most of the window. */
@@ -6668,6 +6690,10 @@ select:focus-visible {
 
     .comparison-table__corner {
       width: 23%;
+    }
+
+    .comparison-table--wide .comparison-table__corner {
+      width: max(124px, 14%);
     }
 
     .comparison-table__label {
@@ -7011,6 +7037,20 @@ select:focus-visible {
     min-width: min-content;
     box-shadow: none;
     transform: none;
+  }
+
+  /* Let the panel grow to fit a table that is wider than the page. */
+  .comparison-table-wrap {
+    container-type: normal;
+
+    .comparison-group__head {
+      width: auto;
+    }
+
+    /* Use a phone's column widths, or Chrome cuts the tenth column off. */
+    .comparison-table--wide {
+      min-width: calc(98px + var(--comparison-cols) * 92px);
+    }
   }
 
   .shortlist-drawer[data-view="table"] {

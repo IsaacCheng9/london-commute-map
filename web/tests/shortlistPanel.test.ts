@@ -2452,7 +2452,7 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
-  it("disables Export CSV and Copy MD when 0 areas match and triggers export and timed Copy MD feedback when populated", async () => {
+  it("disables Export CSV and Copy list when 0 areas match and triggers export and timed Copy list feedback when populated", async () => {
     vi.useFakeTimers();
     const writeText = vi.fn(async (_text: string) => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });
@@ -2505,12 +2505,12 @@ describe("ShortlistPanel", () => {
       "| Rank | Area | Commute (min) | Rent (GBP/mo) |",
     );
     expect(mdBtn.classList.contains("is-copied")).toBe(true);
-    expect(statusEl.textContent).toBe("Shortlist copied as Markdown.");
+    expect(statusEl.textContent).toBe("Top areas copied as a Markdown table.");
 
     vi.advanceTimersByTime(1000);
     expect(mdBtn.textContent).toBe("Copied");
     vi.advanceTimersByTime(1000);
-    await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy MD"));
+    await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy list"));
     expect(mdBtn.classList.contains("is-copied")).toBe(false);
 
     panel.dispose();
@@ -2541,10 +2541,10 @@ describe("ShortlistPanel", () => {
       // Let React draw whatever that answer led to.
       await new Promise((resolve) => setTimeout(resolve, 20));
       const isAnswered = copy === 1 || order[0] === 1;
-      expect(button.textContent).toBe(isAnswered ? "Copy failed" : "Copy MD");
+      expect(button.textContent).toBe(isAnswered ? "Copy failed" : "Copy list");
     }
     expect(host.querySelector('[role="status"].sr-only')!.textContent).toBe(
-      "Could not copy shortlist to clipboard.",
+      "Could not copy Top areas.",
     );
     panel.dispose();
   });

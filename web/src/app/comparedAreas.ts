@@ -1,8 +1,8 @@
 /** Compare areas and saved flats side by side. */
 import { cellToLatLng } from "h3-js";
 import type { CommuteMapController } from "../map/mapController";
-import { MAX_COMPARED_HEXES } from "../state/appState";
 import { getHomeHex } from "../state/currentHome";
+import { MAX_COMPARED_FLATS } from "../state/flats";
 import {
   createComparisonPanel,
   type ComparisonPanelViewState,
@@ -23,6 +23,7 @@ import { getRouteRequest } from "./routeRequest";
 import type { SavedFlats } from "./savedFlats";
 import { state, type SetState } from "./store";
 import {
+  getMaxCompared,
   isCompactViewport,
   isMobileViewport,
   isOnePanelViewport,
@@ -52,7 +53,7 @@ export interface ComparedAreasNeeds {
   readonly focusChip: PhoneBar["focusChip"];
   readonly savedFlats: Pick<
     SavedFlats,
-    "compare" | "compared" | "openFlat" | "showFlats"
+    "addFlat" | "compare" | "compared" | "openFlat" | "showFlats" | "store"
   >;
   /** The choices and facts that its table shares with the area details. */
   readonly shared: TableHandlers;
@@ -138,6 +139,12 @@ export function createComparedAreas({
       }
     },
     onEditFlat: (flat) => savedFlats.openFlat(flat),
+    onAddFlat: () => {
+      // This covers the search box on phones and in full screen. Saving the
+      // flat opens it again.
+      setComparisonOpen(false);
+      savedFlats.addFlat();
+    },
     onRemoveFlat: (flat) => {
       savedFlats.compare([flat], false);
       savedFlats.showFlats();
@@ -257,7 +264,7 @@ export function createComparedAreas({
       removeComparedHex(h3Index);
       return;
     }
-    if (state.comparedHexIds.length >= MAX_COMPARED_HEXES) {
+    if (state.comparedHexIds.length >= getMaxCompared()) {
       return;
     }
     const prevCount = state.comparedHexIds.length;
@@ -438,10 +445,19 @@ export function createComparedAreas({
   }
 
   function refreshComparisonPanel(): void {
+    const flats = savedFlats.compared;
     const view = getTableView(state.comparedHexIds);
     const visible = countCompared() > 0 && !view.mapPickActive;
     bannerHost.classList.toggle("app-shell--has-comparison", visible);
-    comparisonPanel.update({ ...view, flats: savedFlats.compared });
+    comparisonPanel.update({
+      ...view,
+      flats,
+      // Another would take the oldest flat out once the comparison is full.
+      canAddFlat:
+        flats.length > 0 &&
+        flats.length < MAX_COMPARED_FLATS &&
+        !savedFlats.store.full,
+    });
     shortlistPanel.refreshTable();
     void loadNearestPlaces();
   }

@@ -1,5 +1,4 @@
 /** Work out what the comparison's columns are, and which figure is best. */
-import { MAX_COMPARED_HEXES } from "../../state/appState";
 import { getHomeHex } from "../../state/currentHome";
 import type { Flat } from "../../state/flats";
 import type { HexCommuteCell, HexExplanation } from "../../worker/types";
@@ -47,12 +46,8 @@ function getAreaDisplayName(
   return loading ? "Loading..." : hexId.slice(0, 9);
 }
 
-/** Count the columns, with their limit while they are only areas. */
-export function formatCompareLabel(areas: number, flats: number): string {
-  return flats === 0
-    ? `Compare (${areas}/${MAX_COMPARED_HEXES})`
-    : `Compare (${areas + flats})`;
-}
+export const formatCompareLabel = (columns: number): string =>
+  `Compare (${columns})`;
 
 /** One area or saved flat, with what is known about it so far. */
 export interface Column {

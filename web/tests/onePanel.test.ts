@@ -18,6 +18,12 @@ const EXPAND_QUERY = "(min-width: 1280px)";
 const engine = new LondonDemoEngine();
 const hatfield = engine.getStationHex("hatfield")!;
 const stratford = engine.getStationHex("stratford")!;
+const five = [
+  stratford,
+  ...["brixton", "richmond", "canary_wharf", "clapham_junction"].map(
+    (id) => engine.getStationHex(id)!,
+  ),
+];
 
 const { map, listeners } = vi.hoisted(() => ({
   listeners: new Map<string, (event: unknown) => void>(),
@@ -563,6 +569,52 @@ it("lays the comparison over everything, inside a phone's safe areas", async () 
     expect(rules).toContain(`env(safe-area-inset-${side}, 0px)`);
   }
   expect(rules).toMatch(/thead th \{\s*position: sticky;\s*top: 0;/);
+});
+
+it.each(["phone", "compact", "wide"] as const)(
+  "opens a link with five areas in the %s layout",
+  async (layout) => {
+    phone = layout === "phone";
+    compact = layout === "compact";
+    const query = `?cmp=${five.join(",")}`;
+    await open(query);
+    // A phone waits to be asked, as the table would cover the map.
+    if (phone) el('[data-mobile-chip="compare"]').click();
+    await settle();
+    expect(texts(".comparison-tray .comparison-col__select")).toHaveLength(5);
+    expect(el(".comparison-toggle").textContent).toContain("Compare (5)");
+    expect(window.location.search).toBe(query);
+    // Only a phone hides some of them, so only it has to say how many.
+    expect(el(".comparison-tray__subtitle").textContent!.startsWith("5 areas")).toBe(
+      phone,
+    );
+  },
+);
+
+it("adds up to three areas on a phone, and five in a larger window", async () => {
+  compact = false;
+  await open(`?cmp=${five.slice(0, 3).join(",")}`);
+  el(".comparison-tray__close").click();
+  const button = () => el(".inspector-card__compare") as HTMLButtonElement;
+  await clickArea(five[3]!);
+  expect([button().textContent, button().disabled]).toEqual(["+ Compare", false]);
+  resize("phone");
+  await settle();
+  expect([button().textContent, button().disabled]).toEqual([
+    "Compare is full",
+    true,
+  ]);
+  resize("wide");
+  await settle();
+  button().click();
+  await clickArea(five[4]!);
+  button().click();
+  expect(window.location.search).toContain(`cmp=${five.join(",")}`);
+
+  // Nothing goes when the window gets narrower.
+  resize("phone");
+  await settle();
+  expect(window.location.search).toContain(`cmp=${five.join(",")}`);
 });
 
 it("leaves the comparison open beside area details in a wide window", async () => {
@@ -1719,7 +1771,7 @@ it("charts the expanded Top areas in place of the table", async () => {
 
 it("opens an area from the expanded Top areas, or adds it to the comparison", async () => {
   compact = false;
-  await open("");
+  await open(`?cmp=${five.slice(0, 2).join(",")}`);
   expandTopAreas();
   await settle();
   const tray = el(".comparison-tray");
@@ -1727,20 +1779,20 @@ it("opens an area from the expanded Top areas, or adds it to the comparison", as
   await settle();
   // Stay here to choose more, even though a second area usually opens it.
   expect([isTopExpanded(), tray.hidden]).toEqual([true, true]);
-  expect(el(".comparison-toggle").textContent).toContain("Compare (3/3)");
+  expect(el(".comparison-toggle").textContent).toContain("Compare (5)");
   expect(compareButtons().map((button) => button.textContent)).toEqual([
-    "Pinned \u2713",
-    "Pinned \u2713",
-    "Pinned \u2713",
-    "Compare (3/3)",
-    "Compare (3/3)",
+    "\u2713 Compare",
+    "\u2713 Compare",
+    "\u2713 Compare",
+    "Compare is full",
+    "Compare is full",
   ]);
   expect(compareButtons()[3]!.disabled).toBe(true);
   expect(compareButtons()[0]!.getAttribute("aria-label")).toContain(
     tableNames()[0],
   );
   compareButtons()[0]!.click();
-  expect(el(".comparison-toggle").textContent).toContain("Compare (2/3)");
+  expect(el(".comparison-toggle").textContent).toContain("Compare (4)");
   // Leaving the comparison keeps an area in this table.
   expect(tableNames()).toHaveLength(5);
 

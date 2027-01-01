@@ -530,7 +530,7 @@ describe("what the area details say they show", () => {
 
   it("focuses Close when no more areas can be compared", async () => {
     const { choose, arrive, details, store } = await open();
-    store.setState({ comparedHexIds: ["1", "2", "3"] });
+    store.setState({ comparedHexIds: ["1", "2", "3", "4", "5"] });
     choose(hexA);
     await arrive();
     expect(details.focusCard()).toBe(true);

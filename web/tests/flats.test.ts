@@ -670,10 +670,46 @@ describe("flats in the app", () => {
     fill({ band: "" });
     expect(row("council-tax")).toEqual(before);
     for (const name of ["Mine", "Other"]) {
-      el(`[aria-label="Remove ${name} from comparison"]`).click();
+      el(`[aria-label="Remove ${name} from Compare"]`).click();
     }
     expect(label()).toBe("Council tax (Band D)");
     expect(row("council-tax")).toEqual([before[2]!.replace("Band D", "")]);
+  });
+
+  it("adds another flat from the comparison, once it holds one", async () => {
+    const add = () =>
+      [...document.querySelectorAll<HTMLElement>(".comparison-tray button")].find(
+        ({ textContent }) => textContent === "Add a flat",
+      );
+    store([flatIn(hexA, { name: "Mine" })]);
+    await start(`?cmp=${hexB}`);
+    el(".comparison-toggle").click();
+    await answerAll();
+    add()!.click();
+    // The search box is behind a comparison that fills the window.
+    expect(trayOpen()).toBe(false);
+    expect(document.activeElement).toBe(el(".search-input"));
+    expect(el<HTMLInputElement>(".search-input").placeholder).toContain("flat");
+
+    el(".comparison-toggle").click();
+    el('[aria-label="Remove Mine from Compare"]').click();
+    expect(columns()).toHaveLength(1);
+    expect(add()).toBeUndefined();
+  });
+
+  it.each([
+    ["the list is full", 50, 1],
+    ["five are compared", 5, 5],
+  ])("offers no more flats once %s", async (_, saved, compared) => {
+    store(
+      Array.from({ length: saved }, (_, index) =>
+        flatIn(hexA, { id: `${index}`, compared: index < compared }),
+      ),
+    );
+    await start();
+    el(".comparison-toggle").click();
+    expect(columns()).toHaveLength(compared);
+    expect(text(".comparison-tray__actions")).not.toContain("Add a flat");
   });
 
   it("shows several flats in one area beside a plain one", async () => {
@@ -727,7 +763,7 @@ describe("flats in the app", () => {
     ]);
 
     // Take one off, which keeps it saved.
-    el('[aria-label="Remove Low from comparison"]').click();
+    el('[aria-label="Remove Low from Compare"]').click();
     expect(columns()).toHaveLength(2);
     expect(stored().map(({ compared }) => compared)).toEqual([false, true]);
     el(".comparison-tray__clear").click();
@@ -887,7 +923,7 @@ describe("flats in the app", () => {
     ];
     for (const [type, label] of [
       [".comparison-col__select", "Same (2 of 2)"],
-      [".comparison-col__remove", "Remove Same (2 of 2) from comparison"],
+      [".comparison-col__remove", "Remove Same (2 of 2) from Compare"],
       [".home-link", "Edit Same (2 of 2)"],
     ] as const) {
       expect(buttons(type)[1]!.getAttribute("aria-label")).toBe(label);

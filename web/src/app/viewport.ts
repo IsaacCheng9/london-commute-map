@@ -1,4 +1,8 @@
 /** Tell which layout this window shows, and what is on screen. */
+import {
+  MAX_COMPARED_HEXES,
+  MAX_COMPARED_ON_PHONES,
+} from "../state/appState";
 
 export function isMobileViewport(): boolean {
   if (typeof window === "undefined") {
@@ -28,6 +32,11 @@ export function isOnePanelViewport(): boolean {
 export function getLayout(): "phone" | "compact" | "wide" {
   if (isMobileViewport()) return "phone";
   return isCompactViewport() ? "compact" : "wide";
+}
+
+/** Return how many areas someone can add to the comparison here. */
+export function getMaxCompared(): number {
+  return isMobileViewport() ? MAX_COMPARED_ON_PHONES : MAX_COMPARED_HEXES;
 }
 
 /** Return whether a control is on screen, assuming so in older browsers. */

@@ -35,7 +35,9 @@ import {
   type WeekdayTrip,
 } from "../worker/types";
 
-export const MAX_COMPARED_HEXES = 3;
+export const MAX_COMPARED_HEXES = 5;
+/** What fits across a phone. A link can bring more, which then scroll. */
+export const MAX_COMPARED_ON_PHONES = 3;
 export const MAX_QUICK_TRIP_PLACES = 3;
 export const MAX_QUICK_TRIP_NAME_LENGTH = 30;
 

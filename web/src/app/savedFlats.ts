@@ -107,6 +107,8 @@ export function createSavedFlats({
 
   return {
     store: flatStore,
+    /** Add a flat anywhere, starting with a search for its postcode. */
+    addFlat: (): void => searchForPlace("flat"),
     addFlatIn,
     getFlatsIn,
     get compared(): readonly Flat[] {

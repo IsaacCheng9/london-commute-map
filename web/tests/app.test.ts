@@ -5539,7 +5539,7 @@ describe("station access mode and max access time app wiring", () => {
     );
   });
 
-  it("pins up to 3 areas from the inspector, auto-opens on desktop on 2nd pin, syncs ?cmp=, and clears on Reset", async () => {
+  it("pins areas from the inspector, auto-opens on desktop on 2nd pin, syncs ?cmp=, and clears on Reset", async () => {
     const thirdH3Index = engine.getStationHex("brixton")!;
     const fourthH3Index = engine.getStationHex("richmond")!;
 
@@ -5566,7 +5566,7 @@ describe("station access mode and max access time app wiring", () => {
       requestId: initReq.requestId,
       engineSource: "demo",
     });
-    // Load 4 cells so we can pin 3 and verify the 4th shows disabled Compare (3/3).
+    // Load 4 cells so we can pin 3 and verify that the 4th can still join them.
     await route("demo", [h3Index, secondH3Index, thirdH3Index, fourthH3Index]);
 
     const comparisonPanel = el("#comparison-panel");
@@ -5592,9 +5592,9 @@ describe("station access mode and max access time app wiring", () => {
     const compareBtn1 = el(".inspector-card__compare") as HTMLButtonElement;
     expect(compareBtn1.textContent).toBe("+ Compare");
     compareBtn1.click();
-    expect(el(".inspector-card__compare").textContent).toBe("Pinned \u2713");
+    expect(el(".inspector-card__compare").textContent).toBe("\u2713 Compare");
     expect(comparisonPanel.hidden).toBe(false);
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
     expect(comparisonTray.hidden).toBe(true);
     expect(window.location.search).toContain(`cmp=${h3Index}`);
     // Reused active explanation: zero extra worker calls.
@@ -5616,11 +5616,11 @@ describe("station access mode and max access time app wiring", () => {
       ),
     });
     el(".inspector-card__compare").click();
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2)");
     expect(comparisonTray.hidden).toBe(false);
     expect(window.location.search).toContain(`cmp=${h3Index},${secondH3Index}`);
 
-    // 3. Pin 3rd hex (Brixton), then inspect 4th (Richmond): button disabled Compare (3/3).
+    // 3. Pin 3rd hex (Brixton), then inspect 4th (Richmond), which still has room.
     clickedH3Index = thirdH3Index;
     clickMap();
     const exp3 = next("EXPLAIN_HEX");
@@ -5636,7 +5636,7 @@ describe("station access mode and max access time app wiring", () => {
       ),
     });
     el(".inspector-card__compare").click();
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3)");
 
     clickedH3Index = fourthH3Index;
     clickMap();
@@ -5652,9 +5652,9 @@ describe("station access mode and max access time app wiring", () => {
         exp4.pinB,
       ),
     });
-    const fullBtn = el(".inspector-card__compare") as HTMLButtonElement;
-    expect(fullBtn.textContent).toBe("Compare (3/3)");
-    expect(fullBtn.disabled).toBe(true);
+    const compareBtn4 = el(".inspector-card__compare") as HTMLButtonElement;
+    expect(compareBtn4.textContent).toBe("+ Compare");
+    expect(compareBtn4.disabled).toBe(false);
 
     // Clicking a pinned column header flies to and inspects that hex using cached explanation.
     const colSelects = [
@@ -5773,14 +5773,14 @@ describe("station access mode and max access time app wiring", () => {
     listeners.get("style.load")?.({});
     const initReq = next("INIT");
     await reply({ type: "INIT_READY", requestId: initReq.requestId, engineSource: "demo" });
-    // Note: URL was capped at 3 hexes: [h3Index, unmappedHex, secondH3Index].
-    // Return only [h3Index, secondH3Index] so unmappedHex is pruned cleanly.
+    // Note: the link has more areas than a phone can add, and keeps them all.
+    // Return only [h3Index, secondH3Index] so that the others are pruned.
     await route("demo", [h3Index, secondH3Index]);
 
     // Mobile viewport keeps comparison tray closed even with 2 pinned areas.
     expect(el("#comparison-panel").hidden).toBe(false);
     expect(el("#comparison-tray").hidden).toBe(true);
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2)");
     expect(window.location.search).toBe(`?cmp=${h3Index},${secondH3Index}`);
 
     // First pinned hex resolves; second throws an error and is removed cleanly.
@@ -5806,7 +5806,7 @@ describe("station access mode and max access time app wiring", () => {
       message: "Hex not found",
     });
 
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
     expect(window.location.search).toBe(`?cmp=${h3Index}`);
   });
 
@@ -6398,7 +6398,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(document.activeElement).toBe(el(".inspector-card__close"));
   });
 
-  it("preserves keyboard focus intent when BUSES_READY interrupts an in-flight EXPLAIN_HEX from comparison selection", async () => {
+  it("preserves keyboard focus intent when BUSES_READY interrupts an in-flight EXPLAIN_HEX from Compare selection", async () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
@@ -6739,7 +6739,7 @@ describe("station access mode and max access time app wiring", () => {
     await route("wasm", [h3Index]);
     expect(requests).toHaveLength(0);
     expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
 
     // BUSES_READY delivers the bus-enabled isochrone containing the bus-only pinned hex.
     await reply({ type: "BUSES_READY", available: true });
@@ -6917,7 +6917,13 @@ describe("station access mode and max access time app wiring", () => {
 
   it("re-enables the open inspector Compare button when BUSES_READY(false) prunes a bus-only pin", async () => {
     const busOnlyHex = engine.getStationHex("brixton")!;
-    const fourthHex = engine.getStationHex("richmond")!;
+    const sixthHex = engine.getStationHex("richmond")!;
+    const railHexes = [
+      h3Index,
+      secondH3Index,
+      engine.getStationHex("clapham_junction")!,
+      engine.getStationHex("canary_wharf")!,
+    ];
 
     vi.resetModules();
     requests.length = 0;
@@ -6925,7 +6931,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(
       null,
       "",
-      `/?cmp=${h3Index},${secondH3Index},${busOnlyHex}`,
+      `/?cmp=${railHexes.join(",")},${busOnlyHex}`,
     );
     port = new TestWorker();
     document.body.innerHTML =
@@ -6950,8 +6956,8 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     // Rail isochrone omits busOnlyHex while busesLoading is true.
-    await route("wasm", [h3Index, secondH3Index, fourthHex]);
-    for (const expectedHex of [h3Index, secondH3Index]) {
+    await route("wasm", [...railHexes, sixthHex]);
+    for (const expectedHex of railHexes) {
       const req = next("EXPLAIN_HEX");
       expect(req.h3Index).toBe(expectedHex);
       await reply({
@@ -6967,43 +6973,49 @@ describe("station access mode and max access time app wiring", () => {
       });
     }
 
-    // Inspect the 4th hex while 3 pins are held (1 deferred bus-only pin).
-    clickedH3Index = fourthHex;
+    // Inspect the 6th hex while 5 pins are held (1 deferred bus-only pin).
+    clickedH3Index = sixthHex;
     clickMap();
-    const expFourth = next("EXPLAIN_HEX");
-    expect(expFourth.h3Index).toBe(fourthHex);
+    const expSixth = next("EXPLAIN_HEX");
+    expect(expSixth.h3Index).toBe(sixthHex);
     await reply({
       type: "EXPLAIN_RESULT",
-      requestId: expFourth.requestId,
+      requestId: expSixth.requestId,
       explanation: engine.explainHex(
-        expFourth.h3Index,
-        expFourth.mode,
-        expFourth.trip,
-        expFourth.pinA,
-        expFourth.pinB,
+        expSixth.h3Index,
+        expSixth.mode,
+        expSixth.trip,
+        expSixth.pinA,
+        expSixth.pinB,
       ),
     });
 
     const compareBtnBefore = el(
       ".inspector-card__compare",
     ) as HTMLButtonElement;
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (5)");
     expect(compareBtnBefore.disabled).toBe(true);
-    expect(compareBtnBefore.textContent).toBe("Compare (3/3)");
+    expect(compareBtnBefore.textContent).toBe("Compare is full");
 
     // BUSES_READY(false) prunes busOnlyHex and must re-enable the open inspector Compare button.
     await reply({ type: "BUSES_READY", available: false });
     const compareBtnAfter = el(
       ".inspector-card__compare",
     ) as HTMLButtonElement;
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (4)");
     expect(compareBtnAfter.disabled).toBe(false);
     expect(compareBtnAfter.textContent).toBe("+ Compare");
   });
 
   it("re-enables the open inspector Compare button when unchecking Include buses prunes a bus-only pin", async () => {
     const busOnlyHex = engine.getStationHex("brixton")!;
-    const fourthHex = engine.getStationHex("richmond")!;
+    const sixthHex = engine.getStationHex("richmond")!;
+    const railHexes = [
+      h3Index,
+      secondH3Index,
+      engine.getStationHex("clapham_junction")!,
+      engine.getStationHex("canary_wharf")!,
+    ];
 
     vi.resetModules();
     requests.length = 0;
@@ -7011,7 +7023,7 @@ describe("station access mode and max access time app wiring", () => {
     window.history.replaceState(
       null,
       "",
-      `/?cmp=${h3Index},${secondH3Index},${busOnlyHex}`,
+      `/?cmp=${railHexes.join(",")},${busOnlyHex}`,
     );
     port = new TestWorker();
     document.body.innerHTML =
@@ -7036,8 +7048,8 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     // Rail isochrone omits busOnlyHex while busesLoading is true.
-    await route("wasm", [h3Index, secondH3Index, fourthHex]);
-    for (const expectedHex of [h3Index, secondH3Index]) {
+    await route("wasm", [...railHexes, sixthHex]);
+    for (const expectedHex of railHexes) {
       const req = next("EXPLAIN_HEX");
       expect(req.h3Index).toBe(expectedHex);
       await reply({
@@ -7053,27 +7065,27 @@ describe("station access mode and max access time app wiring", () => {
       });
     }
 
-    // Inspect the 4th hex while 3 pins are held (1 deferred bus-only pin).
-    clickedH3Index = fourthHex;
+    // Inspect the 6th hex while 5 pins are held (1 deferred bus-only pin).
+    clickedH3Index = sixthHex;
     clickMap();
-    const expFourth = next("EXPLAIN_HEX");
-    expect(expFourth.h3Index).toBe(fourthHex);
+    const expSixth = next("EXPLAIN_HEX");
+    expect(expSixth.h3Index).toBe(sixthHex);
     await reply({
       type: "EXPLAIN_RESULT",
-      requestId: expFourth.requestId,
+      requestId: expSixth.requestId,
       explanation: engine.explainHex(
-        expFourth.h3Index,
-        expFourth.mode,
-        expFourth.trip,
-        expFourth.pinA,
-        expFourth.pinB,
+        expSixth.h3Index,
+        expSixth.mode,
+        expSixth.trip,
+        expSixth.pinA,
+        expSixth.pinB,
       ),
     });
 
     const compareBtnBefore = el(
       ".inspector-card__compare",
     ) as HTMLButtonElement;
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (3/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (5)");
     expect(compareBtnBefore.disabled).toBe(true);
 
     // Uncheck Include buses before BUSES_READY arrives: busOnlyHex is pruned and inspector re-enables.
@@ -7083,7 +7095,7 @@ describe("station access mode and max access time app wiring", () => {
     const compareBtnAfter = el(
       ".inspector-card__compare",
     ) as HTMLButtonElement;
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (4)");
     expect(compareBtnAfter.disabled).toBe(false);
     expect(compareBtnAfter.textContent).toBe("+ Compare");
   });
@@ -7280,7 +7292,7 @@ describe("station access mode and max access time app wiring", () => {
       ),
     });
     el(".inspector-card__compare").click();
-    expect(el(".inspector-card__compare").textContent).toBe("Pinned \u2713");
+    expect(el(".inspector-card__compare").textContent).toBe("\u2713 Compare");
     expect(window.location.search).toContain(`cmp=${h3Index}`);
 
     // Clicking Pinned in the inspector unpins Hatfield.
@@ -7323,7 +7335,7 @@ describe("station access mode and max access time app wiring", () => {
     ];
     expect(removeBtns).toHaveLength(2);
     removeBtns[1]!.click();
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
     expect(window.location.search).toBe(`?hex=${secondH3Index}&cmp=${h3Index}`);
     expect(el(".inspector-card__compare").textContent).toBe("+ Compare");
 
@@ -7889,7 +7901,7 @@ describe("station access mode and max access time app wiring", () => {
         ),
       });
     }
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2)");
 
     // Drop an unsupported workplace pin while buses are loading; lookup fails with empty cells.
     el(".pin-drop-btn").click();
@@ -7909,7 +7921,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toContain(
       `cmp=${h3Index},${secondH3Index}`,
     );
-    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2/3)");
+    expect(el(".comparison-toggle__label").textContent).toBe("Compare (2)");
     expect(el("#comparison-panel").hidden).toBe(false);
 
     // Selecting a valid workplace recovers both pins cleanly.
@@ -8004,7 +8016,7 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(
       [...el(".mobile-quick-chips").children].map((chip) => chip.textContent),
-    ).toEqual(["Filters", "Top areas (2)", "Compare (0/3)", "Train & tube lines"]);
+    ).toEqual(["Filters", "Top areas (2)", "Compare (0)", "Train & tube lines"]);
     expect(day.value).toBe("p90");
     expect(colour("commute").classList.contains("is-active")).toBe(true);
     expect(colour("crime").disabled).toBe(true);
@@ -8081,10 +8093,10 @@ describe("station access mode and max access time app wiring", () => {
       document.body.classList.contains("app-shell--mobile-sheet-active"),
     ).toBe(true);
 
-    // Pin Hatfield so Compare (1/3) chip appears cleanly in the top row.
+    // Add the open area, so Compare (1) appears cleanly in the top row.
     el(".inspector-card__compare").click();
     expect(compareChip.hidden).toBe(false);
-    expect(compareChip.textContent).toBe("Compare (1/3)");
+    expect(compareChip.textContent).toBe("Compare (1)");
 
     // 5. Mutual exclusion: tapping Filters closes Inspector; tapping Top areas closes Filters; tapping Compare closes Top areas.
     filtersChip.click();
@@ -9992,7 +10004,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       );
 
       vi.advanceTimersByTime(2000);
-      await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy MD"));
+      await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy list"));
     } finally {
       if (originalCreateObjectURL) {
         Object.defineProperty(URL, "createObjectURL", originalCreateObjectURL);
@@ -10456,7 +10468,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     }
   });
 
-  it("shares the office days and railcard between area details, comparison, Copy MD, link, saved searches, and Reset", async () => {
+  it("shares the office days and railcard between area details, comparison, Copy list, link, saved searches, and Reset", async () => {
     const hexes = [h3Index, secondH3Index];
     window.history.replaceState(
       null,
@@ -10575,7 +10587,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(shown()).toEqual(costs("2 days a week", "40.73", "2,141"));
   });
 
-  it("uses the limit on changes in the comparison, Top areas and Copy MD", async () => {
+  it("uses the limit on changes in the comparison, Top areas and Copy list", async () => {
     const hexes = [h3Index, secondH3Index];
     window.history.replaceState(null, "", `/?changes=1&cmp=${hexes.join(",")}`);
     await import("../src/main");

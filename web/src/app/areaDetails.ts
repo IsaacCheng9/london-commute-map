@@ -5,7 +5,6 @@ import { meetsOtherLimits } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { findSimilarAreas, type SimilarAreas } from "../map/similarAreas";
 import {
-  MAX_COMPARED_HEXES,
   cleanQuickTripName,
   type AppState,
 } from "../state/appState";
@@ -49,7 +48,11 @@ import { getRouteRequest } from "./routeRequest";
 import type { SavedFlats } from "./savedFlats";
 import type { LineStatuses } from "./statusPills";
 import { state, type SetState } from "./store";
-import { isCompactViewport, isMobileViewport } from "./viewport";
+import {
+  getMaxCompared,
+  isCompactViewport,
+  isMobileViewport,
+} from "./viewport";
 
 /** Longer than most details take, so that few areas are drawn twice. */
 const EARLY_DETAILS_MS = 50;
@@ -480,7 +483,7 @@ export function createAreaDetails({
       compare: {
         pinned: state.comparedHexIds.includes(details.h3Index),
         count: state.comparedHexIds.length,
-        max: MAX_COMPARED_HEXES,
+        max: getMaxCompared(),
       },
       limits: getLimits(details.h3Index),
       lineStatuses: getLineStatuses(),

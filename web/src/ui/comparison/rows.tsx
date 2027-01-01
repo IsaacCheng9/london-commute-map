@@ -127,7 +127,7 @@ export function RowGroup({
   /** Leave out a row by putting false in its place. */
   readonly rows: readonly (Row | false)[];
   readonly columns: readonly Column[];
-  /** Start open, and forget it if the reader closes it. */
+  /** Start open, and remember one that is closed only until this goes. */
   readonly opensAll: boolean;
 }) {
   const [isClosedForNow, setClosedForNow] = useState(false);
