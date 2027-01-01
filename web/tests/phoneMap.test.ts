@@ -175,7 +175,7 @@ beforeEach(() => {
     disconnect() {}
   };
   document.body.innerHTML =
-    '<main style="--sheet-top: 108px"><div id="map"></div><aside id="filters"></aside><aside id="sheet" hidden></aside><aside id="comparison"><div class="comparison-tray"></div></aside><div id="key"></div></main>';
+    '<main style="--sheet-top: 108px"><div id="map"></div><aside id="filters"></aside><aside id="sheet" hidden></aside><aside id="list"></aside><aside id="comparison"><div class="comparison-tray"></div></aside><div id="key"></div></main>';
   const el = (id: string) => document.getElementById(id)!;
   Object.defineProperty(el("map"), "clientHeight", { get: () => fake.size[1] });
   Object.defineProperty(sheet(), "offsetHeight", { get: () => sheetHeight });
@@ -189,7 +189,7 @@ beforeEach(() => {
     mapEl: el("map"),
     panelEl: el("filters"),
     inspectorEl: sheet(),
-    shortlistEl: document.createElement("div"),
+    shortlistEl: el("list"),
     comparisonEl: el("comparison"),
     mapKeyEl: el("key"),
     makeWayForDetails: () => {},
@@ -407,5 +407,27 @@ describe("the map above a phone's details", () => {
     close();
     expect(fake.moves).toBe(moves);
     expect(getView()).toEqual({ center: [-0.0925, 51.3755], zoom: 12 });
+  });
+
+  it("shows both workplaces between the list and the details on a computer", () => {
+    windowWidth = 1640;
+    fake.size = [1640, 1000];
+    window.innerWidth = 1640;
+    const place = (element: Element, left: number, right: number) =>
+      (element.getBoundingClientRect = () => new DOMRect(left, 16, right - left, 600));
+    const list = document.querySelector("#list")!;
+    list.innerHTML =
+      '<div class="shortlist-panel--expanded"><div class="shortlist-drawer"></div></div>';
+    place(document.querySelector("#filters")!, 16, 388);
+    place(list.querySelector(".shortlist-drawer")!, 404, 748);
+    place(sheet(), 1194, 1586);
+    choose(EAST_DULWICH);
+    // Richmond would otherwise be under the list, or Canary Wharf the details.
+    setState({ coupleMode: true, pinA: { lat: 51.463, lng: -0.3014, label: "Richmond" } });
+    view.showWorkplaces();
+    for (const { lat, lng } of [state.pinA, state.pinB]) {
+      const [x] = project([lng, lat]);
+      expect(x).toBe(Math.min(Math.max(x, 748), 1194));
+    }
   });
 });
