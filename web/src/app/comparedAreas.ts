@@ -23,7 +23,7 @@ import type { PhoneBar } from "./phoneBar";
 import { withCurrentPlaces } from "./quickTrips";
 import { getRouteRequest } from "./routeRequest";
 import type { SavedFlats } from "./savedFlats";
-import { state, type SetState } from "./store";
+import { state, stopRemembering, type SetState } from "./store";
 import {
   getMaxCompared,
   isCompactViewport,
@@ -236,6 +236,8 @@ export function createComparedAreas({
     if (retained.length === state.comparedHexIds.length) {
       return;
     }
+    // Only the missing buses may reach them.
+    if (state.includeBuses && !state.hasBuses) stopRemembering();
     keepComparedHexes(retained);
   }
 

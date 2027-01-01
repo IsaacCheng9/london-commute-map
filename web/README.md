@@ -304,7 +304,7 @@ Area details list up to three places that save at least £50 a month, such as `N
 
 ### First Visit and Guide
 
-- The opening screen moves the panel's own controls onto itself while it is open, so each choice reaches the map straight away and stays however the screen is closed. A link with any map setting skips it. Its wording is in `src/ui/openingScreen.tsx`.
+- The opening screen moves the panel's own controls onto itself while it is open, so each choice reaches the map straight away and stays however the screen is closed. A link with any map setting skips it, and so does a remembered search. Its wording is in `src/ui/openingScreen.tsx`.
 - The guide behind `About` is in `src/ui/welcomeGuide.tsx`. When a feature changes, check both.
 
 ### Filters and Limits
@@ -363,16 +363,25 @@ Each area is named after the place it is in, such as Walthamstow, wherever the s
 
 Settings that differ from the defaults go into the page's address, and [`urlState.ts`](src/state/urlState.ts) reads and writes them. For example, `?mode=p50&cutoff=45&maxTotal=2000&maxPark=10` shows a typical day, up to 45 minutes and £2,000 a month, within a 10-minute walk of a park. `maxTotal=any` keeps the box for council tax and travel ticked before there is an amount.
 
+- The plain address opens your last search, without its open area, and says `Your last search · Start again` until you press something. It asks for a workplace if there is none, if its workplace has gone, or if storage is blocked. It never plans another workplace first.
+- A search is remembered once you choose its workplace. Someone else's link never replaces yours unless you then choose a workplace, as [`store.ts`](src/app/store.ts) explains.
+- `Start again` keeps the old search until you choose a workplace, and `Reset` forgets it.
+- If a file fails to load, the map drops the settings that need it. The remembered search then stays as it was for the rest of that visit, and so it does in the demo.
+- The example shown when the map can't load changes neither the address nor the remembered search, so `Try the real map` brings both back.
+- An example from About isn't remembered until you change its workplace.
+- A shared link always names its workplace, as a link to the default one would otherwise open the reader's own search. Older links without one still mean King's Cross, and their address stays as it was.
+
 These stay in `localStorage`, and home and flats never go into links, exports or saved searches:
 
 | Key | Holds |
 | --- | --- |
+| `lcm.lastSearch.v1` | The last search |
 | `lcm.savedSearches.v1` | Up to 10 named searches |
 | `lcm.currentHome.v1` | Home and what it costs |
 | `lcm.flats.v1`, `lcm.flatBands.v1` | Saved flats and their council tax bands |
 | `lcm.listingRents.v1` | Rents from an older version, which become flats |
 | `lcm.openSections.v1` | Which sections are open |
-| `lcm.welcomeSeen.v1`, `lcm.areaOpened.v1` | Whether someone has seen the opening screen and opened an area |
+| `lcm.areaOpened.v1` | Whether someone has opened an area |
 
 `Reset` keeps home and flats. Safari can delete all of this after seven days of use without a visit, which is why flats have `Save to a file`.
 

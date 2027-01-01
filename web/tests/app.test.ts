@@ -57,6 +57,9 @@ const getSourceSetData = (id: string) => {
   }
   return fn;
 };
+/** Show Reset as if no search is remembered, as it could forget one. */
+const rememberNothing = () =>
+  vi.spyOn(Storage.prototype, "getItem").mockReturnValue(null);
 /** Every set of areas sent to the map, with the newest last. */
 const drawn: (readonly HexFeatureProperties[])[] = [];
 /** Figures for an area that replace its own, for the hover text. */
@@ -1031,7 +1034,7 @@ describe("application routing and map interactions", () => {
 
   it("syncs control changes to window.location.search via replaceState", async () => {
     const replaceSpy = vi.spyOn(window.history, "replaceState");
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
 
     el(".horizon-pill:first-child").click();
     await route();
@@ -1290,7 +1293,7 @@ describe("application routing and map interactions", () => {
     expect(el("#inspector-card").hidden).toBe(true);
     expect(routeLines()?.features).toEqual([]);
     expect(routeStops()?.features).toEqual([]);
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
 
     // 2. Selecting a postcode outside the loaded hex grid shows an inline note.
     searchInput.value = "SE15 4QN";
@@ -1358,7 +1361,7 @@ describe("application routing and map interactions", () => {
     typeWorkplace("Soho", "B");
     // An empty or unfinished box changes nothing.
     expect(requests).toHaveLength(0);
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     el(".work-field--b .search-result__main").click();
 
     const { payload } = next("COMPUTE_ISOCHRONE");
@@ -1681,7 +1684,7 @@ describe("application routing and map interactions", () => {
     ]);
     expect(bedButtons()[0]!.getAttribute("aria-pressed")).toBe("true");
     expect(rentSliderLabel()).toBe("Max 1-Bed Monthly Rent");
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
 
     // Switch overlay to Rent Band and open inspector on Hatfield.
     overlayRentBtn.click();
@@ -1918,7 +1921,7 @@ describe("application routing and map interactions", () => {
 
       expect(writeText).toHaveBeenCalledTimes(1);
       expect(writeText).toHaveBeenCalledWith(
-        expect.stringContaining("?cutoff=45"),
+        expect.stringContaining("?a=kings_cross&cutoff=45"),
       );
       expect(shareBtn.textContent).toBe("Link copied");
       expect(shareBtn.classList.contains("is-copied")).toBe(true);
@@ -1980,7 +1983,7 @@ describe("application routing and map interactions", () => {
 
   it("enables Reset when settings diverge from defaults and restores defaults while preserving engine metadata", async () => {
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    expect(resetBtn.disabled).toBe(true);
+    rememberNothing();
 
     // Switch to WASM with a custom snapshot notice to verify Reset preserves them.
     chooseOffice("Liverpool Street");
@@ -2110,7 +2113,7 @@ describe("application routing and map interactions", () => {
 
   it("re-disables Reset after clearing selectedHexId via inspector close, Escape, or unmapped URL hex", async () => {
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    expect(resetBtn.disabled).toBe(true);
+    rememberNothing();
 
     // 1. Inspector close button from default state.
     clickMap();
@@ -2168,7 +2171,7 @@ describe("application routing and map interactions", () => {
     await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
     await route();
 
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(startupResetBtn.disabled).toBe(true);
   });
 
@@ -2279,7 +2282,7 @@ describe("application routing and map interactions", () => {
 
   it("re-disables Reset when couple mode is toggled off after picking a non-default Workplace B", async () => {
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    expect(resetBtn.disabled).toBe(true);
+    rememberNothing();
 
     // Enable couple mode and pick a non-default Workplace B (Bank / Monument).
     chooseOffice("Victoria", "B");
@@ -2294,7 +2297,7 @@ describe("application routing and map interactions", () => {
     // Turning couple mode back off hides Workplace B and returns URL/visible controls to defaults.
     removeWorkplace("B");
     await route();
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(resetBtn.disabled).toBe(true);
   });
 
@@ -3878,7 +3881,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(note()).toBe("Drive times didn't load. To try again, tick Drive.");
       expect(parking().hidden).toBe(true);
       expect([box("walk").checked, box("drive").checked]).toEqual([true, false]);
-      expect(window.location.search).toBe("");
+      expect(window.location.search).toBe("?a=kings_cross");
 
       // Trying again works, and still has the price from the link.
       requests.length = 0;
@@ -3930,7 +3933,7 @@ describe("station access mode and max access time app wiring", () => {
       await route("wasm");
       const limit = el("#max-access-slider") as HTMLInputElement;
       for (const [way, search, max, mins] of [
-        ["walk", "", "45", "30"],
+        ["walk", "?a=kings_cross", "45", "30"],
         ["drive", "?access=walk,drive", "45", "30"],
         ["walk", "?access=drive-only", "20", "20"],
         ["drive", "?access=drive-only", "20", "20"],
@@ -3974,7 +3977,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
         ...{ accessMode: "walk", maxAccessMins: 30 },
       });
-      expect(window.location.search).toBe("");
+      expect(window.location.search).toBe("?a=kings_cross");
     });
 
     it("walks from a shared link when the data has no driving", async () => {
@@ -4548,7 +4551,7 @@ describe("station access mode and max access time app wiring", () => {
       await arrive(null);
       expect(features()).toHaveLength(1);
       expect(updating()).toBe(false);
-      expect(window.location.search).toBe("");
+      expect(window.location.search).toBe("?a=kings_cross");
     });
 
     it("draws one aspect at a time, each when it is chosen", async () => {
@@ -4630,7 +4633,7 @@ describe("station access mode and max access time app wiring", () => {
       await answer();
       expect(features()).toHaveLength(1);
       expect(updating()).toBe(false);
-      expect(window.location.search).toBe("");
+      expect(window.location.search).toBe("?a=kings_cross");
     });
 
     it("offers the example if the engine failed partway through a visit", async () => {
@@ -5205,7 +5208,7 @@ describe("station access mode and max access time app wiring", () => {
         ["get", "h3Index"],
         "",
       ]);
-      expect(window.location.search).toBe("");
+      expect(window.location.search).toBe("?a=kings_cross");
     }
   });
 
@@ -5310,7 +5313,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe(`?hex=${secondH3Index}`);
 
     await reply({ type: "BUSES_READY", available: false });
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(el(".bus-toggle").hidden).toBe(true);
     expect(el("#inspector-card").hidden).toBe(true);
     expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
@@ -5457,7 +5460,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe(`?hex=${secondH3Index}`);
 
     await reply({ type: "BUSES_READY", available: false });
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(el(".bus-toggle").hidden).toBe(true);
     expect(el("#inspector-card").hidden).toBe(true);
     expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
@@ -5576,7 +5579,7 @@ describe("station access mode and max access time app wiring", () => {
       hasCrime: false,
     });
 
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     const crimeBtn = el(
       '.map-key__colours button[data-overlay-mode="crime"]',
     ) as HTMLButtonElement;
@@ -8857,6 +8860,7 @@ describe("station access mode and max access time app wiring", () => {
     );
 
     await import("../src/main");
+    rememberNothing();
     const initReq = next("INIT");
     await reply({
       type: "INIT_READY",
@@ -8875,7 +8879,7 @@ describe("station access mode and max access time app wiring", () => {
     const cutoffSlider = el("#cutoff-slider") as HTMLInputElement;
     const rentSlider = el("#rent-slider") as HTMLInputElement;
 
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(resetBtn.disabled).toBe(true);
     expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
 
@@ -8909,7 +8913,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // Clicking Best match omits sort from the URL and disables Reset once all state is back at defaults.
     bestBtn.click();
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     expect(bestBtn.getAttribute("aria-pressed")).toBe("true");
     expect(resetBtn.disabled).toBe(true);
   });
@@ -10027,7 +10031,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     });
     await route("demo", [h3Index, secondH3Index]);
 
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     el(".shortlist-toggle").click();
     const safetyBtn = el(
       '[data-weight-preset="safety"]',
@@ -10926,8 +10930,8 @@ describe("what the map lacks or makes up", () => {
     drawn.length = 0;
     clickedH3Index = h3Index;
     window.localStorage.clear();
-    window.localStorage.setItem("lcm.welcomeSeen.v1", "1");
-    window.history.replaceState(null, "", `/${query}`);
+    // The plain address would ask for a workplace first.
+    window.history.replaceState(null, "", `/${query || "?a=kings_cross"}`);
     document.body.innerHTML =
       '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
     port = new TestWorker();

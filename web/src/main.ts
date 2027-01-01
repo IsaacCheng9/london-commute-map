@@ -19,16 +19,22 @@ import { createSettings } from "./app/settings";
 import { createSheets } from "./app/sheets";
 import { createStartUp } from "./app/startUp";
 import { createStatusPills } from "./app/statusPills";
-import { onStateChange, setState, state } from "./app/store";
+import {
+  isFirstVisit,
+  isRestored,
+  onStateChange,
+  setState,
+  setStateFromData,
+  state,
+  withoutRemembering,
+} from "./app/store";
 import { createTopAreas } from "./app/topAreas";
 import { isCompactViewport, isShown } from "./app/viewport";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
-import { hasUrlState } from "./state/urlState";
 import { createMapKey } from "./ui/mapKey";
 import { setRideSource } from "./ui/trainFrequency";
 import { addWelcomeGuide } from "./ui/welcomeGuide";
-import { hasSeenWelcome } from "./ui/welcomeSeen";
 import { RouterWorkerClient } from "./worker/workerClient";
 
 function requireMountNode(id: string): HTMLElement {
@@ -66,7 +72,7 @@ function bootstrap(): void {
   const { mapController, flyTo, keepPlacesInView } = mapView;
 
   const totals = createMapTotals({
-    setState,
+    setState: setStateFromData,
     workerClient,
     mapController,
     areExtrasLoading: () => startUp.areExtrasLoading(),
@@ -78,7 +84,7 @@ function bootstrap(): void {
   const { refreshTotals, refreshVisualLayers } = totals;
 
   const times = createMapTimes({
-    setState,
+    setState: setStateFromData,
     isRoutingReady: () => startUp.isRoutingReady(),
     workerClient,
     mapController,
@@ -371,6 +377,7 @@ function bootstrap(): void {
     dismissInspectorForMobileSheet,
     addWalking: () => filters.onAccessModeChange("walk,drive"),
     refreshControlPanel,
+    onStartAgain: isRestored ? startAgain : undefined,
   });
   const { closePopovers, refreshStatusPills, topPillsHost } = statusPills;
 
@@ -551,9 +558,15 @@ function bootstrap(): void {
     }
   }
 
+  /** Ask for a workplace, keeping the last search until one is chosen. */
+  function startAgain(): void {
+    withoutRemembering(settings.resetSettings);
+    placeSearch.showOpeningScreen();
+  }
+
   const startUp = createStartUp({
     bannerHost,
-    setState,
+    setState: setStateFromData,
     workerClient,
     mapController,
     areaFacts,
@@ -571,7 +584,7 @@ function bootstrap(): void {
 
   addWelcomeGuide(bannerHost, (example) => {
     shortlistPanel.collapse();
-    applySavedSearch(example);
+    withoutRemembering(() => applySavedSearch(example));
     if (example.opensTopAreas) {
       shortlistPanel.expand();
       // Move focus off About, which the open sheet covers on phones.
@@ -580,10 +593,8 @@ function bootstrap(): void {
         ?.focus();
     }
   });
-  // Open shared links straight on the map they describe.
-  if (!hasUrlState(window.location.search) && !hasSeenWelcome()) {
-    placeSearch.showOpeningScreen();
-  }
+  // Open links and the last search straight on the map they describe.
+  if (isFirstVisit) placeSearch.showOpeningScreen();
 
   void startUp.start();
 }

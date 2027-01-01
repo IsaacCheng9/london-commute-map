@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { COMMUTE_LEGEND_STOPS } from "../map/hexLayer";
 import { focusFirst, showDialog } from "./dialog";
 import { MADE_BY_HTML } from "./madeBy";
-import { rememberWelcomeSeen } from "./welcomeSeen";
 
 export interface WelcomeExample {
   readonly label: string;
@@ -291,7 +290,6 @@ export function addWelcomeGuide(
         labelledBy: "welcome-guide-title",
         describedBy: "welcome-guide-lead",
         closesOutside: true,
-        onClose: rememberWelcomeSeen,
       },
       <Guide
         onClose={close}

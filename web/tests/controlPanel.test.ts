@@ -165,6 +165,8 @@ describe("ControlPanel mobile bottom sheet", () => {
 
   beforeEach(() => {
     vi.stubGlobal("matchMedia", (query: string) => matchWidth(query, 390));
+    // Let the settings alone decide whether there is anything to reset.
+    window.localStorage.clear();
   });
 
   afterEach(() => {

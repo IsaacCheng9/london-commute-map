@@ -6,7 +6,6 @@ import { CommuteAndRent } from "./filters/limits";
 import type { FilterProps } from "./filters/view";
 import { AddWorkplace } from "./filters/workplaces";
 import { WorkplaceField } from "./search/workplaceField";
-import { rememberWelcomeSeen } from "./welcomeSeen";
 
 export type OpeningScreen = ReturnType<typeof showOpeningScreen>;
 
@@ -89,10 +88,10 @@ function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
 }
 
 /**
- * Ask a first-time visitor where they work, while the map loads behind. This
- * shows the filters' own controls, so each choice reaches the map at once and
- * is kept however the screen is closed. The filters leave them out meanwhile,
- * as two copies on the page would share their names.
+ * Ask where someone works before their first search, while the map loads
+ * behind. This shows the filters' own controls, so each choice reaches the map
+ * at once and is kept however the screen is closed. The filters leave them out
+ * meanwhile, as two copies on the page would share their names.
  */
 export function showOpeningScreen(
   { lend }: ControlPanel,
@@ -100,7 +99,6 @@ export function showOpeningScreen(
 ) {
   let filters!: FilterProps;
   let isChosen = false;
-  let isSeen = true;
   /** Go on to the map once the place is known, as its button was pressed. */
   let wantsMap = false;
   let screen: ReturnType<typeof showDialog> | undefined;
@@ -156,7 +154,6 @@ export function showOpeningScreen(
       // The workplaces' boxes close their suggestions on Escape first.
       leavesEscape: true,
       onClose() {
-        if (isSeen) rememberWelcomeSeen();
         takeBack();
         A.leave();
         B.leave();
@@ -176,9 +173,8 @@ export function showOpeningScreen(
   }
 
   return {
-    /** Close without counting as seen, as there is no map to show. */
+    /** Close as there is no map to show, so the next visit asks again. */
     leave(): void {
-      isSeen = false;
       // Forget what was typed now, as browsers report the closing later.
       A.leave();
       B.leave();

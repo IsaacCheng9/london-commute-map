@@ -6,6 +6,7 @@ import { createInitialAppState, type AppState } from "../src/state/appState";
 import {
   URL_STATE_PARAMS,
   hasUrlState,
+  nameSearch,
   parseUrlState,
   serializeUrlState,
   writeUrlState,
@@ -312,17 +313,17 @@ describe("urlState", () => {
     const spy = vi.spyOn(window.history, "replaceState");
 
     // Default state produces an empty query string, matching current location.
-    writeUrlState(createInitialAppState());
+    writeUrlState(serializeUrlState(createInitialAppState()));
     expect(spy).not.toHaveBeenCalled();
 
     const updated = withPatch({
       mode: "p50",
       maxCutoffMins: 40,
     });
-    writeUrlState(updated);
+    writeUrlState(serializeUrlState(updated));
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith(
-      null,
+      { isOwn: false },
       "",
       "/explore?mode=p50&cutoff=40#details",
     );
@@ -331,11 +332,11 @@ describe("urlState", () => {
     expect(window.location.hash).toBe("#details");
 
     // Calling again with identical state is a no-op.
-    writeUrlState(updated);
+    writeUrlState(serializeUrlState(updated));
     expect(spy).toHaveBeenCalledTimes(1);
 
     // Returning to defaults clears the query string while keeping path and hash.
-    writeUrlState(createInitialAppState());
+    writeUrlState(serializeUrlState(createInitialAppState()));
     expect(spy).toHaveBeenCalledTimes(2);
     expect(window.location.pathname).toBe("/explore");
     expect(window.location.search).toBe("");
@@ -352,8 +353,8 @@ describe("urlState", () => {
     });
     const spy = vi.spyOn(window.history, "replaceState");
 
-    writeUrlState(state);
-    writeUrlState(state);
+    writeUrlState(serializeUrlState(state));
+    writeUrlState(serializeUrlState(state));
 
     expect(spy).toHaveBeenCalledTimes(1);
     expect(window.location.search).toBe("?a=51.5138,-0.0984&al=St.%20Paul%27s");
@@ -415,9 +416,18 @@ describe("urlState", () => {
       });
 
     expect(() =>
-      writeUrlState(withPatch({ mode: "scheduled", maxCutoffMins: 45 })),
+      writeUrlState(serializeUrlState(withPatch({ mode: "scheduled", maxCutoffMins: 45 }))),
     ).not.toThrow();
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("names every workplace for a link, and no other default", () => {
+    expect(nameSearch(createInitialAppState())).toBe("?a=kings_cross");
+    const search = nameSearch(withPatch({ maxCutoffMins: 45 }));
+    expect(search).toBe("?a=kings_cross&cutoff=45");
+    expect(nameSearch(parseUrlState(search, createInitialAppState()))).toBe(search);
+    const pinA = hubToPinInput(getOfficeHub("bank_monument"));
+    expect(nameSearch(withPatch({ pinA }))).toBe("?a=bank_monument");
   });
 
   it("serializes non-default commute times as compact HHMM and omits defaults", () => {

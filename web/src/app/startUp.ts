@@ -154,7 +154,13 @@ export function createStartUp({
     // Do this first, or its search would stop waiting for the stations and
     // look online instead.
     leaveOpeningScreen();
-    setState({ cells: [], loading: false, busTimes: undefined });
+    // Then set this, so that nothing that follows changes the address.
+    setState({
+      cells: [],
+      loadFailure: failure,
+      loading: false,
+      busTimes: undefined,
+    });
     hideSelected();
     refreshVisualLayers();
     refreshControlPanel();

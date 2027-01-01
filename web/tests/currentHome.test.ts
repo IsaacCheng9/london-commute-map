@@ -558,7 +558,7 @@ describe("current home in the app", () => {
     expect(document.activeElement).toBe(cost());
     // Only an open section can show it.
     expect(cost().closest("details:not([open])")).toBeNull();
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
     // Adding a place afterwards is a quick trip again.
     el(".quick-trips .pin-drop-btn").click();
     expect(input.placeholder).toBe("Search for a place to add...");
@@ -1014,7 +1014,7 @@ describe("current home in the app", () => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     el(".search-result__main").click();
     expect(readCurrentHome()?.label).toBe("Victoria");
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?a=kings_cross");
   });
 
   it("follows another tab that changes or removes home", async () => {

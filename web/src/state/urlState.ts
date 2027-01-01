@@ -412,7 +412,8 @@ function parseWorkplace(
   return withOfficeWalk(pin ?? base, pin || !params.has(key) ? walk : null);
 }
 
-function parsePin(
+/** Read a preset or a place, or return null for one that has gone. */
+export function parsePin(
   raw: string | null,
   labelRaw: string | null,
 ): PinInput | null {
@@ -865,22 +866,32 @@ export function serializeUrlState(state: AppState): string {
 }
 
 /**
- * Synchronize the browser URL query string using history.replaceState when the
- * serialized state differs from the current query string.
+ * Serialize the state, always naming the workplace. A link to the default one
+ * would otherwise be the plain address, which opens the reader's last search.
  */
-export function writeUrlState(state: AppState): void {
+export function nameSearch(state: AppState): string {
+  const query = serializeUrlState(state);
+  return new URLSearchParams(query).has("a")
+    ? query
+    : `?a=${DEFAULT_STATE.pinA.hubId}${query.replace("?", "&")}`;
+}
+
+/**
+ * Put a query in the browser's address, without adding a step to Back. Mark the
+ * reader's own search, as a reload keeps the mark but a link never has it.
+ */
+export function writeUrlState(nextSearch: string, isOwn = false): void {
   if (typeof window === "undefined" || !window.history?.replaceState) {
     return;
   }
-  // The example drops settings that the real map needs again, such as driving.
-  if (state.loadFailure) return;
-  const nextSearch = serializeUrlState(state);
-  if (nextSearch === window.location.search) {
+  const { state } = window.history;
+  const isMarked = state?.isOwn === true;
+  if (nextSearch === window.location.search && isOwn === isMarked) {
     return;
   }
   const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
   try {
-    window.history.replaceState(null, "", nextUrl);
+    window.history.replaceState({ ...state, isOwn }, "", nextUrl);
   } catch {
     // Ignore history rate limits (e.g. Safari SecurityError) or opaque origins.
   }
