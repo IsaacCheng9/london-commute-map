@@ -1454,9 +1454,11 @@ body {
 
 /* Legend */
 .legend-bar {
-  height: 8px;
+  /* Printing resets heights. */
+  min-height: 8px;
   border-radius: 999px;
   border: 1px solid var(--border-hairline);
+  print-color-adjust: exact;
 }
 
 .legend-labels {
@@ -1490,8 +1492,13 @@ body {
 
 .legend-key__swatch {
   width: 10px;
-  height: 10px;
+  min-height: 10px;
   border: 1px solid;
+  print-color-adjust: exact;
+}
+
+.legend-key__swatch--scale {
+  width: 22px;
 }
 
 .panel-footnote {

@@ -38,7 +38,7 @@ const STEPS = [
     "Choose your workplace.",
     "Search for it, pick a preset or drop a pin. If you see a Filters button, tap it for presets, pins and limits. If there are two of you, add a second workplace below the first and each area shows the longer commute.",
   ],
-  ["Set a time limit and budget.", "Areas over either limit fade."],
+  ["Set a time limit and budget.", "Areas over either limit fade, and a line surrounds the ones that fit."],
   [
     "Click or tap an area.",
     "See the journey step by step, another station that is nearly as quick, another way to go if a line stops, rent and, where available, crime and council tax.",
@@ -112,8 +112,7 @@ function HowToRead() {
       <p>
         Colours show the door-to-door time. Blue is quickest and red is slowest.
         Grey areas have no route within your limits on changes or on getting to
-        a station, or a bad day makes them too late to time. Once you set a
-        budget, areas over it or without a rent figure go grey too.
+        a station, or a bad day makes them too late to time.
       </p>
       <div
         className="legend-bar"

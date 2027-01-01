@@ -26,6 +26,7 @@ import {
 import { isAspect } from "./areaAspects";
 import { ASPECT_SCALES } from "./aspectScales";
 import {
+  FIT_LINE_COLOUR,
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   getHexOutlineColorExpression,
@@ -63,6 +64,8 @@ export interface MapStrip {
 
 const HEX_SOURCE_ID = "commute-hexes";
 const HEX_FILL_LAYER_ID = "commute-hexes-fill";
+/** The line round the areas that fit, as both its source and its layer. */
+const FIT_LINE_ID = "fit-line";
 const TRANSIT_NETWORK_LINES_SOURCE_ID = "transit-network-lines";
 const TRANSIT_NETWORK_STATIONS_SOURCE_ID = "transit-network-stations";
 const TRANSIT_NETWORK_CASING_LAYER_ID = "transit-network-lines-casing";
@@ -556,7 +559,8 @@ export class CommuteMapController {
   private interactionMode: MapInteractionMode = "inspect";
   private overlayMode: MapOverlayMode = "commute";
   private transitLinesVisible = false;
-  private pendingHexes: readonly HexFeatureProperties[] | null = null;
+  private pendingHexes: Parameters<CommuteMapController["setHexData"]> | null =
+    null;
   private pendingRouteOverlay: HexExplanation | null = null;
   private pendingTransitNetwork: TransitNetworkOverlay | null | undefined =
     undefined;
@@ -606,7 +610,7 @@ export class CommuteMapController {
       maxZoom: 15.5,
       attributionControl: false,
     });
-    this.hexShapes = new HexShapes(this.map, HEX_SOURCE_ID);
+    this.hexShapes = new HexShapes(this.map, HEX_SOURCE_ID, FIT_LINE_ID);
     // Safari can run this before the stylesheet applies, when the container is
     // the wrong size. MapLibre skips its first resize notice, so measure again.
     if (document.readyState !== "complete") {
@@ -643,7 +647,7 @@ export class CommuteMapController {
       this.setupHexLayers();
       this.mapReady = true;
       if (this.pendingHexes) {
-        this.setHexData(this.pendingHexes);
+        this.setHexData(...this.pendingHexes);
         this.pendingHexes = null;
       }
       if (this.pendingRouteOverlay) {
@@ -718,17 +722,21 @@ export class CommuteMapController {
     );
   }
 
-  public setHexData(hexes: readonly HexFeatureProperties[]): void {
+  /** Show these areas, with a line round those that fit if asked to. */
+  public setHexData(
+    hexes: readonly HexFeatureProperties[],
+    isOutlined = false,
+  ): void {
     const wasVisible = !this.tooltipEl.hidden;
     this.hideTooltip();
     if (!this.mapReady) {
-      this.pendingHexes = hexes;
+      this.pendingHexes = [hexes, isOutlined];
       return;
     }
     if (wasVisible && this.interactionMode === "inspect") {
       this.map.getCanvas().style.cursor = "";
     }
-    this.hexShapes.update(hexes);
+    this.hexShapes.update(hexes, isOutlined);
     this.applySelectedFilter();
   }
 
@@ -1133,6 +1141,33 @@ export class CommuteMapController {
         "fill-outline-color": getHexOutlineColorExpression(),
         "fill-color-transition": { duration: 280, delay: 0 },
         "fill-opacity-transition": { duration: 240, delay: 0 },
+      },
+    });
+
+    this.map.addSource(FIT_LINE_ID, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+      // Keep every side when zoomed out, as MapLibre drops short lines.
+      tolerance: 0,
+    });
+    addUnderNames({
+      id: FIT_LINE_ID,
+      type: "line",
+      source: FIT_LINE_ID,
+      layout: { "line-cap": "round" },
+      paint: {
+        "line-color": FIT_LINE_COLOUR,
+        "line-width": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          8,
+          0.5,
+          10.5,
+          1.3,
+          13,
+          2,
+        ],
       },
     });
 

@@ -114,18 +114,14 @@ export function describeColour(
       title: `${beds} rent, council tax and travel a month`,
       note: notes.areaTotal,
       stops: TOTAL_LEGEND_STOPS,
-      ...(state.areaLimits.maxTotal === undefined
-        ? { missing: ["Total not known", NO_TOTAL_FILL] }
-        : {}),
+      missing: ["Total not known", NO_TOTAL_FILL],
     },
     crime: {
       title: "Crimes a year for every 1,000 residents",
       note: notes.crime,
       stops: CRIME_LEGEND_STOPS,
       inSteps: true,
-      ...(state.hasCrime && state.maxCrimePer1k !== null
-        ? {}
-        : { missing: ["No crime figure", NO_CRIME_FILL] }),
+      missing: ["No crime figure", NO_CRIME_FILL],
     },
     fragility: {
       title: "Minutes a bad day adds",

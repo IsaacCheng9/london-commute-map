@@ -240,9 +240,9 @@ describe("the answer above an area's figures", () => {
       { medianRent1BedGbp: 0, medianRentGbp: 0 },
       { maxRentGbp: 1400 },
     ],
-    ["Greyed out on the map by your other limits.", {}, { fitsOthers: false }],
+    ["Outside your other limits.", {}, { fitsOthers: false }],
     [
-      "5 min over your 30 min limit on a bad day. \u00a335 over your \u00a31,400 rent limit. Greyed out on the map by your other limits.",
+      "5 min over your 30 min limit on a bad day. \u00a335 over your \u00a31,400 rent limit. Outside your other limits.",
       {},
       { maxCutoffMins: 30, maxRentGbp: 1400, fitsOthers: false },
     ],

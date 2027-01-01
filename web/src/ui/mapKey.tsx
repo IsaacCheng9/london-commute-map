@@ -3,8 +3,8 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { AREA_LIMIT_KEYS, findLimitColumn } from "../map/areaLimits";
 import {
+  FIT_LINE_COLOUR,
   MAX_RENT_UNCAPPED_GBP,
-  RENT_EXCLUDED_FILL,
   UNREACHABLE_FILL,
   type HexFillStyle,
   type MapOverlayMode,
@@ -12,10 +12,15 @@ import {
 } from "../map/hexLayer";
 import type { AppState } from "../state/appState";
 import { readPrivate, savePrivate } from "../state/currentHome";
-import { RELIABILITY_MODES, type ReliabilityMode } from "../worker/types";
+import {
+  RELIABILITY_MODES,
+  defaultMaxAccessMinsFor,
+  type ReliabilityMode,
+} from "../worker/types";
 import { classNames } from "./classNames";
 import { Explain } from "./explain";
 import { dayText } from "./figureInfo";
+import { DEFAULTS } from "./filters/words";
 import {
   MAIN_COLOURS,
   MORE_COLOURS,
@@ -26,7 +31,7 @@ import {
 
 const AREA_OPENED_STORAGE_KEY = "lcm.areaOpened.v1";
 
-/** Return whether any limit greys areas out, ignoring any the data cannot test. */
+/** Return whether any limit but the time is on, if the data can test it. */
 export function hasLimits(state: AppState): boolean {
   const rent = state.maxRentGbp < MAX_RENT_UNCAPPED_GBP;
   const crime = state.hasCrime && state.maxCrimePer1k !== null;
@@ -39,11 +44,21 @@ export function hasLimits(state: AppState): boolean {
   return rent || crime || area;
 }
 
+/** Return whether someone has changed a limit, including any on the route. */
+export const hasChangedLimits = (state: AppState): boolean =>
+  hasLimits(state) ||
+  state.maxCutoffMins !== DEFAULTS.maxCutoffMins ||
+  state.maxChanges !== DEFAULTS.maxChanges ||
+  state.maxAccessMins !== defaultMaxAccessMinsFor(state.accessMode);
+
 /** What the map shows now, which can be behind the settings. */
 interface DrawnMap {
   readonly drawnMode: ReliabilityMode;
   readonly totalsDrawn: boolean;
   readonly lacksFigures: boolean;
+  /** Whether an area has a paler colour, and whether a line goes round some. */
+  readonly hasOutside: boolean;
+  readonly isOutlined: boolean;
 }
 
 interface MapKeyProps {
@@ -115,13 +130,24 @@ function Colours({ state, onColour }: Pick<MapKeyProps, "state" | "onColour">) {
   );
 }
 
-function Swatch({ label, fill }: { label: string; fill: HexFillStyle }) {
-  const { color, outline, opacity } = fill;
+function Swatch({
+  label,
+  fill: { color, outline, opacity },
+  isScale,
+}: {
+  label: string;
+  fill: HexFillStyle;
+  /** Whether it shows every colour, and so needs more room. */
+  isScale?: boolean;
+}) {
   return (
     <span className="legend-key">
       <span
-        className="legend-key__swatch"
-        style={{ backgroundColor: color, borderColor: outline, opacity }}
+        className={classNames(
+          "legend-key__swatch",
+          isScale && "legend-key__swatch--scale",
+        )}
+        style={{ background: color, borderColor: outline, opacity }}
       />
       {label}
     </span>
@@ -161,7 +187,7 @@ function Line({
 function Key({
   state,
   summary,
-  drawn: { drawnMode, totalsDrawn, lacksFigures },
+  drawn: { drawnMode, totalsDrawn, lacksFigures, hasOutside, isOutlined },
   areaOpened,
   onColour,
   onDay,
@@ -176,6 +202,22 @@ function Key({
     lacksFigures,
   );
   const isCommute = colour === "commute";
+  /**
+   * Draw the scale's colours, which can end with how solid they are. Start from
+   * the border, or the first colour would repeat under the far one.
+   */
+  const drawScale = (alpha = "") =>
+    `linear-gradient(90deg, ${stops
+      .map(({ color }, i) =>
+        inSteps
+          ? `${color}${alpha} ${i * 20}% ${i * 20 + 20}%`
+          : `${color}${alpha}`,
+      )
+      .join(", ")}) border-box`;
+  // The scale runs evenly from 15 to 75 minutes.
+  const timeLimit = isCommute
+    ? Math.min(100, ((state.maxCutoffMins - 15) / 60) * 100)
+    : 100;
   const limited = hasLimits(state);
   // A new kind of day, or totals not worked out yet, leave the old colours.
   const waiting =
@@ -207,11 +249,8 @@ function Key({
       <div
         className="legend-bar"
         style={{
-          background: `linear-gradient(90deg, ${stops
-            .map(({ color }, i) =>
-              inSteps ? `${color} ${i * 20}% ${i * 20 + 20}%` : color,
-            )
-            .join(", ")})`,
+          // Fade the times past the limit, as the map does.
+          background: `linear-gradient(90deg, #fff0 ${timeLimit}%, #fffb ${timeLimit}%) border-box, ${drawScale()}`,
         }}
       />
       <div
@@ -225,8 +264,20 @@ function Key({
         {/* Grey also means that a bad day gets people there too late to time. */}
         <Swatch label="No route in time" fill={UNREACHABLE_FILL} />
         {missing && <Swatch label={missing[0]} fill={missing[1]} />}
-        {limited && (
-          <Swatch label="Outside your limits" fill={RENT_EXCLUDED_FILL} />
+        {isOutlined && (
+          <Swatch
+            label="Fits"
+            isScale
+            fill={{ color: drawScale(), outline: FIT_LINE_COLOUR, opacity: 1 }}
+          />
+        )}
+        {hasOutside && (
+          <Swatch
+            label="Outside your limits"
+            isScale
+            // Match OUTSIDE_OPACITY, but with an edge that shows.
+            fill={{ color: drawScale("33"), outline: "#64748b88", opacity: 1 }}
+          />
         )}
         {isCommute && dayText[drawnMode][1]}
       </div>

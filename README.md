@@ -29,7 +29,7 @@ Most commute maps assume that every train runs on time. This one also shows what
   | `Typical day` (P50) | Half of journeys are quicker |
   | `Bad day` (P90) | 9 in 10 journeys are quicker |
 
-- Set the longest commute and highest rent you'd accept. You can also limit total cost, crime, air pollution, and the walk to schools and parks
+- Set the longest commute and highest rent you'd accept. You can also limit total cost, crime, air pollution, and the walk to schools and parks. A dark line surrounds the areas that fit, and the rest turn paler
 - Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, green space, or the walk to parks, schools, supermarkets and gyms. You can also draw the train and tube lines on top
 - Walk, cycle or drive to the station, change your walking speed, limit changes, or avoid buses and dearer high-speed trains
 

@@ -216,9 +216,7 @@ function showHex(
   const hex: HexFeatureProperties = {
     h3Index: HEX_ID,
     activeMins: 42,
-    reachable: true,
-    withinBudget: true,
-    withinAreaLimits: true,
+    fits: true,
     scheduledMins: 30,
     p50Mins: 35,
     p90Mins: 42,
@@ -267,6 +265,7 @@ describe("CommuteMapController attribution and scale controls", () => {
       "https://tiles.example.test/london.pmtiles",
       [
         "commute-hexes-fill",
+        "fit-line",
         "transit-network-lines-casing",
         "transit-network-lines",
         "transit-network-stations",
@@ -283,7 +282,7 @@ describe("CommuteMapController attribution and scale controls", () => {
     expect(Object.fromEntries(mockState.layersAbove)).toEqual(
       Object.fromEntries(under.map((id) => [id, "places-labels"])),
     );
-    expect(mockState.addedLayers.length).toBe(11);
+    expect(mockState.addedLayers.length).toBe(12);
     controller.dispose();
   });
 
@@ -560,7 +559,9 @@ describe("CommuteMapController attribution and scale controls", () => {
     for (const index of [fillIdx, selectedIdx]) {
       expect(mockState.addedLayers[index]!["source-layer"]).toBe("hexes");
     }
-    expect(casingIdx).toBeGreaterThan(fillIdx);
+    const fitLineIdx = layerIds.indexOf("fit-line");
+    expect(fitLineIdx).toBeGreaterThan(fillIdx);
+    expect(casingIdx).toBeGreaterThan(fitLineIdx);
     expect(linesIdx).toBeGreaterThan(casingIdx);
     expect(stationsIdx).toBeGreaterThan(linesIdx);
     expect(selectedIdx).toBeGreaterThan(stationsIdx);

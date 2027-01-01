@@ -121,7 +121,7 @@ function AreaLimitControls({ state, handlers }: FilterProps) {
         {lacks("maxPrimary") && lacks("maxSecondary")
           ? ""
           : `Minimum school rating: ${describeRating(rating)}. Change it beside the school figure in any area's details. `}
-        Areas without a figure are hidden.
+        Areas without a figure are left out.
       </p>
     </div>
   );

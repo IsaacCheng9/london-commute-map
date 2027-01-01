@@ -35,15 +35,20 @@ import { installPopovers, removePopovers } from "./popovers";
 import { moveSlider } from "./moveSlider";
 
 const drawn: (readonly HexFeatureProperties[])[] = [];
+const outlined: (boolean | undefined)[] = [];
 
 vi.mock("../src/map/hexShapes", async (load) => {
   const { HexShapes } =
     await load<typeof import("../src/map/hexShapes")>();
   return {
     HexShapes: class extends HexShapes {
-      override update(hexes: readonly HexFeatureProperties[]) {
+      override update(
+        hexes: readonly HexFeatureProperties[],
+        isOutlined?: boolean,
+      ) {
         drawn.push(hexes);
-        super.update(hexes);
+        outlined.push(isOutlined);
+        super.update(hexes, isOutlined);
       }
     },
   };
@@ -199,10 +204,36 @@ describe("area limits on the map, count and shortlist", () => {
   const allowedAreas = new Set(["89194ad14d3ffff", "89194e699c3ffff"]);
   const options = { mode: "p90", maxCutoffMins: 60, maxRentGbp: 2000, allowedAreas } as const;
 
+  it.each([
+    ["one workplace", null],
+    ["two workplaces", hubToPinInput(getOfficeHub("canary_wharf"))],
+  ])("marks exactly the areas that the count has, with %s", (_, pinB) => {
+    const { cells } = engine.computeIsochrone({
+      requestId: 1,
+      maxCutoffMins: 60,
+      mode: "p90",
+      trip: "morning",
+      pinA: hubToPinInput(getOfficeHub("kings_cross")),
+      pinB,
+    });
+    const crimeLimit = { maxCrimePer1k: 80, hasCrime: true };
+    const limits = { mode: "p90", maxCutoffMins: 45, maxRentGbp: 2000 } as const;
+    const marked = buildHexProperties(cells, { ...limits, ...crimeLimit });
+    // Count each area alone, as the count itself doesn't say which they are.
+    const counted = cells.filter(
+      (cell) =>
+        computeReachabilitySummary([cell], "p90", 45, 2000, "1bed", 80, true)
+          .reachableHexes === 1,
+    );
+    expect(counted.length).toBeGreaterThan(5);
+    expect(
+      marked.filter(({ fits }) => fits).map(({ h3Index }) => h3Index),
+    ).toEqual(counted.map(({ h3Index }) => h3Index));
+  });
+
   it("fades an area over either limit in the same way", () => {
     const features = buildHexProperties(three, options);
-    expect(features.map((f) => f.withinBudget)).toEqual([true, false, false]);
-    expect(features.map((f) => f.withinAreaLimits)).toEqual([true, true, false]);
+    expect(features.map((f) => f.fits)).toEqual([true, false, false]);
   });
 
   it("combines with rent in the count and Top areas, and labels the export", () => {
@@ -333,6 +364,8 @@ describe("area limits in the app", () => {
     select(key).dispatchEvent(new Event("change", { bubbles: true }));
   };
   const settle = () => new Promise((resolve) => setTimeout(resolve));
+  const isInTime = ({ activeMins }: HexFeatureProperties) =>
+    activeMins >= 0 && activeMins <= 60;
   const withLimits = (limits: AreaLimits, key: SchoolKey = "good_any") =>
     findAllowedAreas(figures, limits, key)!;
   /** Check that every drawing with areas in it already applied the limits. */
@@ -341,7 +374,9 @@ describe("area limits in the app", () => {
     expect(draws.length).toBeGreaterThan(0);
     for (const hexes of draws) {
       for (const properties of hexes) {
-        expect(properties.withinBudget).toBe(areas.has(properties.h3Index));
+        expect(properties.fits).toBe(
+          isInTime(properties) && areas.has(properties.h3Index),
+        );
       }
     }
   };
@@ -431,7 +466,9 @@ describe("area limits in the app", () => {
     expect(el(".legend-keys").textContent).toContain("Outside your limits");
     const areas = withLimits({ maxNo2: 18 });
     for (const properties of drawn.at(-1)!) {
-      expect(properties.withinBudget).toBe(areas.has(properties.h3Index));
+      expect(properties.fits).toBe(
+          isInTime(properties) && areas.has(properties.h3Index),
+        );
     }
 
     el(".header-action-btn--reset").click();
@@ -542,14 +579,47 @@ describe("area limits in the app", () => {
     const note = () => el(".area-limits .snap-caption").textContent;
     expect(placeholder("maxPrimary")).toBe("Limit not available");
     expect(placeholder("maxSecondary")).toBe("Not available");
-    expect(el(".legend-keys").textContent).not.toContain("Outside");
+    expect(el(".legend-keys").textContent).not.toContain("Fits");
     expect(marker()).toBe("");
     expect(note()).not.toContain("school");
-    expect(note()).toBe("Areas without a figure are hidden.");
+    expect(note()).toBe("Areas without a figure are left out.");
 
     choose("maxPark", "10");
-    expect(el(".legend-keys").textContent).toContain("Outside your limits");
+    expect(el(".legend-keys").textContent).toContain("Fits");
     expect(marker()).toBe("Limits on");
+  });
+
+  it.each([
+    "?cutoff=45",
+    "?rent=1500",
+    "?maxTotal=1750",
+    "?maxCrime=80",
+    "?changes=1",
+    "?walk=10",
+    "?a=bank&couple=1&b=victoria&cutoff=45&rent=1500",
+  ])("outlines the areas it counts when a link has %s", async (search) => {
+    await start(search);
+    expect(outlined.at(-1)).toBe(true);
+    const fitting = drawn.at(-1)!.filter(({ fits }) => fits);
+    expect(fitting.length).toBeGreaterThan(0);
+    expect(count()).toBe(fitting.length.toLocaleString("en-GB"));
+    expect(el(".legend-keys").textContent).toContain("FitsOutside your limits");
+  });
+
+  it("outlines nothing until a limit changes, nor once it is back", async () => {
+    await start("?a=bank");
+    const keys = () => el(".legend-keys").textContent;
+    expect(outlined.at(-1)).toBe(false);
+    expect(keys()).not.toContain("Fits");
+    expect(keys()).toContain("Outside your limits");
+    const slider = el<HTMLInputElement>("#cutoff-slider");
+    moveSlider(slider, 45);
+    await settle();
+    expect(outlined.at(-1)).toBe(true);
+    moveSlider(slider, 60);
+    await settle();
+    expect(outlined.at(-1)).toBe(false);
+    expect(keys()).not.toContain("Fits");
   });
 
   it("keeps the school rating note while one school limit is available", async () => {
@@ -567,7 +637,7 @@ describe("area limits in the app", () => {
     await start("", withoutParks);
     expect(select("maxPark").disabled).toBe(true);
     const note = el(".area-limits .snap-caption").textContent;
-    expect(note).toContain("Areas without a figure are hidden.");
+    expect(note).toContain("Areas without a figure are left out.");
     expect(note).not.toContain("parks");
   });
 
@@ -585,7 +655,7 @@ describe("area limits in the app", () => {
     expect(document.querySelector(".area-limits select")).toBeNull();
     // Keep the limit in the link, since a later visit may have the data.
     expect(window.location.search).toBe("?maxPark=10");
-    expect(el(".legend-keys").textContent).not.toContain("Outside");
+    expect(el(".legend-keys").textContent).not.toContain("Fits");
   });
 
   /** Work out totals apart from the app, for the default workplace. */
@@ -636,10 +706,12 @@ describe("area limits in the app", () => {
     for (const properties of features) {
       const total = totals.get(properties.h3Index);
       expect(properties.totalGbp).toBe(total ?? 0);
-      expect(properties.withinBudget).toBe((total ?? Infinity) <= 1750);
+      expect(properties.fits).toBe(
+        isInTime(properties) && (total ?? Infinity) <= 1750,
+      );
     }
     const reachable = features.filter(
-      (hex) => hex.withinBudget && hex.reachable,
+      ({ fits }) => fits,
     );
     expect(count()).toBe(`${reachable.length}`);
     expect(reachable.length).toBeGreaterThan(0);
@@ -659,7 +731,7 @@ describe("area limits in the app", () => {
 
     const totals = totalsFor(5, "1bed");
     const counts = () => {
-      const shown = drawn.at(-1)!.filter((hex) => hex.reachable && hex.withinBudget);
+      const shown = drawn.at(-1)!.filter(({ fits }) => fits);
       const priced = shown.filter((hex) => totals.has(hex.h3Index)).length;
       return `${priced.toLocaleString("en-GB")} areas shown. ${shown.length - priced} left out`;
     };
@@ -768,7 +840,7 @@ describe("area limits in the app", () => {
     await start(`?hex=${hex}&overlay=total&maxTotal=1750`);
     const properties = () => drawn.at(-1)!;
     expect(properties().some(({ totalGbp }) => totalGbp > 0)).toBe(true);
-    expect(properties().some(({ withinBudget }) => !withinBudget)).toBe(true);
+    expect(properties().some((hex) => isInTime(hex) && !hex.fits)).toBe(true);
 
     vi.useFakeTimers();
     const late: WorkerResponse[] = [];
@@ -789,7 +861,7 @@ describe("area limits in the app", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(late).toHaveLength(2);
     expect(properties().every(({ totalGbp }) => totalGbp === -1)).toBe(true);
-    expect(properties().every(({ withinBudget }) => withinBudget)).toBe(true);
+    expect(properties().every((hex) => hex.fits === isInTime(hex))).toBe(true);
     expect(legend()).toContain("Time to King's Cross");
 
     held = null;
@@ -827,7 +899,9 @@ describe("area limits in the app", () => {
       for (const properties of drawn[0]!) {
         const total = totals.get(properties.h3Index);
         expect(properties.totalGbp).toBe(total ?? 0);
-        expect(properties.withinBudget).toBe((total ?? Infinity) <= 1750);
+        expect(properties.fits).toBe(
+        isInTime(properties) && (total ?? Infinity) <= 1750,
+      );
       }
     }
   });
@@ -988,7 +1062,7 @@ describe("area limits in the app", () => {
     expect(shown).toEqual([...shown].sort((a, b) => a - b));
     expect(shown[0]).toBe(
       Math.min(...drawn.at(-1)!
-        .filter((p) => p.reachable && p.totalGbp > 0)
+        .filter((p) => p.fits && p.totalGbp > 0)
         .map((p) => p.totalGbp)),
     );
   });
@@ -1078,7 +1152,9 @@ describe("area limits in the app", () => {
       for (const properties of hexes) {
         const total = totals.get(properties.h3Index);
         expect(properties.totalGbp).toBe(total ?? 0);
-        expect(properties.withinBudget).toBe((total ?? Infinity) <= 1750);
+        expect(properties.fits).toBe(
+        isInTime(properties) && (total ?? Infinity) <= 1750,
+      );
       }
     }
     expect(count()).toBe(before);
@@ -1251,7 +1327,7 @@ describe("area limits in the app", () => {
     late.forEach(receive);
     await settle();
     expect(totalsFor(5, "1bed").get(hex)).toBeGreaterThan(1750);
-    expect(limits()).toBe("Greyed out on the map by your other limits.");
+    expect(limits()).toBe("Outside your other limits.");
   });
 
   it.each([

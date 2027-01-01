@@ -1,5 +1,8 @@
 import { cellToBoundary } from "h3-js";
-import maplibregl, { type Map as MapLibreMap } from "maplibre-gl";
+import maplibregl, {
+  type GeoJSONSource,
+  type Map as MapLibreMap,
+} from "maplibre-gl";
 import { HEX_COLOUR_KEYS, type HexFeatureProperties } from "./hexLayer";
 import { HEX_TILE_LAYER, HEX_TILES_PROTOCOL, RING_LENGTH } from "./hexTiles";
 import type { HexTileRequest } from "./hexTileWorker";
@@ -21,10 +24,15 @@ export class HexShapes {
   private loaded = 0;
   private shown: ReadonlyMap<string, HexFeatureProperties> = new Map();
   private readonly worker = new HexTileWorker();
+  /** The numbers of the areas to draw a line round. */
+  private outlined: readonly number[] = [];
+  private linesAsked = 0;
+  private lastLine = 0;
 
   constructor(
     private readonly map: MapLibreMap,
     private readonly sourceId: string,
+    private readonly lineSourceId: string,
   ) {
     maplibregl.addProtocol(HEX_TILES_PROTOCOL, ({ url }) => this.getTile(url));
   }
@@ -34,15 +42,25 @@ export class HexShapes {
     return this.shown.get(h3Index as string);
   }
 
-  /** Show these areas alone, loading only the shapes not yet on the map. */
-  update(hexes: readonly HexFeatureProperties[]): void {
+  /**
+   * Show these areas alone, loading only the shapes not yet on the map. Draw a
+   * line round those that fit the limits if asked to.
+   */
+  update(hexes: readonly HexFeatureProperties[], isOutlined = false): void {
     for (const { h3Index } of hexes) {
       if (!this.ids.has(h3Index)) this.ids.set(h3Index, this.ids.size);
     }
+    const hadLine = this.outlined.length > 0;
+    this.outlined = isOutlined
+      ? hexes.flatMap(({ h3Index, fits }) =>
+          fits ? this.ids.get(h3Index)! : [],
+        )
+      : [];
     const before = this.shown;
     this.shown = new Map(hexes.map((hex) => [hex.h3Index, hex]));
     this.loadShapes();
     this.sendChanges(before);
+    if (isOutlined || hadLine) void this.drawLine();
   }
 
   /**
@@ -53,6 +71,7 @@ export class HexShapes {
   restore(): void {
     this.loadShapes();
     this.sendChanges(new Map());
+    void this.drawLine();
   }
 
   private loadShapes(): void {
@@ -60,7 +79,10 @@ export class HexShapes {
     if (this.loaded === this.ids.size) return;
     // A tile still on its way would keep its old shapes for good, so wait.
     if (!this.map.isSourceLoaded(this.sourceId)) {
-      this.map.once("render", () => this.loadShapes());
+      this.map.once("render", () => {
+        this.loadShapes();
+        void this.drawLine();
+      });
       return;
     }
     const h3Indexes = [...this.ids.keys()].slice(this.loaded);
@@ -77,14 +99,35 @@ export class HexShapes {
     this.map.triggerRepaint();
   }
 
-  private getTile(url: string): Promise<{ data: Uint8Array }> {
+  /** Have the worker find the line, as doing it here would slow each step. */
+  private async drawLine(): Promise<void> {
+    // Wait for every shape to load, which draws the line again.
+    if (this.loaded < this.ids.size) return;
+    const turn = ++this.linesAsked;
+    const coordinates = await this.fetch<number[][][]>({
+      outlined: this.outlined,
+    });
+    // Never go back to an older line, if the answers come out of order.
+    if (turn < this.lastLine) return;
+    this.lastLine = turn;
+    this.map
+      .getSource<GeoJSONSource>(this.lineSourceId)
+      ?.setData({ type: "MultiLineString", coordinates });
+  }
+
+  private async getTile(url: string): Promise<{ data: Uint8Array }> {
     const [z, x, y] = url.split("/").slice(-3).map(Number);
+    return { data: await this.fetch({ z: z!, x: x!, y: y! }) };
+  }
+
+  /** Ask the worker for something, and wait for the answer. */
+  private fetch<T>(request: HexTileRequest): Promise<T> {
     const { port1, port2 } = new MessageChannel();
-    this.ask({ z: z!, x: x!, y: y! }, [port2]);
+    this.ask(request, [port2]);
     return new Promise((resolve) => {
-      port1.onmessage = ({ data }: MessageEvent<Uint8Array>) => {
+      port1.onmessage = ({ data }: MessageEvent<T>) => {
         port1.close();
-        resolve({ data });
+        resolve(data);
       };
     });
   }
