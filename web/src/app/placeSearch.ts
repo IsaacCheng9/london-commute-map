@@ -196,6 +196,8 @@ export function createPlaceSearch({
     showOpeningScreen(): void {
       openingScreen = showOpeningScreen(controlPanel, () => {
         openingScreen = undefined;
+        // Reset can now forget the search.
+        refreshControlPanel();
       });
     },
   };

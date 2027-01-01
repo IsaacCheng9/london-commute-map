@@ -24,6 +24,7 @@ import {
   isRestored,
   onStateChange,
   setState,
+  setStateFromData,
   state,
   withoutRemembering,
 } from "./app/store";
@@ -71,7 +72,7 @@ function bootstrap(): void {
   const { mapController, flyTo, keepPlacesInView } = mapView;
 
   const totals = createMapTotals({
-    setState,
+    setState: setStateFromData,
     workerClient,
     mapController,
     areExtrasLoading: () => startUp.areExtrasLoading(),
@@ -83,7 +84,7 @@ function bootstrap(): void {
   const { refreshTotals, refreshVisualLayers } = totals;
 
   const times = createMapTimes({
-    setState,
+    setState: setStateFromData,
     isRoutingReady: () => startUp.isRoutingReady(),
     workerClient,
     mapController,
@@ -565,7 +566,7 @@ function bootstrap(): void {
 
   const startUp = createStartUp({
     bannerHost,
-    setState,
+    setState: setStateFromData,
     workerClient,
     mapController,
     areaFacts,
@@ -583,7 +584,7 @@ function bootstrap(): void {
 
   addWelcomeGuide(bannerHost, (example) => {
     shortlistPanel.collapse();
-    applySavedSearch(example);
+    withoutRemembering(() => applySavedSearch(example));
     if (example.opensTopAreas) {
       shortlistPanel.expand();
       // Move focus off About, which the open sheet covers on phones.

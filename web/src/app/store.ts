@@ -72,37 +72,51 @@ export let state: AppState = {
 /** Describe the search, without the open area, as that would hide the map. */
 const describeSearch = () => nameSearch({ ...state, selectedHexId: null });
 
+/** Whether the map lacks data, so that saving could lose the real search. */
+let isIncomplete = false;
+
 /**
  * Whether the reader chose this search, so that it is remembered. A friend's
- * link isn't, until its workplace changes. Reloading the page is not a link.
+ * link isn't, until its workplace changes. Reloading the page is not a link,
+ * even if another tab has since kept its own, so the address carries a mark.
  */
-let isOwn = isRestored || describeSearch() === lastSearch;
-if (isRestored) writeAddress();
+let isOwn =
+  isRestored ||
+  describeSearch() === lastSearch ||
+  window.history.state?.isOwn === true;
+if (isOwn) writeAddress();
 
 /** Show the search, but leave a reload to ask for a workplace never chosen. */
 function writeAddress(): void {
   // The example drops settings that the real map needs again, such as driving.
   if (state.loadFailure) return;
   const query = serializeUrlState(state);
-  writeUrlState(query || isLink || isOwn ? nameSearch(state) : "");
+  const search = query || isLink || isOwn ? nameSearch(state) : "";
+  writeUrlState(search, isOwn && !isIncomplete);
 }
 
 /** Remember this search from now on, as the reader has chosen it. */
 function rememberSearch(): void {
   isOwn = true;
-  if (!state.loadFailure) saveLastSearch(describeSearch());
+  if (!isIncomplete && !state.loadFailure) saveLastSearch(describeSearch());
   writeAddress();
 }
 
-let isResetting = false;
+/** Keep the remembered search as it is for the rest of this visit. */
+export function stopRemembering(): void {
+  isIncomplete = true;
+}
 
-/** Reset the search, without that replacing the one remembered. */
-export function withoutRemembering(reset: () => void): void {
+let isReplacing = false;
+
+/** Replace every setting, but remember none until a workplace is chosen. */
+export function withoutRemembering(replace: () => void): void {
   isOwn = false;
   isLink = false;
-  isResetting = true;
-  reset();
-  isResetting = false;
+  isIncomplete = false;
+  isReplacing = true;
+  replace();
+  isReplacing = false;
 }
 
 /**
@@ -139,8 +153,19 @@ export function setState(patch: Partial<AppState>): void {
   }
   if (URL_SYNCED_KEYS.some((key) => key in patch)) {
     const isChosen = ["pinA", "pinB", "coupleMode"].some((key) => key in patch);
-    if (isOwn || (isChosen && !isResetting)) rememberSearch();
+    if (isOwn || (isChosen && !isReplacing)) rememberSearch();
     else writeAddress();
   }
   onChange(patch, previous);
+}
+
+/**
+ * Change what follows from the data. Keep the remembered search as it is once
+ * that drops a setting, or shows the demo, as the next visit may have the files.
+ */
+export function setStateFromData(patch: Partial<AppState>): void {
+  const before = describeSearch();
+  const after = nameSearch({ ...state, ...patch, selectedHexId: null });
+  if (patch.engineSource === "demo" || after !== before) stopRemembering();
+  setState(patch);
 }

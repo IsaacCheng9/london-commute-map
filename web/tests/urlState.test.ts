@@ -323,7 +323,7 @@ describe("urlState", () => {
     writeUrlState(serializeUrlState(updated));
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith(
-      null,
+      { isOwn: false },
       "",
       "/explore?mode=p50&cutoff=40#details",
     );

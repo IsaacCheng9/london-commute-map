@@ -57,6 +57,9 @@ const getSourceSetData = (id: string) => {
   }
   return fn;
 };
+/** Show Reset as if no search is remembered, as it could forget one. */
+const rememberNothing = () =>
+  vi.spyOn(Storage.prototype, "getItem").mockReturnValue(null);
 /** Every set of areas sent to the map, with the newest last. */
 const drawn: (readonly HexFeatureProperties[])[] = [];
 /** Figures for an area that replace its own, for the hover text. */
@@ -1982,7 +1985,7 @@ describe("application routing and map interactions", () => {
 
   it("enables Reset when settings diverge from defaults and restores defaults while preserving engine metadata", async () => {
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    expect(resetBtn.disabled).toBe(true);
+    rememberNothing();
 
     // Switch to WASM with a custom snapshot notice to verify Reset preserves them.
     chooseOffice("Liverpool Street");
@@ -2112,7 +2115,7 @@ describe("application routing and map interactions", () => {
 
   it("re-disables Reset after clearing selectedHexId via inspector close, Escape, or unmapped URL hex", async () => {
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    expect(resetBtn.disabled).toBe(true);
+    rememberNothing();
 
     // 1. Inspector close button from default state.
     clickMap();
@@ -2281,7 +2284,7 @@ describe("application routing and map interactions", () => {
 
   it("re-disables Reset when couple mode is toggled off after picking a non-default Workplace B", async () => {
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    expect(resetBtn.disabled).toBe(true);
+    rememberNothing();
 
     // Enable couple mode and pick a non-default Workplace B (Bank / Monument).
     chooseOffice("Victoria", "B");
@@ -8859,6 +8862,7 @@ describe("station access mode and max access time app wiring", () => {
     );
 
     await import("../src/main");
+    rememberNothing();
     const initReq = next("INIT");
     await reply({
       type: "INIT_READY",

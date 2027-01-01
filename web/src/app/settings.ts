@@ -13,7 +13,7 @@ import {
   type SchoolKey,
 } from "../worker/types";
 import { withoutMissingFigures } from "./missingFigures";
-import { state, type SetState } from "./store";
+import { state, stopRemembering, type SetState } from "./store";
 import { isMobileViewport } from "./viewport";
 
 export interface SettingsNeeds {
@@ -86,7 +86,11 @@ export function createSettings({
       setQuickTripPlaces(parsed.quickTripPlaces);
       return;
     }
-    const shown = withoutMissingFigures(parsed, state);
+    const shown = {
+      ...chooseAccess(parsed, state),
+      ...withoutMissingFigures(parsed, state),
+    };
+    if (serializeUrlState({ ...parsed, ...shown }) !== target) stopRemembering();
     const comparisonOpen =
       parsed.comparedHexIds.length >= 2 && !isMobileViewport();
 
@@ -106,7 +110,6 @@ export function createSettings({
       morningArriveMins: parsed.morningArriveMins,
       eveningDepartMins: parsed.eveningDepartMins,
       maxCutoffMins: parsed.maxCutoffMins,
-      ...chooseAccess(parsed, state),
       drivesFailed: false,
       walkSpeed: parsed.walkSpeed,
       maxChanges: parsed.maxChanges,

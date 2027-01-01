@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { AppState } from "../../state/appState";
+import { readLastSearch } from "../../state/lastSearch";
 import { classNames } from "../classNames";
 import { formatDefaultSavedSearchName } from "../savedSearches";
 import { hasNonDefaultState } from "./changed";
@@ -40,7 +41,10 @@ function useShareLink(onShareLink: ControlPanelHandlers["onShareLink"]) {
 function Actions({ state, handlers, menu }: HeaderProps) {
   const { result, share } = useShareLink(handlers.onShareLink);
   const [label, status] = SHARE_WORDS[result];
-  const canReset = hasNonDefaultState(state) || state.drivesFailed;
+  const canReset =
+    hasNonDefaultState(state) ||
+    state.drivesFailed ||
+    readLastSearch() !== null;
   return (
     <div className="header-actions">
       <SavedButton menu={menu} />

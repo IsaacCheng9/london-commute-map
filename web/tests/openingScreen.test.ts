@@ -77,16 +77,51 @@ const asked = () =>
   requests.flatMap((request) =>
     request.type === "COMPUTE_ISOCHRONE" ? [request.payload.pinA.label] : [],
   );
+const reply = (data: WorkerResponse) =>
+  port.dispatchEvent(new MessageEvent("message", { data }));
+type Ready = Partial<Extract<WorkerResponse, { type: "INIT_READY" }>>;
+const engine = new LondonDemoEngine();
+/** Every file that a search can need. */
+const allFiles: Ready = {
+  engineSource: "wasm",
+  hasBuses: true,
+  hasCrime: true,
+  hasCycles: true,
+  hasDrives: true,
+  areaFigures: engine.getAreaFigures(),
+};
 /** Say that the engine is ready, so that the first map is asked for. */
-async function finishLoading(): Promise<void> {
+async function finishLoading(ready: Ready = {}): Promise<void> {
   const init = requests.find(({ type }) => type === "INIT")!;
-  const data: WorkerResponse = {
+  reply({
     type: "INIT_READY",
     requestId: (init as { requestId: number }).requestId,
     engineSource: "demo",
-  };
-  port.dispatchEvent(new MessageEvent("message", { data }));
+    ...ready,
+  });
   await vi.waitFor(() => expect(asked()).not.toHaveLength(0));
+}
+/** Answer the latest search with a map of no areas or a few, or fail it. */
+async function finishMap(
+  engineSource: "demo" | "wasm",
+  hasFailed = false,
+  count = 0,
+): Promise<void> {
+  const request = requests
+    .filter(({ type }) => type === "COMPUTE_ISOCHRONE")
+    .at(-1) as Extract<WorkerRequest, { type: "COMPUTE_ISOCHRONE" }>;
+  const { requestId, mode, pinA } = request.payload;
+  const cells = engine.computeIsochrone(request.payload).cells.slice(0, count);
+  const payload = { requestId, mode, cells, computeMs: 1, pinB: null };
+  reply(
+    hasFailed
+      ? { type: "ERROR", requestId, message: "HTTP 503" }
+      : {
+          type: "ISOCHRONE_RESULT",
+          payload: { ...payload, pinA: pinA as never, engineSource },
+        },
+  );
+  await new Promise((resolve) => setTimeout(resolve));
 }
 
 /** Say that the map's data didn't load. */
@@ -110,7 +145,7 @@ async function drawMap(): Promise<void> {
   const data: WorkerResponse = {
     type: "ISOCHRONE_RESULT",
     payload: {
-      ...new LondonDemoEngine().computeIsochrone(payload),
+      ...engine.computeIsochrone(payload),
       engineSource: "demo",
     },
   };
@@ -118,9 +153,11 @@ async function drawMap(): Promise<void> {
   await Promise.resolve();
 }
 
-async function startApp(url = "/"): Promise<void> {
+/** Open the page afresh, or reload it, which keeps the entry's own state. */
+async function startApp(url = "/", isReload = false): Promise<void> {
   vi.resetModules();
-  window.history.replaceState(null, "", url);
+  const entry = isReload ? window.history.state : null;
+  window.history.replaceState(entry, "", url);
   document.body.innerHTML =
     '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
   await import("../src/main");
@@ -672,7 +709,7 @@ describe("last search", () => {
     keep("?rent=1500&a=bank_monument");
     await startApp(url);
     expect(line()).toBeNull();
-    await finishLoading();
+    await finishLoading(allFiles);
     expect(asked()).toEqual([workplace]);
     slide("#cutoff-slider", 40);
     expect(kept()).toBe("?rent=1500&a=bank_monument");
@@ -697,10 +734,128 @@ describe("last search", () => {
 
   it("is a friend's search once its workplace is chosen again", async () => {
     await startApp("/?a=kings_cross&cutoff=45");
-    await finishLoading();
+    await finishLoading(allFiles);
     chooseOffice("King's Cross");
     expect(asked()).toEqual(["King's Cross"]);
     expect(kept()).toBe("?a=kings_cross&cutoff=45");
+  });
+
+  const areas = "89194ad998fffff,89194e69a0fffff";
+  it.each<[string, string, Ready, boolean?]>([
+    ["the crime file", "?maxCrime=60&a=victoria", { hasCrime: false }],
+    ["the cycling file", "?access=cycle&a=victoria", { hasCycles: false }],
+    ["any driving", "?access=walk,drive&a=victoria", { hasDrives: false }],
+    ["the driving times", "?access=walk,drive&a=victoria", {}, true],
+    ["costs to rank by", "?sort=total&a=victoria", { areaFigures: undefined }],
+    ["costs to map", "?overlay=total&a=victoria", { areaFigures: undefined }],
+    ["buses to an area", `?a=victoria&cmp=${areas}`, { hasBuses: false }],
+    ["all but the demo", `?a=victoria&cmp=${areas}`, { engineSource: "demo" }],
+  ])("is kept whole on a visit without %s", async (_, query, lost, fails) => {
+    keep(query);
+    await startApp();
+    const ready = { ...allFiles, ...lost };
+    await finishLoading(ready);
+    if (ready.hasBuses) reply({ type: "BUSES_READY", available: true });
+    await finishMap(ready.engineSource!, fails);
+    expect(window.location.search).toBe("?a=victoria");
+    slide("#cutoff-slider", 45);
+    chooseOffice("Bank");
+    expect(kept()).toBe(query);
+    // A reload carries on with what was shown, but still keeps the rest.
+    await startApp(window.location.href, true);
+    slide("#cutoff-slider", 50);
+    expect(kept()).toBe(query);
+    await startApp();
+    await finishLoading(allFiles);
+    expect(window.location.search).toBe(query);
+    slide("#cutoff-slider", 45);
+    expect(kept()).toBe(query.replace("?", "?cutoff=45&"));
+  });
+
+  it("is kept whole when the areas' costs can't be worked out", async () => {
+    keep("?sort=total&a=victoria");
+    await startApp();
+    await finishLoading(allFiles);
+    await finishMap("wasm", false, 3);
+    const { requestId } = requests.find(
+      ({ type }) => type === "AREA_TRAVEL",
+    ) as { requestId: number };
+    reply({ type: "ERROR", requestId, message: "Old engine" });
+    await vi.waitFor(() => expect(window.location.search).toBe("?a=victoria"));
+    slide("#cutoff-slider", 45);
+    expect(kept()).toBe("?sort=total&a=victoria");
+  });
+
+  it("is kept whole when a saved search needs a missing file", async () => {
+    keep("?a=victoria");
+    window.localStorage.setItem(
+      "lcm.savedSearches.v1",
+      JSON.stringify([
+        { id: "1", name: "Quiet", query: "?maxCrime=60&a=soho", savedAt: 1 },
+      ]),
+    );
+    await startApp();
+    await finishLoading({ ...allFiles, hasCrime: false });
+    el(".saved-searches-item__apply").click();
+    expect(window.location.search).toBe("?a=soho");
+    expect(kept()).toBe("?a=victoria");
+  });
+
+  it("remembers a choice made after Start again without a file", async () => {
+    keep("?maxCrime=60&a=victoria");
+    await startApp();
+    await finishLoading({ ...allFiles, hasCrime: false });
+    press("Start again");
+    button("Bank").click();
+    expect(kept()).toBe("?a=bank_monument");
+  });
+
+  it("still follows changes after a reload, whatever another tab keeps", async () => {
+    keep("?cutoff=45&a=bank_monument");
+    await startApp();
+    keep("?a=victoria");
+    await startApp(window.location.href, true);
+    slide("#cutoff-slider", 50);
+    expect(kept()).toBe("?cutoff=50&a=bank_monument");
+  });
+
+  it("is kept when an example is opened, until its workplace changes", async () => {
+    keep("?rent=1500&a=soho");
+    await startApp();
+    el(".about-btn").click();
+    el(".welcome-guide__example").click();
+    expect(window.location.search).toBe("?cutoff=45&a=bank_monument");
+    slide("#cutoff-slider", 50);
+    expect(kept()).toBe("?rent=1500&a=soho");
+    chooseOffice("Victoria");
+    expect(kept()).toBe("?cutoff=50&a=victoria");
+  });
+
+  it("can be forgotten when every setting is at its default", async () => {
+    const reset = () => el<HTMLButtonElement>(".header-action-btn--reset");
+    await startApp();
+    button("King's Cross").click();
+    button("Show the map").click();
+    expect(reset().disabled).toBe(false);
+    reset().click();
+    expect(reset().disabled).toBe(true);
+    expect(kept()).toBeUndefined();
+
+    keep("?cutoff=45&a=bank_monument");
+    await startApp();
+    press("Start again");
+    button("Just show me the map").click();
+    expect(reset().disabled).toBe(false);
+    reset().click();
+    expect(reset().disabled).toBe(true);
+    expect(kept()).toBeUndefined();
+  });
+
+  it.each(["farringdon", "bank", "soho_mayfair"])("still opens the old preset %s", async (id) => {
+    keep(`?cutoff=45&a=${id}`);
+    await startApp();
+    expect(screen()).toBeNull();
+    expect(line()).not.toBeNull();
   });
 
   it("still follows changes after a reload", async () => {

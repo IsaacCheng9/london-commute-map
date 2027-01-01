@@ -366,6 +366,8 @@ The workplace and any settings that differ from the defaults go into the page's 
 - The plain address opens your last search, without its open area, and says `Your last search · Start again` until you press something. It asks for a workplace if there is none, if its workplace has gone, or if storage is blocked. It never plans another workplace first.
 - A search is remembered once you choose its workplace. Someone else's link never replaces yours unless you then change the link's workplace, as [`store.ts`](src/app/store.ts) explains.
 - `Start again` keeps the old search until you choose a workplace, and `Reset` forgets it.
+- If a file fails to load, the map drops the settings that need it. The remembered search then stays as it was for the rest of that visit, and so it does in the demo.
+- An example from About isn't remembered until you change its workplace.
 - A link always names its workplace, as a link to the default one would otherwise open the reader's own search. Older links without one still mean King's Cross.
 
 These stay in `localStorage`, and home and flats never go into links, exports or saved searches:

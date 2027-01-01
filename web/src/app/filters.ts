@@ -280,9 +280,10 @@ export function createFilters({
       return copyTextToClipboard(href);
     },
     onReset() {
-      withoutRemembering(settings.resetSettings);
-      // Trying the real map again brings back the search from before.
+      // Forget it first, as Reset stays on while there is one. The example keeps
+      // it, as the real map may still come back.
       if (!state.loadFailure) saveLastSearch(null);
+      withoutRemembering(settings.resetSettings);
     },
     onSaveSearch: (name: string) => {
       const result = saveSavedSearch(

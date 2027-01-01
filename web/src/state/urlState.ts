@@ -412,7 +412,8 @@ function parseWorkplace(
   return withOfficeWalk(pin ?? base, pin || !params.has(key) ? walk : null);
 }
 
-function parsePin(
+/** Read a preset or a place, or return null for one that has gone. */
+export function parsePin(
   raw: string | null,
   labelRaw: string | null,
 ): PinInput | null {
@@ -875,17 +876,22 @@ export function nameSearch(state: AppState): string {
     : `?a=${DEFAULT_STATE.pinA.hubId}${query.replace("?", "&")}`;
 }
 
-/** Put a query in the browser's address, without adding a step to Back. */
-export function writeUrlState(nextSearch: string): void {
+/**
+ * Put a query in the browser's address, without adding a step to Back. Mark the
+ * reader's own search, as a reload keeps the mark but a link never has it.
+ */
+export function writeUrlState(nextSearch: string, isOwn = false): void {
   if (typeof window === "undefined" || !window.history?.replaceState) {
     return;
   }
-  if (nextSearch === window.location.search) {
+  const { state } = window.history;
+  const isMarked = state?.isOwn === true;
+  if (nextSearch === window.location.search && isOwn === isMarked) {
     return;
   }
   const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
   try {
-    window.history.replaceState(null, "", nextUrl);
+    window.history.replaceState({ ...state, isOwn }, "", nextUrl);
   } catch {
     // Ignore history rate limits (e.g. Safari SecurityError) or opaque origins.
   }
