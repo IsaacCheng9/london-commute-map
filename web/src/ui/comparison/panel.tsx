@@ -93,7 +93,7 @@ export interface ComparisonPanelViewState {
   readonly homeView?: HomeView;
   /** Saved flats to show in columns of their own, before the areas. */
   readonly flats?: readonly Flat[];
-  /** Whether to offer another flat, once there is one to set it beside. */
+  /** Whether to offer another flat, if there is one already and still room. */
   readonly canAddFlat?: boolean;
   /** Areas whose details could not be worked out. */
   readonly failedHexIds?: readonly string[];

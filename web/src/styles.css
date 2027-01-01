@@ -7039,6 +7039,20 @@ select:focus-visible {
     transform: none;
   }
 
+  /* Let the panel grow to fit a table that is wider than the page. */
+  .comparison-table-wrap {
+    container-type: normal;
+
+    .comparison-group__head {
+      width: auto;
+    }
+
+    /* Use a phone's column widths, or Chrome cuts the tenth column off. */
+    .comparison-table--wide {
+      min-width: calc(98px + var(--comparison-cols) * 92px);
+    }
+  }
+
   .shortlist-drawer[data-view="table"] {
     width: 100%;
   }

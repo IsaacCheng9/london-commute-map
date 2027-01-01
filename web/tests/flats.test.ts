@@ -697,15 +697,18 @@ describe("flats in the app", () => {
     expect(add()).toBeUndefined();
   });
 
-  it("offers no more flats once the list is full", async () => {
+  it.each([
+    ["the list is full", 50, 1],
+    ["five are compared", 5, 5],
+  ])("offers no more flats once %s", async (_, saved, compared) => {
     store(
-      Array.from({ length: 50 }, (_, index) =>
-        flatIn(hexA, { id: `${index}`, compared: index === 0 }),
+      Array.from({ length: saved }, (_, index) =>
+        flatIn(hexA, { id: `${index}`, compared: index < compared }),
       ),
     );
     await start();
     el(".comparison-toggle").click();
-    expect(columns()).toHaveLength(1);
+    expect(columns()).toHaveLength(compared);
     expect(text(".comparison-tray__actions")).not.toContain("Add a flat");
   });
 

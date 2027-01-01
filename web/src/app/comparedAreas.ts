@@ -2,6 +2,7 @@
 import { cellToLatLng } from "h3-js";
 import type { CommuteMapController } from "../map/mapController";
 import { getHomeHex } from "../state/currentHome";
+import { MAX_COMPARED_FLATS } from "../state/flats";
 import {
   createComparisonPanel,
   type ComparisonPanelViewState,
@@ -444,13 +445,18 @@ export function createComparedAreas({
   }
 
   function refreshComparisonPanel(): void {
+    const flats = savedFlats.compared;
     const view = getTableView(state.comparedHexIds);
     const visible = countCompared() > 0 && !view.mapPickActive;
     bannerHost.classList.toggle("app-shell--has-comparison", visible);
     comparisonPanel.update({
       ...view,
-      flats: savedFlats.compared,
-      canAddFlat: savedFlats.compared.length > 0 && !savedFlats.store.full,
+      flats,
+      // Another would take the oldest flat out once the comparison is full.
+      canAddFlat:
+        flats.length > 0 &&
+        flats.length < MAX_COMPARED_FLATS &&
+        !savedFlats.store.full,
     });
     shortlistPanel.refreshTable();
     void loadNearestPlaces();

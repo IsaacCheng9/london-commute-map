@@ -14,7 +14,7 @@ import type { ComparisonPanelViewState, TableHandlers } from "./panel";
 import { listQuickTripRows } from "./quickTripRows";
 import { RowGroup, TableRow } from "./rows";
 
-/** The most columns that fit without scrolling sideways. */
+/** The most columns that fit a phone. More scroll sideways without room. */
 const MAX_FITTED_COLUMNS = 3;
 
 export function Table({

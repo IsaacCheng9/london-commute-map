@@ -81,7 +81,7 @@ export function ExportButtons({
         disabled={isEmpty}
         onClick={() => void copyMarkdown()}
       >
-        {copy ? (copy.worked ? "Copied" : "Copy failed") : "Copy table"}
+        {copy ? (copy.worked ? "Copied" : "Copy failed") : "Copy list"}
       </button>
       <span className="sr-only" role="status" aria-live="polite">
         {copy &&

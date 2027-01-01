@@ -244,6 +244,14 @@ it("limits heights to the part of the page that Safari's toolbars leave", async 
   expect(css.replace(fallback, "")).not.toMatch(/\dvh/);
 });
 
+it("prints a comparison that is wider than the page inside its panel", async () => {
+  const [, print] = (await readStylesCss()).split("@media print");
+  expect(print).toMatch(/\.comparison-table-wrap \{\s*container-type: normal;/);
+  expect(print).toMatch(/\.comparison-tray \{[^}]*min-width: min-content;/);
+  // At full width, Chrome leaves the tenth column off the paper.
+  expect(print).toMatch(/\.comparison-table--wide \{\s*min-width: calc\(98px/);
+});
+
 it("prints the phone layout without its floating search bar", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   const [, phone] = print!.split("@media (max-width: 768px)");

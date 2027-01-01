@@ -19,9 +19,8 @@ const engine = new LondonDemoEngine();
 const hatfield = engine.getStationHex("hatfield")!;
 const stratford = engine.getStationHex("stratford")!;
 const five = [
-  hatfield,
   stratford,
-  ...["brixton", "richmond", "canary_wharf"].map(
+  ...["brixton", "richmond", "canary_wharf", "clapham_junction"].map(
     (id) => engine.getStationHex(id)!,
   ),
 ];
@@ -1772,7 +1771,7 @@ it("charts the expanded Top areas in place of the table", async () => {
 
 it("opens an area from the expanded Top areas, or adds it to the comparison", async () => {
   compact = false;
-  await open(`?cmp=${hatfield},${stratford}`);
+  await open(`?cmp=${five.slice(0, 2).join(",")}`);
   expandTopAreas();
   await settle();
   const tray = el(".comparison-tray");

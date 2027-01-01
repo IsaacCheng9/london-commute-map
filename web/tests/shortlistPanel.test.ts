@@ -2452,7 +2452,7 @@ describe("ShortlistPanel", () => {
     panel.dispose();
   });
 
-  it("disables Export CSV and Copy table when 0 areas match and triggers export and timed Copy table feedback when populated", async () => {
+  it("disables Export CSV and Copy list when 0 areas match and triggers export and timed Copy list feedback when populated", async () => {
     vi.useFakeTimers();
     const writeText = vi.fn(async (_text: string) => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });
@@ -2510,7 +2510,7 @@ describe("ShortlistPanel", () => {
     vi.advanceTimersByTime(1000);
     expect(mdBtn.textContent).toBe("Copied");
     vi.advanceTimersByTime(1000);
-    await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy table"));
+    await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy list"));
     expect(mdBtn.classList.contains("is-copied")).toBe(false);
 
     panel.dispose();
@@ -2541,7 +2541,7 @@ describe("ShortlistPanel", () => {
       // Let React draw whatever that answer led to.
       await new Promise((resolve) => setTimeout(resolve, 20));
       const isAnswered = copy === 1 || order[0] === 1;
-      expect(button.textContent).toBe(isAnswered ? "Copy failed" : "Copy table");
+      expect(button.textContent).toBe(isAnswered ? "Copy failed" : "Copy list");
     }
     expect(host.querySelector('[role="status"].sr-only')!.textContent).toBe(
       "Could not copy Top areas.",

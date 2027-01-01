@@ -8093,7 +8093,7 @@ describe("station access mode and max access time app wiring", () => {
       document.body.classList.contains("app-shell--mobile-sheet-active"),
     ).toBe(true);
 
-    // Pin Hatfield so Compare (1) chip appears cleanly in the top row.
+    // Add the open area, so Compare (1) appears cleanly in the top row.
     el(".inspector-card__compare").click();
     expect(compareChip.hidden).toBe(false);
     expect(compareChip.textContent).toBe("Compare (1)");
@@ -10004,7 +10004,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       );
 
       vi.advanceTimersByTime(2000);
-      await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy table"));
+      await vi.waitFor(() => expect(mdBtn.textContent).toBe("Copy list"));
     } finally {
       if (originalCreateObjectURL) {
         Object.defineProperty(URL, "createObjectURL", originalCreateObjectURL);
@@ -10468,7 +10468,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     }
   });
 
-  it("shares the office days and railcard between area details, comparison, Copy table, link, saved searches, and Reset", async () => {
+  it("shares the office days and railcard between area details, comparison, Copy list, link, saved searches, and Reset", async () => {
     const hexes = [h3Index, secondH3Index];
     window.history.replaceState(
       null,
@@ -10587,7 +10587,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(shown()).toEqual(costs("2 days a week", "40.73", "2,141"));
   });
 
-  it("uses the limit on changes in the comparison, Top areas and Copy table", async () => {
+  it("uses the limit on changes in the comparison, Top areas and Copy list", async () => {
     const hexes = [h3Index, secondH3Index];
     window.history.replaceState(null, "", `/?changes=1&cmp=${hexes.join(",")}`);
     await import("../src/main");

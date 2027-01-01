@@ -68,7 +68,11 @@ export function CompareButton({
   const [text, title] = pinned
     ? ["\u2713 Compare", "Take this area out of Compare"]
     : isFull
-      ? ["Compare is full", "Take an area out of Compare to add another"]
+      ? [
+          "Compare is full",
+          // A phone can show more areas than it adds.
+          `Take ${count > max ? "areas" : "an area"} out of Compare to add another`,
+        ]
       : ["+ Compare", "Put this area beside others"];
   return (
     <button

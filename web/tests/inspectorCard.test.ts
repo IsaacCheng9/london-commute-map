@@ -1143,6 +1143,16 @@ describe("HexInspectorCard Compare pin button", () => {
     expect(fullBtn.title).toBe("Take an area out of Compare to add another");
     fullBtn.click();
     expect(toggled).toEqual([exp.h3Index, exp.h3Index]);
+
+    // A phone that was sent five needs more than one taken out.
+    card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, "1bed", {
+      pinned: false,
+      count: 5,
+      max: 3,
+    });
+    expect(
+      container.querySelector<HTMLElement>(".inspector-card__compare")!.title,
+    ).toBe("Take areas out of Compare to add another");
   });
 });
 
