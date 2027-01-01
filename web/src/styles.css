@@ -232,7 +232,8 @@ body {
 .header-action-btn:hover:not(:disabled) {
   border-color: var(--accent-primary);
   color: var(--accent-primary);
-  background: var(--accent-primary-soft);
+  /* Keep this solid, as About sits on the map. */
+  background: #e2eeee;
 }
 
 .header-action-btn--share.is-copied,
@@ -307,7 +308,6 @@ body {
 .control-panel__search {
   padding: 7px 14px;
   border-bottom: 1px solid var(--border-hairline);
-  background: rgba(251, 249, 244, 0.72);
   display: flex;
   flex-direction: column;
 }
@@ -4715,7 +4715,6 @@ select:focus-visible {
   .mobile-search-slot .control-panel__search {
     padding: 0;
     border-bottom: none;
-    background: transparent;
   }
 
   .mobile-search-slot .search-box {
