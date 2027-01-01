@@ -9803,6 +9803,45 @@ describe("Best match weights, export, and saved searches integration", () => {
     vi.unstubAllGlobals();
   });
 
+  it("gives nearby stations one row once the worker says which they are", async () => {
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId,
+      engineSource: "wasm",
+      extrasLoading: true,
+    });
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    const result = engine.computeIsochrone(payload);
+    const cells = result.cells.filter(({ h3Index: id }) =>
+      [secondH3Index, engine.getStationHex("barking")].includes(id),
+    );
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: { ...result, engineSource: "wasm", cells },
+    });
+    await reply({
+      type: "EXTRAS_READY",
+      extras: {
+        nearStations: new Map([
+          ["stratford", new Set(["barking"])],
+          ["barking", new Set(["stratford"])],
+        ]),
+      },
+      crimeRates: new Map(),
+    });
+    el(".shortlist-toggle").click();
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(1);
+    expect(el(".shortlist-row__station").textContent).toBe("Barking");
+    expect(el(".shortlist-nearby").textContent).toBe("also Stratford");
+
+    el("#shortlist-panel .expand-button").click();
+    const headings = document.querySelectorAll("#shortlist-panel .comparison-col");
+    expect(headings).toHaveLength(1);
+    expect(headings[0]!.textContent).toContain("also Stratford");
+  });
+
   it("syncs Best match weight presets and custom Tune sliders to URL and restores Balanced on Reset", async () => {
     // Load with ?sort=best&w=60,30,10 in URL.
     window.history.replaceState(null, "", "/?sort=best&w=60,30,10");

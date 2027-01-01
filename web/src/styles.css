@@ -3697,6 +3697,12 @@ details[open] > .fold__summary::after {
   font-weight: 500;
 }
 
+.comparison-col__nearby {
+  color: var(--ink-secondary);
+  font-size: 0.66rem;
+  font-weight: 500;
+}
+
 /* Some stops have long names, which would push the figures down on phones. */
 .comparison-col__flat > span {
   display: -webkit-box;
