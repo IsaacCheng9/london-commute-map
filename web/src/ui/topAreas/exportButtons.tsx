@@ -81,13 +81,13 @@ export function ExportButtons({
         disabled={isEmpty}
         onClick={() => void copyMarkdown()}
       >
-        {copy ? (copy.worked ? "Copied" : "Copy failed") : "Copy MD"}
+        {copy ? (copy.worked ? "Copied" : "Copy failed") : "Copy table"}
       </button>
       <span className="sr-only" role="status" aria-live="polite">
         {copy &&
           (copy.worked
-            ? "Shortlist copied as Markdown."
-            : "Could not copy shortlist to clipboard.")}
+            ? "Top areas copied as a Markdown table."
+            : "Could not copy Top areas.")}
       </span>
     </div>
   );

@@ -132,7 +132,7 @@ describe("WelcomeGuide", () => {
       "Where the numbers come from",
     ]);
     expect(parts[0]!.textContent).toContain(
-      "Compare areas. Put up to three side by side with Compare, or open Top areas for a ranked list.",
+      "Compare areas. Put a few side by side with Compare, or open Top areas for a ranked list.",
     );
   });
 

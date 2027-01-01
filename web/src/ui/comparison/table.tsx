@@ -28,7 +28,7 @@ export function Table({
   readonly columns: readonly Column[];
   readonly handlers: TableHandlers;
   readonly headingActions: HeadingActions;
-  /** Whether every group starts open, whatever the reader last chose. */
+  /** Whether every group starts open, whatever the reader chose elsewhere. */
   readonly opensAll?: boolean;
 }) {
   const { getPeople, getPlaces, onSchoolChange, onTravelChange } = handlers;

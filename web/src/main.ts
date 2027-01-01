@@ -456,6 +456,7 @@ function bootstrap(): void {
     closePopovers,
     countCompared,
     dismissInspectorForMobileSheet,
+    refreshOpenInspector: areaDetails.refreshOpenInspector,
     refreshControlPanel,
   });
   const { focusShownPanel, toggleMobileFiltersSheet } = sheets;

@@ -280,7 +280,7 @@ describe("ComparisonPanel", () => {
 
     expect(root.hidden).toBe(false);
     expect(root.querySelector(".comparison-toggle__label")?.textContent).toBe(
-      "Compare (2/3)",
+      "Compare (2)",
     );
     const tray = root.querySelector<HTMLElement>("#comparison-tray")!;
     expect(tray.hidden).toBe(false);
@@ -461,7 +461,7 @@ describe("ComparisonPanel", () => {
     );
 
     expect(root.querySelector(".comparison-toggle__label")?.textContent).toBe(
-      "Compare (3/3)",
+      "Compare (3)",
     );
 
     const p90Cells = [...root.querySelectorAll('tr[data-metric="p90"] td')];
@@ -802,7 +802,7 @@ describe("ComparisonPanel", () => {
     });
     panel.update(view);
     expect(root.querySelector(".comparison-tray__subtitle")!.textContent).toBe(
-      "1 flat \u00b7 1 of 3 areas \u00b7 1-bed \u00b7 Weekday Morning",
+      "1 flat \u00b7 1 area \u00b7 1-bed \u00b7 Weekday Morning",
     );
     const area = () =>
       root.querySelectorAll<HTMLElement>(".comparison-col__select")[1]!;
@@ -860,7 +860,7 @@ describe("ComparisonPanel", () => {
       removeBtns[0]!.click();
       expect(document.activeElement).not.toBe(document.body);
       expect(document.activeElement?.getAttribute("aria-label")).toBe(
-        "Remove Stratford from comparison",
+        "Remove Stratford from Compare",
       );
 
       // 3. Removing the last column focuses the previous remaining column's remove button.
@@ -871,7 +871,7 @@ describe("ComparisonPanel", () => {
       remainingRemoves[1]!.click();
       expect(document.activeElement).not.toBe(document.body);
       expect(document.activeElement?.getAttribute("aria-label")).toBe(
-        "Remove Stratford from comparison",
+        "Remove Stratford from Compare",
       );
 
       // 4. If removing collapses the tray while pins remain, focus returns to the Compare pill toggle.
@@ -2059,6 +2059,43 @@ describe("ComparisonPanel explanations", () => {
     panel.update({ ...view });
     expect(shown()).toContain("crowding");
     localStorage.clear();
+    panel.dispose();
+  });
+
+  it("opens every group in full screen, and keeps one closed until the comparison closes", async () => {
+    const { root, panel, view } = mount();
+    const group = (title: string) =>
+      root.querySelector<HTMLButtonElement>(
+        `[data-metric="group-${title}"] .comparison-group__toggle`,
+      )!;
+    const areOpen = () =>
+      ["Journey", "Monthly cost", "Neighbourhood"].map(
+        (title) => group(title).getAttribute("aria-expanded") === "true",
+      );
+    const press = async (button: HTMLElement) => {
+      button.click();
+      await Promise.resolve();
+    };
+    const fullScreen = () =>
+      root.querySelector<HTMLElement>(".comparison-tray__full")!;
+    expect(areOpen()).toEqual([false, false, false]);
+    await press(fullScreen());
+    expect(areOpen()).toEqual([true, true, true]);
+    await press(group("Journey"));
+    expect(areOpen()).toEqual([false, true, true]);
+
+    // The small version has its own choices, which this leaves alone.
+    await press(fullScreen());
+    expect(areOpen()).toEqual([false, false, false]);
+    expect(localStorage.getItem("lcm.openSections.v1")).toBeNull();
+    await press(fullScreen());
+    panel.update({ ...view });
+    expect(areOpen()).toEqual([false, true, true]);
+
+    panel.update({ ...view, open: false });
+    panel.update(view);
+    await press(fullScreen());
+    expect(areOpen()).toEqual([true, true, true]);
     panel.dispose();
   });
 

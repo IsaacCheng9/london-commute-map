@@ -319,11 +319,13 @@ Area details list up to three places that save at least £50 a month, such as `N
 - `Top areas` has one row for each station, and starts with `Best match`, which combines commute, rent and crime: `Balanced` weighs them 45/35/20, or 55/45 without crime data. A row also gives the walk to the nearest park and the road and rail noise, such as `park 6m walk · 54 dB`. Once expanded, the table asks the engine only for its own areas, and not at all while it is closed.
 - `What matters to you?` in the filters makes `Best match` count what is ticked for 40% of the score, both between stations and among the areas around each one. Ticking something switches back to `Best match`, as the other orders don't count it, and each row then gives those figures in place of the park and noise. The boxes come from `ASPECTS` in `src/map/areaAspects.ts`, leaving out any that the data can't answer. The opening screen doesn't ask, because on most phones and laptops the limits would no longer fit.
 - `Show chart` plots commute against total cost. A numbered best deal needs at least three areas around one station that do as well, so one area just inside a cheaper borough doesn't count. The other rules are at the top of `src/ui/topAreas/deals.ts`.
-- `Export CSV` and `Copy MD` include totals once they have been worked out.
+- `Export CSV` and `Copy table`, which copies Markdown, include totals once they have been worked out.
 
 ### Comparison, Home and Flats
 
-- The comparison holds up to 3 areas and 5 of the 50 flats that can be saved. Ticking a sixth flat takes the oldest off the comparison without deleting it.
+- The comparison holds up to 5 areas and 5 of the 50 flats that can be saved. Ticking a sixth flat takes the oldest off the comparison without deleting it.
+- A phone adds up to 3 areas, as its columns are narrow, but shows all 5 from a link, a saved search or a wider window. A link edited to hold more than 5 keeps the first 5.
+- Full screen opens every section. One that you close stays closed until the comparison does. The small version starts folded and remembers its own choices.
 - Home uses the same settings as the area. Differences under 3 minutes or £50 a month say `about the same`, because both sides are estimates. If you don't enter your own rent and council tax, it uses typical ones and says so.
 - A flat uses its own rent and council tax band, worked out from the Band D bill by the [proportions set in law](https://www.legislation.gov.uk/ukpga/1992/14/section/5), and without discounts. Its commute is for the area around its postcode. Map colours, limits and rankings keep using typical figures.
 - The page never opens a flat's link itself. If two tabs edit the same flat, both changes are kept, and the last save wins where they clash.

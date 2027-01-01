@@ -1331,10 +1331,10 @@ describe("quick trips in the app", () => {
       expect(title()).toBe("Loading\u2026");
       const early = rent();
       el(".inspector-card__compare").click();
-      expect(el(".inspector-card__compare").textContent).toContain("Pinned");
+      expect(el(".inspector-card__compare").textContent).toBe("\u2713 Compare");
       await answerAll();
       expect(rent()).toBe(early);
-      expect(el(".inspector-card__compare").textContent).toContain("Pinned");
+      expect(el(".inspector-card__compare").textContent).toBe("\u2713 Compare");
     });
 
     it("hides an unfinished area when buses change the map", async () => {

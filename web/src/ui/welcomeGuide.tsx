@@ -48,7 +48,7 @@ const STEPS = [
   ],
   [
     "Compare areas.",
-    "Put up to three side by side with Compare, or open Top areas for a ranked list.",
+    "Put a few side by side with Compare, or open Top areas for a ranked list.",
   ],
 ] as const;
 

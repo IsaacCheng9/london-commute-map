@@ -66,13 +66,10 @@ export function CompareButton({
 }) {
   const isFull = !pinned && count >= max;
   const [text, title] = pinned
-    ? ["Pinned \u2713", "Remove this area from comparison"]
+    ? ["\u2713 Compare", "Take this area out of Compare"]
     : isFull
-      ? [
-          `Compare (${count}/${max})`,
-          "Maximum 3 areas pinned \u2013 remove one to add another",
-        ]
-      : ["+ Compare", "Pin this area for side-by-side comparison"];
+      ? ["Compare is full", "Take an area out of Compare to add another"]
+      : ["+ Compare", "Put this area beside others"];
   return (
     <button
       type="button"

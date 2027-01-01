@@ -24,6 +24,7 @@ export interface SheetsNeeds {
   readonly closePopovers: () => void;
   readonly countCompared: () => number;
   readonly dismissInspectorForMobileSheet: () => void;
+  readonly refreshOpenInspector: () => void;
   readonly refreshControlPanel: () => void;
 }
 
@@ -38,6 +39,7 @@ export function createSheets({
   closePopovers,
   countCompared,
   dismissInspectorForMobileSheet,
+  refreshOpenInspector,
   refreshControlPanel,
 }: SheetsNeeds) {
   let lastFocused: HTMLElement | null = null;
@@ -134,6 +136,8 @@ export function createSheets({
     const lost = lastFocused;
     const wasShown = lost?.isConnected && !lost.closest("[hidden]");
     reconcileMobileSheetsOnResize();
+    // Phones compare fewer areas, which its Compare button has to say.
+    refreshOpenInspector();
     const active = document.activeElement;
     if (!lost || !wasShown) return;
     if (active !== document.body && active !== lost) return;

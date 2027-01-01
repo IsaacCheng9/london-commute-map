@@ -87,9 +87,9 @@ function Heading({
           <button
             type="button"
             className="comparison-col__remove"
-            aria-label={`Remove ${label} from comparison`}
+            aria-label={`Remove ${label} from Compare`}
             title={
-              flat && "Take this flat off the comparison. It stays saved."
+              flat && "Take this flat out of Compare. It stays saved."
             }
             onClick={({ currentTarget }) => {
               const next = passFocusOn(currentTarget);

@@ -1088,7 +1088,7 @@ describe("HexInspectorCard Compare pin button", () => {
     document.body.innerHTML = "";
   });
 
-  it("renders + Compare, Pinned checkmark, and disabled Compare (3/3) states with callbacks", () => {
+  it("renders + Compare, \u2713 Compare and a disabled Compare is full, with callbacks", () => {
     const container = document.createElement("aside");
     const toggled: string[] = [];
     const card = new HexInspectorCard(
@@ -1122,14 +1122,14 @@ describe("HexInspectorCard Compare pin button", () => {
     const pinnedBtn = container.querySelector<HTMLButtonElement>(
       ".inspector-card__compare",
     )!;
-    expect(pinnedBtn.textContent).toBe("Pinned \u2713");
+    expect(pinnedBtn.textContent).toBe("\u2713 Compare");
     expect(pinnedBtn.disabled).toBe(false);
     expect(pinnedBtn.classList.contains("is-pinned")).toBe(true);
     expect(pinnedBtn.getAttribute("aria-pressed")).toBe("true");
     pinnedBtn.click();
     expect(toggled).toEqual([exp.h3Index, exp.h3Index]);
 
-    // At 3/3 limit for another unpinned hex: disabled with explanatory tooltip.
+    // When full, for another unpinned hex: disabled with explanatory tooltip.
     card.render(exp, "p90", "morning", PIN_A, null, "wasm", undefined, "1bed", {
       pinned: false,
       count: 3,
@@ -1138,11 +1138,9 @@ describe("HexInspectorCard Compare pin button", () => {
     const fullBtn = container.querySelector<HTMLButtonElement>(
       ".inspector-card__compare",
     )!;
-    expect(fullBtn.textContent).toBe("Compare (3/3)");
+    expect(fullBtn.textContent).toBe("Compare is full");
     expect(fullBtn.disabled).toBe(true);
-    expect(fullBtn.title).toBe(
-      "Maximum 3 areas pinned \u2013 remove one to add another",
-    );
+    expect(fullBtn.title).toBe("Take an area out of Compare to add another");
     fullBtn.click();
     expect(toggled).toEqual([exp.h3Index, exp.h3Index]);
   });
@@ -1565,7 +1563,7 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
     const updatedBtn = container.querySelector<HTMLButtonElement>(
       ".inspector-card__compare",
     )!;
-    expect(updatedBtn.textContent).toBe("Pinned \u2713");
+    expect(updatedBtn.textContent).toBe("\u2713 Compare");
     expect(document.activeElement).toBe(updatedBtn);
     expect(document.activeElement).not.toBe(document.body);
 

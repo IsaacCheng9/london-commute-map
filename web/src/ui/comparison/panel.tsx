@@ -1,5 +1,5 @@
 /**
- * Put the comparison on the page: up to 3 areas and any saved flats, side by
+ * Put the comparison on the page: up to 5 areas and any saved flats, side by
  * side. The app calls this with a new view whenever something changes, and
  * React works out what to change on the page. What must touch the page
  * directly is in here, so that the components only turn a view into elements.
@@ -34,6 +34,7 @@ export interface ComparisonPanelHandlers {
   readonly onSelectHex: (h3Index: string) => void;
   readonly onRemoveHex: (h3Index: string) => void;
   readonly onEditFlat?: (flat: Flat) => void;
+  readonly onAddFlat?: () => void;
   /** Take a flat off the comparison, without deleting it. */
   readonly onRemoveFlat?: (flat: Flat) => void;
   readonly onClearAll: () => void;
@@ -92,6 +93,8 @@ export interface ComparisonPanelViewState {
   readonly homeView?: HomeView;
   /** Saved flats to show in columns of their own, before the areas. */
   readonly flats?: readonly Flat[];
+  /** Whether to offer another flat, once there is one to set it beside. */
+  readonly canAddFlat?: boolean;
   /** Areas whose details could not be worked out. */
   readonly failedHexIds?: readonly string[];
 }

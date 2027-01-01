@@ -62,7 +62,6 @@ function TopBar({
   onLines,
 }: TopBarView & TopBarHandlers) {
   const filtersActive = hasNonDefaultFilters(state);
-  const areas = state.comparedHexIds.length;
   return (
     <>
       {/* The search box draws itself, and moves in here on phones. */}
@@ -115,7 +114,7 @@ function TopBar({
           hidden={compared === 0}
           onClick={onCompare}
         >
-          {formatCompareLabel(areas, compared - areas)}
+          {formatCompareLabel(compared)}
         </PanelChip>
         <Choice
           className="mobile-chip"

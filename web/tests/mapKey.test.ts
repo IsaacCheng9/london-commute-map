@@ -479,6 +479,6 @@ it("makes way for a comparison only where both do not fit", async () => {
     "@media (min-width: 769px) and (max-width: 1039px) { .comparison-panel--expanded ~ .map-key { visibility: hidden; } }",
   );
   expect(css).toContain(
-    "@media (min-width: 1040px) and (max-width: 1639px) and (min-height: 501px) { .comparison-panel .comparison-tray { left: calc(50% + 194px); width: min(720px, calc(100vw - 420px)); } }",
+    "@media (min-width: 1040px) and (max-width: 1639px) and (min-height: 501px) { .comparison-panel .comparison-tray { left: calc(50% + 194px); width: min(max(var(--widest), 720px), 100vw - 420px); } }",
   );
 });

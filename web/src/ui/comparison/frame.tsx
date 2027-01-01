@@ -1,6 +1,7 @@
 /** Draw the button that opens the comparison, and the tray around its table. */
 import { useRef, type RefObject } from "react";
-import { MAX_COMPARED_HEXES } from "../../state/appState";
+import { isMobileViewport } from "../../app/viewport";
+import { MAX_COMPARED_ON_PHONES } from "../../state/appState";
 import { formatRentBedroomShortLabel } from "../../worker/types";
 import { classNames } from "../classNames";
 import { useSheetSwipe } from "../useSheetSwipe";
@@ -24,9 +25,12 @@ interface FrameProps {
 function describeSettings(view: ComparisonPanelViewState): string {
   const areas = view.comparedHexIds.length;
   const flats = view.flats?.length ?? 0;
+  // Say how many there are if some are out of sight.
+  const hidesSome = isMobileViewport() && areas > MAX_COMPARED_ON_PHONES;
   return [
     flats > 0 && `${flats} ${flats === 1 ? "flat" : "flats"}`,
-    areas > 0 && flats > 0 && `${areas} of ${MAX_COMPARED_HEXES} areas`,
+    (hidesSome || (areas > 0 && flats > 0)) &&
+      `${areas} ${areas === 1 ? "area" : "areas"}`,
     formatRentBedroomShortLabel(view.rentBedrooms),
     view.trip === "evening" ? "Weekday Evening" : "Weekday Morning",
     view.coupleMode && "Couple overlap",
@@ -67,8 +71,7 @@ export function Frame({
       >
         <span className="comparison-toggle__label">
           {formatCompareLabel(
-            view.comparedHexIds.length,
-            view.flats?.length ?? 0,
+            view.comparedHexIds.length + (view.flats?.length ?? 0),
           )}
         </span>
         <span className="comparison-toggle__chevron" aria-hidden="true">
@@ -80,17 +83,26 @@ export function Frame({
         ref={trayRef}
         id="comparison-tray"
         className="comparison-tray"
-        aria-label="Area comparison"
+        aria-label="Compare"
         hidden={!isOpen}
       >
         <header className="comparison-tray__header">
           <div className="comparison-tray__heading">
-            <h2 className="comparison-tray__title">Area comparison</h2>
+            <h2 className="comparison-tray__title">Compare</h2>
             <p className="comparison-tray__subtitle">
               {describeSettings(view)}
             </p>
           </div>
           <div className="comparison-tray__actions">
+            {view.canAddFlat && (
+              <button
+                type="button"
+                className="comparison-tray__full"
+                onClick={handlers.onAddFlat}
+              >
+                Add a flat
+              </button>
+            )}
             <button
               ref={fullScreenRef}
               type="button"
@@ -113,7 +125,7 @@ export function Frame({
                 hasDetailsBehind && "comparison-tray__close--back",
               )}
               aria-label={
-                hasDetailsBehind ? "Back to details" : "Collapse area comparison"
+                hasDetailsBehind ? "Back to details" : "Close Compare"
               }
               onClick={({ currentTarget }) => {
                 // Safari doesn't focus a button that is pressed, and closing
@@ -137,6 +149,7 @@ export function Frame({
                 columns={columns}
                 handlers={handlers}
                 headingActions={headingActions}
+                opensAll={isFullScreen}
               />
             </KeepNote>
           )}
