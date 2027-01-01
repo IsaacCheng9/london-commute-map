@@ -315,7 +315,7 @@ describe("opening screen", () => {
     days.value = "2";
     days.dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toBe(
-      "?a=kings_cross&maxTotal=1500&days=2",
+      "?maxTotal=1500&days=2",
     );
   });
 
@@ -730,6 +730,16 @@ describe("last search", () => {
     expect(kept()).toBe("?cutoff=45&a=victoria");
     chooseOffice("Soho");
     expect(kept()).toBe("?cutoff=45&a=soho");
+  });
+
+  it("leaves the address of an old link without a workplace alone", async () => {
+    await startApp("/?cutoff=30");
+    await finishLoading(allFiles);
+    await finishMap("wasm");
+    expect(window.location.search).toBe("?cutoff=30");
+    // With nothing else set, only the workplace tells it from the last search.
+    slide("#cutoff-slider", 60);
+    expect(window.location.search).toBe("?a=kings_cross");
   });
 
   it("is a friend's search once its workplace is chosen again", async () => {

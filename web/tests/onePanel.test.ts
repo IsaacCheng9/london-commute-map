@@ -583,7 +583,7 @@ it.each(["phone", "compact", "wide"] as const)(
   async (layout) => {
     phone = layout === "phone";
     compact = layout === "compact";
-    const query = `?a=kings_cross&cmp=${five.join(",")}`;
+    const query = `?cmp=${five.join(",")}`;
     await open(query);
     // A phone waits to be asked, as the table would cover the map.
     if (phone) el('[data-mobile-chip="compare"]').click();
@@ -1644,7 +1644,7 @@ it("ranks Top areas by what matters as soon as it is ticked", async () => {
   // Only Best match counts it, so go back to that rather than do nothing.
   box.click();
   await settle();
-  expect(window.location.search).toBe("?a=kings_cross&matters=quiet");
+  expect(window.location.search).toBe("?matters=quiet");
   expect(names()[0]).toBe("Hatfield");
   expect(texts(".shortlist-row__matters")[0]).toBe("40 dB");
 
@@ -1665,7 +1665,7 @@ it("ranks Top areas by what matters as soon as it is ticked", async () => {
   sortBy("rent");
   box.click();
   await settle();
-  expect(window.location.search).toBe("?a=kings_cross&sort=rent");
+  expect(window.location.search).toBe("?sort=rent");
 });
 
 it("ranks Top areas by the chosen kind of school", async () => {

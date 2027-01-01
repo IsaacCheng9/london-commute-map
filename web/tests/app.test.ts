@@ -346,7 +346,7 @@ describe("application routing and map interactions", () => {
     expect(keys.textContent).not.toContain("Updating");
     day.value = "p50";
     day.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(window.location.search).toBe("?a=kings_cross&mode=p50&cutoff=45");
+    expect(window.location.search).toBe("?mode=p50&cutoff=45");
     await route();
     expect(keys.textContent).toContain("Half of journeys are quicker.");
     chooseTrip("evening");
@@ -1038,15 +1038,15 @@ describe("application routing and map interactions", () => {
 
     el(".horizon-pill:first-child").click();
     await route();
-    expect(window.location.search).toBe("?a=kings_cross&mode=scheduled");
+    expect(window.location.search).toBe("?mode=scheduled");
 
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
     moveSlider(cutoff, 45);
-    expect(window.location.search).toBe("?a=kings_cross&mode=scheduled&cutoff=45");
+    expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
 
     chooseOffice("Canary Wharf", "B");
     await route();
-    expect(window.location.search).toBe("?a=kings_cross&mode=scheduled&cutoff=45&couple=1");
+    expect(window.location.search).toBe("?mode=scheduled&cutoff=45&couple=1");
     expect(replaceSpy).toHaveBeenCalled();
   });
 
@@ -1140,11 +1140,11 @@ describe("application routing and map interactions", () => {
     listeners.get("style.load")?.({});
 
     expect(requests).toHaveLength(0);
-    expect(window.location.search).toBe("?a=kings_cross&mode=scheduled");
+    expect(window.location.search).toBe("?mode=scheduled");
 
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
     moveSlider(cutoff, 45);
-    expect(window.location.search).toBe("?a=kings_cross&mode=scheduled&cutoff=45");
+    expect(window.location.search).toBe("?mode=scheduled&cutoff=45");
   });
 
   it("uses plain-English workplace labels and toggles the map-pick banner", async () => {
@@ -1277,7 +1277,7 @@ describe("application routing and map interactions", () => {
     expect(el(".search-feedback").hidden).toBe(true);
     expect(routeLines()?.features.length).toBeGreaterThan(0);
     expect(routeStops()?.features.length).toBeGreaterThan(0);
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${h3Index}`);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
 
     // Escape cancels armed map pick first without closing the inspector or route overlay,
     // then closes the inspector, clears the route overlay, and removes hex from the URL.
@@ -1287,7 +1287,7 @@ describe("application routing and map interactions", () => {
     expect(el(".map-pick-banner").hidden).toBe(true);
     expect(el("#inspector-card").hidden).toBe(false);
     expect(routeLines()?.features.length).toBeGreaterThan(0);
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${h3Index}`);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(el("#inspector-card").hidden).toBe(true);
@@ -1366,7 +1366,7 @@ describe("application routing and map interactions", () => {
 
     const { payload } = next("COMPUTE_ISOCHRONE");
     expect(payload.pinB).toMatchObject({ label: "Soho", hubId: "soho" });
-    expect(window.location.search).toBe("?a=kings_cross&couple=1&b=soho");
+    expect(window.location.search).toBe("?couple=1&b=soho");
     expect(fitBounds).toHaveBeenCalledOnce();
     expect(workplaceBox("B")!.value).toBe("Soho");
 
@@ -1525,7 +1525,7 @@ describe("application routing and map interactions", () => {
     // Change morning arrival to 08:30 (510).
     timeSelect().value = "510";
     timeSelect().dispatchEvent(new Event("change", { bubbles: true }));
-    expect(window.location.search).toBe(`?a=kings_cross&am=0830&hex=${h3Index}`);
+    expect(window.location.search).toBe(`?am=0830&hex=${h3Index}`);
     expect(requests[0]).toMatchObject({
       type: "COMPUTE_ISOCHRONE",
       payload: {
@@ -1586,7 +1586,7 @@ describe("application routing and map interactions", () => {
     timeSelect().value = "1080";
     timeSelect().dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toBe(
-      `?a=kings_cross&trip=evening&am=0830&pm=1800&hex=${h3Index}`,
+      `?trip=evening&am=0830&pm=1800&hex=${h3Index}`,
     );
     expect(requests[0]).toMatchObject({
       type: "COMPUTE_ISOCHRONE",
@@ -1657,7 +1657,7 @@ describe("application routing and map interactions", () => {
     expect(kindsOfDay()).toEqual(["Scheduled", "Typical day", "Bad day*"]);
     expect((el("#commute-time-select") as HTMLSelectElement).value).toBe("510");
     expect(el('[role="alert"]').hidden).toBe(true);
-    expect(window.location.search).toBe("?a=kings_cross&am=0830&pm=1800");
+    expect(window.location.search).toBe("?am=0830&pm=1800");
   });
 
   it("switches bedroom rent bands instantly without worker recompute and updates map, legend, tooltip, inspector, and URL", async () => {
@@ -1755,9 +1755,7 @@ describe("application routing and map interactions", () => {
 
       // Zero worker calls on bedroom switch.
       expect(requests).toHaveLength(0);
-      expect(window.location.search).toBe(
-        step.query.replace("?", "?a=kings_cross&"),
-      );
+      expect(window.location.search).toBe(step.query);
       expect(bedButtons()[step.index]!.getAttribute("aria-pressed")).toBe(
         "true",
       );
@@ -1830,9 +1828,9 @@ describe("application routing and map interactions", () => {
     // Switching band canonicalizes the URL param without re-querying the worker.
     bedButtons[2]!.click();
     expect(requests).toHaveLength(0);
-    expect(window.location.search).toBe("?a=kings_cross&beds=3&overlay=rent");
+    expect(window.location.search).toBe("?beds=3&overlay=rent");
     bedButtons[1]!.click();
-    expect(window.location.search).toBe("?a=kings_cross&beds=2&overlay=rent");
+    expect(window.location.search).toBe("?beds=2&overlay=rent");
   });
 
   it("closes the search dropdown on Escape from a focused result button without dismissing an open inspector", async () => {
@@ -2239,7 +2237,7 @@ describe("application routing and map interactions", () => {
       payload: { pinA: { hubId: "kings_cross", officeWalkMins: 6 } },
     });
     await route();
-    expect(window.location.search).toBe("?a=kings_cross&aw=6");
+    expect(window.location.search).toBe("?aw=6");
     expect(walks()[0]!.title).toBe("");
     const reset = el(".header-action-btn--reset") as HTMLButtonElement;
     expect(reset.disabled).toBe(false);
@@ -2247,13 +2245,13 @@ describe("application routing and map interactions", () => {
     // Choosing the same preset again keeps the walk.
     chooseOffice("King's Cross");
     expect(requests).toHaveLength(0);
-    expect(window.location.search).toBe("?a=kings_cross&aw=6");
+    expect(window.location.search).toBe("?aw=6");
 
     chooseOffice("Canary Wharf", "B");
     await route();
     choose(1, "12");
     await route();
-    expect(window.location.search).toBe("?a=kings_cross&aw=6&couple=1&bw=12");
+    expect(window.location.search).toBe("?aw=6&couple=1&bw=12");
     expect(walks().map((menu) => menu.getAttribute("aria-label"))).toEqual([
       "Walk from station to office (King's Cross)",
       "Walk from station to office (Canary Wharf)",
@@ -2293,7 +2291,7 @@ describe("application routing and map interactions", () => {
 
     chooseOffice("Bank", "B");
     await route();
-    expect(window.location.search).toBe("?a=kings_cross&couple=1&b=bank_monument");
+    expect(window.location.search).toBe("?couple=1&b=bank_monument");
     expect(resetBtn.disabled).toBe(false);
 
     // Turning couple mode back off hides Workplace B and returns URL/visible controls to defaults.
@@ -3405,7 +3403,7 @@ describe("station access mode and max access time app wiring", () => {
     const cycleIso = next("COMPUTE_ISOCHRONE");
     expect(cycleIso.payload.accessMode).toBe("cycle");
     expect(cycleIso.payload.maxAccessMins).toBe(30);
-    expect(window.location.search).toBe("?a=kings_cross&access=cycle");
+    expect(window.location.search).toBe("?access=cycle");
     const cycleResult = engine.computeIsochrone(cycleIso.payload);
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -3428,7 +3426,7 @@ describe("station access mode and max access time app wiring", () => {
     const walk15Iso = next("COMPUTE_ISOCHRONE");
     expect(walk15Iso.payload.accessMode).toBe("cycle");
     expect(walk15Iso.payload.maxAccessMins).toBe(15);
-    expect(window.location.search).toBe("?a=kings_cross&access=cycle&walk=15");
+    expect(window.location.search).toBe("?access=cycle&walk=15");
     await reply({
       type: "ISOCHRONE_RESULT",
       payload: {
@@ -3475,7 +3473,7 @@ describe("station access mode and max access time app wiring", () => {
     const bothIso = next("COMPUTE_ISOCHRONE");
     expect(bothIso.payload.accessMode).toBe("walk,cycle");
     expect(window.location.search).toBe(
-      `?a=kings_cross&access=walk,cycle&walk=15&hex=${h3Index}`,
+      `?access=walk,cycle&walk=15&hex=${h3Index}`,
     );
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -3811,7 +3809,7 @@ describe("station access mode and max access time app wiring", () => {
     });
     const slider = el("#max-access-slider") as HTMLInputElement;
     expect(next("COMPUTE_ISOCHRONE").payload.maxAccessMins).toBe(45);
-    expect(window.location.search).toBe("?a=kings_cross&walk=45");
+    expect(window.location.search).toBe("?walk=45");
     expect(slider.value).toBe("45");
 
     el('.access-ways [value="cycle"]').click();
@@ -3822,7 +3820,7 @@ describe("station access mode and max access time app wiring", () => {
       accessMode: "cycle",
       maxAccessMins: 30,
     });
-    expect(window.location.search).toBe("?a=kings_cross&access=cycle");
+    expect(window.location.search).toBe("?access=cycle");
     expect([slider.max, slider.value]).toEqual(["30", "30"]);
   });
 
@@ -3872,7 +3870,7 @@ describe("station access mode and max access time app wiring", () => {
         removeEventListener: vi.fn(),
       }));
       await ready("?access=drive&parking=7.5");
-      expect(window.location.search).toBe("?a=kings_cross&access=walk,drive&parking=7.5");
+      expect(window.location.search).toBe("?access=walk,drive&parking=7.5");
       expect(note()).toBe("Loading drive times\u2026");
       await fail();
       expect(requests[0]).toMatchObject({
@@ -3892,7 +3890,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(note()).toBe("Loading drive times\u2026");
       await route("wasm");
       expect(note()).toContain("drives only if that saves at least 10 min");
-      expect(window.location.search).toBe("?a=kings_cross&access=walk,drive&parking=7.5");
+      expect(window.location.search).toBe("?access=walk,drive&parking=7.5");
       expect(parking().hidden).toBe(false);
       expect(parking().querySelector("input")!.value).toBe("7.50");
     });
@@ -3924,7 +3922,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(payload).toMatchObject({ accessMode: "cycle,drive", maxAccessMins: 15 });
       const { requestId } = payload;
       await reply({ type: "ERROR", requestId, message: "Timed out" });
-      expect(window.location.search).toBe("?a=kings_cross&access=cycle&walk=15");
+      expect(window.location.search).toBe("?access=cycle&walk=15");
       expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
         ...{ accessMode: "cycle", maxAccessMins: 15 },
       });
@@ -3936,11 +3934,11 @@ describe("station access mode and max access time app wiring", () => {
       const limit = el("#max-access-slider") as HTMLInputElement;
       for (const [way, search, max, mins] of [
         ["walk", "?a=kings_cross", "45", "30"],
-        ["drive", "?a=kings_cross&access=walk,drive", "45", "30"],
-        ["walk", "?a=kings_cross&access=drive-only", "20", "20"],
-        ["drive", "?a=kings_cross&access=drive-only", "20", "20"],
-        ["cycle", "?a=kings_cross&access=cycle,drive", "30", "30"],
-        ["walk", "?a=kings_cross&access=walk,cycle,drive", "45", "30"],
+        ["drive", "?access=walk,drive", "45", "30"],
+        ["walk", "?access=drive-only", "20", "20"],
+        ["drive", "?access=drive-only", "20", "20"],
+        ["cycle", "?access=cycle,drive", "30", "30"],
+        ["walk", "?access=walk,cycle,drive", "45", "30"],
       ] as const) {
         requests.length = 0;
         const before = window.location.search;
@@ -3965,7 +3963,7 @@ describe("station access mode and max access time app wiring", () => {
         extras: { hasCycles: false, hasCrime: false },
         crimeRates: new Map(),
       });
-      expect(window.location.search).toBe("?a=kings_cross&access=walk,drive");
+      expect(window.location.search).toBe("?access=walk,drive");
       expect(box("drive").checked).toBe(true);
       await route("wasm");
 
@@ -4007,7 +4005,7 @@ describe("station access mode and max access time app wiring", () => {
     const isoReq = next("COMPUTE_ISOCHRONE");
     expect(isoReq.payload.accessMode).toBe("walk");
     expect(isoReq.payload.maxAccessMins).toBe(20);
-    expect(window.location.search).toBe("?a=kings_cross&walk=20");
+    expect(window.location.search).toBe("?walk=20");
 
     const box = el('.access-ways [value="cycle"]') as HTMLInputElement;
     expect([box.disabled, box.checked]).toEqual([true, false]);
@@ -4570,7 +4568,7 @@ describe("station access mode and max access time app wiring", () => {
         menu.value = key;
         menu.dispatchEvent(new Event("change", { bubbles: true }));
         expect(features()[0]!.aspect).toBe(values![row]);
-        expect(window.location.search).toBe(`?a=kings_cross&overlay=${key}`);
+        expect(window.location.search).toBe(`?overlay=${key}`);
       }
       expect(requests).toEqual([]);
     });
@@ -5006,7 +5004,7 @@ describe("station access mode and max access time app wiring", () => {
       },
     });
     listeners.get("style.load")?.({});
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${secondH3Index}`);
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
 
     // Once BUSES_READY arrives and includes secondH3Index, the inspector opens automatically
     // and the selected-hex map outline is restored even during silent refresh.
@@ -5077,7 +5075,7 @@ describe("station access mode and max access time app wiring", () => {
     // Initial rail isochrone is in flight (state.loading === true) when BUSES_READY(false) arrives.
     const railIsoReq = next("COMPUTE_ISOCHRONE");
     await reply({ type: "BUSES_READY", available: false });
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${h3Index}`);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
     expect(el(".bus-toggle").hidden).toBe(true);
 
     // Once the initial rail isochrone resolves, EXPLAIN_HEX still runs for the preserved ?hex=.
@@ -5105,7 +5103,7 @@ describe("station access mode and max access time app wiring", () => {
       ),
     });
     expect(el("#inspector-card").hidden).toBe(false);
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${h3Index}`);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
   });
 
   it("hides a stale open inspector card when a silent bus refresh fails", async () => {
@@ -5255,13 +5253,13 @@ describe("station access mode and max access time app wiring", () => {
       },
     });
     listeners.get("style.load")?.({});
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${secondH3Index}`);
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
 
     // Uncheck Include buses before BUSES_READY arrives.
     const busInput = el(".bus-toggle__input") as HTMLInputElement;
     busInput.click();
 
-    expect(window.location.search).toBe("?a=kings_cross&buses=0");
+    expect(window.location.search).toBe("?buses=0");
     expect(el("#inspector-card").hidden).toBe(true);
     expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
       "==",
@@ -5312,7 +5310,7 @@ describe("station access mode and max access time app wiring", () => {
       },
     });
     listeners.get("style.load")?.({});
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${secondH3Index}`);
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
 
     await reply({ type: "BUSES_READY", available: false });
     expect(window.location.search).toBe("?a=kings_cross");
@@ -5368,7 +5366,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el('[role="alert"]').textContent).toBe(
       "No station in the snapshot for Bus Office.",
     );
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${secondH3Index}`);
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
     expect(features()).toHaveLength(0);
     expect(el("#inspector-card").hidden).toBe(true);
 
@@ -5395,7 +5393,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(features().map((f) => f.h3Index)).toEqual(
       expect.arrayContaining([h3Index, secondH3Index]),
     );
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${secondH3Index}`);
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
     expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
       "==",
       ["get", "h3Index"],
@@ -5419,7 +5417,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#inspector-card").hidden).toBe(false);
     expect(el('[role="alert"]').hidden).toBe(true);
     expect(el('[role="alert"]').textContent).toBe("");
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${secondH3Index}`);
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
   });
 
   it("clears a preserved ?hex after rail ERROR when BUSES_READY(false) arrives", async () => {
@@ -5459,7 +5457,7 @@ describe("station access mode and max access time app wiring", () => {
       message: "No station in the snapshot for Bus Office.",
     });
     listeners.get("style.load")?.({});
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${secondH3Index}`);
+    expect(window.location.search).toBe(`?hex=${secondH3Index}`);
 
     await reply({ type: "BUSES_READY", available: false });
     expect(window.location.search).toBe("?a=kings_cross");
@@ -5508,7 +5506,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(crimeBtn.disabled).toBe(false);
 
     crimeBtn.click();
-    expect(window.location.search).toBe("?a=kings_cross&overlay=crime");
+    expect(window.location.search).toBe("?overlay=crime");
     expect(setPaintProperty).toHaveBeenCalledWith(
       "commute-hexes-fill",
       "fill-color",
@@ -5840,7 +5838,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#comparison-panel").hidden).toBe(false);
     expect(el("#comparison-tray").hidden).toBe(true);
     expect(el(".comparison-toggle__label").textContent).toBe("Compare (2)");
-    expect(window.location.search).toBe(`?a=kings_cross&cmp=${h3Index},${secondH3Index}`);
+    expect(window.location.search).toBe(`?cmp=${h3Index},${secondH3Index}`);
 
     // First pinned hex resolves; second throws an error and is removed cleanly.
     const cmp1 = next("EXPLAIN_HEX");
@@ -5866,7 +5864,7 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
-    expect(window.location.search).toBe(`?a=kings_cross&cmp=${h3Index}`);
+    expect(window.location.search).toBe(`?cmp=${h3Index}`);
   });
 
   it("refreshes pinned comparison explanations when BUSES_READY arrives", async () => {
@@ -6797,7 +6795,7 @@ describe("station access mode and max access time app wiring", () => {
     // Initial rail-only isochrone omits the bus-only pinned hex while busesLoading is true.
     await route("wasm", [h3Index]);
     expect(requests).toHaveLength(0);
-    expect(window.location.search).toBe(`?a=kings_cross&cmp=${secondH3Index}`);
+    expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
     expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
 
     // BUSES_READY delivers the bus-enabled isochrone containing the bus-only pinned hex.
@@ -6832,7 +6830,7 @@ describe("station access mode and max access time app wiring", () => {
       },
     });
 
-    expect(window.location.search).toBe(`?a=kings_cross&cmp=${secondH3Index}`);
+    expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
     el(".comparison-toggle").click();
     expect(el(".comparison-col__select").textContent).toBe("Stratford");
     expect(el('tr[data-metric="access"] .mode-tag--bus').textContent).toBe(
@@ -7298,7 +7296,7 @@ describe("station access mode and max access time app wiring", () => {
 
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
     expect(resetBtn.disabled).toBe(false);
-    expect(window.location.search).toBe(`?a=kings_cross&cmp=${h3Index}`);
+    expect(window.location.search).toBe(`?cmp=${h3Index}`);
 
     resetBtn.click();
     expect(window.location.search).toBe("");
@@ -7356,7 +7354,7 @@ describe("station access mode and max access time app wiring", () => {
     el(".inspector-card__compare").click();
     expect(el(".inspector-card__compare").textContent).toBe("+ Compare");
     expect(el("#comparison-panel").hidden).toBe(true);
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${h3Index}`);
+    expect(window.location.search).toBe(`?hex=${h3Index}`);
 
     // Re-pin Hatfield and pin Stratford so tray opens with 2 columns.
     el(".inspector-card__compare").click();
@@ -7393,7 +7391,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(removeBtns).toHaveLength(2);
     removeBtns[1]!.click();
     expect(el(".comparison-toggle__label").textContent).toBe("Compare (1)");
-    expect(window.location.search).toBe(`?a=kings_cross&hex=${secondH3Index}&cmp=${h3Index}`);
+    expect(window.location.search).toBe(`?hex=${secondH3Index}&cmp=${h3Index}`);
     expect(el(".inspector-card__compare").textContent).toBe("+ Compare");
 
     // Re-pin Stratford, then switch to couple mode with WASM-shaped cells (no pinAMins/pinBMins)
@@ -8553,7 +8551,7 @@ describe("station access mode and max access time app wiring", () => {
     mobileLinesChip.click();
     expect(linesInput.checked).toBe(false);
     expect(mobileLinesChip.classList.contains("is-active")).toBe(false);
-    expect(window.location.search).toBe("?a=kings_cross&overlay=fragility");
+    expect(window.location.search).toBe("?overlay=fragility");
     expect(setLayoutProperty).toHaveBeenCalledWith(
       "transit-network-lines",
       "visibility",
@@ -8565,7 +8563,7 @@ describe("station access mode and max access time app wiring", () => {
     linesInput.click();
     expect(linesInput.checked).toBe(true);
     expect(mobileLinesChip.classList.contains("is-active")).toBe(true);
-    expect(window.location.search).toBe("?a=kings_cross&overlay=fragility&lines=1");
+    expect(window.location.search).toBe("?overlay=fragility&lines=1");
     expect(setLayoutProperty).toHaveBeenCalledWith(
       "transit-network-lines",
       "visibility",
@@ -8742,7 +8740,7 @@ describe("station access mode and max access time app wiring", () => {
     const shortlistChip = el('[data-mobile-chip="shortlist"]');
 
     // Booted from ?maxCrime=80&sort=rent: active buttons, filtered map/summary/shortlist, and mobile Filters dot.
-    expect(window.location.search).toBe("?a=kings_cross&maxCrime=80&sort=rent");
+    expect(window.location.search).toBe("?maxCrime=80&sort=rent");
     expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
     expect(crime80Btn.getAttribute("aria-pressed")).toBe("true");
     expect(filtersDot.hidden).toBe(false);
@@ -8760,7 +8758,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // Clearing Max crime to Any updates URL, hexagon properties, reachability count, shortlist count, and mobile Filters dot.
     crimeAnyBtn.click();
-    expect(window.location.search).toBe("?a=kings_cross&sort=rent");
+    expect(window.location.search).toBe("?sort=rent");
     expect(filtersDot.hidden).toBe(true);
     expect(shortlistChip.textContent).toBe("Top areas (2)");
     expect(el(".reach-stat__value").textContent).toBe("2");
@@ -8771,7 +8769,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // Re-applying <=80 and clicking Reset restores defaults for both maxCrime and sort.
     crime80Btn.click();
-    expect(window.location.search).toBe("?a=kings_cross&maxCrime=80&sort=rent");
+    expect(window.location.search).toBe("?maxCrime=80&sort=rent");
     expect(filtersDot.hidden).toBe(false);
 
     el(".header-action-btn--reset").click();
@@ -8833,7 +8831,7 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     // maxCrime is dropped from URL while sort=rent persists; crime filter row is hidden and hexes remain visible.
-    expect(window.location.search).toBe("?a=kings_cross&sort=rent");
+    expect(window.location.search).toBe("?sort=rent");
     expect(el(".shortlist-crime-filter").hidden).toBe(true);
     expect(el(".mobile-chip__dot").hidden).toBe(true);
     expect(el(".reach-stat__value").textContent).toBe("2");
@@ -8887,30 +8885,30 @@ describe("station access mode and max access time app wiring", () => {
 
     // Clicking Cheapest updates URL, enables Reset on a sort-only change, and survives a rent filter update.
     cheapestBtn.click();
-    expect(window.location.search).toBe("?a=kings_cross&sort=rent");
+    expect(window.location.search).toBe("?sort=rent");
     expect(resetBtn.disabled).toBe(false);
     expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
 
     moveSlider(rentSlider, 2100);
-    expect(window.location.search).toBe("?a=kings_cross&rent=2100&sort=rent");
+    expect(window.location.search).toBe("?rent=2100&sort=rent");
     expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
 
     moveSlider(rentSlider, 4000);
-    expect(window.location.search).toBe("?a=kings_cross&sort=rent");
+    expect(window.location.search).toBe("?sort=rent");
     expect(resetBtn.disabled).toBe(false);
 
     // Clicking Fastest updates URL, keeps Reset enabled on a sort-only change, and survives a cutoff filter update.
     fastestBtn.click();
-    expect(window.location.search).toBe("?a=kings_cross&sort=commute");
+    expect(window.location.search).toBe("?sort=commute");
     expect(resetBtn.disabled).toBe(false);
     expect(fastestBtn.getAttribute("aria-pressed")).toBe("true");
 
     moveSlider(cutoffSlider, 45);
-    expect(window.location.search).toBe("?a=kings_cross&cutoff=45&sort=commute");
+    expect(window.location.search).toBe("?cutoff=45&sort=commute");
     expect(fastestBtn.getAttribute("aria-pressed")).toBe("true");
 
     moveSlider(cutoffSlider, 60);
-    expect(window.location.search).toBe("?a=kings_cross&sort=commute");
+    expect(window.location.search).toBe("?sort=commute");
     expect(resetBtn.disabled).toBe(false);
 
     // Clicking Best match omits sort from the URL and disables Reset once all state is back at defaults.
@@ -9981,13 +9979,13 @@ describe("Best match weights, export, and saved searches integration", () => {
       '[data-weight-preset="budget"]',
     ) as HTMLButtonElement;
     budgetBtn.click();
-    expect(window.location.search).toBe("?a=kings_cross&w=budget");
+    expect(window.location.search).toBe("?w=budget");
     expect(el(".shortlist-caption").textContent).toContain("Budget");
     expect(budgetBtn.getAttribute("aria-pressed")).toBe("true");
 
     // Tuning a slider updates URL to a custom triple.
     moveSlider(commuteSlider, 50);
-    expect(window.location.search).toBe("?a=kings_cross&w=50,60,15");
+    expect(window.location.search).toBe("?w=50,60,15");
 
     // Reset restores Balanced and clears URL query string.
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
@@ -10005,7 +10003,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     const { requestId } = next("INIT");
     await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
     await route("demo", [h3Index, secondH3Index]);
-    expect(window.location.search).toBe("?a=kings_cross&matters=quiet,parks");
+    expect(window.location.search).toBe("?matters=quiet,parks");
 
     el(".header-action-btn--saved").click();
     el(".saved-searches-form").dispatchEvent(
@@ -10018,7 +10016,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     el(".header-action-btn--saved").click();
     el(".saved-searches-item__apply").click();
     await route("demo", [h3Index, secondH3Index]);
-    expect(window.location.search).toBe("?a=kings_cross&matters=quiet,parks");
+    expect(window.location.search).toBe("?matters=quiet,parks");
   });
 
   it("coerces w=safety to Balanced and hides Low crime when hasCrime is false", async () => {
@@ -10747,7 +10745,7 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     el(".header-action-btn--saved").click();
     el(".saved-searches-item__apply").click();
-    expect(window.location.search).toBe("?a=kings_cross&cutoff=45");
+    expect(window.location.search).toBe("?cutoff=45");
     await route();
     expect((el('select[aria-label="Trip"]') as HTMLSelectElement).value).toBe(
       "morning",
@@ -10870,7 +10868,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     await route("demo", [h3Index, secondH3Index]);
 
     applyStoredSearch();
-    expect(window.location.search).toBe("?a=kings_cross&sort=commute");
+    expect(window.location.search).toBe("?sort=commute");
     expect(requests[0]).toMatchObject({
       type: "COMPUTE_ISOCHRONE",
       payload: { accessMode: "walk" },
@@ -10900,7 +10898,7 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     applyStoredSearch();
     await route();
-    expect(window.location.search).toBe("?a=kings_cross&cutoff=45");
+    expect(window.location.search).toBe("?cutoff=45");
     expect(filtersChip.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(filtersChip);
   });
@@ -11095,9 +11093,7 @@ describe("what the map lacks or makes up", () => {
       trip: "evening",
     });
     expect([notices(), news()]).toEqual([[], []]);
-    expect(window.location.search).toBe(
-      "?a=kings_cross&trip=evening&cutoff=45&access=walk,drive",
-    );
+    expect(window.location.search).toBe("?trip=evening&cutoff=45&access=walk,drive");
   });
 
   it("replaces the map with a card when its data fails", async () => {

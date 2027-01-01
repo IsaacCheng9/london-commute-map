@@ -500,7 +500,7 @@ describe("area limits in the app", () => {
     expect(marker()).toBe("");
     choose("maxNo2", "18");
     expect(marker()).toBe("Limits on");
-    expect(window.location.search).toBe("?a=kings_cross&maxNo2=18");
+    expect(window.location.search).toBe("?maxNo2=18");
     expect(count()).not.toBe(before);
     expect(el(".legend-keys").textContent).toContain("Outside your limits");
     const areas = withLimits({ maxNo2: 18 });
@@ -625,7 +625,7 @@ describe("area limits in the app", () => {
     drawn.length = 0;
     el(".saved-searches-item__apply").click();
     await settle();
-    expect(window.location.search).toBe("?a=kings_cross&maxSecondary=15");
+    expect(window.location.search).toBe("?maxSecondary=15");
     expectOnlyDrew(withLimits({ maxSecondary: 15 }));
     window.localStorage.clear();
   });
@@ -645,10 +645,7 @@ describe("area limits in the app", () => {
     }
     el(".saved-searches-item__apply").click();
     await settle();
-    expect([tick().checked, window.location.search]).toEqual([
-      true,
-      "?a=kings_cross&maxTotal=any",
-    ]);
+    expect([tick().checked, window.location.search]).toEqual([true, "?maxTotal=any"]);
     window.localStorage.clear();
   });
 
@@ -750,7 +747,7 @@ describe("area limits in the app", () => {
     );
     expect(document.querySelector(".area-limits select")).toBeNull();
     // Keep the limit in the link, since a later visit may have the data.
-    expect(window.location.search).toBe("?a=kings_cross&maxPark=10");
+    expect(window.location.search).toBe("?maxPark=10");
     expect(el(".legend-keys").textContent).not.toContain("Fits");
   });
 
@@ -1074,7 +1071,7 @@ describe("area limits in the app", () => {
     expect(new Set(saved.map((gbp) => Math.round(gbp / 10)))).toEqual(
       new Set([0, 17]),
     );
-    expect(window.location.search).toBe("?a=kings_cross&access=walk,drive&parking=0&overlay=total");
+    expect(window.location.search).toBe("?access=walk,drive&parking=0&overlay=total");
   });
 
   it("uses the entered price in details and the comparison until Reset", async () => {
@@ -1105,7 +1102,7 @@ describe("area limits in the app", () => {
     el('.access-ways [value="drive"]').click();
     await settle();
     expect(box.value).toBe("8");
-    expect(window.location.search).toBe("?a=kings_cross&access=walk,drive");
+    expect(window.location.search).toBe("?access=walk,drive");
   });
 
   it("prices the routes that the limit on changes allows", async () => {
@@ -1149,7 +1146,7 @@ describe("area limits in the app", () => {
     expect(el(".shortlist-empty").textContent).toContain("Updating");
     expect(el("#control-panel").textContent).toContain("Updating");
     await settle();
-    expect(window.location.search).toBe("?a=kings_cross&sort=total");
+    expect(window.location.search).toBe("?sort=total");
     const shown = totalsShown();
     expect(shown.length).toBeGreaterThan(3);
     expect(shown).toEqual([...shown].sort((a, b) => a - b));
@@ -1270,11 +1267,7 @@ describe("area limits in the app", () => {
     el(".saved-searches-item__apply").click();
     await settle();
     const query = new URLSearchParams(window.location.search);
-    expect(Object.fromEntries(query)).toEqual({
-      a: "kings_cross",
-      maxTotal: "2000",
-      days: "3",
-    });
+    expect(Object.fromEntries(query)).toEqual({ maxTotal: "2000", days: "3" });
     expect(overlayBtn("total").classList).not.toContain("is-active");
     expect(overlayBtn("commute").classList).toContain("is-active");
     expect(
@@ -1407,7 +1400,7 @@ describe("area limits in the app", () => {
     expect(document.querySelectorAll(".shortlist-row").length).toBeGreaterThan(0);
     expect(count()).not.toContain("Updating");
     expect(marker()).toBe("");
-    expect(window.location.search).toBe("?a=kings_cross&maxTotal=2000");
+    expect(window.location.search).toBe("?maxTotal=2000");
   });
 
   it("checks an open area against a total cost limit once it is priced", async () => {

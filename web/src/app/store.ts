@@ -86,12 +86,15 @@ let isOwn =
   window.history.state?.isOwn === true;
 if (isOwn) writeAddress();
 
-/** Show the search, but leave a reload to ask for a workplace never chosen. */
+/**
+ * Show the search in the address. Name the default workplace only if nothing
+ * else is set, as the plain address opens the last search or asks for one.
+ */
 function writeAddress(): void {
   // The example drops settings that the real map needs again, such as driving.
   if (state.loadFailure) return;
   const query = serializeUrlState(state);
-  const search = query || isLink || isOwn ? nameSearch(state) : "";
+  const search = query || !(isLink || isOwn) ? query : nameSearch(state);
   writeUrlState(search, isOwn && !isIncomplete);
 }
 
