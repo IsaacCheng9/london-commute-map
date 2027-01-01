@@ -5,8 +5,10 @@ import {
   type MapControllerCallbacks,
 } from "../map/mapController";
 import { EXPANDED_CLASS } from "../ui/expandButton";
+import type { HexExplanation } from "../worker/types";
+import { createPhoneMap } from "./phoneMap";
 import { state } from "./store";
-import { isCompactViewport } from "./viewport";
+import { isCompactViewport, isMobileViewport } from "./viewport";
 
 export interface MapViewNeeds {
   readonly mapEl: HTMLElement;
@@ -17,7 +19,7 @@ export interface MapViewNeeds {
   /** Close whatever would cover the details of an area on the map. */
   readonly makeWayForDetails: () => void;
   readonly selectHex: (h3Index: string) => Promise<void>;
-  readonly hasShownDetails: () => boolean;
+  readonly getShownDetails: () => HexExplanation | null;
   readonly onPinDropped: MapControllerCallbacks["onPinDropped"];
 }
 
@@ -31,7 +33,7 @@ export function createMapView({
   mapKeyEl,
   makeWayForDetails,
   selectHex,
-  hasShownDetails,
+  getShownDetails,
   onPinDropped,
 }: MapViewNeeds) {
   let frontPanel: string | null = null;
@@ -46,26 +48,49 @@ export function createMapView({
       onHexClick: (h3Index) => {
         makeWayForDetails();
         destination = null;
+        phoneMap.onTap(h3Index);
         void selectHex(h3Index);
       },
       onResize: () => keepPlacesInView(true),
       onPinDropped,
+      onUserMove: () => phoneMap.forgetView(),
     },
+  );
+  const phoneMap = createPhoneMap(
+    mapController,
+    mapEl,
+    inspectorEl,
+    getShownDetails,
   );
 
   /** Centre the map on a place, then keep it clear of the panel it opens. */
   function flyTo(lng: number, lat: number, zoom?: number): void {
+    if (isMobileViewport()) {
+      // Callers open the area at this place straight afterwards. An open area
+      // decides what a phone shows, as its sheet would cover this place.
+      queueMicrotask(() => {
+        if (state.selectedHexId !== null) return;
+        phoneMap.forgetView();
+        mapController.flyTo(lng, lat, zoom);
+      });
+      return;
+    }
     mapController.flyTo(lng, lat, zoom);
     destination = [lat, lng];
   }
 
   /** Keep the chosen place and workplaces clear of a panel that opens. */
   function keepPlacesInView(resized = false): void {
+    phoneMap.follow();
+    if (isMobileViewport()) {
+      if (resized) phoneMap.checkSoon();
+      return;
+    }
     const { selectedHexId, pinA, pinB, coupleMode } = state;
     const comparing =
       state.comparisonOpen && state.interactionMode === "inspect";
     // Wait for the panel's figures, which set its final size.
-    if (state.loading || (selectedHexId !== null && !hasShownDetails())) return;
+    if (state.loading || (selectedHexId !== null && !getShownDetails())) return;
     // Leave the map alone while a full-screen comparison covers all of it, and
     // catch up with any resize afterwards.
     if (comparisonEl.classList.contains("comparison-panel--full")) {
