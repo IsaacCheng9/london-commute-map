@@ -63,9 +63,13 @@ function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
         ) : (
           <AddWorkplace {...filters} />
         )}
-        <h3 id="opening-access">How would you get to the station?</h3>
+        <h3 id="opening-access" className="panel-section__title">
+          How would you get to the station?
+        </h3>
         <AccessWays {...filters} />
-        <h3 id="opening-limits">Limits (optional)</h3>
+        <h3 id="opening-limits" className="panel-section__title">
+          Limits (optional)
+        </h3>
         <CommuteAndRent {...filters} />
       </div>
       <footer className="welcome-guide__footer">

@@ -317,9 +317,8 @@ describe("application routing and map interactions", () => {
   });
 
   it("says what the colours mean, and which kind of day they allow for", async () => {
-    const day = el(".map-key__day") as HTMLSelectElement;
+    const day = el('select[aria-label="Kind of day"]') as HTMLSelectElement;
     const keys = el(".map-key .legend-keys");
-    const line = el(".map-key__line");
     const count = el(".reach-stat__value");
     expect(el(".map-key__title").textContent).toBe("Time to King's Cross");
     expect(day.selectedOptions[0]!.textContent).toBe("on a bad day");
@@ -336,19 +335,19 @@ describe("application routing and map interactions", () => {
     expect(count.textContent).toBe("0");
     expect(day.selectedOptions[0]!.textContent).toBe("with no delays");
     // The map keeps its old colours until the new times arrive.
-    expect(keys.textContent).toContain("9 in 10 journeys are quicker.");
-    expect(line.textContent).toBe("Updating\u2026");
+    expect(keys.textContent).toMatch(/Updating\u2026$/);
+    expect(keys.textContent).not.toContain("timetable");
     await route();
     expect(count.textContent).toBe("1");
     expect(keys.textContent).toContain("Times come from the timetable.");
-    expect(line.textContent).not.toBe("Updating\u2026");
+    expect(keys.textContent).not.toContain("Updating");
     day.value = "p50";
     day.dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toBe("?mode=p50&cutoff=45");
     await route();
     expect(keys.textContent).toContain("Half of journeys are quicker.");
     chooseTrip("evening");
-    expect(line.textContent).toBe("Updating\u2026");
+    expect(keys.textContent).toMatch(/Updating\u2026$/);
     await route();
     // The day is about times, so leave it out when the colours are not.
     el('[data-overlay-mode="rent"]').click();
@@ -368,7 +367,7 @@ describe("application routing and map interactions", () => {
 
     clickMap();
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(line.textContent).toMatch(/^[\d,]+ areas? within 60 min$/);
+    expect(line.hidden).toBe(true);
     expect(window.localStorage.getItem("lcm.areaOpened.v1")).not.toBeNull();
   });
 
@@ -1422,6 +1421,27 @@ describe("application routing and map interactions", () => {
     expect(requests).toHaveLength(0);
   });
 
+  it("returns to the workplace's box before its suggestions go", () => {
+    const pick = (name: string) => {
+      typeWorkplace(name);
+      const suggestion = el(".work-field .search-result__main");
+      suggestion.focus();
+      suggestion.click();
+      expect(workplaceBox()!.value).toBe(name);
+    };
+    pick("Soho");
+    expect(document.activeElement).toBe(workplaceBox());
+    // A touch screen would open its keyboard over the map.
+    Element.prototype.scrollIntoView = () => {};
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query) => ({ matches: query === "(pointer: coarse)" }) as MediaQueryList,
+    );
+    const focus = vi.spyOn(workplaceBox()!, "focus");
+    pick("Bank");
+    expect(focus).not.toHaveBeenCalled();
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
   it("keeps the keyboard's place as the second workplace comes and goes", async () => {
     typeWorkplace("moorg", "B");
     const escape = { key: "Escape", bubbles: true };
@@ -1470,7 +1490,7 @@ describe("application routing and map interactions", () => {
     const tripSelect = () =>
       el('select[aria-label="Trip"]') as HTMLSelectElement;
     const timeSelect = () => el("#commute-time-select") as HTMLSelectElement;
-    const timeLabel = () => timeSelect().getAttribute("aria-label");
+    const timeLabel = () => timeSelect().labels![0]!.textContent;
     const optionLabels = () =>
       [...timeSelect().options].map((opt) => opt.textContent);
 
@@ -1867,7 +1887,7 @@ describe("application routing and map interactions", () => {
     expect(routeLines()?.features).toEqual([]);
   });
 
-  it("copies the synced URL via Share link, shows timed feedback, and handles clipboard errors", async () => {
+  it("copies the synced URL via Share, shows timed feedback, and handles clipboard errors", async () => {
     const originalClipboard = Object.getOwnPropertyDescriptor(
       navigator,
       "clipboard",
@@ -1886,7 +1906,7 @@ describe("application routing and map interactions", () => {
 
       const shareBtn = el(".header-action-btn--share") as HTMLButtonElement;
       const statusEl = el(".header-actions .sr-only");
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
       expect(statusEl.getAttribute("aria-live")).toBe("polite");
 
       // Mutate state so the shared URL includes active parameters.
@@ -1911,7 +1931,7 @@ describe("application routing and map interactions", () => {
       vi.advanceTimersByTime(1000);
       expect(shareBtn.textContent).toBe("Link copied");
       vi.advanceTimersByTime(1000);
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
       expect(shareBtn.classList.contains("is-copied")).toBe(false);
       expect(statusEl.textContent).toBe("");
 
@@ -1929,7 +1949,7 @@ describe("application routing and map interactions", () => {
       expect(shareBtn.textContent).toBe("Link copied");
       expect(document.activeElement).toBe(shareBtn);
       vi.advanceTimersByTime(2000);
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
 
       // When both Clipboard API and execCommand fail, show clean error feedback.
       writeText.mockRejectedValueOnce(new Error("Permission denied"));
@@ -1941,7 +1961,7 @@ describe("application routing and map interactions", () => {
       expect(statusEl.textContent).toBe("Could not copy link to clipboard.");
 
       vi.advanceTimersByTime(2000);
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
       expect(shareBtn.classList.contains("is-error")).toBe(false);
     } finally {
       if (originalClipboard) {
@@ -2193,21 +2213,20 @@ describe("application routing and map interactions", () => {
 
   it("adds the walk to an office to each preset, and to no other workplace", async () => {
     const walks = () => [
-      ...document.querySelectorAll<HTMLSelectElement>(".office-walk select"),
+      ...document.querySelectorAll<HTMLSelectElement>('[id^="office-walk-"]'),
     ];
     const choose = (index: number, mins: string) => {
       walks()[index]!.value = mins;
       walks()[index]!.dispatchEvent(new Event("change", { bubbles: true }));
     };
-    const hidden = () => walks().map((menu) => menu.closest("[hidden]") !== null);
-    expect(hidden()).toEqual([false]);
+    expect(walks()).toHaveLength(1);
     // Start each choice with its number, so typing one finds it.
     expect([...walks()[0]!.options].slice(0, 3).map(({ text }) => text)).toEqual([
       "Not added",
       "1 min",
       "2 min",
     ]);
-    expect(walks()[0]!.parentElement!.textContent).toMatch(/^Walk from station to office/);
+    expect(walks()[0]!.labels![0]!.textContent).toBe("Walk from station to office");
     expect(walks()[0]!.title).toContain("Times stop at the station");
 
     choose(0, "6");
@@ -2249,7 +2268,7 @@ describe("application routing and map interactions", () => {
     expect(next("COMPUTE_ISOCHRONE").payload.pinA).not.toHaveProperty(
       "officeWalkMins",
     );
-    expect(hidden()).toEqual([true, false]);
+    expect(walks().map(({ id }) => id)).toEqual(["office-walk-B"]);
     expect(window.location.search).not.toContain("aw=");
 
     el(".header-action-btn--reset").click();
@@ -3180,7 +3199,7 @@ describe("ControlPanel.dispose()", () => {
     resolvePendingShare?.(true);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(pendingBtn.textContent).toBe("Share link");
+    expect(pendingBtn.textContent).toBe("Share");
     expect(pendingBtn.classList.contains("is-copied")).toBe(false);
     expect(pendingBtn.classList.contains("is-error")).toBe(false);
     expect(pendingStatus.textContent).toBe("");
@@ -4512,11 +4531,11 @@ describe("station access mode and max access time app wiring", () => {
       await start(query);
       expect(features()).toEqual([]);
       expect(updating()).toBe(true);
-      expect(el(".map-key__line").textContent).toBe("Updating\u2026");
+      expect(el(".legend-keys").textContent).toContain("Updating\u2026");
       await arrive(42);
       expect(features()).toHaveLength(1);
       // The total, as a limit or as the colours, still waits for prices.
-      expect(el(".map-key__line").textContent === "Updating\u2026").toBe(
+      expect(el(".legend-keys").textContent!.includes("Updating")).toBe(
         /total/i.test(query),
       );
     });
@@ -8038,7 +8057,7 @@ describe("station access mode and max access time app wiring", () => {
     const filtersChip = el('[data-mobile-chip="filters"]') as HTMLButtonElement;
     const colour = (mode: string) =>
       el(`.map-key [data-overlay-mode="${mode}"]`) as HTMLButtonElement;
-    const day = el(".map-key__day") as HTMLSelectElement;
+    const day = el('select[aria-label="Kind of day"]') as HTMLSelectElement;
     const shortlistChip = el(
       '[data-mobile-chip="shortlist"]',
     ) as HTMLButtonElement;
@@ -10883,7 +10902,7 @@ describe("Best match weights, export, and saved searches integration", () => {
 
 describe("what the map lacks or makes up", () => {
   const ADDING = "Adding buses\u2026 times may change";
-  const key = () => el(".map-key__line").textContent;
+  const key = () => el(".legend-keys").lastChild!.textContent;
   const limits = () => el(".area-answer__limits").textContent;
   const notices = () =>
     [...document.querySelectorAll(".map-notice")].map((e) => e.textContent);
@@ -10981,7 +11000,7 @@ describe("what the map lacks or makes up", () => {
   it("says nothing about buses that no one asked for", async () => {
     await start("?buses=0", { hasBuses: true });
     await route("wasm");
-    expect([news(), key()]).toEqual([[], expect.stringContaining("Choose any area")]);
+    expect([news(), key()]).toEqual([[], "9 in 10 journeys are quicker."]);
     await reply({ type: "BUSES_READY", available: false });
     expect(notices()).toEqual([]);
   });
@@ -11010,7 +11029,7 @@ describe("what the map lacks or makes up", () => {
     expect(notices()).toEqual(["Buses didn't loadTry again"]);
     expect([news(), key()]).toEqual([
       ["Buses didn't load"],
-      expect.stringContaining("Choose any area"),
+      "9 in 10 journeys are quicker.",
     ]);
   });
 
@@ -11108,7 +11127,7 @@ describe("what the map lacks or makes up", () => {
     button("See an example with made-up figures").click();
     await vi.waitFor(() => expect(requests).not.toHaveLength(0));
     chooseTrip("evening");
-    button("Share link").click();
+    button("Share").click();
     expect(window.location.search).toBe(query);
     // A saved search would lack the settings that the example dropped.
     expect(button("Save current").disabled).toBe(true);

@@ -12,16 +12,16 @@ import {
 import { Choice } from "../choice";
 import { Explain } from "../explain";
 import { hints, notes } from "../figureInfo";
+import { Menu } from "../menu";
 import type { FilterProps } from "./view";
 
 const listTimes = (options: readonly number[]) =>
-  options.map((mins) => (
-    <option key={mins} value={mins}>
-      {formatClockMins(mins)}
-    </option>
-  ));
+  options.map((mins) => [String(mins), formatClockMins(mins)] as const);
 
-// Keep these out of each redraw, as they never change.
+const TRIPS: readonly (readonly [WeekdayTrip, string])[] = [
+  ["morning", "To work"],
+  ["evening", "Home"],
+];
 const MORNING_TIMES = listTimes(MORNING_ARRIVE_OPTIONS);
 const EVENING_TIMES = listTimes(EVENING_DEPART_OPTIONS);
 
@@ -51,33 +51,30 @@ export function TravelTimes({ state, handlers }: FilterProps) {
         When you travel
         <Explain name="When you travel" note={notes.times} />
       </h2>
-      <div className="time-row">
-        <select
+      <div className="inline-control-row">
+        <Menu
           id="trip-select"
-          className="time-row__select time-row__trip-select"
           aria-label="Trip"
           aria-describedby="trip-note"
           value={state.trip}
-          onChange={({ currentTarget }) =>
-            handlers.onTripChange(currentTarget.value as WeekdayTrip)
-          }
-        >
-          <option value="morning">To work (arrive)</option>
-          <option value="evening">Home (leave)</option>
-        </select>
-        <select
+          choices={TRIPS}
+          onChoose={(trip) => handlers.onTripChange(trip as WeekdayTrip)}
+        />
+        <label htmlFor="commute-time-select">
+          {isEvening ? "Leave at" : "Arrive by"}
+        </label>
+        <Menu
           id="commute-time-select"
-          className="time-row__select time-row__time-select"
-          aria-label={isEvening ? "Leave at" : "Arrive by"}
-          value={isEvening ? state.eveningDepartMins : state.morningArriveMins}
-          onChange={({ currentTarget }) => {
-            const mins = Number(currentTarget.value);
-            if (isEvening) handlers.onEveningDepartChange(mins);
-            else handlers.onMorningArriveChange(mins);
-          }}
-        >
-          {isEvening ? EVENING_TIMES : MORNING_TIMES}
-        </select>
+          value={String(
+            isEvening ? state.eveningDepartMins : state.morningArriveMins,
+          )}
+          choices={isEvening ? EVENING_TIMES : MORNING_TIMES}
+          onChoose={(mins) =>
+            isEvening
+              ? handlers.onEveningDepartChange(Number(mins))
+              : handlers.onMorningArriveChange(Number(mins))
+          }
+        />
       </div>
       <p className="trip-note" id="trip-note" hidden={!demo}>
         {demo}

@@ -204,7 +204,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     }
     for (const selector of [
       ".horizon-pills",
-      ".time-row",
+      "#trip-select",
       ".work-field",
       ".work-add",
       ".reach-stat",
@@ -1286,16 +1286,17 @@ describe("ControlPanel mobile bottom sheet", () => {
       "#commute-time-select",
     )!;
     expect(tripSelect).not.toBeNull();
-    expect(tripSelect.parentElement).toBe(timeSelect.parentElement);
+    const row = tripSelect.closest(".inline-control-row")!;
+    expect(row.contains(timeSelect)).toBe(true);
     expect(tripSelect.disabled).toBe(false);
     expect(tripSelect.value).toBe("morning");
     expect(
       [...tripSelect.options].map((o) => [o.value, o.textContent]),
     ).toEqual([
-      ["morning", "To work (arrive)"],
-      ["evening", "Home (leave)"],
+      ["morning", "To work"],
+      ["evening", "Home"],
     ]);
-    expect(timeSelect.getAttribute("aria-label")).toBe("Arrive by");
+    expect(timeSelect.labels![0]!.textContent).toBe("Arrive by");
 
     // Switching trip via compact select invokes onTripChange.
     tripSelect.value = "evening";
@@ -1304,7 +1305,7 @@ describe("ControlPanel mobile bottom sheet", () => {
 
     panel.update({ ...state, trip: "evening" }, EMPTY_SUMMARY);
     expect(tripSelect.value).toBe("evening");
-    expect(timeSelect.getAttribute("aria-label")).toBe("Leave at");
+    expect(timeSelect.labels![0]!.textContent).toBe("Leave at");
 
     expect(pills[2]!.classList.contains("is-active")).toBe(true);
   });
@@ -1694,7 +1695,7 @@ describe("ControlPanel header", () => {
     return { ...ctx, menu, press };
   }
 
-  it("ignores a late answer to an earlier press of Share link", async () => {
+  it("ignores a late answer to an earlier press of Share", async () => {
     const { container, handlers, panel } = mountPanel();
     mounted.push(panel);
     let failFirst!: (copied: boolean) => void;
@@ -1780,6 +1781,15 @@ describe("ControlPanel settings", () => {
     return { ...ctx, el, type };
   }
 
+  it("offers a second workplace beside the heading, until it has a box", () => {
+    const { el } = mount({});
+    const button = el(".work-add");
+    expect(button.previousElementSibling!.textContent).toBe("Where you work");
+    button.click();
+    expect(button.isConnected).toBe(false);
+    expect(document.activeElement).toBe(el(".work-field--b input"));
+  });
+
   it("offers every commute, rent and office walk that a link can hold", () => {
     const { el } = mount({});
     const range = (selector: string) => {
@@ -1788,7 +1798,7 @@ describe("ControlPanel settings", () => {
     };
     expect(range("#cutoff-slider")).toEqual(["15", "120", "5"]);
     expect(range("#rent-slider")).toEqual(["1000", "4000", "50"]);
-    const walks = [...el<HTMLSelectElement>(".office-walk select").options];
+    const walks = [...el<HTMLSelectElement>("#office-walk-A").options];
     expect(walks.map((walk) => Number(walk.value))).toEqual(
       Array.from({ length: 31 }, (_, mins) => mins),
     );

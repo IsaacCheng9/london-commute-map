@@ -14,6 +14,8 @@ import type { AreaFigures, HexCommuteCell } from "../src/worker/types";
 import { matchWidth } from "./setup";
 import { createPanel, makeViewState } from "./topAreasPanel";
 
+afterEach(() => setPlaceFinder(null));
+
 /** Put a few areas with the same time and cost around one station. */
 const around = (station: string, mins: number, gbp: number, count = 3) =>
   Array.from(
@@ -105,7 +107,6 @@ describe("describeDeals", () => {
     expect(describeDeals([hackney, leyton])).toContain(
       "32 min near Leyton stop, against 22 min near Hackney.",
     );
-    setPlaceFinder(null);
   });
 
   it("says so when a longer commute isn't worth it, or areas are too few", () => {
@@ -335,6 +336,8 @@ describe("chart", () => {
       total: "2 best deals",
       previous: { hexId: ids[0], name: "Hackney" },
     });
+    setPlaceFinder(() => "Lea");
+    expect(panel.getSteps()!.previous!.name).toBe("Lea near Hackney");
     // New limits change what is listed, even behind the details.
     update({ maxCutoffMins: 30 });
     panel.update(makeViewState({ selectedHexId: ids[1]! }));

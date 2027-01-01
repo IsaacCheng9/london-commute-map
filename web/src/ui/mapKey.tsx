@@ -8,7 +8,6 @@ import {
   UNREACHABLE_FILL,
   type HexFillStyle,
   type MapOverlayMode,
-  type ReachabilitySummary,
 } from "../map/hexLayer";
 import {
   ADDING_BUSES,
@@ -33,7 +32,12 @@ import {
   findColourProblem,
   nameColour,
 } from "./mapColours";
-import { SchoolSelect } from "./schoolOptions";
+import { Menu } from "./menu";
+import { offerSchools } from "./schoolOptions";
+
+const DAY_CHOICES = RELIABILITY_MODES.map(
+  (day) => [day, dayText[day][0]] as const,
+);
 
 /** The street map's own colour, which shows where there are no areas. */
 const BLANK_FILL: HexFillStyle = {
@@ -76,7 +80,6 @@ interface DrawnMap {
 
 interface MapKeyProps {
   readonly state: AppState;
-  readonly summary: ReachabilitySummary;
   readonly drawn: DrawnMap;
   /** Whether someone has ever opened an area, so they know how to. */
   readonly areaOpened: boolean;
@@ -168,47 +171,8 @@ function Swatch({
   );
 }
 
-/** Say how to go further until someone has, then how many areas fit. */
-function Line({
-  state,
-  updating,
-  count,
-  areaOpened,
-  extra,
-}: Pick<MapKeyProps, "state" | "areaOpened"> & {
-  readonly updating: boolean;
-  readonly count: number;
-  /** What else decides which areas count. */
-  readonly extra: string;
-}) {
-  const adding = !updating && areBusesComing(state);
-  const hint = !updating && !adding && !areaOpened;
-  const empty = state.cells.length === 0;
-  return (
-    <p
-      className={classNames(
-        "map-key__line",
-        hint && "map-key__line--hint",
-        adding && "map-key__line--adding",
-      )}
-      // Choosing the map sets a workplace while picking one, so say nothing.
-      hidden={state.interactionMode !== "inspect" || (empty && !updating)}
-    >
-      {hint
-        ? "Choose any area on the map to see its details."
-        : updating || (adding && state.selectedHexId !== null)
-          ? // An open area's details say why.
-            "Updating\u2026"
-          : adding
-            ? ADDING_BUSES
-            : `${count.toLocaleString("en-GB")} ${count === 1 ? "area" : "areas"} within ${state.maxCutoffMins} min${extra}`}
-    </p>
-  );
-}
-
 function Key({
   state,
-  summary,
   drawn: { drawnMode, totalsDrawn, lacksFigures, hasOutside, isOutlined },
   areaOpened,
   onColour,
@@ -241,43 +205,41 @@ function Key({
   const timeLimit = isCommute
     ? Math.min(100, ((state.maxCutoffMins - 15) / 60) * 100)
     : 100;
-  const limited = hasLimits(state);
   // A new kind of day, or totals not worked out yet, leave the old colours.
   const waiting =
     drawnMode !== mode ||
     (colour !== overlayMode && !findColourProblem("total", state));
   const updating = state.loading || (state.cells.length > 0 && waiting);
+  const adding = areBusesComing(state) && state.cells.length > 0;
+  const progress =
+    // An open area's details say why.
+    updating || (adding && state.selectedHexId !== null)
+      ? "Updating\u2026"
+      : adding && ADDING_BUSES;
   return (
     <>
       <Colours state={state} onColour={onColour} />
       <div className="map-key__row">
         <h2 className="map-key__title">{title}</h2>
         <Explain name={title} note={note} />
-        <select
-          className="map-key__day"
+        <Menu
           aria-label="Kind of day"
           hidden={!isCommute}
           value={mode}
-          onChange={({ currentTarget }) =>
-            onDay(currentTarget.value as ReliabilityMode)
-          }
-        >
-          {RELIABILITY_MODES.map((day) => (
-            <option key={day} value={day}>
-              {dayText[day][0]}
-            </option>
-          ))}
-        </select>
+          choices={DAY_CHOICES}
+          onChoose={(day) => onDay(day as ReliabilityMode)}
+        />
         {colour === "schools" &&
           (["rating", "type"] as const).map((part) => (
-            <SchoolSelect
+            <Menu
               key={part}
-              part={part}
-              known={state.areaFigures?.schoolWalkMins}
-              schoolKey={state.schoolKey}
-              onChange={onSchool}
-              className="map-key__day"
               aria-label={part === "rating" ? "Minimum rating" : "Type of school"}
+              {...offerSchools(
+                part,
+                state.areaFigures?.schoolWalkMins,
+                state.schoolKey,
+                onSchool,
+              )}
             />
           ))}
       </div>
@@ -318,16 +280,20 @@ function Key({
             fill={{ color: drawScale("33"), outline: "#64748b88", opacity: 1 }}
           />
         )}
-        {isCommute && dayText[drawnMode][1]}
+        {/* Use the same line, as a new one would move the filters above. */}
+        {progress || (isCommute && dayText[drawnMode][1])}
       </div>
-      <Line
-        state={state}
-        updating={updating}
-        count={summary.reachableHexes}
-        areaOpened={areaOpened}
-        // Name the day if the menu for it is hidden.
-        extra={`${isCommute ? "" : ` ${dayText[drawnMode][0]}`}${limited ? " and your other limits" : ""}`}
-      />
+      <p
+        className="map-key__line"
+        // Choosing the map sets a workplace while picking one, so say nothing.
+        hidden={
+          areaOpened ||
+          state.interactionMode !== "inspect" ||
+          state.cells.length === 0
+        }
+      >
+        Choose any area on the map to see its details.
+      </p>
     </>
   );
 }
@@ -345,24 +311,12 @@ export function createMapKey(
   const react = createRoot(root);
   let areaOpened = readPrivate(AREA_OPENED_STORAGE_KEY) !== null;
   return {
-    update(
-      state: AppState,
-      summary: ReachabilitySummary,
-      drawn: DrawnMap,
-    ): void {
+    update(state: AppState, drawn: DrawnMap): void {
       if (state.selectedHexId !== null && !areaOpened) {
         areaOpened = true;
         savePrivate(AREA_OPENED_STORAGE_KEY, { opened: true });
       }
-      const props = {
-        state,
-        summary,
-        drawn,
-        areaOpened,
-        onColour,
-        onDay,
-        onSchool,
-      };
+      const props = { state, drawn, areaOpened, onColour, onDay, onSchool };
       // Finish before returning, as the map leaves room for the key's height.
       flushSync(() => react.render(<Key {...props} />));
     },

@@ -59,14 +59,16 @@ export function FlatsSection({
       <ul hidden={flats.length === 0}>
         {flats.map((flat) => (
           <li key={flat.id}>
-            <input
-              type="checkbox"
-              checked={flat.compared}
-              aria-label={`Compare ${flat.name}`}
-              onChange={({ currentTarget }) =>
-                onCompare(flat, currentTarget.checked)
-              }
-            />
+            <label>
+              <input
+                type="checkbox"
+                checked={flat.compared}
+                aria-label={`Compare ${flat.name}`}
+                onChange={({ currentTarget }) =>
+                  onCompare(flat, currentTarget.checked)
+                }
+              />
+            </label>
             <button
               type="button"
               className="home-link"

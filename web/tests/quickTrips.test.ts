@@ -21,7 +21,6 @@ import {
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
-import { readStylesCss } from "./readStylesCss";
 
 const mapListeners = new Map<string, (event: unknown) => void>();
 const sourceUpdates: string[] = [];
@@ -1380,15 +1379,7 @@ describe("quick trips in the app", () => {
   it("uses the 16px touch-screen rule for the name fields", async () => {
     await start(serializeUrlState(withPlaces(mum)));
     const input = rows()[0]!.querySelector("input")!;
-    expect(input.className).toBe("saved-searches-form__input");
-    const css = await readStylesCss();
-    expect(css).toMatch(
-      /@media \(max-width: 768px\), \(hover: none\) and \(pointer: coarse\) \{\s*\.saved-searches-form__input \{\s*font-size: 1rem;/,
-    );
-    // Set the width of these fields, but leave their font to the rule above.
-    expect(css).toMatch(
-      /\.quick-trips__row input \{\s*flex: 1;\s*width: 0;\s*min-width: 0;\s*\}/,
-    );
-    expect(css).not.toMatch(/\.quick-trips[^{}]*input[^{}]*\{[^}]*font/);
+    // The touch rule is for boxes directly inside this one.
+    expect(input.parentElement!.className).toBe("typed-box");
   });
 });

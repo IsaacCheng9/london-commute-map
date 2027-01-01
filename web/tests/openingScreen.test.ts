@@ -8,6 +8,7 @@ import {
 } from "../src/worker/types";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { moveSlider } from "./moveSlider";
+import { readStylesCss } from "./readStylesCss";
 import { chooseOffice, typeWorkplace, workplaceBox } from "./workplaceBoxes";
 
 const flyTo = vi.hoisted(() => vi.fn());
@@ -180,6 +181,50 @@ describe("opening screen", () => {
       expect(screen().contains(el(only))).toBe(true);
     }
     expect(screen().textContent).not.toMatch(/P50|P90|fragility/i);
+  });
+
+  it("shares three sizes and weights of text with the filters and the key", async () => {
+    await startApp();
+    await finishLoading();
+    await drawMap();
+    const css = (await readStylesCss()).replace(/\/\*.*?\*\//gs, "");
+    const wrong: string[] = [];
+    let checked = 0;
+    for (const [, selector, body] of css.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+      const styles = body!.match(/font(-size|-weight|-family)?: [^;]+/g);
+      // Styles draw icons too, which are not text.
+      const isIcon = selector!.includes("::") && !/attr\(|::placeholder/.test(selector! + body);
+      if (!styles || isIcon) continue;
+      const plain = selector!.replace(/::[\w-]+/g, "").trim();
+      const drawn = [...document.querySelectorAll<HTMLElement>(plain)].filter((e) =>
+        e.closest(".control-panel, .map-key, .opening-screen"),
+      );
+      if (!drawn.length) continue;
+      checked++;
+      // Phones zoom in on a field or menu with smaller text than this.
+      const isField = drawn.every((e) => e.matches("select, input"));
+      for (const style of styles) {
+        const [name, value] = style.split(": ") as [string, string];
+        const isRight = {
+          "font-size":
+            /var\(--text-(note|body|title)\b|^inherit$/.test(value) ||
+            (isField && value === "1rem"),
+          "font-weight": /^([467]00|inherit)$/.test(value),
+          "font-family":
+            /^(inherit|var\(--font-sans\))$/.test(value) ||
+            drawn.every((e) => e.matches(".control-panel__title, [class$=title], h2")),
+          font: value === "inherit",
+        }[name];
+        if (!isRight) wrong.push(`${plain} { ${style} }`);
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(checked).toBeGreaterThan(40);
+    // The sizes themselves, for computers and then phones.
+    const sizes = [...css.matchAll(/--text-(?:note|body|title): ([\d.]+)rem/g)];
+    expect(sizes.map(([, rem]) => Number(rem) * 16)).toEqual([
+      12, 13, 16, 13, 14, 17,
+    ]);
   });
 
   it.each(["/?mode=p90", "/?a=bank_monument"])(

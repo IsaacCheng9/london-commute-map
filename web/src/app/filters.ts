@@ -356,7 +356,7 @@ export function createFilters({
     );
     const looser = looserLimits.latest;
     controlPanel.update(view, summary, savedFlats.store, looser);
-    updateMapKey(view, summary, totals);
+    updateMapKey(view, totals);
   }
 
   return { controlPanel, refreshFilterControls, onAccessModeChange };

@@ -7,9 +7,9 @@ import {
   findLimitColumn,
   type MenuLimitKey,
 } from "../../map/areaLimits";
-import { Explain } from "../explain";
 import { notes } from "../figureInfo";
-import { SchoolSelect } from "../schoolOptions";
+import { offerSchools } from "../schoolOptions";
+import { MenuRow } from "./fields";
 import type { OptionGroup } from "./options";
 import type { FilterProps } from "./view";
 
@@ -44,37 +44,27 @@ function LimitField({
   readonly onChange: (limit: number | undefined) => void;
 }) {
   const { label, note, nameChoice } = FIELDS[limitKey];
-  const id = `area-limit-${limitKey}`;
+  // Say when a link's limit has no effect, as the menu clears it.
+  const none = !isDisabled
+    ? "Any"
+    : limit === undefined
+      ? "Not available"
+      : "Limit not available";
   return (
-    <div className="slider-field" data-area-limit={limitKey}>
-      <div className="slider-row">
-        <label htmlFor={id}>{label}</label>
-        {note && <Explain name={label} note={note} />}
-      </div>
-      <select
-        id={id}
-        className="time-row__select"
-        disabled={isDisabled}
-        value={(!isDisabled && limit) || ""}
-        onChange={({ currentTarget: { value } }) =>
-          onChange(value ? Number(value) : undefined)
-        }
-      >
-        <option value="">
-          {/* Say when a link's limit has no effect, as the menu clears it. */}
-          {!isDisabled
-            ? "Any"
-            : limit === undefined
-              ? "Not available"
-              : "Limit not available"}
-        </option>
-        {AREA_LIMIT_CHOICES[limitKey].map((choice) => (
-          <option key={choice} value={choice}>
-            {nameChoice(choice)}
-          </option>
-        ))}
-      </select>
-    </div>
+    <MenuRow
+      id={`area-limit-${limitKey}`}
+      label={label}
+      note={note}
+      disabled={isDisabled}
+      value={String((!isDisabled && limit) || "")}
+      choices={[
+        ["", none],
+        ...AREA_LIMIT_CHOICES[limitKey].map(
+          (choice) => [String(choice), nameChoice(choice)] as const,
+        ),
+      ]}
+      onChoose={(value) => onChange(value ? Number(value) : undefined)}
+    />
   );
 }
 
@@ -93,7 +83,7 @@ function AreaLimitControls({ state, handlers }: FilterProps) {
   }
   return (
     <div className="area-limits">
-      <div className="area-limits__fields">
+      <div>
         {MENU_LIMIT_KEYS.map((key) => (
           <Fragment key={key}>
             <LimitField
@@ -110,19 +100,16 @@ function AreaLimitControls({ state, handlers }: FilterProps) {
             {/* Keep it beside the two school limits, which it applies to. */}
             {key === "maxSecondary" &&
               !(lacks("maxPrimary") && lacks("maxSecondary")) && (
-                <div className="slider-field area-limits__rating">
-                  <div className="slider-row">
-                    <label htmlFor="school-rating">Minimum school rating</label>
-                  </div>
-                  <SchoolSelect
-                    part="rating"
-                    known={figures?.schoolWalkMins}
-                    schoolKey={schoolKey}
-                    onChange={(key) => handlers.onSchoolChange?.(key)}
-                    id="school-rating"
-                    className="time-row__select"
-                  />
-                </div>
+                <MenuRow
+                  id="school-rating"
+                  label="Minimum school rating"
+                  {...offerSchools(
+                    "rating",
+                    figures?.schoolWalkMins,
+                    schoolKey,
+                    (key) => handlers.onSchoolChange?.(key),
+                  )}
+                />
               )}
           </Fragment>
         ))}

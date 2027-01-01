@@ -6,6 +6,8 @@ import {
   type ReactNode,
 } from "react";
 import { classNames } from "../classNames";
+import { Explain } from "../explain";
+import { Menu } from "../menu";
 
 export function Slider({
   id,
@@ -41,30 +43,24 @@ export function Slider({
   );
 }
 
-/** A menu with its name beside it. */
+/** A menu on the right of a row, with its name on the left. */
 export function MenuRow({
-  id,
   label,
+  note,
   rowTitle,
-  children,
-  ...select
-}: ComponentProps<"select"> & {
+  ...menu
+}: ComponentProps<typeof Menu> & {
   readonly id: string;
   readonly label: string;
+  /** Explain the setting. */
+  readonly note?: string | undefined;
   readonly rowTitle?: string;
 }) {
   return (
     <div className="inline-control-row" title={rowTitle}>
-      <label className="inline-control-row__label" htmlFor={id}>
-        {label}
-      </label>
-      <select
-        id={id}
-        className="time-row__select time-row__trip-select"
-        {...select}
-      >
-        {children}
-      </select>
+      <label htmlFor={menu.id}>{label}</label>
+      {note && <Explain name={label} note={note} />}
+      <Menu {...menu} />
     </div>
   );
 }
@@ -144,16 +140,18 @@ export function TypedBox({
     return () => box.removeEventListener("change", onLeave);
   });
   return (
-    <input
-      ref={ref}
-      type="text"
-      autoComplete="off"
-      className="saved-searches-form__input"
-      onKeyDown={({ key, currentTarget }) => {
-        if (key === "Enter") currentTarget.blur();
-      }}
-      {...input}
-    />
+    <span className="typed-box">
+      <input
+        ref={ref}
+        type="text"
+        autoComplete="off"
+        className="saved-searches-form__input"
+        onKeyDown={({ key, currentTarget }) => {
+          if (key === "Enter") currentTarget.blur();
+        }}
+        {...input}
+      />
+    </span>
   );
 }
 

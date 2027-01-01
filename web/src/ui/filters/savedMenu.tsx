@@ -83,15 +83,17 @@ export function SavedSearches({
           box.value = "";
         }}
       >
-        <input
-          ref={nameRef}
-          type="text"
-          className="saved-searches-form__input"
-          maxLength={MAX_SAVED_SEARCH_NAME_LENGTH}
-          aria-label="Saved search name"
-          placeholder={isExample ? "Can't save the example" : defaultName}
-          disabled={isExample}
-        />
+        <span className="typed-box">
+          <input
+            ref={nameRef}
+            type="text"
+            className="saved-searches-form__input"
+            maxLength={MAX_SAVED_SEARCH_NAME_LENGTH}
+            aria-label="Saved search name"
+            placeholder={isExample ? "Can't save the example" : defaultName}
+            disabled={isExample}
+          />
+        </span>
         <button
           type="submit"
           className="saved-searches-form__submit"

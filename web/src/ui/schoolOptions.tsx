@@ -91,45 +91,31 @@ const changeChoice = (
 ): SchoolKey =>
   choice.map((old, i) => (i === part ? value : old)).join("_") as SchoolKey;
 
-/** Offer the minimum rating or the type in a menu, without the other. */
-export function SchoolSelect({
-  part,
-  known,
-  schoolKey,
-  onChange,
-  ...select
-}: {
-  readonly part: "rating" | "type";
+/** Offer the minimum rating or the type in a Menu, without the other. */
+export function offerSchools(
+  part: "rating" | "type",
   /** What the data can answer, or undefined while it loads. */
-  readonly known: Readonly<Partial<Record<SchoolKey, unknown>>> | undefined;
-  readonly schoolKey: SchoolKey;
-  readonly onChange: (key: SchoolKey) => void;
-  readonly id?: string;
-  readonly className: string;
-  readonly "aria-label"?: string;
-}) {
+  known: Readonly<Partial<Record<SchoolKey, unknown>>> | undefined,
+  schoolKey: SchoolKey,
+  onChange: (key: SchoolKey) => void,
+) {
   const index = part === "rating" ? 0 : 1;
   const choice = (findSchoolKey(known, schoolKey) ?? schoolKey).split("_");
-  return (
-    <select
-      {...select}
-      value={choice[index]}
-      onChange={({ currentTarget: { value } }) =>
-        onChange(changeChoice(choice, index, value))
-      }
-    >
-      {GROUPS[index].choices.map(
-        ([value, text, needs]) =>
-          // Always list the choice that shows, as older data can lack "needs".
-          (!known || known[needs] !== undefined || value === choice[index]) && (
-            <option key={value} value={value}>
-              {/* Nothing beside the menu says what "Any" would be. */}
-              {value === "any" ? "Primary or secondary" : text}
-            </option>
-          ),
-      )}
-    </select>
-  );
+  return {
+    value: choice[index]!,
+    choices: GROUPS[index].choices
+      // Always list the choice that shows, as older data can lack "needs".
+      .filter(
+        ([value, , needs]) =>
+          !known || known[needs] !== undefined || value === choice[index],
+      )
+      .map(
+        ([value, text]) =>
+          // Nothing beside the menu says what "Any" would be.
+          [value, value === "any" ? "Primary or secondary" : text] as const,
+      ),
+    onChoose: (value: string) => onChange(changeChoice(choice, index, value)),
+  };
 }
 
 /**
