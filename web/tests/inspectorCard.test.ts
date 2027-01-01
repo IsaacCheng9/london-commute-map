@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getModeTagClass } from "../src/ui/modeTag";
 import {
@@ -8,7 +9,7 @@ import {
 } from "../src/ui/tubeLines";
 import { airConditioningNote } from "../src/ui/airConditioning";
 import { crowdingNote } from "../src/ui/crowding";
-import { costNote, lineNote, notes } from "../src/ui/figureInfo";
+import { lineNote, notes } from "../src/ui/figureInfo";
 import { floodNote, noiseNote } from "../src/ui/noiseFlood";
 import {
   buildTflStatusSnapshot,
@@ -22,7 +23,7 @@ import type {
   RouteLeg,
   TransitMode,
 } from "../src/worker/types";
-import { TestCard as HexInspectorCard } from "./areaCard";
+import { TestCard as HexInspectorCard, readNote } from "./areaCard";
 import { installPopovers, removePopovers } from "./popovers";
 import { presetTimes, tripLine } from "./quickTripTimes";
 
@@ -1743,11 +1744,8 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       "Monthly costno rent figure \u00b7 no council tax figure \u00b7 no travel figure",
     );
     expect(container.querySelector('[data-neighbourhood-row="air"]')).toBeNull();
-    expect(
-      container
-        .querySelector('[data-section="neighbourhood"] .figure-info')
-        ?.getAttribute("aria-description"),
-    ).toBe(notes.amenities);
+    expect(readNote(container, "Amenities")).toBe(notes.amenities);
+    expect(readNote(container, "Air Quality")).toBeUndefined();
     card.dispose();
   });
 
@@ -1761,10 +1759,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       return container.querySelector('[data-section="cost"] [data-metric="rent-trend"]');
     };
 
-    const note = () =>
-      container
-        .querySelector('[data-section="cost"] .figure-info')!
-        .getAttribute("aria-description");
+    const note = () => readNote(container, "rent");
 
     const row = render({ month: "2026-11", oneYearPct: 3.9, fiveYearPct: 39.1 });
     expect(row?.textContent).toBe(
@@ -2508,24 +2503,22 @@ describe("HexInspectorCard live TfL leg badges", () => {
 describe("HexInspectorCard explanations", () => {
   it.each([
     ["Times (Weekday Morning)", {}, notes.times],
-    ["Partial monthly cost", { councilTaxBandDGbp: 1015 }, costNote(false, false)],
-    ["Partial monthly cost", { councilTaxBandDGbp: 1015, boroughRentTrend: null }, costNote(true, false)],
-    ["Neighbourhood", { gymWalkMins: 6 }, notes.amenities],
-    [
-      "Neighbourhood",
-      { gymWalkMins: 6, noiseDb: 57, floodPct: null },
-      `${notes.amenities}\n\n${noiseNote}\n\n${floodNote}`,
-    ],
+    ["Partial monthly cost", { councilTaxBandDGbp: 1015 }, notes.total],
+    ["rent", {}, notes.rent],
+    ["rent", { boroughRentTrend: null }, `${notes.rent}\n\n${notes.rentTrend}`],
+    ["sold price", {}, notes.price],
+    ["council tax", { councilTaxBandDGbp: 1015 }, notes.tax],
+    ["travel", {}, `${notes.travel}\n\n${notes.zone}`],
+    ["Neighbourhood", { gymWalkMins: 6 }, undefined],
+    ["Amenities", { gymWalkMins: 6 }, notes.amenities],
+    ["Road & Rail Noise", { gymWalkMins: 6, noiseDb: 57 }, noiseNote],
+    ["Flood Risk", { gymWalkMins: 6, floodPct: null }, floodNote],
     ["Schools", { schoolWalks: { good_any: 6 } }, notes.school],
     ["Health", { gpWalkMins: 4 }, notes.health],
     ["Schools & Health", { schoolWalks: { good_any: 6 }, gpWalkMins: 4 }, notes.services],
-    ["Neighbourhood", { gigabitPct: 92 }, notes.broadband],
-    ["Neighbourhood", { medianDownloadMbps: 145 }, notes.broadband + notes.median],
-    [
-      "Neighbourhood",
-      { gymWalkMins: 6, gpWalkMins: 4, pm25Ugm3: 9.8 },
-      `${notes.amenities}\n\n${notes.air}`,
-    ],
+    ["Broadband", { gigabitPct: 92 }, notes.broadband],
+    ["Broadband", { medianDownloadMbps: 145 }, notes.broadband + notes.median],
+    ["Air Quality", { gymWalkMins: 6, gpWalkMins: 4, pm25Ugm3: 9.8 }, notes.air],
     ["Crime", {}, notes.crime],
     ["Journey to King's Cross", {}, `${lineNote(["national_rail"])}\n\n${crowdingNote}\n\n${airConditioningNote}`],
   ])("explains %s with %o", (label, neighbourhood, note) => {
@@ -2547,11 +2540,41 @@ describe("HexInspectorCard explanations", () => {
       makeExplanation({ neighbourhood, crime }),
       "p90", "morning", PIN_A, null, "wasm", undefined, "1bed",
     );
-    const button = [...container.querySelectorAll(".figure-info")].find(
-      (node) => node.getAttribute("aria-label") === `Explain ${label}`,
-    );
-    expect(button?.getAttribute("aria-description")).toBe(note);
+    expect(readNote(container, label)).toBe(note);
     card.dispose();
+  });
+
+  it("opens a row's explanation under it, and keeps it open until it is closed", () => {
+    const container = document.createElement("aside");
+    document.body.append(container);
+    const card = new HexInspectorCard(container, () => {});
+    const open = (h3Index: string) =>
+      card.render(
+        makeExplanation({ h3Index, neighbourhood: { gymWalkMins: 6, floodPct: 8 } }),
+        ...(["p90", "morning", PIN_A, null, "wasm"] as const),
+      );
+    open("89194ad1683ffff");
+    const row = container.querySelector('[data-neighbourhood-row="flood"]')!;
+    const button = row.querySelector<HTMLButtonElement>(".figure-info")!;
+    const read = () => [
+      button.getAttribute("aria-expanded"),
+      container.querySelectorAll(".neighbourhood-row__note").length,
+    ];
+    // Only pressing it opens it, so that nothing moves under the pointer.
+    button.focus();
+    expect(read()).toEqual(["false", 0]);
+    flushSync(() => button.click());
+    expect(read()).toEqual(["true", 1]);
+    expect(row.lastElementChild!.textContent).toBe(floodNote);
+    expect(document.querySelector(".figure-tip")).toBeNull();
+    card.change({});
+    open("89194ad11d7ffff");
+    expect(read()).toEqual(["true", 1]);
+    expect(document.activeElement).toBe(button);
+    flushSync(() => button.click());
+    expect(read()).toEqual(["false", 0]);
+    card.dispose();
+    container.remove();
   });
 });
 

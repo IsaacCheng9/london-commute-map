@@ -2,7 +2,8 @@
 import type { ReactNode } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { formatRentBedroomMetricLabel } from "../../worker/types";
-import { costNote } from "../figureInfo";
+import { Explain } from "../explain";
+import { notes } from "../figureInfo";
 import {
   formatHousing,
   formatRentTrend,
@@ -49,6 +50,10 @@ function Housing({
         </span>
         <strong className="housing-metric__value">
           {formatHousing(rent ?? 0, "/mo")}
+          <Explain
+            name="rent"
+            note={trend ? `${notes.rent}\n\n${notes.rentTrend}` : notes.rent}
+          />
         </strong>
         {trend && (
           <span className="housing-metric__meta" data-metric="rent-trend">
@@ -62,6 +67,7 @@ function Housing({
         </span>
         <strong className="housing-metric__value">
           {formatHousing(medianPriceKGbp, "k")}
+          <Explain name="sold price" note={notes.price} />
         </strong>
         {sample && <span className="housing-metric__meta">{sample}</span>}
       </div>
@@ -75,12 +81,17 @@ function TaxMetric({
   value,
   sub,
   note,
+  name,
+  explanation,
 }: {
   readonly className?: string;
   readonly label: ReactNode;
   readonly value: string;
   readonly sub?: string | false;
   readonly note?: string | undefined;
+  /** What the explanation is of, and its words. */
+  readonly name: string;
+  readonly explanation: string;
 }) {
   return (
     <div className={className}>
@@ -88,6 +99,7 @@ function TaxMetric({
       <div className="tax-metric__row">
         <strong className="tax-metric__value">{value}</strong>
         {sub && <span className="tax-metric__sub">{sub}</span>}
+        <Explain name={name} note={explanation} />
       </div>
       {note && <span className="tax-metric__meta">{note}</span>}
     </div>
@@ -111,6 +123,8 @@ function TaxAndTravel({
         label="Council Tax (Band D)"
         value={hasTax ? formatMonthlyGbp(monthlyTax) : "No data"}
         sub={hasTax && ` \u00b7 \u00a3${bandD.toLocaleString("en-GB")}/yr`}
+        name="council tax"
+        explanation={notes.tax}
       />
       <TaxMetric
         className="tax-metric tax-metric--travel"
@@ -126,6 +140,12 @@ function TaxAndTravel({
             : formatMonthlyGbp(travel.gbp, travel.upTo)
         }
         note={travel.note}
+        name="travel"
+        explanation={[
+          notes.travel,
+          ...(view.travel.railcard === DEFAULT_RAILCARD ? [] : [notes.railcard]),
+          notes.zone,
+        ].join("\n\n")}
       />
     </section>
   );
@@ -162,7 +182,6 @@ export function getCostSection(
   }
   const { travel, total } = costs;
   const options = getTravelOptions(view);
-  const trend = view.details.neighbourhood?.boroughRentTrend;
   return {
     key: "cost",
     title: total?.complete === false ? "Partial monthly cost" : "Monthly cost",
@@ -170,7 +189,7 @@ export function getCostSection(
       parts.join(" \u00b7 "),
       ...(travel.gbp === null ? [] : formatUnusualOptions(options)),
     ].join(", "),
-    note: costNote(trend !== undefined, options.railcard !== DEFAULT_RAILCARD),
+    note: notes.total,
     content: (
       <>
         {housing}

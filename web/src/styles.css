@@ -2165,6 +2165,7 @@ body {
 }
 
 .neighbourhood-row__label {
+  position: relative;
   color: var(--ink-subtle);
   font-weight: 600;
   white-space: nowrap;
@@ -2178,6 +2179,49 @@ body {
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.neighbourhood-row__sub,
+.neighbourhood-row__note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-subtle);
+  font-size: var(--text-note);
+  line-height: 1.35;
+}
+
+.neighbourhood-row__note {
+  margin: 2px 0 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--accent-primary);
+  color: var(--ink-secondary);
+}
+
+/* Keep these quieter than the figures, and no taller than their lines. */
+:is(.neighbourhood-row__label, .housing-metric__value, .tax-metric__row)
+  > .figure-info {
+  width: 24px;
+  height: 24px;
+  margin: -5px -4px -5px 0;
+  color: var(--ink-subtle);
+}
+
+:is(.neighbourhood-row__label, .housing-metric__value, .tax-metric__row)
+  > .figure-info::before {
+  width: 12px;
+  font-size: 10px;
+  line-height: 12px;
+}
+
+.figure-info[aria-expanded="true"] {
+  background: var(--accent-primary-soft);
+}
+
+/* Open the explanation from the label too, which is easier to tap. */
+.neighbourhood-row__label > .figure-info::after {
+  position: absolute;
+  inset: 0;
+  content: "";
 }
 
 /* Move a figure to the next line with its dot, and only then let it wrap. */
