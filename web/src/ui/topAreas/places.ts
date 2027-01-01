@@ -11,6 +11,8 @@ interface Station {
 
 /** About as far as the walk that puts two rail stations in one place. */
 const PLACE_METRES = 1000;
+// Round down from 111.2 km per degree of latitude to keep every close pair.
+const MAX_LATITUDE_GAP = PLACE_METRES / 110_000;
 
 /**
  * Keep the best station in each place, and name the others there. Going down
@@ -30,9 +32,11 @@ export function groupPlaces<T extends Station>(
   // Work out each position once, as every stop is compared with many places.
   const positions = new Map<string, [number, number]>();
   const locate = ({ hexId }: Station): [number, number] => {
-    const known = positions.get(hexId) ?? cellToLatLng(hexId);
-    positions.set(hexId, known);
-    return known;
+    const known = positions.get(hexId);
+    if (known) return known;
+    const position = cellToLatLng(hexId);
+    positions.set(hexId, position);
+    return position;
   };
   const areNear = (a: Station, b: Station): boolean => {
     const near = byStation.get(a.stationId);
@@ -40,7 +44,10 @@ export function groupPlaces<T extends Station>(
     // Nothing gives the walk between bus stops, which list only areas that are
     // too far from a station.
     if (southBank.has(a.hexId) !== southBank.has(b.hexId)) return false;
-    return greatCircleDistance(locate(a), locate(b), "m") < PLACE_METRES;
+    const first = locate(a);
+    const other = locate(b);
+    if (Math.abs(first[0] - other[0]) > MAX_LATITUDE_GAP) return false;
+    return greatCircleDistance(first, other, "m") < PLACE_METRES;
   };
   const stationIds = new Set(
     ranked.flatMap((area) => (isPier(area.stationName) ? [] : area.stationId)),

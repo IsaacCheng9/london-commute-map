@@ -1230,6 +1230,34 @@ describe("grouping stations into places", () => {
     // Older data can't say which stations are near each other.
     expect(names()).toEqual([["A"], ["B"], ["C"]]);
   });
+
+  it("adds a tied bus stop to the first place within 1 km even when full", () => {
+    const stop = (name: string, lat: number, lon: number) =>
+      makeCell(lat, lon, {
+        bestStationId: name,
+        bestStationName: `${name} (Bus)`,
+      });
+    const cells = [
+      stop("A", 51.5, 0),
+      stop("B", 51.514, 0),
+      // Put the centre of C 972 m from A and 693 m from B.
+      stop("C", 51.508, 0.004),
+      // Keep D almost level with A, but 1,181 m away to the east.
+      stop("D", 51.5, 0.016),
+    ];
+    const areas = buildTopAreasShortlist(cells, {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: null,
+      sortBy: "commute",
+      nearStations: { byStation: new Map(), southBank: new Set() },
+      limit: 2,
+    });
+    expect(areas.map(({ stationId, nearby }) => [stationId, ...nearby])).toEqual([
+      ["A", "C"],
+      ["B"],
+    ]);
+  });
 });
 
 describe("ShortlistPanel", () => {
