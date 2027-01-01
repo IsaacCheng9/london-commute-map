@@ -11,7 +11,7 @@
 import { state, writeAddress } from "./store";
 import { isMobileViewport } from "./viewport";
 
-type Panel = "filters" | "compare" | "top" | "pick";
+type Panel = "about" | "filters" | "compare" | "top" | "pick";
 
 interface Step {
   readonly area: string | null;
@@ -25,6 +25,7 @@ const isSame = (a: Step, b: Step): boolean =>
 
 export interface BackStepsNeeds {
   readonly countCompared: () => number;
+  readonly isAboutOpen: () => boolean;
   readonly isTopAreasOpen: () => boolean;
   readonly openArea: (h3Index: string) => void;
   readonly closeArea: () => void;
@@ -37,6 +38,7 @@ const MAX_STEPS = 30;
 
 export function createBackSteps({
   countCompared,
+  isAboutOpen,
   isTopAreasOpen,
   openArea,
   closeArea,
@@ -49,6 +51,7 @@ export function createBackSteps({
   let isExample = false;
 
   function getPanel(): Panel | null {
+    if (isAboutOpen()) return "about";
     if (state.interactionMode !== "inspect") return "pick";
     // A wider window always shows the filters, unless an area folds them.
     const canOpenFilters = isMobileViewport() || state.selectedHexId !== null;
@@ -113,7 +116,11 @@ export function createBackSteps({
     // A thumb often picks the wrong area, so on a phone Back only closes it.
     const isSwap =
       isNewArea && now.area !== null && isSamePanel && isMobileViewport();
-    if (target === last || isSwap || steps.length >= MAX_STEPS) {
+    // About closes as its example opens, so nothing should go back to it.
+    const isFromAbout = now.panel === "about";
+    // Let About go one over, or Back would also lose the area behind it.
+    const isFull = steps.length >= MAX_STEPS && step.panel !== "about";
+    if (target === last || isSwap || isFromAbout || isFull) {
       save([...steps.slice(0, -1), step]);
     } else {
       save([...steps, step], true);
@@ -128,8 +135,13 @@ export function createBackSteps({
   }
 
   function show({ area, panel }: Step): void {
+    // Close About first, as another panel can still be open behind it.
+    if (panel !== "about" && isAboutOpen()) panels.about(false);
     const open = getPanel();
-    if (open !== null && open !== panel) panels[open](false);
+    // About opens over the other panels, and leaves them as they are.
+    if (open !== null && open !== panel && panel !== "about") {
+      panels[open](false);
+    }
     if (area !== state.selectedHexId) {
       if (area === null) closeArea();
       else openArea(area);

@@ -516,6 +516,7 @@ function bootstrap(): void {
 
   const backSteps = createBackSteps({
     countCompared,
+    isAboutOpen: () => about.isOpen(),
     isTopAreasOpen: shortlistPanel.isExpanded,
     openArea(h3Index) {
       const [lat, lng] = cellToLatLng(h3Index);
@@ -526,6 +527,7 @@ function bootstrap(): void {
     },
     closeArea: closeInspector,
     panels: {
+      about: (open) => about.toggle(open),
       filters: toggleMobileFiltersSheet,
       compare: (open) => setComparisonOpen(open && countCompared() > 0),
       top(open) {
@@ -618,7 +620,7 @@ function bootstrap(): void {
     recomputeIsochrone,
   });
 
-  addWelcomeGuide(bannerHost, (example) => {
+  const about = addWelcomeGuide(bannerHost, backSteps.queue, (example) => {
     shortlistPanel.collapse();
     withoutRemembering(() => applySavedSearch(example));
     if (example.opensTopAreas) {

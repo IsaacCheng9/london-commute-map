@@ -101,8 +101,9 @@ if (state.quickTripPlaces.length > 0) keepQuickTripPlaces();
 if (isOwn) writeAddress();
 
 function keepQuickTripPlaces(): void {
-  saveQuickTripPlaces(state.quickTripPlaces);
-  dropSavedPlaces(state.quickTripPlaces);
+  const isKept = saveQuickTripPlaces(state.quickTripPlaces);
+  // A full browser would otherwise lose the only copy of a place.
+  if (isKept) dropSavedPlaces(state.quickTripPlaces);
 }
 
 /**

@@ -364,7 +364,7 @@ Each area is named after the place it is in, such as Walthamstow, wherever the s
 Settings that differ from the defaults go into the page's address, and [`urlState.ts`](src/state/urlState.ts) reads and writes them. For example, `?mode=p50&cutoff=45&maxTotal=2000&maxPark=10` shows a typical day, up to 45 minutes and £2,000 a month, within a 10-minute walk of a park. `maxTotal=any` keeps the box for council tax and travel ticked before there is an amount.
 
 - The plain address opens your last search, without its open area, and says `Your last search · Start again` until you press something. It asks for a workplace if there is none, if its workplace has gone, or if storage is blocked. It never plans another workplace first.
-- A search is remembered once you choose its workplace. Someone else's link never replaces yours unless you then choose a workplace, as [`store.ts`](src/app/store.ts) explains.
+- A search is remembered once you choose its workplace. Someone else's link never replaces yours unless you then change its workplace, as [`store.ts`](src/app/store.ts) explains.
 - `Start again` keeps the old search until you choose a workplace, and `Reset` forgets it.
 - If a file fails to load, the map drops the settings that need it. The remembered search then stays as it was for the rest of that visit, and so it does in the demo.
 - The example shown when the map can't load changes neither the address nor the remembered search, so `Try the real map` brings both back.

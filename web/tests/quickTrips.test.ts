@@ -622,6 +622,40 @@ describe("quick trips in the app", () => {
     expect(names()).toEqual([]);
   });
 
+  const keepSearch = (...places: PinInput[]) => {
+    const query = `${oldLink(...places)}&a=bank_monument`;
+    window.localStorage.setItem(
+      "lcm.savedSearches.v1",
+      JSON.stringify([{ id: "one", name: "one", savedAt: 1, query }]),
+    );
+  };
+
+  it("doesn't bring back a place held since before this visit", async () => {
+    keepSearch(mum);
+    await start(oldLink(mum));
+    rows()[0]!.querySelector("button")!.click();
+    el<HTMLButtonElement>(".header-action-btn--saved").click();
+    el(".saved-searches-item__apply").click();
+    expect(names()).toEqual([]);
+  });
+
+  it("leaves a place in its saved search if the browser is full", async () => {
+    keepSearch(mum);
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (key === QUICK_TRIPS_STORAGE_KEY) throw new DOMException("Full");
+      setItem.call(this, key, value);
+    });
+    await start(oldLink(mum));
+    expect(names()).toEqual([mum.label]);
+    expect(stored()).toBeNull();
+    expect(window.localStorage.getItem("lcm.savedSearches.v1")).toContain("qt=");
+  });
+
   it("follows places changed in another tab", async () => {
     await start(oldLink(mum));
     const query = oldLink(mum, gym);

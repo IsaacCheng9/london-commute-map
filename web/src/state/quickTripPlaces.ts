@@ -6,7 +6,11 @@ import { parseUrlState } from "./urlState";
 
 export const QUICK_TRIPS_STORAGE_KEY = "lcm.quickTrips.v1";
 
-const describeSpot = ({ lat, lng }: PinInput): string =>
+/** Write a position as links do, so that two can be compared. */
+export const describeSpot = ({
+  lat,
+  lng,
+}: Pick<PinInput, "lat" | "lng">): string =>
   `${lat.toFixed(5)},${lng.toFixed(5)}`;
 
 /** Read the places, ignoring anything malformed. */
@@ -15,11 +19,14 @@ export function readQuickTripPlaces(): readonly PinInput[] {
   return parseUrlState(query, createInitialAppState()).quickTripPlaces;
 }
 
-/** Keep the places as older links did, so that the same code checks them. */
-export function saveQuickTripPlaces(places: readonly PinInput[]): void {
+/**
+ * Keep the places as older links did, so that the same code checks them. Return
+ * whether that worked.
+ */
+export function saveQuickTripPlaces(places: readonly PinInput[]): boolean {
   const entries = places.map((p) => ["qt", `${describeSpot(p)},${p.label}`]);
   const query = new URLSearchParams(entries).toString();
-  savePrivate(QUICK_TRIPS_STORAGE_KEY, { query });
+  return savePrivate(QUICK_TRIPS_STORAGE_KEY, { query });
 }
 
 /** Add the places in an older saved search, while there is room. */
