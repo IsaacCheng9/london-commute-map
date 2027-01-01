@@ -63,6 +63,7 @@ export class TestCard {
       onClose,
       onExpandChange: noop,
       onToggleCompare,
+      onShare: async () => "idle",
       onModeChange: noop,
       onSchoolChange: noop,
       onTravelChange: noop,

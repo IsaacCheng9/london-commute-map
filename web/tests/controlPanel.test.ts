@@ -43,7 +43,7 @@ function makeHandlers(): ControlPanelHandlers & {
     onRemoveWorkplace: vi.fn(),
     onToggleDropPin: vi.fn(),
     onToggleMobileSheet: vi.fn(),
-    onShareLink: vi.fn(() => true),
+    onShare: vi.fn(async () => "copied" as const),
     onReset: vi.fn(),
   };
 }
@@ -1398,7 +1398,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       ".control-panel__mobile-title",
     )!;
     const shareBtn = container.querySelector<HTMLButtonElement>(
-      ".header-action-btn--share",
+      ".share-button",
     )!;
 
     // Interactive header buttons do not initiate drag.
@@ -1700,17 +1700,17 @@ describe("ControlPanel header", () => {
   it("ignores a late answer to an earlier press of Share", async () => {
     const { container, handlers, panel } = mountPanel();
     mounted.push(panel);
-    let failFirst!: (copied: boolean) => void;
-    vi.mocked(handlers.onShareLink).mockReturnValueOnce(
+    let failFirst!: (result: "error") => void;
+    vi.mocked(handlers.onShare).mockReturnValueOnce(
       new Promise((resolve) => (failFirst = resolve)),
     );
     const button = container.querySelector<HTMLButtonElement>(
-      ".header-action-btn--share",
+      ".share-button",
     )!;
     button.click();
     button.click();
     await vi.waitFor(() => expect(button.textContent).toBe("Link copied"));
-    failFirst(false);
+    failFirst("error");
     await new Promise((resolve) => setTimeout(resolve));
     expect(button.textContent).toBe("Link copied");
   });

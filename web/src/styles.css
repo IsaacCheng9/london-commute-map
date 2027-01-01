@@ -237,15 +237,15 @@ body {
   background: var(--accent-primary-soft);
 }
 
-.header-action-btn--share.is-copied,
-.header-action-btn--share.is-copied:hover:not(:disabled) {
+.share-button.is-copied,
+.share-button.is-copied:hover:not(:disabled) {
   border-color: var(--accent-primary);
   background: var(--accent-primary);
   color: #ffffff;
 }
 
-.header-action-btn--share.is-error,
-.header-action-btn--share.is-error:hover:not(:disabled) {
+.share-button.is-error,
+.share-button.is-error:hover:not(:disabled) {
   border-color: var(--accent-warn);
   background: var(--accent-warn-soft);
   color: var(--accent-warn);
@@ -2057,9 +2057,33 @@ details[open] > .fold__summary::after {
   cursor: pointer;
 }
 
+.inspector-card .share-button,
+.comparison-tray .share-button {
+  min-width: 26px;
+  height: 26px;
+}
+
+.share-button--icon {
+  padding: 0;
+  border-color: var(--border-hairline);
+}
+
+/* Take Compare's place for a moment, as more width would wrap the name. */
+.inspector-card .share-button:not(.share-button--icon) {
+  margin-left: -46px;
+}
+
+.inspector-card__compare:has(+ .share-button:not(.share-button--icon)) {
+  visibility: hidden;
+}
+
+.comparison-tray__subtitle strong {
+  color: var(--accent-primary);
+}
+
 /* Sit under the other buttons, beside the area's own lines. */
 .home-link--set {
-  grid-area: 2 / 1 / auto / span 2;
+  grid-area: 2 / 1 / auto / span 3;
   justify-self: end;
   font-size: var(--text-note);
 }
@@ -5293,6 +5317,11 @@ select:focus-visible {
     font-size: 1.2rem;
   }
 
+  .inspector-card .share-button {
+    min-width: 32px;
+    height: 32px;
+  }
+
   .inspector-card__compare {
     height: 32px;
     padding: 0 11px;
@@ -5450,7 +5479,8 @@ select:focus-visible {
   }
 
   .comparison-tray__clear,
-  .comparison-tray__full {
+  .comparison-tray__full,
+  .comparison-tray .share-button {
     height: 30px;
     padding: 0 10px;
   }
@@ -5562,7 +5592,8 @@ select:focus-visible {
 /* Keep the header title row, status meta row, and reachability strip compact without overflow on 360px phones. */
 @media (max-width: 380px) {
   .comparison-tray__clear,
-  .comparison-tray__full {
+  .comparison-tray__full,
+  .comparison-tray .share-button {
     padding: 0 7px;
   }
 
@@ -7230,7 +7261,8 @@ select:focus-visible {
   display: none;
 }
 
-.expand-button svg {
+.expand-button svg,
+.share-button svg {
   width: 13px;
   fill: none;
   stroke: currentcolor;
@@ -7246,7 +7278,7 @@ select:focus-visible {
   }
 
   .inspector-card__actions > .home-link--set {
-    grid-column-end: span 3;
+    grid-column-end: span 4;
   }
 
   /* Leave the filters, which end 388px across, and a strip of map beside them.

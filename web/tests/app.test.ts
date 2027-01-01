@@ -1909,7 +1909,7 @@ describe("application routing and map interactions", () => {
         configurable: true,
       });
 
-      const shareBtn = el(".header-action-btn--share") as HTMLButtonElement;
+      const shareBtn = el(".share-button") as HTMLButtonElement;
       const statusEl = el(".header-actions .sr-only");
       expect(shareBtn.textContent).toBe("Share");
       expect(statusEl.getAttribute("aria-live")).toBe("polite");
@@ -3164,7 +3164,7 @@ function createControlPanelHandlers(
     onRemoveWorkplace: vi.fn(),
     onToggleDropPin: vi.fn(),
     onToggleMobileSheet: vi.fn(),
-    onShareLink: vi.fn(() => true),
+    onShare: vi.fn(async () => "copied" as const),
     onReset: vi.fn(),
     ...overrides,
   };
@@ -3179,15 +3179,15 @@ describe("ControlPanel.dispose()", () => {
   it("ignores pending share resolution and cancels the revert timer after dispose", async () => {
     vi.useFakeTimers();
 
-    // Case 1: Dispose while onShareLink is still pending.
-    let resolvePendingShare: ((copied: boolean) => void) | undefined;
+    // Case 1: Dispose while onShare is still pending.
+    let resolvePendingShare: ((result: "copied") => void) | undefined;
     const pendingContainer = document.createElement("aside");
     document.body.appendChild(pendingContainer);
     const pendingPanel = createControlPanel(
       pendingContainer,
       createControlPanelHandlers({
-        onShareLink: () =>
-          new Promise<boolean>((resolve) => {
+        onShare: () =>
+          new Promise<"copied">((resolve) => {
             resolvePendingShare = resolve;
           }),
       }),
@@ -3195,14 +3195,14 @@ describe("ControlPanel.dispose()", () => {
     expect(pendingContainer.isConnected).toBe(true);
 
     const pendingBtn = pendingContainer.querySelector<HTMLButtonElement>(
-      ".header-action-btn--share",
+      ".share-button",
     )!;
     const pendingStatus = pendingContainer.querySelector<HTMLSpanElement>(
       ".header-actions .sr-only",
     )!;
     pendingBtn.click();
     pendingPanel.dispose();
-    resolvePendingShare?.(true);
+    resolvePendingShare?.("copied");
     await vi.advanceTimersByTimeAsync(0);
 
     expect(pendingBtn.textContent).toBe("Share");
@@ -3217,13 +3217,13 @@ describe("ControlPanel.dispose()", () => {
     const timerPanel = createControlPanel(
       timerContainer,
       createControlPanelHandlers({
-        onShareLink: vi.fn().mockResolvedValue(true),
+        onShare: async () => "copied",
       }),
     );
     expect(timerContainer.isConnected).toBe(true);
 
     const timerBtn = timerContainer.querySelector<HTMLButtonElement>(
-      ".header-action-btn--share",
+      ".share-button",
     )!;
     const timerStatus = timerContainer.querySelector<HTMLSpanElement>(
       ".header-actions .sr-only",

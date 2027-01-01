@@ -59,14 +59,18 @@ const initialParsed = parseUrlState(
   createInitialAppState(),
 );
 
+/** Whether someone shared a comparison, which then opens on a phone too. */
+const isComparisonShared =
+  new URLSearchParams(window.location.search).get("show") === "compare";
+
 /** Read this anywhere, but change it only through the setState you are given. */
 export let state: AppState = {
   ...initialParsed,
   home: readCurrentHome(),
   comparisonOpen:
     isLink &&
-    initialParsed.comparedHexIds.length >= 2 &&
-    !isMobileViewport(),
+    (isComparisonShared ||
+      (initialParsed.comparedHexIds.length >= 2 && !isMobileViewport())),
 };
 
 /** Describe the search, without the open area, as that would hide the map. */

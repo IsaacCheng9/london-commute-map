@@ -23,6 +23,7 @@ import type { PhoneBar } from "./phoneBar";
 import { withCurrentPlaces } from "./quickTrips";
 import { getRouteRequest } from "./routeRequest";
 import type { SavedFlats } from "./savedFlats";
+import { share } from "./share";
 import { state, stopRemembering, type SetState } from "./store";
 import {
   getMaxCompared,
@@ -172,6 +173,7 @@ export function createComparedAreas({
     onToggleOpen: (open: boolean) => {
       setComparisonOpen(open);
     },
+    onShare: () => share("comparison"),
     onExitFullScreen: () => keepPlacesInView(),
     ...shared,
     onRestoreFocus: () => {

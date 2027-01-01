@@ -6,6 +6,7 @@ import { isBusStop, NAME_LOADING, nameStop } from "../areaName";
 import { classNames } from "../classNames";
 import { formatHomeZone } from "../monthlyCost";
 import { getAreaNames, isShownWalkOnly } from "./figures";
+import { ShareButton, useShare } from "../shareButton";
 import { LOADING } from "./fold";
 import type { AreaActions } from "./panel";
 
@@ -104,6 +105,7 @@ export function Header({
   const { h3Index, loading } = view.details;
   // An area that is only walked from can be far from any station.
   const name = view.areaName ?? getAreaNames(view)[0] ?? "This area";
+  const sharing = useShare(actions.onShare);
   return (
     <header className="inspector-card__header">
       <Heading view={view} />
@@ -112,6 +114,7 @@ export function Header({
           compare={view.compare}
           onToggle={() => actions.onToggleCompare(h3Index)}
         />
+        <ShareButton sharing={sharing} iconName="Share this area" />
         {children}
         <button
           type="button"

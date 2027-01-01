@@ -4,6 +4,7 @@ import { isMobileViewport } from "../../app/viewport";
 import { MAX_COMPARED_ON_PHONES } from "../../state/appState";
 import { formatRentBedroomShortLabel } from "../../worker/types";
 import { classNames } from "../classNames";
+import { ShareButton, useShare } from "../shareButton";
 import { useSheetSwipe } from "../useSheetSwipe";
 import { formatCompareLabel, getColumns } from "./columns";
 import type { HeadingActions } from "./headings";
@@ -51,7 +52,15 @@ export function Frame({
   headingActions,
   onToggleFullScreen,
 }: FrameProps) {
-  const { onToggleOpen, onClearAll } = handlers;
+  const { onToggleOpen, onClearAll, onShare } = handlers;
+  const flats = view.flats?.length ?? 0;
+  // Leave longer to read about the flats.
+  const sharing = useShare(() => onShare!(), flats > 0 ? 6000 : 2000);
+  const isShared = sharing.result === "copied" || sharing.result === "sent";
+  const leftOut =
+    isShared && flats > 0
+      ? `Your ${flats === 1 ? "flat isn't" : `${flats} flats aren't`} in it.`
+      : "";
   const trayRef = useSheetSwipe({
     name: "comparison-tray",
     isOpen,
@@ -91,10 +100,13 @@ export function Frame({
           <div className="comparison-tray__heading">
             <h2 className="comparison-tray__title">Compare</h2>
             <p className="comparison-tray__subtitle">
-              {describeSettings(view)}
+              {leftOut ? <strong>{leftOut}</strong> : describeSettings(view)}
             </p>
           </div>
           <div className="comparison-tray__actions">
+            {onShare && view.comparedHexIds.length > 0 && (
+              <ShareButton sharing={sharing} leftOut={leftOut} />
+            )}
             {view.canAddFlat && (
               <button
                 type="button"

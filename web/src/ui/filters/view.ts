@@ -19,6 +19,7 @@ import type { LooserLimit } from "../findLooserLimits";
 import type { FlatsSectionHandlers } from "../flatsSection";
 import type { SavedSearch } from "../savedSearches";
 import type { WorkplaceSearch, WorkplaceSlot } from "../search/workplaceSearch";
+import type { ShareResult } from "../shareButton";
 import type { TravelOptions } from "../travelMenus";
 
 export interface ControlPanelHandlers {
@@ -47,7 +48,7 @@ export interface ControlPanelHandlers {
   readonly onOfficeWalkChange?: (pin: "pinA" | "pinB", mins: string) => void;
   readonly onToggleDropPin: (mode: MapInteractionMode) => void;
   readonly onToggleMobileSheet: () => void;
-  readonly onShareLink: () => Promise<boolean> | boolean;
+  readonly onShare: () => Promise<ShareResult>;
   readonly onReset: () => void;
   readonly onSaveSearch?: (name: string) => boolean | void;
   readonly onApplySavedSearch?: (search: SavedSearch) => void;

@@ -907,7 +907,10 @@ describe("quick trips in the app", () => {
         /^Mum's, SW11\d+m$/,
       );
       expect(card.textContent).not.toContain(timing);
-      expect(document.querySelector("#inspector-card [aria-live]")).toBeNull();
+      // Only sharing is read aloud, so that the trips don't interrupt.
+      expect(
+        document.querySelector("#inspector-card [aria-live]")!.textContent,
+      ).toBe("");
     });
 
     it("explains every compared area before timing any trips", async () => {

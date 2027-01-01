@@ -371,6 +371,12 @@ Settings that differ from the defaults go into the page's address, and [`urlStat
 - An example from About isn't remembered until you change its workplace.
 - A shared link always names its workplace, as a link to the default one would otherwise open the reader's own search. Older links without one still mean King's Cross, and their address stays as it was.
 
+#### Sharing
+
+- An open area, the comparison and the filters each have a `Share` button. A phone opens its own share menu, and everything else copies the link, as a phone does if its menu can't open.
+- A link to an area leaves out the compared areas, which would cover it. One to the comparison adds `show=compare`, so that it opens on a phone too.
+- Flats are never in a link, so the comparison says `Your 2 flats aren't in it.` after sharing. With only flats in it, there is no `Share` button.
+
 #### Going Back
 
 - Back closes what was opened last: an area, `Top areas`, the comparison, or a phone's filters and map pick. It then brings back the area or list before it, then the map, and the next press leaves the site. That includes an area or comparison that a link opened. On a phone, choosing one area after another adds a single step. Beside the open list of `Top areas`, the map moves only if the area is hidden.
