@@ -614,7 +614,8 @@ body {
 .control-panel__body {
   /* Give way to the search results first, so a short window shows them all. */
   flex-shrink: 9999;
-  overflow-y: auto;
+  /* Safari counts the fade's margins as more to scroll to sideways. */
+  overflow: hidden auto;
   padding: 10px 14px 0;
   display: flex;
   flex-direction: column;
@@ -1005,10 +1006,12 @@ body {
   color: var(--ink-secondary);
   font-size: 1.1rem;
   line-height: 0;
+  content: "\25be";
   content: "\25be" / "";
 }
 
 details[open] > .fold__summary::after {
+  content: "\25b4";
   content: "\25b4" / "";
 }
 
@@ -1884,6 +1887,7 @@ details[open] > .fold__summary::after {
 
 /* The words say the same, so keep the marks from screen readers. */
 .area-answer__limits.is-met::before {
+  content: "\2713\00a0";
   content: "\2713\00a0" / "";
 }
 
@@ -1892,6 +1896,7 @@ details[open] > .fold__summary::after {
 }
 
 .area-answer__limits.is-missed::before {
+  content: "\2717\00a0";
   content: "\2717\00a0" / "";
 }
 
@@ -4090,10 +4095,12 @@ span:has(+ .school-options-btn) {
 }
 
 .comparison-group__toggle::before {
+  content: "\25b4";
   content: "\25b4" / "";
 }
 
 .is-closed .comparison-group__toggle::before {
+  content: "\25be";
   content: "\25be" / "";
 }
 
@@ -4162,6 +4169,7 @@ span:has(+ .school-options-btn) {
 
   /* Each has hidden words for screen readers as well. */
   li::before {
+    content: "+";
     content: "+" / "";
     position: absolute;
     left: 0;
@@ -4169,6 +4177,7 @@ span:has(+ .school-options-btn) {
   }
 
   li.is-bad::before {
+    content: "\2212";
     content: "\2212" / "";
   }
 }

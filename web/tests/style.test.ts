@@ -164,6 +164,15 @@ it("keeps menus tall enough to press when their row wraps", async () => {
   expect(heights).toEqual(["24", "32"]);
 });
 
+it("gives symbols a plain version for Safari before 17.4", async () => {
+  const lines = (await readStylesCss()).split("\n");
+  const symbols = lines.flatMap((line, i) =>
+    line.endsWith(' / "";') ? [[lines[i - 1], line.replace(' / "";', ";")]] : [],
+  );
+  expect(symbols.length).toBeGreaterThan(5);
+  for (const [before, plain] of symbols) expect(before).toBe(plain);
+});
+
 it("leaves the TfL link and its note out of print", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   expect(print).toMatch(/\.tfl-check,[^{}]*\{\s*display: none !important;/);
