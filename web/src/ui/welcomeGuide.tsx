@@ -38,7 +38,10 @@ const STEPS = [
     "Choose your workplace.",
     "Search for it, pick a preset or drop a pin. If you see a Filters button, tap it for presets, pins and limits. If there are two of you, add a second workplace below the first and each area shows the longer commute.",
   ],
-  ["Set a time limit and budget.", "Areas over either limit fade, and a line surrounds the ones that fit."],
+  [
+    "Set a time limit and budget.",
+    "Areas over either limit fade, and a line surrounds the ones that fit.",
+  ],
   [
     "Click or tap an area.",
     "See the journey step by step, another station that is nearly as quick, another way to go if a line stops, rent and, where available, crime and council tax.",
@@ -140,8 +143,8 @@ function HowToRead() {
         You can also colour the map by rent, by delay risk (how many minutes a
         bad day adds to the timetable) or, where available, by crime, noise, air
         quality, green space and the walk to parks, schools, supermarkets and
-        gyms. In the rent view, pale purple areas have no rent figure and don't
-        fade.
+        gyms. Pale purple areas have no figure for that view, and don't fade
+        outside your limits.
       </p>
     </section>
   );

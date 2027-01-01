@@ -284,6 +284,17 @@ describe("HexShapes", () => {
       await vi.waitFor(() => expect(line()).toEqual(expected(fitting)));
     });
 
+    it("draws the latest line after the drawing context is lost", async () => {
+      shapes.update(hexes([A]), true);
+      await vi.waitFor(() => expect(line()).toEqual(expected([A])));
+      lost = true;
+      const latest = gridDisk(A, 1);
+      expect(() => shapes.update(hexes(latest), true)).toThrow("no style");
+      lost = false;
+      shapes.restore();
+      await vi.waitFor(() => expect(line()).toEqual(expected(latest)));
+    });
+
     it("asks for nothing until a line is due", async () => {
       const outline = vi.spyOn(HexTiles.prototype, "outline");
       shapes.update(hexes([A]));

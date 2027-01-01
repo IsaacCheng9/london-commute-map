@@ -467,8 +467,8 @@ describe("area limits in the app", () => {
     const areas = withLimits({ maxNo2: 18 });
     for (const properties of drawn.at(-1)!) {
       expect(properties.fits).toBe(
-          isInTime(properties) && areas.has(properties.h3Index),
-        );
+        isInTime(properties) && areas.has(properties.h3Index),
+      );
     }
 
     el(".header-action-btn--reset").click();
@@ -710,9 +710,7 @@ describe("area limits in the app", () => {
         isInTime(properties) && (total ?? Infinity) <= 1750,
       );
     }
-    const reachable = features.filter(
-      ({ fits }) => fits,
-    );
+    const reachable = features.filter(({ fits }) => fits);
     expect(count()).toBe(`${reachable.length}`);
     expect(reachable.length).toBeGreaterThan(0);
     expect(marker()).toBe("Limits on");

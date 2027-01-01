@@ -8,6 +8,7 @@ import {
   parseTflStatusResponse,
 } from "../src/ui/tflStatus";
 import type { HexFeatureProperties } from "../src/map/hexLayer";
+import { HexShapes } from "../src/map/hexShapes";
 import type { SchoolKey, TransitMode } from "../src/worker/types";
 
 const mockState = vi.hoisted(() => {
@@ -283,6 +284,19 @@ describe("CommuteMapController attribution and scale controls", () => {
       Object.fromEntries(under.map((id) => [id, "places-labels"])),
     );
     expect(mockState.addedLayers.length).toBe(12);
+    controller.dispose();
+  });
+
+  it("outlines areas that arrive before the map is ready", () => {
+    const update = vi.spyOn(HexShapes.prototype, "update");
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    controller.setHexData([], true);
+    expect(update).not.toHaveBeenCalled();
+    fireOnce("style.load");
+    expect(update.mock.calls).toEqual([[[], true]]);
     controller.dispose();
   });
 
