@@ -877,7 +877,7 @@ export function nameSearch(state: AppState): string {
 }
 
 /**
- * Put a query in the browser's address, without adding a step to Back. Mark the
+ * Put a query in the browser's address, keeping the steps for Back. Mark the
  * reader's own search, as a reload keeps the mark but a link never has it.
  */
 export function writeUrlState(nextSearch: string, isOwn = false): void {

@@ -56,7 +56,6 @@ export function createSheets({
     if (nextExpanded) {
       shortlistPanel.collapse();
       closePopovers();
-      dismissInspectorForMobileSheet();
     }
     setState({
       mobileSheetExpanded: nextExpanded,

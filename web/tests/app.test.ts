@@ -37,6 +37,8 @@ import {
   typeWorkplace,
   workplaceBox,
 } from "./workplaceBoxes";
+import { readStylesCss } from "./readStylesCss";
+import { finishGoingBack } from "./setup";
 
 const engine = new LondonDemoEngine();
 const h3Index = engine.getStationHex("hatfield")!;
@@ -2152,6 +2154,7 @@ describe("application routing and map interactions", () => {
     expect(resetBtn.disabled).toBe(true);
 
     // 3. Dropping an unmapped ?hex= after recomputeIsochrone from default state.
+    await finishGoingBack();
     vi.resetModules();
     requests.length = 0;
     port = new TestWorker();
@@ -8153,14 +8156,18 @@ describe("station access mode and max access time app wiring", () => {
     expect(compareChip.hidden).toBe(false);
     expect(compareChip.textContent).toBe("Compare (1)");
 
-    // 5. Mutual exclusion: tapping Filters closes Inspector; tapping Top areas closes Filters; tapping Compare closes Top areas.
+    // 5. Mutual exclusion: tapping Filters covers Inspector; tapping Top areas closes both; tapping Compare closes Top areas.
     filtersChip.click();
     expect(
       el("#control-panel").classList.contains("control-panel--expanded"),
     ).toBe(true);
-    expect(el("#inspector-card").hidden).toBe(true);
+    expect(el("#inspector-card").hidden).toBe(false);
+    expect(await readStylesCss()).toMatch(
+      /\.control-panel--expanded ~ \.inspector-card \{\s*visibility: hidden;/,
+    );
 
     shortlistChip.click();
+    expect(el("#inspector-card").hidden).toBe(true);
     expect(el("#shortlist-drawer").hidden).toBe(false);
     expect(
       el("#control-panel").classList.contains("control-panel--expanded"),

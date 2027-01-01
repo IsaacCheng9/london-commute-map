@@ -844,7 +844,18 @@ export function createAreaDetails({
     return explainingSelected;
   }
 
+  /** Open an area from an earlier step, wherever the map is now. */
+  function openAgain(h3Index: string): void {
+    const [lat, lng] = cellToLatLng(h3Index);
+    flyTo(lng, lat);
+    if (!state.loading) return void selectHex(h3Index);
+    // The new map opens it, or closes it if it has gone.
+    setState({ selectedHexId: h3Index, explanation: null });
+    mapController.setSelectedHex(h3Index);
+  }
+
   return {
+    openAgain,
     /** Return everything that the card shows, or null while it is hidden. */
     getView: (): AreaDetailsView | null => view,
     /** Whether the card is on screen, even with old details. */
