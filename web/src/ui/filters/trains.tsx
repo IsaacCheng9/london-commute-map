@@ -32,7 +32,7 @@ function Toggle({
 }
 
 function TrainControls({ state, handlers }: FilterProps) {
-  const { busesLoading } = state;
+  const busesLoading = !state.busesReady;
   return (
     <>
       <MenuRow
@@ -115,7 +115,7 @@ export const trains: OptionGroup = {
         state.hasBuses &&
         (!state.includeBuses
           ? "no buses"
-          : state.busesLoading
+          : !state.busesReady
             ? "buses loading"
             : "with buses"),
     },

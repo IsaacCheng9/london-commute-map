@@ -73,7 +73,6 @@ export interface AppState {
   readonly hasHighSpeed: boolean;
   readonly hasCrime: boolean;
   readonly busesReady: boolean;
-  readonly busesLoading: boolean;
   /** Whether the map's times still lack the buses, or always will. */
   readonly busTimes?: "adding" | "failed";
   readonly includeBuses: boolean;
@@ -153,7 +152,6 @@ export function createInitialAppState(): AppState {
     hasHighSpeed: false,
     hasCrime: true,
     busesReady: false,
-    busesLoading: false,
     includeBuses: true,
     includeHighSpeed: true,
     maxRentGbp: 4000,

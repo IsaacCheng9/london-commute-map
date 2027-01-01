@@ -18,7 +18,6 @@ export interface StartUpNeeds {
   readonly setState: SetState<
     | "accessMode"
     | "areaFigures"
-    | "busesLoading"
     | "busesReady"
     | "busTimes"
     | "cells"
@@ -82,10 +81,7 @@ export function createStartUp({
 
   workerClient.onBusesReady((available: boolean) => {
     if (available) {
-      setState({
-        busesLoading: false,
-        busesReady: true,
-      });
+      setState({ busesReady: true });
       if (state.includeBuses && routingReady) {
         void recomputeIsochrone({ silent: true });
       } else {
@@ -95,7 +91,6 @@ export function createStartUp({
     }
     setState({
       hasBuses: false,
-      busesLoading: false,
       busesReady: false,
       busTimes: "failed",
     });
@@ -181,7 +176,6 @@ export function createStartUp({
         ...chooseAccess(state, { hasCycles: state.hasCycles, hasDrives }),
         hasBuses,
         hasHighSpeed: Boolean(ack.hasHighSpeed),
-        busesLoading: hasBuses,
         busesReady: false,
         busTimes: hasBuses ? "adding" : undefined,
       });

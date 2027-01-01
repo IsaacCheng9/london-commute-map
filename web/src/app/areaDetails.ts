@@ -816,7 +816,7 @@ export function createAreaDetails({
         void selectHex(state.selectedHexId, deferredFocusOptions);
       } else {
         hideSelected();
-        if (!(state.busesLoading && state.includeBuses)) {
+        if (!areBusesComing(state)) {
           clearSelected();
           refreshControlPanel();
         }

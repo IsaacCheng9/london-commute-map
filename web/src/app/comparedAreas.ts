@@ -336,7 +336,7 @@ export function createComparedAreas({
       }
       // Defer bus-only pins until background bus loading completes.
       if (
-        state.busesLoading &&
+        areBusesComing(state) &&
         !state.cells.some((cell) => cell.h3Index === h3Index)
       ) {
         continue;

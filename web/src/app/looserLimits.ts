@@ -6,6 +6,7 @@ import {
   type LooserLimits,
   type Trial,
 } from "../ui/findLooserLimits";
+import { areBusesComing } from "../state/appState";
 import { getAreaTotals } from "../ui/monthlyCost";
 import { getModeMinutes } from "../worker/types";
 import type { RouterWorkerClient } from "../worker/workerClient";
@@ -88,8 +89,7 @@ export function createLooserLimits({
       if (!nothingFits) return;
       const changes = findNextChanges(state);
       // The map's own requests go first, as a newer one would cancel them.
-      const isMapComing =
-        times.isRecomputing() || (state.busesLoading && state.includeBuses);
+      const isMapComing = times.isRecomputing() || areBusesComing(state);
       if (!changes || tried || isMapComing) {
         latest = findLooserLimits(state, totals.areaTotals, tried?.trial);
       } else if (!isTrying) void tryChanges(changes);
