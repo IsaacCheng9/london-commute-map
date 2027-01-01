@@ -93,6 +93,7 @@ export function Row({
       <button
         type="button"
         className={classNames("shortlist-row", isSelected && "is-selected")}
+        aria-current={isSelected || undefined}
         onClick={onPick}
       >
         <span className="shortlist-row__rank">{rank}</span>

@@ -55,6 +55,7 @@ function bootstrap(): void {
     mapEl,
     panelEl,
     inspectorEl,
+    shortlistEl,
     comparisonEl,
     mapKeyEl,
     makeWayForDetails: () => sheets.makeWayForDetails(),
@@ -269,6 +270,8 @@ function bootstrap(): void {
       }
       refreshControlPanel();
     },
+    getSteps: () => shortlistPanel.getSteps(),
+    onStep: (h3Index) => openArea(h3Index, false),
     getLineStatuses: () => statusPills.getLineStatuses(),
     focusShownPanel: () => sheets.focusShownPanel(),
     refreshControlPanel,
@@ -278,12 +281,13 @@ function bootstrap(): void {
   const { selectHex, closeInspector, dismissInspectorForMobileSheet } =
     areaDetails;
 
-  const { shortlistPanel, refreshShortlistPanel } = createTopAreas({
+  const { shortlistPanel, openArea, refreshShortlistPanel } = createTopAreas({
     shortlistEl,
     isDetailsOpen: areaDetails.isOpen,
     setState,
     mapController,
     flyTo,
+    checkAgain: mapView.checkAgain,
     controlPanel,
     focusChip: (chip) => phoneBar.focusChip(chip),
     totals,
@@ -291,6 +295,7 @@ function bootstrap(): void {
     loosen,
     areExtrasLoading: () => startUp.areExtrasLoading(),
     selectHex,
+    refreshSteps: () => areaDetails.updateDetails("steps"),
     dismissInspectorForMobileSheet,
     closePopovers: () => statusPills.closePopovers(),
     closeSheets: () => {
@@ -405,10 +410,15 @@ function bootstrap(): void {
     changeMode,
     onSchoolChange,
   );
-  new ResizeObserver(() => {
-    // Keep what else sits at the bottom of the map above it.
-    bannerHost.style.setProperty("--map-key", `${mapKeyEl.offsetHeight}px`);
-  }).observe(mapKeyEl);
+  // Keep what else sits on the same side of the map clear of both.
+  for (const [name, el] of [
+    ["--map-key", mapKeyEl],
+    ["--filters", panelEl],
+  ] as const) {
+    new ResizeObserver(() => {
+      bannerHost.style.setProperty(name, `${el.offsetHeight}px`);
+    }).observe(el);
+  }
 
   const placeSearch = createPlaceSearch({
     searchSlot: phoneBar.searchSlot,

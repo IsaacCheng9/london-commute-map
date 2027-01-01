@@ -8,12 +8,17 @@ import { EXPANDED_CLASS } from "../ui/expandButton";
 import type { HexExplanation } from "../worker/types";
 import { createPhoneMap } from "./phoneMap";
 import { state } from "./store";
-import { isCompactViewport, isMobileViewport } from "./viewport";
+import {
+  canDockList,
+  isCompactViewport,
+  isMobileViewport,
+} from "./viewport";
 
 export interface MapViewNeeds {
   readonly mapEl: HTMLElement;
   readonly panelEl: HTMLElement;
   readonly inspectorEl: HTMLElement;
+  readonly shortlistEl: HTMLElement;
   readonly comparisonEl: HTMLElement;
   readonly mapKeyEl: HTMLElement;
   /** Close whatever would cover the details of an area on the map. */
@@ -29,6 +34,7 @@ export function createMapView({
   mapEl,
   panelEl,
   inspectorEl,
+  shortlistEl,
   comparisonEl,
   mapKeyEl,
   makeWayForDetails,
@@ -40,6 +46,7 @@ export function createMapView({
   let destination: readonly [number, number] | null = null;
   let resizedInFullScreen = false;
   let wasExpanded = false;
+  let wasDocked = false;
 
   const mapController = new CommuteMapController(
     mapEl,
@@ -99,26 +106,48 @@ export function createMapView({
     }
     resized ||= resizedInFullScreen;
     resizedInFullScreen = false;
+    // Smaller windows leave no room for the map beside the list.
+    const list = canDockList()
+      ? shortlistEl.querySelector(
+          ".shortlist-panel--expanded:not(.expanded-panel) > .shortlist-drawer",
+        )
+      : null;
     const front = comparing
       ? "comparison"
       : state.mobileSheetExpanded
         ? "filters"
-        : selectedHexId;
+        : (selectedHexId ?? (list && "list"));
+    const isDocked = list !== null && selectedHexId !== null;
     const isExpanded =
       front === selectedHexId && inspectorEl.classList.contains(EXPANDED_CLASS);
     const cardResized = isExpanded !== wasExpanded;
     wasExpanded = isExpanded;
     const chosen = destination;
     destination = null;
-    const opened = front !== frontPanel || chosen !== null || cardResized;
+    // Fit every number beside the list once, then hold still while the user
+    // goes through them.
+    const isStep = isDocked && wasDocked;
+    const opened =
+      front !== frontPanel ||
+      chosen !== null ||
+      cardResized ||
+      isDocked !== wasDocked;
     if (!opened && !resized) return;
     frontPanel = front;
-    if (selectedHexId === null && !comparing) return;
+    wasDocked = isDocked;
+    if (selectedHexId === null && !comparing && !list) return;
     // Wide windows have room beside the panels, unless the details fill it.
-    if (!isCompactViewport() && !isExpanded && !(cardResized && !comparing)) {
+    if (
+      !isCompactViewport() &&
+      !list &&
+      !isExpanded &&
+      !(cardResized && !comparing)
+    ) {
       return;
     }
-    const folded = isCompactViewport() && !isExpanded && front !== "filters";
+    // The list fills the space between the folded filters and the map key.
+    const folded =
+      isCompactViewport() && !isExpanded && !isDocked && front !== "filters";
     const filters = panelEl.getBoundingClientRect();
     const tray = comparisonEl.querySelector(".comparison-tray")!;
     // The strip beside the expanded details is for their area, even if a
@@ -129,18 +158,23 @@ export function createMapView({
     // Zooming out for a workplace would undo the zoom to a chosen place, and
     // the strip of map beside the expanded details is too narrow for both.
     const pins = chosen || isExpanded ? [] : coupleMode ? [pinA, pinB] : [pinA];
-    const workplaces = pins.map(({ lat, lng }) => [lat, lng] as const);
+    const others = pins.map(({ lat, lng }) => [lat, lng] as const);
+    if (list && !chosen && !isExpanded) {
+      others.push(...mapController.getNumbered());
+    }
+    const onLeft = isDocked && !isExpanded ? list : panelEl;
+    const onRight =
+      front === "list" ? list : front === selectedHexId && inspectorEl;
     mapController.keepInView(
       opened ? areas : [],
       // Leave the map alone if the user had moved it away from the area.
-      opened ? workplaces : [...areas, ...workplaces],
+      opened ? (isStep ? [] : others) : [...areas, ...others],
       {
         top: folded ? filters.bottom : 0,
-        left: folded ? 0 : filters.right,
-        right:
-          front === selectedHexId
-            ? innerWidth - inspectorEl.getBoundingClientRect().left
-            : 0,
+        left: folded ? 0 : onLeft.getBoundingClientRect().right,
+        right: onRight
+          ? innerWidth - onRight.getBoundingClientRect().left
+          : 0,
         // Open filters already cover the map key's side of the map, and short
         // windows give it no height, as they hide it.
         bottom: comparing

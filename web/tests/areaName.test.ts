@@ -22,6 +22,9 @@ describe("the names of areas around bus stops", () => {
     ["Hammersmith (District and Piccadilly)", "Hammersmith"],
     ["Stratford DLR", "Stratford"],
     ["Bethnal Green Rail", "Bethnal Green"],
+    // What else is near doesn't fit in a row.
+    ["Cutty Sark for Maritime Greenwich", "Cutty Sark"],
+    ["Custom House for ExCeL", "Custom House"],
     ["Kensington (Olympia)", "Kensington (Olympia)"],
     // A station's own name stays as it is otherwise.
     ["Battersea Power Station", "Battersea Power Station"],

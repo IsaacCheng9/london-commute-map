@@ -14,9 +14,12 @@ export const isPier = (name: string): boolean => name.endsWith(" Pier");
 const SAME_NAME =
   / (?:DLR|Rail|\((?:[^)]* Lines?|District and Piccadilly)\))$/i;
 
+/** What two stations are near, such as Cutty Sark for Maritime Greenwich. */
+const NEAR_TO = / for .+$/;
+
 /** Name an area after its station or stop, without what only suits those. */
 export function tidyAreaName(name: string): string {
-  if (!isBusStop(name)) return name.replace(SAME_NAME, "");
+  if (!isBusStop(name)) return name.replace(SAME_NAME, "").replace(NEAR_TO, "");
   const stop = name.replace(/ \(Bus\)$/, "");
   return OTHER_STATION.test(stop)
     ? stop

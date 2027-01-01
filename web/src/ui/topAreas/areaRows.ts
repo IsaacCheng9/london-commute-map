@@ -37,7 +37,8 @@ function describeTotal(
 ): Fact {
   if (totalGbp === undefined) {
     const isMissing = Boolean(areaTotals);
-    return { id: "total", text: isMissing ? "Not known" : "\u2026", isMissing };
+    const text = isMissing ? "Total not known" : "\u2026";
+    return { id: "total", text, isMissing };
   }
   const text = `${upTo ? "Up to " : ""}\u00a3${totalGbp.toLocaleString("en-GB")}`;
   return { id: "total", text, isPrimary: sortBy === "total" };

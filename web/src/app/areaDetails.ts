@@ -16,6 +16,7 @@ import type { AnswerLimits } from "../ui/areaDetails/answerText";
 import type { HomeView } from "../ui/homeComparison";
 import type { CompareState } from "../ui/areaDetails/header";
 import { createAreaPanel, type AreaActions } from "../ui/areaDetails/panel";
+import type { Steps } from "../ui/areaDetails/steps";
 import { getKnownTiming, getTiming } from "../ui/trainFrequency";
 import type { TravelOptions } from "../ui/travelMenus";
 import type { RideTiming } from "../worker/rideTiming";
@@ -68,6 +69,8 @@ export interface AreaDetailsView {
   readonly details: HexExplanation;
   /** The name that Top areas uses, or nothing if the map has none. */
   readonly areaName?: string;
+  /** Left out unless the list of Top areas is in use and has this area. */
+  readonly steps?: Steps;
   readonly mode: ReliabilityMode;
   /** Marked as chosen at once, while the rest waits for new details. */
   readonly chosenMode: ReliabilityMode;
@@ -119,6 +122,7 @@ const PARTS = {
   people: "people",
   similar: "similar",
   quickTrips: "details",
+  steps: "steps",
 } as const satisfies Record<string, keyof AreaDetailsView>;
 export type DetailsPart = keyof typeof PARTS;
 
@@ -185,6 +189,8 @@ export interface AreaDetailsNeeds {
   readonly setHome: ReturnType<typeof createHome>["setHome"];
   readonly editHome: () => void;
   readonly onExpandChange: AreaActions["onExpandChange"];
+  readonly getSteps: () => Steps | undefined;
+  readonly onStep: AreaActions["onStep"];
   readonly getLineStatuses: () => LineStatuses | undefined;
   readonly focusShownPanel: () => void;
   readonly refreshControlPanel: () => void;
@@ -215,6 +221,8 @@ export function createAreaDetails({
   setHome,
   editHome,
   onExpandChange,
+  getSteps,
+  onStep,
   getLineStatuses,
   focusShownPanel,
   refreshControlPanel,
@@ -267,6 +275,7 @@ export function createAreaDetails({
       flyTo(lng, lat, 12);
       void selectHex(h3Index, { focusInspectorClose: true });
     },
+    onStep,
   });
 
   function hideCard(): void {
@@ -490,6 +499,7 @@ export function createAreaDetails({
     return {
       details,
       areaName: nameArea(state.cells.find((cell) => cell.h3Index === h3Index)),
+      steps: getSteps(),
       mode: state.mode,
       chosenMode: state.mode,
       trip: state.trip,
@@ -556,12 +566,12 @@ export function createAreaDetails({
     if (!view || oldTimer) return;
     if (!state.explanation && (isTrips || isOldTime)) return;
     // New limits and prices change these, and late figures make way for them.
-    if (only !== "similar") loadSimilar();
+    if (only !== "similar" && only !== "steps") loadSimilar();
     const next = getNextView(isTrips ? undefined : view.details);
-    // The map is drawn for more than its limits, and often while dragging.
+    // The map is drawn for more than these, and often while dragging.
     const isSame =
-      only === "limits" &&
-      JSON.stringify(next?.limits) === JSON.stringify(view.limits);
+      (only === "limits" || only === "steps") &&
+      JSON.stringify(next?.[only]) === JSON.stringify(view[only]);
     if (next && !isSame) draw({ ...view, [PARTS[only]]: next[PARTS[only]] });
   }
 

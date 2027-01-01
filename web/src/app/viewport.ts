@@ -25,6 +25,15 @@ export function isCompactViewport(): boolean {
   return window.matchMedia?.(COMPACT_QUERY).matches ?? false;
 }
 
+/**
+ * Return whether Top areas fits beside an area's details, with enough height
+ * for a few rows. Matches styles.css.
+ */
+export function canDockList(): boolean {
+  const query = "(min-width: 1221px) and (min-height: 641px)";
+  return window.matchMedia?.(query).matches ?? false;
+}
+
 export function isOnePanelViewport(): boolean {
   return isMobileViewport() || isCompactViewport();
 }

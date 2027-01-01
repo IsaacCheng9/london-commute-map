@@ -94,6 +94,7 @@ async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
     onAddFlat: noop,
     onEditFlat: noop,
     onOpenArea: noop,
+    onStep: noop,
   };
   createAreaPanel(root, actions).draw(view);
   // Let the download of how busy trains are finish.
@@ -177,6 +178,8 @@ async function open(extra: Partial<HexExplanation> = {}) {
       loadNearestPlaces: async () => {},
     },
     phoneBar: noop,
+    getSteps: () => undefined,
+    onStep: noop,
     getLineStatuses: () => facts.lineStatuses,
     refreshControlPanel: () => {},
     refreshShortlistPanel: () => {},

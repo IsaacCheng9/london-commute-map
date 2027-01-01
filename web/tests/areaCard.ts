@@ -70,6 +70,7 @@ export class TestCard {
       onAddFlat: noop,
       onEditFlat: noop,
       onOpenArea: noop,
+      onStep: noop,
       ...actions,
     });
   }

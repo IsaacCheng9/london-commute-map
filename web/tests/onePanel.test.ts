@@ -57,6 +57,7 @@ vi.mock("maplibre-gl", () => {
   class Marker {
     setLngLat = () => this;
     addTo = () => this;
+    getElement = () => document.createElement("div");
     remove = () => this;
   }
   return {
@@ -79,6 +80,8 @@ let compact = true;
 let phone = false;
 let printing = false;
 let hasRoom = true;
+/** Whether Top areas stays open beside an area's details. */
+let docks = false;
 let hasBuses = false;
 /** Changes the next maps that the worker returns. */
 let changeMap: ((map: IsochroneResponse) => WorkerResponse) | null = null;
@@ -191,6 +194,7 @@ beforeEach(() => {
   phone = false;
   printing = false;
   hasRoom = true;
+  docks = false;
   hasBuses = false;
   changeMap = null;
   asked = [];
@@ -211,7 +215,9 @@ beforeEach(() => {
         ? printing
         : query === COMPACT_QUERY
           ? compact
-          : query === (phone ? "(max-width: 768px)" : "(min-width: 769px)"),
+          : query.includes("min-height")
+            ? docks
+            : query === (phone ? "(max-width: 768px)" : "(min-width: 769px)"),
     // Keep the last listener, as the map also has one for its own controls.
     // Two panels expand, so tell both of them.
     addEventListener: (_: string, listener: (event?: object) => void) => {
@@ -1901,4 +1907,85 @@ it("keeps the stylesheet and script on the same width range", async () => {
   expect(block).toMatch(
     /\.control-panel__body \{ height: 0; padding-block: 0; visibility: hidden; \}/,
   );
+});
+
+const rows = () => [...document.querySelectorAll<HTMLElement>(".shortlist-row")];
+const rowNames = () =>
+  rows().map((row) => row.querySelector(".shortlist-row__station")!.textContent);
+const title = () => el(".inspector-card__title").textContent;
+
+it("fits the numbers beside the open list once, then holds the map still", async () => {
+  docks = true;
+  await open("");
+  placePanels();
+  el(".shortlist-toggle").click();
+  const drawer = el("#shortlist-drawer");
+  const box = vi.spyOn(drawer, "getBoundingClientRect");
+  box.mockReturnValue({ left: 16, right: 388 } as DOMRect);
+  map.fitBounds.mockClear();
+
+  // Every number starts behind the details.
+  map.project.mockImplementation(() => ({ x: 900, y: 500 }));
+  rows()[0]!.click();
+  await settle();
+  expect(title()).toBe(rowNames()[0]);
+  expect(map.easeTo).not.toHaveBeenCalled();
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+  const { bounds, padding } = lastFit();
+  expect(padding.left).toBeGreaterThan(388);
+  expect(bounds[0]).not.toEqual(bounds[1]);
+
+  // Nothing moves while the next area is in view, whatever else is hidden.
+  map.project.mockImplementation(() => ({ x: 460, y: 500 }));
+  rows()[1]!.click();
+  await settle();
+  expect(title()).toBe(rowNames()[1]);
+  expect(map.fitBounds).toHaveBeenCalledTimes(1);
+
+  // An area behind a panel comes back into view, even if it was open.
+  map.project.mockImplementation(() => ({ x: 900, y: 500 }));
+  rows()[1]!.click();
+  await settle();
+  expect(map.fitBounds).toHaveBeenCalledTimes(2);
+  expect(lastFit().bounds[0]).toEqual(lastFit().bounds[1]);
+  expect(drawer.hidden).toBe(false);
+
+  // The styles hide these while the list is open, and closing it ends them.
+  expect(el(".area-steps")).not.toBeNull();
+  el(".shortlist-drawer__close").click();
+  expect(el("#inspector-card").hidden).toBe(false);
+  expect(el(".area-steps")).toBeNull();
+});
+
+it("goes through Top areas from the details on a small window", async () => {
+  await open("");
+  const names = rowNames();
+  const steps = () => el(".area-steps");
+  const [previous, next] = [0, 1].map(
+    (i) => () => steps().querySelectorAll("button")[i]!,
+  );
+  el(".shortlist-toggle").click();
+  rows()[0]!.click();
+  await settle();
+  expect(el("#shortlist-drawer").hidden).toBe(true);
+  const status = () => steps().querySelector("[role=status]")!.textContent;
+  expect(status()).toBe(`${names[0]}, 1 of ${names.length} top areas`);
+  expect(previous!().getAttribute("aria-disabled")).toBe("true");
+  expect(next!().getAttribute("aria-label")).toBe(`Next: ${names[1]}`);
+
+  // Two quick presses move on by two, and the focus stays on the button.
+  next!().focus();
+  next!().click();
+  next!().click();
+  await settle();
+  expect(title()).toBe(names[2]);
+  expect(document.activeElement).toBe(next!());
+  previous!().click();
+  await settle();
+  expect(title()).toBe(names[1]);
+
+  // Pressing the map leaves the list, even for one of its areas.
+  await clickArea(engine.getStationHex("tottenham_hale")!);
+  expect(title()).toBe(names[0]);
+  expect(steps()).toBeNull();
 });

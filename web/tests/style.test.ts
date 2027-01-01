@@ -180,6 +180,7 @@ it("leaves controls that do nothing on paper off the printed page", async () => 
   expect(listed).toEqual(
     expect.arrayContaining([
       ".inspector-card__actions",
+      ".area-steps",
       ".school-options-btn",
       ".comparison-tray__actions",
       ".comparison-col__select",
