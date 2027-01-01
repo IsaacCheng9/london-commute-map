@@ -768,6 +768,8 @@ export interface HexCommuteCell {
 
 export interface IsochroneRequest {
   readonly requestId: number;
+  /** Set if the map keeps its times, so searches for an open area go on. */
+  readonly isTrial?: boolean;
   readonly mode: ReliabilityMode;
   readonly trip: WeekdayTrip;
   readonly pinA: PinInput;
@@ -785,7 +787,7 @@ export interface IsochroneRequest {
 /** Settings that decide each area's route, as for the map. */
 export type AreaRoutesRequest = Omit<
   IsochroneRequest,
-  "requestId" | "maxCutoffMins"
+  "requestId" | "isTrial" | "maxCutoffMins"
 >;
 
 /** One route to or from a workplace, shared by every area that uses it. */

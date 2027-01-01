@@ -3088,6 +3088,35 @@ body {
   display: none;
 }
 
+.shortlist-empty > p {
+  margin: 0;
+}
+
+.looser-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+}
+
+.looser-limits > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.shortlist-empty > .looser-limits {
+  justify-content: center;
+  font-size: inherit;
+}
+
+/* Offer these once, as an open Top areas can be beside the filters. */
+.app-shell:has(.shortlist-drawer[data-view="list"]:not([hidden]))
+  .control-panel
+  .looser-limits {
+  display: none;
+}
+
 /* Floating Side-by-Side Area Comparison Tray */
 .comparison-panel {
   position: absolute;
@@ -4815,6 +4844,10 @@ select:focus-visible {
   .shortlist-list {
     gap: 5px;
     min-height: 6rem;
+  }
+
+  .looser-limits > .hub-chip {
+    min-height: 32px;
   }
 
   .shortlist-sort__btn {

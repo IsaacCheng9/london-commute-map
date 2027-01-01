@@ -2,7 +2,6 @@
 import {
   formatMaxChanges,
   formatRentBedroomShortLabel,
-  type HexCommuteCell,
 } from "../../worker/types";
 import type { ShortlistPanelViewState } from "./panel";
 import { buildTopAreasShortlist } from "./ranking";
@@ -22,36 +21,15 @@ export function describeFilters(view: ShortlistPanelViewState): string {
     .join(" \u00b7 ");
 }
 
-/**
- * Return whether areas match every other filter, but none has a known total.
- * Relaxing the total cost limit would not help then.
- */
-function onlyTotalsMissing(view: ShortlistPanelViewState): boolean {
-  const { cells, areaTotals, findAreasIgnoringTotal } = view;
-  if (!areaTotals || !findAreasIgnoringTotal) return false;
-  const allowedAreas = findAreasIgnoringTotal();
-  const anyMatch = (candidates: readonly HexCommuteCell[]) =>
-    buildTopAreasShortlist(candidates, {
-      ...view,
-      allowedAreas,
-      sortBy: "rent",
-    }).length > 0;
-  return (
-    anyMatch(cells) &&
-    !anyMatch(cells.filter(({ h3Index }) => areaTotals.has(h3Index)))
-  );
-}
-
-/** Say why no area is listed, and what could change that. */
+/** Say why no area is listed. */
 export function explainEmpty(view: ShortlistPanelViewState): string {
   if (view.loading) return "Updating reachable areas...";
-  if (onlyTotalsMissing(view)) {
+  // Ranking by total leaves out areas that fit, if their total isn't known.
+  if (
+    view.sortBy === "total" &&
+    buildTopAreasShortlist(view.cells, { ...view, sortBy: "rent" }).length > 0
+  ) {
     return "Total cost isn't known for any area that matches your filters.";
   }
-  if (view.areaLimitsLabel) {
-    return "No areas match all your filters. Try relaxing one.";
-  }
-  return view.maxCrimePer1k !== null
-    ? "No areas match the active commute, rent, and crime filters."
-    : "No station areas match your current commute and rent filters.";
+  return "No areas fit your limits.";
 }

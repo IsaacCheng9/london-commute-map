@@ -15,6 +15,7 @@ import type {
   WalkSpeed,
   WeekdayTrip,
 } from "../../worker/types";
+import type { LooserLimit } from "../findLooserLimits";
 import type { FlatsSectionHandlers } from "../flatsSection";
 import type { SavedSearch } from "../savedSearches";
 
@@ -50,6 +51,7 @@ export interface ControlPanelHandlers {
   readonly onStartSetHome?: () => void;
   readonly onHomeChange?: (home: CurrentHome | null) => void;
   readonly flats?: FlatsSectionHandlers;
+  readonly onLoosen?: (settings: LooserLimit["settings"]) => void;
   readonly onAreaLimitsChange?: (limits: AreaLimits) => void;
   readonly onWhatMattersChange?: (matters: readonly AspectKey[]) => void;
   readonly onQuickTripsChange?: (places: readonly PinInput[]) => void;

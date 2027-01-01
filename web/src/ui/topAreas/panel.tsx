@@ -20,6 +20,7 @@ import type {
   ComparisonPanelViewState,
   TableHandlers,
 } from "../comparison/panel";
+import type { LooserLimit, LooserLimits } from "../findLooserLimits";
 import { EXPANDED_CLASS, onTooNarrowToExpand } from "../expandButton";
 import type { Railcard } from "../railcard";
 import {
@@ -45,6 +46,7 @@ export interface ShortlistPanelHandlers {
   readonly onSelectHex: (h3Index: string) => void;
   readonly onSortChange: (sortBy: ShortlistSortBy) => void;
   readonly onWeightsChange: (weights: ShortlistWeights) => void;
+  readonly onLoosen: (settings: LooserLimit["settings"]) => void;
   readonly onMaxCrimeChange: (maxCrimePer1k: number | null) => void;
   readonly onExpandChange: (expanded: boolean) => void;
   /** Ask for totals, as nothing prices areas until the chart is on screen. */
@@ -73,8 +75,8 @@ export interface ShortlistPanelViewState
   /** Missing while their file loads, and null if it could not. */
   readonly areaFigures?: AreaFigures | null;
   readonly maxChanges: MaxChanges;
-  /** Find the areas that meet every area limit except the one on totals. */
-  readonly findAreasIgnoringTotal?: () => ReadonlySet<string> | null;
+  /** What would bring areas back, if no area fits and it is worked out. */
+  readonly looser?: LooserLimits;
   /** Say when the data lacks a part of the total, so it cannot rank by it. */
   readonly totalsUnavailable?: boolean;
   /** Describe the area limits when any apply. */

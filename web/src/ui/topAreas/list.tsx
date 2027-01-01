@@ -1,8 +1,9 @@
 /** List areas in order, each a button that opens it. */
-import { Fragment } from "react";
+import { Fragment, useLayoutEffect, useRef } from "react";
 import { classNames } from "../classNames";
+import { LooserLimits } from "../looserLimits";
 import { describeArea, type AreaRow, type Fact } from "./areaRows";
-import type { ShortlistPanelViewState } from "./panel";
+import type { ShortlistPanelHandlers, ShortlistPanelViewState } from "./panel";
 import type { ShortlistArea } from "./ranking";
 import { explainEmpty } from "./words";
 
@@ -67,15 +68,29 @@ export function AreaList({
   view,
   areas,
   onPick,
+  onLoosen,
 }: {
   readonly view: ShortlistPanelViewState;
   readonly areas: readonly ShortlistArea[];
   readonly onPick: (area: ShortlistArea) => void;
+  readonly onLoosen: ShortlistPanelHandlers["onLoosen"];
 }) {
   const isEmpty = areas.length === 0;
+  const listRef = useRef<HTMLOListElement>(null);
+  const emptyRef = useRef<HTMLDivElement>(null);
+  const hasLoosened = useRef(false);
+  // Move on from the message once it goes, unless the reader already has.
+  useLayoutEffect(() => {
+    if (isEmpty || !hasLoosened.current) return;
+    hasLoosened.current = false;
+    const { activeElement, body } = document;
+    if (activeElement === body || activeElement === emptyRef.current) {
+      listRef.current!.querySelector("button")!.focus();
+    }
+  }, [isEmpty]);
   return (
     <>
-      <ol className="shortlist-list" hidden={isEmpty}>
+      <ol ref={listRef} className="shortlist-list" hidden={isEmpty}>
         {areas.map((area, index) => (
           <Row
             key={area.stationId}
@@ -86,9 +101,25 @@ export function AreaList({
           />
         ))}
       </ol>
-      <p className="shortlist-empty" hidden={!isEmpty}>
-        {isEmpty && explainEmpty(view)}
-      </p>
+      <div
+        ref={emptyRef}
+        className="shortlist-empty"
+        hidden={!isEmpty}
+        tabIndex={-1}
+      >
+        {isEmpty && <p>{explainEmpty(view)}</p>}
+        {isEmpty && view.looser && (
+          <LooserLimits
+            looser={view.looser}
+            onLoosen={(settings) => {
+              // Hold the focus here if the engine has to find the areas.
+              emptyRef.current!.focus();
+              hasLoosened.current = true;
+              onLoosen(settings);
+            }}
+          />
+        )}
+      </div>
     </>
   );
 }

@@ -1,10 +1,6 @@
 /** Rank the best areas, and chart what a longer commute would save. */
 import { cellToLatLng } from "h3-js";
-import {
-  describeAreaLimits,
-  findAllowedAreas,
-  lacksTotals,
-} from "../map/areaLimits";
+import { describeAreaLimits, lacksTotals } from "../map/areaLimits";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { rankWhatMatters } from "../map/whatMatters";
@@ -22,6 +18,7 @@ import {
 } from "../ui/topAreas/weights";
 import { hasWay } from "../worker/types";
 import type { ComparedAreas } from "./comparedAreas";
+import type { LooserLimitFinder } from "./looserLimits";
 import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { PhoneBar } from "./phoneBar";
@@ -46,6 +43,8 @@ export interface TopAreasNeeds {
     MapTotals,
     "allowedAreas" | "areaTotals" | "areasPending"
   >;
+  readonly looserLimits: Pick<LooserLimitFinder, "latest">;
+  readonly loosen: ShortlistPanelHandlers["onLoosen"];
   readonly areExtrasLoading: () => boolean;
   readonly selectHex: (
     h3Index: string,
@@ -75,6 +74,8 @@ export function createTopAreas({
   controlPanel,
   focusChip,
   totals,
+  looserLimits,
+  loosen,
   areExtrasLoading,
   selectHex,
   dismissInspectorForMobileSheet,
@@ -116,6 +117,7 @@ export function createTopAreas({
       setState({ shortlistWeights: sanitized });
       refreshControlPanel();
     },
+    onLoosen: loosen,
     onMaxCrimeChange: (maxCrimePer1k: number | null) => {
       const effectiveCap = state.hasCrime ? maxCrimePer1k : null;
       if (effectiveCap === state.maxCrimePer1k) {
@@ -171,12 +173,7 @@ export function createTopAreas({
       areaTotals: totals.areaTotals,
       upTo: state.areaTravel?.upTo,
       areaFigures: state.areaFigures,
-      findAreasIgnoringTotal: () =>
-        findAllowedAreas(
-          state.areaFigures,
-          { ...state.areaLimits, maxTotal: undefined },
-          state.schoolKey,
-        ),
+      looser: looserLimits.latest,
       totalsUnavailable: lacksTotals(state.areaFigures),
       parkingGbp: hasWay(state.accessMode, "drive") ? state.parkingGbp : undefined,
       areaLimitsLabel: totals.allowedAreas
