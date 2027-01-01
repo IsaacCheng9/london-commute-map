@@ -2171,6 +2171,20 @@ it("passes over a comparison that has since been emptied", async () => {
   expect([shown(), steps()]).toEqual(["", 1]);
 });
 
+it.each([
+  ["moves to the list's button when Back closes it from inside", true],
+  ["stays put when Back closes the list from outside", false],
+])("the focus %s", async (_, isInside) => {
+  await open("?a=kings_cross");
+  await openList();
+  const outside = el(".about-btn");
+  (isInside ? el(".shortlist-list button") : outside).focus();
+  expect(await go(-1)).toBe("");
+  expect(document.activeElement).toBe(
+    isInside ? el(".shortlist-toggle") : outside,
+  );
+});
+
 it("keeps the address and its area for the real map after an example", async () => {
   extras = { failure: "data" } as SnapshotExtras;
   const query = `?hex=${five[1]}`;

@@ -515,7 +515,10 @@ function bootstrap(): void {
     panels: {
       filters: toggleMobileFiltersSheet,
       compare: (open) => setComparisonOpen(open && countCompared() > 0),
-      top: (open) => shortlistPanel[open ? "expand" : "collapse"](),
+      top(open) {
+        if (open) shortlistPanel.expand();
+        else shortlistPanel.collapse(shortlistEl.contains(document.activeElement));
+      },
       // Leave picking a place on the map to its own button.
       pick: cancelMapPick,
     },
