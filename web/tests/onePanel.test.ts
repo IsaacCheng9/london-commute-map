@@ -1618,6 +1618,7 @@ it("finds backups for each of the best areas in turn", async () => {
 
 it("ranks Top areas by what matters as soon as it is ticked", async () => {
   compact = false;
+  engineSource = "wasm";
   // Leave every other area unknown, which counts as halfway.
   extras = {
     areaFigures: {

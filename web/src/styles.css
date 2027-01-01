@@ -1911,11 +1911,11 @@ details[open] > .fold__summary::after {
   min-height: 2lh;
 }
 
-/* The words say the same, so keep the marks from screen readers. */
 .area-answer__limits.is-met {
   color: var(--accent-primary);
 }
 
+/* The words say the same, so keep the marks from screen readers. */
 .area-answer__limits.is-met::before {
   content: "\2713\00a0" / "";
 }
@@ -6178,6 +6178,8 @@ select:focus-visible {
   padding-top: 6px;
   border-top: 1px solid var(--border-hairline);
   flex-shrink: 0;
+  color: var(--ink-secondary);
+  font-size: 0.72rem;
 }
 
 .shortlist-export-btn {

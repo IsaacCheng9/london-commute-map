@@ -4593,7 +4593,7 @@ describe("station access mode and max access time app wiring", () => {
         payload: engine.computeIsochrone(payload),
       });
       expect(features().length).toBeGreaterThan(1);
-      expect(exportButtons()).toEqual([false, false]);
+      expect(exportButtons()).toEqual([true, true]);
       expect(document.body.textContent).toContain("Running the demo.");
     });
 
@@ -9940,10 +9940,10 @@ describe("Best match weights, export, and saved searches integration", () => {
       await reply({
         type: "INIT_READY",
         requestId: initReq.requestId,
-        engineSource: "demo",
+        engineSource: "wasm",
         hasCrime: true,
       });
-      await route("demo", [h3Index, secondH3Index]);
+      await route("wasm", [h3Index, secondH3Index]);
 
       el(".shortlist-toggle").click();
       const csvBtn = el('[data-shortlist-export="csv"]') as HTMLButtonElement;
@@ -10483,8 +10483,8 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     await import("../src/main");
     const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
-    await route("demo", hexes);
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
+    await route("wasm", hexes);
     await answer();
     expect(shown()).toEqual(costs("3 days a week", "93.60", "2,194"));
 
@@ -10540,14 +10540,14 @@ describe("Best match weights, export, and saved searches integration", () => {
       new Event("submit", { bubbles: true, cancelable: true }),
     );
     el(".header-action-btn--reset").click();
-    await route("demo", hexes);
+    await route("wasm", hexes);
     expect(window.location.search).toBe("");
 
     el(".header-action-btn--saved").click();
     el(".saved-searches-item__apply").click();
     expect(window.location.search).toContain("days=2");
     expect(window.location.search).toContain("railcard=disabled");
-    await route("demo", hexes);
+    await route("wasm", hexes);
     await answer();
     expect(shown()).toEqual(costs("2 days a week", "40.73", "2,141"));
   });
@@ -10557,8 +10557,8 @@ describe("Best match weights, export, and saved searches integration", () => {
     window.history.replaceState(null, "", `/?changes=1&cmp=${hexes.join(",")}`);
     await import("../src/main");
     const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
-    await route("demo", hexes);
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
+    await route("wasm", hexes);
     for (const id of hexes) {
       const request = next("EXPLAIN_HEX");
       expect([request.h3Index, request.maxChanges]).toEqual([id, 1]);
@@ -10889,6 +10889,31 @@ describe("what the map lacks or makes up", () => {
     ]);
   });
 
+  async function fail(message: string): Promise<void> {
+    const { requestId } = next("COMPUTE_ISOCHRONE").payload;
+    await reply({ type: "ERROR", requestId, message });
+  }
+
+  it("doesn't blame the buses when the map lacks a workplace", async () => {
+    await start("?a=51.95,-0.75&al=Far", { hasBuses: true });
+    await fail("The map doesn't cover Far.");
+    await reply({ type: "BUSES_READY", available: true });
+    await fail("The map doesn't cover Far.");
+    expect([notices(), news()]).toEqual([[], []]);
+    expect(el("#control-panel").textContent).toContain("doesn't cover Far");
+  });
+
+  it("stops waiting for buses when a changed search fails first", async () => {
+    await start("", { hasBuses: true });
+    await route("wasm");
+    await reply({ type: "BUSES_READY", available: true });
+    requests.length = 0;
+    chooseTrip("evening");
+    await fail("Broken.");
+    expect([notices(), news()]).toEqual([[], []]);
+    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("Buses");
+  });
+
   it("offers to add walking where only driving is ticked", async () => {
     await start("?cutoff=45&access=drive-only", { hasDrives: true });
     expect(notices()).toEqual([]);
@@ -10935,6 +10960,30 @@ describe("what the map lacks or makes up", () => {
     expect(features()).toHaveLength(1);
     expect(notices()).toEqual(["Made-up figuresTry the real map"]);
     expect(news()).toEqual(["Made-up figures"]);
+  });
+
+  it.each([
+    "?cutoff=45&access=walk,drive&speed=faster&parking=10",
+    "?access=drive-only",
+  ])("keeps %s for the real map while the example shows", async (query) => {
+    await start(query, { engineSource: "demo", failure: "data" });
+    button("See an example with made-up figures").click();
+    await vi.waitFor(() => expect(requests).not.toHaveLength(0));
+    chooseTrip("evening");
+    button("Share link").click();
+    expect(window.location.search).toBe(query);
+  });
+
+  it("marks the example's comparison, and won't export its areas", async () => {
+    await start("", { engineSource: "demo" });
+    await route();
+    const exports = () =>
+      [...document.querySelectorAll<HTMLButtonElement>("[data-shortlist-export]")];
+    expect(exports().map(({ disabled }) => disabled)).toEqual([true, true]);
+    expect(el(".shortlist-drawer__footer").textContent).toContain(
+      "Made-up figures can't be exported",
+    );
+    expect(el(".comparison-tray__subtitle").textContent).toContain("Made-up figures");
   });
 
   it("says when the browser is too old, where trying again can't help", async () => {

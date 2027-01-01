@@ -11,6 +11,7 @@ import { createRoot } from "react-dom/client";
 import { isShown } from "../../app/viewport";
 import type {
   AreaFigures,
+  EngineSource,
   HexCommuteCell,
   MaxChanges,
   RentBedroomBand,
@@ -83,6 +84,7 @@ export interface ShortlistPanelViewState
   readonly areaLimitsLabel?: string;
   /** Whether the times may still change, and so which areas fit. */
   readonly addingBuses?: boolean;
+  readonly engineSource?: EngineSource;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
   /** Daily parking price, while driving is on. */

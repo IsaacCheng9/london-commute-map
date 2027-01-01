@@ -872,6 +872,8 @@ export function writeUrlState(state: AppState): void {
   if (typeof window === "undefined" || !window.history?.replaceState) {
     return;
   }
+  // The example drops settings that the real map needs again, such as driving.
+  if (state.loadFailure) return;
   const nextSearch = serializeUrlState(state);
   if (nextSearch === window.location.search) {
     return;

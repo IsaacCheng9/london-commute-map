@@ -4141,6 +4141,6 @@ export class LondonDemoEngine {
 
     const p90Delta =
       scheduledMins !== null && p90Mins !== null ? p90Mins - scheduledMins : 0;
-    return `The demo assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min delay on ${worstLeg.routeName} on a bad day (P90). On such a day, the journey ${direction} ${targetName} takes ${p90Delta} min longer than scheduled.`;
+    return `The example assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min delay on ${worstLeg.routeName} on a bad day (P90). On such a day, the journey ${direction} ${targetName} takes ${p90Delta} min longer than scheduled.`;
   }
 }

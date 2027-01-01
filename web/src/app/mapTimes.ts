@@ -193,12 +193,16 @@ export function createMapTimes({
       hasValidIsochrone = false;
       areaDetails.forgetPendingFocus();
       const preserveSelectedHex = state.busesLoading && state.includeBuses;
+      // The areas from before the buses stay, so say what they lack. Any other
+      // failed search leaves no times that could change.
+      const keepsAreas = silent && state.cells.length > 0;
       setState({
         loading: false,
         ...(preserveSelectedHex ? {} : { selectedHexId: null }),
         explanation: null,
-        // The areas from before the buses stay, so say what they lack.
-        ...(silent && state.busesReady ? { busTimes: "failed" } : {}),
+        ...(state.busesReady
+          ? { busTimes: keepsAreas ? "failed" : undefined }
+          : {}),
         homeDetails: state.homeDetails ?? "failed",
         // Their old request is out of date, so stop them waiting for it.
         comparedExplanations: Object.fromEntries(

@@ -66,7 +66,7 @@ export function createStatusPills({
 
   /** List what the map lacks or makes up, and what to do about it. */
   function listNotices(): MapNotice[] {
-    // The address has every setting, so they all come back.
+    // The address keeps the real map's settings, so they all come back.
     const onAction = (): void => window.location.reload();
     if (state.engineSource === "demo") {
       const retry = { action: "Try the real map", onAction };

@@ -185,6 +185,7 @@ export function createTopAreas({
           )
         : undefined,
       addingBuses: areBusesComing(state),
+      engineSource: state.engineSource,
       sortBy: state.shortlistSort,
       weights: state.shortlistWeights,
       whatMatters: rankWhatMatters(
