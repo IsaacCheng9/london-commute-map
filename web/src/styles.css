@@ -4130,10 +4130,6 @@ select:focus-visible {
     outline-offset: -3px;
   }
 
-  .app-shell--panel-open .mobile-toggle-line {
-    display: block;
-  }
-
   .app-shell--panel-open .control-panel--expanded .mobile-toggle-line,
   .app-shell--panel-open .control-panel--expanded .mobile-toggle-limits,
   .mobile-toggle-count:not(.is-loading) {
@@ -4647,22 +4643,6 @@ select:focus-visible {
     display: none;
   }
 
-  /* Shorten the workplace before the settings, keeping the space between. */
-  .mobile-toggle-summary {
-    display: flex;
-  }
-
-  .mobile-toggle-summary > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: pre;
-  }
-
-  .mobile-toggle-summary > :last-child {
-    flex-shrink: 0;
-    max-width: 100%;
-  }
-
   .mobile-handle {
     width: 40px;
     height: 4px;
@@ -4733,6 +4713,27 @@ select:focus-visible {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* Shorten the workplace before the settings, and both before the budget,
+     keeping the space between. */
+  .mobile-toggle-summary {
+    display: flex;
+  }
+
+  .mobile-toggle-summary > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+
+  .mobile-toggle-summary > :last-child {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  .mobile-toggle-home {
+    flex-shrink: 0;
   }
 
   .mobile-toggle-limits:not(:empty) {
@@ -7107,6 +7108,11 @@ select:focus-visible {
 
   .app-shell--mobile-sheet-active .map-key {
     display: none;
+  }
+
+  /* Paper can't cut the filters' summary short, so give it a second line. */
+  .mobile-toggle-line {
+    flex-wrap: wrap;
   }
 
   .inspector-card:not([hidden]) ~ .comparison-panel--expanded {

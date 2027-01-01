@@ -1,5 +1,5 @@
 /** The bar that opens and closes the filters, and sums them up while closed. */
-import { formatTotalLimit } from "../../map/areaLimits";
+import { formatTotalLimit, lacksTotals } from "../../map/areaLimits";
 import {
   MAX_RENT_UNCAPPED_GBP,
   type ReachabilitySummary,
@@ -65,7 +65,11 @@ export function ToggleBar({
       ? ` \u2264\u00a3${maxRentGbp.toLocaleString("en-GB")}`
       : "";
   const { maxTotal } = state.areaLimits;
-  const total = maxTotal === undefined ? "" : ` ${formatTotalLimit(maxTotal)}`;
+  // A link can hold a total limit that the map's data can't apply.
+  const total =
+    maxTotal === undefined || lacksTotals(state.areaFigures)
+      ? ""
+      : ` ${formatTotalLimit(maxTotal)}`;
   return (
     <button
       type="button"

@@ -1929,6 +1929,9 @@ describe("ControlPanel settings", () => {
     const total = { ...state, maxRentGbp: 4000, isTotalBudget: true, areaLimits };
     panel.update(total, EMPTY_SUMMARY);
     expect(bar()).toBe("\u00a0\u00b7 1-bed \u2264\u00a31,750 total");
+    // Leave out a limit that the data can't apply.
+    panel.update({ ...total, areaFigures: null }, EMPTY_SUMMARY);
+    expect(bar()).toBe("\u00a0\u00b7 1-bed");
   });
 
   it("takes a parking price only if it is one", () => {
