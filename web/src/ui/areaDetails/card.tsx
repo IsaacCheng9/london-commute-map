@@ -95,7 +95,7 @@ export function Card({
         <div className="inspector-card__column">
           {draw(getQuickTripsSection(view))}
           {draw(getSimilarSection(view, actions))}
-          <Listings view={view} />
+          <Listings view={view} costs={costs} />
           <FlatsHere view={view} actions={actions} />
         </div>
       </div>

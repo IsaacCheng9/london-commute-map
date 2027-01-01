@@ -161,10 +161,10 @@ describe("findAllowedAreas", () => {
     expect(find({ maxTotal: 2250, maxPark: 5 }, totals)).toEqual(["doorstep"]);
     expect(find({}, totals)).toBeNull();
     expect(describeAreaLimits(figures, { maxTotal: 2000 }, "good_any")).toBe(
-      "Total cost up to \u00a32,000/mo",
+      "\u2264\u00a32,000 total",
     );
     expect(describeAreaLimits(FIGURES, { maxTotal: 2000 }, "good_any")).toBe(
-      "Total cost limit not available",
+      "Total limit not available",
     );
   });
 
@@ -343,9 +343,27 @@ describe("area limits in links", () => {
     expect(read(search)).toEqual(areaLimits);
     expect(hasUrlState("?maxPark=10")).toBe(true);
     expect(serializeUrlState(createInitialAppState())).toBe("");
+    // The slider can set an amount that the old menu did not offer.
+    expect(read("?maxTotal=1650")).toEqual({ maxTotal: 1650 });
+    for (const bad of ["950", "4000", "1e3", "1650.5"]) {
+      expect(read(`?maxTotal=${bad}`), bad).toEqual({});
+    }
     for (const bad of ["", "0", "-5", "12", "10.0", "1e1", "abc", "999"]) {
       expect(read(`?maxTotal=${bad}&maxPark=${bad}&maxNo2=${bad}`), bad).toEqual({});
     }
+  });
+
+  it.each([
+    ["?rent=1500", false, {}, 1500],
+    ["?maxTotal=any", true, {}, 4000],
+    ["?maxTotal=1750", true, { maxTotal: 1750 }, 4000],
+    ["?rent=1300&maxTotal=1750", true, { maxTotal: 1750 }, 1300],
+  ])("keeps what the budget covers through %s", (search, isTotal, limits, rent) => {
+    const state = parseUrlState(search, createInitialAppState());
+    expect(state.isTotalBudget).toBe(isTotal);
+    expect(state.areaLimits).toEqual(limits);
+    expect(state.maxRentGbp).toBe(rent);
+    expect(serializeUrlState(state)).toBe(search);
   });
 });
 
@@ -362,6 +380,11 @@ describe("area limits in the app", () => {
   const choose = (key: string, value: string) => {
     select(key).value = value;
     select(key).dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const tick = () => el<HTMLInputElement>("#control-panel .budget__tick input");
+  const limitTotal = (gbp: number) => {
+    if (!tick().checked) tick().click();
+    moveSlider(el<HTMLInputElement>("#rent-slider"), gbp);
   };
   const settle = () => new Promise((resolve) => setTimeout(resolve));
   const isInTime = ({ activeMins }: HexFeatureProperties) =>
@@ -571,6 +594,44 @@ describe("area limits in the app", () => {
     expect(window.location.search).toBe("?maxSecondary=15");
     expectOnlyDrew(withLimits({ maxSecondary: 15 }));
     window.localStorage.clear();
+  });
+
+  it("keeps a ticked budget through Reset and a saved search", async () => {
+    await start("?maxTotal=any");
+    expect(tick().checked).toBe(true);
+    // Nothing needs a total until there is an amount.
+    expect(sentTypes()).not.toContain("AREA_TRAVEL");
+    el(".header-action-btn--saved").click();
+    el(".saved-searches-form__submit").click();
+    el(".header-action-btn--reset").click();
+    await settle();
+    expect([tick().checked, window.location.search]).toEqual([false, ""]);
+    if (el(".saved-searches-popover").hidden) {
+      el(".header-action-btn--saved").click();
+    }
+    el(".saved-searches-item__apply").click();
+    await settle();
+    expect([tick().checked, window.location.search]).toEqual([true, "?maxTotal=any"]);
+    window.localStorage.clear();
+  });
+
+  it("counts again for the days chosen beside a total limit", async () => {
+    await start("?maxTotal=1750");
+    const within = (officeDays: number) => {
+      const totals = totalsFor(officeDays, "1bed");
+      return drawn
+        .at(-1)!
+        .filter((hex) => isInTime(hex) && totals.get(hex.h3Index)! <= 1750).length;
+    };
+    expect(count()).toBe(`${within(5)}`);
+    const days = el<HTMLSelectElement>('.budget [aria-label="Days in the office"]');
+    days.value = "2";
+    days.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    await settle();
+    expect(within(2)).toBeGreaterThan(within(5));
+    expect(count()).toBe(`${within(2)}`);
+    expect(window.location.search).toContain("days=2");
   });
 
   it("says areas are excluded only for a limit the data can answer", async () => {
@@ -1124,7 +1185,7 @@ describe("area limits in the app", () => {
     await start("");
     el(".shortlist-toggle").click();
     expect(document.querySelectorAll(".shortlist-row").length).toBeGreaterThan(0);
-    choose("maxTotal", "1750");
+    limitTotal(1750);
     expect(document.querySelectorAll(".shortlist-row")).toHaveLength(0);
     await settle();
     const rows = [...document.querySelectorAll(".shortlist-row__total")];
@@ -1200,20 +1261,20 @@ describe("area limits in the app", () => {
       "a total limit",
       "?maxTotal=3500",
       taxOf(() => 0),
-      /^No areas fit.*Any total cost: [\d,]+ areas with no known total cost$/,
+      /^No areas fit.*Any total: [\d,]+ areas with no known total$/,
     ],
     [
       "both with another limit",
       "?maxTotal=3500&maxPark=5&sort=total",
       // Know totals only where the park limit removes the area.
       taxOf((parkWalkMins) => (parkWalkMins <= 5 ? 0 : 1200)),
-      / with no known total cost/,
+      / with no known total/,
     ],
     [
       "totals that are known but over the limit",
       "?maxTotal=3500",
       taxOf(() => 60000),
-      noMatch,
+      /^No areas fit your limits\.The cheapest total is \u00a3[\d,]+\. Loosen one limit:/,
     ],
     [
       "another limit that removes every area",
@@ -1300,7 +1361,7 @@ describe("area limits in the app", () => {
     ["the engine cannot price areas", figures, false],
   ])("turns total costs off when %s", async (_, served, canPrice) => {
     await start("?maxTotal=2000&overlay=total&sort=total", served, canPrice);
-    expect(placeholder("maxTotal")).toBe("Limit not available");
+    expect(tick().disabled).toBe(true);
     expect(overlayBtn("total").disabled).toBe(true);
     expect(overlayBtn("total").title).toBe("Total cost unavailable in this snapshot");
     expect(overlayBtn("commute").classList).toContain("is-active");
@@ -1318,14 +1379,17 @@ describe("area limits in the app", () => {
     expect(limits()).toMatch(/^Within your /);
     const late: WorkerResponse[] = [];
     held = late;
-    choose("maxTotal", "1750");
+    limitTotal(1750);
     await settle();
     expect(limits()).toBe("\u00a0");
     held = null;
     late.forEach(receive);
     await settle();
-    expect(totalsFor(5, "1bed").get(hex)).toBeGreaterThan(1750);
-    expect(limits()).toBe("Outside your other limits.");
+    const over = Math.round(totalsFor(5, "1bed").get(hex)! - 1750);
+    expect(over).toBeGreaterThan(0);
+    expect(limits()).toBe(
+      `\u00a3${over.toLocaleString("en-GB")} over your \u00a31,750 total limit.`,
+    );
   });
 
   it.each([

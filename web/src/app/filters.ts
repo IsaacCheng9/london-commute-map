@@ -53,6 +53,7 @@ export interface FiltersNeeds {
     | "maxRentGbp"
     | "rentBedrooms"
     | "areaLimits"
+    | "isTotalBudget"
     | "whatMatters"
     | "shortlistSort"
     | "coupleMode"
@@ -224,6 +225,12 @@ export function createFilters({
       setState({ maxRentGbp });
       refreshVisualLayers();
     },
+    onBudgetChange: (budget) => {
+      setState(budget);
+      refreshVisualLayers();
+      void refreshTotals();
+    },
+    onTravelChange: settings.onTravelChange,
     onRentBedroomsChange: (rentBedrooms: RentBedroomBand) => {
       if (rentBedrooms === state.rentBedrooms) {
         return;

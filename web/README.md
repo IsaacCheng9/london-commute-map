@@ -250,7 +250,7 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 ### Totals for Every Area
 
-`Max total cost`, the `Total cost` colour, the `Total cost` ranking and the chart use the same total as area details. The map works them out only while one of these is in use, and [similar areas](#similar-but-cheaper) once for each change of settings, without showing them on the map. It finds the route behind every area in one go and prices each different route once, so changing the days, railcard or bedrooms finds no new routes. An area where any part isn't known has no total. The limit hides it, the colour marks it `Total not known`, and the ranking and chart leave it out.
+A total limit, the `Total cost` colour, the `Total cost` ranking and the chart use the same total as area details. The map works them out only while one of these is in use, and [similar areas](#similar-but-cheaper) once for each change of settings, without showing them on the map. It finds the route behind every area in one go and prices each different route once, so changing the days, railcard or bedrooms finds no new routes. An area where any part isn't known has no total. The limit hides it, the colour marks it `Total not known`, and the ranking and chart leave it out.
 
 ### Similar but Cheaper
 
@@ -304,7 +304,9 @@ Area details list up to three places that save at least £50 a month, such as `N
 - `More options` counts the settings that differ from the defaults, such as `2 changed`, so that a link or saved search never hides one.
 - An area outside any limit gets a paler version of its colour on the map, and leaves the count, `Top areas` and its exports. So does an area without a figure for a limit. Areas without a route stay grey, and those without the figure that the map shows stay purple.
 - Once someone changes a limit, a dark line surrounds exactly the areas that the count has, and the map's key explains it. At the default limits there is no line, as one round so many areas would be busy.
-- When nothing fits, the filters offer up to three single changes that would bring areas back, such as `10 more minutes: 16 areas`, and `Top areas` offers them instead while it is open. Each goes only as far as is worthwhile: `findLooserLimits.ts` picks the step that adds the most areas for its size, and counts no more than ten, as that is enough to choose from. It leaves out going far for very little, such as `65 more minutes` for one area. The page already holds every figure for this. If no single change is enough, it names the two limits that most often hide an area together.
+- The rent slider holds one amount, and `Include council tax and travel` changes what it covers: ticked, it is a total limit of the same amount, with the office days and railcard beside it. Only a link, such as `?rent=1300&maxTotal=1750`, can set both limits. Both then apply, and `Remove` takes the one on rent off.
+- With a total limit, the links to Rightmove, Zoopla and OpenRent ask for what it leaves for rent in that area after council tax and travel, rounded down to a price the site takes. They leave the price out if nothing is left or a cost isn't known.
+- When nothing fits, the filters offer up to three single changes that would bring areas back, such as `10 more minutes: 16 areas`, and `Top areas` offers them instead while it is open. Each goes only as far as is worthwhile: `findLooserLimits.ts` picks the step that adds the most areas for its size, and counts no more than ten, as that is enough to choose from. It leaves out going far for very little, such as `65 more minutes` for one area. The page already holds every figure for this. With a total limit, it also names the cheapest total that meets the other limits. If no single change is enough, it names the two limits that most often hide an area together.
 - A looser limit on changes needs new routes, so the engine tries one more change in the background, once for each map and again if total costs change. There is no offer for a longer trip to the station, because it hardly ever helps.
 - A limit that the data can't answer is shown as unavailable and isn't applied. It stays in the link in case a later visit can use it.
 - There is no choice for the WHO nitrogen dioxide guideline, because few areas meet it and none are near the centre.
@@ -334,7 +336,7 @@ Area details list up to three places that save at least £50 a month, such as `N
 
 ### Links and What the Browser Stores
 
-Settings that differ from the defaults go into the page's address, and [`urlState.ts`](src/state/urlState.ts) reads and writes them. For example, `?mode=p50&cutoff=45&maxTotal=2000&maxPark=10` shows a typical day, up to 45 minutes and £2,000 a month, within a 10-minute walk of a park.
+Settings that differ from the defaults go into the page's address, and [`urlState.ts`](src/state/urlState.ts) reads and writes them. For example, `?mode=p50&cutoff=45&maxTotal=2000&maxPark=10` shows a typical day, up to 45 minutes and £2,000 a month, within a 10-minute walk of a park. `maxTotal=any` keeps the box for council tax and travel ticked before there is an amount.
 
 These stay in `localStorage`, and home and flats never go into links, exports or saved searches:
 

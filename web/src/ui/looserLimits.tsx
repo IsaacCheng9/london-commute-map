@@ -2,7 +2,7 @@
 import type { LooserLimit, LooserLimits as Looser } from "./findLooserLimits";
 
 export function LooserLimits({
-  looser: { picks, pair },
+  looser: { picks, pair, cheapestTotal },
   onLoosen,
 }: {
   readonly looser: Looser;
@@ -11,8 +11,10 @@ export function LooserLimits({
   return (
     <div className="looser-limits">
       <p>
+        {cheapestTotal !== undefined &&
+          `The cheapest total is \u00a3${cheapestTotal.toLocaleString("en-GB")}. `}
         {picks.length > 0
-          ? "Loosen one limit to see some:"
+          ? `Loosen one limit${cheapestTotal === undefined ? " to see some" : ""}:`
           : pair
             ? `Try loosening your ${pair} limits together.`
             : "Try loosening more than one limit."}

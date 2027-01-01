@@ -79,6 +79,11 @@ export interface AppState {
   readonly rentBedrooms: RentBedroomBand;
   readonly maxCrimePer1k: number | null;
   readonly areaLimits: AreaLimits;
+  /**
+   * Whether the budget also covers council tax and travel. It can be on without
+   * a limit, as someone may tick it first, and is always on with a total limit.
+   */
+  readonly isTotalBudget: boolean;
   /** Undefined while loading, or null if the data has no such figures. */
   readonly areaFigures?: AreaFigures | null;
   /** Undefined unless a total cost is needed and has been worked out. */
@@ -143,6 +148,7 @@ export function createInitialAppState(): AppState {
     rentBedrooms: DEFAULT_RENT_BEDROOM_BAND,
     maxCrimePer1k: null,
     areaLimits: {},
+    isTotalBudget: false,
     schoolKey: DEFAULT_SCHOOL_KEY,
     officeDays: DEFAULT_OFFICE_DAYS,
     railcard: DEFAULT_RAILCARD,

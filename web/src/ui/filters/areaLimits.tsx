@@ -1,11 +1,11 @@
-/** Hide areas by total cost, nearby schools and parks, and air quality. */
+/** Hide areas by nearby schools and parks, and air quality. */
 import {
   AREA_LIMIT_CHOICES,
-  AREA_LIMIT_KEYS,
+  MENU_LIMIT_KEYS,
   describeAreaLimits,
   findLimitColumn,
   limitSchoolRating,
-  type AreaLimitKey,
+  type MenuLimitKey,
 } from "../../map/areaLimits";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
@@ -21,11 +21,6 @@ const walkField = (label: string) => ({
 
 /** What each limit is called, explained with and offers. */
 const FIELDS = {
-  maxTotal: {
-    label: "Max total cost",
-    note: notes.areaTotal,
-    nameChoice: (gbp: number) => `Up to \u00a3${gbp.toLocaleString("en-GB")}/mo`,
-  },
   maxPrimary: walkField("Primary school"),
   maxSecondary: walkField("Secondary school"),
   maxPark: walkField("Sizeable park"),
@@ -34,7 +29,7 @@ const FIELDS = {
     note: notes.no2,
     nameChoice: (ugm3: number) => `Up to ${ugm3} \u00b5g/m\u00b3`,
   },
-} satisfies Record<AreaLimitKey, unknown>;
+} satisfies Record<MenuLimitKey, unknown>;
 
 /** Choose one limit. Only links set one that the map's data can't use. */
 function LimitField({
@@ -43,7 +38,7 @@ function LimitField({
   isDisabled,
   onChange,
 }: {
-  readonly limitKey: AreaLimitKey;
+  readonly limitKey: MenuLimitKey;
   readonly limit: number | undefined;
   readonly isDisabled: boolean;
   readonly onChange: (limit: number | undefined) => void;
@@ -86,10 +81,10 @@ function LimitField({
 function AreaLimitControls({ state, handlers }: FilterProps) {
   const { areaFigures: figures, areaLimits: limits, schoolKey } = state;
   // Undefined means the data is still loading, so leave the choices usable.
-  const lacks = (key: AreaLimitKey) =>
+  const lacks = (key: MenuLimitKey) =>
     figures === null ||
     (figures !== undefined && !findLimitColumn(figures, key, schoolKey));
-  if (AREA_LIMIT_KEYS.every(lacks)) {
+  if (MENU_LIMIT_KEYS.every(lacks)) {
     return (
       <div className="area-limits">
         <p className="snap-caption">Not available in this map's data</p>
@@ -102,7 +97,7 @@ function AreaLimitControls({ state, handlers }: FilterProps) {
   return (
     <div className="area-limits">
       <div className="area-limits__fields">
-        {AREA_LIMIT_KEYS.map((key) => (
+        {MENU_LIMIT_KEYS.map((key) => (
           <LimitField
             key={key}
             limitKey={key}
@@ -128,13 +123,19 @@ function AreaLimitControls({ state, handlers }: FilterProps) {
 }
 
 export const areaLimits: OptionGroup = {
-  title: "Cost, schools, parks and air",
+  title: "Schools, parks and air",
   settings: [
     {
       // Count each limit, as they are separate choices.
-      countChanged: (state) => Object.keys(state.areaLimits).length,
-      describe: ({ state }) =>
-        describeAreaLimits(state.areaFigures, state.areaLimits, state.schoolKey),
+      countChanged: ({ areaLimits }) =>
+        MENU_LIMIT_KEYS.filter((key) => areaLimits[key] !== undefined).length,
+      describe: ({ state: { areaFigures, areaLimits, schoolKey } }) =>
+        describeAreaLimits(
+          areaFigures,
+          // The slider for the budget shows this one.
+          { ...areaLimits, maxTotal: undefined },
+          schoolKey,
+        ),
     },
   ],
   Controls: AreaLimitControls,

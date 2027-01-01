@@ -73,6 +73,7 @@ export interface ComparisonPanelViewState {
   readonly times: CommuteTimes;
   readonly rentBedrooms: RentBedroomBand;
   readonly maxRentGbp: number;
+  readonly maxTotalGbp?: number;
   readonly coupleMode: boolean;
   readonly pinALabel: string;
   readonly pinBLabel: string;

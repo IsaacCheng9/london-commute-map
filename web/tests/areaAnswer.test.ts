@@ -252,6 +252,52 @@ describe("the answer above an area's figures", () => {
     expect(shown.isMissed).toBe(true);
   });
 
+  it("compares the total with its limit", () => {
+    const against = (
+      maxTotalGbp: number,
+      others: Partial<AreaDetailsView["limits"]> = {},
+      details: Partial<HexExplanation> = {},
+    ) => {
+      const shown = answer(details, { limits: { ...limits, maxTotalGbp, ...others } });
+      return [shown.limits, shown.isMissed];
+    };
+    const shownTotal = answer().cost!.match(/\u00a3([\d,]+)/)![1]!;
+    const total = Number(shownTotal.replace(",", ""));
+    const commute = "Within your 60 min limit on a bad day";
+    expect(against(total)).toEqual([
+      `${commute}, and your \u00a3${shownTotal} total limit.`,
+      false,
+    ]);
+    expect(against(1500)).toEqual([
+      `\u00a3${total - 1500} over your \u00a31,500 total limit.`,
+      true,
+    ]);
+    expect(against(3000, { maxRentGbp: 1500 })).toEqual([
+      `${commute}, your \u00a31,500 rent limit, and your \u00a33,000 total limit.`,
+      false,
+    ]);
+    // An area with a rent but no total is neither within nor over the limit.
+    expect(against(1500, {}, { neighbourhood: {} })).toEqual([
+      "No total to check against your \u00a31,500 total limit.",
+      true,
+    ]);
+    for (const maxTotalGbp of [1500, 3000]) {
+      expect(against(maxTotalGbp, { pending: true })).toEqual(["\u00a0", false]);
+    }
+  });
+
+  it("looks for homes at what a total limit leaves for rent", () => {
+    const shown = answer(
+      { neighbourhood: { councilTaxBandDGbp: 2388, outcode: "E10" } },
+      { limits: { ...limits, maxTotalGbp: 1500 } },
+    );
+    const total = Number(shown.cost!.match(/\u00a3([\d,]+)/)![1]!.replace(",", ""));
+    const left = 1500 - (total - leyton.medianRent1BedGbp!);
+    expect(left).toBeGreaterThan(1000);
+    const zoopla = shown.root.querySelectorAll<HTMLAnchorElement>(".listing-pill")[1]!;
+    expect(zoopla.href).toContain(`price_max=${Math.floor(left / 100) * 100}`);
+  });
+
   it("says nothing about the limits while the figures for one arrive", () => {
     // Even a miss that is known would leave out the one still to come.
     for (const maxRentGbp of [4000, 1400]) {

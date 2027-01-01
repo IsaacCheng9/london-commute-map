@@ -1416,6 +1416,48 @@ describe("ComparisonPanel", () => {
     panel.dispose();
   });
 
+  it("looks for homes at what a total limit leaves for rent", () => {
+    const root = document.createElement("aside");
+    const panel = createComparisonPanel(root, {
+      onSelectHex: vi.fn(),
+      onRemoveHex: vi.fn(),
+      onClearAll: vi.fn(),
+      onToggleOpen: vi.fn(),
+    });
+    const area = makeExplanation(HEX_A, {
+      medianRent1BedGbp: 2050,
+      neighbourhood: { outcode: "E10", councilTaxBandDGbp: 1015 },
+      legs: [
+        {
+          routeName: "Central line to Ealing Broadway",
+          mode: "tube",
+          fromStop: "Leyton",
+          toStop: "Bank",
+          viaStops: [],
+          durationMins: 14,
+          cancelRatePct: 1,
+          p90DelayMins: 4,
+        },
+      ],
+    });
+    const view = makeViewState({
+      comparedHexIds: [HEX_A],
+      comparedExplanations: { [HEX_A]: area },
+      maxTotalGbp: 1800,
+    });
+    panel.update(view);
+    const read = (metric: string) =>
+      root.querySelector(`tr[data-metric="${metric}"] td`)!.textContent!;
+    const [tax, travel] = ["council-tax", "travel"].map((metric) =>
+      Number(read(metric).match(/\u00a3([\d,.]+)/)![1]!.replace(",", "")),
+    );
+    const left = Math.floor((1800 - tax! - travel!) / 100) * 100;
+    expect(left).toBeGreaterThan(1000);
+    const zoopla = root.querySelectorAll<HTMLAnchorElement>(".comparison-listing-link")[1]!;
+    expect(zoopla.href).toContain(`price_max=${left}`);
+    panel.dispose();
+  });
+
   it("compares borough rent changes without ranking them", () => {
     const root = document.createElement("aside");
     const panel = createComparisonPanel(root, {

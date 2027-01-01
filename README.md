@@ -29,7 +29,7 @@ Most commute maps assume that every train runs on time. This one also shows what
   | `Typical day` (P50) | Half of journeys are quicker |
   | `Bad day` (P90) | 9 in 10 journeys are quicker |
 
-- Set the longest commute and highest rent you'd accept. You can also limit total cost, crime, air pollution, and the walk to schools and parks. A dark line surrounds the areas that fit, and the rest turn paler
+- Set the longest commute and highest rent you'd accept, or tick `Include council tax and travel` to make it one budget for all three. You can also limit crime, air pollution, and the walk to schools and parks. A dark line surrounds the areas that fit, and the rest turn paler
 - Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, green space, or the walk to parks, schools, supermarkets and gyms. You can also draw the train and tube lines on top
 - Walk, cycle or drive to the station, change your walking speed, limit changes, or avoid buses and dearer high-speed trains
 
@@ -38,7 +38,7 @@ Most commute maps assume that every train runs on time. This one also shows what
 - See each step of the journey, how often trains run, how busy they are, which have air conditioning and when the last one leaves
 - See how the commute changes with the time you travel, or check the journey on TfL's website
 - Add up rent, council tax and travel for the days you go to the office, with your railcard or station parking, and see typical sold prices
-- Open homes to rent there on Rightmove, Zoopla or OpenRent
+- Open homes to rent there on Rightmove, Zoopla or OpenRent, up to what your budget leaves for rent
 - See what stands out in a sentence, and check crime, schools, GPs, hospitals, parks, green space, shops, gyms, pubs, restaurants, cafés, broadband, air quality, noise and flood risk
 - Time Saturday trips to Soho, Shoreditch, Heathrow, Gatwick and up to three places of your own, plus the late trip home from Soho
 

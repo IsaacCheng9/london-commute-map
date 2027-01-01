@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NO_TOTALS_TITLE } from "../src/map/areaLimits";
 import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import { createControlPanel, type ControlPanel } from "../src/ui/controlPanel";
@@ -253,6 +254,12 @@ describe("ControlPanel mobile bottom sheet", () => {
     // Count each limit, as they are separate choices.
     panel.update({ ...state, areaLimits: { maxPark: 10, maxNo2: 18 } }, EMPTY_SUMMARY);
     expect(count.textContent).toBe("2 changed");
+    // The budget is in view outside the section, whatever it covers.
+    const total = { ...state, isTotalBudget: true, areaLimits: { maxTotal: 1750 } };
+    panel.update(total, EMPTY_SUMMARY);
+    expect(count.textContent).toBe("");
+    expect(hasNonDefaultFilters(total)).toBe(true);
+    expect(hasNonDefaultFilters({ ...state, isTotalBudget: true })).toBe(true);
     // Count only settings inside the section that the data can answer.
     panel.update(
       {
@@ -1198,7 +1205,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       "More options",
       "Getting to the station",
       "Trains and buses",
-      "Cost, schools, parks and air",
+      "Schools, parks and air",
       "Home, flats and quick trips",
     ]);
     const fit = container.querySelector(".reach-stat")!;
@@ -1815,7 +1822,7 @@ describe("ControlPanel settings", () => {
       return [min, max, step];
     };
     expect(range("#cutoff-slider")).toEqual(["15", "120", "5"]);
-    expect(range("#rent-slider")).toEqual(["1000", "4000", "100"]);
+    expect(range("#rent-slider")).toEqual(["1000", "4000", "50"]);
     const walks = [...el<HTMLSelectElement>(".office-walk select").options];
     expect(walks.map((walk) => Number(walk.value))).toEqual(
       Array.from({ length: 31 }, (_, mins) => mins),
@@ -1829,6 +1836,102 @@ describe("ControlPanel settings", () => {
     const { maxRentGbp } = createInitialAppState();
     panel.update({ ...state, maxRentGbp }, EMPTY_SUMMARY);
     expect(field()).toContain("All rents");
+  });
+
+  it("keeps the amount as the box changes what it covers", () => {
+    const { el, handlers, panel, state } = mount({
+      maxRentGbp: 1750,
+      areaLimits: { maxPark: 10 },
+    });
+    let now = state;
+    const change = (next: Partial<AppState>) =>
+      panel.update((now = { ...now, ...next }), EMPTY_SUMMARY);
+    Object.assign(handlers, {
+      onBudgetChange: change,
+      onMaxRentChange: (maxRentGbp: number) => change({ maxRentGbp }),
+      onAreaLimitsChange: (areaLimits: AppState["areaLimits"]) => change({ areaLimits }),
+    });
+    const field = () => el("#rent-slider").closest(".slider-field")!.textContent;
+    const box = () => el<HTMLInputElement>(".budget__tick input");
+    const budget = () => [now.isTotalBudget, now.areaLimits, now.maxRentGbp];
+    expect(box().checked).toBe(false);
+    expect(el(".budget").textContent).toBe("Include council tax and travel");
+    expect(field()).toContain("Max 1-Bed Monthly Rent");
+
+    box().click();
+    expect(budget()).toEqual([true, { maxPark: 10, maxTotal: 1750 }, 4000]);
+    expect(box().checked).toBe(true);
+    expect(field()).toContain("Max 1-Bed Monthly Total");
+    expect(field()).toContain("\u2264\u00a31,750/mo");
+
+    moveSlider(el<HTMLInputElement>("#rent-slider"), 1600);
+    expect(budget()).toEqual([true, { maxPark: 10, maxTotal: 1600 }, 4000]);
+    box().click();
+    expect(budget()).toEqual([false, { maxPark: 10 }, 1600]);
+
+    // With no amount there is no limit to move, but the box stays ticked.
+    moveSlider(el<HTMLInputElement>("#rent-slider"), 4000);
+    box().click();
+    expect(budget()).toEqual([true, { maxPark: 10 }, 4000]);
+    expect(field()).toContain("Any total");
+  });
+
+  it("sets the office days and railcard beside a total limit", () => {
+    const { el, handlers, panel, state } = mount({ isTotalBudget: true });
+    const onTravelChange = vi.fn();
+    Object.assign(handlers, { onTravelChange });
+    const menu = (name: string) =>
+      el<HTMLSelectElement>(`.budget select[aria-label="${name}"]`);
+    menu("Days in the office").value = "2";
+    menu("Days in the office").dispatchEvent(new Event("change", { bubbles: true }));
+    expect(onTravelChange).toHaveBeenLastCalledWith({ officeDays: 2 });
+    panel.update({ ...state, officeDays: 2, railcard: "anytime" }, EMPTY_SUMMARY);
+    expect(menu("Days in the office").value).toBe("2");
+    expect(menu("Railcard").value).toBe("anytime");
+  });
+
+  it("applies both limits from a link, and removes the one on rent", () => {
+    const both = { isTotalBudget: true, areaLimits: { maxTotal: 1750 } };
+    const { el, handlers, panel, state } = mount({ ...both, maxRentGbp: 1300 });
+    const onMaxRentChange = vi.fn((maxRentGbp: number) =>
+      panel.update({ ...state, maxRentGbp }, EMPTY_SUMMARY),
+    );
+    Object.assign(handlers, { onMaxRentChange });
+    expect(el(".budget").textContent).toContain("Rent alone up to \u00a31,300.");
+    const remove = el('[aria-label="Remove the rent limit"]');
+    remove.focus();
+    remove.click();
+    expect(onMaxRentChange).toHaveBeenCalledExactlyOnceWith(4000);
+    expect(el(".budget").textContent).not.toContain("Rent alone");
+    expect(document.activeElement).toBe(el("#rent-slider"));
+  });
+
+  it("covers only the rent, and says why, when the data has no totals", () => {
+    const { el, panel, state } = mount({
+      areaFigures: null,
+      isTotalBudget: true,
+      areaLimits: { maxTotal: 1750 },
+    });
+    const box = () => el<HTMLInputElement>(".budget__tick input");
+    expect([box().disabled, box().checked]).toEqual([true, false]);
+    expect(el(".budget").textContent).toContain(NO_TOTALS_TITLE);
+    expect(el("#rent-slider").closest(".slider-field")!.textContent).toContain("All rents");
+    // Leave it usable while the figures load.
+    panel.update({ ...state, areaFigures: undefined }, EMPTY_SUMMARY);
+    expect([box().disabled, box().checked]).toEqual([false, true]);
+  });
+
+  it("names a total limit in the bar that closes the filters", () => {
+    const { el, panel, state } = mount({ maxRentGbp: 1300 });
+    const bar = () => el(".mobile-toggle-home").textContent;
+    expect(bar()).toBe("\u00a0\u00b7 1-bed \u2264\u00a31,300");
+    const areaLimits = { maxTotal: 1750 };
+    const total = { ...state, maxRentGbp: 4000, isTotalBudget: true, areaLimits };
+    panel.update(total, EMPTY_SUMMARY);
+    expect(bar()).toBe("\u00a0\u00b7 1-bed \u2264\u00a31,750 total");
+    // Leave out a limit that the data can't apply.
+    panel.update({ ...total, areaFigures: null }, EMPTY_SUMMARY);
+    expect(bar()).toBe("\u00a0\u00b7 1-bed");
   });
 
   it("takes a parking price only if it is one", () => {
@@ -1901,12 +2004,19 @@ describe("ControlPanel explanations", () => {
   it.each([
     ["When you travel", notes.times],
     ["areas that fit", notes.reach],
-    ["Max total cost", notes.areaTotal],
     ["Air quality (NO\u2082)", notes.no2],
   ] as const)("explains %s", (label, note) => {
     const { container, panel } = mountPanel();
     expect(noteFor(container, label)).toBe(note);
-    expect(container.querySelectorAll(".figure-info")).toHaveLength(4);
+    expect(container.querySelectorAll(".figure-info")).toHaveLength(3);
+    panel.dispose();
+  });
+
+  it("explains a total, once the budget is one", () => {
+    const { container, panel, state } = mountPanel();
+    expect(noteFor(container, "total cost")).toBeUndefined();
+    panel.update({ ...state, isTotalBudget: true }, EMPTY_SUMMARY);
+    expect(noteFor(container, "total cost")).toBe(notes.areaTotal);
     panel.dispose();
   });
 
