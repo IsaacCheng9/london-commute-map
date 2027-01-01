@@ -1,46 +1,16 @@
 /** The panel's title, buttons and warnings, which stay above its settings. */
-import { useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import type { AppState } from "../../state/appState";
 import { readLastSearch } from "../../state/lastSearch";
 import { classNames } from "../classNames";
 import { formatDefaultSavedSearchName } from "../savedSearches";
+import { ShareButton, useShare } from "../shareButton";
 import { hasNonDefaultState } from "./changed";
 import { SavedButton, SavedSearches, type SavedMenu } from "./savedMenu";
 import type { ControlPanelHandlers } from "./view";
 import { hasRoutingFailed } from "./words";
 
-const SHARE_WORDS = {
-  idle: ["Share", ""],
-  copied: ["Link copied", "Link copied to clipboard."],
-  error: ["Copy failed", "Could not copy link to clipboard."],
-} as const;
-
-/** Copy a link, and say for two seconds whether that worked. */
-function useShareLink(onShareLink: ControlPanelHandlers["onShareLink"]) {
-  const [result, setResult] = useState<keyof typeof SHARE_WORDS>("idle");
-  // Ignore a late answer to anything but the last press.
-  const press = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  async function share(): Promise<void> {
-    clearTimeout(timer.current);
-    const thisPress = ++press.current;
-    let copied = false;
-    try {
-      copied = await onShareLink();
-    } catch {
-      // Say so below, as for any other failure.
-    }
-    if (thisPress !== press.current) return;
-    flushSync(() => setResult(copied ? "copied" : "error"));
-    timer.current = setTimeout(() => flushSync(() => setResult("idle")), 2000);
-  }
-  return { result, share };
-}
-
 function Actions({ state, handlers, menu }: HeaderProps) {
-  const { result, share } = useShareLink(handlers.onShareLink);
-  const [label, status] = SHARE_WORDS[result];
+  const sharing = useShare(handlers.onShare);
   const canReset =
     hasNonDefaultState(state) ||
     state.drivesFailed ||
@@ -48,17 +18,7 @@ function Actions({ state, handlers, menu }: HeaderProps) {
   return (
     <div className="header-actions">
       <SavedButton menu={menu} />
-      <button
-        type="button"
-        className={classNames(
-          "header-action-btn header-action-btn--share",
-          result !== "idle" && `is-${result}`,
-        )}
-        title="Copy link to current view"
-        onClick={() => void share()}
-      >
-        {label}
-      </button>
+      <ShareButton sharing={sharing} />
       <button
         type="button"
         className="header-action-btn header-action-btn--reset"
@@ -82,9 +42,6 @@ function Actions({ state, handlers, menu }: HeaderProps) {
       >
         {"\u00d7"}
       </button>
-      <span className="sr-only" role="status" aria-live="polite">
-        {status}
-      </span>
     </div>
   );
 }

@@ -50,6 +50,7 @@ import type { PhoneBar, PhoneChip } from "./phoneBar";
 import { withCurrentPlaces } from "./quickTrips";
 import { getRouteRequest } from "./routeRequest";
 import type { SavedFlats } from "./savedFlats";
+import { share } from "./share";
 import type { LineStatuses } from "./statusPills";
 import { state, type SetState } from "./store";
 import {
@@ -255,6 +256,7 @@ export function createAreaDetails({
     onClose: () => closeInspector(),
     onExpandChange,
     onToggleCompare: (h3Index) => comparedAreas.toggleComparedHex(h3Index),
+    onShare: () => share("area"),
     onModeChange: changeMode,
     onSetHome: (h3Index, name) => {
       const [lat, lng] = cellToLatLng(h3Index);

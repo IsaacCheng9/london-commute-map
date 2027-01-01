@@ -3,9 +3,8 @@ import type { AreaLimits } from "../map/areaLimits";
 import { computeReachabilitySummary } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { saveLastSearch } from "../state/lastSearch";
-import { nameSearch, serializeUrlState } from "../state/urlState";
+import { serializeUrlState } from "../state/urlState";
 import { createControlPanel } from "../ui/controlPanel";
-import { copyTextToClipboard } from "../ui/exportData";
 import type { ControlPanelHandlers } from "../ui/filters/view";
 import type { MapKey } from "../ui/mapKey";
 import { withOfficeWalk } from "../ui/officeWalk";
@@ -31,6 +30,7 @@ import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { SavedFlats } from "./savedFlats";
 import type { Settings } from "./settings";
+import { share } from "./share";
 import { state, withoutRemembering, type SetState } from "./store";
 
 export interface FiltersNeeds {
@@ -275,10 +275,7 @@ export function createFilters({
     },
     onToggleDropPin: onToggleDropPin,
     onToggleMobileSheet: toggleMobileFiltersSheet,
-    onShareLink: async () => {
-      const { href } = new URL(nameSearch(state), window.location.href);
-      return copyTextToClipboard(href);
-    },
+    onShare: () => share("view"),
     onReset() {
       // Forget it first, as Reset stays on while there is one. The example keeps
       // it, as the real map may still come back.

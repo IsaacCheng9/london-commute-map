@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import peopleFile from "../src/app/people.json?raw";
+import { FLATS_STORAGE_KEY } from "../src/state/flats";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
@@ -284,6 +285,7 @@ afterEach(() => {
   delete (Element.prototype as Partial<Element>).checkVisibility;
   window.history.replaceState(null, "", "/");
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -2391,4 +2393,137 @@ it("still opens areas when the browser refuses another step", async () => {
   expect(shown()).toBe("surbiton");
   expect(steps()).toBe(1);
   expect(await pressOn(".inspector-card__close")).toBe("");
+});
+
+/** Catch what would be copied, or given to a phone's share menu. */
+function catchLinks(share?: (data: ShareData) => Promise<void>) {
+  const writeText = vi.fn(async (_url: string) => {});
+  vi.stubGlobal(
+    "navigator",
+    Object.create(navigator, {
+      clipboard: { value: { writeText } },
+      share: { value: share },
+    }),
+  );
+  return { writeText, copied: () => new URL(writeText.mock.lastCall![0]).search };
+}
+const keepFlats = (count: number) => {
+  const flat = { lat: 51.5416, lng: -0.0042, rentGbp: 1700, compared: true };
+  const flats = Array.from({ length: count }, (_, i) => ({
+    ...flat,
+    id: `${i}`,
+    name: `Flat ${i}`,
+  }));
+  window.localStorage.setItem(FLATS_STORAGE_KEY, JSON.stringify({ flats }));
+  onTestFinished(() => window.localStorage.removeItem(FLATS_STORAGE_KEY));
+};
+
+it("shares an open area on its own, from a button that names itself", async () => {
+  const { copied } = catchLinks(vi.fn());
+  const areas = `cmp=${surbiton},${stratford}`;
+  await open(`?rent=1800&hex=${surbiton}&${areas}`);
+  // A comparison's link leaves out the area behind it.
+  await pressOn(".comparison-tray .share-button");
+  expect(copied()).toBe(`?a=kings_cross&rent=1800&${areas}&show=compare`);
+  await pressOn(".comparison-tray__close");
+  const button = el(".inspector-card .share-button");
+  expect([button.title, button.getAttribute("aria-label")]).toEqual([
+    "Share this area",
+    "Share this area",
+  ]);
+  await pressOn(".inspector-card .share-button");
+  // A computer copies the link, even where the browser has a share menu.
+  expect(copied()).toBe(`?a=kings_cross&rent=1800&hex=${surbiton}`);
+  expect(button.textContent).toBe("Link copied");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(button.textContent).toBe("");
+  expect(button.title).toBe("Share this area");
+});
+
+it.each([
+  [1, "Your flat isn't in it."],
+  [2, "Your 2 flats aren't in it."],
+])("says that a shared comparison lacks %i flats", async (count, words) => {
+  keepFlats(count);
+  const { copied } = catchLinks();
+  await open(`?cmp=${surbiton},${stratford}`);
+  const subtitle = el(".comparison-tray__subtitle");
+  const usual = subtitle.textContent;
+  await pressOn(".comparison-tray .share-button");
+  expect(subtitle.textContent).toBe(words);
+  expect(el(".comparison-tray .sr-only[role=status]").textContent).toBe(
+    `Link copied to clipboard. ${words}`,
+  );
+  // Neither the link nor the address says anything about a flat.
+  const areas = `cmp=${surbiton},${stratford}`;
+  expect(copied()).toBe(`?a=kings_cross&${areas}&show=compare`);
+  expect(window.location.search).toBe(`?${areas}`);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(subtitle.textContent).toBe(words);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(subtitle.textContent).toBe(usual);
+});
+
+it("says so after a phone's share menu, and makes room for the words", async () => {
+  [phone, compact] = [true, false];
+  keepFlats(2);
+  const share = vi.fn(async () => {});
+  catchLinks(share);
+  await open(`?cmp=${surbiton},${stratford}&show=compare`);
+  const button = el(".comparison-tray .share-button");
+  const actions = el(".comparison-tray__actions");
+  expect(button.getAttribute("aria-label")).toBe("Share this comparison");
+  await pressOn(".comparison-tray .share-button");
+  const words = "Your 2 flats aren't in it.";
+  expect(el(".comparison-tray__subtitle").textContent).toBe(words);
+  expect(actions.textContent).toContain("Add a flat");
+
+  share.mockRejectedValueOnce(new DOMException("No", "NotAllowedError"));
+  await pressOn(".comparison-tray .share-button");
+  expect(button.textContent).toBe("Link copied");
+  expect(actions.textContent).not.toContain("Add a flat");
+});
+
+it("offers no link to a comparison of flats alone", async () => {
+  keepFlats(2);
+  await open("?a=kings_cross");
+  await pressOn(".comparison-toggle");
+  expect(shown()).toBe("comparison");
+  expect(document.querySelector(".comparison-tray .share-button")).toBeNull();
+});
+
+it("opens a phone's own share menu, and copies only if it can't", async () => {
+  [phone, compact] = [true, false];
+  const share = vi.fn<(data: ShareData) => Promise<void>>(async () => {});
+  const { writeText } = catchLinks(share);
+  await open(`?hex=${surbiton}`);
+  const button = el(".inspector-card .share-button");
+  await pressOn(".inspector-card .share-button");
+  const url = `${window.location.origin}/?a=kings_cross&hex=${surbiton}`;
+  expect(share).toHaveBeenCalledExactlyOnceWith({ title: document.title, url });
+
+  // Closing the menu is a choice, so say and copy nothing.
+  share.mockRejectedValueOnce(new DOMException("Closed", "AbortError"));
+  await pressOn(".inspector-card .share-button");
+  expect(button.textContent).toBe("");
+  expect(writeText).not.toHaveBeenCalled();
+
+  share.mockRejectedValueOnce(new DOMException("No", "NotAllowedError"));
+  await pressOn(".inspector-card .share-button");
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
+  expect(button.textContent).toBe("Link copied");
+});
+
+it.each([
+  ["a shared comparison", `&cmp=${surbiton},${stratford}&show=compare`, true],
+  ["a shared comparison of one area", `&cmp=${surbiton}&show=compare`, true],
+  ["a view with compared areas", `&cmp=${surbiton},${stratford}`, false],
+])("opens %s on a phone as it was shared", async (_, query, isOpen) => {
+  [phone, compact] = [true, false];
+  await open(`?a=bank_monument${query}`);
+  expect(shown()).toBe(isOpen ? "comparison" : "");
+  expect(window.location.search).not.toContain("show");
+  expect(steps()).toBe(isOpen ? 2 : 1);
+  if (isOpen) expect(await pressOn(".comparison-tray__close")).toBe("");
+  expect(steps()).toBe(1);
 });

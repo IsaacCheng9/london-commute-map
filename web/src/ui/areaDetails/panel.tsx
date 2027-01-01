@@ -12,6 +12,7 @@ import type { Flat } from "../../state/flats";
 import type { ReliabilityMode, SchoolKey } from "../../worker/types";
 import { closeTip } from "../figureInfo";
 import { EXPANDED_CLASS, onTooNarrowToExpand } from "../expandButton";
+import type { ShareResult } from "../shareButton";
 import { attachSheetSwipeDismiss, createSheetHandle } from "../sheetSwipe";
 import type { TravelOptions } from "../travelMenus";
 import { Card } from "./card";
@@ -23,6 +24,7 @@ export interface AreaActions {
   /** Make way for the expanded details, or follow their return. */
   readonly onExpandChange: (isExpanded: boolean) => void;
   readonly onToggleCompare: (h3Index: string) => void;
+  readonly onShare: () => Promise<ShareResult>;
   readonly onModeChange: (mode: ReliabilityMode) => void;
   readonly onSchoolChange: (key: SchoolKey) => void;
   readonly onTravelChange: (options: Partial<TravelOptions>) => void;

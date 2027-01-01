@@ -25,6 +25,7 @@ import type {
 } from "../../worker/types";
 import type { HomeView } from "../homeComparison";
 import type { Railcard } from "../railcard";
+import type { ShareResult } from "../shareButton";
 import type { TravelOptions } from "../travelMenus";
 import { classNames } from "../classNames";
 import { Frame } from "./frame";
@@ -39,6 +40,8 @@ export interface ComparisonPanelHandlers {
   readonly onRemoveFlat?: (flat: Flat) => void;
   readonly onClearAll: () => void;
   readonly onToggleOpen: (open: boolean) => void;
+  /** Share the areas. Its button is left out without this. */
+  readonly onShare?: () => Promise<ShareResult>;
   /** Called after returning to the map, which may have changed size. */
   readonly onExitFullScreen?: () => void;
   /** Optional hook to restore focus (e.g. mobile chip); returns true if handled. */

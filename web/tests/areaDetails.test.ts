@@ -86,6 +86,7 @@ async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
     onClose: noop,
     onExpandChange: noop,
     onToggleCompare: noop,
+    onShare: async () => "idle" as const,
     onModeChange: noop,
     onSetHome: noop,
     onEditHome: noop,
