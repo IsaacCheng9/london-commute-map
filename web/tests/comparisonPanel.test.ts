@@ -288,6 +288,10 @@ describe("ComparisonPanel", () => {
     expect(tray.querySelector(".comparison-tray__subtitle")!.textContent).toBe(
       "1-bed \u00b7 Weekday Morning",
     );
+    panel.update(makeViewState({ open: true, addingBuses: true }));
+    expect(tray.querySelector(".comparison-tray__subtitle")!.textContent).toBe(
+      "1-bed \u00b7 Weekday Morning \u00b7 Buses loading",
+    );
 
     // P90 row is marked active and Stratford (26 min) is highlighted best.
     const p90Row = tray.querySelector('tr[data-metric="p90"]')!;
@@ -694,7 +698,7 @@ describe("ComparisonPanel", () => {
     );
     expect([...cells].map((node) => node.textContent)).toEqual([
       "Too late to time",
-      "Unreachable",
+      "No route",
     ]);
     panel.dispose();
   });

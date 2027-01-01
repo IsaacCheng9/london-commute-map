@@ -20,7 +20,6 @@ import {
   getMonthlyCouncilTaxGbp,
   getOfficeHub,
   hubToPinInput,
-  OLD_BROWSER_NOTICE,
   type PinInput,
   type WorkerResponse,
   type HexExplanation,
@@ -233,6 +232,8 @@ describe("routerWorker message handler", () => {
       requestId: 1,
       engineSource: "demo",
     });
+    // Nothing failed, as there is no real data to load here.
+    expect(messages[0]).not.toHaveProperty("failure");
 
     await handler({
       type: "COMPUTE_ISOCHRONE",
@@ -786,6 +787,7 @@ describe("routerWorker message handler", () => {
       type: "INIT_READY",
       requestId: 20,
       engineSource: "demo",
+      failure: "data",
       hasCycles: true,
       hasDrives: false,
       hasBuses: false,
@@ -867,6 +869,7 @@ describe("routerWorker message handler", () => {
       type: "INIT_READY",
       requestId: 30,
       engineSource: "demo",
+      failure: "data",
       hasCycles: true,
       hasDrives: false,
       hasBuses: false,
@@ -897,7 +900,7 @@ describe("routerWorker message handler", () => {
     await handler({ type: "INIT", requestId: 31, config });
     expect(messages[0]).toMatchObject({
       engineSource: "demo",
-      notice: OLD_BROWSER_NOTICE,
+      failure: "browser",
     });
   });
 
@@ -917,6 +920,7 @@ describe("routerWorker message handler", () => {
       expect(messages[0]).toMatchObject({
         type: "INIT_READY",
         engineSource: "demo",
+        failure: "data",
         notice: expect.stringContaining("WebAssembly is not defined"),
       });
     } finally {

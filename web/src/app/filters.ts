@@ -138,6 +138,15 @@ export function createFilters({
 }: FiltersNeeds) {
   const unsyncedSearches = createUnsyncedSearches();
 
+  function onAccessModeChange(accessMode: AccessMode): void {
+    const access = chooseAccess(state, state, accessMode);
+    if (access.accessMode === state.accessMode) {
+      return;
+    }
+    setState({ ...access, drivesFailed: false });
+    void recomputeIsochrone();
+  }
+
   const controlPanel = createControlPanel(panelEl, {
     onModeChange: settings.changeMode,
     onTripChange: (trip: WeekdayTrip) => {
@@ -165,14 +174,7 @@ export function createFilters({
       setState({ maxCutoffMins });
       refreshVisualLayers();
     },
-    onAccessModeChange: (accessMode: AccessMode) => {
-      const access = chooseAccess(state, state, accessMode);
-      if (access.accessMode === state.accessMode) {
-        return;
-      }
-      setState({ ...access, drivesFailed: false });
-      void recomputeIsochrone();
-    },
+    onAccessModeChange,
     onParkingChange: (parkingGbp) => settings.onTravelChange({ parkingGbp }),
     onMaxAccessMinsChange: (maxAccessMins: number) => {
       if (maxAccessMins === state.maxAccessMins) {
@@ -358,5 +360,5 @@ export function createFilters({
     updateMapKey(view, summary, totals);
   }
 
-  return { controlPanel, refreshFilterControls };
+  return { controlPanel, refreshFilterControls, onAccessModeChange };
 }

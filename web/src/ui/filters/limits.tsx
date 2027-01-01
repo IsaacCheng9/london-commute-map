@@ -5,6 +5,7 @@ import {
   MAX_RENT_UNCAPPED_GBP,
   type ReachabilitySummary,
 } from "../../map/hexLayer";
+import { areBusesComing } from "../../state/appState";
 import { MAX_CUTOFF_MINS } from "../../state/urlState";
 import {
   RENT_BEDROOM_BANDS,
@@ -170,6 +171,7 @@ export function Limits({
           </strong>
           <span className="reach-stat__label">
             {reachableHexes === 1 ? "area fits" : "areas fit"}
+            {!isUnknown && areBusesComing(props.state) && " so far"}
           </span>
           <Explain
             name="areas that fit"

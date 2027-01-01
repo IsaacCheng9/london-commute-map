@@ -223,8 +223,8 @@ function Sources() {
         </li>
         <li>
           <strong>Coverage varies.</strong> Some transport services and local
-          details may be missing. If you see 'Demo mode', all the figures are
-          made up.
+          details may be missing. If you see 'Made-up figures', none of them
+          are real.
         </li>
       </ul>
     </section>

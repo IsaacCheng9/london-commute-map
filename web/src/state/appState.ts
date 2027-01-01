@@ -25,6 +25,7 @@ import {
   type EngineSource,
   type HexCommuteCell,
   type HexExplanation,
+  type LoadFailure,
   type MaxChanges,
   type PinInput,
   type ReliabilityMode,
@@ -73,6 +74,8 @@ export interface AppState {
   readonly hasCrime: boolean;
   readonly busesReady: boolean;
   readonly busesLoading: boolean;
+  /** Whether the map's times still lack the buses, or always will. */
+  readonly busTimes?: "adding" | "failed";
   readonly includeBuses: boolean;
   readonly includeHighSpeed: boolean;
   readonly maxRentGbp: number;
@@ -112,6 +115,8 @@ export interface AppState {
   readonly comparedExplanations: Readonly<Record<string, HexExplanation>>;
   readonly comparisonOpen: boolean;
   readonly engineSource: EngineSource;
+  /** Why the figures are made up, if someone chose that over no map. */
+  readonly loadFailure?: LoadFailure;
   readonly computeMs: number;
   readonly routingError?: string;
   readonly snapshotNotice?: string;
@@ -123,6 +128,13 @@ export interface AppState {
   readonly loading: boolean;
   readonly mobileSheetExpanded: boolean;
 }
+
+/** Return whether the times on the map may change once buses are added. */
+export const areBusesComing = (state: AppState): boolean =>
+  state.busTimes === "adding" && state.includeBuses;
+
+/** Say so, in the map key or in the details of an open area. */
+export const ADDING_BUSES = "Adding buses\u2026 times may change";
 
 export function createInitialAppState(): AppState {
   return {
@@ -168,7 +180,8 @@ export function createInitialAppState(): AppState {
     comparedHexIds: [],
     comparedExplanations: {},
     comparisonOpen: false,
-    engineSource: "demo",
+    // Only say that figures are made up once the worker has said so.
+    engineSource: "wasm",
     computeMs: 0,
     resolvedPinA: null,
     resolvedPinB: null,

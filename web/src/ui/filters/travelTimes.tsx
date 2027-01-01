@@ -25,7 +25,7 @@ const listTimes = (options: readonly number[]) =>
 const MORNING_TIMES = listTimes(MORNING_ARRIVE_OPTIONS);
 const EVENING_TIMES = listTimes(EVENING_DEPART_OPTIONS);
 
-/** Say how the demo's times differ from a real timetable. */
+/** Say how the example's times differ from a real timetable. */
 function describeDemo(state: AppState): string {
   if (state.engineSource !== "demo") return "";
   const { trip, morningArriveMins, eveningDepartMins } = state;
@@ -34,10 +34,10 @@ function describeDemo(state: AppState): string {
       ? eveningDepartMins === DEFAULT_COMMUTE_TIMES.eveningDepartMins
       : morningArriveMins === DEFAULT_COMMUTE_TIMES.morningArriveMins;
   if (!isUsualTime) {
-    return "Demo network uses fixed synthetic times; live snapshots route by the selected clock time.";
+    return "The example takes as long at any time of day.";
   }
   return trip === "evening"
-    ? "The demo assumes trips home take as long as trips to work."
+    ? "In the example, trips home take as long as trips to work."
     : "";
 }
 

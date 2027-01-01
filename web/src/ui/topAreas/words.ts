@@ -16,6 +16,7 @@ export function describeFilters(view: ShortlistPanelViewState): string {
     maxCrimePer1k !== null && `\u2264${maxCrimePer1k}/1k`,
     view.coupleMode && "Both pins",
     view.areaLimitsLabel,
+    view.addingBuses && "Buses loading",
   ]
     .filter(Boolean)
     .join(" \u00b7 ");
@@ -31,5 +32,5 @@ export function explainEmpty(view: ShortlistPanelViewState): string {
   ) {
     return "Total cost isn't known for any area that matches your filters.";
   }
-  return "No areas fit your limits.";
+  return `No areas fit your limits${view.addingBuses ? " yet" : ""}.`;
 }

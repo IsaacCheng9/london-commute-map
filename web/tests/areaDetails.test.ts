@@ -632,6 +632,11 @@ describe("what the area details say they show", () => {
     await wait();
     expect(findTotals).not.toHaveBeenCalled();
     totals.areasPending = () => false;
+    store.setState({ busTimes: "adding" });
+    details.updateDetails("limits");
+    await wait();
+    expect(findTotals).not.toHaveBeenCalled();
+    store.setState({ busTimes: undefined });
     details.updateDetails("limits");
     await wait();
     expect(line()).toMatch(/^\u00a3\d+\/mo less rent near /);

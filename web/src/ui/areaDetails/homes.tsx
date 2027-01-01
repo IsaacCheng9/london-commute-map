@@ -13,7 +13,7 @@ export function Listings({
   readonly view: AreaDetailsView;
   readonly costs: AreaCosts;
 }) {
-  const { details, rentBedrooms, limits } = view;
+  const { details, rentBedrooms, limits, engineSource } = view;
   const outcode = details.neighbourhood?.outcode;
   const cleaned = normalizeOutcode(outcode);
   const links = buildPropertyLinks(
@@ -22,6 +22,8 @@ export function Listings({
     limits.maxRentGbp,
     getRentLeft(limits.maxTotalGbp, monthlyTax, travel.gbp),
   );
+  // Made-up rents are no reason to look at real homes.
+  if (engineSource === "demo") return null;
   if (!details.loading && links.length === 0) return null;
   return (
     <section className="inspector-section inspector-listings">

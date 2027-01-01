@@ -31,7 +31,7 @@ The search, in `src/ui/search/`, keeps its rules away from its drawing: `places.
 
 ## Demo and Real Data
 
-By default the map uses a small built-in network with made-up figures. It needs no API keys, only an internet connection for the base map. Dropped pins must be within about a 25-minute walk of a demo station. The demo has no timetable, so it uses fixed times, assumes that evening trips match morning ones, and leaves out anything that depends on real trains.
+By default the map uses a small built-in network, marked `Made-up figures` on screen. Its areas have no tick or cross against your limits, and no links to homes. It needs no API keys, only an internet connection for the base map. Dropped pins must be within about a 25-minute walk of a demo station. The demo has no timetable, so it uses fixed times, assumes that evening trips match morning ones, and leaves out anything that depends on real trains.
 
 To use real data files or another base map, copy `.env.example` to `.env.local` and set:
 
@@ -54,12 +54,13 @@ The first map waits only for the engine, `manifest.json` and the [four core file
 | `h3_cycles.bin` | `hasCycles` | After the first map | No cycling |
 | `crime.bin` | `hasCrime` | After the first map | No crime figures |
 | `neighbourhood.bin` | `hasNeighbourhood` | After the first map | No neighbourhood figures, council tax or listing links |
-| `timetable_buses.bin`, `h3_walks_buses.bin` | `hasBuses` | After those three | Trains only |
+| `timetable_buses.bin`, `h3_walks_buses.bin` | `hasBuses` | After those three | Trains only, with a notice and `Try again` |
 | `h3_drives.bin` | `hasDrives` | When someone ticks `Drive` | Clears `Drive`, keeps the other ways and says so. Ticking `Drive` again retries |
 | `places.bin` | `placesSha256` | When an area is opened or compared | Walking times without place names. It tries again at the next drawing |
 | `timetable_late.bin` | `hasLateTrains` | When an area is opened or compared | No last train home |
 
 - Until the first three arrive, panels say that they are loading, and a map that needs them says `Updating…`.
+- Buses can make a time shorter or longer. Until the map's times include them, the key says `Adding buses… times may change`, an open area says so instead of checking your limits, and Top areas and the comparison say `Buses loading`.
 - A snapshot whose manifest has no usable `stationAreas` loads the first three before the first map, because cycling times help to place its stations.
 - On a slow connection, the street map waits for the core files and the engine, so that it doesn't slow them down. A connection counts as slow if the small file that lists the map's tiles takes 500 ms or more. The tiles then load as soon as the core files arrive or fail, or after 10 seconds, whichever comes first. OpenStreetMap's tiles don't wait.
 - The cycling, crime and neighbourhood files have 30 seconds to arrive, and the page goes without any that take longer.
@@ -70,7 +71,7 @@ The first map waits only for the engine, `manifest.json` and the [four core file
 
 ### When Something Can't Load
 
-- **The data or engine:** if the data can't be loaded, the worker tries once more without the browser's cache, in case its manifest was out of date. If that fails too, or the engine can't start, the map falls back to the demo and says so.
+- **The data or engine:** if the data can't be loaded, the worker tries once more without the browser's cache, in case its manifest was out of date. If that fails too, or the engine can't start, a card says `The map didn't load`. `Try again` reloads the page with the same settings, and a link shows the demo as an example. A browser too old for the engine is asked to update instead.
 - **The site's own files:** after an update, a saved copy of the page can ask for scripts that are gone. A short script in [`index.html`](index.html) then reloads the page once. If that doesn't help, it asks the reader to reload in a minute. It relies on missing files returning a 404, which [`public/404.html`](public/404.html) makes sure of.
 
 ## How Results Are Calculated

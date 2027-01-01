@@ -1,6 +1,7 @@
 /** Say how long an area takes, what it costs and if it fits, in sentences. */
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { MAX_RENT_UNCAPPED_GBP } from "../../map/hexLayer";
+import { ADDING_BUSES } from "../../state/appState";
 import {
   formatRentBedroomShortLabel,
   getModeMinutes,
@@ -21,6 +22,8 @@ export interface AnswerLimits {
   readonly fitsOthers: boolean;
   /** True while the figures behind those other limits are on their way. */
   readonly pending: boolean;
+  /** True while the area's times may still change. */
+  readonly addingBuses?: boolean;
 }
 
 /** Some words of a sentence, which are bold if they are its main figure. */
@@ -120,16 +123,18 @@ export function describeCost(
 
 /**
  * Say whether the area meets the limits, or by how much it misses them. Leave
- * out whether it missed any until that is known.
+ * out whether it missed any until that is known, and always for made-up figures.
  */
 export function describeLimits(
   view: AreaDetailsView,
   { total }: Pick<AreaCosts, "total">,
 ): { readonly text: string; readonly isMissed?: boolean } | null {
-  const { details, mode, rentBedrooms, limits } = view;
+  const { details, mode, rentBedrooms, limits, engineSource } = view;
   const { maxCutoffMins, maxRentGbp, maxTotalGbp, fitsOthers, pending } = limits;
+  if (engineSource === "demo") return null;
   // Hold the space, as nothing is within a limit until its figures arrive.
   if (details.loading || pending) return { text: "\u00a0" };
+  if (limits.addingBuses) return { text: ADDING_BUSES };
   const mins = getModeMinutes(details, mode);
   const rent = getRentForBand(details, rentBedrooms);
   const hasRentLimit = maxRentGbp < MAX_RENT_UNCAPPED_GBP;

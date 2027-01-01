@@ -84,6 +84,8 @@ export interface ComparisonPanelViewState {
   readonly mapPickActive?: boolean;
   readonly loading: boolean;
   readonly engineSource: EngineSource;
+  /** Whether the times may still change, and so which is the best. */
+  readonly addingBuses?: boolean;
   readonly quickTripPlaces?: readonly PinInput[];
   readonly schoolKey?: SchoolKey;
   /** Whether the reader has a car for places nearby. */

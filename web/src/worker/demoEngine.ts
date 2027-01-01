@@ -127,7 +127,7 @@ const DEMO_DAYS = {
   p90: "on a bad day",
 };
 const DEMO_NOTICE =
-  "Delay, housing and crime figures are made up for this demo.";
+  "Delay, housing and crime figures are made up for this example.";
 const MAX_ROUTABLE_MINS = 150;
 const TRANSFER_PENALTY_MINS = 4;
 const SAT_LATE_TRANSFER_PENALTY_MINS = 6;

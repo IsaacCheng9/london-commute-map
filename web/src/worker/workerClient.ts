@@ -12,6 +12,7 @@ import type {
   IsochroneResponse,
   LastTrainSearch,
   LastTrains,
+  LoadFailure,
   MaxChanges,
   NearestPlaces,
   PinInput,
@@ -123,6 +124,7 @@ export interface WorkerPortLike {
 
 export interface InitAck extends SnapshotExtras {
   readonly engineSource: EngineSource;
+  readonly failure?: LoadFailure;
   readonly hasDrives?: boolean;
   readonly hasBuses?: boolean;
   readonly hasHighSpeed?: boolean;
@@ -410,6 +412,7 @@ export class RouterWorkerClient {
           this.initPending.delete(message.requestId);
           pending.resolve({
             engineSource: message.engineSource,
+            ...(message.failure ? { failure: message.failure } : {}),
             ...(message.hasCycles !== undefined
               ? { hasCycles: message.hasCycles }
               : {}),

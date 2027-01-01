@@ -1013,35 +1013,10 @@ describe("ControlPanel mobile bottom sheet", () => {
     });
 
     const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
-    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
     const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
 
     expect(statusRow.hidden).toBe(true);
-    expect(demoPill.hidden).toBe(true);
     expect(statusPill.hidden).toBe(true);
-    expect(container.textContent).not.toContain("WASM Engine");
-    expect(container.textContent).not.toContain("Demo mode");
-    expect(container.textContent).not.toMatch(/\bms\b/);
-  });
-
-  it("shows Demo mode without compute timing in demo state", () => {
-    const { container } = createPanel({
-      engineSource: "demo",
-      loading: false,
-      computeMs: 4.2,
-      routingError: undefined,
-    });
-
-    const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
-    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
-    const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
-
-    expect(statusRow.hidden).toBe(false);
-    expect(demoPill.hidden).toBe(false);
-    expect(demoPill.textContent).toBe("Demo mode");
-    expect(statusPill.hidden).toBe(true);
-    expect(statusPill.textContent).toBe("");
-    expect(container.textContent).not.toContain("Demo Engine");
     expect(container.textContent).not.toContain("WASM Engine");
     expect(container.textContent).not.toMatch(/\bms\b/);
   });
@@ -1056,11 +1031,9 @@ describe("ControlPanel mobile bottom sheet", () => {
     });
 
     const statusRow = container.querySelector<HTMLElement>(".status-pills")!;
-    const demoPill = container.querySelector<HTMLElement>(".pill--demo")!;
     const statusPill = container.querySelector<HTMLElement>(".pill--status")!;
 
     expect(statusRow.hidden).toBe(false);
-    expect(demoPill.hidden).toBe(true);
     expect(statusPill.hidden).toBe(false);
     expect(statusPill.textContent).toBe("Updating...");
     expect(statusPill.classList.contains("pill--error")).toBe(false);
@@ -1077,7 +1050,6 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(statusRow.hidden).toBe(false);
-    expect(demoPill.hidden).toBe(true);
     expect(statusPill.hidden).toBe(false);
     expect(statusPill.textContent).toBe("Routing failed");
     expect(statusPill.classList.contains("pill--error")).toBe(true);
@@ -1094,7 +1066,6 @@ describe("ControlPanel mobile bottom sheet", () => {
       EMPTY_SUMMARY,
     );
     expect(statusRow.hidden).toBe(true);
-    expect(demoPill.hidden).toBe(true);
     expect(statusPill.hidden).toBe(true);
     expect(statusPill.textContent).toBe("");
     expect(statusPill.classList.contains("pill--error")).toBe(false);

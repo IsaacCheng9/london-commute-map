@@ -15,6 +15,7 @@ import { state, type SetState } from "./store";
 
 export interface MapTimesNeeds {
   readonly setState: SetState<
+    | "busTimes"
     | "cells"
     | "computeMs"
     | "loading"
@@ -151,6 +152,7 @@ export function createMapTimes({
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
         snapshotModes: result.snapshotModes ?? state.snapshotModes,
         comparedExplanations: {},
+        ...(state.busesReady ? { busTimes: undefined } : {}),
         ...(explanationStale ? { explanation: null } : {}),
         loading: false,
         routingError: undefined,
@@ -195,6 +197,8 @@ export function createMapTimes({
         loading: false,
         ...(preserveSelectedHex ? {} : { selectedHexId: null }),
         explanation: null,
+        // The areas from before the buses stay, so say what they lack.
+        ...(silent && state.busesReady ? { busTimes: "failed" } : {}),
         homeDetails: state.homeDetails ?? "failed",
         // Their old request is out of date, so stop them waiting for it.
         comparedExplanations: Object.fromEntries(

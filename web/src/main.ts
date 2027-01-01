@@ -195,7 +195,7 @@ function bootstrap(): void {
     refreshControlPanel,
   });
 
-  const { controlPanel, refreshFilterControls } = createFilters({
+  const filters = createFilters({
     panelEl,
     setState,
     settings,
@@ -224,6 +224,8 @@ function bootstrap(): void {
     refreshTotals,
     recomputeIsochrone,
   });
+
+  const { controlPanel, refreshFilterControls } = filters;
 
   const areaDetails = createAreaDetails({
     inspectorEl,
@@ -363,6 +365,7 @@ function bootstrap(): void {
     showLineStatuses: () => areaDetails.updateDetails("lines"),
     closeSheets: () => sheets.closeSheets(),
     dismissInspectorForMobileSheet,
+    addWalking: () => filters.onAccessModeChange("walk,drive"),
     refreshControlPanel,
   });
   const { closePopovers, refreshStatusPills, topPillsHost } = statusPills;
@@ -481,6 +484,10 @@ function bootstrap(): void {
 
   onStateChange((patch, previous) => {
     totals.update(patch);
+    // An open area's time is final once no more buses are coming.
+    if (patch.busTimes || patch.includeBuses !== undefined) {
+      areaDetails.updateDetails("limits");
+    }
     // Uncover the comparison, or the map to drop a pin on.
     if (patch.comparisonOpen || (patch.interactionMode ?? "inspect") !== "inspect") {
       areaDetails.shrink();
@@ -524,11 +531,14 @@ function bootstrap(): void {
   }
 
   const startUp = createStartUp({
+    bannerHost,
     setState,
     workerClient,
     mapController,
     areaFacts,
     statusPills,
+    leaveOpeningScreen: placeSearch.leaveOpeningScreen,
+    hideSelected: areaDetails.hideSelected,
     clearUnmatchedSelectedHex: areaDetails.clearUnmatchedSelectedHex,
     pruneUnmatchedComparedHexes,
     refreshHome,

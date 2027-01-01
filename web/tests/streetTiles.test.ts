@@ -50,6 +50,9 @@ async function start() {
   });
   const nothing = new Proxy({}, { get: () => vi.fn() });
   const needs = {
+    bannerHost: document.createElement("div"),
+    leaveOpeningScreen: vi.fn(),
+    hideSelected: vi.fn(),
     setState: vi.fn(),
     workerClient: new RouterWorkerClient(port as unknown as WorkerPortLike),
     mapController: nothing,

@@ -44,7 +44,7 @@ function getAreaDisplayName(
     return tidyAreaName(name);
   }
   if (exp) {
-    return "No route";
+    return exp.neighbourhood?.boroughName?.trim() || "No route";
   }
   return loading ? "Loading..." : hexId.slice(0, 9);
 }

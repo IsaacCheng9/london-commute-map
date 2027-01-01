@@ -131,7 +131,8 @@ describe("CoverageBadge", () => {
         suppressed = false,
       ): void {
         notices.update({
-          isDemo: false,
+          notices: [],
+          news: [],
           gap: suppressed
             ? null
             : describeCoverageGap(engineSource, snapshotModes),

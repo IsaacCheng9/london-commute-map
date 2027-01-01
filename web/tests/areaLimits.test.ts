@@ -422,6 +422,11 @@ describe("area limits in the app", () => {
       port.dispatchEvent(new MessageEvent("message", { data }));
     const handle = createRouterWorkerHandler({
       postMessage: (message) => {
+        // Made-up figures are never checked, so pass these off as real.
+        if (message.type === "ISOCHRONE_RESULT") {
+          const payload = { ...message.payload, engineSource: "wasm" as const };
+          return receive({ ...message, payload });
+        }
         if (held && message.type === "AREA_TRAVEL_RESULT") held.push(message);
         else receive(message);
       },

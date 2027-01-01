@@ -35,6 +35,7 @@ function describeSettings(view: ComparisonPanelViewState): string {
     view.trip === "evening" ? "Weekday Evening" : "Weekday Morning",
     view.coupleMode && "Couple overlap",
     view.engineSource === "demo" && "Illustrative",
+    view.addingBuses && "Buses loading",
   ]
     .filter(Boolean)
     .join(" \u00b7 ");

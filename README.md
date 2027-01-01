@@ -147,7 +147,7 @@ npm ci
 npm run dev
 ```
 
-Open the address it prints, usually <http://localhost:5173>. It shows `Demo mode`, a small network with made-up figures.
+Open the address it prints, usually <http://localhost:5173>. It shows a small network, marked `Made-up figures`.
 
 ### 2. The Map With the Real Routing Engine
 
@@ -172,7 +172,7 @@ cd web
 npx vite preview --outDir ../target/pkg --port 8080
 ```
 
-Then start the map in another. `Demo mode` should be gone:
+Then start the map in another. `Made-up figures` should be gone:
 
 ```bash
 cd web

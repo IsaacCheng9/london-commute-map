@@ -201,17 +201,6 @@ it("hides the rows of a closed group on screens, but not on paper", async () => 
   );
 });
 
-it("shows the demo badge over the map only on phones", async () => {
-  const css = await readStylesCss();
-  expect(css).toMatch(/\n\.map-top-pills > \.pill--demo \{\s*display: none;/);
-  const phone = css
-    .split("@media (max-width: 768px) {")
-    .find((part) => part.includes(".map-top-pills > .pill--demo:not([hidden])"))!;
-  expect(phone.split("\n}")[0]).toMatch(
-    /\.pill--demo:not\(\[hidden\]\) \{\s*display: inline-flex;/,
-  );
-});
-
 it("wraps whole names beside a cross that is easy to tap on phones", async () => {
   const css = await readStylesCss();
   const phone = css.split("  .comparison-col__remove {")[1];

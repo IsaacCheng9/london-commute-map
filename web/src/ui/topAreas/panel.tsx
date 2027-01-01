@@ -81,6 +81,8 @@ export interface ShortlistPanelViewState
   readonly totalsUnavailable?: boolean;
   /** Describe the area limits when any apply. */
   readonly areaLimitsLabel?: string;
+  /** Whether the times may still change, and so which areas fit. */
+  readonly addingBuses?: boolean;
   readonly officeDays?: number;
   readonly railcard?: Railcard;
   /** Daily parking price, while driving is on. */
