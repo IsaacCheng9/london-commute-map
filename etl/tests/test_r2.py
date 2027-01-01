@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+import brotli
 import pytest
 from botocore.config import Config
 
@@ -72,12 +73,16 @@ class FakeS3Client:
         return response
 
     def head_object(self, *, Bucket: str, Key: str) -> Mapping[str, Any]:
-        """Return ContentLength for an existing key or raise KeyError."""
+        """Return ContentLength (and stored ContentEncoding) for a known key."""
         if Key in self.head_overrides:
             return self.head_overrides[Key]
         if (Bucket, Key) not in self.objects:
             raise KeyError(f"Missing object: {Bucket}/{Key}")
-        return {"ContentLength": len(self.objects[(Bucket, Key)])}
+        response: dict[str, Any] = {"ContentLength": len(self.objects[(Bucket, Key)])}
+        extra = self.extra_args_by_key.get((Bucket, Key))
+        if extra and "ContentEncoding" in extra:
+            response["ContentEncoding"] = extra["ContentEncoding"]
+        return response
 
     def delete_objects(
         self,
@@ -210,6 +215,72 @@ def test_r2_store_upload_download_and_head(tmp_path: Path) -> None:
         store.upload_file(src, key)
         store.download_file(key, dest)
         assert dest.read_bytes() == expected
+
+
+def test_r2_store_download_file_decompresses_brotli_compact_bin(
+    tmp_path: Path,
+) -> None:
+    """Round-trip brotli .compact.bin, gzip .bin, and raw .bin objects."""
+    client = FakeS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-test", "id", "secret"),
+        client=client,
+    )
+
+    raw_compact = b"LCMT" + bytes(range(256)) * 4
+    br_src = tmp_path / "timetable.compact.bin.br"
+    br_src.write_bytes(brotli.compress(raw_compact, quality=11))
+    br_key = "snapshots/2026-12-28/timetable.compact.bin"
+    store.upload_file(br_src, br_key, content_encoding="br")
+
+    assert client.extra_args_by_key[("commute-test", br_key)] == {
+        "ContentEncoding": "br",
+    }
+    assert store.head_content_encoding(br_key) == "br"
+
+    br_dest = tmp_path / "out" / "timetable.compact.bin"
+    store.download_file(br_key, br_dest)
+    assert br_dest.read_bytes() == raw_compact
+
+    # Explicit gzip Content-Encoding decompresses as gzip.
+    gz_src = tmp_path / "delays.bin.gz"
+    gz_src.write_bytes(gzip.compress(b"delay-payload", mtime=0))
+    gz_key = "snapshots/2026-12-28/delays.bin"
+    store.upload_file(gz_src, gz_key, content_encoding="gzip")
+    assert store.head_content_encoding(gz_key) == "gzip"
+    gz_dest = tmp_path / "out" / "delays.bin"
+    store.download_file(gz_key, gz_dest)
+    assert gz_dest.read_bytes() == b"delay-payload"
+
+    # Uncompressed .compact.bin without ContentEncoding is left unchanged.
+    raw_src = tmp_path / "raw.compact.bin"
+    raw_src.write_bytes(raw_compact)
+    raw_key = "snapshots/2026-12-28/raw.compact.bin"
+    store.upload_file(raw_src, raw_key)
+    assert store.head_content_encoding(raw_key) is None
+    raw_dest = tmp_path / "out" / "raw.compact.bin"
+    store.download_file(raw_key, raw_dest)
+    assert raw_dest.read_bytes() == raw_compact
+
+    # Normalise padded mixed-case headers and ignore blank or non-string ones.
+    client.head_overrides[br_key] = {"ContentEncoding": " BR "}
+    assert store.head_content_encoding(br_key) == "br"
+    br_dest.unlink()
+    store.download_file(br_key, br_dest)
+    assert br_dest.read_bytes() == raw_compact
+
+    for bad_encoding in ("   ", 123):
+        client.head_overrides[gz_key] = {"ContentEncoding": bad_encoding}
+        assert store.head_content_encoding(gz_key) is None
+        gz_dest.unlink()
+        store.download_file(gz_key, gz_dest)
+        assert gz_dest.read_bytes() == b"delay-payload"
+
+        client.head_overrides[raw_key] = {"ContentEncoding": bad_encoding}
+        assert store.head_content_encoding(raw_key) is None
+        raw_dest.unlink()
+        store.download_file(raw_key, raw_dest)
+        assert raw_dest.read_bytes() == raw_compact
 
 
 def test_r2_store_upload_file_passes_extra_args_when_set(tmp_path: Path) -> None:
