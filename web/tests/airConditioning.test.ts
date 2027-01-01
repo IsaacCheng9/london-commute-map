@@ -64,10 +64,10 @@ describe("the air conditioning line", () => {
   it.each([
     [[victoria], "No", ""],
     [[bus, victoria], "No", "on Victoria line"],
-    [[mildmay, victoria], "Part of the way", "Yes on Mildmay line, no on Victoria line"],
-    // These don't promise it for any part of the way.
+    [[mildmay, victoria], "On some lines", "Yes on Mildmay line, no on Victoria line"],
+    // These don't promise it on any line.
     [[dlr, victoria], "Some trains", "Some trains on DLR, no on Victoria line"],
-    [[victoria, tram], "Some trains", "No on Victoria line, some trams"],
+    [[victoria, tram], "Some trams", "No on Victoria line, some trams"],
     [
       [victoria, nationalRail("New Railway", "Euston", "Watford", "Euston")],
       ...["None known", "No on Victoria line, not known on New Railway"],
@@ -87,6 +87,15 @@ describe("the air conditioning line", () => {
     expect(readLine([victoria], [elizabeth, victoria])).toBe(
       "No on Victoria line, yes on Elizabeth line",
     );
+  });
+
+  it("doesn't lead with an answer that is wrong for both workplaces", () => {
+    const answers = describeAirConditioning({
+      legs: [victoria],
+      pinBLegs: [elizabeth],
+    });
+    // "Part of the way" would be true of neither journey.
+    expect(summariseAirConditioning(answers).value).toBe("On some lines");
   });
 
   it("admits when a new company is not in the table", () => {

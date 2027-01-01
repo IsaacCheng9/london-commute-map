@@ -3216,6 +3216,10 @@ describe("HexInspectorCard sections", () => {
       expect(group).toBe(journey);
       return journey;
     };
+    const warnings = () =>
+      ["commute", "journey"].map((key) =>
+        section(key).classList.contains("fold--warning"),
+      );
     const report = (statusSeverity: number, statusSeverityDescription: string) =>
       card.updateLiveStatuses(
         buildTflStatusSnapshot(
@@ -3232,8 +3236,10 @@ describe("HexInspectorCard sections", () => {
     expect(status()).toBe("");
     report(6, "Severe Delays");
     expect(status()).toBe("Disrupted now");
+    expect(warnings()).toEqual([true, true]);
     report(10, "Good Service");
     expect(status()).toBe("");
+    expect(warnings()).toEqual([false, false]);
     card.dispose();
   });
 });

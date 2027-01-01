@@ -157,7 +157,7 @@ They cover the Tube, the Elizabeth line and the Mildmay, Suffragette and Windrus
 
 ### Air Conditioning
 
-Area details say which trains in the journey have it, after one answer such as `Part of the way`, which needs at least one line where every train has it. `Some trains` means that the timetable can't tell which train will come. Fans and air cooling don't count, and buses, river buses and the comparison leave it out. Answers and sources are in [`airConditioning.ts`](src/ui/airConditioning.ts). Look again by 31 March 2027, when new Piccadilly line and DLR trains may have started, and after each May and December timetable change.
+Area details say which trains in the journey have it, after one answer such as `On some lines`, which needs at least one line where every train has it. With two workplaces, it covers both journeys. `Some trains` means that the timetable can't tell which train will come. Fans and air cooling don't count, and buses, river buses and the comparison leave it out. Answers and sources are in [`airConditioning.ts`](src/ui/airConditioning.ts). Look again by 31 March 2027, when new Piccadilly line and DLR trains may have started, and after each May and December timetable change.
 
 ### Last Train Home
 

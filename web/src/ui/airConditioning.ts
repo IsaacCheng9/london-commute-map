@@ -262,12 +262,13 @@ export function summariseAirConditioning(
   const [answer, lines] = answers[0]!;
   if (answers.length === 1) return { value: answer, sub: lines.trim() };
   const words = answers.map(([one]) => one.toLowerCase());
+  const some = answers.find(([one]) => one.toLowerCase().startsWith("some"));
   return {
-    // Only some trains having it is less than having it for part of the way.
+    // Two workplaces share this answer, so don't speak of one journey.
     value: words.includes("yes")
-      ? "Part of the way"
-      : words.some((one) => one.startsWith("some"))
-        ? "Some trains"
+      ? "On some lines"
+      : some
+        ? some[0].charAt(0).toUpperCase() + some[0].slice(1)
         : "None known",
     sub: answers.map((one) => one.join("")).join(", "),
   };

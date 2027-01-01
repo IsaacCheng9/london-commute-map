@@ -2231,11 +2231,6 @@ details[open] > .fold__summary::after {
   font-weight: 700;
 }
 
-.train-facts [data-train-fact="air"] .neighbourhood-row__value {
-  font-size: inherit;
-  font-weight: 600;
-}
-
 /* Move a figure to the next line with its dot, and only then let it wrap. */
 .compared-figure:has(> .compared-dot) {
   position: relative;
