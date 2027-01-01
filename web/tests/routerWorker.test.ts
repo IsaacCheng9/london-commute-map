@@ -739,6 +739,7 @@ describe("routerWorker message handler", () => {
         neighbourhood: {
           hexH3Indices: [first, second],
           boroughNameIdx: new Uint16Array(2),
+          outcodeIdx: new Uint16Array(2),
           parkWalkMins: new Uint8Array(2),
           no2Ugm3X10: new Uint16Array(2),
           councilTaxBandDGbp: new Uint16Array(2),
@@ -6496,10 +6497,13 @@ describe("routerWorker message handler", () => {
       extras: {
         hasCycles: false,
         hasCrime: true,
-        nearStations: new Map([
-          ["0", new Set(["1"])],
-          ["1", new Set(["0"])],
-        ]),
+        nearStations: {
+          byStation: new Map([
+            ["0", new Set(["1"])],
+            ["1", new Set(["0"])],
+          ]),
+          southBank: new Set(),
+        },
       },
       crimeRates: new Map([[second, 148.5]]),
     });

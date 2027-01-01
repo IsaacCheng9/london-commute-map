@@ -9824,10 +9824,13 @@ describe("Best match weights, export, and saved searches integration", () => {
     await reply({
       type: "EXTRAS_READY",
       extras: {
-        nearStations: new Map([
-          ["stratford", new Set(["barking"])],
-          ["barking", new Set(["stratford"])],
-        ]),
+        nearStations: {
+          byStation: new Map([
+            ["stratford", new Set(["barking"])],
+            ["barking", new Set(["stratford"])],
+          ]),
+          southBank: new Set(),
+        },
       },
       crimeRates: new Map(),
     });

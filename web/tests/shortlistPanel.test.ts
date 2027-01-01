@@ -21,6 +21,7 @@ import {
   hubToPinInput,
   type HexCommuteCell,
 } from "../src/worker/types";
+import type { NearStations } from "../src/worker/nearStations";
 import { moveSlider } from "./moveSlider";
 import { createPanel, makeViewState } from "./topAreasPanel";
 
@@ -1152,7 +1153,7 @@ describe("grouping stations into places", () => {
       maxCutoffMins: 60,
       maxRentGbp: null,
       sortBy: "commute",
-      nearStations,
+      nearStations: { byStation: nearStations, southBank: new Set() },
       limit,
     }).map(({ stationName, activeMins, nearby }) => [
       stationName,
@@ -1212,11 +1213,18 @@ describe("grouping stations into places", () => {
       sortBy: "commute",
     } as const;
     const cells = [stop("A", 51.5, 20), stop("B", 51.505, 21), stop("C", 51.52, 22)];
-    const names = (nearStations?: ReadonlyMap<string, ReadonlySet<string>>) =>
+    const names = (nearStations?: NearStations) =>
       buildTopAreasShortlist(cells, { ...options, nearStations }).map(
         ({ stationId, nearby }) => [stationId, ...nearby],
       );
-    expect(names(new Map())).toEqual([["A", "B"], ["C"]]);
+    const byStation = new Map<string, Set<string>>();
+    expect(names({ byStation, southBank: new Set() })).toEqual([
+      ["A", "B"],
+      ["C"],
+    ]);
+    // The Thames can be between two that are close.
+    const southBank = new Set([cells[1]!.h3Index]);
+    expect(names({ byStation, southBank })).toEqual([["A"], ["B"], ["C"]]);
     // Older data can't say which stations are near each other.
     expect(names()).toEqual([["A"], ["B"], ["C"]]);
   });
@@ -1509,7 +1517,10 @@ describe("ShortlistPanel", () => {
     ]);
     const onSelectArea = vi.fn();
     const panel = createPanel(host, { onSelectArea });
-    panel.update(makeViewState({ cells, nearStations, sortBy: "commute" }));
+    const near = { byStation: nearStations, southBank: new Set<string>() };
+    panel.update(
+      makeViewState({ cells, nearStations: near, sortBy: "commute" }),
+    );
     panel.expand();
     expect(host.querySelectorAll(".shortlist-row")).toHaveLength(1);
     const button = host.querySelector<HTMLElement>(".shortlist-nearby")!;

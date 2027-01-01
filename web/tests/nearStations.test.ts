@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { findNearStations } from "../src/worker/nearStations";
+import { findNearStations, isSouthOfThames } from "../src/worker/nearStations";
 import type { H3WalkSnapshot } from "../src/worker/snapshotClient";
 
 /** Find stations near each other, given the walk from one to another. */
 function find(
-  stations: readonly (readonly [name: string, borough?: string])[],
+  stations: readonly (readonly [name: string, bank?: "south"])[],
   walks: readonly (readonly [from: number, to: number, mins: number])[],
 ) {
   const sorted = [...walks].sort(([a], [b]) => a - b);
@@ -17,12 +17,12 @@ function find(
     edgeHexIds: Uint16Array.from(sorted, ([, to]) => to),
     edgeWalkMins: Uint8Array.from(sorted, ([, , mins]) => mins),
   } as unknown as H3WalkSnapshot;
-  const near = findNearStations(
+  const { byStation } = findNearStations(
     snapshot,
     new Map(stations.map(([name], i) => [`at ${name}`, [{ id: `${i}`, name }]])),
-    (h3Index) => stations.find(([name]) => h3Index === `at ${name}`)![1],
+    new Set(stations.flatMap(([name, bank]) => (bank ? `at ${name}` : []))),
   );
-  return [...near.values()].map((ids) =>
+  return [...byStation.values()].map((ids) =>
     [...ids].map((id) => stations[Number(id)]![0]),
   );
 }
@@ -44,10 +44,10 @@ describe("stations near each other", () => {
   it("keeps the two sides of the Thames apart, except for piers", () => {
     const near = find(
       [
-        ["Cutty Sark", "Greenwich"],
-        ["Island Gardens", "Tower Hamlets"],
-        ["Tower Pier", "Southwark"],
-        ["Somewhere"],
+        ["Cutty Sark", "south"],
+        ["Island Gardens"],
+        ["Tower Pier", "south"],
+        ["Greenwich", "south"],
       ],
       [
         [0, 1, 11],
@@ -56,7 +56,24 @@ describe("stations near each other", () => {
         [1, 3, 5],
       ],
     );
-    expect(near[0]).toEqual(["Somewhere"]);
-    expect(near[1]).toEqual(["Somewhere", "Tower Pier"]);
+    expect(near[0]).toEqual(["Greenwich"]);
+    expect(near[1]).toEqual(["Tower Pier"]);
+  });
+
+  it.each([
+    ["SE10", "Greenwich", true],
+    ["E14", "Tower Hamlets", false],
+    ["SW11", "Wandsworth", true],
+    ["SW10", "Kensington and Chelsea", false],
+    ["SW1A", "Westminster", false],
+    // Richmond upon Thames is on both sides.
+    ["TW9", "Richmond upon Thames", true],
+    ["SW13", "Richmond upon Thames", true],
+    ["TW1", "Richmond upon Thames", false],
+    ["KT1", "Kingston upon Thames", true],
+    ["KT1", "Richmond upon Thames", false],
+    ["DA1", "Dartford", true],
+  ])("knows which side of the Thames %s in %s is on", (outcode, borough, south) => {
+    expect(isSouthOfThames(outcode, borough)).toBe(south);
   });
 });

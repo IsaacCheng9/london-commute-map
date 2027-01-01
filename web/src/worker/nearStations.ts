@@ -2,20 +2,25 @@
 import { isPier } from "../ui/areaName";
 import type { H3WalkSnapshot } from "./snapshotClient";
 
-/** The stations within a short walk of each rail station, by stop ID. */
-export type NearStations = ReadonlyMap<string, ReadonlySet<string>>;
+export interface NearStations {
+  /** The stations within a short walk of each rail station, by stop ID. */
+  readonly byStation: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Every area south of the Thames, as places keep to one side of it. */
+  readonly southBank: ReadonlySet<string>;
+}
 
 /** About 1 km, which keeps East Croydon with West Croydon. */
 const PLACE_WALK_MINS = 15;
 
 /**
- * The boroughs south of the Thames. Richmond is on both sides, but only its
- * stations on the north side are near another borough's.
+ * Tell whether an area is south of the Thames by its postcode, as Richmond
+ * upon Thames is on both sides. Hampton Court and Hampton Wick are north of it,
+ * and share their postcodes with places across the river in other boroughs.
  */
-const SOUTH_BOROUGHS = new Set([
-  ...["Bexley", "Bromley", "Croydon", "Greenwich", "Kingston upon Thames"],
-  ...["Lambeth", "Lewisham", "Merton", "Southwark", "Sutton", "Wandsworth"],
-]);
+export const isSouthOfThames = (outcode: string, borough: string): boolean =>
+  /^(BR|CR|DA|GU|KT|ME|RH|SE|SM|TN|SW(2|4|8|9|1[1-9]|20)|TW(9|10|20))/.test(
+    outcode,
+  ) && !(/^KT[18]$/.test(outcode) && borough === "Richmond upon Thames");
 
 /**
  * Find the stations near each other, from the walks that the engine has. A
@@ -29,27 +34,24 @@ export function findNearStations(
     string,
     readonly { readonly id: string; readonly name: string }[]
   >,
-  nameBorough: (h3Index: string) => string | undefined,
+  southBank: ReadonlySet<string>,
 ): NearStations {
-  const sides = new Map<string, "north" | "south" | undefined>();
+  const isSouth = new Map<string, boolean>();
   const near = new Map<string, Set<string>>();
   for (const [h3Index, stations] of stationsByArea) {
-    const borough = nameBorough(h3Index);
     for (const { id, name } of stations) {
       near.set(id, new Set());
-      if (!borough || isPier(name)) continue;
-      sides.set(id, SOUTH_BOROUGHS.has(borough) ? "south" : "north");
+      if (!isPier(name)) isSouth.set(id, southBank.has(h3Index));
     }
   }
   for (const [id, others] of near) {
-    const side = sides.get(id);
     const end = walks.stationEdgeOffsets[Number(id) + 1]!;
     for (let i = walks.stationEdgeOffsets[Number(id)]!; i < end; i++) {
       if (walks.edgeWalkMins[i]! > PLACE_WALK_MINS) continue;
       const h3Index = walks.hexH3Indices[walks.edgeHexIds[i]!]!;
       for (const { id: other } of stationsByArea.get(h3Index) ?? []) {
-        const otherSide = sides.get(other);
-        const isAcross = side && otherSide && side !== otherSide;
+        const sides = new Set([isSouth.get(id), isSouth.get(other)]);
+        const isAcross = sides.has(true) && sides.has(false);
         if (other === id || isAcross) continue;
         // The walk can be in range one way only, as each ends mid-area.
         others.add(other);
@@ -57,5 +59,5 @@ export function findNearStations(
       }
     }
   }
-  return near;
+  return { byStation: near, southBank };
 }

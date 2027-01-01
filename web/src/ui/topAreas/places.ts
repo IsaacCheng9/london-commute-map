@@ -26,6 +26,7 @@ export function groupPlaces<T extends Station>(
   if (!nearStations) {
     return ranked.slice(0, limit).map((area) => ({ ...area, nearby: [] }));
   }
+  const { byStation, southBank } = nearStations;
   // Work out each position once, as every stop is compared with many places.
   const positions = new Map<string, [number, number]>();
   const locate = ({ hexId }: Station): [number, number] => {
@@ -34,10 +35,11 @@ export function groupPlaces<T extends Station>(
     return known;
   };
   const areNear = (a: Station, b: Station): boolean => {
-    const near = nearStations.get(a.stationId);
-    if (near && nearStations.has(b.stationId)) return near.has(b.stationId);
+    const near = byStation.get(a.stationId);
+    if (near && byStation.has(b.stationId)) return near.has(b.stationId);
     // Nothing gives the walk between bus stops, which list only areas that are
     // too far from a station.
+    if (southBank.has(a.hexId) !== southBank.has(b.hexId)) return false;
     return greatCircleDistance(locate(a), locate(b), "m") < PLACE_METRES;
   };
   const stationIds = new Set(
@@ -46,7 +48,7 @@ export function groupPlaces<T extends Station>(
   const places: (T & { readonly nearby: string[] })[] = [];
   for (const area of ranked) {
     const { stationId, stationName } = area;
-    const near = nearStations.get(stationId) ?? [];
+    const near = byStation.get(stationId) ?? [];
     // Few people would name where they live after a pier.
     if (isPier(stationName) && [...near].some((id) => stationIds.has(id))) {
       continue;
