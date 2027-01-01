@@ -7,6 +7,7 @@ import {
   computeReachabilitySummary,
   CRIME_LEGEND_STOPS,
   FRAGILITY_LEGEND_STOPS,
+  getHexColourKeys,
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   getHexOutlineColorExpression,
@@ -127,6 +128,45 @@ describe("hexLayer", () => {
       expect(evaluate(getHexFillOpacityExpression(mode), hidden)).toBe(0);
     }
     expect(evaluate(getHexOutlineColorExpression(), hidden)).toBe("transparent");
+  });
+
+  it("lists every feature-state key read by each overlay's colour expressions", () => {
+    const collectFeatureStateKeys = (
+      expr: unknown,
+      out = new Set<string>(),
+    ): Set<string> => {
+      if (!Array.isArray(expr)) return out;
+      if (expr[0] === "feature-state") {
+        expect(typeof expr[1]).toBe("string");
+        out.add(expr[1] as string);
+        return out;
+      }
+      for (const child of expr) collectFeatureStateKeys(child, out);
+      return out;
+    };
+
+    // Fail typechecking when a new non-aspect MapOverlayMode is added.
+    const nonAspectModes: Readonly<
+      Record<Exclude<MapOverlayMode, AspectKey>, true>
+    > = {
+      commute: true,
+      rent: true,
+      total: true,
+      crime: true,
+      fragility: true,
+    };
+    const allModes: readonly MapOverlayMode[] = [
+      ...(Object.keys(nonAspectModes) as Exclude<MapOverlayMode, AspectKey>[]),
+      ...ASPECT_KEYS,
+    ];
+
+    for (const mode of allModes) {
+      const readKeys = new Set<string>();
+      collectFeatureStateKeys(getHexFillColorExpression(mode), readKeys);
+      collectFeatureStateKeys(getHexFillOpacityExpression(mode), readKeys);
+      collectFeatureStateKeys(getHexOutlineColorExpression(), readKeys);
+      expect([...getHexColourKeys(mode)].sort()).toEqual([...readKeys].sort());
+    }
   });
 
   const engine = new LondonDemoEngine();

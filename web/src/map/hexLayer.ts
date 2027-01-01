@@ -116,6 +116,39 @@ export const HEX_COLOUR_KEYS = [
   "aspect",
 ] as const satisfies readonly (keyof HexFeatureProperties)[];
 
+/** One of the figures that a colour rule can read. */
+export type HexColourKey = (typeof HEX_COLOUR_KEYS)[number];
+
+const OVERLAY_COLOUR_KEYS: Readonly<
+  Record<Exclude<MapOverlayMode, AspectKey>, readonly HexColourKey[]>
+> = {
+  commute: ["activeMins", "fits"],
+  rent: ["activeMins", "fits", "medianRentGbp"],
+  total: ["activeMins", "fits", "totalGbp"],
+  crime: ["activeMins", "fits", "crimeRatePer1k"],
+  fragility: ["activeMins", "fits", "fragilityMins"],
+};
+
+const ASPECT_COLOUR_KEYS: readonly HexColourKey[] = [
+  "activeMins",
+  "fits",
+  "aspect",
+];
+
+/**
+ * Return the figures that this overlay's colours actually read. The map only
+ * needs the ones for the overlay on show; the rest can wait until a colour
+ * starts reading them. `activeMins` decides whether an area is drawn at all
+ * and `fits` decides how vivid it is, in every overlay.
+ */
+export function getHexColourKeys(
+  overlayMode: MapOverlayMode,
+): readonly HexColourKey[] {
+  return isAspect(overlayMode)
+    ? ASPECT_COLOUR_KEYS
+    : OVERLAY_COLOUR_KEYS[overlayMode];
+}
+
 /** Read one of those figures in a colour rule. */
 const figure = (
   key: (typeof HEX_COLOUR_KEYS)[number],
