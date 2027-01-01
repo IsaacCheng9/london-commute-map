@@ -58,7 +58,7 @@ afterEach(() => {
 
 describe("WelcomeGuide", () => {
   function mount(onExample: (example: WelcomeExample) => void = vi.fn()) {
-    addWelcomeGuide(document.body, onExample);
+    addWelcomeGuide(document.body, vi.fn(), onExample);
     el(".about-btn").click();
   }
 
@@ -147,7 +147,7 @@ describe("WelcomeGuide", () => {
   });
 
   it("reopens from About and remembers that it was closed", () => {
-    addWelcomeGuide(document.body, vi.fn());
+    addWelcomeGuide(document.body, vi.fn(), vi.fn());
     expect(guide()).toBeNull();
     el(".about-btn").click();
     expect(guide().open).toBe(true);

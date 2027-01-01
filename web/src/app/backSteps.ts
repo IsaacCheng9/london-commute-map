@@ -11,7 +11,7 @@
 import { state, writeAddress } from "./store";
 import { isMobileViewport } from "./viewport";
 
-type Panel = "filters" | "compare" | "top" | "pick";
+type Panel = "about" | "filters" | "compare" | "top" | "pick";
 
 interface Step {
   readonly area: string | null;
@@ -25,6 +25,7 @@ const isSame = (a: Step, b: Step): boolean =>
 
 export interface BackStepsNeeds {
   readonly countCompared: () => number;
+  readonly isAboutOpen: () => boolean;
   readonly isTopAreasOpen: () => boolean;
   readonly openArea: (h3Index: string) => void;
   readonly closeArea: () => void;
@@ -37,6 +38,7 @@ const MAX_STEPS = 30;
 
 export function createBackSteps({
   countCompared,
+  isAboutOpen,
   isTopAreasOpen,
   openArea,
   closeArea,
@@ -49,6 +51,7 @@ export function createBackSteps({
   let isExample = false;
 
   function getPanel(): Panel | null {
+    if (isAboutOpen()) return "about";
     if (state.interactionMode !== "inspect") return "pick";
     // A wider window always shows the filters, unless an area folds them.
     const canOpenFilters = isMobileViewport() || state.selectedHexId !== null;
@@ -128,6 +131,8 @@ export function createBackSteps({
   }
 
   function show({ area, panel }: Step): void {
+    // Close About first, as another panel can still be open behind it.
+    if (panel !== "about" && isAboutOpen()) panels.about(false);
     const open = getPanel();
     if (open !== null && open !== panel) panels[open](false);
     if (area !== state.selectedHexId) {

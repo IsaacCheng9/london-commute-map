@@ -126,9 +126,10 @@ export function Frame({
               ref={fullScreenRef}
               type="button"
               className="comparison-tray__full"
+              aria-label={isFullScreen ? "Exit full screen" : undefined}
               onClick={onToggleFullScreen}
             >
-              {isFullScreen ? "Exit full screen" : "Full screen"}
+              {!isFullScreen ? "Full screen" : isTight ? "Exit" : "Exit full screen"}
             </button>
             <button
               type="button"

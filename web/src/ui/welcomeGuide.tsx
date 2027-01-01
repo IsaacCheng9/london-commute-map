@@ -270,11 +270,18 @@ function Guide({ onPick, onClose }: GuideProps) {
   );
 }
 
-/** Add the About button, which explains the map in a modal dialog. */
+/**
+ * Add the About button, which explains the map in a modal dialog. Return ways
+ * to open and close it too.
+ */
 export function addWelcomeGuide(
   container: HTMLElement,
+  onToggle: () => void,
   onExample: (example: WelcomeExample) => void,
-): void {
+): { isOpen: () => boolean; toggle: (open: boolean) => void } {
+  let dialog: HTMLDialogElement | undefined;
+  const isOpen = () => dialog?.open ?? false;
+  const close = () => dialog?.close();
   const aboutBtn = document.createElement("button");
   aboutBtn.type = "button";
   aboutBtn.className = "header-action-btn about-btn";
@@ -282,14 +289,14 @@ export function addWelcomeGuide(
   aboutBtn.title = "About this map";
   aboutBtn.setAttribute("aria-haspopup", "dialog");
   aboutBtn.addEventListener("click", () => {
-    const close = () => dialog.close();
-    const { dialog } = showDialog(
+    ({ dialog } = showDialog(
       container,
       {
         className: "welcome-guide",
         labelledBy: "welcome-guide-title",
         describedBy: "welcome-guide-lead",
         closesOutside: true,
+        onClose: onToggle,
       },
       <Guide
         onClose={close}
@@ -298,7 +305,15 @@ export function addWelcomeGuide(
           onExample(example);
         }}
       />,
-    );
+    ));
+    onToggle();
   });
   container.append(aboutBtn);
+  return {
+    isOpen,
+    toggle(open) {
+      if (!open) close();
+      else if (!isOpen()) aboutBtn.click();
+    },
+  };
 }

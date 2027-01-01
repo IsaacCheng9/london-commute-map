@@ -1,4 +1,5 @@
 import type { AppState } from "../state/appState";
+import { describeSpot } from "../state/quickTripPlaces";
 import { formatRentBedroomShortLabel, type PinInput } from "../worker/types";
 
 export const SAVED_SEARCHES_STORAGE_KEY = "lcm.savedSearches.v1";
@@ -258,10 +259,10 @@ export function saveSavedSearch(
  */
 export function dropSavedPlaces(places: readonly PinInput[]): void {
   const storage = getDefaultStorage();
-  const spots = places.map(({ lat, lng }) => `${lat.toFixed(5)},${lng.toFixed(5)}`);
+  const spots = places.map(describeSpot);
   const isHeld = (entry: string): boolean => {
-    const [lat, lng] = entry.split(",").map(Number);
-    return spots.includes(`${lat?.toFixed(5)},${lng?.toFixed(5)}`);
+    const [lat = NaN, lng = NaN] = entry.split(",").map(Number);
+    return spots.includes(describeSpot({ lat, lng }));
   };
   let isChanged = false;
   const searches = loadSavedSearches(storage).map((search) => {

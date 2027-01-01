@@ -2096,6 +2096,71 @@ it("goes back through Top areas beside the details, and holds the map still", as
   expect(await go(-1)).toBe("");
 });
 
+it("drops earlier areas when closing one beside the list", async () => {
+  docks = true;
+  await open("?a=kings_cross");
+  placePanels();
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  await openList();
+  expect(await pressOn(".inspector-card__close")).toBe("list");
+  expect(await go(-1)).toBe("");
+  expect(steps()).toBe(1);
+});
+
+/** Add the modal methods that jsdom leaves out of <dialog>. */
+function addModals(): void {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+      this.dispatchEvent(new Event("close"));
+    },
+  });
+}
+const isAboutOpen = () => document.querySelector(".welcome-guide") !== null;
+
+it("closes About first, and keeps what was open behind it", async () => {
+  addModals();
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await pressOn(".about-btn");
+  expect([isAboutOpen(), steps()]).toEqual([true, 3]);
+  expect(await go(-1)).toBe("surbiton");
+  expect([isAboutOpen(), steps()]).toEqual([false, 2]);
+  await go(1);
+  expect(isAboutOpen()).toBe(true);
+  // Its own button goes back too, and leaves nothing for Back to reopen.
+  expect(await pressOn(".welcome-guide__open")).toBe("surbiton");
+  expect([isAboutOpen(), steps()]).toEqual([false, 2]);
+  expect(await go(-1)).toBe("");
+  expect([isAboutOpen(), steps()]).toEqual([false, 1]);
+});
+
+it("carries on picking a place on the map once Back closes About", async () => {
+  addModals();
+  await open("?a=kings_cross");
+  pickOnMap();
+  await finishGoingBack();
+  await pressOn(".about-btn");
+  expect(await go(-1)).toBe("pick");
+  expect(isAboutOpen()).toBe(false);
+});
+
+it("leaves no step behind after an example from About", async () => {
+  addModals();
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await pressOn(".about-btn");
+  const example = [...document.querySelectorAll(".welcome-guide__example")];
+  (example[1] as HTMLElement).click();
+  await finishGoingBack();
+  expect([isAboutOpen(), steps()]).toEqual([false, 1]);
+  expect(window.location.search).toContain("couple=1");
+});
+
 it.each([
   ["phone", ["list", ""]],
   ["compact", ["first", "list", ""]],
@@ -2482,6 +2547,10 @@ it("says so after a phone's share menu, and makes room for the words", async () 
   await pressOn(".comparison-tray .share-button");
   expect(button.textContent).toBe("Link copied");
   expect(actions.textContent).not.toContain("Add a flat");
+  // A small phone has no room for every button with this one's full name.
+  await pressOn(".comparison-tray__full");
+  expect(full().textContent).toBe("Exit");
+  expect(full().getAttribute("aria-label")).toBe("Exit full screen");
 });
 
 it("offers no link to a comparison of flats alone", async () => {
