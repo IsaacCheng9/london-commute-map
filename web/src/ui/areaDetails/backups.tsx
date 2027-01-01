@@ -12,15 +12,13 @@ import { findWorst, listLosses, type Loss } from "../backupText";
 import { getTripMins } from "./figures";
 import { loadingSection, type Section } from "./fold";
 import { Steps } from "./journey";
-import { findDisruption } from "./journeyText";
+import { capitalise, findDisruption } from "./journeyText";
 
 const TITLE = "If a line stops";
 const NO_RIDES = "This journey uses no trains or buses";
 const NO_ROUTE = "No route available";
 /** TfL's codes for suspended, part suspended and severe delays. */
 const STOPPED_CODES = new Set([2, 3, 6]);
-
-const capitalise = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 
 /** Lead with what another way costs, then the rest in smaller text. */
 function describeCost({

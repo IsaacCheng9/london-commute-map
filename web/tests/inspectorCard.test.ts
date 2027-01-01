@@ -23,7 +23,7 @@ import type {
   RouteLeg,
   TransitMode,
 } from "../src/worker/types";
-import { TestCard as HexInspectorCard, readNote } from "./areaCard";
+import { TestCard as HexInspectorCard, readFact, readNote } from "./areaCard";
 import { installPopovers, removePopovers } from "./popovers";
 import { presetTimes, tripLine } from "./quickTripTimes";
 
@@ -2520,7 +2520,9 @@ describe("HexInspectorCard explanations", () => {
     ["Broadband", { medianDownloadMbps: 145 }, notes.broadband + notes.median],
     ["Air Quality", { gymWalkMins: 6, gpWalkMins: 4, pm25Ugm3: 9.8 }, notes.air],
     ["Crime", {}, notes.crime],
-    ["Journey to King's Cross", {}, `${lineNote(["national_rail"])}\n\n${crowdingNote}\n\n${airConditioningNote}`],
+    ["Journey to King's Cross", {}, lineNote(["national_rail"])],
+    ["How busy", {}, crowdingNote],
+    ["Air conditioning", {}, airConditioningNote],
   ])("explains %s with %o", (label, neighbourhood, note) => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
@@ -2706,9 +2708,7 @@ describe("HexInspectorCard crowding", () => {
     const note = container
       .querySelector('[data-section="journey"] .figure-info')
       ?.getAttribute("aria-description");
-    const air = container.querySelector(".inspector-air-conditioning");
-    const line = container.querySelector(".inspector-crowding");
-    return { container, card, note, line, air };
+    return { container, card, note };
   }
 
   it("keeps both lines when drawn again before the figures arrive", async () => {
@@ -2717,17 +2717,14 @@ describe("HexInspectorCard crowding", () => {
     const { TestCard } = await import("./areaCard");
     const { container, card } = mount("wasm", TestCard);
     const lines = () =>
-      [
-        ...container.querySelectorAll(
-          ".inspector-crowding, .inspector-air-conditioning",
-        ),
-      ].map((line) => line.textContent);
-    const waiting = ["How busy: \u2026", "Air conditioning: No."];
+      ["crowding", "air"].map((id) => readFact(container, id));
+    // Keep a second line for what is on its way.
+    const waiting = [["\u2026", "\u00a0"], ["No"]];
     expect(lines()).toEqual(waiting);
     card.change({});
     expect(lines()).toEqual(waiting);
-    await vi.waitFor(() => expect(lines()[0]).toMatch(/^How busy: [A-Z]/));
-    expect(lines()).toEqual([expect.any(String), "Air conditioning: No."]);
+    await vi.waitFor(() => expect(lines()[0]![0]).toMatch(/^[A-Z]/));
+    expect(lines()[1]).toEqual(["No"]);
     card.dispose();
   });
 
@@ -2740,12 +2737,12 @@ describe("HexInspectorCard crowding", () => {
     });
     const { TestCard } = await import("./areaCard");
     const { container, card } = mount("wasm", TestCard);
-    const line = () => container.querySelector(".inspector-crowding")!.textContent;
-    await vi.waitFor(() => expect(line()).toBe("How busy: Not known."));
+    const line = () => readFact(container, "crowding")!;
+    await vi.waitFor(() => expect(line()).toEqual(["Not known"]));
     online = true;
     // This draws the same details again.
     card.setTravelOptions({ officeDays: 3, railcard: "none", parkingGbp: 0 });
-    await vi.waitFor(() => expect(line()).toContain("Highbury & Islington"));
+    await vi.waitFor(() => expect(line()[1]).toContain("Highbury & Islington"));
     card.dispose();
     vi.doUnmock("../src/ui/crowding.json");
     vi.resetModules();
@@ -2756,43 +2753,43 @@ describe("HexInspectorCard crowding", () => {
     const card = new HexInspectorCard(container, () => {});
     const listLines = (legs: RouteLeg[]) => {
       card.render(makeExplanation({ legs }), "p90", "morning", PIN_A, null, "wasm");
-      return [
-        ...container.querySelectorAll(
-          ".inspector-crowding, .inspector-air-conditioning",
-        ),
-      ].map((line) => line.className.split(" ").at(-1));
+      return [...container.querySelectorAll<HTMLElement>("[data-train-fact]")].map(
+        (row) => row.dataset.trainFact,
+      );
     };
     const [train] = makeExplanation().legs;
     const walk = { ...train!, mode: undefined, routeName: "Transfer" };
     expect(listLines([])).toEqual([]);
     expect(listLines([walk])).toEqual([]);
     expect(listLines([{ ...train!, mode: "bus", routeName: "25 to Bank" }])).toEqual([
-      "inspector-crowding",
+      "crowding",
     ]);
     card.dispose();
   });
 
   it("says how busy the trains of a journey are", async () => {
-    const { card, note, line } = mount("wasm");
+    const { container, card, note } = mount("wasm");
     await vi.waitFor(() =>
-      expect(line?.textContent).toMatch(
-        /^How busy: [A-Z][a-z ]+ between Highbury & Islington and King's Cross St\. Pancras, about \d+0 people on a train with 252 seats\.$/,
-      ),
+      expect(readFact(container, "crowding")).toEqual([
+        expect.stringMatching(/^[A-Z][a-z ]+$/),
+        expect.stringMatching(
+          /^Between Highbury & Islington and King's Cross St\. Pancras, about \d+0 people on a train with 252 seats\.$/,
+        ),
+      ]),
     );
-    expect(note).toBe(`${lineNote(["tube"])}\n\n${crowdingNote}\n\n${airConditioningNote}`);
+    expect(note).toBe(lineNote(["tube"]));
     card.dispose();
   });
 
   it("says whether the trains have air conditioning", () => {
-    const { card, air } = mount("wasm");
-    expect(air?.textContent).toBe("Air conditioning: No.");
+    const { container, card } = mount("wasm");
+    expect(readFact(container, "air")).toEqual(["No"]);
     card.dispose();
   });
 
   it("has no figures in the demo", () => {
-    const { card, note, line, air } = mount("demo");
-    expect(line).toBeNull();
-    expect(air).toBeNull();
+    const { container, card, note } = mount("demo");
+    expect(container.querySelector(".train-facts")).toBeNull();
     expect(note).toBe(lineNote(["tube"]));
     card.dispose();
   });

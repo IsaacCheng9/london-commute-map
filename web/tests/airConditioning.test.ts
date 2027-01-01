@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { createElement } from "react";
-import { describeAirConditioning } from "../src/ui/airConditioning";
-import { AirConditioningLine } from "../src/ui/areaDetails/journey";
+import {
+  describeAirConditioning,
+  summariseAirConditioning,
+} from "../src/ui/airConditioning";
 import type { RouteLeg, TransitMode } from "../src/worker/types";
-import { renderElement } from "./renderElement";
 
 function ride(
   mode: TransitMode,
@@ -38,20 +38,10 @@ const bus = ride("bus", "25 to City Thameslink", "Ilford (Bus)", "Stratford (Bus
 const boat = ride("river_bus", "RB1 to Westminster Pier", "Greenwich", "Bankside");
 const walk: RouteLeg = { ...bus, mode: undefined, routeName: "Transfer" };
 
-/** Draw the line, or return null when there is nothing to say. */
-function drawLine(
-  journeys: Parameters<typeof describeAirConditioning>[0],
-): Element | null {
-  const answers = describeAirConditioning(journeys);
-  if (answers.length === 0) return null;
-  return renderElement(createElement(AirConditioningLine, { answers })).root
-    .firstElementChild;
-}
-
-/** Read the line without its label, or return null when there is none. */
+/** Say every answer, or return null when there is none. */
 function readLine(legs: RouteLeg[], pinBLegs?: RouteLeg[]): string | null {
-  const line = drawLine({ legs, ...(pinBLegs && { pinBLegs }) });
-  return line && line.textContent!.replace(/^Air conditioning: (.*)\.$/, "$1");
+  const answers = describeAirConditioning({ legs, ...(pinBLegs && { pinBLegs }) });
+  return answers.map((one) => one.join("")).join(", ") || null;
 }
 const describeLegs = (...legs: RouteLeg[]) => readLine(legs);
 
@@ -71,10 +61,19 @@ describe("the air conditioning line", () => {
     expect(describeLegs(...legs)).toBe(text);
   });
 
-  it("puts only the answers in bold", () => {
-    const line = drawLine({ legs: [mildmay, victoria] });
-    const bold = (line!).querySelectorAll("strong");
-    expect([...bold].map((node) => node.textContent)).toEqual(["Yes", "no"]);
+  it.each([
+    [[victoria], "No", ""],
+    [[bus, victoria], "No", "on Victoria line"],
+    [[mildmay, victoria], "Part of the way", "Yes on Mildmay line, no on Victoria line"],
+    // These don't promise it for any part of the way.
+    [[dlr, victoria], "Some trains", "Some trains on DLR, no on Victoria line"],
+    [[victoria, tram], "Some trains", "No on Victoria line, some trams"],
+    [
+      [victoria, nationalRail("New Railway", "Euston", "Watford", "Euston")],
+      ...["None known", "No on Victoria line, not known on New Railway"],
+    ],
+  ] as [RouteLeg[], string, string][])("leads with one answer for %#", (legs, value, sub) => {
+    expect(summariseAirConditioning(describeAirConditioning({ legs }))).toEqual({ value, sub });
   });
 
   it("names the train when a bus or boat has no answer", () => {
