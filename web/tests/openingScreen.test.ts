@@ -819,6 +819,23 @@ describe("last search", () => {
     expect(kept()).toBe("?cutoff=50&a=bank_monument");
   });
 
+  it.each([
+    ["keeps another tab's newer search", "?cutoff=45&a=victoria"],
+    ["stays forgotten after another tab's Reset", undefined],
+  ])("%s when an old tab is reloaded", async (_, newer) => {
+    keep("?a=bank_monument");
+    await startApp();
+    if (newer) keep(newer);
+    else window.localStorage.removeItem(LAST_SEARCH_STORAGE_KEY);
+    await startApp(window.location.href, true);
+    await finishLoading(allFiles);
+    await finishMap("wasm");
+    expect(asked()).toContain("Bank");
+    expect(kept()).toBe(newer);
+    slide("#cutoff-slider", 50);
+    expect(kept()).toBe("?cutoff=50&a=bank_monument");
+  });
+
   it("is kept when an example is opened, until its workplace changes", async () => {
     keep("?rent=1500&a=soho");
     await startApp();

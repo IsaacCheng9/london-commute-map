@@ -144,6 +144,7 @@ export function changesTravelPrices(patch: Partial<AppState>): boolean {
 
 export function setState(patch: Partial<AppState>): void {
   const previous = state;
+  const before = describeSearch();
   state = { ...state, ...patch };
   // Compare home and each area only when both use the same settings.
   if ("cells" in patch) state = { ...state, homeDetails: undefined };
@@ -153,7 +154,10 @@ export function setState(patch: Partial<AppState>): void {
   }
   if (URL_SYNCED_KEYS.some((key) => key in patch)) {
     const isChosen = ["pinA", "pinB", "coupleMode"].some((key) => key in patch);
-    if (isOwn || (isChosen && !isReplacing)) rememberSearch();
+    // Start-up sets the same values again, which must not save an old tab's
+    // search over a newer one.
+    const isSame = describeSearch() === before;
+    if (isOwn ? !isSame : isChosen && !isReplacing) rememberSearch();
     else writeAddress();
   }
   onChange(patch, previous);
