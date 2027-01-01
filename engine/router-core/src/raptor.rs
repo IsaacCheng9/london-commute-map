@@ -813,8 +813,7 @@ impl<'a> Search<'a> {
         ends: &[u16],
         mut offer: impl FnMut(u16, Choice),
     ) {
-        let first = self.first;
-        self.sweep(steps, pass, ends, first, rides, |stop, now, labels| {
+        self.sweep(steps, pass, ends, rides, |stop, now, labels| {
             let arrive = labels.arrival();
             if arrive == LATE {
                 return;
@@ -1144,9 +1143,9 @@ impl<'a> Search<'a> {
         steps
     }
 
-    /// Go through sorted calls from the last minute to the first, stopping
-    /// after minute `last`. Reaching the workplace at minute `i` counts as
-    /// `ends[i]`, or not at all when that is [`NEVER`] or missing.
+    /// Go through sorted calls from the last minute to the first. Reaching the
+    /// workplace at minute `i` counts as `ends[i]`, or not at all when that is
+    /// [`NEVER`] or missing.
     ///
     /// Pass the labels of a stop where people could leave this minute to
     /// `reached`. Planning adds every ride to `rides`.
@@ -1156,27 +1155,20 @@ impl<'a> Search<'a> {
         steps: &[Step],
         pass: &mut Pass<L>,
         ends: &[u16],
-        last: u16,
         rides: &mut Vec<Ride>,
         mut reached: impl FnMut(u16, u16, &L),
     ) {
         let Pass { stops, riding, due } = pass;
-        let limit = ends.len() as u16 - 1;
         let never = StopLabels {
             board: [L::NEVER; 2],
             onward: [L::NEVER; 2],
         };
-        stops.clear();
         stops.resize(self.finish.len(), never);
-        riding.clear();
         riding.resize(self.runs.len(), L::NEVER);
-        due.iter_mut().for_each(Vec::clear);
 
         let minutes = due.len() as u16;
-        let start = steps.partition_point(|step| step.at > limit);
-        let end = steps.partition_point(|step| step.at >= last);
-        let mut now = limit + 1;
-        for step in &steps[start..end] {
+        let mut now = self.limit + 1;
+        for step in steps {
             while now > step.at {
                 now -= 1;
                 settle(
@@ -1207,7 +1199,7 @@ impl<'a> Search<'a> {
                     // minutes. The snapshots have none.
                     let mut offer = |to: u16, slot: u16, wait: u16| {
                         match now.checked_sub(wait.max(1)) {
-                            Some(at) if at < last => {}
+                            Some(at) if at < self.first => {}
                             Some(at) if spreads => {
                                 due[usize::from(at % minutes)].push((to, slot, labels));
                             }
@@ -1240,7 +1232,7 @@ impl<'a> Search<'a> {
                 }
             }
         }
-        while now > last {
+        while now > self.first {
             now -= 1;
             settle(
                 now,
@@ -1541,7 +1533,6 @@ pub fn list_journeys(
         &steps,
         &mut Pass::<u64>::new(timetable),
         &ends,
-        first,
         &mut Vec::new(),
         |stop, now, labels| {
             if stop == from_stop {

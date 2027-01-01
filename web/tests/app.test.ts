@@ -23,6 +23,7 @@ import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
   hubToPinInput,
+  OLD_BROWSER_NOTICE,
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
@@ -362,6 +363,21 @@ describe("application routing and map interactions", () => {
     document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
     await route("wasm");
     expect(pill.hidden).toBe(true);
+  });
+
+  it("asks for a newer browser when the engine can't run in this one", async () => {
+    chooseTrip("evening");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(next("COMPUTE_ISOCHRONE").payload),
+        engineSource: "demo",
+        snapshotNotice: OLD_BROWSER_NOTICE,
+      },
+    });
+    const pill = el(".map-top-pills > .pill--demo");
+    expect(pill.hidden).toBe(false);
+    expect(pill.textContent).toBe("Update your browser to see real figures");
   });
 
   it("draws the hexes once when the basemap never finishes loading", () => {

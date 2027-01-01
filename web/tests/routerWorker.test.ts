@@ -20,6 +20,7 @@ import {
   getMonthlyCouncilTaxGbp,
   getOfficeHub,
   hubToPinInput,
+  OLD_BROWSER_NOTICE,
   type PinInput,
   type WorkerResponse,
   type HexExplanation,
@@ -877,6 +878,26 @@ describe("routerWorker message handler", () => {
       }),
       notice:
         "Remote WASM snapshots unavailable (Missing glue); running built-in London demo engine.",
+    });
+  });
+
+  it("says so when the browser is too old for the engine", async () => {
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => makeMockBundle(),
+      importWasm: async () => ({
+        default: async () => {
+          throw new WebAssembly.CompileError("Invalid opcode 0xfd");
+        },
+        WasmRouter: { from_snapshots: vi.fn() },
+      }),
+    });
+    const config = { snapshotBaseUrl: "https://r2.example.test/v1" };
+    await handler({ type: "INIT", requestId: 31, config });
+    expect(messages[0]).toMatchObject({
+      engineSource: "demo",
+      notice: OLD_BROWSER_NOTICE,
     });
   });
 

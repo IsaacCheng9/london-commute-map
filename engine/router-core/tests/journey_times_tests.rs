@@ -752,7 +752,7 @@ fn delays_count_in_full_when_arrivals_are_hours_apart() {
         [early, late].map(|stop| day[usize::from(stop)])
     };
     assert_eq!(times([0, 0]), [10, 16]);
-    assert_eq!(times([7, 45]), [17, 61]);
+    assert_eq!(times([7, 49]), [17, 65]);
     // Nobody waits for a train that arrives more than 45 minutes after noon.
     assert_eq!(times([30, 50]), [40, UNREACHABLE]);
 }

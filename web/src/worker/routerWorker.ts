@@ -17,6 +17,7 @@ import {
   hasWay,
   hubToPinInput,
   isHomebound,
+  OLD_BROWSER_NOTICE,
   resolveCommuteTimes,
   type AreaRoutes,
   type AreaRoutesRequest,
@@ -212,11 +213,15 @@ export function createRouterWorkerHandler(
       };
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
+      // Browsers from before SIMD can't compile the engine.
+      const isOldBrowser = error instanceof WebAssembly.CompileError;
       return {
         source: "demo",
         railEngine: null,
         hasBuses: false,
-        notice: `Remote WASM snapshots unavailable (${detail}); running built-in London demo engine.`,
+        notice: isOldBrowser
+          ? OLD_BROWSER_NOTICE
+          : `Remote WASM snapshots unavailable (${detail}); running built-in London demo engine.`,
       };
     }
   }

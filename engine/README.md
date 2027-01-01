@@ -147,7 +147,7 @@ Two older versions can still be read, with `0` for what they lack: `version = 2`
 cargo clippy -p router-wasm --target wasm32-unknown-unknown -- -D warnings
 ```
 
-[`.cargo/config.toml`](../.cargo/config.toml) makes the browser version use SIMD, which works on 16 numbers at once. Chrome and Firefox have had it since 2021 and Safari since 16.4, from 2023. An older browser can't start the engine, so it shows the demo. Cargo finds that file only when run from inside the repository, and ignores it if `RUSTFLAGS` is set. Without it, the results are the same but take about twice as long as before days were timed together.
+[`.cargo/config.toml`](../.cargo/config.toml) makes the browser version use SIMD, which works on 16 numbers at once. Chrome and Firefox have had it since 2021 and Safari since 16.4, from 2023. An older browser can't start the engine, so it shows the demo. Cargo finds that file only when run from inside the repository, and ignores it if `RUSTFLAGS` is set. The build then fails, as the engine would be several times slower.
 
 If a change alters journey times on purpose, [accept the new times](../docs/hosting.md#7-journey-times-against-tfl) in the same pull request, or the monthly comparison with TfL fails.
 
