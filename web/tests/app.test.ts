@@ -7295,7 +7295,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el(".inspector-card__compare").textContent).toBe("\u2713 Compare");
     expect(window.location.search).toContain(`cmp=${h3Index}`);
 
-    // Clicking Pinned in the inspector unpins Hatfield.
+    // Pressing it again takes the area out of Compare.
     el(".inspector-card__compare").click();
     expect(el(".inspector-card__compare").textContent).toBe("+ Compare");
     expect(el("#comparison-panel").hidden).toBe(true);
