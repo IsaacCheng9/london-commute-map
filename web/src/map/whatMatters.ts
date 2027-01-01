@@ -30,10 +30,46 @@ export interface WhatMattersRanking {
 }
 
 /**
+ * Keep the last ranking with the inputs that made it. The app asks again on
+ * every redraw of its panels, and the shortlist builds lean on this answer's
+ * identity to know that nothing has changed, so the same inputs give back the
+ * same object.
+ */
+let lastRanking:
+  | {
+      readonly key: readonly unknown[];
+      readonly ranking: WhatMattersRanking | null;
+    }
+  | undefined;
+
+/** Return whether two cache keys hold the same values in the same order. */
+export function sameCacheKey(
+  a: readonly unknown[],
+  b: readonly unknown[],
+): boolean {
+  return a.length === b.length && a.every((kept, at) => Object.is(kept, b[at]));
+}
+
+/**
  * Compare areas on the things that matter to someone. Return null if nothing
  * is ticked that the map's data can answer, so that Best match stays as it is.
  */
 export function rankWhatMatters(
+  figures: AreaFigures | null | undefined,
+  matters: readonly AspectKey[],
+  school: SchoolKey,
+): WhatMattersRanking | null {
+  const key = [figures, matters, school];
+  const last = lastRanking;
+  if (last && sameCacheKey(last.key, key)) {
+    return last.ranking;
+  }
+  const ranking = computeWhatMattersRanking(figures, matters, school);
+  lastRanking = { key, ranking };
+  return ranking;
+}
+
+function computeWhatMattersRanking(
   figures: AreaFigures | null | undefined,
   matters: readonly AspectKey[],
   school: SchoolKey,

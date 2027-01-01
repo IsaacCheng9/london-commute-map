@@ -8,6 +8,7 @@ import { notes } from "../src/ui/figureInfo";
 import type { ShortlistPanelViewState } from "../src/ui/topAreas/panel";
 import {
   buildTopAreasShortlist,
+  type BuildTopAreasShortlistOptions,
   type ShortlistArea,
   type ShortlistSortBy,
 } from "../src/ui/topAreas/ranking";
@@ -2673,4 +2674,168 @@ it.each([
       ?.getAttribute("aria-description"),
   ).toBe(note);
   panel.dispose();
+});
+
+describe("buildTopAreasShortlist cache", () => {
+  const baseOptions: BuildTopAreasShortlistOptions = {
+    mode: "p90",
+    maxCutoffMins: 60,
+    maxRentGbp: null,
+    rentBedrooms: "1bed",
+    sortBy: "rent",
+  };
+
+  /** Two stations with a cheap hex each, so the list is never empty. */
+  function makeCells(cheapAt = "ilford"): HexCommuteCell[] {
+    return [
+      makeCell(51.558, 0.068, {
+        bestStationId: "ilford",
+        bestStationName: "Ilford",
+        medianRent1BedGbp: cheapAt === "ilford" ? 1200 : 1800,
+        crimeRatePer1k: 12,
+      }),
+      makeCell(51.465, -0.135, {
+        bestStationId: "brixton",
+        bestStationName: "Brixton",
+        medianRent1BedGbp: cheapAt === "brixton" ? 1200 : 1800,
+        crimeRatePer1k: 12,
+      }),
+    ];
+  }
+
+  /** Build a fully populated baseline and a single-field change for each option. */
+  function makeOptionChangeCases(cells: readonly HexCommuteCell[]) {
+    const baseline: Required<BuildTopAreasShortlistOptions> = {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: 2000,
+      rentBedrooms: "1bed",
+      maxCrimePer1k: 20,
+      hasCrime: true,
+      sortBy: "rent",
+      weights: { ...DEFAULT_SHORTLIST_WEIGHTS },
+      whatMatters: {
+        label: "Quiet streets",
+        blend: (score) => score,
+        explain: () => "50 dB",
+      },
+      limit: 8,
+      allowedAreas: new Set(cells.map(({ h3Index }) => h3Index)),
+      areaTotals: new Map(cells.map(({ h3Index }) => [h3Index, 1800])),
+      upTo: new Set([cells[0]!.h3Index]),
+      nearStations: {
+        byStation: new Map(),
+        southBank: new Set(),
+      },
+    };
+    const changes = {
+      mode: "p50",
+      maxCutoffMins: 30,
+      maxRentGbp: 1500,
+      rentBedrooms: "2bed",
+      maxCrimePer1k: 10,
+      hasCrime: false,
+      sortBy: "commute",
+      weights: { ...baseline.weights },
+      whatMatters: { ...baseline.whatMatters! },
+      limit: 4,
+      allowedAreas: new Set(baseline.allowedAreas),
+      areaTotals: new Map(baseline.areaTotals),
+      upTo: new Set(baseline.upTo),
+      nearStations: {
+        byStation: new Map(baseline.nearStations.byStation),
+        southBank: new Set(baseline.nearStations.southBank),
+      },
+    } satisfies {
+      readonly [K in keyof BuildTopAreasShortlistOptions]-?: BuildTopAreasShortlistOptions[K];
+    };
+    return { baseline, changes };
+  }
+
+  const allOptionFields = Object.keys(
+    makeOptionChangeCases(makeCells()).changes,
+  ) as (keyof BuildTopAreasShortlistOptions)[];
+
+  it("keeps the same answer while nothing it reads changes", () => {
+    const cells = makeCells();
+    const first = buildTopAreasShortlist(cells, baseOptions);
+    // A fresh options object, but every value and object is the one kept.
+    expect(buildTopAreasShortlist(cells, { ...baseOptions })).toBe(first);
+    expect(first.map(({ stationId }) => stationId)).toEqual(["ilford", "brixton"]);
+  });
+
+  it("rebuilds when the cells are replaced, even with the same contents", () => {
+    const first = buildTopAreasShortlist(makeCells(), baseOptions);
+    const again = buildTopAreasShortlist(makeCells(), baseOptions);
+    expect(again).not.toBe(first);
+    expect(again.map(({ stationId }) => stationId)).toEqual(["ilford", "brixton"]);
+  });
+
+  it("rebuilds when the cells array is replaced", () => {
+    const cells = makeCells();
+    const first = buildTopAreasShortlist(cells, baseOptions);
+    const second = buildTopAreasShortlist(makeCells("brixton"), baseOptions);
+    expect(second).not.toBe(first);
+    expect(second.map(({ stationId }) => stationId)).toEqual(["brixton", "ilford"]);
+  });
+
+  it.each(allOptionFields)("rebuilds when option %s changes", (field) => {
+    const cells = makeCells();
+    const { baseline, changes } = makeOptionChangeCases(cells);
+    const primed = buildTopAreasShortlist(cells, baseline);
+    expect(buildTopAreasShortlist(cells, { ...baseline })).toBe(primed);
+    expect(
+      buildTopAreasShortlist(cells, { ...baseline, [field]: changes[field] }),
+    ).not.toBe(primed);
+  });
+
+  it("keeps both total and rent shortlists warm across alternating redraws", () => {
+    const cells = makeCells();
+    const totalOptions: BuildTopAreasShortlistOptions = {
+      ...baseOptions,
+      sortBy: "total",
+      areaTotals: null,
+    };
+    const rentOptions: BuildTopAreasShortlistOptions = {
+      ...baseOptions,
+      sortBy: "rent",
+      areaTotals: null,
+    };
+
+    const total = buildTopAreasShortlist(cells, totalOptions);
+    const rent = buildTopAreasShortlist(cells, rentOptions);
+    expect(total).toEqual([]);
+    expect(rent.map(({ stationId }) => stationId)).toEqual([
+      "ilford",
+      "brixton",
+    ]);
+
+    // Alternating redraws (panel asks for total, explainEmpty checks rent)
+    // hit cache for both without evicting each other.
+    expect(buildTopAreasShortlist(cells, { ...totalOptions })).toBe(total);
+    expect(buildTopAreasShortlist(cells, { ...rentOptions })).toBe(rent);
+    expect(buildTopAreasShortlist(cells, { ...totalOptions })).toBe(total);
+
+    // A third distinct query evicts the least recently used entry (rent),
+    // while keeping the most recently used entry (total) warm.
+    buildTopAreasShortlist(cells, { ...baseOptions, sortBy: "commute" });
+    expect(buildTopAreasShortlist(cells, { ...totalOptions })).toBe(total);
+    expect(buildTopAreasShortlist(cells, { ...rentOptions })).not.toBe(rent);
+  });
+
+  it("rebuilds when an option object is replaced with an equal one", () => {
+    const cells = makeCells();
+    const allowed = new Set(cells.map(({ h3Index }) => h3Index));
+    const kept = buildTopAreasShortlist(cells, {
+      ...baseOptions,
+      allowedAreas: allowed,
+    });
+    expect(buildTopAreasShortlist(cells, { ...baseOptions, allowedAreas: allowed })).toBe(kept);
+    expect(
+      buildTopAreasShortlist(cells, {
+        ...baseOptions,
+        allowedAreas: new Set(allowed),
+      }),
+    ).not.toBe(kept);
+  });
 });
