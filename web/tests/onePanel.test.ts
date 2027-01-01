@@ -2214,6 +2214,19 @@ it("passes over a comparison that has since been emptied", async () => {
   expect([shown(), steps()]).toEqual(["", 1]);
 });
 
+it("changes something even where the emptied comparison was under the same area", async () => {
+  compact = false;
+  await open(`?cmp=${surbiton}`);
+  await pressOn(".comparison-toggle");
+  await clickArea(surbiton);
+  await openList();
+  expect(await pressOn(".shortlist-drawer__close")).toBe("surbiton");
+  await pressOn(".inspector-card__compare");
+  window.history.back();
+  for (let i = 0; i < 4; i += 1) await finishGoingBack();
+  expect(shown()).not.toBe("surbiton");
+});
+
 it.each([
   ["moves to the list's button when Back closes it from inside", true],
   ["stays put when Back closes the list from outside", false],

@@ -140,6 +140,10 @@ export function createBackSteps({
   function onPopState({ state: entry }: PopStateEvent): void {
     steps = entry?.steps ?? [MAP_ALONE];
     const step = steps.at(-1)!;
+    const isEmptied = step.panel === "compare" && countCompared() === 0;
+    const isOpenAlready =
+      steps.length > 1 &&
+      isSame(getStep(), isEmptied ? { ...step, panel: null } : step);
     const isGone =
       step.area !== null &&
       !state.loading &&
@@ -148,8 +152,9 @@ export function createBackSteps({
       isMoving = false;
       if (steps.length > 1) steps = [...steps.slice(0, -1), getStep()];
     }
-    // Skip an area that new settings have taken off the map.
-    else if (isGone) return window.history.back();
+    // Skip an area that new settings have taken off the map, and a step that
+    // would change nothing because its comparison has since been emptied.
+    else if (isGone || isOpenAlready) return window.history.back();
     else show(step);
     save(steps);
     // Something may have opened while the browser was on its way.
