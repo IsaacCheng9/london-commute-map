@@ -1049,6 +1049,13 @@ body {
   white-space: normal;
 }
 
+/* Set the second of two workplaces apart from the last row of the first. */
+:is([data-section="journey"], [data-section="backups"])
+  .inspector-section
+  + .inspector-section {
+  margin-top: 8px;
+}
+
 /* Ways to Go If a Line Stops */
 .backup {
   padding-top: 6px;
@@ -6917,6 +6924,10 @@ select:focus-visible {
 
       > :not(.fold__info) + * {
         margin-top: 8px;
+      }
+
+      > .inspector-section + .inspector-section {
+        margin-top: 16px;
       }
     }
   }
