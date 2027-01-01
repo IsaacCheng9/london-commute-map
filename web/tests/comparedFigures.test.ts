@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { compareFigures } from "../src/worker/comparedFigures";
+import {
+  compareFigures,
+  warmComparedFigures,
+} from "../src/worker/comparedFigures";
 import { ASPECTS } from "../src/map/areaAspects";
 import { SCALES, findStep, type FigureScale } from "../src/map/figureScales";
 import { rateAir } from "../src/ui/figureInfo";
@@ -163,5 +166,40 @@ describe("comparing a figure with the rest of the map", () => {
       compareFigures(areas as unknown as NeighbourhoodSnapshot, area, []).green
         ?.matchesPct;
     expect([0, 1, 2, 9].map(match)).toEqual([100, 50, undefined, undefined]);
+  });
+
+  it("warms every column tally, even where the first area is unknown", () => {
+    const countReads = (raw: Uint8Array) => {
+      let reads = 0;
+      const column = new Proxy(raw, {
+        get(target, prop) {
+          if (typeof prop === "string" && /^\d+$/.test(prop)) reads += 1;
+          return Reflect.get(target, prop, target);
+        },
+      });
+      return {
+        column,
+        get reads() {
+          return reads;
+        },
+        reset() {
+          reads = 0;
+        },
+      };
+    };
+    const noise = countReads(Uint8Array.of(255, 60, 50, 40, 55));
+    const school = countReads(Uint8Array.of(255, 10, 5, 15, 20));
+    const areas = { noiseDb: noise.column } as unknown as NeighbourhoodSnapshot;
+    const schools = [["good_any", school.column]] as const;
+    warmComparedFigures(areas, schools);
+    expect(noise.reads).toBe(5);
+    expect(school.reads).toBe(5);
+    noise.reset();
+    school.reset();
+    const compared = compareFigures(areas, 1, schools);
+    expect(compared.noise?.matchesPct).toBe(25);
+    expect(compared.good_any?.matchesPct).toBe(80);
+    expect(noise.reads).toBe(1);
+    expect(school.reads).toBe(1);
   });
 });

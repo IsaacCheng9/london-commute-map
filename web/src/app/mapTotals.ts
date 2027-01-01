@@ -1,5 +1,10 @@
 /** Work out each area's total cost and which areas to draw, and draw them. */
-import { isAspect, readAspect } from "../map/areaAspects";
+import {
+  ASPECT_KEYS,
+  isAspect,
+  rankAspect,
+  readAspect,
+} from "../map/areaAspects";
 import { findAllowedAreas, lacksTotals } from "../map/areaLimits";
 import { buildHexProperties } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
@@ -9,8 +14,10 @@ import { getAreaTotals } from "../ui/monthlyCost";
 import type { ShortlistPanel } from "../ui/topAreas/panel";
 import {
   findSchoolKey,
+  type AreaFigures,
   type AreaTravel,
   type ReliabilityMode,
+  type SchoolKey,
 } from "../worker/types";
 import {
   SupersededRequestError,
@@ -68,6 +75,9 @@ export function createMapTotals({
   let isOutlined = false;
   let oldTotalsTimer: number | undefined;
   let travelSeq = 0;
+  /** The figures whose aspect ranks were warmed, so first areas open warm. */
+  let warmedRanks: { figures: AreaFigures; schoolKey: SchoolKey } | undefined;
+  let cancelWarmRanks: (() => void) | undefined;
   /** The latest prices asked for, which the map and open details share. */
   let asked:
     | { key: string; cells: AppState["cells"]; answer: Promise<AreaTravel> }
@@ -101,6 +111,74 @@ export function createMapTotals({
         state.schoolKey,
         areaTotals,
       );
+    }
+    if (!areaFigures || (warmedRanks && warmedRanks.figures !== areaFigures)) {
+      cancelWarm();
+      warmedRanks = undefined;
+    }
+    if ("schoolKey" in patch && areaFigures) {
+      scheduleWarmRanks();
+    }
+  }
+
+  /** Cancel any queued aspect-rank warm callback. */
+  function cancelWarm(): void {
+    cancelWarmRanks?.();
+    cancelWarmRanks = undefined;
+  }
+
+  /**
+   * Warm aspect ranks off the click path so describeArea finds every aspect
+   * cached when the first area opens.
+   */
+  function scheduleWarmRanks(): void {
+    const { areaFigures, schoolKey } = state;
+    if (!areaFigures) {
+      cancelWarm();
+      warmedRanks = undefined;
+      return;
+    }
+    if (
+      warmedRanks?.figures === areaFigures &&
+      warmedRanks.schoolKey === schoolKey
+    ) {
+      return;
+    }
+    cancelWarm();
+    warmedRanks = { figures: areaFigures, schoolKey };
+    let cancelled = false;
+    const warm = () => {
+      if (
+        cancelled ||
+        state.areaFigures !== areaFigures ||
+        state.schoolKey !== schoolKey ||
+        warmedRanks?.figures !== areaFigures ||
+        warmedRanks.schoolKey !== schoolKey
+      ) {
+        if (
+          warmedRanks?.figures === areaFigures &&
+          warmedRanks.schoolKey === schoolKey
+        ) {
+          warmedRanks = undefined;
+          cancelWarmRanks = undefined;
+        }
+        return;
+      }
+      cancelWarmRanks = undefined;
+      for (const key of ASPECT_KEYS) rankAspect(areaFigures, key, schoolKey);
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(warm, { timeout: 150 });
+      cancelWarmRanks = () => {
+        cancelled = true;
+        window.cancelIdleCallback(id);
+      };
+    } else {
+      const id = window.setTimeout(warm, 0);
+      cancelWarmRanks = () => {
+        cancelled = true;
+        window.clearTimeout(id);
+      };
     }
   }
 
@@ -223,6 +301,7 @@ export function createMapTotals({
     window.clearTimeout(oldTotalsTimer);
     oldTotalsTimer = undefined;
     const { areaFigures, overlayMode, schoolKey } = state;
+    scheduleWarmRanks();
     const hexes = buildHexProperties(awaitsExtras() ? [] : state.cells, {
       mode: state.mode,
       maxCutoffMins: state.maxCutoffMins,

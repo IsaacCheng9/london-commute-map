@@ -8496,6 +8496,106 @@ describe("routerWorker message handler", () => {
     expect(explain(homeHex, {})).not.toHaveProperty("greenSpacePct");
   });
 
+  it("warms neighbourhood column tallies at WasmEngine setup so explainHex does not recount them", () => {
+    const hexes = [first, second, farringdonHex, walkAlternativeHex];
+    const rawPark = Uint8Array.of(4, 10, 15, 20);
+    let reads = 0;
+    const parkWalkMins = new Proxy(rawPark, {
+      get(target, prop) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) reads += 1;
+        return Reflect.get(target, prop, target);
+      },
+    });
+    const bundle: RemoteSnapshotBundle = {
+      ...makeMockBundle(),
+      walks: {
+        header: {
+          magic: "LCMW",
+          version: 1,
+          flags: 0,
+          numHexes: hexes.length,
+          numStations: 2,
+          numEdges: hexes.length,
+        },
+        hexH3Indices: hexes,
+        stationEdgeOffsets: new Uint32Array([0, 2, hexes.length]),
+        edgeHexIds: new Uint16Array([0, 1, 2, 3]),
+        edgeWalkMins: new Uint8Array([4, 5, 6, 7]),
+      },
+      neighbourhood: {
+        header: {
+          magic: "LCMN",
+          version: 2,
+          flags: 0,
+          numHexes: hexes.length,
+          stringTableBytes: 22,
+        },
+        hexH3Indices: hexes,
+        boroughNameIdx: new Uint16Array(hexes.length).fill(2),
+        outcodeIdx: new Uint16Array(hexes.length).fill(1),
+        councilTaxBandDGbp: new Uint16Array(hexes.length).fill(1015),
+        parkWalkMins,
+        supermarketWalkMins: new Uint8Array(hexes.length).fill(2),
+        gymWalkMins: new Uint8Array(hexes.length).fill(6),
+        gigabitPct: new Uint8Array(hexes.length).fill(92),
+        medianDownloadMbps: new Uint16Array(hexes.length),
+        no2Ugm3X10: new Uint16Array(hexes.length).fill(224),
+        pm25Ugm3X10: new Uint16Array(hexes.length).fill(98),
+        stringTable: ["", "SW11", "Wandsworth"],
+      },
+    };
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => hexes.length,
+      stop_name: (id: number) =>
+        ["King's Cross St. Pancras", "Canary Wharf"][id],
+      load_walks: vi.fn(),
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from(hexes.map((h) => BigInt(`0x${h}`))),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: hexes.length,
+        scheduled_mins: [20, 22, 24, 26],
+        p50_mins: [22, 24, 26, 28],
+        p90_mins: [28, 30, 32, 34],
+      })),
+      explain_hex_with_access: vi.fn((id: number) => ({
+        hex_index: BigInt(id),
+        h3_index: BigInt(`0x${hexes[id]!}`),
+        best_station_name: "Victoria",
+        walk_mins: 5,
+        scheduled_mins: 20,
+        p50_mins: 22,
+        p90_mins: 28,
+        legs: [],
+      })),
+    };
+    const wasmEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+    expect(reads).toBe(rawPark.length);
+
+    reads = 0;
+    const pinA = hubToPinInput(getOfficeHub("kings_cross"));
+    const explained = wasmEngine.explainHex(
+      second,
+      "p90",
+      "morning",
+      pinA,
+      null,
+    );
+    expect(explained.neighbourhood?.parkWalkMins).toBe(10);
+    expect(explained.neighbourhood?.compared?.park?.matchesPct).toBe(75);
+    // Once for the summary figure and once for the cached comparison lookup.
+    expect(reads).toBe(2);
+  });
+
   it("gives demo areas consistent school choices, some without a match", () => {
     const demo = new LondonDemoEngine();
     const pinA = hubToPinInput(getOfficeHub("kings_cross"));

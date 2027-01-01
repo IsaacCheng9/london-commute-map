@@ -118,6 +118,20 @@ describe("rankAspect", () => {
     );
   });
 
+  it("finds a warm rank without counting again", () => {
+    // A fresh figures object, as the answers are kept per set of figures.
+    const warm: AreaFigures = { ...figures, h3Indexes: [...figures.h3Indexes] };
+    const find = vi.spyOn(ASPECTS.quiet, "find");
+    try {
+      const first = rankAspect(warm, "quiet", "good_any");
+      const again = rankAspect(warm, "quiet", "good_any");
+      expect(find).toHaveBeenCalledTimes(1);
+      expect(again).toBe(first);
+    } finally {
+      find.mockRestore();
+    }
+  });
+
   it("has every aspect in the demo", () => {
     const demo = new LondonDemoEngine().getAreaFigures();
     for (const key of ASPECT_KEYS) {

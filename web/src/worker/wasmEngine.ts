@@ -8,7 +8,7 @@ import {
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
 import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
-import { compareFigures } from "./comparedFigures";
+import { compareFigures, warmComparedFigures } from "./comparedFigures";
 import { nameService, splitStop } from "./services";
 import {
   findAreaPlaces,
@@ -786,6 +786,9 @@ export class WasmEngine {
       this.rentTrends = snapshots.manifest?.rentTrends;
     }
     this.schoolColumns = answerableSchoolColumns(snapshots.neighbourhood);
+    // Warm the compared-figure tallies for every neighbourhood column so the
+    // WeakMap cache is ready before the first area opens.
+    if (areas) warmComparedFigures(areas, this.schoolColumns);
     // A blank means none nearby only in data built from the NHS list. Older
     // data missed hospitals outside its street map of London. Leave out GPs,
     // as the build drops branch surgeries it cannot confirm.
