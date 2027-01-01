@@ -1881,9 +1881,11 @@ it("offers to expand at the width that the stylesheet has room for", async () =>
   expect(block).toMatch(
     /\.expanded-panel \{ right: calc\(54px \+ [^;]+; width: min\( 1400px, 100vw - 442px - clamp\(120px, 8vw, 200px\) - env\(safe-area-inset-left, 0px\) - env\(safe-area-inset-right, 0px\) \);/,
   );
+  // A notice shows above it, such as one saying that the figures are made up.
   expect(block).toContain(
-    ".app-shell:has(> .expanded-panel) .map-top-pills { display: none; }",
+    ".app-shell:has(.map-notice) > .expanded-panel { --notice-room: 48px; }",
   );
+  expect(block).toContain("margin-top: var(--notice-room, 0px);");
   const source = await import("../src/ui/expandButton");
   expect(source.EXPAND_QUERY).toBe(EXPAND_QUERY);
 });
