@@ -5,14 +5,7 @@
  */
 import { cellToLatLng } from "h3-js";
 import { OFFICE_HUBS, type HexCommuteCell } from "../../worker/types";
-import {
-  FIT,
-  normalizeQuery,
-  scoreMisspelling,
-  scoreName,
-  simplify,
-  type TypedName,
-} from "./stationNames";
+import { FIT, normalizeQuery, readTypedName, scoreName } from "./stationNames";
 
 export type PlaceSource = "hub" | "station" | "postcode" | "outcode" | "area";
 
@@ -334,28 +327,23 @@ export function matchLocalPlaces(
   query: string,
   localPlaces: readonly LocalPlace[],
 ): LocalMatches {
-  const typed = { written: normalizeQuery(query), simplified: simplify(query) };
+  const typed = readTypedName(query);
   if (!typed.written) return { places: [], isClear: false, isLikely: false };
 
-  const rank = (score: typeof scoreName) =>
-    localPlaces
-      .map((place) => {
-        const { label, aliases = [], source } = place;
-        // Put an office area before its station, unless the station was named.
-        const fit = Math.min(
-          score(typed, label),
-          ...aliases.map((alias) => score(typed, alias) + 0.3),
-        );
-        return { place, fit: source === "hub" ? fit : fit + 0.2 };
-      })
-      .filter(({ fit }) => fit < Infinity)
-      .sort(
-        (a, b) =>
-          a.fit - b.fit || a.place.label.localeCompare(b.place.label),
+  const matches = localPlaces
+    .map((place) => {
+      const { label, aliases = [], source } = place;
+      // Put an office area before its station, unless the station was named.
+      const fit = Math.min(
+        scoreName(typed, label),
+        ...aliases.map((alias) => scoreName(typed, alias) + 0.3),
       );
-  let matches = rank(scoreName);
-  // Try other spellings only if nothing matches, as they take longer.
-  if (matches.length === 0) matches = rank(scoreMisspelling);
+      return { place, fit: source === "hub" ? fit : fit + 0.2 };
+    })
+    .filter(({ fit }) => fit < Infinity)
+    .sort(
+      (a, b) => a.fit - b.fit || a.place.label.localeCompare(b.place.label),
+    );
 
   return {
     places: matches.slice(0, MAX_LOCAL_RESULTS).map(({ place }) => ({
@@ -368,32 +356,41 @@ export function matchLocalPlaces(
       source: place.source,
       hubId: place.hubId,
     })),
-    isClear: isClearMatch(typed, matches),
+    isClear: isClearMatch(matches),
     isLikely: matches.some(({ fit }) => Math.floor(fit) !== FIT.inside),
   };
 }
 
-// Streets that are better known than the small stop so named.
-const BETTER_KNOWN_STREET =
-  /^((abbey|avenue) road|(church|george|park|wood) street)$/;
+// Small stops that share their name with a better-known street.
+const BETTER_KNOWN_STREETS = new Set([
+  "Abbey Road",
+  "Avenue Road",
+  "Blackhorse Lane",
+  "Church Street",
+  "Coombe Lane",
+  "George Street",
+  "Harrington Road",
+  "Park Street",
+  "Wood Street",
+]);
 
 /**
- * Take a whole name, or the only one that is unfinished or has a slip in it,
- * but ask about anything else. 'Imperial' could be a college, not a wharf.
+ * Take only a whole name, and ask about the rest. 'Barker Street' is a real
+ * street, as well as a slip for Baker Street.
  */
 function isClearMatch(
-  { simplified: typed }: TypedName,
   matches: readonly { readonly place: LocalPlace; readonly fit: number }[],
 ): boolean {
   const [first, ...others] = matches;
-  if (!first || BETTER_KNOWN_STREET.test(typed)) return false;
+  if (!first || BETTER_KNOWN_STREETS.has(first.place.label)) return false;
   const fit = Math.floor(first.fit);
-  if (fit === FIT.exact) return true;
-  // 'Banks' is more likely to be a slip than the start of Bankside Pier.
-  const isStart = fit === FIT.unfinished && !first.place.label.endsWith(" Pier");
-  if ((!isStart && fit !== FIT.misspelt) || typed.length < 3) return false;
-  // An office area only uses the station, rather than being named after it.
-  return others.every(({ place }) => place.source === "hub");
+  if (fit > FIT.sameName) return false;
+  return others.every(
+    (other) =>
+      Math.floor(other.fit) > fit ||
+      // An office area only uses the station, rather than being named after it.
+      other.place.source === "hub",
+  );
 }
 
 export function isRemotePlace(place: SearchPlace): boolean {

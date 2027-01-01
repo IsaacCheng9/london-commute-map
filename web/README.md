@@ -119,7 +119,7 @@ The page calls the three kinds of day `Scheduled`, `Typical day` and `Bad day`. 
 
 - Each of the seven office buttons stands for one station, such as Tottenham Court Road for Soho. Times stop at that station until you choose a `Walk from station to office` of 1 to 30 minutes, which then counts both ways and everywhere.
 - A searched or dropped workplace uses whichever station within a 30-minute walk, or bus stop within 15, makes the journey shortest. Different homes can therefore use different stations. This also means that a button and a nearby address can differ.
-- Enter or `Show the map` takes a station that is clearly the one typed, including short forms, one wrong, missing or swapped letter, or extra words, such as `Faringdon station`. It asks `Which one?` if several fit, as `Clapham` does, or if the word is only part of a name, such as `Imperial`. A few small stops share a better-known street's name, such as Abbey Road, so it asks about those too.
+- Enter or `Show the map` takes a station whose whole name was typed, with or without short forms or extra words, such as `Old St` or `Farringdon tube station`. It asks `Which one?` about anything else that fits, such as part of a name or a misspelling, as `Barker Street` is a real street as well as a slip for Baker Street. A few small stops share a better-known street's name, such as Abbey Road, so it asks about those too.
 - Anything else is looked up online, and the only answer is taken. The stations arrive with the first map, so an earlier press waits for them.
 - Walking all the way from home to an office button goes to its station first and then adds the office walk, because the map doesn't know which side of the station the office is on.
 

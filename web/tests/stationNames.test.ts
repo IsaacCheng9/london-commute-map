@@ -7,11 +7,14 @@ import {
 
 const STATIONS = [
   "Abbey Road",
+  "Baker Street",
+  "Bank DLR",
   "Bankside Pier",
   "Battersea Power Station",
   "Bethnal Green",
   "Bethnal Green Rail",
   "Bond Street",
+  "Canary Wharf (Elizabeth line)",
   "Canary Wharf DLR",
   "Clapham Common",
   "Clapham Junction",
@@ -57,17 +60,13 @@ describe("matching what someone typed to a station", () => {
     ["farringdon station", "Farringdon"],
     ["Farringdon tube", "Farringdon"],
     ["Farringdon train station", "Farringdon"],
-    ["Bethnal Green Rail", "Bethnal Green Rail"],
-    ["Bond Stree", "Bond Street"],
-    ["Battersea Power Sta", "Battersea Power Station"],
+    // These words tell two stations apart.
+    ["Bethnal Green Rail station", "Bethnal Green Rail"],
+    ["Canary Wharf DLR", "Canary Wharf DLR"],
+    ["Bank DLR", "Bank DLR"],
+    ["Bank DLR station", "Bank DLR"],
     ["Old St", "Old Street"],
     ["Leicester Sq", "Leicester Square"],
-    ["Farringdo", "Farringdon"],
-    ["Faringdon", "Farringdon"],
-    ["Padington", "Paddington"],
-    ["Totenham Court Road", "Tottenham Court Road"],
-    ["Paddnigton", "Paddington"],
-    ["Oxford Circ", "Oxford Circus"],
     ["Tottenham Ct Rd", "Tottenham Court Road"],
     ["Clapham Jct", "Clapham Junction"],
     ["Saint Pauls", "St. Paul's"],
@@ -95,24 +94,35 @@ describe("matching what someone typed to a station", () => {
         "Hammersmith (H&C and Circle Lines)",
       ],
     ],
-    // Whole words that are only part of a name could be another place.
+    // Dropping 'tube' leaves two that fit equally well.
+    ["Bethnal Green tube", ["Bethnal Green", "Bethnal Green Rail"]],
+    // Words that are only part of a name could be another place.
     ["Imperial", ["Imperial Wharf"]],
     ["Milford", ["Milford (Surrey)"]],
-    // One letter short of either.
-    ["Kenington", ["Kennington", "Kensington (Olympia)"]],
-    // The street is better known than the small stop.
-    ["Abbey Road", ["Abbey Road"]],
-    ["Park Street", ["Park Street"]],
-    ["Wood Street", ["Wood Street"]],
-    // It could be a slip for Bank, or two stations.
-    ["Banks", ["Bankside Pier"]],
+    ["Battersea Power Sta", ["Battersea Power Station"]],
+    ["Banks", ["Bankside Pier", "Bank", "Bank DLR"]],
     ["Stratfor", ["Stratford", "Stratford International"]],
     ["Fa", ["Farringdon", "Mayfair"]],
+    // One letter was missed, added, changed or swapped.
+    ["Faringdon", ["Farringdon"]],
+    ["Totenham Court Road", ["Tottenham Court Road", "Soho"]],
+    ["Paddnigton", ["Paddington"]],
+    ["Kenington", ["Kennington", "Kensington (Olympia)"]],
+    // These are real streets.
+    ["Barker Street", ["Baker Street"]],
+    ["Boyd Street", ["Bond Street"]],
+    // The street is better known than the small stop.
+    ["Abbey Road", ["Abbey Road"]],
+    ["Abby Road", ["Abbey Road"]],
+    ["London Abbey Road", ["Abbey Road"]],
+    ["Park Street", ["Park Street"]],
+    ["Wood Stree", ["Wood Street"]],
+    ["London Wood Street station", ["Wood Street"]],
   ])("offers what '%s' could be without taking one", (typed, labels) => {
     expect(match(typed)).toEqual({ isClear: false, labels });
   });
 
-  it.each(["Google", "25 Shoe Lane", "Sloane Street", "   "])(
+  it.each(["Google", "25 Shoe Lane", "Pond Street", "tube", "   "])(
     "finds no station in '%s'",
     (typed) => expect(match(typed).labels).toEqual([]),
   );

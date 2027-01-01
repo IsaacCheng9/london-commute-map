@@ -15,23 +15,27 @@ const SHORT_FORMS = new Map([
   ["x", "cross"],
 ]);
 
-// Words that people add to a station's name.
-const EXTRA_WORDS =
-  /\b(station|stn|tube|underground|overground|dlr|train|rail|railway)\b/g;
+// People add these to a name, but they also tell Bank DLR from Bank.
+const KIND_WORDS = /\b(tube|underground|overground|dlr|train|rail|railway)\b/g;
 
 /** How well a name fits, from best to worst. */
 export const FIT = {
   exact: 0,
-  /** Whole words at the start, such as 'Clapham' for 'Clapham Common'. */
-  firstWords: 1,
-  /** Part of a word at the start, as if still typing. */
-  unfinished: 2,
-  laterWord: 3,
-  inside: 4,
-  misspelt: 5,
-  /** All but a note in brackets, as in 'Hammersmith (H&C and Circle Lines)'. */
-  misspeltWithoutNote: 6,
+  /** The same but for 'London' or a word such as 'tube'. */
+  sameName: 1,
+  start: 2,
+  /** One slip away. */
+  misspelt: 3,
+  laterWord: 4,
+  inside: 5,
 } as const;
+
+/** What someone typed, in each way that it is compared. */
+export interface TypedName {
+  readonly written: string;
+  readonly inFull: string;
+  readonly withoutKind: string;
+}
 
 export function normalizeQuery(text: string): string {
   return text
@@ -42,60 +46,59 @@ export function normalizeQuery(text: string): string {
     .trim();
 }
 
-/** What someone typed, as written and with short forms in full. */
-export interface TypedName {
-  readonly written: string;
-  readonly simplified: string;
-}
-
-/** Write a name one way, without words such as 'station'. */
-export function simplify(text: string): string {
-  const words = normalizeQuery(text);
-  return (words.replace(EXTRA_WORDS, " ").trim() || words)
-    .split(/ +/)
+/** Write a name one way, with its short forms in full. */
+function writeInFull(text: string): string {
+  return normalizeQuery(text)
+    .split(" ")
     .map((word) => SHORT_FORMS.get(word) ?? word)
     .join(" ");
 }
 
-/**
- * Score a name against what was typed, or return Infinity if it can't fit. Try
- * both as written first, as 'St' could be the start of 'Station', and Bethnal
- * Green Rail isn't Bethnal Green.
- */
-export function scoreName(query: TypedName, label: string): number {
+const dropKind = (name: string): string =>
+  name.replace(KIND_WORDS, "").replace(/ +/g, " ").trim();
+
+export function readTypedName(query: string): TypedName {
+  const inFull = writeInFull(query.replace(/\s(station|stn)\s*$/i, ""));
+  return {
+    written: normalizeQuery(query),
+    inFull,
+    withoutKind: dropKind(inFull),
+  };
+}
+
+/** Score a name against what was typed, or return Infinity if it can't fit. */
+export function scoreName(typed: TypedName, label: string): number {
+  const { written, inFull, withoutKind } = typed;
+  const asLabelled = normalizeQuery(label);
+  const name = writeInFull(label);
+  if (asLabelled === written || name === inFull) return FIT.exact;
+  const ownName = dropKind(name);
+  if (ownName === withoutKind || `london ${ownName}` === withoutKind) {
+    return FIT.sameName;
+  }
+  const withoutNote = dropKind(writeInFull(label.replace(/ \(.*/, "")));
   return Math.min(
-    scoreText(query.written, normalizeQuery(label)),
-    scoreText(query.simplified, simplify(label)) + 0.1,
+    // 'St' could be the start of 'Station' as well as short for 'Street'.
+    scorePart(written, asLabelled),
+    withoutKind === written ? Infinity : scorePart(withoutKind, ownName),
+    hasOneSlip(withoutKind, withoutNote) ? FIT.misspelt : Infinity,
   );
 }
 
-function scoreText(typed: string, name: string): number {
-  if (name === typed || `london ${name}` === typed) return FIT.exact;
-  if (name.startsWith(`${typed} `)) return FIT.firstWords;
-  if (name.startsWith(typed)) return FIT.unfinished;
-  if (name.includes(` ${typed}`)) return FIT.laterWord;
-  return name.includes(typed) ? FIT.inside : Infinity;
+function scorePart(part: string, name: string): number {
+  if (!part || !name.includes(part)) return Infinity;
+  if (name.startsWith(part)) return FIT.start;
+  return name.includes(` ${part}`) ? FIT.laterWord : FIT.inside;
 }
 
-/** Score a name that may have one slip in it. */
-export function scoreMisspelling(
-  { simplified: typed }: TypedName,
-  label: string,
-): number {
-  // Too many short names are one letter apart.
-  if (typed.length < 5) return Infinity;
-  if (hasOneSlip(typed, simplify(label))) return FIT.misspelt;
-  return hasOneSlip(typed, withoutNote(label))
-    ? FIT.misspeltWithoutNote
-    : Infinity;
-}
-
-const withoutNote = (label: string): string =>
-  simplify(label.replace(/ \(.*/, ""));
-
-/** Return whether one letter was added, missed, changed or swapped. */
+/**
+ * Return whether one letter was added, missed, changed or swapped. Few people
+ * get the first letter wrong, and Pond Street isn't Bond Street. Too many
+ * short names are one letter apart.
+ */
 function hasOneSlip(typed: string, name: string): boolean {
-  let same = 0;
+  if (typed.length < 5 || typed[0] !== name[0]) return false;
+  let same = 1;
   while (same < typed.length && typed[same] === name[same]) same += 1;
   const a = typed.slice(same);
   const b = name.slice(same);
