@@ -136,6 +136,12 @@ export interface RecomputeOptions {
   /** Keep the old map and details up until the new ones are ready. */
   readonly silent?: boolean;
   readonly preservePendingFocus?: boolean;
+  /**
+   * Mark the first map pipelined behind the worker's INIT before its ack.
+   * Port message ordering guarantees the worker finishes INIT before
+   * computing, so the page does not wait for routing readiness first.
+   */
+  readonly initial?: boolean;
 }
 
 export interface AreaDetailsNeeds {

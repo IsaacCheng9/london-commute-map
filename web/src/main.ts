@@ -609,6 +609,7 @@ function bootstrap(): void {
     mapController,
     areaFacts,
     statusPills,
+    isOpeningScreenOpen: placeSearch.isOpeningScreenOpen,
     leaveOpeningScreen: placeSearch.leaveOpeningScreen,
     hideSelected: areaDetails.hideSelected,
     clearUnmatchedSelectedHex: areaDetails.clearUnmatchedSelectedHex,

@@ -339,4 +339,97 @@ describe("RouterWorkerClient", () => {
     port.emit({ type: "AREA_TRAVEL_RESULT", requestId: 2, areaTravel });
     await expect(latest).resolves.toBe(areaTravel);
   });
+
+  it("replays a buffered early isochrone ERROR only after INIT_READY succeeds", async () => {
+    const port = new FakeWorkerPort();
+    const client = new RouterWorkerClient(port);
+    const kingsCross = getOfficeHub("kings_cross");
+    const order: string[] = [];
+
+    const initPromise = client.init({
+      snapshotBaseUrl: "https://r2.example.test/v1",
+    });
+    const isoPromise = client.computeIsochrone({
+      mode: "p90",
+      trip: "morning",
+      pinA: hubToPinInput(kingsCross),
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+    void initPromise.then(() => order.push("init"));
+    void isoPromise.catch((err: unknown) =>
+      order.push(`iso:${err instanceof Error ? err.message : String(err)}`),
+    );
+
+    port.emit({ type: "ERROR", requestId: 2, message: "Isochrone failed" });
+    await Promise.resolve();
+    expect(order).toEqual([]);
+
+    port.emit({ type: "INIT_READY", requestId: 1, engineSource: "wasm" });
+    await expect(initPromise).resolves.toMatchObject({ engineSource: "wasm" });
+    await expect(isoPromise).rejects.toThrow("Isochrone failed");
+    expect(order).toEqual(["init", "iso:Isochrone failed"]);
+  });
+
+  it("discards a buffered early isochrone ERROR with SupersededRequestError when INIT_READY reports failure", async () => {
+    const port = new FakeWorkerPort();
+    const client = new RouterWorkerClient(port);
+    const kingsCross = getOfficeHub("kings_cross");
+    const isoSettled = vi.fn();
+
+    const initPromise = client.init({
+      snapshotBaseUrl: "https://r2.example.test/v1",
+    });
+    const isoPromise = client.computeIsochrone({
+      mode: "p90",
+      trip: "morning",
+      pinA: hubToPinInput(kingsCross),
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+    void isoPromise.catch(isoSettled);
+
+    port.emit({ type: "ERROR", requestId: 2, message: "Isochrone failed" });
+    await Promise.resolve();
+    expect(isoSettled).not.toHaveBeenCalled();
+
+    port.emit({
+      type: "INIT_READY",
+      requestId: 1,
+      engineSource: "demo",
+      failure: "data",
+    });
+    await expect(initPromise).resolves.toMatchObject({
+      engineSource: "demo",
+      failure: "data",
+    });
+    await expect(isoPromise).rejects.toBeInstanceOf(SupersededRequestError);
+  });
+
+  it("discards a buffered early isochrone ERROR with SupersededRequestError when INIT fails with ERROR", async () => {
+    const port = new FakeWorkerPort();
+    const client = new RouterWorkerClient(port);
+    const kingsCross = getOfficeHub("kings_cross");
+    const isoSettled = vi.fn();
+
+    const initPromise = client.init({
+      snapshotBaseUrl: "https://r2.example.test/v1",
+    });
+    const isoPromise = client.computeIsochrone({
+      mode: "p90",
+      trip: "morning",
+      pinA: hubToPinInput(kingsCross),
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+    void isoPromise.catch(isoSettled);
+
+    port.emit({ type: "ERROR", requestId: 2, message: "Isochrone failed" });
+    await Promise.resolve();
+    expect(isoSettled).not.toHaveBeenCalled();
+
+    port.emit({ type: "ERROR", requestId: 1, message: "Init crashed" });
+    await expect(initPromise).rejects.toThrow("Init crashed");
+    await expect(isoPromise).rejects.toBeInstanceOf(SupersededRequestError);
+  });
 });

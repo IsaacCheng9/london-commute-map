@@ -152,6 +152,11 @@ export class RouterWorkerClient {
     { resolve: (ack: InitAck) => void; reject: (err: Error) => void }
   >();
   private readonly isochroneSeq = new LatestWinsSequencer<IsochroneResponse>();
+  /**
+   * Buffer replies for a pipelined first isochrone if they arrive before
+   * INIT_READY settles, so the page applies ack capabilities before map times.
+   */
+  private earlyIsochrones: (WorkerResponse | PackedIsochrone)[] = [];
   private readonly areaTravelSeq = new LatestWinsSequencer<AreaTravel>();
   private readonly explainSeq = new LatestWinsSequencer<HexExplanation>();
   private readonly homeSeq = new LatestWinsSequencer<HexExplanation>();
@@ -387,6 +392,7 @@ export class RouterWorkerClient {
       pending.reject(err);
     }
     this.initPending.clear();
+    this.earlyIsochrones = [];
     this.isochroneSeq.clear(err);
     this.areaTravelSeq.clear(err);
     this.explainSeq.clear(err);
@@ -403,6 +409,35 @@ export class RouterWorkerClient {
     const id = this.nextRequestId;
     this.nextRequestId += 1;
     return id;
+  }
+
+  private deliverIsochrone(message: WorkerResponse | PackedIsochrone): void {
+    if (message.type === "ERROR") {
+      this.isochroneSeq.reject(message.requestId, new Error(message.message));
+      return;
+    }
+    if (message.type !== "ISOCHRONE_RESULT") return;
+    const { requestId } = message.payload;
+    if (requestId !== this.isochroneSeq.getLatestId()) return;
+    this.isochroneSeq.resolve(
+      requestId,
+      "fields" in message ? unpackIsochrone(message) : message.payload,
+    );
+  }
+
+  /** Deliver buffered pipelined isochrone replies after INIT_READY resolves. */
+  private deliverEarlyIsochrones(): void {
+    const held = this.earlyIsochrones;
+    this.earlyIsochrones = [];
+    for (const message of held) this.deliverIsochrone(message);
+  }
+
+  /** Drop buffered and in-flight pipelined isochrones after a failed INIT. */
+  private discardPipelinedIsochrones(): void {
+    this.earlyIsochrones = [];
+    this.isochroneSeq.clear(
+      new SupersededRequestError(this.isochroneSeq.getLatestId()),
+    );
   }
 
   private handleMessage(message: WorkerResponse | PackedIsochrone): void {
@@ -436,6 +471,12 @@ export class RouterWorkerClient {
               : {}),
             notice: message.notice,
           });
+          // Resolve INIT_READY first so its microtask updates state before any
+          // buffered pipelined isochrone reply is delivered.
+          if (this.initPending.size === 0) {
+            if (message.failure) this.discardPipelinedIsochrones();
+            else this.deliverEarlyIsochrones();
+          }
         }
         return;
       }
@@ -453,12 +494,13 @@ export class RouterWorkerClient {
       }
 
       case "ISOCHRONE_RESULT": {
-        const { requestId } = message.payload;
-        if (requestId !== this.isochroneSeq.getLatestId()) return;
-        this.isochroneSeq.resolve(
-          requestId,
-          "fields" in message ? unpackIsochrone(message) : message.payload,
-        );
+        // The worker starts a map pipelined behind the INIT as soon as its
+        // engine is ready, so its reply can beat the ack back to the page.
+        if (this.initPending.size > 0) {
+          this.earlyIsochrones.push(message);
+          return;
+        }
+        this.deliverIsochrone(message);
         return;
       }
 
@@ -508,7 +550,15 @@ export class RouterWorkerClient {
         const initEntry = this.initPending.get(message.requestId);
         if (initEntry) {
           this.initPending.delete(message.requestId);
+          if (this.initPending.size === 0) this.discardPipelinedIsochrones();
           initEntry.reject(err);
+          return;
+        }
+        if (
+          this.initPending.size > 0 &&
+          message.requestId === this.isochroneSeq.getLatestId()
+        ) {
+          this.earlyIsochrones.push(message);
           return;
         }
         if (this.isochroneSeq.reject(message.requestId, err)) {

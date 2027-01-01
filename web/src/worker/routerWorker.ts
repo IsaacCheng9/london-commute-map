@@ -145,6 +145,16 @@ export function createRouterWorkerHandler(
   let latestBackups = 0;
   /** Requests under way, apart from any for backups. */
   let othersActive = 0;
+  /**
+   * Track an in-flight INIT until its engine and loaders are ready.
+   * Ordering invariant: the port delivers messages in FIFO order, and INIT
+   * publishes initBusy before its first await, so a COMPUTE_ISOCHRONE
+   * pipelined behind INIT always awaits this promise and runs on the engine
+   * INIT builds rather than a stale or demo one.
+   */
+  let initBusy: Promise<void> | undefined;
+  /** Record whether the latest settled INIT fell back due to a load failure. */
+  let initFailed = false;
   let snapshotNotice: string | undefined;
   let snapshotModes: readonly string[] | undefined;
   let drives: AccessTable | undefined;
@@ -332,11 +342,28 @@ export function createRouterWorkerHandler(
     }
     if (message.type === "BACKUPS") latestBackups = message.requestId;
     else othersActive += 1;
+    // Release initBusy in finally if INIT exits early or throws.
+    let releaseInit: (() => void) | undefined;
     try {
       const { requestId: isochroneId = 0, isTrial = false } =
         message.type === "COMPUTE_ISOCHRONE" ? message.payload : {};
       latestIsochrone = isochroneId || latestIsochrone;
       if (isochroneId && !isTrial) latestByTime = latestBackups = 0;
+      // The page pipelines the first isochrone right after INIT so the worker
+      // does not idle while INIT_READY crosses back to the main thread.
+      // Ordering invariant: port FIFO delivery plus synchronous initBusy
+      // publication in INIT ensures this request always waits for INIT's
+      // engine before computing.
+      if (message.type === "COMPUTE_ISOCHRONE") {
+        const waitedForInit = initBusy !== undefined;
+        // Loop while any INIT is still in flight so a re-init also settles first.
+        while (initBusy !== undefined) await initBusy;
+        // Drop a request pipelined behind a failing INIT; the page shows a
+        // failure card and sends a fresh request only if the user picks demo.
+        if (waitedForInit && initFailed) return;
+        // Skip a map superseded while waiting for INIT.
+        if (isochroneId && isochroneId !== latestIsochrone) return;
+      }
       const awaitsExtras = extras && needsExtras(message);
       const awaitsDrives =
         railEngine && !drives && usesWay(message, "drive");
@@ -353,12 +380,24 @@ export function createRouterWorkerHandler(
           const generation = ++initGeneration;
           busEngine = null;
           extras = undefined;
+          // Publish initBusy before the first await so any pipelined request
+          // delivered later on the port waits for this engine.
+          let settle!: () => void;
+          const busy = new Promise<void>((resolve) => (settle = resolve));
+          initBusy = busy;
+          initFailed = false;
+          releaseInit = () => {
+            if (initBusy === busy) initBusy = undefined;
+            settle();
+          };
           const initResult = await tryInitWasmEngine(message.config);
           if (generation !== initGeneration) {
+            releaseInit();
             return;
           }
           railEngine = initResult.railEngine;
           activeSource = initResult.source;
+          initFailed = Boolean(initResult.failure);
           snapshotNotice = initResult.notice;
           snapshotModes = initResult.modes;
           const { baseUrl, bindings } = initResult;
@@ -389,6 +428,10 @@ export function createRouterWorkerHandler(
               ? loadLastTrains(baseUrl, manifest, bindings)
               : undefined;
           });
+          // Release pipelined requests now that engine state is published.
+          // When complete is set, INIT_READY and extras are set synchronously
+          // below before the first await, so INIT_READY is still posted first.
+          releaseInit();
           // Start this only now, so that it doesn't slow the first map.
           const loadingPlaces = railEngine
             ? (deps.loadAreaPlaces ?? loadAreaPlaces)()
@@ -690,6 +733,7 @@ export function createRouterWorkerHandler(
         message: error instanceof Error ? error.message : String(error),
       });
     } finally {
+      releaseInit?.();
       if (message.type !== "BACKUPS") othersActive -= 1;
     }
   };

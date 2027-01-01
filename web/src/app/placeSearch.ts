@@ -187,6 +187,8 @@ export function createPlaceSearch({
 
   return {
     locationSearch,
+    /** Return whether the first-visit workplace prompt is still open. */
+    isOpeningScreenOpen: (): boolean => openingScreen !== undefined,
     /** Close the opening screen, but ask again on the next visit. */
     leaveOpeningScreen: (): void => openingScreen?.leave(),
     searchForPlace,

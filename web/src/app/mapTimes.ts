@@ -93,7 +93,10 @@ export function createMapTimes({
   let hasValidIsochrone = false;
 
   async function recomputeIsochrone(options?: RecomputeOptions): Promise<void> {
-    if (!isRoutingReady()) {
+    // Allow the initial map to pipeline behind INIT before routingReady flips;
+    // port FIFO ordering ensures the worker settles INIT before computing.
+    const initial = options?.initial === true;
+    if (!isRoutingReady() && !initial) {
       refreshControlPanel();
       return;
     }
@@ -118,7 +121,9 @@ export function createMapTimes({
         explanation: null,
         comparedExplanations: {},
       });
-      totals.refreshVisualLayers();
+      // Skip a redundant initial draw; start() already drew the loading panel
+      // and refreshes it again once INIT_READY settles capabilities.
+      if (!initial) totals.refreshVisualLayers();
     }
     mapController.setPins(state.pinA, state.coupleMode ? state.pinB : null);
 
@@ -135,7 +140,7 @@ export function createMapTimes({
           ? await totals.loadAreaTravel()
           : undefined;
 
-      if (current !== revision) return;
+      if (current !== revision || !isRoutingReady()) return;
       isochroneInFlight = false;
       isochroneRevision = current;
       hasValidIsochrone = true;
@@ -178,7 +183,11 @@ export function createMapTimes({
       void totals.refreshTotals();
       void refreshHome();
     } catch (error) {
-      if (current !== revision || error instanceof SupersededRequestError)
+      if (
+        current !== revision ||
+        !isRoutingReady() ||
+        error instanceof SupersededRequestError
+      )
         return;
       if (hasWay(state.accessMode, "drive") && !state.drivesReady) {
         // Carry on with any other ways, so that people still get a map.

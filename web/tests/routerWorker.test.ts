@@ -53,7 +53,7 @@ const risk = (route_name: string) => ({
 const describeRisk = (route: string) =>
   `Biggest risk – ${route}: Barbican → King's Cross St. Pancras, 2.0% cancelled, 8 min late on a bad day (P90)`;
 
-async function setupWasm(
+function wasmHarness(
   extra: Partial<RemoteSnapshotBundle> = {},
   loadPlaces?: typeof loadNearestPlaces,
 ) {
@@ -113,16 +113,24 @@ async function setupWasm(
     importWasm: async () => bindings,
     loadPlaces,
   });
-  await handler({
+  return { handler, messages, bindings, router, bundle };
+}
+
+async function setupWasm(
+  extra: Partial<RemoteSnapshotBundle> = {},
+  loadPlaces?: typeof loadNearestPlaces,
+) {
+  const harness = wasmHarness(extra, loadPlaces);
+  await harness.handler({
     type: "INIT",
     requestId: 1,
     config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
   });
-  expect(messages[0]).toMatchObject({
+  expect(harness.messages[0]).toMatchObject({
     type: "INIT_READY",
     engineSource: "wasm",
   });
-  return { handler, messages, bindings, router, bundle };
+  return harness;
 }
 
 function makeMockBundle(): RemoteSnapshotBundle {
@@ -274,6 +282,128 @@ describe("routerWorker message handler", () => {
       expect(expMsg.requestId).toBe(3);
       expect(expMsg.explanation.bestStationName).toBe("Hatfield");
     }
+  });
+
+  it("waits for INIT's engine for an isochrone pipelined behind it on the port", async () => {
+    // The page posts the first isochrone straight after INIT, without
+    // waiting for the ack. Message order on the port, plus the worker's
+    // in-flight-init wait, must still land it on the wasm engine.
+    const { handler, messages, router } = wasmHarness();
+    const initRun = handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    const isoRun = handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    await Promise.all([initRun, isoRun]);
+    // The engine was asked once, so the map never ran against the demo.
+    expect(router.query_isochrone_with_access).toHaveBeenCalledOnce();
+    const result = messages.find(
+      (m) => m.type === "ISOCHRONE_RESULT",
+    ) as Extract<WorkerResponse, { type: "ISOCHRONE_RESULT" }>;
+    expect(result.payload.requestId).toBe(2);
+    expect(result.payload.engineSource).toBe("wasm");
+    expect(messages.some((m) => m.type === "INIT_READY")).toBe(true);
+  });
+
+  it("drops a superseded pipelined isochrone queued behind an in-flight INIT", async () => {
+    const { handler, messages, router } = wasmHarness();
+    const initRun = handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    const supersededIso = handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "scheduled",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    const latestIso = handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 3,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    await Promise.all([initRun, supersededIso, latestIso]);
+    expect(router.query_isochrone_with_access).toHaveBeenCalledOnce();
+    const results = messages.filter(
+      (m): m is Extract<WorkerResponse, { type: "ISOCHRONE_RESULT" }> =>
+        m.type === "ISOCHRONE_RESULT",
+    );
+    expect(results).toHaveLength(1);
+    expect(results[0]!.payload.requestId).toBe(3);
+    expect(results[0]!.payload.mode).toBe("p90");
+    expect(results[0]!.payload.engineSource).toBe("wasm");
+  });
+
+  it("drops a pipelined isochrone when INIT fails, and still serves a later demo request", async () => {
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (message) => messages.push(message),
+      loadSnapshots: async () => {
+        throw new Error("Offline");
+      },
+    });
+    const initRun = handler({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1/" },
+    });
+    const pipelinedRun = handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 2,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    await Promise.all([initRun, pipelinedRun]);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      type: "INIT_READY",
+      engineSource: "demo",
+      failure: "data",
+    });
+
+    await handler({
+      type: "COMPUTE_ISOCHRONE",
+      payload: {
+        requestId: 3,
+        mode: "p90",
+        trip: "morning",
+        pinA: kingsCrossPin,
+        pinB: null,
+        maxCutoffMins: 60,
+      },
+    });
+    expect(messages[1]).toMatchObject({
+      type: "ISOCHRONE_RESULT",
+      payload: { requestId: 3, engineSource: "demo" },
+    });
   });
 
   it("routes with numeric stops, joins sparse rents by H3 and explains only the selected cell", async () => {

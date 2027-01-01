@@ -5,6 +5,7 @@ import { setPlaceFinder } from "../ui/areaName";
 import { showLoadFailed } from "../ui/loadFailedCard";
 import {
   chooseAccess,
+  hasWay,
   type LoadFailure,
   type SnapshotExtras,
 } from "../worker/types";
@@ -12,6 +13,7 @@ import type { RouterWorkerClient } from "../worker/workerClient";
 import type { RecomputeOptions } from "./areaDetails";
 import type { AreaFacts } from "./areaFacts";
 import { withoutMissingFigures } from "./missingFigures";
+import { getRouteRequest } from "./routeRequest";
 import type { StatusPills } from "./statusPills";
 import { state, type SetState } from "./store";
 
@@ -49,6 +51,7 @@ export interface StartUpNeeds {
   >;
   readonly areaFacts: Pick<AreaFacts, "useExtras">;
   readonly statusPills: Pick<StatusPills, "startLiveStatus" | "stopLiveStatus">;
+  readonly isOpeningScreenOpen?: () => boolean;
   readonly leaveOpeningScreen: () => void;
   readonly hideSelected: () => void;
   readonly clearUnmatchedSelectedHex: () => void;
@@ -68,6 +71,7 @@ export function createStartUp({
   mapController,
   areaFacts,
   statusPills,
+  isOpeningScreenOpen,
   leaveOpeningScreen,
   hideSelected,
   clearUnmatchedSelectedHex,
@@ -133,7 +137,8 @@ export function createStartUp({
     if (!extras) {
       // The demo's times are made up, so show no real disruptions beside them.
       statusPills.stopLiveStatus();
-      void start();
+      // Restart without pipelining, as the worker is expected to report a failure.
+      void start(false);
       return;
     }
     useExtras(extras);
@@ -167,16 +172,45 @@ export function createStartUp({
     showLoadFailed(bannerHost, failure, onExample);
   }
 
-  async function start(): Promise<void> {
+  /** Snapshot every routing input so post-ack checks catch any drift. */
+  function getInitialIsochroneKey(): string {
+    return JSON.stringify([
+      getRouteRequest(),
+      state.maxCutoffMins,
+      state.walkSpeed,
+    ]);
+  }
+
+  async function start(allowPipeline = true): Promise<void> {
     routingReady = false;
+    // Start the worker INIT before panel setup so worker boot, WASM compile,
+    // and snapshot fetches overlap the main-thread UI work instead of idling.
+    const initPromise = workerClient.init({
+      snapshotBaseUrl: import.meta.env.VITE_SNAPSHOT_BASE_URL,
+      wasmUrl: import.meta.env.VITE_WASM_URL,
+    });
     mapController.setOverlayMode(state.overlayMode);
     mapController.setTransitLinesVisible(state.showTransitLines);
     refreshControlPanel();
+    // Pipeline the first isochrone behind INIT instead of waiting for the
+    // INIT_READY ack. Ordering invariant: MessagePort delivers messages in
+    // FIFO order, routerWorker publishes its in-flight init promise before
+    // its first await, and workerClient holds any early ISOCHRONE_RESULT
+    // until INIT_READY is handled so ack state always lands first.
+    // Skip pipelining when:
+    // - restarting after an extras failure (INIT will return failure);
+    // - the first-visit opening screen is open (workplace not chosen yet); or
+    // - driving is selected (only INIT_READY reports whether drives exist).
+    const canPipeline =
+      allowPipeline &&
+      !isOpeningScreenOpen?.() &&
+      !hasWay(state.accessMode, "drive");
+    const pipelinedKey = canPipeline ? getInitialIsochroneKey() : undefined;
+    const firstTimes = canPipeline
+      ? recomputeIsochrone({ initial: true })
+      : undefined;
     try {
-      const ack = await workerClient.init({
-        snapshotBaseUrl: import.meta.env.VITE_SNAPSHOT_BASE_URL,
-        wasmUrl: import.meta.env.VITE_WASM_URL,
-      });
+      const ack = await initPromise;
       loadStreetTiles();
       const { failure } = ack;
       // Show no made-up figures until someone asks for them.
@@ -204,7 +238,19 @@ export function createStartUp({
       if (ack.engineSource === "wasm") {
         statusPills.startLiveStatus();
       }
-      await recomputeIsochrone();
+      // Reuse the pipelined first map only when INIT succeeded without a
+      // failure card and neither chooseAccess nor user input changed the query.
+      if (
+        !failure &&
+        firstTimes &&
+        getInitialIsochroneKey() === pipelinedKey
+      ) {
+        // Update controls and map key with ack capabilities before the map arrives.
+        refreshControlPanel();
+        await firstTimes;
+      } else {
+        await recomputeIsochrone();
+      }
     } catch {
       // The example needs the worker too, so leave it out.
       showFailure("data");

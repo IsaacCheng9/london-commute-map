@@ -297,6 +297,7 @@ describe("opening screen", () => {
     await startApp("/?a=kings_cross");
     const usual = el("#control-panel").innerHTML;
     window.dispatchEvent(new Event("pagehide"));
+    requests = [];
     await startApp();
     button("Just show me the map").click();
     expect(screen()).toBeNull();
@@ -851,8 +852,9 @@ describe("last search", () => {
       .find(({ textContent }) => textContent === name)!
       .click();
   const showExample = async () => {
+    const before = asked().length;
     pressOver("See an example with made-up figures");
-    await vi.waitFor(() => expect(asked()).not.toHaveLength(0));
+    await vi.waitFor(() => expect(asked().length).toBeGreaterThan(before));
   };
 
   it.each<[string, string, string | undefined]>([

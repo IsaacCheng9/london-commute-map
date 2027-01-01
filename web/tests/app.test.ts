@@ -2318,6 +2318,9 @@ describe("application routing and map interactions", () => {
 
     await import("../src/main");
     const initReq = next("INIT");
+    // The initial map pipelines behind INIT; drain it before checking Reset.
+    const pipelinedReq = next("COMPUTE_ISOCHRONE");
+    expect(pipelinedReq.payload.mode).toBe("scheduled");
     expect(requests).toHaveLength(0);
 
     const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
@@ -2331,7 +2334,8 @@ describe("application routing and map interactions", () => {
     expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("60");
     expect(workplaceBox("B")).toBeNull();
 
-    // Once INIT_READY resolves, a single default COMPUTE_ISOCHRONE is issued.
+    // Once INIT_READY resolves, settings drifted from the pipelined map, so one
+    // fresh default COMPUTE_ISOCHRONE is issued.
     await reply({
       type: "INIT_READY",
       requestId: initReq.requestId,
@@ -3998,6 +4002,8 @@ describe("station access mode and max access time app wiring", () => {
 
     await import("../src/main");
     const initReq = next("INIT");
+    const pipelinedReq = next("COMPUTE_ISOCHRONE");
+    expect(pipelinedReq.payload.accessMode).toBe("cycle");
     await reply({
       type: "INIT_READY",
       requestId: initReq.requestId,
@@ -4005,6 +4011,7 @@ describe("station access mode and max access time app wiring", () => {
       hasCycles: false,
     });
 
+    // chooseAccess drops cycling, so a fresh walk request supersedes the pipelined one.
     const isoReq = next("COMPUTE_ISOCHRONE");
     expect(isoReq.payload.accessMode).toBe("walk");
     expect(isoReq.payload.maxAccessMins).toBe(20);
@@ -10254,8 +10261,14 @@ describe("Best match weights, export, and saved searches integration", () => {
     await import("../src/main");
     const { requestId } = next("INIT");
     await reply({ type: "INIT_READY", requestId, engineSource: "wasm", hasPlaces: true });
-    // The link opens the comparison, so it needs names straight away.
-    const first = next("NEAREST_PLACES");
+    // The link opens the comparison, so it asks for names straight after INIT_READY,
+    // alongside the already-pipelined COMPUTE_ISOCHRONE.
+    const placesIndex = requests.findIndex((r) => r.type === "NEAREST_PLACES");
+    expect(placesIndex).toBeGreaterThanOrEqual(0);
+    const first = requests.splice(placesIndex, 1)[0] as Extract<
+      WorkerRequest,
+      { type: "NEAREST_PLACES" }
+    >;
     await route("wasm", hexes);
     return [first, ...(await answerDetails())];
   }
@@ -10368,8 +10381,9 @@ describe("Best match weights, export, and saved searches integration", () => {
     await import("../src/main");
     const { requestId } = next("INIT");
     await reply({ type: "INIT_READY", requestId, engineSource: "wasm", hasLateTrains: true });
-    expect(requests.slice(0, 2)).toMatchObject([
+    expect(requests.slice(0, 3)).toMatchObject([
       { type: "SET_WALK_SPEED", walkSpeed: "slower" },
+      { type: "COMPUTE_ISOCHRONE" },
       { type: "LAST_TRAINS" },
     ]);
   });
@@ -11116,7 +11130,9 @@ describe("what the map lacks or makes up", () => {
     ]);
     expect(document.activeElement).toBe(card);
     expect(button("Try again")).toBeDefined();
-    // Nothing is made up until someone asks, and the address stays.
+    // The pipelined request posted before INIT failed is discarded; nothing is
+    // made up or drawn until someone asks, and the address stays.
+    next("COMPUTE_ISOCHRONE");
     expect([requests, notices(), features()]).toEqual([[], [], []]);
     expect(window.location.search).toBe(query);
 
@@ -11161,6 +11177,7 @@ describe("what the map lacks or makes up", () => {
     expect(el(".load-failed").textContent).toBe(
       "Your browser is too oldUpdate it to see this map.See an example with made-up figures",
     );
+    next("COMPUTE_ISOCHRONE");
     button("See an example with made-up figures").click();
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(notices()).toEqual(["Made-up figures"]);
