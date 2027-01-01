@@ -4919,6 +4919,11 @@ select:focus-visible {
     width: 58%;
   }
 
+  /* Put it under its label, as the longest rating needs the whole width. */
+  .area-limits__rating .time-row__select {
+    width: 100%;
+  }
+
   .fold__info.figure-info {
     top: 9px;
   }
