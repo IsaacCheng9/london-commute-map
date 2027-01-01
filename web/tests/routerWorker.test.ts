@@ -739,6 +739,7 @@ describe("routerWorker message handler", () => {
         neighbourhood: {
           hexH3Indices: [first, second],
           boroughNameIdx: new Uint16Array(2),
+          outcodeIdx: new Uint16Array(2),
           parkWalkMins: new Uint8Array(2),
           no2Ugm3X10: new Uint16Array(2),
           councilTaxBandDGbp: new Uint16Array(2),
@@ -3702,18 +3703,14 @@ describe("routerWorker message handler", () => {
       hexId: second,
       stationId: "0",
       stationName: "Barking",
-      isApproximateStation: true,
       activeMins: 38,
-      walkMins: null,
       rentGbp: 1400,
     });
     expect(shortlist[1]).toMatchObject({
       hexId: farringdonHex,
       stationId: "1",
       stationName: "King's Cross St. Pancras",
-      isApproximateStation: true,
       activeMins: 20,
-      walkMins: null,
       rentGbp: 1950,
     });
   });
@@ -3821,7 +3818,7 @@ describe("routerWorker message handler", () => {
     expect(explanation.bestStationName).toBe("Fast Express");
     expect(explanation.walkMins).toBe(7);
 
-    // Shortlist marks the WASM cell as approximate and omits walkMins.
+    // Top areas names the cell after the station nearest to it.
     const shortlist = buildTopAreasShortlist(response.cells, {
       mode: "p90",
       maxCutoffMins: 60,
@@ -3833,10 +3830,7 @@ describe("routerWorker message handler", () => {
       hexId: second,
       stationId: "0",
       stationName: "Slow Local",
-      isApproximateStation: true,
       activeMins: 30,
-      walkMins: null,
-      accessMode: null,
       rentGbp: 1550,
     });
   });
@@ -4297,8 +4291,6 @@ describe("routerWorker message handler", () => {
       hexId: farringdonHex,
       stationId: "0",
       stationName: "Farringdon",
-      isApproximateStation: true,
-      walkMins: null,
       rentGbp: 1950,
     });
   });
@@ -6502,7 +6494,17 @@ describe("routerWorker message handler", () => {
     await vi.waitFor(() => expect(messages).toHaveLength(6));
     expect(messages[2]).toEqual({
       type: "EXTRAS_READY",
-      extras: { hasCycles: false, hasCrime: true },
+      extras: {
+        hasCycles: false,
+        hasCrime: true,
+        nearStations: {
+          byStation: new Map([
+            ["0", new Set(["1"])],
+            ["1", new Set(["0"])],
+          ]),
+          southBank: new Set(),
+        },
+      },
       crimeRates: new Map([[second, 148.5]]),
     });
     expect(messages.find((msg) => msg.type === "EXPLAIN_RESULT")).toMatchObject({
@@ -7870,6 +7872,9 @@ describe("routerWorker message handler", () => {
       },
       bundle,
     );
+
+    // SW11 is south of the Thames, unlike W1F.
+    expect(wasmEngine.getNearStations().southBank).toEqual(new Set([homeHex]));
 
     // Show borough rents only when the snapshot has them and knows boroughs.
     const wandsworth = { month: "2026-11", oneYearPct: 2.9, fiveYearPct: 36.5 };

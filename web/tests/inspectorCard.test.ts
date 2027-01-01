@@ -436,6 +436,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     const args = [undefined, undefined, { onSetHome }] as const;
     const card = new HexInspectorCard(root, () => {}, ...args);
     const details = makeExplanation({ bestStationName: "Goodge Street Station (Bus)" });
+    card.change({ areaName: "Goodge Street" });
     card.render(details, "p90", "morning", PIN_A, null, "wasm");
     expect(root.querySelector("h2")!.textContent).toBe("Goodge Street");
     expect(root.querySelector(".inspector-card__meta")!.textContent).toContain(
@@ -2873,7 +2874,8 @@ describe("HexInspectorCard from one area to the next", () => {
     compare.click();
     expect(onToggleCompare.mock.calls).toEqual([["b"]]);
     home.click();
-    expect(onSetHome.mock.calls).toEqual([["b", "Luton"]]);
+    // Without a station to name it, use its postcode.
+    expect(onSetHome.mock.calls).toEqual([["b", "LU1"]]);
     tfl.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     expect(new URL(tfl.href).searchParams.get("InputFrom")).toBe("51.8820,-0.4140");
     park.click();

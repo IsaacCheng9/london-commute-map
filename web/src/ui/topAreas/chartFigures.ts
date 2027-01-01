@@ -73,15 +73,14 @@ export function getChartFigures(view: ChartView): ChartFigures {
 /** Describe a deal, and what it saves over the quicker one before it. */
 export function describeDeal(deal: ChartDot, last?: ChartDot): AreaRow {
   return {
-    name: `Near ${formatPlace(deal)}`,
+    name: formatPlace(deal),
     facts: [
-      { id: "commute", text: `${deal.mins}m` },
+      { id: "commute", text: `${deal.mins} min` },
       last !== undefined && {
-        id: "saving",
-        text: `${deal.mins - last.mins}m more, ${formatSaving(last, deal)} less`,
+        id: "step",
+        text: `${deal.mins - last.mins} min more, ${formatSaving(last, deal)} less`,
       },
     ],
-    // The total borrows the look of the rent in the list.
-    costs: [{ id: "rent", text: formatMonthlyGbp(deal.gbp, deal.upTo) }],
+    costs: [{ id: "total", text: formatMonthlyGbp(deal.gbp, deal.upTo) }],
   };
 }

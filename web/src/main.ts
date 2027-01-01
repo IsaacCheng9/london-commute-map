@@ -69,7 +69,7 @@ function bootstrap(): void {
     workerClient,
     mapController,
     areExtrasLoading: () => startUp.areExtrasLoading(),
-    isChartShown: () => shortlistPanel.isChartShown(),
+    isListOpen: () => shortlistPanel.isExpanded(),
     updateChart: (view) => shortlistPanel.updateChart(view),
     refreshControlPanel,
     refreshLimits: () => areaDetails.updateDetails("limits"),
@@ -185,7 +185,6 @@ function bootstrap(): void {
     setState,
     searchForPlace: (...place) => placeSearch.searchForPlace(...place),
     getSearchedPlace: () => placeSearch.getSearchedPlace(),
-    getShownDetails: () => areaDetails.getShownDetails(),
     countCompared: () => comparedAreas.countCompared(),
     setComparisonOpen: (open) => comparedAreas.setComparisonOpen(open),
     refreshComparedExplanations: () =>

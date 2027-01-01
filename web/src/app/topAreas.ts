@@ -139,7 +139,7 @@ export function createTopAreas({
         refreshControlPanel();
       }
     },
-    onShowChart: () => void refreshTotals(),
+    onNeedTotals: () => void refreshTotals(),
     onRestoreFocus: () => {
       if (!isMobileViewport()) {
         return false;
@@ -173,7 +173,7 @@ export function createTopAreas({
       allowedAreas: totals.allowedAreas,
       areaTotals: totals.areaTotals,
       upTo: state.areaTravel?.upTo,
-      areaFigures: state.areaFigures,
+      nearStations: state.nearStations,
       looser: looserLimits.latest,
       totalsUnavailable: lacksTotals(state.areaFigures),
       parkingGbp: hasWay(state.accessMode, "drive") ? state.parkingGbp : undefined,

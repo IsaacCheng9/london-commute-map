@@ -2916,21 +2916,19 @@ details[open] > .fold__summary::after {
 
 .shortlist-drawer__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
-  justify-content: space-between;
-  /* Leave room for the size, commute and budget on one line. */
-  gap: 6px;
+  gap: 3px 10px;
   flex-shrink: 0;
 }
 
+/* Put the sentence under the buttons, where it has the whole width. */
 .shortlist-drawer__heading {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: contents;
 }
 
 .shortlist-drawer__title {
+  flex: 1;
   margin: 0;
   font-family: var(--font-display);
   font-size: 1.02rem;
@@ -2941,13 +2939,13 @@ details[open] > .fold__summary::after {
 }
 
 .shortlist-drawer__subtitle {
+  order: 1;
+  flex-basis: 100%;
   margin: 0;
-  font-size: 0.71rem;
+  font-size: 0.72rem;
+  line-height: 1.35;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .shortlist-drawer__close {
@@ -3010,6 +3008,32 @@ details[open] > .fold__summary::after {
   background: var(--accent-primary);
   color: #ffffff;
   box-shadow: 0 1px 2px rgba(11, 110, 110, 0.25);
+}
+
+.shortlist-caption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+}
+
+.shortlist-caption__cost {
+  margin-left: auto;
+  padding-right: 10px;
+  font-weight: 600;
+}
+
+.shortlist-tuning {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.shortlist-tuning[hidden] {
+  display: none;
 }
 
 .shortlist-crime-filter {
@@ -3118,35 +3142,105 @@ details[open] > .fold__summary::after {
   background: var(--accent-primary-soft);
 }
 
-/* Let the facts run under the rent too, where no total is in their way. */
 .shortlist-row__main,
 .shortlist-row__cost {
   display: contents;
 }
 
+/* Put the button for the rest of a place on the row, which is a button too. */
+.shortlist-item:has(.shortlist-nearby) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+
+  .shortlist-row {
+    grid-area: 1 / 1 / span 3 / -1;
+    grid-template: subgrid / subgrid;
+    /* Keep the middle of the row above the button, so it opens the area. */
+    padding-block: 8px 4px;
+  }
+}
+
+.shortlist-nearby {
+  position: relative;
+  grid-area: 2 / 2;
+  align-self: center;
+  justify-self: start;
+  display: flex;
+  max-width: calc(100% - 3.4rem);
+  margin-left: 3.4rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-secondary);
+  font: 0.72rem/1.4 var(--font-sans);
+  white-space: pre;
+  cursor: pointer;
+}
+
+/* Reach 24px without growing the row or covering the middle of it. */
+.shortlist-nearby::after {
+  position: absolute;
+  inset: 0 -8px -9px;
+  content: "";
+}
+
+/* What matters takes a third line, which puts the second in the middle. */
+.shortlist-item:has(.shortlist-row__matters) {
+  .shortlist-row {
+    grid-row-end: span 4;
+  }
+
+  .shortlist-nearby {
+    grid-row: 4;
+    max-width: 100%;
+    margin: 0 0 3px 4.5px;
+  }
+}
+
+.shortlist-nearby__names {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.shortlist-nearby:hover {
+  color: var(--accent-primary);
+}
+
+.shortlist-nearby__all {
+  grid-column: 1 / -1;
+  margin: 4px 10px;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+
 .shortlist-row__meta {
-  grid-area: 2 / 2 / auto / -1;
+  grid-area: 2 / 2;
 }
 
-.shortlist-row:has(.shortlist-row__total, .shortlist-row__rent-saving)
-  .shortlist-row__meta {
-  grid-column-end: 3;
-}
-
-.shortlist-row__rent,
-.shortlist-row__saving {
-  grid-area: 1 / 3;
+.shortlist-row > .shortlist-row__matters {
+  grid-area: 3 / 2 / auto / -1;
+  font-size: var(--text-note, 0.72rem);
+  color: var(--ink-secondary);
 }
 
 .shortlist-row__total,
+.shortlist-row__saving,
+.shortlist-row__rent:only-child {
+  grid-area: 1 / 3;
+}
+
+.shortlist-row__rent,
 .shortlist-row__rent-saving {
   grid-area: 2 / 3;
 }
 
 .shortlist-row__rank {
   grid-row: span 2;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: 999px;
   background: var(--bg-muted);
   color: var(--ink-secondary);
@@ -3210,24 +3304,18 @@ details[open] > .fold__summary::after {
   white-space: normal;
 }
 
-.shortlist-row__walk,
-.shortlist-row__crime,
-.shortlist-row__park,
-.shortlist-row__noise {
-  color: var(--ink-subtle);
-}
-
-.shortlist-row__rent,
-.shortlist-row__saving {
+.shortlist-row__total,
+.shortlist-row__saving,
+.shortlist-row__rent:only-child {
   justify-self: end;
-  font-size: var(--text-body, 0.78rem);
+  font-size: var(--text-body, 0.8rem);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
   white-space: nowrap;
 }
 
-.shortlist-row__total,
+.shortlist-row__rent,
 .shortlist-row__rent-saving {
   justify-self: end;
   font-size: var(--text-note, 0.7rem);
@@ -3241,11 +3329,11 @@ details[open] > .fold__summary::after {
   color: var(--accent-primary);
 }
 
-.shortlist-row__total.is-primary {
+.shortlist-row__rent.is-primary {
   font-weight: 700;
 }
 
-.shortlist-row__rent.is-missing {
+.shortlist-row__cost > .is-missing {
   font-weight: 500;
   font-size: var(--text-note, 0.72rem);
   color: var(--ink-subtle);
@@ -3607,6 +3695,18 @@ details[open] > .fold__summary::after {
   color: var(--ink-secondary);
   font-size: 0.64rem;
   font-weight: 500;
+}
+
+.comparison-col__nearby {
+  display: flex;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-secondary);
+  font: 500 0.66rem/24px var(--font-sans);
+  white-space: pre;
+  cursor: help;
 }
 
 /* Some stops have long names, which would push the figures down on phones. */
@@ -5127,6 +5227,10 @@ select:focus-visible {
     padding: 8px 10px;
   }
 
+  .shortlist-item:has(.shortlist-nearby) .shortlist-row {
+    padding-block: 11px 5px;
+  }
+
   /* Bottom-Anchored Area Comparison Sheet */
   .comparison-panel {
     left: 0;
@@ -6128,11 +6232,6 @@ select:focus-visible {
   background: var(--accent-primary-soft);
 }
 
-.shortlist-weights__tune.is-custom:not(.is-active) {
-  border-color: rgba(11, 110, 110, 0.5);
-  color: var(--accent-primary);
-}
-
 .shortlist-weights__tune.is-active {
   border-color: var(--accent-primary);
   background: var(--accent-primary);
@@ -6147,10 +6246,6 @@ select:focus-visible {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
   background: var(--bg-card);
-}
-
-.shortlist-weights__sliders[hidden] {
-  display: none;
 }
 
 .shortlist-weight-row {
@@ -7133,12 +7228,17 @@ select:focus-visible {
     }
 
     .shortlist-drawer
-      > :not(.shortlist-sort, .shortlist-weights, .shortlist-crime-filter) {
+      > :not(.shortlist-sort, .shortlist-caption) {
       grid-column: 1 / -1;
     }
 
-    .shortlist-crime-filter {
+    .shortlist-caption {
       grid-area: 2 / 2;
+    }
+
+    .shortlist-tuning {
+      flex-flow: row wrap;
+      gap: 6px 24px;
     }
 
     .shortlist-drawer > :is(.comparison-table-wrap, .shortlist-empty, .cost-chart) {

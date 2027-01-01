@@ -391,6 +391,9 @@ export function createRouterWorkerHandler(
                 ? { hasLateTrains: true }
                 : {}),
               ...(areaFigures ? { areaFigures } : {}),
+              ...(railEngine
+                ? { nearStations: railEngine.getNearStations() }
+                : {}),
             };
           };
           deps.postMessage({

@@ -10,7 +10,6 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { isShown } from "../../app/viewport";
 import type {
-  AreaFigures,
   EngineSource,
   HexCommuteCell,
   MaxChanges,
@@ -50,8 +49,8 @@ export interface ShortlistPanelHandlers {
   readonly onLoosen: (settings: LooserLimit["settings"]) => void;
   readonly onMaxCrimeChange: (maxCrimePer1k: number | null) => void;
   readonly onExpandChange: (expanded: boolean) => void;
-  /** Ask for totals, as nothing prices areas until the chart is on screen. */
-  readonly onShowChart: () => void;
+  /** Ask for totals, as nothing may have needed them while this was closed. */
+  readonly onNeedTotals: () => void;
   /** Restore focus (e.g. mobile chip); returns true if handled. */
   readonly onRestoreFocus: () => boolean;
   /** Return what is known so far about areas to set side by side. */
@@ -73,8 +72,6 @@ export interface ShortlistPanelViewState
   readonly hasCrime: boolean;
   readonly sortBy: ShortlistSortBy;
   readonly weights: ShortlistWeights;
-  /** Missing while their file loads, and null if it could not. */
-  readonly areaFigures?: AreaFigures | null;
   readonly maxChanges: MaxChanges;
   /** What would bring areas back, if no area fits and it is worked out. */
   readonly looser?: LooserLimits;
@@ -231,7 +228,6 @@ export function createShortlistPanel(
   function drawChosen(): void {
     refreshFigures();
     draw();
-    if (isChartShown()) handlers.onShowChart();
   }
 
   function expand(): void {
@@ -240,6 +236,7 @@ export function createShortlistPanel(
     draw();
     handlers.onExpandChange(true);
     if (isChart) drawChosen();
+    handlers.onNeedTotals();
   }
 
   function collapse(shouldRestoreFocus = false): void {
@@ -293,8 +290,6 @@ export function createShortlistPanel(
     refreshTable(): void {
       if (shownTable) draw();
     },
-    /** Whether the chart is on screen, so that it needs totals. */
-    isChartShown,
     isExpanded: () => isExpanded,
     getItemCount: () => areas.length,
     expand,

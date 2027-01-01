@@ -10,6 +10,11 @@ import {
 import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
 import { compareFigures } from "./comparedFigures";
 import { nameService, splitStop } from "./services";
+import {
+  findNearStations,
+  isSouthOfThames,
+  type NearStations,
+} from "./nearStations";
 import { GATWICK_PIN, isAtGatwick, type Gateway } from "./gatwick";
 import { QUICK_TRIP_PRESETS, findGateways } from "./quickTripPresets";
 import type { RentTrend } from "./rentTrends";
@@ -1308,6 +1313,22 @@ export class WasmEngine {
           ? []
           : [[h3, crimeRatePer1k] as const];
       }),
+    );
+  }
+
+  /** Find the stations near each other, to list them as one place. */
+  public getNearStations(): NearStations {
+    const nb = this.neighbourhood;
+    const southBank = nb?.hexH3Indices.filter((_, id) =>
+      isSouthOfThames(
+        nb.stringTable[nb.outcodeIdx[id]!]!,
+        nb.stringTable[nb.boroughNameIdx[id]!]!,
+      ),
+    );
+    return findNearStations(
+      this.snapshots.walks,
+      this.canonicalRailStationsByHex,
+      new Set(southBank),
     );
   }
 

@@ -43,7 +43,7 @@ export function createPanel(
     onLoosen: vi.fn(),
     onMaxCrimeChange: vi.fn(),
     onExpandChange: vi.fn(),
-    onShowChart: vi.fn(),
+    onNeedTotals: vi.fn(),
     onRestoreFocus: () => false,
     getTable: vi.fn(),
     onTableChange: vi.fn(),

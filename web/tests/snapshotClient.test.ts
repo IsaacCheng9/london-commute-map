@@ -1493,6 +1493,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         lines: { type: "FeatureCollection", features: [] },
         stations: { type: "FeatureCollection", features: [] },
       },
+      nearStations: { byStation: expect.any(Map), southBank: new Set() },
       notice: expectedManifestNotice,
     });
     await withManifestHandler({
@@ -1530,6 +1531,7 @@ describe("snapshotClient manifest parsing and optional loading", () => {
         lines: { type: "FeatureCollection", features: [] },
         stations: { type: "FeatureCollection", features: [] },
       },
+      nearStations: { byStation: expect.any(Map), southBank: new Set() },
       notice: expectedFallbackNotice,
     });
     await withoutManifestHandler({

@@ -2,10 +2,9 @@
 import { cellToLatLng } from "h3-js";
 import { getHomeHex } from "../state/currentHome";
 import { FlatStore, createFlat, type Flat } from "../state/flats";
-import { tidyAreaName } from "../ui/areaName";
+import { nameArea } from "../ui/areaName";
 import { openFlatDialog, type FlatDialogHandlers } from "../ui/flatDialog";
 import type { SearchPlace } from "../ui/search/places";
-import type { HexExplanation } from "../worker/types";
 import { state, type SetState } from "./store";
 import { isShown } from "./viewport";
 
@@ -14,7 +13,6 @@ export interface SavedFlatsNeeds {
   /** Search for a flat's place, or for a new place for this one. */
   readonly searchForPlace: (kind: "flat", flat?: Flat) => void;
   readonly getSearchedPlace: () => SearchPlace | null;
-  readonly getShownDetails: () => HexExplanation | null;
   readonly countCompared: () => number;
   readonly setComparisonOpen: (open: boolean) => void;
   readonly refreshComparedExplanations: () => Promise<void>;
@@ -29,7 +27,6 @@ export function createSavedFlats({
   setState,
   searchForPlace,
   getSearchedPlace,
-  getShownDetails,
   countCompared,
   setComparisonOpen,
   refreshComparedExplanations,
@@ -77,7 +74,8 @@ export function createSavedFlats({
     const searchedPlace = getSearchedPlace();
     const isSearched =
       searchedPlace !== null && getHomeHex(searchedPlace) === h3Index;
-    const label = tidyAreaName(getShownDetails()?.bestStationName ?? "Flat");
+    const label =
+      nameArea(state.cells.find((cell) => cell.h3Index === h3Index)) ?? "Flat";
     openNewFlat(isSearched ? searchedPlace : { lat, lng, label });
   }
 

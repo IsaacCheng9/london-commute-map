@@ -2564,7 +2564,7 @@ describe("application routing and map interactions", () => {
         (node) => node.textContent,
       ),
     ).toEqual(["Hatfield", "Stratford"]);
-    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("/mo");
+    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("rent");
 
     // Capping rent at GBP 2,000 filters out Stratford (GBP 4,200) and leaves Hatfield (GBP 1,650).
     moveSlider(rentSlider, 2000);
@@ -2575,7 +2575,7 @@ describe("application routing and map interactions", () => {
       ),
     ).toEqual(["Hatfield"]);
     expect(el(".shortlist-drawer__subtitle").textContent).toContain(
-      "\u2264\u00a32,000/mo",
+      "rent up to \u00a32,000",
     );
 
     // Tightening cap below GBP 1,650 leaves 0 matching areas.
@@ -4743,8 +4743,12 @@ describe("station access mode and max access time app wiring", () => {
       },
     });
     expect(el("#inspector-card").hidden).toBe(false);
+    // The area keeps its name, and says where the new route starts.
     expect(el("#inspector-card .inspector-card__title").textContent).toBe(
-      "Dalston Junction",
+      railExplanation.bestStationName,
+    );
+    expect(el("#inspector-card .inspector-card__meta").textContent).toContain(
+      "to Dalston Junction",
     );
     expect(el("#inspector-card .mode-tag--bus").textContent).toBe("Bus38");
 
@@ -6740,9 +6744,7 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
     el(".comparison-toggle").click();
-    expect(el(".comparison-col__select").textContent).toBe(
-      "Dalston Junction",
-    );
+    expect(el(".comparison-col__select").textContent).toBe("Stratford");
     expect(el('tr[data-metric="access"] .mode-tag--bus').textContent).toBe(
       "Bus",
     );
@@ -9801,6 +9803,57 @@ describe("Best match weights, export, and saved searches integration", () => {
     vi.unstubAllGlobals();
   });
 
+  it("gives nearby stations one row once the worker says which they are", async () => {
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId,
+      engineSource: "wasm",
+      extrasLoading: true,
+    });
+    const near = ["barking", "stratford", "ilford", "whitechapel"];
+    const { payload } = next("COMPUTE_ISOCHRONE");
+    const result = engine.computeIsochrone(payload);
+    const cells = result.cells.filter(({ h3Index: id }) =>
+      near.some((station) => engine.getStationHex(station) === id),
+    );
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: { ...result, engineSource: "wasm", cells },
+    });
+    await reply({
+      type: "EXTRAS_READY",
+      extras: {
+        nearStations: {
+          byStation: new Map(near.map((station) => [station, new Set(near)])),
+          southBank: new Set(),
+        },
+      },
+      crimeRates: new Map(),
+    });
+    el(".shortlist-toggle").click();
+    expect(document.querySelectorAll(".shortlist-row")).toHaveLength(1);
+    expect(el(".shortlist-row__station").textContent).toBe("Ilford");
+    const names = el(".shortlist-nearby").textContent;
+    expect(names).toMatch(/^also .+ \+[12]$/);
+
+    el("#shortlist-panel .expand-button").click();
+    const headings = document.querySelectorAll("#shortlist-panel .comparison-col");
+    expect(headings).toHaveLength(1);
+    // The headings cover the figures as they scroll, so open the rest apart.
+    const button = headings[0]!.querySelector<HTMLElement>(
+      ".comparison-col__nearby",
+    )!;
+    expect(button.textContent).toBe(names);
+    const { textContent } = headings[0]!;
+    button.click();
+    expect(el(".figure-tip").textContent).toMatch(
+      /^(?=.*Stratford)(?=.*Barking)(?=.*Whitechapel).* are nearby\./,
+    );
+    expect(headings[0]!.textContent).toBe(textContent);
+  });
+
   it("syncs Best match weight presets and custom Tune sliders to URL and restores Balanced on Reset", async () => {
     // Load with ?sort=best&w=60,30,10 in URL.
     window.history.replaceState(null, "", "/?sort=best&w=60,30,10");
@@ -9821,7 +9874,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(weightsSection.hidden).toBe(false);
 
     const tuneBtn = el(".shortlist-weights__tune") as HTMLButtonElement;
-    expect(tuneBtn.classList.contains("is-custom")).toBe(true);
+    expect(el(".shortlist-caption").textContent).toContain("Tuned");
     tuneBtn.click();
     const commuteSlider = el(
       '[data-weight-slider="commute"]',
@@ -9838,6 +9891,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     ) as HTMLButtonElement;
     budgetBtn.click();
     expect(window.location.search).toBe("?w=budget");
+    expect(el(".shortlist-caption").textContent).toContain("Budget");
     expect(budgetBtn.getAttribute("aria-pressed")).toBe("true");
 
     // Tuning a slider updates URL to a custom triple.
@@ -10571,7 +10625,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     }
 
     expect(el(".shortlist-drawer__subtitle").textContent).toContain(
-      "Up to 1 change",
+      "up to 1 change",
     );
     const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(navigator, "clipboard", {

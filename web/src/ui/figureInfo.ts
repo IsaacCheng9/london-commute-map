@@ -50,7 +50,7 @@ export const notes = {
   people:
     "Who lives nearby is from the March 2021 Census. That was during a lockdown, so some students and renters may have been counted elsewhere. Quiet areas count people up to about 900 metres away, and have no figures if there are still too few. Ages 15 to 19 and 50 to 64 aren't shown.",
   best:
-    "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Anything you tick in the filters under What matters to you counts for 40%. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Each station appears once.",
+    "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Anything you tick in the filters under What matters to you counts for 40%. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Nearby stations share a row, which shows the best one. Those across the Thames usually keep their own.",
   compared:
     "The dots go from blue for the best to red for the worst, in the same steps as the map's colours. Orange and red ones are diamonds. On a computer, hover over a dot to compare it with the rest of the map.",
   amenities:
@@ -242,7 +242,7 @@ export function attachTip(
   tip.id = "figure-tip";
 
   const holds = (target: EventTarget | null) =>
-    target === button || (target instanceof Node && tip.contains(target));
+    target instanceof Node && (button.contains(target) || tip.contains(target));
 
   // Allow time to move the pointer from the button onto the box.
   function leave() {

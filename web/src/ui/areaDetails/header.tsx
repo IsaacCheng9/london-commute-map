@@ -17,7 +17,7 @@ export interface CompareState {
 }
 
 function Heading({ view }: { readonly view: AreaDetailsView }) {
-  const { details, trip } = view;
+  const { areaName, details, trip } = view;
   const { bestStationName, walkMins, accessMode = "walk" } = details;
   if (details.loading) {
     return (
@@ -34,16 +34,24 @@ function Heading({ view }: { readonly view: AreaDetailsView }) {
   const homebound = isHomebound(trip);
   const names = getAreaNames(view);
   // Without a route there is no station to name it after, so use the borough.
-  const title = bestStationName ?? names.shift() ?? "No route available";
+  const station = tidyAreaName(
+    bestStationName ?? names.shift() ?? "No route available",
+  );
+  const title = (bestStationName && areaName) || station;
   const zone = formatHomeZone(details);
-  const stop = isBusStop(bestStationName) ? "the bus stop" : "station";
+  const stop =
+    title !== station
+      ? station
+      : isBusStop(bestStationName)
+        ? "the bus stop"
+        : "station";
   const access = isShownWalkOnly(view)
     ? `direct walk${homebound ? " home" : ""}`
     : `${accessMode} ${homebound ? "home" : `to ${stop}`}`;
   return (
     <div className="inspector-card__heading">
       <h2 className="inspector-card__title">
-        {tidyAreaName(title)}
+        {title}
       </h2>
       <div className="inspector-card__meta">
         {names.length > 0 && (
@@ -91,15 +99,6 @@ export function CompareButton({
   );
 }
 
-/** Name an area to use as home. */
-function nameHome(view: AreaDetailsView): string {
-  const { bestStationName } = view.details;
-  // A route that is only a walk names the workplace, not a station here.
-  const station =
-    !isShownWalkOnly(view) && bestStationName && tidyAreaName(bestStationName);
-  return station || (getAreaNames(view)[0] ?? "This area");
-}
-
 export function Header({
   view,
   actions,
@@ -111,6 +110,8 @@ export function Header({
   readonly children: ReactNode;
 }) {
   const { h3Index, loading } = view.details;
+  // An area that is only walked from can be far from any station.
+  const name = view.areaName ?? getAreaNames(view)[0] ?? "This area";
   return (
     <header className="inspector-card__header">
       <Heading view={view} />
@@ -133,7 +134,7 @@ export function Header({
             type="button"
             className="home-link home-link--set"
             title="Compare other areas with this one. Kept only in this browser."
-            onClick={() => actions.onSetHome(h3Index, nameHome(view))}
+            onClick={() => actions.onSetHome(h3Index, name)}
           >
             Set as home
           </button>
