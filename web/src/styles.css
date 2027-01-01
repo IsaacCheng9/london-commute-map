@@ -3217,7 +3217,7 @@ details[open] > .fold__summary::after {
 .shortlist-row__station small {
   display: inline-block;
   color: var(--ink-secondary);
-  font-size: 0.7rem;
+  font-size: var(--text-note, 0.7rem);
   font-weight: 500;
 }
 
@@ -3665,7 +3665,7 @@ details[open] > .fold__summary::after {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   color: var(--ink-secondary);
-  font-size: 0.66rem;
+  font-size: var(--text-note);
   font-weight: 500;
   white-space: normal;
 }
