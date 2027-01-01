@@ -157,9 +157,10 @@ it("has no text too small to read in area details", async () => {
   const [computer, phone] = [...css.matchAll(/\.inspector-card \{[^}]*--text-note[^}]*/g)];
   expect(Math.min(...listSizes(computer![0], "--text-\\w+"))).toBe(0.75);
   expect(Math.min(...listSizes(phone![0], "--text-\\w+"))).toBe(0.8125);
-  // Shared styles may be smaller, but only for the other panels.
+  // A shared style may be smaller in other panels, if it takes the size set
+  // here when there is one.
   const only =
-    /^\.(area-answer|backup|flats-here|home-line|horizon-stat|housing-metric|inspector-(?!card__compare|section)|leg-|listing-pill|neighbourhood-row|normal-route|other-station|tax-metric|time-chart)/;
+    /^\.(area-answer|backup|flats-here|fold|home-line|horizon-stat|housing-metric|inspector-|leg-|listing-pill|neighbourhood-row|normal-route|other-station|shortlist-row|snap-caption|tax-metric|time-chart)/;
   const tooSmall = [...css.matchAll(/^([^\s@}][^{}]*) \{([^{}]*)/gm)].filter(
     ([, selector, body]) => only.test(selector!) && listSizes(body!, "font-size").some((rem) => rem < 0.75),
   );
