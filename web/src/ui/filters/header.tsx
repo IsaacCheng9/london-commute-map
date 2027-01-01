@@ -10,7 +10,7 @@ import type { ControlPanelHandlers } from "./view";
 import { hasRoutingFailed } from "./words";
 
 const SHARE_WORDS = {
-  idle: ["Share link", ""],
+  idle: ["Share", ""],
   copied: ["Link copied", "Link copied to clipboard."],
   error: ["Copy failed", "Could not copy link to clipboard."],
 } as const;

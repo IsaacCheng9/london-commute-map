@@ -1867,7 +1867,7 @@ describe("application routing and map interactions", () => {
     expect(routeLines()?.features).toEqual([]);
   });
 
-  it("copies the synced URL via Share link, shows timed feedback, and handles clipboard errors", async () => {
+  it("copies the synced URL via Share, shows timed feedback, and handles clipboard errors", async () => {
     const originalClipboard = Object.getOwnPropertyDescriptor(
       navigator,
       "clipboard",
@@ -1886,7 +1886,7 @@ describe("application routing and map interactions", () => {
 
       const shareBtn = el(".header-action-btn--share") as HTMLButtonElement;
       const statusEl = el(".header-actions .sr-only");
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
       expect(statusEl.getAttribute("aria-live")).toBe("polite");
 
       // Mutate state so the shared URL includes active parameters.
@@ -1911,7 +1911,7 @@ describe("application routing and map interactions", () => {
       vi.advanceTimersByTime(1000);
       expect(shareBtn.textContent).toBe("Link copied");
       vi.advanceTimersByTime(1000);
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
       expect(shareBtn.classList.contains("is-copied")).toBe(false);
       expect(statusEl.textContent).toBe("");
 
@@ -1929,7 +1929,7 @@ describe("application routing and map interactions", () => {
       expect(shareBtn.textContent).toBe("Link copied");
       expect(document.activeElement).toBe(shareBtn);
       vi.advanceTimersByTime(2000);
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
 
       // When both Clipboard API and execCommand fail, show clean error feedback.
       writeText.mockRejectedValueOnce(new Error("Permission denied"));
@@ -1941,7 +1941,7 @@ describe("application routing and map interactions", () => {
       expect(statusEl.textContent).toBe("Could not copy link to clipboard.");
 
       vi.advanceTimersByTime(2000);
-      expect(shareBtn.textContent).toBe("Share link");
+      expect(shareBtn.textContent).toBe("Share");
       expect(shareBtn.classList.contains("is-error")).toBe(false);
     } finally {
       if (originalClipboard) {
@@ -3180,7 +3180,7 @@ describe("ControlPanel.dispose()", () => {
     resolvePendingShare?.(true);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(pendingBtn.textContent).toBe("Share link");
+    expect(pendingBtn.textContent).toBe("Share");
     expect(pendingBtn.classList.contains("is-copied")).toBe(false);
     expect(pendingBtn.classList.contains("is-error")).toBe(false);
     expect(pendingStatus.textContent).toBe("");

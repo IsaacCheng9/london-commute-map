@@ -1694,7 +1694,7 @@ describe("ControlPanel header", () => {
     return { ...ctx, menu, press };
   }
 
-  it("ignores a late answer to an earlier press of Share link", async () => {
+  it("ignores a late answer to an earlier press of Share", async () => {
     const { container, handlers, panel } = mountPanel();
     mounted.push(panel);
     let failFirst!: (copied: boolean) => void;
