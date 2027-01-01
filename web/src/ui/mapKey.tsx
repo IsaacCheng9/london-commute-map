@@ -20,6 +20,7 @@ import {
   RELIABILITY_MODES,
   defaultMaxAccessMinsFor,
   type ReliabilityMode,
+  type SchoolKey,
 } from "../worker/types";
 import { classNames } from "./classNames";
 import { Explain } from "./explain";
@@ -32,6 +33,7 @@ import {
   findColourProblem,
   nameColour,
 } from "./mapColours";
+import { SchoolSelect } from "./schoolOptions";
 
 /** The street map's own colour, which shows where there are no areas. */
 const BLANK_FILL: HexFillStyle = {
@@ -80,6 +82,7 @@ interface MapKeyProps {
   readonly areaOpened: boolean;
   readonly onColour: (colour: MapOverlayMode) => void;
   readonly onDay: (mode: ReliabilityMode) => void;
+  readonly onSchool: (key: SchoolKey) => void;
 }
 
 function Colours({ state, onColour }: Pick<MapKeyProps, "state" | "onColour">) {
@@ -210,6 +213,7 @@ function Key({
   areaOpened,
   onColour,
   onDay,
+  onSchool,
 }: MapKeyProps) {
   const { overlayMode, mode } = state;
   // Match the map, which shows commutes until the totals are worked out.
@@ -264,6 +268,18 @@ function Key({
             </option>
           ))}
         </select>
+        {colour === "schools" &&
+          (["rating", "type"] as const).map((part) => (
+            <SchoolSelect
+              key={part}
+              part={part}
+              known={state.areaFigures?.schoolWalkMins}
+              schoolKey={state.schoolKey}
+              onChange={onSchool}
+              className="map-key__day"
+              aria-label={part === "rating" ? "Minimum rating" : "Type of school"}
+            />
+          ))}
       </div>
       <div
         className="legend-bar"
@@ -322,6 +338,7 @@ export function createMapKey(
   root: HTMLElement,
   onColour: MapKeyProps["onColour"],
   onDay: MapKeyProps["onDay"],
+  onSchool: MapKeyProps["onSchool"],
 ) {
   root.classList.add("map-key");
   root.setAttribute("aria-label", "Map colours");
@@ -337,7 +354,15 @@ export function createMapKey(
         areaOpened = true;
         savePrivate(AREA_OPENED_STORAGE_KEY, { opened: true });
       }
-      const props = { state, summary, drawn, areaOpened, onColour, onDay };
+      const props = {
+        state,
+        summary,
+        drawn,
+        areaOpened,
+        onColour,
+        onDay,
+        onSchool,
+      };
       // Finish before returning, as the map leaves room for the key's height.
       flushSync(() => react.render(<Key {...props} />));
     },

@@ -64,7 +64,11 @@ export interface FiltersNeeds {
   >;
   readonly settings: Pick<
     Settings,
-    "applySavedSearch" | "changeMode" | "onTravelChange" | "resetSettings"
+    | "applySavedSearch"
+    | "changeMode"
+    | "onSchoolChange"
+    | "onTravelChange"
+    | "resetSettings"
   >;
   readonly mapController: Pick<
     CommuteMapController,
@@ -316,6 +320,7 @@ export function createFilters({
       refreshVisualLayers();
       void refreshTotals();
     },
+    onSchoolChange: settings.onSchoolChange,
     onWhatMattersChange: (whatMatters) => {
       // Only Best match counts these, so a tick would otherwise do nothing.
       const isNew = whatMatters.length > state.whatMatters.length;

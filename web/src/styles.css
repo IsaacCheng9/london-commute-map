@@ -1233,6 +1233,10 @@ details[open] > .fold__summary::after {
   margin: 5px 0;
 }
 
+.area-limits__rating {
+  grid-column: 1 / -1;
+}
+
 /* Line up the choices when only one label has an explanation button. */
 .area-limits .slider-field {
   justify-content: flex-end;
@@ -4920,6 +4924,11 @@ select:focus-visible {
   .area-limits .time-row__select {
     flex: none;
     width: 58%;
+  }
+
+  /* Put it under its label, as the longest rating needs the whole width. */
+  .area-limits__rating .time-row__select {
+    width: 100%;
   }
 
   .fold__info.figure-info {

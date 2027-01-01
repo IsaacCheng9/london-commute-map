@@ -1,15 +1,15 @@
 /** Hide areas by nearby schools and parks, and air quality. */
+import { Fragment } from "react";
 import {
   AREA_LIMIT_CHOICES,
   MENU_LIMIT_KEYS,
   describeAreaLimits,
   findLimitColumn,
-  limitSchoolRating,
   type MenuLimitKey,
 } from "../../map/areaLimits";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
-import { describeRating } from "../schoolOptions";
+import { SchoolSelect } from "../schoolOptions";
 import type { OptionGroup } from "./options";
 import type { FilterProps } from "./view";
 
@@ -91,33 +91,43 @@ function AreaLimitControls({ state, handlers }: FilterProps) {
       </div>
     );
   }
-  const rating = figures
-    ? limitSchoolRating(figures, schoolKey)
-    : schoolKey.split("_")[0]!;
   return (
     <div className="area-limits">
       <div className="area-limits__fields">
         {MENU_LIMIT_KEYS.map((key) => (
-          <LimitField
-            key={key}
-            limitKey={key}
-            limit={limits[key]}
-            isDisabled={lacks(key)}
-            onChange={(limit) => {
-              const { [key]: _, ...others } = limits;
-              handlers.onAreaLimitsChange?.(
-                limit === undefined ? others : { ...others, [key]: limit },
-              );
-            }}
-          />
+          <Fragment key={key}>
+            <LimitField
+              limitKey={key}
+              limit={limits[key]}
+              isDisabled={lacks(key)}
+              onChange={(limit) => {
+                const { [key]: _, ...others } = limits;
+                handlers.onAreaLimitsChange?.(
+                  limit === undefined ? others : { ...others, [key]: limit },
+                );
+              }}
+            />
+            {/* Keep it beside the two school limits, which it applies to. */}
+            {key === "maxSecondary" &&
+              !(lacks("maxPrimary") && lacks("maxSecondary")) && (
+                <div className="slider-field area-limits__rating">
+                  <div className="slider-row">
+                    <label htmlFor="school-rating">Minimum school rating</label>
+                  </div>
+                  <SchoolSelect
+                    part="rating"
+                    known={figures?.schoolWalkMins}
+                    schoolKey={schoolKey}
+                    onChange={(key) => handlers.onSchoolChange?.(key)}
+                    id="school-rating"
+                    className="time-row__select"
+                  />
+                </div>
+              )}
+          </Fragment>
         ))}
       </div>
-      <p className="snap-caption">
-        {lacks("maxPrimary") && lacks("maxSecondary")
-          ? ""
-          : `Minimum school rating: ${describeRating(rating)}. Change it beside the school figure in any area's details. `}
-        Areas without a figure are left out.
-      </p>
+      <p className="snap-caption">Areas without a figure are left out.</p>
     </div>
   );
 }

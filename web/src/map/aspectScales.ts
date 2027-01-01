@@ -13,7 +13,7 @@ export interface AspectScale {
   readonly scale: FigureScale;
   /** What each of the scale's five steps covers. */
   readonly labels: readonly string[];
-  readonly title: (school: SchoolKey) => string;
+  readonly title: string;
   readonly note: string;
   /** What to call areas without a figure. */
   readonly missing: string;
@@ -26,16 +26,15 @@ export interface AspectScale {
 
 function walkTo(
   name: string,
-  place: string | ((school: SchoolKey) => string),
+  place: string,
   note: string,
+  say: (school: SchoolKey) => string = () => place,
 ): AspectScale {
-  const say = (school: SchoolKey) =>
-    typeof place === "string" ? place : place(school);
   return {
     name,
     scale: SCALES.walk,
     labels: labelSteps(SCALES.walk, " min"),
-    title: (school) => `Walk to the nearest ${say(school)}`,
+    title: `Walk to the nearest ${place}`,
     note: `${note} The last colour includes areas with none within 5 km.`,
     missing: "Walk not known",
     read: (mins, school) => {
@@ -54,7 +53,7 @@ export const ASPECT_SCALES: Readonly<Record<AspectKey, AspectScale>> = {
     name: "Noise",
     scale: SCALES.noise,
     labels: labelSteps(SCALES.noise, " dB"),
-    title: () => "Road and rail noise in decibels (dB)",
+    title: "Road and rail noise in decibels (dB)",
     note: noiseNote,
     missing: "Noise not known",
     read: (db) => `Noise ${db < 0 ? "not known" : noiseReading(db)!.text}`,
@@ -63,7 +62,7 @@ export const ASPECT_SCALES: Readonly<Record<AspectKey, AspectScale>> = {
     name: "Air quality",
     scale: SCALES.no2,
     labels: labelSteps(SCALES.no2),
-    title: () => "NO\u2082 in the air in \u00b5g/m\u00b3",
+    title: "NO\u2082 in the air in \u00b5g/m\u00b3",
     note: notes.no2,
     missing: "Air not known",
     read: (tenths) =>
@@ -73,16 +72,15 @@ export const ASPECT_SCALES: Readonly<Record<AspectKey, AspectScale>> = {
     name: "Green space",
     scale: SCALES.green,
     labels: labelSteps(SCALES.green, "%"),
-    title: () => "Share of nearby land that is public green space",
+    title: "Share of nearby land that is public green space",
     note: notes.green,
     missing: "Green space not known",
     read: (pct) => `Green space ${pct < 0 ? "not known" : `${pct}% of nearby land`}`,
   },
   parks: walkTo("Parks", "park", notes.amenities),
-  schools: walkTo(
-    "Schools",
-    (school) => nameSchool(school).replace("School", "school"),
-    notes.school,
+  // The map key has menus for the kind of school, so its title leaves it out.
+  schools: walkTo("Schools", "school", notes.school, (school) =>
+    nameSchool(school).replace("School", "school"),
   ),
   supermarket: walkTo("Supermarkets", "supermarket", notes.amenities),
   gym: walkTo("Gyms", "gym", notes.amenities),

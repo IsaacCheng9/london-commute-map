@@ -35,11 +35,6 @@ const RATING_LABELS: Readonly<Record<string, string>> = {
   outstanding: "Outstanding",
 };
 
-/** Spell out a minimum rating in the words of its button. */
-export function describeRating(rating: string): string {
-  return GROUPS[0].choices.find(([value]) => value === rating)![1];
-}
-
 /** Name a kind of school, such as "School (Good+, primary)". */
 export function nameSchool(key: SchoolKey): string {
   const [rating, type] = key.split("_");
@@ -95,6 +90,47 @@ const changeChoice = (
   value: string,
 ): SchoolKey =>
   choice.map((old, i) => (i === part ? value : old)).join("_") as SchoolKey;
+
+/** Offer the minimum rating or the type in a menu, without the other. */
+export function SchoolSelect({
+  part,
+  known,
+  schoolKey,
+  onChange,
+  ...select
+}: {
+  readonly part: "rating" | "type";
+  /** What the data can answer, or undefined while it loads. */
+  readonly known: Readonly<Partial<Record<SchoolKey, unknown>>> | undefined;
+  readonly schoolKey: SchoolKey;
+  readonly onChange: (key: SchoolKey) => void;
+  readonly id?: string;
+  readonly className: string;
+  readonly "aria-label"?: string;
+}) {
+  const index = part === "rating" ? 0 : 1;
+  const choice = (findSchoolKey(known, schoolKey) ?? schoolKey).split("_");
+  return (
+    <select
+      {...select}
+      value={choice[index]}
+      onChange={({ currentTarget: { value } }) =>
+        onChange(changeChoice(choice, index, value))
+      }
+    >
+      {GROUPS[index].choices.map(
+        ([value, text, needs]) =>
+          // Always list the choice that shows, as older data can lack "needs".
+          (!known || known[needs] !== undefined || value === choice[index]) && (
+            <option key={value} value={value}>
+              {/* Nothing beside the menu says what "Any" would be. */}
+              {value === "any" ? "Primary or secondary" : text}
+            </option>
+          ),
+      )}
+    </select>
+  );
+}
 
 /**
  * Keep the open pop-out beside its button, and close it on Escape or once the

@@ -5,7 +5,11 @@ import { createInitialAppState, type AppState } from "../src/state/appState";
 import { notes } from "../src/ui/figureInfo";
 import { createMapKey } from "../src/ui/mapKey";
 import { noiseNote } from "../src/ui/noiseFlood";
-import type { HexCommuteCell, SchoolKey } from "../src/worker/types";
+import {
+  SCHOOL_KEYS,
+  type HexCommuteCell,
+  type SchoolKey,
+} from "../src/worker/types";
 import { readStylesCss } from "./readStylesCss";
 
 const HINT = "Choose any area on the map to see its details.";
@@ -21,7 +25,8 @@ function mount() {
   document.body.append(root);
   const onColour = vi.fn();
   const onDay = vi.fn();
-  const key = createMapKey(root, onColour, onDay);
+  const onSchool = vi.fn();
+  const key = createMapKey(root, onColour, onDay, onSchool);
   const show = (
     change: Partial<AppState> = {},
     {
@@ -45,6 +50,7 @@ function mount() {
     root,
     onColour,
     onDay,
+    onSchool,
     show,
     el,
     text: (selector: string) => el(selector).textContent,
@@ -143,20 +149,45 @@ it("turns off a colour that the data cannot answer, and says why", () => {
   expect(option("schools").disabled).toBe(true);
 });
 
-it("names the kind of school that the map shows", () => {
-  const { show, text } = mount();
-  const title = (schoolWalkMins: object, schoolKey: SchoolKey) => {
+it("offers the kinds of school that the data has", () => {
+  const { root, onSchool, show, text } = mount();
+  const menus = (schoolWalkMins: object, schoolKey: SchoolKey) => {
     const areaFigures = { h3Indexes: ["a"], schoolWalkMins };
     show({ overlayMode: "schools", schoolKey, areaFigures });
-    return text("h2");
+    return [...root.querySelectorAll<HTMLSelectElement>(".map-key__row select")]
+      .filter((menu) => !menu.hidden)
+      .map((menu) => [
+        menu.getAttribute("aria-label"),
+        menu.selectedOptions[0]!.text,
+        menu.options.length,
+      ]);
   };
-  const good_any = Uint8Array.of(4);
-  expect(title({ good_any, outstanding_primary: good_any }, "outstanding_primary")).toBe(
-    "Walk to the nearest school (Outstanding, primary)",
-  );
-  expect(title({ good_any }, "outstanding_primary")).toBe(
-    "Walk to the nearest school (Good+)",
-  );
+  const mins = Uint8Array.of(4);
+  const all = Object.fromEntries(SCHOOL_KEYS.map((key) => [key, mins]));
+  expect(menus(all, "outstanding_primary")).toEqual([
+    ["Minimum rating", "Outstanding only", 3],
+    ["Type of school", "Primary", 3],
+  ]);
+  expect(text("h2")).toBe("Walk to the nearest school");
+
+  // Change one half of the choice, and keep the other.
+  const choose = (name: string, value: string) => {
+    const menu = root.querySelector<HTMLSelectElement>(`[aria-label="${name}"]`)!;
+    menu.value = value;
+    menu.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  choose("Minimum rating", "expected");
+  expect(onSchool).toHaveBeenLastCalledWith("expected_primary");
+  choose("Type of school", "any");
+  expect(onSchool).toHaveBeenLastCalledWith("outstanding_any");
+
+  // Older data shows what it has, whatever was asked for.
+  expect(menus({ good_any: mins }, "outstanding_primary")).toEqual([
+    ["Minimum rating", "Good or better", 1],
+    ["Type of school", "Primary or secondary", 1],
+  ]);
+  show({ overlayMode: "parks" });
+  expect(root.querySelector('[aria-label="Minimum rating"]')).toBeNull();
 });
 
 it.each([

@@ -12,6 +12,7 @@ import type {
   PinInput,
   ReliabilityMode,
   RentBedroomBand,
+  SchoolKey,
   WalkSpeed,
   WeekdayTrip,
 } from "../../worker/types";
@@ -59,6 +60,7 @@ export interface ControlPanelHandlers {
   readonly flats?: FlatsSectionHandlers;
   readonly onLoosen?: (settings: LooserLimit["settings"]) => void;
   readonly onAreaLimitsChange?: (limits: AreaLimits) => void;
+  readonly onSchoolChange?: (key: SchoolKey) => void;
   readonly onWhatMattersChange?: (matters: readonly AspectKey[]) => void;
   readonly onQuickTripsChange?: (places: readonly PinInput[]) => void;
 }
