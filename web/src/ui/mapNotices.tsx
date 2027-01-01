@@ -9,6 +9,8 @@ const REFRESH_COOLDOWN_MS = 30_000;
 
 export interface MapNoticesView {
   readonly isDemo: boolean;
+  /** The real figures need a newer browser. */
+  readonly isBrowserOld?: boolean;
   /** What the map lacks, or null to leave that notice out. */
   readonly gap: CoverageGap | null;
   readonly status: TflStatusSnapshot | null;
@@ -52,7 +54,9 @@ export function createMapNotices(
       react.render(
         <>
           <span className="pill pill--demo" hidden={!view.isDemo}>
-            Demo mode: made-up figures
+            {view.isBrowserOld
+              ? "Update your browser to see real figures"
+              : "Demo mode: made-up figures"}
           </span>
           <CoverageBadge
             gap={gap}

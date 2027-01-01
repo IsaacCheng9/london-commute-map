@@ -2,6 +2,12 @@
 
 #![forbid(unsafe_code)]
 
+// The engine would still work without these instructions, but several times slower.
+#[cfg(all(target_family = "wasm", not(target_feature = "simd128")))]
+compile_error!(
+    "Build with SIMD, as .cargo/config.toml asks. Cargo ignores it if RUSTFLAGS is set."
+);
+
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
