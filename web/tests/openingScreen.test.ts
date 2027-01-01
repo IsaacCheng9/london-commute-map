@@ -46,6 +46,18 @@ const press = (key: string) => {
   document.activeElement!.dispatchEvent(event);
   return event;
 };
+/** Send all that a browser does, as the presses move the focus as well. */
+const doubleClick = (target: HTMLElement) => {
+  for (const detail of [1, 2]) {
+    const init = { bubbles: true, cancelable: true, detail };
+    target.dispatchEvent(new PointerEvent("pointerdown", init));
+    target.dispatchEvent(new MouseEvent("mousedown", init));
+    target.focus();
+    target.dispatchEvent(new PointerEvent("pointerup", init));
+    target.dispatchEvent(new MouseEvent("mouseup", init));
+    target.dispatchEvent(new MouseEvent("click", init));
+  }
+};
 const slide = (id: string, value: number) =>
   moveSlider(el<HTMLInputElement>(id), value);
 const answer = (body: unknown) =>
@@ -359,16 +371,36 @@ describe("opening screen", () => {
     await finishLoading();
     await drawMap();
     type("Clapham");
-    button("Show the map").click();
-    // A double-click only asks.
-    button("Show the map").dispatchEvent(
-      new MouseEvent("click", { bubbles: true, detail: 2 }),
-    );
+    doubleClick(button("Show the map"));
+    expect(el(".search-results").hidden).toBe(false);
     expect(feedback()).toBe("Which one?");
     expect(screen().open).toBe(true);
     el(".search-result__main").click();
     expect(screen()).toBeNull();
     expect(asked().at(-1)).toMatch(/^Clapham/);
+  });
+
+  it("keeps searching when the button is double-clicked", async () => {
+    let reply = (_: unknown) => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise((resolve) => (reply = resolve))),
+    );
+    await startApp();
+    await finishLoading();
+    await drawMap();
+    type("25 Shoe Lane");
+    doubleClick(button("Show the map"));
+    expect(el(".search-results").textContent).toContain("Searching places...");
+    const place = { place_id: 1, lat: "51.5155", lon: "-0.1066" };
+    reply({
+      ok: true,
+      status: 200,
+      json: async () => [
+        { ...place, name: "25 Shoe Lane", address: { city: "London" } },
+      ],
+    });
+    await vi.waitFor(() => expect(screen()).toBeNull());
   });
 
   it.each([
