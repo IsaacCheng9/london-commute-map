@@ -375,7 +375,7 @@ Settings that differ from the defaults go into the page's address, and [`urlStat
 
 - An open area, the comparison and the filters each have a `Share` button. A phone opens its own share menu, and everything else copies the link, as a phone does if its menu can't open.
 - A link to an area leaves out the compared areas, which would cover it. One to the comparison adds `show=compare`, so that it opens on a phone too.
-- Flats are never in a link, so the comparison says `Your 2 flats aren't in it.` after sharing. With only flats in it, there is no `Share` button.
+- Your home, flats and own quick-trip places are never in a link or the address. Flats are columns in the comparison, so it says `Your 2 flats aren't in it.` after sharing. With only flats in it, there is no `Share` button.
 
 #### Going Back
 
@@ -387,7 +387,7 @@ Settings that differ from the defaults go into the page's address, and [`urlStat
 
 #### What Stays in the Browser
 
-These stay in `localStorage`, and home and flats never go into links, exports or saved searches:
+These stay in `localStorage`. Home and flats never go into links, exports or saved searches, and your own quick-trip places never go into links or saved searches:
 
 | Key | Holds |
 | --- | --- |
@@ -396,10 +396,13 @@ These stay in `localStorage`, and home and flats never go into links, exports or
 | `lcm.currentHome.v1` | Home and what it costs |
 | `lcm.flats.v1`, `lcm.flatBands.v1` | Saved flats and their council tax bands |
 | `lcm.listingRents.v1` | Rents from an older version, which become flats |
+| `lcm.quickTrips.v1` | Your own quick-trip places |
 | `lcm.openSections.v1` | Which sections are open |
 | `lcm.areaOpened.v1` | Whether someone has opened an area |
 
-`Reset` keeps home and flats. Safari can delete all of this after seven days of use without a visit, which is why flats have `Save to a file`.
+Links and searches from before `lcm.quickTrips.v1` can still hold quick-trip places. A link's are used only if you have none, and a saved search adds its own while there is room for three.
+
+`Reset` keeps home, flats and quick-trip places. Safari can delete all of this after seven days of use without a visit, which is why flats have `Save to a file`.
 
 ### Screen Sizes
 

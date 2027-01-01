@@ -218,9 +218,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       expect(more.contains(control), selector).toBe(false);
     }
 
-    const place = { lat: 51.5, lng: -0.1, label: "Gym" };
     const changes: readonly Partial<AppState>[] = [
-      { quickTripPlaces: [place, { ...place, label: "Mum" }] },
       { accessMode: "cycle" },
       { maxAccessMins: 15 },
       { maxChanges: 0 },

@@ -5,8 +5,8 @@ export const SAVED_SEARCHES_STORAGE_KEY = "lcm.savedSearches.v1";
 export const MAX_SAVED_SEARCHES = 10;
 export const MAX_SAVED_SEARCH_NAME_LENGTH = 60;
 // Fit the longest valid search, about 3,400 characters. Most of that is two
-// 80-character workplace names and three 30-character quick trip names, where
-// each character can take 12 once encoded.
+// 80-character workplace names and, in older searches, three 30-character
+// quick trip names, where each character can take 12 once encoded.
 const MAX_SAVED_SEARCH_QUERY_LENGTH = 4096;
 
 export interface SavedSearch {

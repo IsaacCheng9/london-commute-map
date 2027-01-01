@@ -34,6 +34,10 @@ import { createTopAreas } from "./app/topAreas";
 import { isCompactViewport, isOnePanelViewport, isShown } from "./app/viewport";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
+import {
+  QUICK_TRIPS_STORAGE_KEY,
+  readQuickTripPlaces,
+} from "./state/quickTripPlaces";
 import { createMapKey } from "./ui/mapKey";
 import { setRideSource } from "./ui/trainFrequency";
 import { addWelcomeGuide } from "./ui/welcomeGuide";
@@ -170,7 +174,6 @@ function bootstrap(): void {
     forgetDetails: () => comparedAreas.forgetDetails(),
     hideDetails: () => areaDetails.hideCard(),
     updateDetails: (only) => areaDetails.updateDetails(only),
-    setQuickTripPlaces,
     toggleMobileFiltersSheet: () => sheets.toggleMobileFiltersSheet(),
     clearOldTotalsSoon: totals.clearOldTotalsSoon,
     refreshControlPanel,
@@ -468,6 +471,9 @@ function bootstrap(): void {
     // The key is null when another tab clears everything.
     if (key === CURRENT_HOME_STORAGE_KEY || key === null) {
       useHome(readCurrentHome());
+    }
+    if (key === QUICK_TRIPS_STORAGE_KEY || key === null) {
+      setQuickTripPlaces(readQuickTripPlaces());
     }
     if (key === FLATS_STORAGE_KEY || key === null) {
       savedFlats.readAgain();

@@ -3,11 +3,12 @@ import { cellToLatLng } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ASPECT_KEYS } from "../src/map/areaAspects";
 import { createInitialAppState, type AppState } from "../src/state/appState";
+import { LAST_SEARCH_STORAGE_KEY } from "../src/state/lastSearch";
+import { QUICK_TRIPS_STORAGE_KEY } from "../src/state/quickTripPlaces";
 import {
   URL_STATE_PARAMS,
   parseUrlState,
   serializeUrlState,
-  writeUrlState,
 } from "../src/state/urlState";
 import { describeTrips } from "../src/ui/figureInfo";
 import { createLocationSearch } from "../src/ui/search/locationSearch";
@@ -89,20 +90,14 @@ const withPlaces = (...quickTripPlaces: PinInput[]): AppState => ({
   quickTripPlaces,
 });
 
+/** Write a link as they were while they still held the places. */
+const oldLink = (...places: PinInput[]): string =>
+  `?${places.map(({ lat, lng, label }) => `qt=${lat},${lng},${encodeURIComponent(label)}`).join("&")}`;
+
 describe("quick trips in the URL", () => {
-  afterEach(() => window.history.replaceState(null, "", "/"));
-
-  it("round-trips places and keeps the browser URL stable", () => {
-    const state = withPlaces(mum, gym);
-    const search = serializeUrlState(state);
-    expect(search).toBe(
-      "?qt=51.4641,-0.1703,Mum%27s%2C%20SW11&qt=51.5427,-0.0013,Gym%20%F0%9F%8F%8B",
-    );
-    expect(parse(search)).toEqual([mum, gym]);
-
-    writeUrlState(serializeUrlState(state));
-    expect(window.location.search).toBe(search);
-    expect(serializeUrlState(withPlaces())).toBe("");
+  it("reads the places in an older link, but writes none", () => {
+    expect(parse(oldLink(mum, gym))).toEqual([mum, gym]);
+    expect(serializeUrlState(withPlaces(mum, gym))).toBe("");
   });
 
   it("ignores malformed and out-of-London entries but keeps valid ones", () => {
@@ -488,7 +483,6 @@ describe("quick trips in the app", () => {
     expect(el('[data-section="quick-trips"] .fold__line').textContent).toContain(
       "Partner's flat",
     );
-    expect(window.location.search).toContain(",Partner%27s%20flat");
     rename(1, "   ");
     expect(names()[1]).toBe("Partner's flat");
     expect(await answerAll()).toEqual([]);
@@ -502,7 +496,7 @@ describe("quick trips in the app", () => {
   });
 
   it("follows the view without timing the places again", async () => {
-    const search = serializeUrlState(withPlaces(mum));
+    const search = oldLink(mum);
     await start(`${search}&hex=${hexB}&cmp=${hexB},${hexA}`);
     const { times } = engine.quickCheckTrips(hexB, "walk", 30, [mum]).places![0]!;
     expect(new Set(Object.values(times)).size).toBe(3);
@@ -544,44 +538,107 @@ describe("quick trips in the app", () => {
     expect(names()).toEqual(["Bank", "Mayfair"]);
   });
 
-  it("opens a shared link with its places and clears them on Reset", async () => {
-    await start(serializeUrlState(withPlaces(mum, gym)));
-    expect(names()).toEqual([mum.label, gym.label]);
-    expect(el(".quick-trips .snap-caption").textContent).toBe(
-      "Each area's details say which day and time these are for. The page link includes these places and their names.",
-    );
-    const reset = el<HTMLButtonElement>(".header-action-btn--reset");
-    expect(reset.disabled).toBe(false);
-    reset.click();
-    expect(rows()).toHaveLength(0);
-    expect(window.location.search).toBe("");
-    expect(reset.disabled).toBe(true);
-    expect(await answerAll()).toEqual([]);
-  });
+  const stored = () => window.localStorage.getItem(QUICK_TRIPS_STORAGE_KEY);
+  /** Open the page again, as a reload or a later visit does. */
+  async function startAgain(search = ""): Promise<void> {
+    window.dispatchEvent(new Event("pagehide"));
+    vi.resetModules();
+    requests.length = 0;
+    await start(search);
+  }
 
-  it("restores just the saved places without recomputing commutes", async () => {
+  it("keeps places for the next visit, but never in the address", async () => {
     await start();
     addPlace("Victoria");
-    const saved = el(".header-action-btn--saved");
-    saved.click();
-    el<HTMLInputElement>(".saved-searches-form input").value = "Places";
-    el(".saved-searches-form__submit").click();
-    rename(0, "Gym");
-    if (el(".saved-searches-popover").hidden) saved.click();
-    el(".saved-searches-item__apply").click();
-    expect(names()).toEqual(["Victoria"]);
-    expect(await answerAll()).toEqual([]);
-    window.localStorage.clear();
+    rename(0, "Mum's, 50% + more");
+    expect(window.location.search).toBe("?a=kings_cross");
+    expect(el(".quick-trips .snap-caption").textContent).toBe(
+      "Each area's details say which day and time these are for. Kept only in this browser, never in links or saved searches. Reset doesn't remove them.",
+    );
+    await startAgain();
+    expect(names()).toEqual(["Mum's, 50% + more"]);
+    const reset = el<HTMLButtonElement>(".header-action-btn--reset");
+    reset.click();
+    expect(reset.disabled).toBe(true);
+    expect(names()).toEqual(["Mum's, 50% + more"]);
+    rows()[0]!.querySelector("button")!.click();
+    await startAgain("?a=bank_monument");
+    expect(names()).toEqual([]);
   });
+
+  it("takes an older link's places only if there are none yet", async () => {
+    // Clear them from the address at once, in case the engine never starts.
+    window.history.replaceState(null, "", `/${oldLink(mum, gym)}&a=soho`);
+    await import("../src/main");
+    expect(window.location.search).toBe("?a=soho");
+    await answerAll();
+    expect(names()).toEqual([mum.label, gym.label]);
+    await startAgain(`${oldLink(remote)}&a=bank_monument`);
+    expect(names()).toEqual([mum.label, gym.label]);
+    expect(window.location.search).toBe("?a=bank_monument");
+  });
+
+  it("takes the places that the last search used to hold, once", async () => {
+    const query = `${oldLink(mum)}&a=bank_monument`;
+    const old = JSON.stringify({ query });
+    window.localStorage.setItem(LAST_SEARCH_STORAGE_KEY, old);
+    await start("?a=victoria");
+    expect(names()).toEqual([mum.label]);
+    rows()[0]!.querySelector("button")!.click();
+    window.localStorage.setItem(LAST_SEARCH_STORAGE_KEY, old);
+    await startAgain();
+    expect(names()).toEqual([]);
+  });
+
+  it("adds an older saved search's places while there is room", async () => {
+    const save = (id: string, ...places: PinInput[]) => ({
+      ...{ id, name: id, savedAt: 1 },
+      query: `${oldLink(...places)}&a=bank_monument`,
+    });
+    window.localStorage.setItem(
+      "lcm.savedSearches.v1",
+      JSON.stringify([save("one", mum, gym), save("two", remote, gym)]),
+    );
+    await start(oldLink(gym));
+    const [one, two] = all(".saved-searches-item__apply");
+    one!.click();
+    expect(names()).toEqual([gym.label, mum.label]);
+    addPlace("Victoria");
+    two!.click();
+    expect(names()).toEqual([gym.label, mum.label, "Victoria"]);
+    window.localStorage.removeItem("lcm.savedSearches.v1");
+  });
+
+  it("follows places changed in another tab", async () => {
+    await start(oldLink(mum));
+    const query = oldLink(mum, gym);
+    window.localStorage.setItem(
+      QUICK_TRIPS_STORAGE_KEY,
+      JSON.stringify({ query }),
+    );
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: QUICK_TRIPS_STORAGE_KEY }),
+    );
+    expect(names()).toEqual([mum.label, gym.label]);
+  });
+
+  it.each(["{", "5", '{"query":5}', '{"query":"?qt=soho"}'])(
+    "starts with no places when the browser holds %s",
+    async (nonsense) => {
+      window.localStorage.setItem(QUICK_TRIPS_STORAGE_KEY, nonsense);
+      await start();
+      expect(names()).toEqual([]);
+      addPlace("Victoria");
+      expect(stored()).toContain("Victoria");
+    },
+  );
 
   it("saves and restores the longest valid search in full", async () => {
     // Use four-byte characters, which take 12 characters each once encoded.
     const label = "\u{1f3cb}".repeat(80);
     const place = { lat: 51.51234, lng: -0.12345, label };
     const full = serializeUrlState({
-      ...withPlaces(
-        ...Array(3).fill({ ...place, label: "\u{1f3cb}".repeat(30) }),
-      ),
+      ...createInitialAppState(),
       mode: "scheduled",
       trip: "evening",
       morningArriveMins: 450,
@@ -620,29 +677,35 @@ describe("quick trips in the app", () => {
     });
     // Cover every parameter, so that a new one has to be counted here too.
     const used = new Set(new URLSearchParams(full).keys());
-    // Only presets have aw and bw, and their links are far shorter.
+    // Only presets have aw and bw, and their links are far shorter. Only older
+    // searches have qt.
     expect(URL_STATE_PARAMS.filter((name) => !used.has(name))).toEqual([
       "aw",
       "bw",
+      "qt",
     ]);
+    const trips = [51.5, 51.51, 51.52].map((lat) => ({
+      ...{ lat, lng: -0.12345, label: "\u{1f3cb}".repeat(30) },
+    }));
 
-    await start(full);
-    el(".header-action-btn--saved").click();
-    el<HTMLInputElement>(".saved-searches-form input").value = "Longest";
-    el(".saved-searches-form__submit").click();
-    el(".header-action-btn--reset").click();
-    expect(rows()).toHaveLength(0);
-    if (el(".saved-searches-popover").hidden) {
-      el(".header-action-btn--saved").click();
-    }
+    window.localStorage.setItem(
+      "lcm.savedSearches.v1",
+      JSON.stringify([
+        {
+          ...{ id: "1", name: "Longest", savedAt: 1 },
+          query: `${full}&${oldLink(...trips).slice(1)}`,
+        },
+      ]),
+    );
+    await start();
     el(".saved-searches-item__apply").click();
-    expect(names()).toHaveLength(3);
+    expect(names()).toEqual(trips.map(({ label }) => label));
     expect(window.location.search).toBe(full);
-    window.localStorage.clear();
+    window.localStorage.removeItem("lcm.savedSearches.v1");
   });
 
   it("refreshes every compared area and says when there is no route", async () => {
-    const search = serializeUrlState(withPlaces(remote));
+    const search = oldLink(remote);
     await start(`${search}&hex=${hexA}&cmp=${hexA},${hexB}`);
     expect(el(".inspector-quick-trips__place").textContent).toBe(
       "Remote farmNo route",
@@ -701,7 +764,7 @@ describe("quick trips in the app", () => {
   });
 
   it("keeps the buttons that a click can press to commit a rename", async () => {
-    const search = serializeUrlState(withPlaces(mum));
+    const search = oldLink(mum);
     await start(`${search}&cmp=${hexA},${hexB}`);
     const buttons = () =>
       all(".comparison-table button, .comparison-table a, .shortlist-row");
@@ -786,7 +849,7 @@ describe("quick trips in the app", () => {
   it.each(["rename", "remove"])(
     "drops the old place after a %s when the area is pinned mid-edit",
     async (edit) => {
-      await start(serializeUrlState(withPlaces({ ...mum, label: "Old" })));
+      await start(oldLink({ ...mum, label: "Old" }));
       await openArea(hexA);
       if (edit === "rename") rename(0, "New");
       else rows()[0]!.querySelector("button")!.click();
@@ -884,7 +947,7 @@ describe("quick trips in the app", () => {
     });
 
     it("shows the details first, then fills in the trips in place", async () => {
-      await start(serializeUrlState(withPlaces(mum)));
+      await start(oldLink(mum));
       press(hexA);
       expect(await answerAll("QUICK_TRIPS")).toEqual(["EXPLAIN_HEX"]);
       const card = el("#inspector-card");
@@ -914,7 +977,7 @@ describe("quick trips in the app", () => {
     });
 
     it("explains every compared area before timing any trips", async () => {
-      const search = serializeUrlState(withPlaces(mum));
+      const search = oldLink(mum);
       await start(`${search}&cmp=${hexA},${hexB}`);
       el('.access-ways [value="cycle"]').click();
       expect(await answerAll("QUICK_TRIPS")).toEqual([
@@ -1121,7 +1184,7 @@ describe("quick trips in the app", () => {
     });
 
     it("says when timing failed, and tries again with the next area", async () => {
-      await start(`${serializeUrlState(withPlaces(mum))}&cmp=${hexA}`);
+      await start(`${oldLink(mum)}&cmp=${hexA}`);
       el(".comparison-toggle").click();
       el('.access-ways [value="cycle"]').click();
       await answerAll("EXPLAIN_HEX");
@@ -1380,7 +1443,7 @@ describe("quick trips in the app", () => {
   });
 
   it("uses the 16px touch-screen rule for the name fields", async () => {
-    await start(serializeUrlState(withPlaces(mum)));
+    await start(oldLink(mum));
     const input = rows()[0]!.querySelector("input")!;
     // The touch rule is for boxes directly inside this one.
     expect(input.parentElement!.className).toBe("typed-box");

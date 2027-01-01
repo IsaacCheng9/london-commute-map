@@ -27,11 +27,10 @@ function PlaceControls(props: FilterProps) {
 export const places: OptionGroup = {
   title: "Home, flats and quick trips",
   settings: [
-    // Reset keeps the home and flats, so they don't count as changes.
+    // Reset keeps all of these, so they don't count as changes.
     { describe: ({ state }) => (state.home ? "Home set" : "No home set") },
     { describe: ({ flats }) => count(flats?.flats.length ?? 0, "flat") },
     {
-      countChanged: (state) => state.quickTripPlaces.length > 0,
       describe: ({ state }) =>
         count(state.quickTripPlaces.length, "quick trip"),
     },
