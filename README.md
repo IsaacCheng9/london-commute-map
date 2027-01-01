@@ -149,7 +149,7 @@ flowchart LR
 ```
 
 1. Once a week, the pipeline reads timetables for one ordinary weekday and Saturday, and works out walks, cycle rides and drives to each station along real streets
-2. Your browser downloads the results and finds the routes itself, so moving a slider needs no server. That takes Chrome or Firefox from 2021 or later, or Safari 16.4. Older browsers show a demo with made-up figures.
+2. Your browser downloads the results and finds the routes itself, so moving a slider needs no server. That takes Chrome from 2021, or Firefox or Safari from 2023. Older browsers show a demo with made-up figures.
 3. For each area, the engine takes the shortest journey from door to door that arrives in the 30 minutes before your chosen time. That includes the walk to the station, reaching the platform and changing trains.
 4. It then replays that commute over 50 or 100 simulated days. It assumes that trains on the same line tend to be late together, and that any train can be cancelled.
 
