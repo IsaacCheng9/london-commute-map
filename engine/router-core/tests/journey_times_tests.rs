@@ -735,6 +735,29 @@ fn a_late_journey_can_use_a_stop_that_nobody_could_start_from() {
 }
 
 #[test]
+fn delays_count_in_full_when_arrivals_are_hours_apart() {
+    let mut builder = TimetableBuilder::new();
+    let [early, late, office] = ["Early", "Late", "Office"].map(|name| builder.add_stop(name));
+    // The only train from one stop reaches work almost four hours before noon.
+    for (from, times) in [(early, vec![484, 494]), (late, vec![700, 716])] {
+        let line = builder.add_route("Line", TransitMode::Tube, 1, vec![from, office]);
+        let profile = NO_DELAY_PROFILE;
+        builder.add_trip(line, WINDOW_WEEKDAY_AM, profile, times.clone(), times);
+    }
+    let tt = builder.build().unwrap();
+    let target = [office];
+    let query = RaptorQuery::arrive_by(&target, 720, WINDOW_WEEKDAY_AM);
+    let times = |delays: [u16; 2]| {
+        let day = time_day(&tt, &query, &delays).unwrap();
+        [early, late].map(|stop| day[usize::from(stop)])
+    };
+    assert_eq!(times([0, 0]), [10, 16]);
+    assert_eq!(times([7, 45]), [17, 61]);
+    // Nobody waits for a train that arrives more than 45 minutes after noon.
+    assert_eq!(times([30, 50]), [40, UNREACHABLE]);
+}
+
+#[test]
 fn a_late_train_home_can_lead_to_a_stop_that_people_planned_to_walk_from() {
     let mut builder = TimetableBuilder::new();
     let [office, change, platform, home] =

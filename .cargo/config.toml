@@ -1,0 +1,4 @@
+# Browsers have run these instructions since 2021, and Safari since 16.4 in 2023.
+# Without them, timing simulated days takes several times as long.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

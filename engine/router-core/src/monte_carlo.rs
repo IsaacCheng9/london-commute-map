@@ -5,8 +5,8 @@
 use rayon::prelude::*;
 
 use crate::raptor::{
-    CHOICE_MINS, JourneyLeg, LegKind, QueryError, RaptorQuery, RaptorResult, Search,
-    TRIP_CANCELLED, UNREACHABLE, run_raptor,
+    CHOICE_MINS, DAYS, EachDay, JourneyLeg, LegKind, QueryError, RaptorQuery, RaptorResult, Search,
+    TRIP_CANCELLED, UNREACHABLE, pack_delay, run_raptor,
 };
 use crate::snapshot::{
     DelayTable, MAX_CANCEL_BPS, MAX_WALK_MINS, RentTable, Timetable, TransitMode, WalkTable,
@@ -166,7 +166,6 @@ const DELAY_STEPS: usize = 1024;
 /// with too many bad days and others with too few, and need more days for the
 /// same accuracy.
 struct SpreadDelays {
-    trips: Vec<usize>,
     /// Minutes late by trip, then by day.
     delays: Vec<u16>,
     num_days: usize,
@@ -238,17 +237,19 @@ impl SpreadDelays {
             }
         }
         Self {
-            trips,
             delays: sampled,
             num_days: days,
         }
     }
 
-    /// Copy one day's delays into a list of every trip.
-    fn copy_day(&self, day: usize, trip_delays: &mut [u16]) {
-        for (&trip, mins) in self.trips.iter().zip(self.delays.chunks(self.num_days)) {
-            trip_delays[trip] = mins[day];
-        }
+    /// Pack up to [`DAYS`] days from `first` on, as [`Search::time_days`] takes
+    /// them. A trip doesn't run on any spare days.
+    fn pack_days(&self, first: usize) -> Vec<EachDay> {
+        let pack = |trip: &[u16]| {
+            let day = |i| trip.get(first + i).copied().unwrap_or(TRIP_CANCELLED);
+            std::array::from_fn(|i| pack_delay(day(i)))
+        };
+        self.delays.chunks(self.num_days).map(pack).collect()
     }
 }
 
@@ -407,34 +408,23 @@ fn percentile_sorted(sorted: &[u16], pct: usize) -> u16 {
 }
 
 fn aggregate_draws(
-    num_stops: usize,
     scheduled_mins: Vec<u16>,
-    draw_matrix: &[u16],
+    draws: &[Vec<[u16; DAYS]>],
     num_draws: u16,
     seed: u64,
 ) -> MonteCarloStationResult {
-    let draws = usize::from(num_draws);
-    if draws == 0 {
-        return MonteCarloStationResult {
-            p50_mins: scheduled_mins.clone(),
-            p90_mins: scheduled_mins.clone(),
-            scheduled_mins,
-            num_draws,
-            seed,
-        };
-    }
-
-    let mut p50_mins = vec![UNREACHABLE; num_stops];
-    let mut p90_mins = vec![UNREACHABLE; num_stops];
-    let mut scratch = vec![0u16; draws];
-
-    for stop in 0..num_stops {
-        for d in 0..draws {
-            scratch[d] = draw_matrix[d * num_stops + stop];
+    let mut p50_mins = scheduled_mins.clone();
+    let mut p90_mins = scheduled_mins.clone();
+    let mut days = Vec::with_capacity(draws.len() * DAYS);
+    for stop in 0..scheduled_mins.len() {
+        days.clear();
+        days.extend(draws.iter().flat_map(|draws| draws[stop]));
+        days.truncate(num_draws.into());
+        if !days.is_empty() {
+            days.sort_unstable();
+            p50_mins[stop] = percentile_sorted(&days, 50);
+            p90_mins[stop] = percentile_sorted(&days, 90);
         }
-        scratch.sort_unstable();
-        p50_mins[stop] = percentile_sorted(&scratch, 50);
-        p90_mins[stop] = percentile_sorted(&scratch, 90);
     }
 
     MonteCarloStationResult {
@@ -468,18 +458,13 @@ pub fn plan_and_simulate(
     query.validate(timetable)?;
     timetable.validate_against_delays(delays)?;
 
-    let num_stops = timetable.num_stops();
     let (search, plan) = Search::plan(timetable, query, Some(CHOICE_MINS), num_draws > 0);
     let spread = SpreadDelays::new(timetable, delays, &search.used_trips(), num_draws, seed);
-    let mut draw_matrix = vec![UNREACHABLE; usize::from(num_draws) * num_stops];
-    let mut pass = search.day_pass();
-    let mut trip_delays = vec![0u16; timetable.num_trips()];
-    for (day, row) in draw_matrix.chunks_mut(num_stops).enumerate() {
-        spread.copy_day(day, &mut trip_delays);
-        search.time_day(&mut pass, &trip_delays, row);
-    }
-    let scheduled_mins = plan.durations.clone();
-    let times = aggregate_draws(num_stops, scheduled_mins, &draw_matrix, num_draws, seed);
+    let draws: Vec<_> = (0..num_draws.into())
+        .step_by(DAYS)
+        .map(|first| search.time_days(&spread.pack_days(first)))
+        .collect();
+    let times = aggregate_draws(plan.durations.clone(), &draws, num_draws, seed);
     Ok((plan, times))
 }
 
@@ -496,27 +481,14 @@ pub fn run_monte_carlo_parallel(
     query.validate(timetable)?;
     timetable.validate_against_delays(delays)?;
 
-    let num_stops = timetable.num_stops();
     let (search, plan) = Search::plan(timetable, query, Some(CHOICE_MINS), true);
     let spread = SpreadDelays::new(timetable, delays, &search.used_trips(), num_draws, seed);
-    let mut draw_matrix = vec![UNREACHABLE; usize::from(num_draws) * num_stops];
-    draw_matrix
-        .par_chunks_mut(num_stops)
-        .enumerate()
-        .for_each_init(
-            || (search.day_pass(), vec![0u16; timetable.num_trips()]),
-            |(pass, trip_delays), (day, row)| {
-                spread.copy_day(day, trip_delays);
-                search.time_day(pass, trip_delays, row);
-            },
-        );
-    Ok(aggregate_draws(
-        num_stops,
-        plan.durations,
-        &draw_matrix,
-        num_draws,
-        seed,
-    ))
+    let passes = usize::from(num_draws).div_ceil(DAYS);
+    let draws: Vec<_> = (0..passes)
+        .into_par_iter()
+        .map(|pass| search.time_days(&spread.pack_days(pass * DAYS)))
+        .collect();
+    Ok(aggregate_draws(plan.durations, &draws, num_draws, seed))
 }
 
 /// Runs Monte Carlo RAPTOR using parallel execution when the `parallel` feature
@@ -1188,13 +1160,11 @@ mod tests {
         let (timetable, delays) = (&fixture.timetable, &fixture.delays);
         let sample = |is_used: fn(usize) -> bool| {
             let used: Vec<bool> = (0..timetable.num_trips()).map(is_used).collect();
-            let mut out = vec![0; timetable.num_trips()];
-            SpreadDelays::new(timetable, delays, &used, 20, 3).copy_day(7, &mut out);
-            out
+            SpreadDelays::new(timetable, delays, &used, 20, 3).pack_days(0)
         };
         let (every, some) = (sample(|_| true), sample(|trip| trip % 3 == 0));
-        assert!(every.iter().step_by(3).any(|&delay| delay > 0));
-        assert!(every.iter().step_by(3).eq(some.iter().step_by(3)));
+        assert!(every.iter().step_by(3).any(|days| days[7] > 0));
+        assert!(every.iter().step_by(3).eq(&some));
     }
 
     #[test]
