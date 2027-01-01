@@ -11,7 +11,7 @@ import type {
   NeighbourhoodSummary,
   ResolvedPin,
 } from "../src/worker/types";
-import { TestCard } from "./areaCard";
+import { TestCard, readNote } from "./areaCard";
 
 const PIN: ResolvedPin = {
   lat: 51.5308,
@@ -54,9 +54,7 @@ function card(
     root,
     row: (key: string) => read(`[data-neighbourhood-row="${key}"] dd`),
     line: read('[data-section="neighbourhood"] .fold__line'),
-    note: root
-      .querySelector('[data-section="neighbourhood"] .figure-info')
-      ?.getAttribute("aria-description"),
+    note: (label: string) => readNote(root, label),
   };
 }
 
@@ -109,7 +107,7 @@ const OLD = { parkWalkMins: 3, supermarketWalkMins: 2, gymWalkMins: 6 };
 it("tells supermarkets from convenience stores only where the data does", () => {
   const old = card(OLD);
   expect(old.row("amenities")).toBe("Park 3m \u00b7 Shop 2m \u00b7 Gym 6m");
-  expect(old.note).toBe(notes.amenities);
+  expect(old.note("Amenities")).toBe(notes.amenities);
 
   const text =
     "Park 3m \u00b7 Supermarket 9m \u00b7 Convenience store 2m \u00b7 Gym 6m";
@@ -117,7 +115,7 @@ it("tells supermarkets from convenience stores only where the data does", () => 
   const now = card(area);
   expect(now.row("amenities")).toBe(text);
   expect(now.line).toBe(text);
-  expect(now.note).toBe(notes.amenities + notes.shops);
+  expect(now.note("Amenities")).toBe(notes.amenities + notes.shops);
 });
 
 it("says when newer data found no shop within 5 km", () => {
@@ -138,19 +136,15 @@ it("shows a drive where it saves enough, and explains it", () => {
     gpWalkMins: 4,
     hospitalWalkMins: null,
   };
-  const { root, row, note } = card(area, { drives: true });
+  const { row, note } = card(area, { drives: true });
   expect(row("amenities")).toBe(
     "Park 3m \u00b7 Supermarket 14m drive \u00b7 Convenience store 11m \u00b7 Gym 6m",
   );
   expect(row("schools-health")).toBe(
     "School (Good+) 9m drive \u00b7 GP 4m \u00b7 Hospital none within 5\u00a0km",
   );
-  expect(note).toBe(notes.amenities + notes.shops + notes.driving);
-  expect(
-    root
-      .querySelector('[data-neighbourhood-row="schools-health"] .figure-info')
-      ?.getAttribute("aria-description"),
-  ).toBe(notes.services + notes.driving);
+  expect(note("Amenities")).toBe(notes.amenities + notes.shops + notes.driving);
+  expect(note("Schools & Health")).toBe(notes.services + notes.driving);
 });
 
 it("names the nearest convenience store", () => {
@@ -185,7 +179,7 @@ it("counts pubs, restaurants and caf\u00e9s, and says that some are missing", ()
     card({ goingOut: { pubs, restaurants, cafes } });
   const { row, note } = going(1, 47, 0);
   expect(row("going-out")).toBe("1 pub \u00b7 45 restaurants \u00b7 0 caf\u00e9s");
-  expect(note).toBe(notes.goingOut);
+  expect(note("15-Minute Walk")).toBe(notes.goingOut);
   expect(notes.goingOut).toContain("OpenStreetMap misses some");
   expect(going(0, 0, 0).row("going-out")).toBe("No pubs, restaurants or caf\u00e9s");
   for (const goingOut of [null, undefined]) {
@@ -216,10 +210,10 @@ it.each<[string, NeighbourhoodSummary, string | undefined]>([
 });
 
 it("explains the broadband speeds that it shows", () => {
-  expect(card({ gigabitPct: 62 }).note).toBe(notes.broadband);
+  expect(card({ gigabitPct: 62 }).note("Broadband")).toBe(notes.broadband);
   const area = { gigabitPct: 62, broadband100Pct: 80, broadband30Pct: 99 };
-  expect(card(area).note).toBe(notes.speeds);
-  expect(card({ ...area, medianDownloadMbps: 145 }).note).toBe(
+  expect(card(area).note("Broadband")).toBe(notes.speeds);
+  expect(card({ ...area, medianDownloadMbps: 145 }).note("Broadband")).toBe(
     notes.speeds + notes.median,
   );
 });
@@ -289,7 +283,7 @@ it("keeps the comparison's old rows for older data", () => {
 it("shows how much nearby land is green space, where the data has it", () => {
   const now = card({ ...OLD, greenSpacePct: 23 });
   expect(now.row("green")).toBe("23% of nearby land");
-  expect(now.note).toBe(`${notes.amenities}\n\n${notes.green}`);
+  expect(now.note("Green Space")).toBe(notes.green);
   const rows = [...now.root.querySelectorAll("[data-neighbourhood-row]")];
   expect(rows.map((row) => row.getAttribute("data-neighbourhood-row"))).toEqual(
     ["amenities", "green"],
@@ -372,7 +366,7 @@ it("puts a dot beside each figure that it can compare", () => {
   );
   expect(says[0]).toBe("As good as or better than 97% of the map");
   expect(says[1]).toBe("As good as or better than under 1% of the map");
-  expect(onFoot.note).toContain(notes.compared);
+  expect(onFoot.note("Neighbourhood")).toBe(notes.compared);
   // The colour of a long walk would be wrong beside a short drive.
   expect(list(card(area, { drives: true }))).not.toContain("5 Gym 19m drive");
   expect(card(area, { drives: true }).row("amenities")).toBe(
@@ -381,7 +375,7 @@ it("puts a dot beside each figure that it can compare", () => {
   // Demo data can't compare these, so don't explain dots that aren't there.
   const { compared: _, ...plain } = area;
   expect(list(card(plain))).toEqual([]);
-  expect(card(plain).note).not.toContain(notes.compared);
+  expect(card(plain).note("Neighbourhood")).toBeUndefined();
 });
 
 it("gives crime a dot, except where visitors raise it", () => {

@@ -7,6 +7,7 @@ import {
   summariseCrowding,
   withSummary,
 } from "../src/ui/crowding";
+import type { AreaDetailsView } from "../src/app/areaDetails";
 import type { ComparisonPanelViewState } from "../src/ui/comparison/panel";
 import shipped from "../src/ui/crowding.json";
 import { getHomeZone } from "../src/ui/outerFares";
@@ -220,18 +221,21 @@ describe("crowding in the panels", () => {
     vi.resetModules();
     vi.doMock("../src/ui/crowding.json", download);
     const { describeCrowding, withSummary } = await import("../src/ui/crowding");
-    const { CrowdingLine } = await import("../src/ui/areaDetails/journey");
+    const { TrainFacts } = await import("../src/ui/areaDetails/trainFacts");
     return (...legs: RouteLeg[]) => {
       const cell = { textContent: "\u2026" };
       withSummary(explanation(legs), (summary) => {
         const { value, sub = "" } = describeCrowding(summary);
         cell.textContent = value + sub;
       });
-      const line = createElement(CrowdingLine, { exp: explanation(legs) });
-      const { root, draw } = renderElement(line);
-      const redraw = () =>
-        draw(createElement(CrowdingLine, { exp: { ...line.props.exp } }));
-      return { cell, line: root, redraw };
+      const details = explanation(legs);
+      const makeFacts = () =>
+        createElement(TrainFacts, {
+          view: { details, trainFrequency: null } as AreaDetailsView,
+        });
+      const { root, draw } = renderElement(makeFacts());
+      const line = root.querySelector('[data-train-fact="crowding"]')!;
+      return { cell, line, redraw: () => draw(makeFacts()) };
     };
   }
 
@@ -274,7 +278,7 @@ describe("crowding in the panels", () => {
     for (const legs of [[train], [bus, walk], [dlr]]) {
       const { cell, line } = show(...legs);
       expect(cell.textContent).toBe("Not known");
-      expect(line.textContent).toBe("How busy: Not known.");
+      expect(line.textContent).toBe("How busyNot known");
     }
     expect(show(walk).cell.textContent).toBe("No trains");
     // Let any download start before checking that none did.
@@ -294,7 +298,7 @@ describe("crowding in the panels", () => {
     expect(cell.textContent).toBe("\u2026");
     await vi.waitFor(() => {
       expect(cell.textContent).toBe("Not known");
-      expect(line.textContent).toBe("How busy: Not known.");
+      expect(line.textContent).toBe("How busyNot known");
     });
   });
 
@@ -355,10 +359,10 @@ describe("crowding in the panels", () => {
     const { line } = show(train, morning);
     await vi.waitFor(() =>
       expect(line.textContent).toMatch(
-        /^How busy: Very busy between Bethnal Green and Liverpool Street, about \d+0 people on a train with 272 seats\. Greater Anglia part not known\.$/,
+        /^How busyVery busyBetween Bethnal Green and Liverpool Street, about \d+0 people on a train with 272 seats\. Greater Anglia part not known\.$/,
       ),
     );
-    expect(show(train).line.textContent).toBe("How busy: Not known.");
+    expect(show(train).line.textContent).toBe("How busyNot known");
   });
 
   it("describes a comparison cell", async () => {

@@ -23,6 +23,8 @@ Most files in `src/app/` export a `create…` function that lists what it needs 
 
 The area details take every text size from the `--text-…` variables on `.inspector-card` in `styles.css`, where nothing is smaller than 12 pixels, or 13 on a phone. A style shared with another panel falls back to that panel's own size, as in `var(--text-note, 0.7rem)`.
 
+An `i` beside a row, such as `How often` or `Flood Risk`, opens its explanation underneath (`explainedRow.tsx`), so that it covers nothing. Headings and the boxes under Monthly cost keep the floating box of `ui/explain.tsx`, as a heading's is about everything below it and a box is too narrow for a paragraph.
+
 The filters, in `src/ui/filters/`, have a file for each section, and `controlPanel.tsx` puts them together. To add a setting under More options, add two things to its group's file, such as `trains.tsx`: an entry that says when it counts as changed and how to describe it, and its control. That covers the drawing. A new setting also needs its starting value in `state/appState.ts`, its place in links in `state/urlState.ts` and `URL_SYNCED_KEYS` in `app/store.ts`, its handler's type in `ui/filters/view.ts`, and what happens when it changes in `app/filters.ts` and `app/settings.ts`. `fields.tsx` has the sliders, menus, tick boxes and text boxes to build it from.
 
 The search, in `src/ui/search/`, keeps its rules away from its drawing: `places.ts` matches and joins places, `lookups.ts` asks other sites for them, and `searcher.ts` decides what the box shows and what each key does.
@@ -141,7 +143,7 @@ For example, `4 an hour, up to 23 min apart · 16 min later if missed`.
 
 ### How Busy Trains Are
 
-Area details name the fullest part of the journey at the time you would be there, such as `Very busy between Bethnal Green and Liverpool Street, about 600 people on a train with 272 seats`. The figures are TfL's averages for a typical autumn 2025 day, estimated from ticket data. The cut-offs are this project's own:
+Area details give the fullest part of the journey at the time you would be there, such as `Very busy` and, in smaller text, `Between Bethnal Green and Liverpool Street, about 600 people on a train with 272 seats`. The figures are TfL's averages for a typical autumn 2025 day, estimated from ticket data. The cut-offs are this project's own:
 
 | Label | Average train |
 | --- | --- |
@@ -155,7 +157,7 @@ They cover the Tube, the Elizabeth line and the Mildmay, Suffragette and Windrus
 
 ### Air Conditioning
 
-Area details say which trains in the journey have it. `Some trains` means that the timetable can't tell which train will come. Fans and air cooling don't count, and buses, river buses and the comparison leave it out. Answers and sources are in [`airConditioning.ts`](src/ui/airConditioning.ts). Look again by 31 March 2027, when new Piccadilly line and DLR trains may have started, and after each May and December timetable change.
+Area details say which trains in the journey have it, after one answer such as `On some lines`, which needs at least one line where every train has it. With two workplaces, it covers both journeys. `Some trains` means that the timetable can't tell which train will come. Fans and air cooling don't count, and buses, river buses and the comparison leave it out. Answers and sources are in [`airConditioning.ts`](src/ui/airConditioning.ts). Look again by 31 March 2027, when new Piccadilly line and DLR trains may have started, and after each May and December timetable change.
 
 ### Last Train Home
 

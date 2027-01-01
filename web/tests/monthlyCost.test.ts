@@ -12,7 +12,7 @@ import {
   ZONE_1_FARE_PAIRS,
 } from "../src/ui/fareZones";
 import { notes } from "../src/ui/figureInfo";
-import { TestCard as HexInspectorCard } from "./areaCard";
+import { TestCard as HexInspectorCard, readNote } from "./areaCard";
 import {
   BUS_TRAM_DAILY_CAP_GBP,
   BUS_TRAM_FARE_GBP,
@@ -1224,9 +1224,7 @@ describe("monthly cost display", () => {
     const card = new HexInspectorCard(root, () => {});
     const explained = () => {
       card.render(explanation(), "p90", "morning", PIN_A, null, "wasm");
-      return root
-        .querySelector('[data-section="cost"] .figure-info')!
-        .getAttribute("aria-description");
+      return readNote(root, "travel");
     };
     expect(explained()).not.toContain(notes.railcard);
     card.setTravelOptions({ officeDays: 5, railcard: "anytime", parkingGbp: 8 });

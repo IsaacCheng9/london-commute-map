@@ -1,5 +1,6 @@
 import type { HexExplanation, RouteLeg } from "../worker/types";
 import { lineName, stationName } from "./crowding";
+import type { TextFigure } from "./figure";
 
 type Journeys = Pick<HexExplanation, "legs" | "pinBLegs">;
 type Answer = "yes" | "some" | "no";
@@ -252,4 +253,23 @@ export function describeAirConditioning({
       ? ""
       : ` on ${new Intl.ListFormat("en-GB").format(names)}`,
   ]);
+}
+
+/** Lead with one answer for the whole journey, then say which trains it is for. */
+export function summariseAirConditioning(
+  answers: ReturnType<typeof describeAirConditioning>,
+): TextFigure {
+  const [answer, lines] = answers[0]!;
+  if (answers.length === 1) return { value: answer, sub: lines.trim() };
+  const words = answers.map(([one]) => one.toLowerCase());
+  const some = answers.find(([one]) => one.toLowerCase().startsWith("some"));
+  return {
+    // Two workplaces share this answer, so don't speak of one journey.
+    value: words.includes("yes")
+      ? "On some lines"
+      : some
+        ? some[0].charAt(0).toUpperCase() + some[0].slice(1)
+        : "None known",
+    sub: answers.map((one) => one.join("")).join(", "),
+  };
 }
