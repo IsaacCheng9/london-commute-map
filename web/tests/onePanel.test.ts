@@ -2070,6 +2070,49 @@ it.each(["phone", "compact", "wide"])(
   },
 );
 
+it("goes back through Top areas beside the details, and holds the map still", async () => {
+  docks = true;
+  await open("?a=kings_cross");
+  placePanels();
+  await openList();
+  const names = rowNames();
+  for (const row of [0, 1]) {
+    rows()[row]!.click();
+    await finishGoingBack();
+  }
+  expect([title(), steps()]).toEqual([names[1], 4]);
+  map.easeTo.mockClear();
+  map.fitBounds.mockClear();
+  map.project.mockImplementation(() => ({ x: 460, y: 500 }));
+  expect(await go(-1)).toMatch(/ list$/);
+  expect(title()).toBe(names[0]);
+  expect(map.easeTo).not.toHaveBeenCalled();
+  expect(map.fitBounds).not.toHaveBeenCalled();
+  // Closing the list leaves the area, which Back then closes.
+  expect(await pressOn(".shortlist-drawer__close")).not.toMatch(/^$|list/);
+  expect(steps()).toBe(2);
+  expect(await go(-1)).toBe("");
+});
+
+it.each([
+  ["phone", ["list", ""]],
+  ["compact", ["first", "list", ""]],
+])("goes back after pressing Next above the details (%s)", async (layout, wanted) => {
+  [phone, compact] = [layout === "phone", layout === "compact"];
+  await open("?a=kings_cross");
+  await openList();
+  const names = rowNames();
+  await pressOn(".shortlist-row");
+  await pressOn(".area-steps button:last-child");
+  expect(title()).toBe(names[1]);
+  for (const want of wanted) {
+    const now = await go(-1);
+    if (want === "first") expect(title()).toBe(names[0]);
+    else expect(now).toBe(want);
+  }
+  expect(steps()).toBe(1);
+});
+
 it("goes back from an area to the comparison it came from", async () => {
   await open(`?cmp=${surbiton},${stratford}`);
   expect(shown()).toBe("comparison");

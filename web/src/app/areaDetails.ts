@@ -844,10 +844,8 @@ export function createAreaDetails({
     return explainingSelected;
   }
 
-  /** Open an area from an earlier step, wherever the map is now. */
+  /** Open an area from an earlier step. */
   function openAgain(h3Index: string): void {
-    const [lat, lng] = cellToLatLng(h3Index);
-    flyTo(lng, lat);
     if (!state.loading) return void selectHex(h3Index);
     // The new map opens it, or closes it if it has gone.
     setState({ selectedHexId: h3Index, explanation: null });

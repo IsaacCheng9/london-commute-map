@@ -373,7 +373,7 @@ Settings that differ from the defaults go into the page's address, and [`urlStat
 
 #### Going Back
 
-- Back closes what was opened last: an area, `Top areas`, the comparison, or a phone's filters and map pick. It then brings back the area or list before it, then the map, and the next press leaves the site. That includes an area or comparison that a link opened. On a phone, choosing one area after another adds a single step.
+- Back closes what was opened last: an area, `Top areas`, the comparison, or a phone's filters and map pick. It then brings back the area or list before it, then the map, and the next press leaves the site. That includes an area or comparison that a link opened. On a phone, choosing one area after another adds a single step. Beside the open list of `Top areas`, the map moves only if the area is hidden.
 - Closing something drops every step that has it, so that Back never reopens it. Forward does.
 - Settings add no steps, and keep their latest values when going back. An area that new settings took off the map is skipped, and so is a comparison that has since been emptied.
 - The browser's history holds the steps, so they outlast a reload, up to 30. The rules are in [`backSteps.ts`](src/app/backSteps.ts).

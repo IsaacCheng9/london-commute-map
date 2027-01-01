@@ -1,6 +1,7 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
+import { cellToLatLng } from "h3-js";
 import { createAreaDetails } from "./app/areaDetails";
 import { createAreaFacts } from "./app/areaFacts";
 import { createBackSteps } from "./app/backSteps";
@@ -510,7 +511,13 @@ function bootstrap(): void {
   const backSteps = createBackSteps({
     countCompared,
     isTopAreasOpen: shortlistPanel.isExpanded,
-    openArea: areaDetails.openAgain,
+    openArea(h3Index) {
+      const [lat, lng] = cellToLatLng(h3Index);
+      // Beside the open list, only move the map if the area is hidden.
+      if (shortlistPanel.isExpanded()) mapView.checkAgain();
+      else flyTo(lng, lat);
+      areaDetails.openAgain(h3Index);
+    },
     closeArea: closeInspector,
     panels: {
       filters: toggleMobileFiltersSheet,
