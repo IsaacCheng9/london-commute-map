@@ -181,8 +181,9 @@ export function buildHexProperties(
       crimeRatePer1k: cell.crimeRatePer1k ?? 0,
       aspect: options.readAspect?.(cell.h3Index),
       schoolKey: options.schoolKey,
-      bestStationName: cell.bestStationName,
-      walkMins: cell.walkMins,
+      // The engine gives the map only the nearest station, not the route's.
+      bestStationName: cell.bestStationName || cell.nearestStationName,
+      walkMins: cell.walkMins ?? cell.nearestStationMins,
       ...(cell.accessMode ? { accessMode: cell.accessMode } : {}),
       pinAMins: cell.pinAMins ?? -1,
       pinBMins: cell.pinBMins ?? -1,

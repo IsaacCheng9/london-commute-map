@@ -107,6 +107,19 @@ function contrast(a: readonly number[], b: readonly number[]): number {
 }
 
 describe("hexLayer", () => {
+  it("gives an area its nearest station if the map has no route for it", () => {
+    const cell = {
+      h3Index: "89194ad11c3ffff",
+      scheduledMins: 20, p50Mins: 22, p90Mins: 28, medianRentGbp: 0, medianPriceKGbp: 0,
+      nearestStationName: "Brixton", nearestStationMins: 6, accessMode: "cycle",
+    } as const;
+    const options = { mode: "p90", maxCutoffMins: 60, maxRentGbp: 4000 } as const;
+    const label = { bestStationName: "Brixton", walkMins: 6, accessMode: "cycle" };
+    expect(buildHexProperties([cell], options)[0]).toMatchObject(label);
+    const routed = { bestStationName: "Stockwell", walkMins: 9 };
+    expect(buildHexProperties([{ ...cell, ...routed }], options)[0]).toMatchObject(routed);
+  });
+
   it("draws nothing for a shape that has no figures", () => {
     const hidden = {} as HexFeatureProperties;
     for (const mode of ["commute", "rent", "total", "crime", "fragility", ...ASPECT_KEYS] as const) {

@@ -135,7 +135,9 @@ async function startWorker(
   };
   const cells = (message: WorkerResponse) =>
     message.type === "ISOCHRONE_RESULT"
-      ? message.payload.cells.map((cell) => cell.nearestStationMins)
+      ? message.payload.cells.map(({ accessMode: way, nearestStationMins: mins }) =>
+          way ? `${mins} min ${way}` : mins,
+        )
       : message;
   const restart = () => handle({ type: "INIT", requestId: 9, config });
   const breakEngine = () => (isBroken = true);
@@ -159,11 +161,11 @@ describe("downloading the drive times", () => {
     await Promise.all([ask(3, "walk,drive"), ask(4, "walk,drive")]);
     // Skip the first, as the page has already replaced it. The other files
     // still haven't arrived, but driving doesn't need them.
-    expect(messages.slice(2).map(cells)).toEqual([[25, 12]]);
+    expect(messages.slice(2).map(cells)).toEqual([[25, "12 min drive"]]);
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadIntoEngine).toHaveBeenCalledTimes(1);
     // The limit is for either way, and drives stop at 20 minutes anyway.
-    expect(cells(await ask(5, "walk,drive", 12))).toEqual([undefined, 12]);
+    expect(cells(await ask(5, "walk,drive", 12))).toEqual([undefined, "12 min drive"]);
     expect(cells(await ask(6, "walk,drive", 5))).toEqual([undefined, undefined]);
   });
 
@@ -208,7 +210,7 @@ describe("downloading the drive times", () => {
     const load = vi.fn(async () => drives);
     const worker = await startWorker(load, { isEarly: true });
     const { messages, handle, ask, cells, loadIntoEngine } = worker;
-    expect(cells(await ask(2, "walk,drive"))).toEqual([25, 12]);
+    expect(cells(await ask(2, "walk,drive"))).toEqual([25, "12 min drive"]);
 
     // The late files and a new speed keep the first router, and its drives.
     // Buses bring a second.
@@ -216,9 +218,9 @@ describe("downloading the drive times", () => {
     await worker.init;
     const bus = { type: "BUSES_READY", available: true };
     await vi.waitFor(() => expect(messages).toContainEqual(bus));
-    expect(cells(await ask(3, "walk,drive"))).toEqual([25, 12]);
+    expect(cells(await ask(3, "walk,drive"))).toEqual([25, "12 min drive"]);
     await handle({ type: "SET_WALK_SPEED", walkSpeed: "slower" });
-    expect(cells(await ask(4, "walk,drive"))).toEqual([29, 12]);
+    expect(cells(await ask(4, "walk,drive"))).toEqual([29, "12 min drive"]);
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadIntoEngine).toHaveBeenCalledTimes(2);
   });
@@ -236,7 +238,7 @@ describe("downloading the drive times", () => {
     finish(drives);
     await drive;
     const maps = worker.messages.filter((m) => m.type === "ISOCHRONE_RESULT");
-    expect(maps.map(worker.cells)).toEqual([[25, 12]]);
+    expect(maps.map(worker.cells)).toEqual([[25, "12 min drive"]]);
   });
 
   it("never answers a drive with the demo after the engine fails", async () => {

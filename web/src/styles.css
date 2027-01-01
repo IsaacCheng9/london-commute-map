@@ -3991,7 +3991,12 @@ details[open] > .fold__summary::after {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
   max-width: calc(100% - 28px);
   width: max-content;
+  white-space: pre-line;
   will-change: transform;
+}
+
+.map-tooltip strong {
+  font-weight: 700;
 }
 
 /* A tap opens the details, which say more and would cover this label. */

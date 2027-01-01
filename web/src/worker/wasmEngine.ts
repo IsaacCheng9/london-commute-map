@@ -682,6 +682,14 @@ function resolveTripPin(place: PinInput): { pin: PinInput; pinKey: string } {
   return { pin, pinKey: `${pin.hubId ?? ""}/${pin.lat}/${pin.lng}` };
 }
 
+type NearestStation = Pick<
+  HexCommuteCell,
+  | "nearestStationId"
+  | "nearestStationName"
+  | "nearestStationMins"
+  | "accessMode"
+>;
+
 export class WasmEngine {
   public readonly hasCycles: boolean;
   public readonly hasCrime: boolean;
@@ -1724,11 +1732,8 @@ export class WasmEngine {
 
   private formatNearestStation(
     edge: { stop: number; mins: number } | undefined,
-  ): {
-    nearestStationId?: string;
-    nearestStationName?: string;
-    nearestStationMins?: number;
-  } {
+    accessMode: ResolvedAccessMode = "walk",
+  ): NearestStation {
     if (!edge) return {};
     const stationName = this.stopNames.get(edge.stop)?.trim();
     if (!stationName) return {};
@@ -1736,6 +1741,7 @@ export class WasmEngine {
       nearestStationId: String(edge.stop),
       nearestStationName: stationName,
       nearestStationMins: edge.mins,
+      ...(accessMode !== "walk" && { accessMode }),
     };
   }
 
@@ -1743,11 +1749,7 @@ export class WasmEngine {
     h3Index: string,
     accessMode: AccessMode,
     maxAccessMins: number,
-  ): {
-    nearestStationId?: string;
-    nearestStationName?: string;
-    nearestStationMins?: number;
-  } {
+  ): NearestStation {
     const maxWalkMins = hasWay(accessMode, "walk")
       ? capAccessMins("walk", maxAccessMins)
       : -1;
@@ -1763,9 +1765,11 @@ export class WasmEngine {
         : []),
     ].sort((a, b) => a.mins - b.mins)[0];
     // Most people near a station go there without the car, even if they have one.
-    if (near) return this.formatNearestStation(near);
+    if (near) {
+      return this.formatNearestStation(near, near === cycle ? "cycle" : "walk");
+    }
     if (drive && drive.mins <= capAccessMins("drive", maxAccessMins)) {
-      return this.formatNearestStation(drive);
+      return this.formatNearestStation(drive, "drive");
     }
 
     // Fall back to bus-inclusive walk edges only when no rail station is within
@@ -1986,12 +1990,15 @@ export class WasmEngine {
         // Prefer a rail station (walk or cycle) over a closer bus stop when
         // rescuing direct-walk hexes beyond maxAccessMins.
         const rail = this.nearestRailWalk.get(h3Index);
-        station = this.formatNearestStation(
-          (rail && rail.mins <= walkCap ? rail : undefined) ??
-            this.nearestBy("drive", accessMode, h3Index) ??
-            this.nearestCycle?.get(h3Index) ??
-            this.nearestWalk.get(h3Index),
-        );
+        const drive = this.nearestBy("drive", accessMode, h3Index);
+        const cycle = this.nearestCycle?.get(h3Index);
+        if (rail && rail.mins <= walkCap) {
+          station = this.formatNearestStation(rail);
+        } else if (drive) station = this.formatNearestStation(drive, "drive");
+        else if (cycle) station = this.formatNearestStation(cycle, "cycle");
+        else {
+          station = this.formatNearestStation(this.nearestWalk.get(h3Index));
+        }
       }
       const canonicalStations = this.canonicalRailStationsByHex.get(h3Index);
       return {
