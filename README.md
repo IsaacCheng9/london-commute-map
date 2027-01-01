@@ -10,7 +10,7 @@ Try it at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/).
 
 Say where you work, and it colours every area by the journey from door to door. Choose an area to see the route, what a month there costs and what the neighbourhood is like.
 
-![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Clapham Common are on the right, with its commute, monthly cost and neighbourhood open: 31 minutes on a typical day, 34 on a bad day and £2,242 a month.](https://github.com/user-attachments/assets/c34d7a32-9b17-4086-a113-2cff004edcb3)
+![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Clapham Common are on the right, with its commute, monthly cost and neighbourhood open: 31 minutes on a typical day, 34 on a bad day and £2,242 a month.](https://github.com/user-attachments/assets/ac958096-d914-4940-b6aa-31c9a8f38c28)
 
 **Contents:**
 
@@ -46,7 +46,7 @@ This map answers both at once: every area on one page, on an ordinary day and on
   | `Typical day` (P50) | Half of journeys are quicker |
   | `Bad day` (P90) | 9 in 10 journeys are quicker |
 
-- Set the longest commute and highest rent you'd accept. You can also limit total cost, crime, air pollution, and the walk to schools and parks.
+- Set the longest commute and highest rent you'd accept. You can also limit total cost, crime, air pollution, and the walk to schools and parks. If nowhere fits, the map suggests which limit to loosen and how many areas that would bring back.
 - Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, green space, or the walk to parks, schools, supermarkets and gyms. You can also draw the train and tube lines on top.
 - Walk, cycle or drive to the station, change your walking speed, limit changes, or avoid buses and dearer high-speed trains
 
@@ -56,6 +56,7 @@ This map answers both at once: every area on one page, on an ordinary day and on
 - Check your backups: another station that takes little longer, and the quickest way if a line on your route stops
 - See how the commute changes with the time you travel, or check the journey on TfL's website
 - Add up rent, council tax and travel for the days you go to the office, with your railcard or station parking, and see typical sold prices
+- Find up to three similar areas that would cost at least £50 less a month
 - Open homes to rent there on Rightmove, Zoopla or OpenRent
 - See what stands out in a sentence, and check crime, green space, pubs, restaurants, cafés, broadband, air quality, noise and flood risk. Coloured dots show how most of them compare with the rest of the map.
 - Find the three nearest parks, supermarkets, convenience stores, gyms, schools, GPs and hospitals by name, on foot or, if you drive, by car where that's quicker
@@ -84,7 +85,7 @@ Your home and saved flats stay in your browser, and are never part of a shared l
 <details>
 <summary>Everything about one area, expanded</summary>
 
-![Details of Blackheath over most of the map: each step of the journey, the quickest ways without Southeastern or the Northern line, times for other arrivals, monthly cost, neighbourhood, crime, who lives nearby and Saturday trips](https://github.com/user-attachments/assets/51a25d2b-476f-4e4b-97b3-85f94d8cc310)
+![Details of Blackheath over most of the map: each step of the journey, the quickest ways without Southeastern or the Northern line, times for other arrivals, monthly cost, neighbourhood, crime, who lives nearby, Saturday trips and similar but cheaper areas](https://github.com/user-attachments/assets/232d65cb-8fc7-4aa1-8344-9a21e69bdf65)
 
 </details>
 
@@ -148,7 +149,7 @@ flowchart LR
 ```
 
 1. Once a week, the pipeline reads timetables for one ordinary weekday and Saturday, and works out walks, cycle rides and drives to each station along real streets
-2. Your browser downloads the results and finds the routes itself, so moving a slider needs no server
+2. Your browser downloads the results and finds the routes itself, so moving a slider needs no server. That takes Chrome or Firefox from 2021 or later, or Safari 16.4. Older browsers show a demo with made-up figures.
 3. For each area, the engine takes the shortest journey from door to door that arrives in the 30 minutes before your chosen time. That includes the walk to the station, reaching the platform and changing trains.
 4. It then replays that commute over 50 or 100 simulated days. It assumes that trains on the same line tend to be late together, and that any train can be cancelled.
 
@@ -165,11 +166,11 @@ flowchart LR
 
 ### Routing to a Whole City in the Browser
 
-Every change of workplace or time needs a route from about 38,000 areas, and asking a server each time would be slow and cost money. Instead, a Rust engine compiled to WebAssembly runs in a background thread of the browser. It goes through the timetable once, from the last train to the first (a connection scan), noting how soon each stop can reach work. That one pass answers every area at once: about 5 ms on an Apple M5 Max laptop, with some 20,000 train, tram and boat trips in the timetable. The engine has no `unsafe` code and is a 110 KB download. A check on each change to the engine fails if it passes 150 KiB (154 KB).
+Every change of workplace or time needs a route from about 38,000 areas, and asking a server each time would be slow and cost money. Instead, a Rust engine compiled to WebAssembly runs in a background thread of the browser. It goes through the timetable once, from the last train to the first (a connection scan), noting how soon each stop can reach work. That one pass answers every area at once: about 5 ms on an Apple M5 Max laptop, with some 20,000 train, tram and boat trips in the timetable. The engine has no `unsafe` code and is a 114 KB download. A check on each change to the engine fails if it passes 150 KiB (154 KB).
 
 ### Simulating Bad Days
 
-Published figures give a line's typical delays, not what they do to a journey with two changes. So the engine replays each commute over 100 days, or 50 with buses, missing connections and rerouting as a person would. It assumes that trains on a line tend to be late together (a one-factor Gaussian copula with `rho = 0.75`), which [live recordings will test](docs/experiments/linked-delays.md) for TfL's trains, and that each is cancelled on its own. Each line and train gets an even spread of good and bad days instead of purely random ones, and the same seed every time, so the map never changes by itself. A rail map takes about a tenth of a second. With different random numbers, its bad days would move by 1.3 minutes on average.
+Published figures give a line's typical delays, not what they do to a journey with two changes. So the engine replays each commute over 100 days, or 50 with buses, missing connections and rerouting as a person would. Many trains are equally late on several of those days, so it follows each one once for all of them and [times up to 64 days in a single pass](docs/experiments/delayed-days-together.md), comparing 16 at a time with WebAssembly SIMD. It assumes that trains on a line tend to be late together (a one-factor Gaussian copula with `rho = 0.75`), which [live recordings will test](docs/experiments/linked-delays.md) for TfL's trains, and that each is cancelled on its own. Each line and train gets an even spread of good and bad days instead of purely random ones, and the same seed every time, so the map never changes by itself. A rail map takes about 30 ms, a third of what it took to go through the days one by one. With different random numbers, its bad days would move by 1.3 minutes on average.
 
 ### Adding Buses Without Slowing the Trains
 
@@ -179,7 +180,7 @@ Buses add about 85,000 trips to those 20,000, and take the timetable from 440,00
 - About 20,000 bus stops are merged into 8,300, one for each hexagon of a grid about 350 m across
 - From each place, you can walk to only one stop of each route and direction, because more walks would slow every search
 
-A map with buses takes about 20 ms by the timetable, or a third to half a second with 50 simulated days.
+A map with buses takes about 20 ms by the timetable, or about 170 ms with 50 simulated days.
 
 ### Shrinking 24 MB of Timetables and Walks to 3.2 MB
 
