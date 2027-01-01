@@ -49,10 +49,13 @@ export function SavedButton({
 export function SavedSearches({
   menu,
   defaultName,
+  isExample,
 }: {
   readonly menu: SavedMenu;
   /** The name that a search gets if none is typed. */
   readonly defaultName: string;
+  /** Whether the map is made up, which drops settings such as driving. */
+  readonly isExample: boolean;
 }) {
   const { searches } = menu;
   const nameRef = useRef<HTMLInputElement>(null);
@@ -86,9 +89,14 @@ export function SavedSearches({
           className="saved-searches-form__input"
           maxLength={MAX_SAVED_SEARCH_NAME_LENGTH}
           aria-label="Saved search name"
-          placeholder={defaultName}
+          placeholder={isExample ? "Can't save the example" : defaultName}
+          disabled={isExample}
         />
-        <button type="submit" className="saved-searches-form__submit">
+        <button
+          type="submit"
+          className="saved-searches-form__submit"
+          disabled={isExample}
+        >
           Save current
         </button>
       </form>
@@ -133,7 +141,10 @@ export function SavedSearches({
           </li>
         ))}
       </ul>
-      <p className="saved-searches-empty" hidden={searches.length > 0}>
+      <p
+        className="saved-searches-empty"
+        hidden={searches.length > 0 || isExample}
+      >
         Save your current filters and workplace to jump back anytime.
       </p>
     </div>

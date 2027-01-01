@@ -74,6 +74,7 @@ export function showOpeningScreen(
 ) {
   let filters!: FilterProps;
   let isChosen = false;
+  let isSeen = true;
   let screen: ReturnType<typeof showDialog> | undefined;
 
   const takeBack = lend((newFilters) => {
@@ -107,7 +108,7 @@ export function showOpeningScreen(
       // The search box closes its suggestions on Escape first.
       leavesEscape: true,
       onClose() {
-        rememberWelcomeSeen();
+        if (isSeen) rememberWelcomeSeen();
         takeBack();
         search.clear();
         onClose();
@@ -120,6 +121,11 @@ export function showOpeningScreen(
   search.clear("workplace");
 
   return {
+    /** Close without counting as seen, as there is no map to show. */
+    leave(): void {
+      isSeen = false;
+      dialog.close();
+    },
     /** Show a workplace, or return false if the map can't use or has it. */
     accept({ label, lat, lng, hubId }: PinInput, current: PinInput): boolean {
       const searched = document.activeElement?.closest(".search-box");

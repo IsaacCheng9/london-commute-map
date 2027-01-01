@@ -17,11 +17,11 @@ import {
   hasWay,
   hubToPinInput,
   isHomebound,
-  OLD_BROWSER_NOTICE,
   resolveCommuteTimes,
   type AreaRoutes,
   type AreaRoutesRequest,
   type EngineSource,
+  type LoadFailure,
   type ResolvedAccessMode,
   type SnapshotExtras,
   type TransitNetworkOverlay,
@@ -69,6 +69,7 @@ interface WasmInitResult {
   readonly hasBuses: boolean;
   readonly transitNetwork?: TransitNetworkOverlay;
   readonly notice?: string;
+  readonly failure?: LoadFailure;
   readonly modes?: readonly string[];
 }
 
@@ -221,9 +222,8 @@ export function createRouterWorkerHandler(
         source: "demo",
         railEngine: null,
         hasBuses: false,
-        notice: isOldBrowser
-          ? OLD_BROWSER_NOTICE
-          : `Remote WASM snapshots unavailable (${detail}); running built-in London demo engine.`,
+        failure: isOldBrowser ? "browser" : "data",
+        notice: `Remote WASM snapshots unavailable (${detail}); running built-in London demo engine.`,
       };
     }
   }
@@ -397,6 +397,7 @@ export function createRouterWorkerHandler(
             type: "INIT_READY",
             requestId: message.requestId,
             engineSource: activeSource,
+            ...(initResult.failure ? { failure: initResult.failure } : {}),
             // Don't swap real drives for made-up ones if the real data fails.
             hasDrives: railEngine
               ? snapshots?.manifest?.hasDrives === true

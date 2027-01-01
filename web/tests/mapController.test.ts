@@ -854,7 +854,7 @@ describe("CommuteMapController attribution and scale controls", () => {
       return container.querySelector(".map-tooltip")!.textContent;
     };
     expect(hoverMissing(48)).toMatch(/^Too late to time/);
-    expect(hoverMissing(-1)).toMatch(/^Unreachable/);
+    expect(hoverMissing(-1)).toMatch(/^No route/);
     controller.dispose();
   });
 

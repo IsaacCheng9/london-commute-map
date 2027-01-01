@@ -34,7 +34,8 @@ function describeSettings(view: ComparisonPanelViewState): string {
     formatRentBedroomShortLabel(view.rentBedrooms),
     view.trip === "evening" ? "Weekday Evening" : "Weekday Morning",
     view.coupleMode && "Couple overlap",
-    view.engineSource === "demo" && "Illustrative",
+    view.engineSource === "demo" && "Made-up figures",
+    view.addingBuses && "Buses loading",
   ]
     .filter(Boolean)
     .join(" \u00b7 ");

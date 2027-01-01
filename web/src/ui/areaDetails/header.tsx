@@ -33,6 +33,8 @@ function Heading({ view }: { readonly view: AreaDetailsView }) {
   }
   const homebound = isHomebound(trip);
   const names = getAreaNames(view);
+  // Without a route there is no station to name it after, so use the borough.
+  const title = bestStationName ?? names.shift() ?? "No route available";
   const zone = formatHomeZone(details);
   const stop = isBusStop(bestStationName) ? "the bus stop" : "station";
   const access = isShownWalkOnly(view)
@@ -41,7 +43,7 @@ function Heading({ view }: { readonly view: AreaDetailsView }) {
   return (
     <div className="inspector-card__heading">
       <h2 className="inspector-card__title">
-        {tidyAreaName(bestStationName ?? "No route available")}
+        {tidyAreaName(title)}
       </h2>
       <div className="inspector-card__meta">
         {names.length > 0 && (

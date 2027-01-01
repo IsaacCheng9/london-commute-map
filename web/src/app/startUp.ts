@@ -1,6 +1,11 @@
 import type { CommuteMapController } from "../map/mapController";
 import { loadStreetTiles } from "../map/streetTiles";
-import { chooseAccess, type SnapshotExtras } from "../worker/types";
+import { showLoadFailed } from "../ui/loadFailedCard";
+import {
+  chooseAccess,
+  type LoadFailure,
+  type SnapshotExtras,
+} from "../worker/types";
 import type { RouterWorkerClient } from "../worker/workerClient";
 import type { RecomputeOptions } from "./areaDetails";
 import type { AreaFacts } from "./areaFacts";
@@ -9,11 +14,12 @@ import type { StatusPills } from "./statusPills";
 import { state, type SetState } from "./store";
 
 export interface StartUpNeeds {
+  readonly bannerHost: HTMLElement;
   readonly setState: SetState<
     | "accessMode"
     | "areaFigures"
-    | "busesLoading"
     | "busesReady"
+    | "busTimes"
     | "cells"
     | "engineSource"
     | "hasBuses"
@@ -21,11 +27,11 @@ export interface StartUpNeeds {
     | "hasCycles"
     | "hasDrives"
     | "hasHighSpeed"
+    | "loadFailure"
     | "loading"
     | "maxAccessMins"
     | "maxCrimePer1k"
     | "overlayMode"
-    | "routingError"
     | "shortlistSort"
     | "shortlistWeights"
     | "snapshotNotice"
@@ -40,6 +46,8 @@ export interface StartUpNeeds {
   >;
   readonly areaFacts: Pick<AreaFacts, "useExtras">;
   readonly statusPills: Pick<StatusPills, "startLiveStatus" | "stopLiveStatus">;
+  readonly leaveOpeningScreen: () => void;
+  readonly hideSelected: () => void;
   readonly clearUnmatchedSelectedHex: () => void;
   readonly pruneUnmatchedComparedHexes: () => void;
   readonly refreshHome: () => Promise<void>;
@@ -51,11 +59,14 @@ export interface StartUpNeeds {
 
 /** Load the map's data, and use the parts of it that arrive late. */
 export function createStartUp({
+  bannerHost,
   setState,
   workerClient,
   mapController,
   areaFacts,
   statusPills,
+  leaveOpeningScreen,
+  hideSelected,
   clearUnmatchedSelectedHex,
   pruneUnmatchedComparedHexes,
   refreshHome,
@@ -70,10 +81,7 @@ export function createStartUp({
 
   workerClient.onBusesReady((available: boolean) => {
     if (available) {
-      setState({
-        busesLoading: false,
-        busesReady: true,
-      });
+      setState({ busesReady: true });
       if (state.includeBuses && routingReady) {
         void recomputeIsochrone({ silent: true });
       } else {
@@ -83,8 +91,8 @@ export function createStartUp({
     }
     setState({
       hasBuses: false,
-      busesLoading: false,
       busesReady: false,
+      busTimes: "failed",
     });
     clearUnmatchedSelectedHex();
     pruneUnmatchedComparedHexes();
@@ -131,7 +139,18 @@ export function createStartUp({
     void refreshHome();
   });
 
+  /** Show a card over the plain map, in place of everything else. */
+  function showFailure(failure: LoadFailure, onExample?: () => void): void {
+    setState({ cells: [], loading: false, busTimes: undefined });
+    hideSelected();
+    refreshVisualLayers();
+    refreshControlPanel();
+    leaveOpeningScreen();
+    showLoadFailed(bannerHost, failure, onExample);
+  }
+
   async function start(): Promise<void> {
+    routingReady = false;
     mapController.setOverlayMode(state.overlayMode);
     mapController.setTransitLinesVisible(state.showTransitLines);
     refreshControlPanel();
@@ -141,18 +160,24 @@ export function createStartUp({
         wasmUrl: import.meta.env.VITE_WASM_URL,
       });
       loadStreetTiles();
+      const { failure } = ack;
+      // Show no made-up figures until someone asks for them.
+      if (failure) {
+        await new Promise<void>((resolve) => showFailure(failure, resolve));
+      }
       routingReady = true;
       const hasBuses = Boolean(ack.hasBuses);
       const hasDrives = Boolean(ack.hasDrives);
       setState({
         engineSource: ack.engineSource,
+        loadFailure: failure,
         snapshotNotice: ack.notice,
         hasDrives,
         ...chooseAccess(state, { hasCycles: state.hasCycles, hasDrives }),
         hasBuses,
         hasHighSpeed: Boolean(ack.hasHighSpeed),
-        busesLoading: hasBuses,
         busesReady: false,
+        busTimes: hasBuses ? "adding" : undefined,
       });
       extrasLoading = Boolean(ack.extrasLoading);
       if (!extrasLoading) useExtras(ack);
@@ -161,16 +186,9 @@ export function createStartUp({
         statusPills.startLiveStatus();
       }
       await recomputeIsochrone();
-    } catch (error) {
-      const detail =
-        error instanceof Error
-          ? error.message
-          : "Failed to initialise routing worker.";
-      setState({
-        loading: false,
-        routingError: `Routing engine unavailable: ${detail}`,
-      });
-      refreshControlPanel();
+    } catch {
+      // The example needs the worker too, so leave it out.
+      showFailure("data");
     } finally {
       // Show the streets if the engine fails. Otherwise they already load.
       loadStreetTiles();

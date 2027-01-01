@@ -4,6 +4,7 @@ import { describeAreaLimits, lacksTotals } from "../map/areaLimits";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { rankWhatMatters } from "../map/whatMatters";
+import { areBusesComing } from "../state/appState";
 import type { ControlPanel } from "../ui/controlPanel";
 import { formatWorkplaceWithWalk } from "../ui/officeWalk";
 import {
@@ -183,6 +184,8 @@ export function createTopAreas({
             state.schoolKey,
           )
         : undefined,
+      addingBuses: areBusesComing(state),
+      engineSource: state.engineSource,
       sortBy: state.shortlistSort,
       weights: state.shortlistWeights,
       whatMatters: rankWhatMatters(

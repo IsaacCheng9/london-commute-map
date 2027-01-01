@@ -127,7 +127,7 @@ const DEMO_DAYS = {
   p90: "on a bad day",
 };
 const DEMO_NOTICE =
-  "Delay, housing and crime figures are made up for this demo.";
+  "Delay, housing and crime figures are made up for this example.";
 const MAX_ROUTABLE_MINS = 150;
 const TRANSFER_PENALTY_MINS = 4;
 const SAT_LATE_TRANSFER_PENALTY_MINS = 6;
@@ -4141,6 +4141,6 @@ export class LondonDemoEngine {
 
     const p90Delta =
       scheduledMins !== null && p90Mins !== null ? p90Mins - scheduledMins : 0;
-    return `The demo assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min delay on ${worstLeg.routeName} on a bad day (P90). On such a day, the journey ${direction} ${targetName} takes ${p90Delta} min longer than scheduled.`;
+    return `The example assumes a ${worstLeg.cancelRatePct.toFixed(1)}% cancellation rate and a ${worstLeg.p90DelayMins} min delay on ${worstLeg.routeName} on a bad day (P90). On such a day, the journey ${direction} ${targetName} takes ${p90Delta} min longer than scheduled.`;
   }
 }

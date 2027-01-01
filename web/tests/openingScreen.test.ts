@@ -187,6 +187,24 @@ describe("opening screen", () => {
     expect(window.location.search).toBe("?maxTotal=1500&days=2");
   });
 
+  it("makes way for the card if the map fails, and comes back next time", async () => {
+    await startApp();
+    const { requestId } = requests.find(({ type }) => type === "INIT") as {
+      requestId: number;
+    };
+    const data: WorkerResponse = {
+      ...{ type: "INIT_READY", requestId, engineSource: "demo" },
+      failure: "data",
+    };
+    port.dispatchEvent(new MessageEvent("message", { data }));
+    await vi.waitFor(() => expect(el(".load-failed")).not.toBeNull());
+    expect(screen()).toBeNull();
+    expect(hasSeenWelcome()).toBe(false);
+    expect(document.activeElement).toBe(el(".load-failed"));
+    // The filters have their controls back, ready for the example.
+    expect(el("#control-panel").contains(el("#cutoff-slider"))).toBe(true);
+  });
+
   it("returns the search box to a phone's top bar", async () => {
     window.matchMedia = (query) => matchWidth(query, 390);
     await startApp();

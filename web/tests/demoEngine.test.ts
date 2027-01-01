@@ -167,7 +167,7 @@ describe("LondonDemoEngine", () => {
 
     expect(p90Delta).toBeGreaterThanOrEqual(15);
     expect(explanation.degradationDriver).toContain("Great Northern");
-    expect(explanation.degradationDriver).toContain("8.2%");
+    expect(explanation.degradationDriver).toContain("The example assumes a 8.2%");
     expect(explanation.legs.some((leg) => leg.routeName === "Great Northern")).toBe(
       true,
     );

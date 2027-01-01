@@ -7,10 +7,17 @@ import { TflStatusControl } from "./tflStatusControl";
 
 const REFRESH_COOLDOWN_MS = 30_000;
 
+/** Something the map lacks or makes up, and often a button to fix it. */
+export interface MapNotice {
+  readonly text: string;
+  readonly action?: string;
+  readonly onAction?: () => void;
+}
+
 export interface MapNoticesView {
-  readonly isDemo: boolean;
-  /** The real figures need a newer browser. */
-  readonly isBrowserOld?: boolean;
+  readonly notices: readonly MapNotice[];
+  /** What to read out once, even where the words show somewhere else. */
+  readonly news: readonly string[];
   /** What the map lacks, or null to leave that notice out. */
   readonly gap: CoverageGap | null;
   readonly status: TflStatusSnapshot | null;
@@ -29,7 +36,8 @@ export function createMapNotices(
 ) {
   const react = createRoot(root);
   let view: MapNoticesView = {
-    isDemo: false,
+    notices: [],
+    news: [],
     gap: null,
     status: null,
     isStatusHidden: true,
@@ -53,11 +61,21 @@ export function createMapNotices(
     flushSync(() =>
       react.render(
         <>
-          <span className="pill pill--demo" hidden={!view.isDemo}>
-            {view.isBrowserOld
-              ? "Update your browser to see real figures"
-              : "Demo mode: made-up figures"}
-          </span>
+          <div className="sr-only" aria-live="polite">
+            {view.news.map((text) => (
+              <p key={text}>{text}</p>
+            ))}
+          </div>
+          {view.notices.map(({ text, action, onAction }) => (
+            <div key={text} className="map-notice">
+              {text}
+              {action && (
+                <button type="button" onClick={onAction}>
+                  {action}
+                </button>
+              )}
+            </div>
+          ))}
           <CoverageBadge
             gap={gap}
             isOpen={openNotice === "coverage-badge"}

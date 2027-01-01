@@ -72,6 +72,28 @@ function answer(
 }
 
 describe("the answer above an area's figures", () => {
+  it("doesn't judge a time that may change, or one that is made up", () => {
+    const adding = { limits: { ...limits, addingBuses: true } };
+    for (const p90Mins of [35, 90]) {
+      const { root, limits } = answer({ p90Mins }, adding);
+      expect(limits).toBe("Adding buses\u2026 times may change");
+      expect(root.querySelector(".is-met, .is-missed")).toBeNull();
+    }
+    expect(answer({}, { engineSource: "demo" }).limits).toBeUndefined();
+  });
+
+  it("names an area without a route after its borough", () => {
+    const none = { bestStationName: undefined, walkMins: undefined };
+    const read = (neighbourhood: HexExplanation["neighbourhood"]) => {
+      const { root } = answer({ ...none, neighbourhood });
+      return ["title", "area"].map(
+        (name) => root.querySelector(`.inspector-card__${name}`)?.textContent,
+      );
+    };
+    expect(read({ boroughName: "Dartford", outcode: "DA2" })).toEqual(["Dartford", "DA2"]);
+    expect(read(undefined)).toEqual(["No route available", undefined]);
+  });
+
   it.each<[string, string, Partial<HexExplanation>, Partial<AreaDetailsView>]>([
     ["a usual area", "30 min to Bank on a typical day, 35 min on a bad day.", {}, {}],
     [

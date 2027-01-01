@@ -1,6 +1,7 @@
 /** Work out the times on the map, and keep track of which are out of date. */
 import type { CommuteMapController } from "../map/mapController";
 import type { LocationSearch } from "../ui/search/locationSearch";
+import { areBusesComing } from "../state/appState";
 import { buildLocalPlaces } from "../ui/search/places";
 import { chooseAccess, hasWay } from "../worker/types";
 import {
@@ -15,6 +16,7 @@ import { state, type SetState } from "./store";
 
 export interface MapTimesNeeds {
   readonly setState: SetState<
+    | "busTimes"
     | "cells"
     | "computeMs"
     | "loading"
@@ -151,6 +153,7 @@ export function createMapTimes({
         snapshotNotice: result.snapshotNotice ?? state.snapshotNotice,
         snapshotModes: result.snapshotModes ?? state.snapshotModes,
         comparedExplanations: {},
+        ...(state.busesReady ? { busTimes: undefined } : {}),
         ...(explanationStale ? { explanation: null } : {}),
         loading: false,
         routingError: undefined,
@@ -163,7 +166,7 @@ export function createMapTimes({
         localPlaces: buildLocalPlaces(result.cells),
       });
 
-      if (!(state.busesLoading && state.includeBuses)) {
+      if (!areBusesComing(state)) {
         comparedAreas.pruneUnmatchedComparedHexes();
       }
 
@@ -190,11 +193,18 @@ export function createMapTimes({
       isochroneInFlight = false;
       hasValidIsochrone = false;
       areaDetails.forgetPendingFocus();
-      const preserveSelectedHex = state.busesLoading && state.includeBuses;
+      const preserveSelectedHex = !state.busesReady && areBusesComing(state);
+      // The areas from before the buses stay, so say what they lack. Any other
+      // failed search leaves no times that could change, or has buses already.
+      const lacksBuses =
+        silent && state.cells.length > 0 && state.busTimes !== undefined;
       setState({
         loading: false,
         ...(preserveSelectedHex ? {} : { selectedHexId: null }),
         explanation: null,
+        ...(state.busesReady
+          ? { busTimes: lacksBuses ? "failed" : undefined }
+          : {}),
         homeDetails: state.homeDetails ?? "failed",
         // Their old request is out of date, so stop them waiting for it.
         comparedExplanations: Object.fromEntries(

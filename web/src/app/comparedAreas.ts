@@ -2,6 +2,7 @@
 import { cellToLatLng } from "h3-js";
 import { lacksTotals } from "../map/areaLimits";
 import type { CommuteMapController } from "../map/mapController";
+import { areBusesComing } from "../state/appState";
 import { getHomeHex } from "../state/currentHome";
 import { MAX_COMPARED_FLATS } from "../state/flats";
 import {
@@ -335,7 +336,7 @@ export function createComparedAreas({
       }
       // Defer bus-only pins until background bus loading completes.
       if (
-        state.busesLoading &&
+        areBusesComing(state) &&
         !state.cells.some((cell) => cell.h3Index === h3Index)
       ) {
         continue;
@@ -437,6 +438,7 @@ export function createComparedAreas({
       mapPickActive,
       loading: state.loading,
       engineSource: state.engineSource,
+      addingBuses: areBusesComing(state),
       quickTripPlaces: state.quickTripPlaces,
       schoolKey: state.schoolKey,
       drives: hasWay(state.accessMode, "drive"),

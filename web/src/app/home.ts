@@ -5,6 +5,7 @@ import {
   type CurrentHome,
   type HomeDetails,
 } from "../state/currentHome";
+import { areBusesComing } from "../state/appState";
 import type { ControlPanel } from "../ui/controlPanel";
 import {
   SupersededRequestError,
@@ -91,7 +92,7 @@ export function createHome({
       }
       if (request !== homeRequest) return;
       homeRequest = "";
-    } else if (state.busesLoading && state.includeBuses) {
+    } else if (areBusesComing(state)) {
       // Buses can still add areas that have no station.
       return;
     }

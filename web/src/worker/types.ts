@@ -114,9 +114,8 @@ export function defaultMaxAccessMinsFor(mode: AccessMode): number {
   return Math.min(DEFAULT_MAX_ACCESS_MINS, maxAccessMinsFor(mode));
 }
 
-/** Say why the demo is showing when the browser can't run the engine. */
-export const OLD_BROWSER_NOTICE =
-  "Your browser is too old for the real map, so these figures are made up. Update it to see real times.";
+/** Why the real map can't be shown: its data or the browser. */
+export type LoadFailure = "data" | "browser";
 
 /** Ways to get to the station, with their longest time. */
 export interface AccessChoice {
@@ -699,7 +698,7 @@ export function formatCommuteMins(
   scheduledMins: number | null = null,
 ): string {
   if (typeof mins === "number") return `${mins} min`;
-  return scheduledMins === null ? "Unreachable" : "Too late to time";
+  return scheduledMins === null ? "No route" : "Too late to time";
 }
 
 /** Format a quick trip time, stating plainly when no route exists. */
@@ -1111,6 +1110,8 @@ export type WorkerResponse =
       readonly type: "INIT_READY";
       readonly requestId: number;
       readonly engineSource: EngineSource;
+      /** Set if the demo is only standing in for the real map. */
+      readonly failure?: LoadFailure;
       readonly hasDrives?: boolean;
       readonly hasBuses?: boolean;
       readonly hasHighSpeed?: boolean;

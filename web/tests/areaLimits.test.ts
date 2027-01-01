@@ -404,7 +404,7 @@ describe("area limits in the app", () => {
     }
   };
 
-  const sent: WorkerRequest[] = [];
+  let sent: WorkerRequest[] = [];
   let receive: (data: WorkerResponse) => void;
   /** Set to a list to hold back travel costs, as a slow worker would. */
   let held: WorkerResponse[] | null = null;
@@ -413,7 +413,9 @@ describe("area limits in the app", () => {
     served: AreaFigures | null = figures,
     canPrice = true,
   ) {
-    sent.length = 0;
+    // An area left open by an earlier test may still ask for prices.
+    const own: WorkerRequest[] = [];
+    sent = own;
     held = null;
     window.history.replaceState(null, "", `/${search}`);
     drawn.length = 0;
@@ -422,6 +424,11 @@ describe("area limits in the app", () => {
       port.dispatchEvent(new MessageEvent("message", { data }));
     const handle = createRouterWorkerHandler({
       postMessage: (message) => {
+        // Made-up figures are never checked, so pass these off as real.
+        if (message.type === "ISOCHRONE_RESULT") {
+          const payload = { ...message.payload, engineSource: "wasm" as const };
+          return receive({ ...message, payload });
+        }
         if (held && message.type === "AREA_TRAVEL_RESULT") held.push(message);
         else receive(message);
       },
@@ -434,7 +441,7 @@ describe("area limits in the app", () => {
       },
     });
     port.postMessage = (request: WorkerRequest) => {
-      sent.push(request);
+      own.push(request);
       void handle(request);
     };
     port.terminate = () => {};

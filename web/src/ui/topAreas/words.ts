@@ -9,6 +9,8 @@ import { buildTopAreasShortlist } from "./ranking";
 export function describeFilters(view: ShortlistPanelViewState): string {
   const { maxChanges, maxCrimePer1k, maxRentGbp } = view;
   return [
+    // Lead with this, as a phone cuts the end off.
+    view.addingBuses && "Buses loading",
     formatRentBedroomShortLabel(view.rentBedrooms),
     `\u2264${view.maxCutoffMins}m`,
     maxChanges !== null && formatMaxChanges(maxChanges),
@@ -31,5 +33,5 @@ export function explainEmpty(view: ShortlistPanelViewState): string {
   ) {
     return "Total cost isn't known for any area that matches your filters.";
   }
-  return "No areas fit your limits.";
+  return `No areas fit your limits${view.addingBuses ? " yet" : ""}.`;
 }

@@ -85,19 +85,15 @@ function Actions({ state, handlers, menu }: HeaderProps) {
   );
 }
 
-/** Mark the demo's data, and say when the map is updating or can't. */
+/** Say when the map is updating or can't. */
 function Pills({ state }: Pick<HeaderProps, "state">) {
-  const isDemo = state.engineSource === "demo";
   const status = state.loading
     ? "Updating..."
     : hasRoutingFailed(state)
       ? "Routing failed"
       : "";
   return (
-    <div className="status-pills" hidden={!isDemo && !status}>
-      <span className="pill pill--demo" hidden={!isDemo}>
-        {isDemo && "Demo mode"}
-      </span>
+    <div className="status-pills" hidden={!status}>
       <span
         className={classNames(
           "pill pill--status",
@@ -134,9 +130,7 @@ export function Header(props: HeaderProps) {
       </div>
       <div className="header-meta-row">
         <p className="control-panel__subtitle">
-          {state.engineSource === "demo"
-            ? "Demo reliability, housing and crime figures are illustrative."
-            : "Door-to-door commute times, including bad days"}
+          Door-to-door commute times, including bad days
         </p>
         <Pills state={state} />
       </div>
@@ -146,6 +140,7 @@ export function Header(props: HeaderProps) {
       <SavedSearches
         menu={menu}
         defaultName={formatDefaultSavedSearchName(state)}
+        isExample={state.loadFailure !== undefined}
       />
     </>
   );

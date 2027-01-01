@@ -112,7 +112,7 @@ export function createPlaceSearch({
       if (!cell || excludedByAccessLimit) {
         if (!cell && state.engineSource === "demo") {
           locationSearch.setFeedback(
-            `${place.label} is outside the demo's mapped areas.`,
+            `${place.label} is outside the example's areas.`,
           );
         } else {
           const accessPhrase = `a ${nameAccessTimes(state.accessMode, state.maxAccessMins)}`;
@@ -219,6 +219,8 @@ export function createPlaceSearch({
 
   return {
     locationSearch,
+    /** Close the opening screen, but ask again on the next visit. */
+    leaveOpeningScreen: (): void => openingScreen?.leave(),
     searchForPlace,
     syncSearchPlacement,
     getSearchedPlace: (): SearchPlace | null => searchedPlace,

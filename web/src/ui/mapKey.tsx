@@ -10,7 +10,11 @@ import {
   type MapOverlayMode,
   type ReachabilitySummary,
 } from "../map/hexLayer";
-import type { AppState } from "../state/appState";
+import {
+  ADDING_BUSES,
+  areBusesComing,
+  type AppState,
+} from "../state/appState";
 import { readPrivate, savePrivate } from "../state/currentHome";
 import {
   RELIABILITY_MODES,
@@ -28,6 +32,13 @@ import {
   findColourProblem,
   nameColour,
 } from "./mapColours";
+
+/** The street map's own colour, which shows where there are no areas. */
+const BLANK_FILL: HexFillStyle = {
+  color: "#f4f2ec",
+  outline: "#b9b6ac",
+  opacity: 1,
+};
 
 const AREA_OPENED_STORAGE_KEY = "lcm.areaOpened.v1";
 
@@ -167,19 +178,27 @@ function Line({
   /** What else decides which areas count. */
   readonly extra: string;
 }) {
-  const hint = !updating && !areaOpened;
+  const adding = !updating && areBusesComing(state);
+  const hint = !updating && !adding && !areaOpened;
   const empty = state.cells.length === 0;
   return (
     <p
-      className={classNames("map-key__line", hint && "map-key__line--hint")}
+      className={classNames(
+        "map-key__line",
+        hint && "map-key__line--hint",
+        adding && "map-key__line--adding",
+      )}
       // Choosing the map sets a workplace while picking one, so say nothing.
       hidden={state.interactionMode !== "inspect" || (empty && !updating)}
     >
       {hint
         ? "Choose any area on the map to see its details."
-        : updating
-          ? "Updating\u2026"
-          : `${count.toLocaleString("en-GB")} ${count === 1 ? "area" : "areas"} within ${state.maxCutoffMins} min${extra}`}
+        : updating || (adding && state.selectedHexId !== null)
+          ? // An open area's details say why.
+            "Updating\u2026"
+          : adding
+            ? ADDING_BUSES
+            : `${count.toLocaleString("en-GB")} ${count === 1 ? "area" : "areas"} within ${state.maxCutoffMins} min${extra}`}
     </p>
   );
 }
@@ -263,6 +282,10 @@ function Key({
       <div className="legend-keys">
         {/* Grey also means that a bad day gets people there too late to time. */}
         <Swatch label="No route in time" fill={UNREACHABLE_FILL} />
+        {/* Driving alone leaves most of the map blank, and a notice says so. */}
+        {state.accessMode !== "drive" && state.engineSource !== "demo" && (
+          <Swatch label="No homes or station nearby" fill={BLANK_FILL} />
+        )}
         {missing && <Swatch label={missing[0]} fill={missing[1]} />}
         {isOutlined && (
           <Swatch

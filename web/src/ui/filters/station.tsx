@@ -50,7 +50,7 @@ function StationControls({ isLent, ...props }: LendingProps) {
         id="walk-speed-select"
         label="Walking"
         disabled={isDemo}
-        title={isDemo ? "The demo has one walking speed" : undefined}
+        title={isDemo ? "The example has one walking speed" : undefined}
         value={state.walkSpeed}
         onChange={({ currentTarget }) =>
           handlers.onWalkSpeedChange?.(currentTarget.value as WalkSpeed)

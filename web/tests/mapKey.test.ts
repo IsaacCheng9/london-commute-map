@@ -226,16 +226,16 @@ it("shows each scale, with only the greys that the map can have", () => {
     "80\u2013110",
     "110+",
   ]);
-  expect(keys()).toBe("No route in timeNo crime figure");
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNo crime figure");
   show({ overlayMode: "crime", maxCrimePer1k: 80 });
-  expect(keys()).toBe("No route in timeNo crime figure");
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNo crime figure");
   show({ overlayMode: "rent" });
-  expect(keys()).toBe("No route in timeNo rent figure");
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNo rent figure");
   show({ overlayMode: "total" });
-  expect(keys()).toBe("No route in timeTotal not known");
+  expect(keys()).toBe("No route in timeNo homes or station nearbyTotal not known");
   show({ overlayMode: "fragility" });
   expect(scale()).toEqual(["0 min", "5 min", "10 min", "15 min", "25+ min"]);
-  expect(keys()).toBe("No route in timeNot known");
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNot known");
   show({ overlayMode: "air" });
   expect(scale()).toEqual([
     "0\u20138",
@@ -244,7 +244,7 @@ it("shows each scale, with only the greys that the map can have", () => {
     "15\u201320",
     "20+",
   ]);
-  expect(keys()).toBe("No route in time");
+  expect(keys()).toBe("No route in timeNo homes or station nearby");
   show({ overlayMode: "quiet" });
   expect(scale()).toEqual([
     "0\u201346 dB",
@@ -270,7 +270,7 @@ it("shows each scale, with only the greys that the map can have", () => {
     "21\u201330 min",
     "31+ min",
   ]);
-  expect(keys()).toBe("No route in time");
+  expect(keys()).toBe("No route in timeNo homes or station nearby");
   // Name a gap in the figures only while the map shows one.
   for (const [overlayMode, missing] of [
     ["quiet", "Noise not known"],
@@ -279,7 +279,7 @@ it("shows each scale, with only the greys that the map can have", () => {
     ["supermarket", "Walk not known"],
   ] as const) {
     show({ overlayMode }, { lacksFigures: true });
-    expect(keys()).toBe(`No route in time${missing}`);
+    expect(keys()).toBe(`No route in timeNo homes or station nearby${missing}`);
   }
 });
 
@@ -289,10 +289,10 @@ it("explains the line and the paler colours only while the map has them", () => 
   show({ overlayMode: "rent", maxRentGbp: 1500 });
   expect(keys()).not.toMatch(/Fits|Outside/);
   show({ overlayMode: "rent" }, { hasOutside: true });
-  expect(keys()).toBe("No route in timeNo rent figureOutside your limits");
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNo rent figureOutside your limits");
   const drawn = { hasOutside: true, isOutlined: true };
   show({ overlayMode: "rent", maxRentGbp: 1500 }, drawn);
-  expect(keys()).toBe("No route in timeNo rent figureFitsOutside your limits");
+  expect(keys()).toBe("No route in timeNo homes or station nearbyNo rent figureFitsOutside your limits");
 
   const bar = () => el(".legend-bar").style.background;
   show({ maxCutoffMins: 45 }, drawn);
@@ -481,4 +481,35 @@ it("makes way for a comparison only where both do not fit", async () => {
   expect(css).toContain(
     "@media (min-width: 1040px) and (max-width: 1639px) and (min-height: 501px) { .comparison-panel .comparison-tray { left: calc(50% + 194px); width: min(max(var(--widest), 720px), 100vw - 420px); } }",
   );
+});
+
+it("explains blank areas, unless a notice does or the figures are made up", () => {
+  const { show, text } = mount();
+  const keys = () => text(".legend-keys");
+  // Say so from the start, so that the key doesn't grow later.
+  show({ loading: true, cells: [] });
+  expect(keys()).toContain("No homes or station nearby");
+  show({ accessMode: "walk,drive" });
+  expect(keys()).toContain("No homes or station nearby");
+  show({ accessMode: "drive" });
+  expect(keys()).not.toContain("No homes");
+  show({ engineSource: "demo" });
+  expect(keys()).not.toContain("No homes");
+});
+
+it("says that times may change until the buses are in them", () => {
+  const { show, text } = mount();
+  const line = () => text(".map-key__line");
+  const adding = { busTimes: "adding" } as const;
+  show(adding);
+  expect(line()).toBe("Adding buses\u2026 times may change");
+  show({ ...adding, loading: true });
+  expect(line()).toBe("Updating\u2026");
+  show({ ...adding, includeBuses: false });
+  expect(line()).toBe(HINT);
+  // An open area says so itself, so don't repeat it.
+  show({ ...adding, selectedHexId: "a" });
+  expect(line()).toBe("Updating\u2026");
+  show({ busTimes: "failed" });
+  expect(line()).toBe("1,420 areas within 60 min");
 });

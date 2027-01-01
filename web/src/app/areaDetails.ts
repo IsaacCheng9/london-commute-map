@@ -6,6 +6,7 @@ import { meetsOtherLimits } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import { findSimilarAreas, type SimilarAreas } from "../map/similarAreas";
 import {
+  areBusesComing,
   cleanQuickTripName,
   type AppState,
 } from "../state/appState";
@@ -403,7 +404,8 @@ export function createAreaDetails({
   async function findSimilar(): Promise<void> {
     const { selectedHexId, areaFigures } = state;
     // The limits are checked again once what these wait for arrives.
-    const isWaiting = totals.awaitsExtras() || totals.areasPending();
+    const isWaiting =
+      totals.awaitsExtras() || totals.areasPending() || areBusesComing(state);
     if (!areaFigures || isWaiting || lacksSimilar()) return;
     if (!view || !hasCurrentDetails() || awaitsWorker(view.details)) return;
     const from = getSimilarInputs();
@@ -466,7 +468,14 @@ export function createAreaDetails({
     const fitsOthers =
       !cell || meetsOtherLimits(cell, { maxCrimePer1k, hasCrime, allowedAreas });
     const pending = totals.awaitsExtras() || totals.areasPending();
-    return { maxCutoffMins, maxRentGbp, maxTotalGbp, fitsOthers, pending };
+    return {
+      maxCutoffMins,
+      maxRentGbp,
+      maxTotalGbp,
+      fitsOthers,
+      pending,
+      addingBuses: areBusesComing(state),
+    };
   }
 
   /** Work out what to draw, or return null to leave the card as it is. */
@@ -536,8 +545,11 @@ export function createAreaDetails({
   /** Change one thing in the area details, as the rest may still load. */
   function updateDetails(only: DetailsPart): void {
     const isTrips = only === "quickTrips";
+    // Adding buses leaves the old times up for a moment, so don't check those.
+    const isOldTime = only === "limits" && !view?.details.loading;
     // Old details stay as they were, and new ones will have every change.
-    if (!view || oldTimer || (isTrips && !state.explanation)) return;
+    if (!view || oldTimer) return;
+    if (!state.explanation && (isTrips || isOldTime)) return;
     // New limits and prices change these, and late figures make way for them.
     if (only !== "similar") loadSimilar();
     const next = getNextView(isTrips ? undefined : view.details);
@@ -804,7 +816,7 @@ export function createAreaDetails({
         void selectHex(state.selectedHexId, deferredFocusOptions);
       } else {
         hideSelected();
-        if (!(state.busesLoading && state.includeBuses)) {
+        if (!areBusesComing(state)) {
           clearSelected();
           refreshControlPanel();
         }

@@ -57,7 +57,7 @@ A whole search in WebAssembly:
 ## What This Doesn't Show
 
 - **Phones weren't timed.** They should gain too, but a smaller cache or slower memory could change by how much.
-- **Older browsers lose the real map.** Without SIMD the engine can't start, so they show the demo. How many visitors that affects isn't known.
+- **Older browsers lose the real map.** Without SIMD the engine can't start, so the page asks for an update. How many visitors that affects isn't known.
 - **More days might now be worth it.** A rail search could use 128 days in the same two passes as 100. That would change the figures, so it wasn't done here.
 
 The ideas that lost aren't in this repository, as nothing uses them.

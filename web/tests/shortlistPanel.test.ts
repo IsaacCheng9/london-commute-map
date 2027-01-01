@@ -2090,6 +2090,12 @@ describe("ShortlistPanel", () => {
     expect(host.querySelector(".shortlist-empty")!.textContent).toBe(
       "No areas fit your limits.",
     );
+    panel.update(
+      makeViewState({ cells: [cells[1]!], maxCrimePer1k: 50, addingBuses: true }),
+    );
+    expect(host.querySelector(".shortlist-empty")!.textContent).toBe(
+      "No areas fit your limits yet.",
+    );
 
     // Offer what would help, and let the app loosen it.
     const settings = { maxCrimePer1k: 80 };

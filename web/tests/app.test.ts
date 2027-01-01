@@ -23,7 +23,6 @@ import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
   hubToPinInput,
-  OLD_BROWSER_NOTICE,
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
@@ -356,33 +355,32 @@ describe("application routing and map interactions", () => {
     expect(window.localStorage.getItem("lcm.areaOpened.v1")).not.toBeNull();
   });
 
-  it("says over the map when its figures are made up", async () => {
-    const pill = el(".map-top-pills > .pill--demo");
-    expect(pill.hidden).toBe(false);
-    expect(pill.textContent).toBe("Demo mode: made-up figures");
-    // The engine may still turn out to be real until the areas are drawn.
+  it("keeps saying that figures are made up, whatever the map is doing", async () => {
+    const notice = () => el(".map-notice")?.textContent;
+    expect(notice()).toBe("Made-up figures");
     chooseTrip("evening");
-    expect(pill.hidden).toBe(true);
+    expect(notice()).toBe("Made-up figures");
     await route();
-    expect(pill.hidden).toBe(false);
-    document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
+    expect(notice()).toBe("Made-up figures");
+    chooseTrip("morning");
     await route("wasm");
-    expect(pill.hidden).toBe(true);
+    expect(notice()).toBeUndefined();
   });
 
-  it("asks for a newer browser when the engine can't run in this one", async () => {
-    chooseTrip("evening");
+  it("neither checks an example's figures nor links them to real homes", async () => {
+    clickMap();
+    const q = next("EXPLAIN_HEX");
     await reply({
-      type: "ISOCHRONE_RESULT",
-      payload: {
-        ...engine.computeIsochrone(next("COMPUTE_ISOCHRONE").payload),
-        engineSource: "demo",
-        snapshotNotice: OLD_BROWSER_NOTICE,
-      },
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB),
     });
-    const pill = el(".map-top-pills > .pill--demo");
-    expect(pill.hidden).toBe(false);
-    expect(pill.textContent).toBe("Update your browser to see real figures");
+    expect(el(".area-answer__commute").textContent).toContain("min to");
+    expect(el(".area-answer__limits")).toBeNull();
+    expect(el(".inspector-listings")).toBeNull();
+    el(".inspector-card__compare").click();
+    el(".comparison-toggle").click();
+    expect(el(".comparison-tray").textContent).not.toContain("Rightmove");
   });
 
   it("draws the hexes once when the basemap never finishes loading", () => {
@@ -512,7 +510,7 @@ describe("application routing and map interactions", () => {
     );
     expect(features()[0]?.h3Index).toBe(h3Index);
     expect(el(".control-panel__subtitle").textContent).toContain(
-      "reliability, housing and crime figures are illustrative",
+      "Door-to-door commute times",
     );
     expect(el(".map-pin__label").textContent).toBe("King's Cross");
     expect(el(".pin-b-section").hidden).toBe(true);
@@ -640,7 +638,7 @@ describe("application routing and map interactions", () => {
     expect(requests[0]).toMatchObject({ payload: { trip: "evening" } });
     await route();
     expect(tripSelect().value).toBe("evening");
-    expect(el(".trip-note").textContent).toContain("demo assumes");
+    expect(el(".trip-note").textContent).toContain("In the example");
     clickMap();
     const q = next("EXPLAIN_HEX");
     expect(q.trip).toBe("evening");
@@ -700,7 +698,7 @@ describe("application routing and map interactions", () => {
     );
     const card = el("#inspector-card").textContent!;
     expect(el(".inspector-driver .inspector-disclosure__text").textContent).toContain(
-      "Delay, housing and crime figures are made up for this demo.",
+      "Delay, housing and crime figures are made up for this example.",
     );
     expect(card).not.toMatch(
       /empirical|historical|observed|measured|HSP|EJT|service-level|line-level/i,
@@ -1302,7 +1300,7 @@ describe("application routing and map interactions", () => {
     el(".search-result__main").click();
     expect(el(".search-feedback").hidden).toBe(false);
     expect(el(".search-feedback").textContent).toBe(
-      "SE15 4QN is outside the demo's mapped areas.",
+      "SE15 4QN is outside the example's areas.",
     );
 
     // 3. Clicking "Set workplace" clears any active route overlay, updates pinA, syncs URL, and recomputes.
@@ -1488,7 +1486,7 @@ describe("application routing and map interactions", () => {
     await route("demo");
     expect(timeSelect().value).toBe("510");
     expect(el(".trip-note").hidden).toBe(false);
-    expect(el(".trip-note").textContent).toContain("fixed synthetic times");
+    expect(el(".trip-note").textContent).toContain("as long at any time");
 
     // Open inspector refreshes automatically with the new morning time.
     const refreshedAmExplain = next("EXPLAIN_HEX");
@@ -2027,7 +2025,7 @@ describe("application routing and map interactions", () => {
     expect(el(".control-panel__subtitle").textContent).toBe(
       "Door-to-door commute times, including bad days",
     );
-    expect(el(".pill--demo").hidden).toBe(true);
+    expect(el(".map-notice")).toBeNull();
     expect(el(".pill--status").hidden).toBe(false);
     expect(el(".pill--status").textContent).toBe("Updating...");
     expect(el(".panel-footnote").textContent).toBe(
@@ -2057,7 +2055,7 @@ describe("application routing and map interactions", () => {
       "Door-to-door commute times, including bad days",
     );
     expect(el(".status-pills").hidden).toBe(true);
-    expect(el(".pill--demo").hidden).toBe(true);
+    expect(el(".map-notice")).toBeNull();
     expect(el(".pill--status").hidden).toBe(true);
     expect(el("#control-panel").textContent).not.toContain("WASM Engine");
     expect(el("#control-panel").textContent).not.toMatch(/\bms\b/);
@@ -2312,46 +2310,6 @@ describe("application routing and map interactions", () => {
     });
     expect(requests).toHaveLength(0);
     expect(resetBtn.disabled).toBe(true);
-  });
-
-  it("preserves routing error banner and failed status when Reset is clicked after INIT fails", async () => {
-    vi.resetModules();
-    requests.length = 0;
-    port = new TestWorker();
-    window.history.replaceState(null, "", "/?cutoff=45");
-    document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-
-    await import("../src/main");
-    const initReq = next("INIT");
-    await reply({
-      type: "ERROR",
-      requestId: initReq.requestId,
-      message: "WASM failed to load",
-    });
-
-    const resetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
-    const alertEl = el('[role="alert"]');
-    expect(resetBtn.disabled).toBe(false);
-    expect(alertEl.hidden).toBe(false);
-    expect(alertEl.textContent).toBe(
-      "Routing engine unavailable: WASM failed to load",
-    );
-    expect(el(".pill--status").hidden).toBe(false);
-    expect(el(".pill--status").textContent).toBe("Routing failed");
-
-    resetBtn.click();
-
-    expect(requests).toHaveLength(0);
-    expect(window.location.search).toBe("");
-    expect((el("#cutoff-slider") as HTMLInputElement).value).toBe("60");
-    expect(resetBtn.disabled).toBe(true);
-    expect(alertEl.hidden).toBe(false);
-    expect(alertEl.textContent).toBe(
-      "Routing engine unavailable: WASM failed to load",
-    );
-    expect(el(".pill--status").hidden).toBe(false);
-    expect(el(".pill--status").textContent).toBe("Routing failed");
   });
 
   it("shows the coverage badge for partial WASM snapshots and preserves snapshotModes across Reset", async () => {
@@ -4382,7 +4340,7 @@ describe("station access mode and max access time app wiring", () => {
     await vi.advanceTimersByTimeAsync(220);
     el(".search-result__main").click();
     expect(el(".search-feedback").textContent).toBe(
-      "SE15 4QN is outside the demo's mapped areas.",
+      "SE15 4QN is outside the example's areas.",
     );
 
     // Present hex excluded by maxAccessMins < 30 still reports the access limit.
@@ -4590,7 +4548,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(window.location.search).toBe("");
     });
 
-    it("starts again with the demo if the engine failed", async () => {
+    it("offers the example if the engine failed partway through a visit", async () => {
       vi.stubGlobal(
         "fetch",
         vi.fn(async () =>
@@ -4617,18 +4575,25 @@ describe("station access mode and max access time app wiring", () => {
         type: "INIT_READY",
         requestId: next("INIT").requestId,
         engineSource: "demo",
+        failure: "data",
         hasCycles: true,
         hasCrime: true,
         areaFigures: figures,
         notice: "Running the demo.",
       });
+      // Take the real figures off the map, and wait for someone to ask.
+      expect(features()).toEqual([]);
+      chooseTrip("evening");
+      expect(requests).toEqual([]);
+      el(".load-failed .home-link").click();
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
       const { payload } = next("COMPUTE_ISOCHRONE");
       await reply({
         type: "ISOCHRONE_RESULT",
         payload: engine.computeIsochrone(payload),
       });
       expect(features().length).toBeGreaterThan(1);
-      expect(exportButtons()).toEqual([false, false]);
+      expect(exportButtons()).toEqual([true, true]);
       expect(document.body.textContent).toContain("Running the demo.");
     });
 
@@ -8563,7 +8528,7 @@ describe("station access mode and max access time app wiring", () => {
       engineSource: "demo",
       areaFigures,
     });
-    await route();
+    await route("wasm");
     listeners.get("style.load")?.({});
 
     clickMap();
@@ -9975,10 +9940,10 @@ describe("Best match weights, export, and saved searches integration", () => {
       await reply({
         type: "INIT_READY",
         requestId: initReq.requestId,
-        engineSource: "demo",
+        engineSource: "wasm",
         hasCrime: true,
       });
-      await route("demo", [h3Index, secondH3Index]);
+      await route("wasm", [h3Index, secondH3Index]);
 
       el(".shortlist-toggle").click();
       const csvBtn = el('[data-shortlist-export="csv"]') as HTMLButtonElement;
@@ -10518,8 +10483,8 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     await import("../src/main");
     const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
-    await route("demo", hexes);
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
+    await route("wasm", hexes);
     await answer();
     expect(shown()).toEqual(costs("3 days a week", "93.60", "2,194"));
 
@@ -10575,14 +10540,14 @@ describe("Best match weights, export, and saved searches integration", () => {
       new Event("submit", { bubbles: true, cancelable: true }),
     );
     el(".header-action-btn--reset").click();
-    await route("demo", hexes);
+    await route("wasm", hexes);
     expect(window.location.search).toBe("");
 
     el(".header-action-btn--saved").click();
     el(".saved-searches-item__apply").click();
     expect(window.location.search).toContain("days=2");
     expect(window.location.search).toContain("railcard=disabled");
-    await route("demo", hexes);
+    await route("wasm", hexes);
     await answer();
     expect(shown()).toEqual(costs("2 days a week", "40.73", "2,141"));
   });
@@ -10592,8 +10557,8 @@ describe("Best match weights, export, and saved searches integration", () => {
     window.history.replaceState(null, "", `/?changes=1&cmp=${hexes.join(",")}`);
     await import("../src/main");
     const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
-    await route("demo", hexes);
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
+    await route("wasm", hexes);
     for (const id of hexes) {
       const request = next("EXPLAIN_HEX");
       expect([request.h3Index, request.maxChanges]).toEqual([id, 1]);
@@ -10798,5 +10763,269 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(window.location.search).toBe("?cutoff=45");
     expect(filtersChip.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(filtersChip);
+  });
+});
+
+describe("what the map lacks or makes up", () => {
+  const ADDING = "Adding buses\u2026 times may change";
+  const key = () => el(".map-key__line").textContent;
+  const limits = () => el(".area-answer__limits").textContent;
+  const notices = () =>
+    [...document.querySelectorAll(".map-notice")].map((e) => e.textContent);
+  /** Read what a screen reader hears, apart from live TfL status. */
+  const news = () =>
+    [...document.querySelectorAll(".map-top-pills [aria-live] p")].map(
+      (e) => e.textContent,
+    );
+  const button = (name: string) =>
+    [...document.querySelectorAll("button")].find(
+      ({ textContent }) => textContent === name,
+    )!;
+
+  async function start(
+    query: string,
+    ack: Partial<Extract<WorkerResponse, { type: "INIT_READY" }>> = {},
+  ): Promise<void> {
+    vi.resetModules();
+    requests.length = 0;
+    listeners.clear();
+    drawn.length = 0;
+    clickedH3Index = h3Index;
+    window.localStorage.clear();
+    window.localStorage.setItem("lcm.welcomeSeen.v1", "1");
+    window.history.replaceState(null, "", `/${query}`);
+    document.body.innerHTML =
+      '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
+    port = new TestWorker();
+    vi.stubGlobal("Worker", class { constructor() { return port; } });
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Offline"); }));
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({
+      ...{ type: "INIT_READY", requestId, engineSource: "wasm" },
+      ...ack,
+    } as WorkerResponse);
+    listeners.get("style.load")!({});
+  }
+  async function explain(p90Mins: number): Promise<void> {
+    const q = next("EXPLAIN_HEX");
+    const details = engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB);
+    await reply({
+      type: "EXPLAIN_RESULT",
+      requestId: q.requestId,
+      explanation: { ...details, p90Mins },
+    });
+  }
+  afterEach(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    window.history.replaceState(null, "", "/");
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("says that times may change until the buses are in them", async () => {
+    await start("?cutoff=60", { hasBuses: true });
+    expect(key()).toBe("Updating\u2026");
+    await route("wasm");
+    expect([key(), news()]).toEqual([ADDING, [ADDING]]);
+    expect(el(".reach-stat__label").textContent).toBe("area fits so far");
+    // First, as a phone cuts the end off.
+    expect(el(".shortlist-drawer__subtitle").textContent).toMatch(/^Buses loading/);
+
+    clickMap();
+    await explain(65);
+    expect([limits(), key()]).toEqual([ADDING, "Updating\u2026"]);
+    expect(el(".area-answer .is-missed")).toBeNull();
+    // The file arriving isn't enough, as the times still have to be worked out.
+    await reply({ type: "BUSES_READY", available: true });
+    expect([limits(), key(), news()]).toEqual([ADDING, "Updating\u2026", [ADDING]]);
+    await route("wasm");
+    // Nor may the old time be checked before the new one replaces it.
+    expect(limits()).toBe(ADDING);
+    await explain(55);
+    expect(limits()).toBe("Within your 60 min limit on a bad day.");
+    expect(news()).toEqual([]);
+    expect(el(".reach-stat__label").textContent).toBe("area fits");
+    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("Buses");
+
+    // Nothing waits for buses from now on.
+    chooseTrip("evening");
+    await route("wasm");
+    expect(news()).toEqual([]);
+  });
+
+  it("waits for the buses before saying which limit to loosen", async () => {
+    await start("?cutoff=15", { hasBuses: true });
+    await route("wasm");
+    expect(el(".reach-stat").textContent).toContain("0");
+    expect(el(".looser-limits")).toBeNull();
+    await reply({ type: "BUSES_READY", available: false });
+    expect(el(".looser-limits")).not.toBeNull();
+  });
+
+  it("says nothing about buses that no one asked for", async () => {
+    await start("?buses=0", { hasBuses: true });
+    await route("wasm");
+    expect([news(), key()]).toEqual([[], expect.stringContaining("Choose any area")]);
+    await reply({ type: "BUSES_READY", available: false });
+    expect(notices()).toEqual([]);
+  });
+
+  it.each([
+    ["the buses fail", () => reply({ type: "BUSES_READY", available: false })],
+    ["they are turned off", async () => el(".bus-toggle__input").click()],
+  ])("checks an open area again once %s", async (_, stop) => {
+    await start("", { hasBuses: true });
+    await route("wasm");
+    clickMap();
+    await explain(55);
+    expect(limits()).toBe(ADDING);
+    await stop();
+    expect(limits()).toBe("Within your 60 min limit on a bad day.");
+  });
+
+  it.each(["the file", "the new times"])("offers another go when %s fails", async (what) => {
+    await start("", { hasBuses: true });
+    await route("wasm");
+    await reply({ type: "BUSES_READY", available: what !== "the file" });
+    if (what !== "the file") {
+      const { requestId } = next("COMPUTE_ISOCHRONE").payload;
+      await reply({ type: "ERROR", requestId, message: "Broken." });
+    }
+    expect(notices()).toEqual(["Buses didn't loadTry again"]);
+    expect([news(), key()]).toEqual([
+      ["Buses didn't load"],
+      expect.stringContaining("Choose any area"),
+    ]);
+  });
+
+  async function fail(message: string): Promise<void> {
+    const { requestId } = next("COMPUTE_ISOCHRONE").payload;
+    await reply({ type: "ERROR", requestId, message });
+  }
+
+  it("doesn't blame the buses when the map lacks a workplace", async () => {
+    await start("?a=51.95,-0.75&al=Far", { hasBuses: true });
+    await fail("The map doesn't cover Far.");
+    // No times show, so none can change.
+    expect(news()).toEqual([]);
+    await reply({ type: "BUSES_READY", available: true });
+    await fail("The map doesn't cover Far.");
+    expect([notices(), news()]).toEqual([[], []]);
+    expect(el("#control-panel").textContent).toContain("doesn't cover Far");
+  });
+
+  it("doesn't blame the buses when another kind of day fails", async () => {
+    await start("", { hasBuses: true });
+    await route("wasm");
+    await reply({ type: "BUSES_READY", available: true });
+    await route("wasm");
+    requests.length = 0;
+    document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
+    await fail("Broken.");
+    expect([notices(), news()]).toEqual([[], []]);
+  });
+
+  it("stops waiting for buses when a changed search fails first", async () => {
+    await start("", { hasBuses: true });
+    await route("wasm");
+    await reply({ type: "BUSES_READY", available: true });
+    requests.length = 0;
+    chooseTrip("evening");
+    await fail("Broken.");
+    expect([notices(), news()]).toEqual([[], []]);
+    expect(el(".shortlist-drawer__subtitle").textContent).not.toContain("Buses");
+  });
+
+  it("offers to add walking where only driving is ticked", async () => {
+    await start("?cutoff=45&access=drive-only", { hasDrives: true });
+    expect(notices()).toEqual([]);
+    await route("wasm");
+    expect(notices()).toEqual(["No driving times in most of LondonAdd walking"]);
+    // Read it out once, not again after every change.
+    const [said] = document.querySelectorAll(".map-top-pills [aria-live] p");
+    chooseTrip("evening");
+    await route("wasm");
+    expect(el(".map-top-pills [aria-live] p")).toBe(said);
+
+    button("Add walking").click();
+    expect(next("COMPUTE_ISOCHRONE").payload).toMatchObject({
+      accessMode: "walk,drive",
+      maxCutoffMins: 45,
+      trip: "evening",
+    });
+    expect([notices(), news()]).toEqual([[], []]);
+    expect(window.location.search).toBe("?trip=evening&cutoff=45&access=walk,drive");
+  });
+
+  it("replaces the map with a card when its data fails", async () => {
+    const query = `?cutoff=45&hex=${h3Index}`;
+    await start(query, { engineSource: "demo", failure: "data" });
+    const card = el(".load-failed");
+    const named = ["aria-labelledby", "aria-describedby"].map(
+      (name) => el(`#${card.getAttribute(name)}`).textContent,
+    );
+    expect(named).toEqual([
+      "The map didn't load",
+      "Check your connection, then try again.",
+    ]);
+    expect(document.activeElement).toBe(card);
+    expect(button("Try again")).toBeDefined();
+    // Nothing is made up until someone asks, and the address stays.
+    expect([requests, notices(), features()]).toEqual([[], [], []]);
+    expect(window.location.search).toBe(query);
+
+    button("See an example with made-up figures").click();
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(el(".load-failed")).toBeNull();
+    expect(el(".app-shell").className).not.toContain("load-failed");
+    await route();
+    expect(features()).toHaveLength(1);
+    expect(notices()).toEqual(["Made-up figuresTry the real map"]);
+    expect(news()).toEqual(["Made-up figures"]);
+  });
+
+  it.each([
+    "?cutoff=45&access=walk,drive&speed=faster&parking=10",
+    "?access=drive-only",
+  ])("keeps %s for the real map while the example shows", async (query) => {
+    await start(query, { engineSource: "demo", failure: "data" });
+    button("See an example with made-up figures").click();
+    await vi.waitFor(() => expect(requests).not.toHaveLength(0));
+    chooseTrip("evening");
+    button("Share link").click();
+    expect(window.location.search).toBe(query);
+    // A saved search would lack the settings that the example dropped.
+    expect(button("Save current").disabled).toBe(true);
+  });
+
+  it("marks the example's comparison, and won't export its areas", async () => {
+    await start("", { engineSource: "demo" });
+    await route();
+    const exports = () =>
+      [...document.querySelectorAll<HTMLButtonElement>("[data-shortlist-export]")];
+    expect(exports().map(({ disabled }) => disabled)).toEqual([true, true]);
+    expect(el(".shortlist-drawer__footer").textContent).toContain(
+      "Made-up figures can't be exported",
+    );
+    expect(el(".comparison-tray__subtitle").textContent).toContain("Made-up figures");
+  });
+
+  it("says when the browser is too old, where trying again can't help", async () => {
+    await start("", { engineSource: "demo", failure: "browser" });
+    expect(el(".load-failed").textContent).toBe(
+      "Your browser is too oldUpdate it to see this map.See an example with made-up figures",
+    );
+    button("See an example with made-up figures").click();
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(notices()).toEqual(["Made-up figures"]);
+  });
+
+  it("leaves out the example when its worker failed too", async () => {
+    await start("?cutoff=45", { type: "ERROR", message: "Broken." } as never);
+    await vi.waitFor(() => expect(el(".load-failed")).not.toBeNull());
+    expect(button("Try again")).toBeDefined();
+    expect(button("See an example with made-up figures")).toBeUndefined();
+    expect(window.location.search).toBe("?cutoff=45");
   });
 });
