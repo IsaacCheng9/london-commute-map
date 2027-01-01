@@ -377,10 +377,12 @@ describe("area limits in the app", () => {
   const placeholder = (key: string) => select(key).options[0]!.text;
   const count = () => el(".reach-stat__value").textContent;
   const marker = () => el(".mobile-toggle-row .mobile-toggle-limits").textContent;
-  const choose = (key: string, value: string) => {
-    select(key).value = value;
-    select(key).dispatchEvent(new Event("change", { bubbles: true }));
+  const pick = (menu: HTMLSelectElement, value: string) => {
+    menu.value = value;
+    menu.dispatchEvent(new Event("change", { bubbles: true }));
   };
+  const choose = (key: string, value: string) => pick(select(key), value);
+  const rating = () => el<HTMLSelectElement>("#school-rating");
   const tick = () => el<HTMLInputElement>("#control-panel .budget__tick input");
   const limitTotal = (gbp: number) => {
     if (!tick().checked) tick().click();
@@ -562,9 +564,7 @@ describe("area limits in the app", () => {
     await start("?maxPrimary=10&maxPark=5&school=outstanding_any");
     expect(select("maxPrimary").value).toBe("10");
     expect(select("maxPark").value).toBe("5");
-    expect(el(".area-limits").textContent).toContain(
-      "Minimum school rating: Outstanding only.",
-    );
+    expect(rating().value).toBe("outstanding");
     expectOnlyDrew(withLimits({ maxPrimary: 10, maxPark: 5 }, "outstanding_any"));
   });
 
@@ -583,6 +583,28 @@ describe("area limits in the app", () => {
     const areas = withLimits({ maxPrimary: 10 }, "outstanding_any");
     expect(areas).not.toEqual(withLimits({ maxPrimary: 10 }));
     expectOnlyDrew(areas);
+  });
+
+  it("keeps every school menu in step", async () => {
+    installPopovers();
+    const hex = engine.getStationHex("clapham_junction")!;
+    await start(`?overlay=schools&maxPrimary=10&hex=${hex}`);
+    const inKey = (name: string) =>
+      el<HTMLSelectElement>(`.map-key [aria-label="${name}"]`);
+    const figure = () => el(".inspector-card").textContent;
+    drawn.length = 0;
+    pick(rating(), "outstanding");
+    await settle();
+    expect(inKey("Minimum rating").value).toBe("outstanding");
+    expect(figure()).toContain("School (Outstanding)");
+    expectOnlyDrew(withLimits({ maxPrimary: 10 }, "outstanding_any"));
+
+    pick(inKey("Type of school"), "primary");
+    pick(inKey("Minimum rating"), "expected");
+    await settle();
+    expect(rating().value).toBe("expected");
+    expect(figure()).toContain("School (Expected+, primary)");
+    expect(window.location.search).toContain("school=expected_primary");
   });
 
   it("restores the limits from a saved search", async () => {
@@ -649,7 +671,7 @@ describe("area limits in the app", () => {
     expect(placeholder("maxSecondary")).toBe("Not available");
     expect(el(".legend-keys").textContent).not.toContain("Fits");
     expect(marker()).toBe("");
-    expect(note()).not.toContain("school");
+    expect(el("#school-rating")).toBeNull();
     expect(note()).toBe("Areas without a figure are left out.");
 
     choose("maxPark", "10");
@@ -690,14 +712,12 @@ describe("area limits in the app", () => {
     expect(keys()).not.toContain("Fits");
   });
 
-  it("keeps the school rating note while one school limit is available", async () => {
+  it("keeps the school rating while one school limit is available", async () => {
     const { good_secondary } = figures.schoolWalkMins;
     await start("", { ...figures, schoolWalkMins: { good_secondary } });
     expect(select("maxPrimary").disabled).toBe(true);
     expect(select("maxSecondary").disabled).toBe(false);
-    expect(el(".area-limits .snap-caption").textContent).toContain(
-      "Minimum school rating: Good or better.",
-    );
+    expect(rating().selectedOptions[0]!.text).toBe("Good or better");
   });
 
   it("leaves out the park warning when no park limit is available", async () => {

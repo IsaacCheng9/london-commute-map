@@ -400,7 +400,12 @@ function bootstrap(): void {
 
   // Follow the phone's search box and chips, which are above it on screen.
   bannerHost.append(mapKeyEl);
-  const mapKey = createMapKey(mapKeyEl, changeOverlay, changeMode);
+  const mapKey = createMapKey(
+    mapKeyEl,
+    changeOverlay,
+    changeMode,
+    onSchoolChange,
+  );
   new ResizeObserver(() => {
     // Keep what else sits at the bottom of the map above it.
     bannerHost.style.setProperty("--map-key", `${mapKeyEl.offsetHeight}px`);

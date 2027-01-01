@@ -22,11 +22,7 @@ import {
   type MapOverlayMode,
 } from "../map/hexLayer";
 import type { AppState } from "../state/appState";
-import {
-  findSchoolKey,
-  formatRentBedroomShortLabel,
-  isHomebound,
-} from "../worker/types";
+import { formatRentBedroomShortLabel, isHomebound } from "../worker/types";
 import { notes } from "./figureInfo";
 
 export interface ColourKey {
@@ -80,11 +76,8 @@ export function describeColour(
 ): ColourKey {
   if (isAspect(colour)) {
     const { title, note, missing } = ASPECT_SCALES[colour];
-    const { areaFigures, schoolKey } = state;
     return {
-      title: title(
-        findSchoolKey(areaFigures?.schoolWalkMins, schoolKey) ?? schoolKey,
-      ),
+      title,
       note,
       stops: getAspectLegendStops(colour),
       inSteps: true,
