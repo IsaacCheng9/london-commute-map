@@ -63,7 +63,7 @@ export interface RouterWorkerDeps {
   readonly loadAreaPlaces?: typeof loadAreaPlaces;
 }
 
-const AREA_PLACES_TIMEOUT_MS = 10_000;
+const AREA_PLACES_TIMEOUT_MS = 3000;
 
 interface WasmInitResult {
   readonly source: EngineSource;

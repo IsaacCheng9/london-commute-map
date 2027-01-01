@@ -66,7 +66,7 @@ The first map waits only for the engine, `manifest.json` and the [four core file
 - The cycling, crime and neighbourhood files have 30 seconds to arrive, and the page goes without any that take longer.
 - When the manifest lists `compactFiles`, the worker downloads the smaller [compact copies](../etl/README.md#compact-copies), restores them and checks their SHA-256. If one is missing or wrong, it downloads the original, and if that is wrong too, the file counts as failed.
 - Who lives near each area comes with the site instead ([`people.json`](../etl/README.md#who-lives-nearby), about 300 KB), so any snapshot works with it. It loads when an area is opened or compared. If that fails, the figures are left out and the next drawing tries again.
-- The names of places also come with the site (`areaPlaces.json`, 33 KB compressed). They load after the first map's files, and every area is then named at once. Until then, an area's name shows as `…`. If the list doesn't arrive within 10 seconds, or the map's data has no boroughs, areas are named after their stations.
+- The names of places also come with the site (`areaPlaces.json`, 33 KB compressed). They load after the first map's files, and every area is then named at once. Until then, an area's name shows as `…`. If the list doesn't arrive within 3 seconds, or the map's data has no boroughs, areas are named after their stations.
 - The engine makes its own copy of each file, so the worker keeps only what the page still reads. A new walking speed replaces the engine's walks, not the whole engine.
 - The panel's footer shows the date of the data. A missing or unreadable manifest doesn't stop the core files from loading.
 

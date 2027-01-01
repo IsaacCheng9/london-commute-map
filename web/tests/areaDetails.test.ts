@@ -155,6 +155,7 @@ async function open(extra: Partial<HexExplanation> = {}) {
     setState: store.setState,
     showFlatsInDetails: () => details.updateDetails("flats"),
     countCompared: () => 0,
+    getSearchedPlace: () => null,
     refreshControlPanel: () => {},
     refreshComparedExplanations: async () => {},
   } as unknown as SavedFlatsNeeds);
@@ -405,6 +406,26 @@ describe("what the area details say they show", () => {
     expect(save().title).toContain("50 flats are saved");
   });
 
+  it("names a new flat after its area, but not before that has its name", async () => {
+    const { card, choose, arrive } = await open();
+    const { setPlaceFinder } = await import("../src/ui/areaName");
+    // jsdom can't open dialogs.
+    HTMLDialogElement.prototype.showModal = () => {};
+    choose(hexA);
+    await arrive();
+    const nameNewFlat = () => {
+      card.querySelector<HTMLElement>(".flats-here button")!.click();
+      const dialog = document.querySelector(".flat-dialog")!;
+      const { value } = dialog.querySelector<HTMLInputElement>('[name="name"]')!;
+      dialog.remove();
+      return value;
+    };
+    setPlaceFinder("loading");
+    expect(nameNewFlat()).toBe("Flat");
+    setPlaceFinder(() => "Essex");
+    expect(nameNewFlat()).toBe("Essex");
+  });
+
   it("says what each time assumes", async () => {
     const { card, choose, arrive } = await open();
     choose(hexA);
@@ -639,10 +660,15 @@ describe("what the area details say they show", () => {
     details.updateDetails("limits");
     await wait();
     expect(findTotals).not.toHaveBeenCalled();
+    const { setPlaceFinder } = await import("../src/ui/areaName");
+    setPlaceFinder(() => "Essex");
     store.setState({ busTimes: undefined });
     details.updateDetails("limits");
     await wait();
-    expect(line()).toMatch(/^\u00a3\d+\/mo less rent near /);
+    expect(line()).toMatch(/^\u00a3\d+\/mo less rent near Essex$/);
+    expect(card.querySelector(".shortlist-row__station")!.textContent).toMatch(
+      /^Essex near ./,
+    );
 
     // Nothing is worked out again for the same settings, or while dragging.
     details.refreshOpenInspector();

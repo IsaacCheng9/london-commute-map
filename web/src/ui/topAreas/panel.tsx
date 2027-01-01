@@ -30,7 +30,6 @@ import {
   type ChartFigures,
   type ChartView,
 } from "./chartFigures";
-import { formatPlace } from "./deals";
 import { Frame, type FrameActions } from "./frame";
 import {
   buildTopAreasShortlist,
@@ -173,7 +172,7 @@ export function createShortlistPanel(
     return isChart
       ? (figures?.deals ?? []).map((deal) => ({
           hexId: deal.h3Index,
-          name: formatPlace(deal),
+          name: formatLabel(labelArea(deal.h3Index, deal.station)),
         }))
       : areas.map(({ hexId, stationName }) => ({
           hexId,

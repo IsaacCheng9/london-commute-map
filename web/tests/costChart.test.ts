@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildHexProperties } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import * as chartFigures from "../src/ui/topAreas/chartFigures";
+import { setPlaceFinder } from "../src/ui/areaName";
 import {
   describeDeals,
   findBestDeals,
@@ -94,6 +95,17 @@ describe("describeDeals", () => {
     expect(describeDeals([hackney, leyton, barking])).toBe(text);
     const slow = { ...hackney, station: "Bank", mins: 2, gbp: 2100 };
     expect(describeDeals([slow, hackney, leyton])).toBe(text);
+  });
+
+  it("names the place, or the stations if both are in one place", () => {
+    setPlaceFinder((h3Index) => (h3Index === barking.h3Index ? "Essex" : "Lea"));
+    expect(describeDeals([hackney, barking])).toContain(
+      "50 min near Essex, against 22 min near Lea.",
+    );
+    expect(describeDeals([hackney, leyton])).toContain(
+      "32 min near Leyton stop, against 22 min near Hackney.",
+    );
+    setPlaceFinder(null);
   });
 
   it("says so when a longer commute isn't worth it, or areas are too few", () => {

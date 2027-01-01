@@ -44,7 +44,7 @@ const places = JSON.parse(readFileSync(0, 'utf8')).elements
     });
 // Leave out the places that no area is named after.
 const used = new Set(engine.getAreaPlaces(places).places);
-const rows = places.filter((_, i) => used.has(i)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+const rows = places.filter((_, i) => used.has(i)).sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x - y));
 writeFileSync(resolve(web, 'src/worker/areaPlaces.json'), `[\n${rows.map(row => JSON.stringify(row)).join(',\n')}\n]\n`);
 console.log(`Kept ${rows.length} of ${places.length} places.`);
 await vite.close();
