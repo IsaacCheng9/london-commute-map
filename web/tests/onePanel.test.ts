@@ -42,8 +42,10 @@ vi.mock("maplibre-gl", () => {
     once: on,
     getContainer: () => container,
     getCanvas: () => document.createElement("canvas"),
-    getSource: () => ({ setData: vi.fn(), setTiles: vi.fn() }),
+    getSource: () => ({ setData: vi.fn() }),
     isSourceLoaded: () => true,
+    refreshTiles: () => {},
+    triggerRepaint: () => {},
     queryRenderedFeatures: () => [{ properties: { h3Index: clicked } }],
   };
   class Marker {

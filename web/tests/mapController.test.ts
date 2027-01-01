@@ -158,10 +158,11 @@ vi.mock("maplibre-gl", () => ({
             list.push(data);
             mockState.sourceData.set(id, list);
           },
-          setTiles() {},
         };
       }
       isSourceLoaded = () => true;
+      refreshTiles() {}
+      triggerRepaint() {}
       setFeatureState(_target: unknown, state: unknown) {
         mockState.featureStates.push(state);
       }
