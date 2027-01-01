@@ -155,6 +155,15 @@ it("draws 16px boxes at the size of the words beside them", async () => {
   );
 });
 
+it("keeps menus tall enough to press when their row wraps", async () => {
+  const menu = ":is(.inline-control-row, .map-key__row) > .label-menu:not([hidden])";
+  const heights = (await readStylesCss())
+    .split("}")
+    .filter((rule) => rule.includes(menu))
+    .map((rule) => rule.match(/min-height: (\d+)px/)?.[1]);
+  expect(heights).toEqual(["24", "32"]);
+});
+
 it("leaves the TfL link and its note out of print", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   expect(print).toMatch(/\.tfl-check,[^{}]*\{\s*display: none !important;/);
