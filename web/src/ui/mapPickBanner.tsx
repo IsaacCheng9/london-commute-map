@@ -49,7 +49,9 @@ export function createMapPickBanner(
         "map-pick-banner--b",
         state.interactionMode === "drop_b",
       );
-      flushSync(() => react.render(<Banner state={state} onCancel={onCancel} />));
+      flushSync(() =>
+        react.render(<Banner state={state} onCancel={onCancel} />),
+      );
     },
   };
 }
