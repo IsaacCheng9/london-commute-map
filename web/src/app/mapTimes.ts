@@ -195,14 +195,15 @@ export function createMapTimes({
       areaDetails.forgetPendingFocus();
       const preserveSelectedHex = !state.busesReady && areBusesComing(state);
       // The areas from before the buses stay, so say what they lack. Any other
-      // failed search leaves no times that could change.
-      const keepsAreas = silent && state.cells.length > 0;
+      // failed search leaves no times that could change, or has buses already.
+      const lacksBuses =
+        silent && state.cells.length > 0 && state.busTimes !== undefined;
       setState({
         loading: false,
         ...(preserveSelectedHex ? {} : { selectedHexId: null }),
         explanation: null,
         ...(state.busesReady
-          ? { busTimes: keepsAreas ? "failed" : undefined }
+          ? { busTimes: lacksBuses ? "failed" : undefined }
           : {}),
         homeDetails: state.homeDetails ?? "failed",
         // Their old request is out of date, so stop them waiting for it.

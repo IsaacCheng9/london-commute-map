@@ -92,7 +92,9 @@ export function createStatusPills({
       // The key and the area details show this one.
       news: [
         ...shown.map(({ text }) => text),
-        ...(areBusesComing(state) ? [ADDING_BUSES] : []),
+        ...(areBusesComing(state) && state.cells.length > 0
+          ? [ADDING_BUSES]
+          : []),
       ],
       gap:
         isPicking || state.selectedHexId !== null

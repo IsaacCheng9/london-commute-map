@@ -10897,10 +10897,23 @@ describe("what the map lacks or makes up", () => {
   it("doesn't blame the buses when the map lacks a workplace", async () => {
     await start("?a=51.95,-0.75&al=Far", { hasBuses: true });
     await fail("The map doesn't cover Far.");
+    // No times show, so none can change.
+    expect(news()).toEqual([]);
     await reply({ type: "BUSES_READY", available: true });
     await fail("The map doesn't cover Far.");
     expect([notices(), news()]).toEqual([[], []]);
     expect(el("#control-panel").textContent).toContain("doesn't cover Far");
+  });
+
+  it("doesn't blame the buses when another kind of day fails", async () => {
+    await start("", { hasBuses: true });
+    await route("wasm");
+    await reply({ type: "BUSES_READY", available: true });
+    await route("wasm");
+    requests.length = 0;
+    document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
+    await fail("Broken.");
+    expect([notices(), news()]).toEqual([[], []]);
   });
 
   it("stops waiting for buses when a changed search fails first", async () => {
@@ -10972,6 +10985,9 @@ describe("what the map lacks or makes up", () => {
     chooseTrip("evening");
     button("Share link").click();
     expect(window.location.search).toBe(query);
+    button("Save current").click();
+    const saved = window.localStorage.getItem("lcm.savedSearches.v1")!;
+    expect(saved).toContain(query);
   });
 
   it("marks the example's comparison, and won't export its areas", async () => {
