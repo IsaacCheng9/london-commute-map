@@ -116,7 +116,11 @@ export function createBackSteps({
     // A thumb often picks the wrong area, so on a phone Back only closes it.
     const isSwap =
       isNewArea && now.area !== null && isSamePanel && isMobileViewport();
-    if (target === last || isSwap || steps.length >= MAX_STEPS) {
+    // About closes as its example opens, so nothing should go back to it.
+    const isFromAbout = now.panel === "about";
+    // Let About go one over, or Back would also lose the area behind it.
+    const isFull = steps.length >= MAX_STEPS && step.panel !== "about";
+    if (target === last || isSwap || isFromAbout || isFull) {
       save([...steps.slice(0, -1), step]);
     } else {
       save([...steps, step], true);
@@ -134,7 +138,10 @@ export function createBackSteps({
     // Close About first, as another panel can still be open behind it.
     if (panel !== "about" && isAboutOpen()) panels.about(false);
     const open = getPanel();
-    if (open !== null && open !== panel) panels[open](false);
+    // About opens over the other panels, and leaves them as they are.
+    if (open !== null && open !== panel && panel !== "about") {
+      panels[open](false);
+    }
     if (area !== state.selectedHexId) {
       if (area === null) closeArea();
       else openArea(area);

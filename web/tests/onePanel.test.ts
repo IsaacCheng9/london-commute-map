@@ -2149,14 +2149,48 @@ it("carries on picking a place on the map once Back closes About", async () => {
   expect(isAboutOpen()).toBe(false);
 });
 
+it("keeps a comparison behind About when Forward opens it again", async () => {
+  addModals();
+  await open(`?a=kings_cross&cmp=${surbiton},${stratford}`);
+  expect(shown()).toBe("comparison");
+  await pressOn(".about-btn");
+  expect(await go(-1)).toBe("comparison");
+  await go(1);
+  expect(isAboutOpen()).toBe(true);
+  expect(await pressOn(".welcome-guide__open")).toBe("comparison");
+});
+
+it("goes back from About to the same area, however many steps there are", async () => {
+  addModals();
+  await open("?a=kings_cross");
+  for (let i = 0; i < 40; i++) await clickArea(i % 2 ? surbiton : stratford);
+  expect(shown()).toBe("surbiton");
+  const before = steps();
+  await pressOn(".about-btn");
+  expect(await go(-1)).toBe("surbiton");
+  expect([isAboutOpen(), steps()]).toEqual([false, before]);
+});
+
+const pressExample = async (index: number) => {
+  await pressOn(".about-btn");
+  document.querySelectorAll<HTMLElement>(".welcome-guide__example")[index]!.click();
+  await finishGoingBack();
+};
+
+it("never reopens About after an example that opens Top areas", async () => {
+  addModals();
+  await open("?a=kings_cross");
+  await pressExample(0);
+  expect([shown(), isAboutOpen(), steps()]).toEqual(["list", false, 2]);
+  expect(await go(-1)).toBe("");
+  expect([isAboutOpen(), steps()]).toEqual([false, 1]);
+});
+
 it("leaves no step behind after an example from About", async () => {
   addModals();
   await open("?a=kings_cross");
   await clickArea(surbiton);
-  await pressOn(".about-btn");
-  const example = [...document.querySelectorAll(".welcome-guide__example")];
-  (example[1] as HTMLElement).click();
-  await finishGoingBack();
+  await pressExample(1);
   expect([isAboutOpen(), steps()]).toEqual([false, 1]);
   expect(window.location.search).toContain("couple=1");
 });
