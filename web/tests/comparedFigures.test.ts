@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compareFigures } from "../src/worker/comparedFigures";
 import { ASPECTS } from "../src/map/areaAspects";
+import { SCALES, findStep, type FigureScale } from "../src/map/figureScales";
 import { rateAir } from "../src/ui/figureInfo";
 import type { NeighbourhoodSnapshot } from "../src/worker/snapshotClient";
 import type { ComparedKey } from "../src/worker/types";
@@ -45,6 +46,28 @@ const levels = (
 };
 
 describe("comparing a figure with the rest of the map", () => {
+  // The last figure in each step but the worst, as stored.
+  it.each<[keyof typeof SCALES, number[]]>([
+    ["walk", [5, 10, 20, 30]],
+    ["hospital", [15, 30, 45, 60]],
+    ["noise", [46, 50, 54, 59]],
+    ["flood", [1, 4, 9, 29]],
+    ["no2", [80, 100, 150, 200]],
+    ["pm25", [40, 50, 80, 90]],
+    ["green", [20, 15, 10, 5]],
+    ["broadband", [100, 90, 70, 50]],
+    ["mbps30", [100, 95, 90, 80]],
+    ["crime", [39.9, 59.9, 79.9, 109.9]],
+  ])("starts each step of %s where it should", (key, lasts) => {
+    const scale: FigureScale = SCALES[key];
+    const next = key === "crime" ? 0.1 : scale.moreIsBetter ? -1 : 1;
+    const steps = lasts.map((last) => [
+      findStep(scale, last),
+      findStep(scale, last + next),
+    ]);
+    expect(steps).toEqual([[1, 2], [2, 3], [3, 4], [4, 5]]);
+  });
+
   it.each(columns)("spreads the map over the steps for %s", (key, name) => {
     const found = levels(key, name, figurePercentiles[name]);
     const shares = [1, 2, 3, 4, 5].map(

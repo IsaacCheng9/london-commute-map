@@ -15,7 +15,7 @@ type Column = Uint8Array | Uint16Array;
 const tallies = new WeakMap<Column, ReturnType<typeof countFigures>>();
 
 /** Compare one area's figure with every other, or return null if unknown. */
-export function compareFigure(
+function compareFigure(
   column: Column,
   area: number,
   scale: FigureScale,

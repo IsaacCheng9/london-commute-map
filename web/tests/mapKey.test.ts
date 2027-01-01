@@ -218,10 +218,10 @@ it("shows each scale, with only the greys that the map can have", () => {
   const keys = () => text(".legend-keys");
   show({ overlayMode: "crime" });
   expect(scale()).toEqual([
-    "0\u201339",
-    "40\u201359",
-    "60\u201379",
-    "80\u2013109",
+    "0\u201340",
+    "40\u201360",
+    "60\u201380",
+    "80\u2013110",
     "110+",
   ]);
   expect(keys()).toBe("No route in timeNo crime figure");
@@ -252,7 +252,7 @@ it("shows each scale, with only the greys that the map can have", () => {
     "47\u201350 dB",
     "51\u201354 dB",
     "55\u201359 dB",
-    "60 dB+",
+    "60+ dB",
   ]);
   // More green space is better, so its scale starts from the highest.
   show({ overlayMode: "green" });
@@ -269,7 +269,7 @@ it("shows each scale, with only the greys that the map can have", () => {
     "6\u201310 min",
     "11\u201320 min",
     "21\u201330 min",
-    "31 min+",
+    "31+ min",
   ]);
   expect(keys()).toBe("No route in time");
   // Name a gap in the figures only while the map shows one.

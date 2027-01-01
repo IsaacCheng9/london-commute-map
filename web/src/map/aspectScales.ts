@@ -61,9 +61,8 @@ export const ASPECT_SCALES: Readonly<Record<AspectKey, AspectScale>> = {
   },
   air: {
     name: "Air quality",
-    // The figures are in tenths.
     scale: SCALES.no2,
-    labels: ["0\u20138", "8\u201310", "10\u201315", "15\u201320", "20+"],
+    labels: labelSteps(SCALES.no2),
     title: () => "NO\u2082 in the air in \u00b5g/m\u00b3",
     note: notes.no2,
     missing: "Air not known",
