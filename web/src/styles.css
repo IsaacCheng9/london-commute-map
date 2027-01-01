@@ -1055,14 +1055,46 @@ body {
   border-top: 1px solid var(--border-hairline);
 }
 
-.backup__title {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 8px;
-  margin: 0;
+.backup > .fold__summary {
+  padding: 0;
   font-size: var(--text-body);
+}
+
+/* Line up what takes as long with the ways that open, but don't look like it. */
+.backup > div.fold__summary {
+  background: none;
+  cursor: auto;
+}
+
+.backup > div.fold__summary::after {
+  visibility: hidden;
+}
+
+.backup__title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.backup__extra {
+  display: grid;
+  max-width: 11rem;
+  text-align: right;
+}
+
+.backup__extra small {
+  color: var(--ink-subtle);
+  font-size: var(--text-note);
   font-weight: 400;
+}
+
+.backup__title ~ .leg-live-badge {
+  margin: 2px 4px 0 0;
+}
+
+/* Its steps say so too. */
+.backup[open] > .fold__summary .leg-live-badge {
+  display: none;
 }
 
 /* Keep these quieter than the journey itself, which has a box for each step. */
@@ -1091,7 +1123,7 @@ body {
   line-height: 1.5;
 }
 
-.other-station :is(.backup, summary) {
+.other-station > .backup {
   padding: 0;
   border: 0;
 }
@@ -7006,7 +7038,7 @@ select:focus-visible {
     content: " (" attr(data-name) ")";
   }
 
-  .fold::details-content {
+  :is(.fold, .backup)::details-content {
     content-visibility: visible;
   }
 

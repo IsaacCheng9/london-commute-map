@@ -182,7 +182,7 @@ Under the journey, a line such as `Or walk to Clapham North: 44 min, 7 longer` g
 
 ### If a Line Stops
 
-`If a line stops`, in the area details and the comparison, closes each line, train company or bus on the journey in turn and gives the quickest way without it, by the timetable. A bus counts only if losing it costs at least 5 minutes, and near the timetable's edges a missing or slow way is marked as uncertain.
+`If a line stops`, in the area details and the comparison, closes each line, train company or bus on the journey in turn and gives the quickest way without it, by the timetable. A bus counts only if losing it costs at least 5 minutes, and near the timetable's edges a missing or slow way is marked as uncertain. Each way in the area details is one row, such as `Without the Victoria line: 11 min longer`, which opens to its steps. A row names any line on that way which is in trouble now, and every way prints in full.
 
 ### Check This Journey on TfL
 

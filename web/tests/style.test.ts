@@ -168,7 +168,7 @@ it("has no text too small to read in area details", async () => {
 
 it("prints every closed section in full", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
-  expect(print).toMatch(/\.fold::details-content \{\s*content-visibility: visible;/);
+  expect(print).toMatch(/:is\(\.fold, \.backup\)::details-content \{\s*content-visibility: visible;/);
   expect(print).toContain("max-height: none !important;");
 });
 

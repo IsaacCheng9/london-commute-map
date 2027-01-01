@@ -25,6 +25,8 @@ export interface Loss {
   readonly change: string;
   /** Extra minutes, if that is what the change says. */
   readonly longerMins?: number;
+  /** Which end to drive, if only this way needs a car. The change says so too. */
+  readonly drive?: string;
   /** Whether the timetable may be missing a quicker way. */
   readonly isDoubtful: boolean;
   /** How bad it is, to find the worst: Infinity if nothing else gets there. */
@@ -114,16 +116,13 @@ export function listLosses(
     }
     const extraMins = mins - mainMins;
     const isLonger = lossMins > 0 && extraMins >= lossMins;
-    const change = [
-      describeChange(extraMins, lossMins, homebound),
-      backup.accessMode === "drive" &&
-        main.accessMode !== "drive" &&
-        describeDrive(homebound),
-    ].filter(Boolean);
+    const needsCar = backup.accessMode === "drive" && main.accessMode !== "drive";
+    const drive = needsCar ? describeDrive(homebound) : "";
+    const change = [describeChange(extraMins, lossMins, homebound), drive];
     return {
-      ...{ without, backup, isDoubtful, rank: lossMins },
+      ...{ without, backup, drive, isDoubtful, rank: lossMins },
       time: `${isDoubtful ? "At most " : ""}${mins} min`,
-      change: change.join(", "),
+      change: change.filter(Boolean).join(", "),
       ...(isLonger && { longerMins: extraMins }),
     };
   });
