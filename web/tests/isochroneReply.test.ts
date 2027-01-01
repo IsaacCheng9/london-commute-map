@@ -15,6 +15,9 @@ import {
   SupersededRequestError,
 } from "../src/worker/workerClient";
 
+// Keep the real functions, but count their calls.
+vi.mock("../src/worker/isochroneReply", { spy: true });
+
 const pinA = {
   ...hubToPinInput(getOfficeHub("bank_monument")),
   snappedStationId: "1",
@@ -107,11 +110,14 @@ describe("isochrone replies", () => {
         pinB,
         maxCutoffMins: 60,
       } as const;
+      vi.mocked(unpackIsochrone).mockClear();
       const old = client.computeIsochrone({ ...request, pinB: null });
       const latest = client.computeIsochrone(request);
       await expect(old).rejects.toBeInstanceOf(SupersededRequestError);
       const result = await latest;
       expect(replies).toHaveLength(2);
+      // Don't spend time unpacking a map that nobody will see.
+      expect(unpackIsochrone).toHaveBeenCalledTimes(1);
       expect(replies[1]!.fields.length).toBeGreaterThan(0);
       expect(result).toStrictEqual(unpackIsochrone(replies[1]!));
       expect(result.pinB?.snappedStationName).toBe("Canary Wharf");
