@@ -1832,12 +1832,22 @@ describe("ShortlistPanel", () => {
       expect(unrelatedEscape).toHaveBeenCalledTimes(1);
       host.style.display = "";
 
+      // Expanded details hide only the drawer -> Escape passes through too.
+      const drawer = host.querySelector<HTMLElement>(".shortlist-drawer")!;
+      drawer.style.visibility = "hidden";
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+      );
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(unrelatedEscape).toHaveBeenCalledTimes(2);
+      drawer.style.visibility = "";
+
       // 2. Visible again -> Escape collapses and stops propagation normally.
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
       );
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(unrelatedEscape).toHaveBeenCalledTimes(1);
+      expect(unrelatedEscape).toHaveBeenCalledTimes(2);
     } finally {
       window.removeEventListener("keydown", unrelatedEscape);
       panel.dispose();

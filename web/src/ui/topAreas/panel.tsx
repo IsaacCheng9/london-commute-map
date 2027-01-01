@@ -294,10 +294,12 @@ export function createShortlistPanel(
 
   // Listen from the start, to hear Escape before the area details behind this.
   function closeOnEscape(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !isExpanded) return;
+    // Leave the key to what hides the list, such as expanded details.
+    const drawer = container.querySelector(".shortlist-drawer")!;
     if (
-      event.key !== "Escape" ||
-      !isExpanded ||
-      getComputedStyle(container).display === "none"
+      getComputedStyle(container).display === "none" ||
+      getComputedStyle(drawer).visibility === "hidden"
     ) {
       return;
     }

@@ -4351,6 +4351,12 @@ select:focus-visible {
     max-height: min(640px, calc(100dvh - 32px));
   }
 
+  /* Centre notices between the list and the details. */
+  .app-shell--inspector-open:has(> .shortlist-panel--expanded) .map-top-pills {
+    left: calc(50% + 151px);
+    max-width: calc(100vw - 1210px);
+  }
+
   /* Expanded details cover the list until they shrink again. */
   .app-shell:has(> .inspector-card.expanded-panel) .shortlist-drawer {
     visibility: hidden;
@@ -7522,6 +7528,7 @@ select:focus-visible {
   .home-link,
   .tfl-check,
   .inspector-card__actions,
+  .area-steps,
   .school-options-btn,
   .flats-here,
   .flats-section,
