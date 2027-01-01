@@ -322,7 +322,7 @@ describe("ComparisonPanel", () => {
     // Crime row is omitted when no pinned area has crime.
     expect(tray.querySelector('tr[data-metric="crime"]')).toBeNull();
 
-    // Access and transport highlights shortest station access and reuses TfL Tube line classes.
+    // Access and transport reuses TfL Tube line classes.
     const accessCells = [
       ...tray.querySelectorAll('tr[data-metric="access"] td'),
     ];
@@ -332,7 +332,8 @@ describe("ComparisonPanel", () => {
     expect(icons[0]?.querySelector("title")?.textContent).toBe("National Rail");
     expect(icons[1]?.querySelector("title")?.textContent).toBe("Tube");
     expect(accessCells[1]?.textContent).toContain("5m cycle");
-    expect(accessCells[1]?.classList.contains("is-best")).toBe(true);
+    // Two minutes is too little to call either the best.
+    expect(accessCells[1]?.classList.contains("is-best")).toBe(false);
     expect(
       accessCells[1]?.querySelector(".mode-tag--tube-victoria"),
     ).not.toBeNull();

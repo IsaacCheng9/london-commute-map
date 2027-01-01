@@ -3980,8 +3980,49 @@ span:has(+ .school-options-btn) {
 }
 
 /* Drop a group's heading when the data has no rows for it. */
-.comparison-table tbody:has(> tr:only-child) {
+.comparison-table tbody:has(> .comparison-group:only-child) {
   display: none;
+}
+
+.stands-out {
+  background: #fffdf8;
+
+  :is(th, td) {
+    padding-block: 8px;
+    vertical-align: top;
+  }
+
+  ul {
+    display: grid;
+    gap: 3px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    position: relative;
+    padding-left: 1.2em;
+    color: var(--accent-primary);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  li.is-bad {
+    color: #92400e;
+  }
+
+  /* Each has hidden words for screen readers as well. */
+  li::before {
+    content: "+" / "";
+    position: absolute;
+    left: 0;
+    font-weight: 800;
+  }
+
+  li.is-bad::before {
+    content: "\2212" / "";
+  }
 }
 
 /* Keep the whole explanation button clickable when it wraps below this one. */
@@ -5128,6 +5169,15 @@ select:focus-visible {
 
   .comparison-table th, .comparison-table td {
     padding: 5px 3px;
+  }
+
+  /* Leave the sizes of the gaps to the rows below, as columns are narrow. */
+  .stands-out__gap {
+    display: none;
+  }
+
+  .stands-out li {
+    font-size: 0.68rem;
   }
 
   /* Wrap names, even mid-word, as phones have no tooltip for a clipped one. */

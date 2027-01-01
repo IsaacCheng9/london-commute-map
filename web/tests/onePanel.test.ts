@@ -469,7 +469,7 @@ it("fills the window with the comparison and goes back in steps", async () => {
 it("closes a note before leaving full screen", async () => {
   await open(`?cmp=${hatfield},${stratford}`);
   full().click();
-  const note = el('.comparison-panel [data-metric="times"] .figure-info');
+  const note = el('.comparison-panel [data-metric="group-Commute"] .figure-info');
   note.focus();
   const tip = el(".figure-tip");
   expect(tip.closest("[inert]")).toBeNull();

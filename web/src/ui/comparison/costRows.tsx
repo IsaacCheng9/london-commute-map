@@ -203,6 +203,7 @@ export function listCostRows(
           // which band a flat's council tax is for.
           sub: (!total.complete || flat) && nameTaxBand(total.parts, flat),
           rank: canRankTotals ? total.gbp : null,
+          isUnsure: !total.complete || travelCosts[index]?.upTo,
         };
       }),
     },
