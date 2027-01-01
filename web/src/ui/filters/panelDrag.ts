@@ -25,19 +25,6 @@ interface SheetDragState {
   horizontalAborted: boolean;
 }
 
-function findTouchById(
-  touches: TouchList,
-  identifier: number,
-): Touch | undefined {
-  for (let i = 0; i < touches.length; i += 1) {
-    const touch = touches.item(i);
-    if (touch && touch.identifier === identifier) {
-      return touch;
-    }
-  }
-  return undefined;
-}
-
 interface PanelDragParts {
   readonly root: HTMLElement;
   /** The bar that opens and closes the filters. */
@@ -55,7 +42,6 @@ export function attachPanelDrag({
   body,
   onToggle,
 }: PanelDragParts) {
-  const usePointerEvents = "PointerEvent" in window;
   let isExpanded = false;
   let activeDrag: SheetDragState | null = null;
   let suppressNextToggleClick = false;
@@ -134,42 +120,6 @@ export function attachPanelDrag({
     startDrag("body", event.pointerId, event.clientX, event.clientY);
   };
 
-  const handleToggleTouchStart = (event: TouchEvent): void => {
-    if (event.touches.length !== 1) {
-      return;
-    }
-    const touch = event.touches.item(0);
-    if (!touch) {
-      return;
-    }
-    startDrag("toggle", touch.identifier, touch.clientX, touch.clientY);
-  };
-
-  const handleHeaderTouchStart = (event: TouchEvent): void => {
-    if (
-      event.touches.length !== 1 ||
-      isNonDragHeaderTarget(event.target)
-    ) {
-      return;
-    }
-    const touch = event.touches.item(0);
-    if (!touch) {
-      return;
-    }
-    startDrag("header", touch.identifier, touch.clientX, touch.clientY);
-  };
-
-  const handleBodyTouchStart = (event: TouchEvent): void => {
-    if (event.touches.length !== 1 || isNonDragBodyTarget(event.target)) {
-      return;
-    }
-    const touch = event.touches.item(0);
-    if (!touch) {
-      return;
-    }
-    startDrag("body", touch.identifier, touch.clientX, touch.clientY);
-  };
-
   function startDrag(
     source: "toggle" | "header" | "body",
     pointerId: number,
@@ -204,26 +154,15 @@ export function attachPanelDrag({
   }
 
   function attachDragWindowListeners(): void {
-    if (usePointerEvents) {
-      window.addEventListener("pointermove", handleWindowPointerMove);
-      window.addEventListener("pointerup", handleWindowPointerUp);
-      window.addEventListener("pointercancel", handleWindowPointerCancel);
-    } else {
-      window.addEventListener("touchmove", handleWindowTouchMove, {
-        passive: false,
-      });
-      window.addEventListener("touchend", handleWindowTouchEnd);
-      window.addEventListener("touchcancel", handleWindowTouchCancel);
-    }
+    window.addEventListener("pointermove", handleWindowPointerMove);
+    window.addEventListener("pointerup", handleWindowPointerUp);
+    window.addEventListener("pointercancel", handleWindowPointerCancel);
   }
 
   function detachDragWindowListeners(): void {
     window.removeEventListener("pointermove", handleWindowPointerMove);
     window.removeEventListener("pointerup", handleWindowPointerUp);
     window.removeEventListener("pointercancel", handleWindowPointerCancel);
-    window.removeEventListener("touchmove", handleWindowTouchMove);
-    window.removeEventListener("touchend", handleWindowTouchEnd);
-    window.removeEventListener("touchcancel", handleWindowTouchCancel);
   }
 
   function clearDragState(): void {
@@ -274,62 +213,14 @@ export function attachPanelDrag({
     finishDrag(event.pointerId, event.clientY, true);
   };
 
-  const handleWindowTouchMove = (event: TouchEvent): void => {
-    const drag = activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findTouchById(event.touches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    const guardOverscroll = shouldGuardBodyOverscroll(
-      drag,
-      touch.clientX,
-      touch.clientY,
-    );
-    const locked = updateDrag(
-      touch.identifier,
-      touch.clientX,
-      touch.clientY,
-    );
-    if ((locked || guardOverscroll) && event.cancelable) {
-      event.preventDefault();
-    }
-  };
-
-  const handleWindowTouchEnd = (event: TouchEvent): void => {
-    const drag = activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findTouchById(event.changedTouches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    finishDrag(touch.identifier, touch.clientY, false);
-  };
-
-  const handleWindowTouchCancel = (event: TouchEvent): void => {
-    const drag = activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findTouchById(event.changedTouches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    finishDrag(touch.identifier, touch.clientY, true);
-  };
-
   function updateDrag(
     pointerId: number,
     clientX: number,
     clientY: number,
-  ): boolean {
+  ): void {
     const drag = activeDrag;
     if (!drag || drag.pointerId !== pointerId || drag.horizontalAborted) {
-      return false;
+      return;
     }
     const dx = clientX - drag.startX;
     const dy = clientY - drag.startY;
@@ -343,14 +234,14 @@ export function attachPanelDrag({
         drag.horizontalAborted = true;
         root.classList.remove("is-dragging");
         root.style.transform = "";
-        return false;
+        return;
       }
       if (
         drag.source === "body" &&
         (dy < 0 || body.scrollTop > 0)
       ) {
         clearDragState();
-        return false;
+        return;
       }
       if (Math.abs(dy) >= DRAG_LOCK_PX) {
         drag.lockedVertical = true;
@@ -359,12 +250,12 @@ export function attachPanelDrag({
     }
 
     if (!drag.lockedVertical) {
-      return false;
+      return;
     }
 
     if (drag.source === "body" && (dy <= 0 || body.scrollTop > 0)) {
       clearDragState();
-      return false;
+      return;
     }
 
     const offsetY = drag.expandedAtStart
@@ -375,7 +266,6 @@ export function attachPanelDrag({
         ? Math.max(COLLAPSED_DRAG_MIN_Y, dy)
         : Math.min(COLLAPSED_DRAG_MAX_Y, Math.round(dy * 0.4));
     root.style.transform = `translateY(${offsetY}px)`;
-    return true;
   }
 
   function finishDrag(
@@ -425,21 +315,14 @@ export function attachPanelDrag({
   // Removing these again is only for tests, as the app keeps one panel.
   const events = new AbortController();
   const options = { signal: events.signal };
-  if (usePointerEvents) {
-    toggle.addEventListener("pointerdown", handleTogglePointerDown, options);
-    header.addEventListener("pointerdown", handleHeaderPointerDown, options);
-    body.addEventListener("pointerdown", handleBodyPointerDown, options);
-    // Prevent iOS/Android overscroll from cancelling a downward collapse drag.
-    body.addEventListener("touchmove", handleBodyTouchMoveGuard, {
-      ...options,
-      passive: false,
-    });
-  } else {
-    const passive = { ...options, passive: true };
-    toggle.addEventListener("touchstart", handleToggleTouchStart, passive);
-    header.addEventListener("touchstart", handleHeaderTouchStart, passive);
-    body.addEventListener("touchstart", handleBodyTouchStart, passive);
-  }
+  toggle.addEventListener("pointerdown", handleTogglePointerDown, options);
+  header.addEventListener("pointerdown", handleHeaderPointerDown, options);
+  body.addEventListener("pointerdown", handleBodyPointerDown, options);
+  // Prevent iOS/Android overscroll from cancelling a downward collapse drag.
+  body.addEventListener("touchmove", handleBodyTouchMoveGuard, {
+    ...options,
+    passive: false,
+  });
 
   return {
     /** Follow the panel, and drop a drag that began before it changed. */
