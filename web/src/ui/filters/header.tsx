@@ -140,6 +140,7 @@ export function Header(props: HeaderProps) {
       <SavedSearches
         menu={menu}
         defaultName={formatDefaultSavedSearchName(state)}
+        isExample={state.loadFailure !== undefined}
       />
     </>
   );

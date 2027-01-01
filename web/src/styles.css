@@ -6355,7 +6355,12 @@ select:focus-visible {
   transition: background 140ms ease, border-color 140ms ease;
 }
 
-.saved-searches-form__submit:hover {
+.saved-searches-form__submit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.saved-searches-form__submit:hover:not(:disabled) {
   background: #095959;
   border-color: #095959;
 }
@@ -7009,12 +7014,26 @@ select:focus-visible {
       100vw - 442px - clamp(120px, 8vw, 200px) -
         env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
     );
+    max-height: calc(100dvh - 80px - var(--notice-room, 0px));
+    margin-top: var(--notice-room, 0px);
     background: #fbf9f4;
   }
 
-  /* It would sit behind the panel, out of sight but still in the tab order. */
+  /* The panel makes room for these above it, apart from live TfL status, which
+     would sit behind it, out of sight but still in the tab order. */
   .app-shell:has(> .expanded-panel) .map-top-pills {
-    display: none;
+    right: calc(54px + env(safe-area-inset-right, 0px));
+    left: auto;
+    max-width: none;
+    transform: none;
+
+    > :is(.coverage-badge, .tfl-status) {
+      display: none;
+    }
+  }
+
+  .app-shell:has(.map-notice) > .expanded-panel {
+    --notice-room: 48px;
   }
 
   .expanded-panel .inspector-card__body {
@@ -7090,7 +7109,7 @@ select:focus-visible {
       justify-content: space-between;
       align-items: start;
       width: 100%;
-      height: calc(100dvh - 80px);
+      height: calc(100dvh - 80px - var(--notice-room, 0px));
       max-height: none;
       background: #fbf9f4;
       transform: none;

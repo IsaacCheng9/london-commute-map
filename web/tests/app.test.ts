@@ -10829,7 +10829,8 @@ describe("what the map lacks or makes up", () => {
     await route("wasm");
     expect([key(), news()]).toEqual([ADDING, [ADDING]]);
     expect(el(".reach-stat__label").textContent).toBe("area fits so far");
-    expect(el(".shortlist-drawer__subtitle").textContent).toContain("Buses loading");
+    // First, as a phone cuts the end off.
+    expect(el(".shortlist-drawer__subtitle").textContent).toMatch(/^Buses loading/);
 
     clickMap();
     await explain(65);
@@ -10851,6 +10852,15 @@ describe("what the map lacks or makes up", () => {
     chooseTrip("evening");
     await route("wasm");
     expect(news()).toEqual([]);
+  });
+
+  it("waits for the buses before saying which limit to loosen", async () => {
+    await start("?cutoff=15", { hasBuses: true });
+    await route("wasm");
+    expect(el(".reach-stat").textContent).toContain("0");
+    expect(el(".looser-limits")).toBeNull();
+    await reply({ type: "BUSES_READY", available: false });
+    expect(el(".looser-limits")).not.toBeNull();
   });
 
   it("says nothing about buses that no one asked for", async () => {
@@ -10985,9 +10995,8 @@ describe("what the map lacks or makes up", () => {
     chooseTrip("evening");
     button("Share link").click();
     expect(window.location.search).toBe(query);
-    button("Save current").click();
-    const saved = window.localStorage.getItem("lcm.savedSearches.v1")!;
-    expect(saved).toContain(query);
+    // A saved search would lack the settings that the example dropped.
+    expect(button("Save current").disabled).toBe(true);
   });
 
   it("marks the example's comparison, and won't export its areas", async () => {

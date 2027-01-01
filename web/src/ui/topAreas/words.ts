@@ -9,6 +9,8 @@ import { buildTopAreasShortlist } from "./ranking";
 export function describeFilters(view: ShortlistPanelViewState): string {
   const { maxChanges, maxCrimePer1k, maxRentGbp } = view;
   return [
+    // Lead with this, as a phone cuts the end off.
+    view.addingBuses && "Buses loading",
     formatRentBedroomShortLabel(view.rentBedrooms),
     `\u2264${view.maxCutoffMins}m`,
     maxChanges !== null && formatMaxChanges(maxChanges),
@@ -16,7 +18,6 @@ export function describeFilters(view: ShortlistPanelViewState): string {
     maxCrimePer1k !== null && `\u2264${maxCrimePer1k}/1k`,
     view.coupleMode && "Both pins",
     view.areaLimitsLabel,
-    view.addingBuses && "Buses loading",
   ]
     .filter(Boolean)
     .join(" \u00b7 ");

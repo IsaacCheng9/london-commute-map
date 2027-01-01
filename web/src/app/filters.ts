@@ -285,10 +285,7 @@ export function createFilters({
         {
           name,
           fallbackName: formatDefaultSavedSearchName(state),
-          // The example can't use every setting, but the address keeps them.
-          query: state.loadFailure
-            ? window.location.search
-            : serializeUrlState(state),
+          query: serializeUrlState(state),
         },
         unsyncedSearches,
       );
