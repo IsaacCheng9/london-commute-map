@@ -17,7 +17,7 @@ export interface CompareState {
 }
 
 function Heading({ view }: { readonly view: AreaDetailsView }) {
-  const { details, trip } = view;
+  const { areaName, details, trip } = view;
   const { bestStationName, walkMins, accessMode = "walk" } = details;
   if (details.loading) {
     return (
@@ -34,16 +34,24 @@ function Heading({ view }: { readonly view: AreaDetailsView }) {
   const homebound = isHomebound(trip);
   const names = getAreaNames(view);
   // Without a route there is no station to name it after, so use the borough.
-  const title = bestStationName ?? names.shift() ?? "No route available";
+  const station = tidyAreaName(
+    bestStationName ?? names.shift() ?? "No route available",
+  );
+  const title = (bestStationName && areaName) || station;
   const zone = formatHomeZone(details);
-  const stop = isBusStop(bestStationName) ? "the bus stop" : "station";
+  const stop =
+    title !== station
+      ? station
+      : isBusStop(bestStationName)
+        ? "the bus stop"
+        : "station";
   const access = isShownWalkOnly(view)
     ? `direct walk${homebound ? " home" : ""}`
     : `${accessMode} ${homebound ? "home" : `to ${stop}`}`;
   return (
     <div className="inspector-card__heading">
       <h2 className="inspector-card__title">
-        {tidyAreaName(title)}
+        {title}
       </h2>
       <div className="inspector-card__meta">
         {names.length > 0 && (
@@ -93,6 +101,7 @@ export function CompareButton({
 
 /** Name an area to use as home. */
 function nameHome(view: AreaDetailsView): string {
+  if (view.areaName) return view.areaName;
   const { bestStationName } = view.details;
   // A route that is only a walk names the workplace, not a station here.
   const station =

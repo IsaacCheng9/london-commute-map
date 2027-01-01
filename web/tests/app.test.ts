@@ -4743,8 +4743,12 @@ describe("station access mode and max access time app wiring", () => {
       },
     });
     expect(el("#inspector-card").hidden).toBe(false);
+    // The area keeps its name, and says where the new route starts.
     expect(el("#inspector-card .inspector-card__title").textContent).toBe(
-      "Dalston Junction",
+      "Hatfield",
+    );
+    expect(el("#inspector-card .inspector-card__meta").textContent).toContain(
+      "to Dalston Junction",
     );
     expect(el("#inspector-card .mode-tag--bus").textContent).toBe("Bus38");
 
@@ -6740,9 +6744,7 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(window.location.search).toBe(`?cmp=${secondH3Index}`);
     el(".comparison-toggle").click();
-    expect(el(".comparison-col__select").textContent).toBe(
-      "Dalston Junction",
-    );
+    expect(el(".comparison-col__select").textContent).toBe("Stratford");
     expect(el('tr[data-metric="access"] .mode-tag--bus').textContent).toBe(
       "Bus",
     );

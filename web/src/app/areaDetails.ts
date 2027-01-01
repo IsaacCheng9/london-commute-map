@@ -11,6 +11,7 @@ import {
   type AppState,
 } from "../state/appState";
 import type { FlatStore } from "../state/flats";
+import { nameArea } from "../ui/areaName";
 import type { AnswerLimits } from "../ui/areaDetails/answerText";
 import type { HomeView } from "../ui/homeComparison";
 import type { CompareState } from "../ui/areaDetails/header";
@@ -65,6 +66,8 @@ const SIMILAR_DELAY_MS = 200;
 /** Everything that an open area's details show. */
 export interface AreaDetailsView {
   readonly details: HexExplanation;
+  /** The name that Top areas uses, or nothing if the map has none. */
+  readonly areaName?: string;
   readonly mode: ReliabilityMode;
   /** Marked as chosen at once, while the rest waits for new details. */
   readonly chosenMode: ReliabilityMode;
@@ -483,8 +486,10 @@ export function createAreaDetails({
     if (!details || !state.resolvedPinA) {
       return null;
     }
+    const { h3Index } = details;
     return {
       details,
+      areaName: nameArea(state.cells.find((cell) => cell.h3Index === h3Index)),
       mode: state.mode,
       chosenMode: state.mode,
       trip: state.trip,

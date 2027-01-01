@@ -1035,14 +1035,12 @@ describe("current home in the app", () => {
     }
   });
 
-  it("does not name home after the workplace when the route is a walk", async () => {
+  it("names home as its details do, even when the route is a walk", async () => {
     const office = engine.getStationHex("kings_cross")!;
     await start(`?hex=${office}`);
     expect(el(".inspector-card__meta").textContent).toContain("direct walk");
     const station = el(".inspector-card__title").textContent;
-    const [borough] = el(".inspector-card__area").textContent!.split(" \u00b7 ");
     el(".home-link--set").click();
-    expect(readCurrentHome()?.label).toBe(borough);
-    expect(borough).not.toBe(station);
+    expect(readCurrentHome()?.label).toBe(station);
   });
 });

@@ -583,16 +583,20 @@ describe("flats in the app", () => {
   it("names a new flat after its area, as the details do", async () => {
     // Areas around a bus stop have a longer name in the data.
     editReply = (data) =>
-      data.type === "EXPLAIN_RESULT"
+      data.type === "ISOCHRONE_RESULT"
         ? {
             ...data,
-            explanation: {
-              ...data.explanation,
-              bestStationName: "Goodge Street Station (Bus)",
+            payload: {
+              ...data.payload,
+              cells: data.payload.cells.map((cell) => ({
+                ...cell,
+                bestStationName: "Goodge Street Station (Bus)",
+              })),
             },
           }
         : data;
     await start(`?hex=${hexA}`);
+    expect(el(".inspector-card__title").textContent).toBe("Goodge Street");
     saveHere().click();
     expect(field("name").value).toBe("Goodge Street");
     dialog().close();

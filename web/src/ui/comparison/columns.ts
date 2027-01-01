@@ -2,7 +2,7 @@
 import { getHomeHex } from "../../state/currentHome";
 import type { Flat } from "../../state/flats";
 import type { HexCommuteCell, HexExplanation } from "../../worker/types";
-import { tidyAreaName } from "../areaName";
+import { nameArea, tidyAreaName } from "../areaName";
 import type { ComparisonPanelViewState } from "./panel";
 
 /**
@@ -36,13 +36,8 @@ function getAreaDisplayName(
   cell: HexCommuteCell | undefined,
   loading: boolean,
 ): string {
-  const name =
-    exp?.bestStationName?.trim() ||
-    cell?.bestStationName?.trim() ||
-    cell?.nearestStationName?.trim();
-  if (name) {
-    return tidyAreaName(name);
-  }
+  const name = nameArea(cell) ?? exp?.bestStationName?.trim();
+  if (name) return tidyAreaName(name);
   if (exp) {
     return exp.neighbourhood?.boroughName?.trim() || "No route";
   }

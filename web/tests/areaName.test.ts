@@ -16,7 +16,14 @@ describe("the names of areas around bus stops", () => {
     ["Railway Station (Bus)", "Railway Station"],
     ["Bank Station / Cornhill (Bus)", "Bank Station / Cornhill"],
     ["Station Road (Bus)", "Station Road"],
-    // A station's own name stays as it is.
+    // Stations that share a name are in the same place.
+    ["Canary Wharf (Elizabeth line)", "Canary Wharf"],
+    ["Hammersmith (H&C and Circle Lines)", "Hammersmith"],
+    ["Hammersmith (District and Piccadilly)", "Hammersmith"],
+    ["Stratford DLR", "Stratford"],
+    ["Bethnal Green Rail", "Bethnal Green"],
+    ["Kensington (Olympia)", "Kensington (Olympia)"],
+    // A station's own name stays as it is otherwise.
     ["Battersea Power Station", "Battersea Power Station"],
     ["Goodge Street", "Goodge Street"],
   ])("shortens %s to %s", (name, short) => {
