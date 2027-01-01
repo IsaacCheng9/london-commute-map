@@ -59,7 +59,7 @@ function bootstrap(): void {
     mapKeyEl,
     makeWayForDetails: () => sheets.makeWayForDetails(),
     selectHex: (h3Index) => areaDetails.selectHex(h3Index),
-    hasShownDetails: () => areaDetails.getShownDetails() !== null,
+    getShownDetails: () => areaDetails.getShownDetails(),
     onPinDropped: (...pin) => mapPick.onPinDropped(...pin),
   });
   const { mapController, flyTo, keepPlacesInView } = mapView;

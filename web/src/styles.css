@@ -3683,6 +3683,13 @@ body {
   will-change: transform;
 }
 
+/* A tap opens the details, which say more and would cover this label. */
+@media (hover: none) {
+  .map-tooltip {
+    display: none;
+  }
+}
+
 /* School options pop-out */
 /* Hold the button's space on the last word before it, so they wrap together. */
 span:has(+ .school-options-btn) {
@@ -6611,6 +6618,8 @@ select:focus-visible {
 @media screen and (max-width: 768px) {
   .inspector-card {
     min-height: var(--sheet-low);
+    /* Hide the names and route on the map behind, which cross the text. */
+    background: #fbf9f4;
   }
 
   :is(.inspector-card, .shortlist-drawer, .comparison-tray).sheet--tall {

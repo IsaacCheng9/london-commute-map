@@ -45,7 +45,20 @@ export type MapInteractionMode = "inspect" | "drop_a" | "drop_b";
 export interface MapControllerCallbacks {
   readonly onHexClick: (h3Index: string) => void;
   readonly onResize?: () => void;
+  /** Called when a finger, mouse, key or zoom button moves the map. */
+  readonly onUserMove?: () => void;
   readonly onPinDropped: (slot: "A" | "B", lng: number, lat: number) => void;
+}
+
+export interface MapViewpoint {
+  readonly center: [lng: number, lat: number];
+  readonly zoom: number;
+}
+
+/** The part of a phone's map in view, in pixels from the top of the map. */
+export interface MapStrip {
+  readonly top: number;
+  readonly bottom: number;
 }
 
 const HEX_SOURCE_ID = "commute-hexes";
@@ -72,6 +85,9 @@ const ROUTE_STOPS_LAYER_ID = "route-overlay-stops";
 
 const LONDON_CENTER: [number, number] = [-0.118, 51.515];
 const LONDON_ZOOM = 10.1;
+/** Areas are about 25px wide here, which a finger can hit. */
+const TAP_ZOOM = 11.75;
+const PHONE_MOVE_MS = 300;
 const COMPACT_CONTROLS_MEDIA_QUERY =
   "(max-width: 768px), (hover: none) and (pointer: coarse)";
 
@@ -149,6 +165,22 @@ const TRANSIT_MODE_COLOR_EXPRESSION: ExpressionSpecification = [
   "#006494",
   "#1a222b",
 ];
+
+type LatLng = readonly [lat: number, lng: number];
+
+function toBounds(
+  places: readonly LatLng[],
+): [[west: number, south: number], [east: number, north: number]] {
+  const lats = places.map(([lat]) => lat);
+  const lngs = places.map(([, lng]) => lng);
+  return [
+    [Math.min(...lngs), Math.min(...lats)],
+    [Math.max(...lngs), Math.max(...lats)],
+  ];
+}
+
+const clamp = (value: number, low: number, high: number): number =>
+  Math.min(high, Math.max(low, value));
 
 function isValidCoord(
   coord: readonly [number, number] | undefined,
@@ -631,6 +663,9 @@ export class CommuteMapController {
 
     this.map.on("resize", () => this.callbacks.onResize?.());
     this.map.on("moveend", () => (this.targetZoom = null));
+    this.map.on("movestart", ({ originalEvent }) => {
+      if (originalEvent) this.callbacks.onUserMove?.();
+    });
 
     this.map.on("click", (event) => {
       if (this.interactionMode === "drop_a") {
@@ -849,6 +884,76 @@ export class CommuteMapController {
     this.targetZoom = target;
   }
 
+  public getView(): MapViewpoint {
+    const { lng, lat } = this.map.getCenter();
+    return { center: [lng, lat], zoom: this.map.getZoom() };
+  }
+
+  public moveTo(view: MapViewpoint): void {
+    this.map.easeTo({ ...view, duration: PHONE_MOVE_MS });
+  }
+
+  /**
+   * Zoom in around an area that was tapped, until its neighbours are easy to
+   * tap too. Keep it in the middle third of the strip, but leaning away from
+   * the workplaces to show more of the way there.
+   */
+  public zoomToArea(
+    [lat, lng]: LatLng,
+    workplaces: readonly LatLng[],
+    { top, bottom }: MapStrip,
+  ): void {
+    const { clientWidth, clientHeight } = this.map.getContainer();
+    const zoom = Math.max(TAP_ZOOM, this.map.getZoom());
+    const area = this.map.project([lng, lat]);
+    const [[west, south], [east, north]] = toBounds(workplaces);
+    const work = this.map.project([(west + east) / 2, (south + north) / 2]);
+    const scale = 2 ** (zoom - this.map.getZoom());
+    const lean = (distance: number, size: number) =>
+      clamp((distance * scale) / 2, -size / 6, size / 6);
+    this.map.easeTo({
+      center: [lng, lat],
+      zoom,
+      offset: [
+        lean(area.x - work.x, clientWidth),
+        (top + bottom - clientHeight) / 2 + lean(area.y - work.y, bottom - top),
+      ],
+      duration: PHONE_MOVE_MS,
+    });
+  }
+
+  /** Show all of these places in the strip, such as an area and its route. */
+  public fitPlaces(places: readonly LatLng[], { top, bottom }: MapStrip): void {
+    const camera = this.map.cameraForBounds(toBounds(places), {
+      // Leave room for the workplace label, which is centred above its pin.
+      padding: {
+        top: top + 50,
+        bottom: this.map.getContainer().clientHeight - bottom + 30,
+        left: 52,
+        right: 52,
+      },
+      maxZoom: 13,
+    });
+    if (camera) this.map.easeTo({ ...camera, duration: PHONE_MOVE_MS });
+  }
+
+  /**
+   * Pan just far enough to show an area in the strip, if it isn't already.
+   * Return false during another move, which this would cut short.
+   */
+  public slideIntoStrip(
+    [lat, lng]: LatLng,
+    { top, bottom }: MapStrip,
+  ): boolean {
+    if (this.map.isMoving()) return false;
+    const { x, y } = this.map.project([lng, lat]);
+    const { clientWidth } = this.map.getContainer();
+    const dx = x - clamp(x, 48, clientWidth - 48);
+    const dy = y - clamp(y, top + 28, bottom - 28);
+    if (dx || dy) this.map.panBy([dx, dy], { duration: 200 });
+    return true;
+  }
+
   /**
    * Pan, and zoom out if needed, so an opening panel hides nothing in view.
    *
@@ -898,18 +1003,15 @@ export class CommuteMapController {
     ) {
       return;
     }
-    const lats = places.map(([lat]) => lat);
-    const lngs = places.map(([, lng]) => lng);
     // Part-way through a move, the current zoom is not the one asked for.
     const maxZoom =
       (this.map.isMoving() && this.targetZoom) || this.map.getZoom();
-    this.map.fitBounds(
-      [
-        [Math.min(...lngs), Math.min(...lats)],
-        [Math.max(...lngs), Math.max(...lats)],
-      ],
-      { padding, maxZoom, linear: true, duration: 420 },
-    );
+    this.map.fitBounds(toBounds(places), {
+      padding,
+      maxZoom,
+      linear: true,
+      duration: 420,
+    });
     this.targetZoom = maxZoom;
   }
 

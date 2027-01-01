@@ -345,6 +345,9 @@ These stay in `localStorage`, and home and flats never go into links, exports or
 ### Screen Sizes
 
 - **Up to 768 px wide:** a search bar, a row of buttons, and sheets that swipe up and down.
+  - `app/phoneMap.ts` keeps an open area in the strip of map above its sheet. A tap zooms in until areas are about 25 px wide. An area from a list, a search or a link is shown with its whole route and the workplaces.
+  - Closing the area goes back to the view from before the first one opened, unless someone has moved the map since.
+  - New times don't move the map, and nor does a new workplace while an area is open. A taller sheet or a turned phone slides the area back into view, if at least 100 px of map is left.
 - **769 to 1639 px:** one panel at a time. Opening an area or the comparison folds the filters into a small bar.
 - **From 1640 px:** every panel fits side by side.
 
