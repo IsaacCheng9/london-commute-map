@@ -10,7 +10,7 @@ const best = (values) => Math.min(...values);
  * from comparing identical versions on a busy computer, where none failed.
  */
 const LIMITS = [
-  // Only show these. Features often add some, and the times show if they cost.
+  // Only show these. Features often add some, and the times catch big costs.
   [/requests|redraws/, { unit: "", share: Infinity, least: 0, pick: median }],
   [/download/, { unit: " KB", share: 0.2, least: 0, pick: median }],
   // Other work sometimes delays these a lot, so keep the best turn.

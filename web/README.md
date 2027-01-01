@@ -461,7 +461,7 @@ A figure fails only if it is over its limit twice in a row. The limits are in [`
 | Engine time for a whole map | 20% |
 | Downloads | 20% |
 
-Requests to the engine and map redraws are only shown, as new features often add some. If they cost anything, the times show it. Anything that can't be measured always fails.
+Requests to the engine and map redraws are only shown, as new features often add some. If they slow the page down a lot, the times should show it. Anything that can't be measured always fails.
 
 ## Deployment
 

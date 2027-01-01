@@ -8,9 +8,13 @@ const args = ["rev-parse", "HEAD"];
 const sha = execFileSync("git", args, { encoding: "utf8" }).trim();
 const server = await serve(build(sha), readData);
 const browser = await launch();
+const use = (options) =>
+  visit(browser, server, options).catch((error) => ({
+    "The whole page": error.message.split("\n")[0],
+  }));
 // Warm up, as Chrome's first page is the slowest and could time out.
-await visit(browser, server, { warmUp: true });
-const figures = await visit(browser, server);
+await use({ warmUp: true });
+const figures = await use();
 await browser.close();
 server.close();
 
@@ -24,5 +28,5 @@ if (broken.length > 0) {
   console.log("If the page changed on purpose, update web/bench/page.mjs.");
   process.exitCode = 1;
 } else {
-  console.log("The speed checks can measure everything.");
+  console.log("The speed checks can still use the page.");
 }
