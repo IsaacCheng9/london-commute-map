@@ -7,6 +7,7 @@ import {
   type WorkerResponse,
 } from "../src/worker/types";
 import { matchWidth } from "./setup";
+import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { moveSlider } from "./moveSlider";
 
 const flyTo = vi.hoisted(() => vi.fn());
@@ -45,6 +46,18 @@ const press = (key: string) => {
   document.activeElement!.dispatchEvent(event);
   return event;
 };
+/** Send all that a browser does, as the presses move the focus as well. */
+const doubleClick = (target: HTMLElement) => {
+  for (const detail of [1, 2]) {
+    const init = { bubbles: true, cancelable: true, detail };
+    target.dispatchEvent(new PointerEvent("pointerdown", init));
+    target.dispatchEvent(new MouseEvent("mousedown", init));
+    target.focus();
+    target.dispatchEvent(new PointerEvent("pointerup", init));
+    target.dispatchEvent(new MouseEvent("mouseup", init));
+    target.dispatchEvent(new MouseEvent("click", init));
+  }
+};
 const slide = (id: string, value: number) =>
   moveSlider(el<HTMLInputElement>(id), value);
 const answer = (body: unknown) =>
@@ -67,6 +80,22 @@ async function finishLoading(): Promise<void> {
   };
   port.dispatchEvent(new MessageEvent("message", { data }));
   await vi.waitFor(() => expect(asked()).not.toHaveLength(0));
+}
+
+/** Draw the map last asked for, which brings the stations. */
+async function drawMap(): Promise<void> {
+  const payload = requests
+    .flatMap((r) => (r.type === "COMPUTE_ISOCHRONE" ? [r.payload] : []))
+    .at(-1)!;
+  const data: WorkerResponse = {
+    type: "ISOCHRONE_RESULT",
+    payload: {
+      ...new LondonDemoEngine().computeIsochrone(payload),
+      engineSource: "demo",
+    },
+  };
+  port.dispatchEvent(new MessageEvent("message", { data }));
+  await Promise.resolve();
 }
 
 async function startApp(url = "/"): Promise<void> {
@@ -300,7 +329,9 @@ describe("opening screen", () => {
     const fetchMock = answer([]);
     vi.stubGlobal("fetch", fetchMock);
     await startApp();
+    await finishLoading();
     button("Bank").click();
+    await drawMap();
     type("Somewhere new");
     expect(el(".search-remote-action").textContent).toContain(
       'Search all places for "Somewhere new"',
@@ -308,6 +339,126 @@ describe("opening screen", () => {
     button("Show the map").click();
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     expect(screen().open).toBe(true);
+  });
+
+  it("shows the map in one press for a station's name", async () => {
+    await startApp();
+    await finishLoading();
+    await drawMap();
+    type("Farringdon station");
+    const taken = el('.search-results [aria-selected="true"]');
+    expect(taken.textContent).toMatch(/^Farringdon.*Enter$/);
+    button("Show the map").click();
+    expect(screen()).toBeNull();
+    expect(asked().at(-1)).toBe("Farringdon");
+  });
+
+  it("waits for the stations rather than ignoring an early press", async () => {
+    const fetchMock = answer([]);
+    vi.stubGlobal("fetch", fetchMock);
+    await startApp();
+    type("Farringdon");
+    button("Show the map").click();
+    expect(el(".search-results").textContent).toContain("Loading stations...");
+    expect(screen().open).toBe(true);
+    await finishLoading();
+    await drawMap();
+    expect(screen()).toBeNull();
+    expect(asked().at(-1)).toBe("Farringdon");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("asks which station was meant, then shows the map", async () => {
+    await startApp();
+    await finishLoading();
+    await drawMap();
+    type("Clapham");
+    doubleClick(button("Show the map"));
+    expect(el(".search-results").hidden).toBe(false);
+    expect(feedback()).toBe("Which one?");
+    expect(screen().open).toBe(true);
+    el(".search-result__main").click();
+    expect(screen()).toBeNull();
+    expect(asked().at(-1)).toMatch(/^Clapham/);
+  });
+
+  it("keeps searching when the button is double-clicked", async () => {
+    let reply = (_: unknown) => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise((resolve) => (reply = resolve))),
+    );
+    await startApp();
+    await finishLoading();
+    await drawMap();
+    type("25 Shoe Lane");
+    doubleClick(button("Show the map"));
+    expect(el(".search-results").textContent).toContain("Searching places...");
+    const place = { place_id: 1, lat: "51.5155", lon: "-0.1066" };
+    reply({
+      ok: true,
+      status: 200,
+      json: async () => [
+        { ...place, name: "25 Shoe Lane", address: { city: "London" } },
+      ],
+    });
+    await vi.waitFor(() => expect(screen()).toBeNull());
+  });
+
+  it.each([
+    ["is too far away", "M1 1AE"],
+    ["isn't found", "Nowhere at all"],
+    ["is cleared", "Clapham"],
+  ])("stays open for the next choice once a place %s", async (_, text) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () =>
+          String(url).includes("postcodes")
+            ? { result: { postcode: text, longitude: -2.23, latitude: 53.48 } }
+            : [],
+      })),
+    );
+    await startApp();
+    await finishLoading();
+    await drawMap();
+    type(text);
+    button("Show the map").click();
+    if (text === "Clapham") {
+      el(".search-clear").click();
+    } else {
+      await vi.waitFor(() =>
+        expect(screen().textContent).toMatch(/too far|No matching/),
+      );
+    }
+    button("Bank").click();
+    expect(chosen()).toContain("Bank");
+    expect(screen().open).toBe(true);
+  });
+
+  it("shows the map once an address is found, but not after an edit", async () => {
+    const place = {
+      place_id: 1,
+      lat: "51.5155",
+      lon: "-0.1066",
+      name: "25 Shoe Lane",
+      address: { city: "London" },
+    };
+    vi.stubGlobal("fetch", answer([place]));
+    await startApp();
+    type("25 Shoe");
+    button("Show the map").click();
+    type("25 Shoe Lane");
+    await finishLoading();
+    await drawMap();
+    press("Enter");
+    await vi.waitFor(() => expect(chosen()).toContain("25 Shoe Lane"));
+    expect(screen().open).toBe(true);
+    type("25 Shoe Lane");
+    button("Show the map").click();
+    expect(screen()).toBeNull();
   });
 
   it("says again that nothing matched, rather than doing nothing", async () => {
@@ -336,6 +487,8 @@ describe("opening screen", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     await startApp();
+    await finishLoading();
+    await drawMap();
     type("Acme Widgets Ltd");
     button("Show the map").click();
     await vi.waitFor(() =>

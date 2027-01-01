@@ -23,6 +23,7 @@ import {
   matchLocalPlaces,
   mergePlaces,
   type AddedPlace,
+  type LocalMatches,
   type LocalPlace,
   type SearchPlace,
 } from "./places";
@@ -97,8 +98,16 @@ export class Searcher {
   private localPlaces: readonly LocalPlace[] = buildLocalPlaces();
   private coupleMode = false;
   private results: readonly SearchPlace[] = [];
+  /** Whether a known place is likely to be the one typed. */
+  private isLikely = false;
   private activeIndex = -1;
   private searching = false;
+  private isLoading = false;
+  /**
+   * What the last Enter still waits for: the stations, an answer from a search,
+   * or a choice between several places.
+   */
+  private entered: "stations" | "answer" | "choice" | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPostcodeRequestAt: number | null = null;
@@ -128,18 +137,40 @@ export class Searcher {
   public updateContext(context: {
     readonly coupleMode: boolean;
     readonly localPlaces?: readonly LocalPlace[];
+    /** Whether the map, which brings the stations, is on its way. */
+    readonly isLoading?: boolean;
   }): void {
-    const { coupleMode, localPlaces = this.localPlaces } = context;
+    const {
+      coupleMode,
+      localPlaces = this.localPlaces,
+      isLoading = false,
+    } = context;
     const placesChanged = localPlaces !== this.localPlaces;
-    if (coupleMode === this.coupleMode && !placesChanged) return;
+    this.isLoading = isLoading;
+    const canGoOn = this.entered === "stations" && !this.lacksStations;
+    if (coupleMode === this.coupleMode && !placesChanged && !canGoOn) return;
     this.coupleMode = coupleMode;
     this.localPlaces = localPlaces;
     const trimmed = this.query.trim();
     if (placesChanged && trimmed) {
-      const keepUnselected = this.searching || this.needsRemoteSubmit(trimmed);
+      const keepUnselected = this.searching || this.neededSearch !== null;
       this.refreshMergedResults(trimmed, this.results, !keepUnselected);
     }
-    if (this.isOpen) this.updateView();
+    if (canGoOn) this.submit();
+    else if (this.isOpen) this.updateView();
+  }
+
+  /** Whether stations are still loading, so only office areas are known. */
+  private get lacksStations(): boolean {
+    return (
+      this.isLoading &&
+      !this.localPlaces.some(({ source }) => source === "station")
+    );
+  }
+
+  /** Whether the last Enter still waits for a place. */
+  public get isWaiting(): boolean {
+    return this.entered !== null;
   }
 
   public setFeedback(message: string | null): void {
@@ -209,6 +240,7 @@ export class Searcher {
   public type(query: string): void {
     this.query = query;
     this.feedback = null;
+    this.entered = null;
     this.cancelPending();
     this.suggest(query.trim());
     this.updateView();
@@ -226,41 +258,66 @@ export class Searcher {
     return true;
   }
 
-  /**
-   * Choose the highlighted place, or search online if there is none yet.
-   * Return false if nothing was typed.
-   */
+  /** Do what Enter does, or return false if nothing was typed. */
   public submit(): boolean {
     const trimmed = this.query.trim();
     if (!trimmed) return false;
 
-    if (this.activeIndex < 0) {
-      if (this.abortController || this.rateLimitTimer !== null) {
-        if (this.inFlightQueryKind === "outcode") {
-          this.pendingOutcodeNominatimFallback = true;
-        }
-        return true;
+    const isAsking = this.abortController || this.rateLimitTimer !== null;
+    if (this.activeIndex < 0 && isAsking) {
+      this.entered = "answer";
+      if (this.inFlightQueryKind === "outcode") {
+        this.pendingOutcodeNominatimFallback = true;
       }
-      if (this.needsRemoteSubmit(trimmed)) {
-        this.submitRemoteSearch(trimmed);
-        return true;
-      }
+      return true;
     }
-
-    const chosen = this.results[this.activeIndex] ?? this.results[0];
-    if (chosen) {
-      this.choose(chosen);
-    } else {
+    switch (this.enterDoes) {
+      case "choose":
+        this.choose(this.results[this.activeIndex] ?? this.results[0]!);
+        return true;
+      case "search":
+        this.searchOnline();
+        return true;
+      case "lookUp":
+        this.lookUpPostcode(trimmed);
+        return true;
+      case "wait":
+        this.entered = "stations";
+        break;
+      case "ask":
+        this.entered = "choice";
+        this.activeIndex = 0;
+        break;
+      case "nothing":
       // Say again that nothing matched, in case the list was closed.
-      this.isOpen = true;
-      this.updateView();
     }
+    this.isOpen = true;
+    this.updateView();
     return true;
+  }
+
+  /** What Enter does, which the suggestions must also say. */
+  private get enterDoes():
+    "choose" | "wait" | "ask" | "search" | "lookUp" | "nothing" {
+    if (this.activeIndex >= 0) return "choose";
+    const isPlace = classifyRemoteQuery(this.query.trim()) === "place";
+    if (isPlace && this.lacksStations) return "wait";
+    const isWorkplace = this.adding === "workplace";
+    const { neededSearch } = this;
+    // Other searches are often for the area that a station is named after.
+    if (neededSearch && !(isPlace && isWorkplace && this.isLikely)) {
+      return neededSearch;
+    }
+    if (this.results.length === 0) return "nothing";
+    return isWorkplace ? "ask" : "choose";
   }
 
   /** Search OpenStreetMap for what was typed. */
   public searchOnline(): void {
     this.cancelPending();
+    this.entered = "answer";
+    // Searching on turns down what was highlighted.
+    this.activeIndex = -1;
     this.startNominatimSearch(this.query.trim(), ++this.requestSeq);
   }
 
@@ -294,11 +351,13 @@ export class Searcher {
   private close(): void {
     this.cancelPending();
     this.searching = false;
+    this.entered = null;
     this.isOpen = false;
   }
 
   private updateView(): void {
-    const { query, adding, feedback, isOpen } = this;
+    const { query, adding, isOpen } = this;
+    const feedback = this.entered === "choice" ? "Which one?" : this.feedback;
     // Keep a closed list as it was. The button just pressed in it still has
     // the focus, which tells the app that the choice came from a search.
     const list = isOpen ? this.describeList() : this.view.list;
@@ -309,10 +368,13 @@ export class Searcher {
   private describeList(): SearchList {
     const { results: places, activeIndex, adding, coupleMode } = this;
     const list = { places, activeIndex, adding, coupleMode };
+    if (this.entered === "stations") {
+      return { ...list, status: "Loading stations..." };
+    }
     if (this.searching) return { ...list, status: "Searching places..." };
     const query = this.query.trim();
     if (this.canOfferNominatimAction(query)) {
-      const isOnEnter = this.willEnterTriggerNominatim(query);
+      const isOnEnter = this.enterDoes === "search";
       return { ...list, remote: { query, isOnEnter } };
     }
     return places.length > 0
@@ -353,21 +415,6 @@ export class Searcher {
     );
   }
 
-  // Only called when !this.searching and canOfferNominatimAction(trimmed) hold.
-  private willEnterTriggerNominatim(trimmed: string): boolean {
-    if (this.activeIndex >= 0) {
-      return false;
-    }
-    const kind = classifyRemoteQuery(trimmed);
-    if (kind === "place") {
-      return true;
-    }
-    return (
-      kind === "outcode" &&
-      this.remoteCache.get(remoteCacheKey("outcode", trimmed))?.length === 0
-    );
-  }
-
   private getCachedRemote(key: string): readonly SearchPlace[] | undefined {
     const cached = this.remoteCache.get(key);
     if (cached === undefined) {
@@ -395,10 +442,10 @@ export class Searcher {
   private suggest(trimmed: string): void {
     this.isOpen = trimmed.length > 0;
     this.searching = false;
-    const local = trimmed ? matchLocalPlaces(trimmed, this.localPlaces) : [];
+    const { places: local, isClear } = this.matchLocal(trimmed);
     const show = (places: readonly SearchPlace[], hasDefault: boolean) => {
       this.results = places;
-      this.activeIndex = hasDefault && places.length > 0 ? 0 : -1;
+      this.activeIndex = this.defaultIndex(isClear, hasDefault);
     };
     if (trimmed.length < 2) {
       show(local, true);
@@ -435,7 +482,7 @@ export class Searcher {
   ): void {
     const activePlace =
       this.activeIndex >= 0 ? this.results[this.activeIndex] : undefined;
-    const local = matchLocalPlaces(query, this.localPlaces);
+    const { places: local, isClear, isLikely } = this.matchLocal(query);
     const merged = mergePlaces(local, remoteSource.filter(isRemotePlace));
     this.results = merged;
     let nextIndex = activePlace
@@ -449,9 +496,43 @@ export class Searcher {
     this.activeIndex =
       nextIndex >= 0
         ? nextIndex
-        : allowDefaultSelection && merged.length > 0
-          ? 0
-          : -1;
+        : this.defaultIndex(
+            isClear && !this.searching,
+            allowDefaultSelection && (isLikely || local.length === 0),
+          );
+  }
+
+  /**
+   * Return which place Enter takes unless another is highlighted. A wrong
+   * workplace is worse than a question, so be sure of those.
+   */
+  private defaultIndex(isClear: boolean, hasDefault: boolean): number {
+    const isSure =
+      isClear ||
+      (this.adding === "workplace" ? this.onlyAnswer !== null : hasDefault);
+    return isSure && this.results.length > 0 ? 0 : -1;
+  }
+
+  /** The only place that fits, if a search found it. */
+  private get onlyAnswer(): SearchPlace | null {
+    const [only, ...others] = this.results;
+    return only && others.length === 0 && isRemotePlace(only) ? only : null;
+  }
+
+  /**
+   * Match known places. Once a search online has answered, leave out those that
+   * only have the same letters in them, as 'Aldi' isn't Yalding.
+   */
+  private matchLocal(trimmed: string): LocalMatches {
+    const matches = matchLocalPlaces(trimmed, this.localPlaces);
+    this.isLikely = matches.isLikely;
+    const isLeftOut = !matches.isLikely && this.hasNominatimCache(trimmed);
+    return {
+      ...matches,
+      places: isLeftOut ? [] : matches.places,
+      // Don't take an office area while its station may still be loading.
+      isClear: matches.isClear && !this.lacksStations,
+    };
   }
 
   private schedulePostcodeLookup(
@@ -649,45 +730,42 @@ export class Searcher {
         ? (remote?.length ?? 0) > 0 || this.hasNominatimCache(query)
         : kind === "place" || remote !== null;
     this.refreshMergedResults(query, combinedRemote, allowDefaultSelection);
+    if (this.entered === "answer") {
+      const { onlyAnswer } = this;
+      if (onlyAnswer && remote !== null) {
+        this.choose(onlyAnswer);
+        return;
+      }
+      this.entered = null;
+      if (remote !== null && this.enterDoes === "ask") {
+        this.entered = "choice";
+        this.activeIndex = 0;
+      }
+    }
     this.updateView();
   }
 
-  private needsRemoteSubmit(trimmed: string): boolean {
-    if (trimmed.length < 2) {
-      return false;
-    }
-    const kind = classifyRemoteQuery(trimmed);
-    if (kind === "postcode") {
-      return !this.remoteCache.has(remoteCacheKey("postcode", trimmed));
-    }
-    if (kind === "outcode") {
-      const cachedOutcode = this.remoteCache.get(
-        remoteCacheKey("outcode", trimmed),
-      );
-      if (cachedOutcode === undefined) {
-        return true;
-      }
-      if (cachedOutcode.length > 0) {
-        return false;
-      }
-      return !this.hasNominatimCache(trimmed);
-    }
-    return !this.hasNominatimCache(trimmed);
+  /** Which search what was typed still needs, if any. */
+  private get neededSearch(): "search" | "lookUp" | null {
+    const query = this.query.trim();
+    if (query.length < 2) return null;
+    const kind = classifyRemoteQuery(query);
+    const known = this.remoteCache.get(remoteCacheKey(kind, query));
+    if (kind !== "place" && !known) return "lookUp";
+    return this.canOfferNominatimAction(query) && !known?.length
+      ? "search"
+      : null;
   }
 
-  private submitRemoteSearch(trimmed: string): void {
-    const kind = classifyRemoteQuery(trimmed);
-    if (kind === "place") {
-      this.searchOnline();
-      return;
-    }
-
+  private lookUpPostcode(query: string): void {
     this.cancelPending();
+    this.entered = "answer";
+    const kind = classifyRemoteQuery(query) as "postcode" | "outcode";
     const reqId = ++this.requestSeq;
     this.feedback = null;
     this.searching = true;
     this.isOpen = true;
     this.updateView();
-    void this.runPostcodeLookup(trimmed, kind, reqId, kind === "outcode");
+    void this.runPostcodeLookup(query, kind, reqId, kind === "outcode");
   }
 }

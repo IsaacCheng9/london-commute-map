@@ -6,7 +6,7 @@ import { createRef, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { AddedPlace } from "./places";
-import { SearchBox } from "./searchBox";
+import { isShowMapButton, SearchBox } from "./searchBox";
 import { Searcher, type SearchHandlers, type SearchOptions } from "./searcher";
 
 export type LocationSearch = ReturnType<typeof createLocationSearch>;
@@ -60,6 +60,8 @@ export function createLocationSearch(
   }
 
   function onPointerDown({ target }: PointerEvent): void {
+    // A double-click on that button must not undo what its first click did.
+    if (isShowMapButton(target)) return;
     if (target instanceof Node && !container.contains(target)) {
       searcher.dismiss();
     }
@@ -76,6 +78,7 @@ export function createLocationSearch(
       searcher.clear(kind);
       inputRef.current!.focus();
     },
+    isWaiting: (): boolean => searcher.isWaiting,
     hasText: (): boolean => searcher.view.query.trim() !== "",
     /** Do what Enter does in the box, or return false if it is empty. */
     submit(): boolean {

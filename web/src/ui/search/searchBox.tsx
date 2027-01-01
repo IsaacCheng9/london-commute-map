@@ -31,6 +31,10 @@ const ADDING_WORDS: Readonly<
   },
 };
 
+/** Whether this is the opening screen's button that also submits the search. */
+export const isShowMapButton = (target: EventTarget | null): boolean =>
+  target instanceof Element && target.closest(".welcome-guide__open") !== null;
+
 interface SearchBoxProps {
   readonly view: SearchView;
   readonly searcher: Searcher;
@@ -57,7 +61,11 @@ export function SearchBox({
         if (event.key === "Escape") onEscape(event);
       }}
       onBlur={({ currentTarget, relatedTarget }) => {
-        if (relatedTarget && !currentTarget.contains(relatedTarget)) {
+        if (
+          relatedTarget &&
+          !currentTarget.contains(relatedTarget) &&
+          !isShowMapButton(relatedTarget)
+        ) {
           searcher.leave();
         }
       }}
@@ -176,16 +184,18 @@ function Suggestions({ list, searcher }: SuggestionsProps) {
               Addresses, neighbourhoods &amp; landmarks
             </span>
           </button>
-          {remote.isOnEnter && (
-            <div className="search-result__actions">
-              <span className="search-result__meta">Enter</span>
-            </div>
-          )}
+          {remote.isOnEnter && <EnterHint />}
         </li>
       )}
     </>
   );
 }
+
+const EnterHint = () => (
+  <div className="search-result__actions search-result__enter">
+    <span className="search-result__meta">Enter</span>
+  </div>
+);
 
 interface SuggestionProps extends SuggestionsProps {
   readonly id: string;
@@ -221,6 +231,7 @@ function Suggestion({
           {`${place.subtitle} \u00b7 ${action}`}
         </span>
       </button>
+      {adding && isActive && <EnterHint />}
       {!adding && (
         <div className="search-result__actions">
           {(coupleMode ? (["A", "B"] as const) : (["A"] as const)).map(

@@ -429,6 +429,13 @@ body {
   color: #ffffff;
 }
 
+/* Phones name the key on their own keyboards. */
+@media (hover: none) {
+  .search-result__enter {
+    display: none;
+  }
+}
+
 .search-status {
   padding: 8px 10px;
   font-size: 0.74rem;
@@ -6744,6 +6751,7 @@ select:focus-visible {
 /* Open below any message, and cover the choices: moving them, even as the list
    closes, would make a tap miss. */
 .opening-screen .search-results {
+  padding: 4px;
   position: absolute;
   inset: calc(100% + 4px) 0 auto;
   z-index: 1;

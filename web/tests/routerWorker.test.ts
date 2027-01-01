@@ -6906,8 +6906,14 @@ describe("routerWorker message handler", () => {
       maxCutoffMins: 60,
     });
 
-    const fromA = matchLocalPlaces("Angel", buildLocalPlaces(responseA.cells));
-    const fromB = matchLocalPlaces("Angel", buildLocalPlaces(responseB.cells));
+    const fromA = matchLocalPlaces(
+      "Angel",
+      buildLocalPlaces(responseA.cells),
+    ).places;
+    const fromB = matchLocalPlaces(
+      "Angel",
+      buildLocalPlaces(responseB.cells),
+    ).places;
     expect(fromA[0]).toMatchObject({
       id: "station:0",
       label: "Angel",
@@ -6998,8 +7004,8 @@ describe("routerWorker message handler", () => {
       expect(response.cells[1]?.coLocatedStations).toBeUndefined();
 
       const localPlaces = buildLocalPlaces(response.cells);
-      const euston = matchLocalPlaces("Euston", localPlaces);
-      const eustonSquare = matchLocalPlaces("Euston Square", localPlaces);
+      const euston = matchLocalPlaces("Euston", localPlaces).places;
+      const eustonSquare = matchLocalPlaces("Euston Square", localPlaces).places;
 
       expect(euston.find((place) => place.id === "station:0")).toEqual({
         id: "station:0",
@@ -7258,7 +7264,7 @@ describe("routerWorker message handler", () => {
       const matches = matchLocalPlaces(
         "Brixton",
         buildLocalPlaces(response.cells),
-      );
+      ).places;
       expect(matches[0]).toEqual({
         id: "station:0",
         label: "Brixton",
@@ -7302,7 +7308,7 @@ describe("routerWorker message handler", () => {
     const bondMatches = matchLocalPlaces(
       "Bond Street",
       buildLocalPlaces(kingsCrossWalk.cells),
-    );
+    ).places;
     expect(bondMatches[0]).toEqual({
       id: "station:bond_street",
       label: "Bond Street",
@@ -7358,11 +7364,11 @@ describe("routerWorker message handler", () => {
       const lbFromLb = matchLocalPlaces(
         "London Bridge",
         buildLocalPlaces(fromLondonBridge.cells),
-      );
+      ).places;
       const lbFromWc = matchLocalPlaces(
         "London Bridge",
         buildLocalPlaces(fromWhitechapel.cells),
-      );
+      ).places;
       expect(lbFromLb[0]).toEqual(expectedLondonBridge);
       expect(lbFromWc[0]).toEqual(expectedLondonBridge);
     }
@@ -7385,7 +7391,7 @@ describe("routerWorker message handler", () => {
       expect(cell.nearestStationMins).toEqual(expect.any(Number));
     }
     const couplePlaces = buildLocalPlaces(coupleResponse.cells);
-    expect(matchLocalPlaces("Bond Street", couplePlaces)[0]).toEqual({
+    expect(matchLocalPlaces("Bond Street", couplePlaces).places[0]).toEqual({
       id: "station:bond_street",
       label: "Bond Street",
       subtitle: "Station",
@@ -7393,7 +7399,7 @@ describe("routerWorker message handler", () => {
       lng: bondLng,
       source: "station",
     });
-    expect(matchLocalPlaces("London Bridge", couplePlaces)[0]).toEqual(
+    expect(matchLocalPlaces("London Bridge", couplePlaces).places[0]).toEqual(
       expectedLondonBridge,
     );
   });
@@ -7425,7 +7431,7 @@ describe("routerWorker message handler", () => {
         });
         const localPlaces = buildLocalPlaces(response.cells);
 
-        const woolwich = matchLocalPlaces("Woolwich", localPlaces)[0];
+        const woolwich = matchLocalPlaces("Woolwich", localPlaces).places[0];
         expect(woolwich).toEqual({
           id: "station:woolwich",
           label: "Woolwich",

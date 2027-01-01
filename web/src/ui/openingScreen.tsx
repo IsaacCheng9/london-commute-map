@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import type { PinInput } from "../worker/types";
 import type { ControlPanel } from "./controlPanel";
 import { focusFirst, showDialog } from "./dialog";
@@ -16,7 +17,7 @@ interface QuestionsProps {
   /** Whether the visitor has chosen where they work. */
   readonly isChosen: boolean;
   readonly onSkip: () => void;
-  readonly onShowMap: () => void;
+  readonly onShowMap: (event: MouseEvent) => void;
 }
 
 function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
@@ -75,6 +76,8 @@ export function showOpeningScreen(
   let filters!: FilterProps;
   let isChosen = false;
   let isSeen = true;
+  /** Go on to the map once the place is known, as its button was pressed. */
+  let wantsMap = false;
   let screen: ReturnType<typeof showDialog> | undefined;
 
   const takeBack = lend((newFilters) => {
@@ -82,9 +85,12 @@ export function showOpeningScreen(
     screen?.draw(ask());
   });
 
-  function showMap(): void {
+  function showMap({ detail }: MouseEvent): void {
+    // Don't let a double-click answer a question that the first click asked.
+    if (detail > 1) return;
     // Look up what was typed but not chosen, rather than ignore it.
-    if (!search.hasText() && isChosen) dialog.close();
+    wantsMap = search.hasText();
+    if (!wantsMap && isChosen) dialog.close();
     else if (!search.submit()) {
       search.setFeedback("Choose where you work first.");
     }
@@ -118,6 +124,14 @@ export function showOpeningScreen(
   );
   const { dialog, draw } = screen;
   dialog.querySelector(".hub-grid")!.before(searchContainer);
+  // Forget that press once its search has ended or its text has changed.
+  for (const type of ["click", "keydown"]) {
+    dialog.addEventListener(
+      type,
+      () => (wantsMap &&= search.isWaiting()),
+      true,
+    );
+  }
   search.clear("workplace");
 
   return {
@@ -136,8 +150,10 @@ export function showOpeningScreen(
       }
       isChosen = true;
       draw(ask());
-      // Put a phone's keyboard away after a search, and move on to the next question.
-      if (searched) {
+      // Otherwise put a phone's keyboard away after a search, and move on to the
+      // next question.
+      if (wantsMap) dialog.close();
+      else if (searched) {
         dialog.querySelector<HTMLElement>(".access-ways input")!.focus();
       }
       return !hubId || hubId !== current.hubId;
