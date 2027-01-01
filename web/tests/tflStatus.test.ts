@@ -13,8 +13,9 @@ import {
   resolveTflStatusUrl,
   summarizeDisruptionReason,
   type LineLiveStatus,
+  type TflStatusSnapshot,
 } from "../src/ui/tflStatus";
-import { TflStatusControl } from "../src/ui/tflStatusControl";
+import { createMapNotices } from "../src/ui/mapNotices";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -665,27 +666,37 @@ describe("fetchTflStatus and TflStatusPoller", () => {
 });
 
 describe("TflStatusControl", () => {
-  const controls: TflStatusControl[] = [];
+  type Control = ReturnType<typeof createControl>;
+  const controls: Control[] = [];
 
-  function mountControl(
-    onRefresh = vi.fn(),
-    onPopoverOpenChange = vi.fn(),
-  ): {
+  function createControl(host: HTMLElement, onRefresh: () => void) {
+    const notices = createMapNotices(host, { onOpen: vi.fn(), onRefresh });
+    return {
+      setLoading: notices.setLoading,
+      dispose: notices.dispose,
+      update(status: TflStatusSnapshot | null, suppressed = false): void {
+        notices.update({
+          isDemo: false,
+          gap: { label: "Tube only", detail: "No trains." },
+          status,
+          isStatusHidden: suppressed,
+        });
+      },
+    };
+  }
+
+  function mountControl(onRefresh = vi.fn()): {
     host: HTMLDivElement;
-    control: TflStatusControl;
+    control: Control;
     root: HTMLDivElement;
     toggleBtn: HTMLButtonElement;
     popover: HTMLDivElement;
     refreshBtn: HTMLButtonElement;
     onRefresh: ReturnType<typeof vi.fn>;
-    onPopoverOpenChange: ReturnType<typeof vi.fn>;
   } {
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const control = new TflStatusControl(host, {
-      onRefresh,
-      onPopoverOpenChange,
-    });
+    const control = createControl(host, onRefresh);
     controls.push(control);
     return {
       host,
@@ -697,7 +708,6 @@ describe("TflStatusControl", () => {
         ".tfl-status__refresh",
       )!,
       onRefresh,
-      onPopoverOpenChange,
     };
   }
 
@@ -910,5 +920,65 @@ describe("TflStatusControl", () => {
     } finally {
       window.removeEventListener("keydown", windowEscape);
     }
+  });
+
+  it("keeps its box open and its focus through a new answer, and closes when TfL fails", () => {
+    const { control, root, toggleBtn, popover, refreshBtn } = mountControl();
+    const answer = (severity: number, hour: number) =>
+      buildTflStatusSnapshot(
+        parseTflStatusResponse([
+          {
+            name: "Victoria",
+            modeName: "tube",
+            lineStatuses: [{ statusSeverity: severity }],
+          },
+        ]),
+        new Date(2026, 5, 1, hour),
+      );
+    control.update(answer(9, 9));
+    toggleBtn.click();
+    refreshBtn.focus();
+
+    control.update(answer(10, 10));
+    expect(popover.hidden).toBe(false);
+    expect(popover.textContent).toContain("Updated 10:00");
+    expect(popover.textContent).toContain("Good Service");
+    expect(document.activeElement).toBe(refreshBtn);
+
+    control.update(null);
+    expect(root.hidden).toBe(true);
+    expect(popover.hidden).toBe(true);
+
+    // The next answer shows only the pill.
+    control.update(answer(10, 11));
+    expect(root.hidden).toBe(false);
+    expect(popover.hidden).toBe(true);
+  });
+
+  it("opens one box at a time, and returns a lost focus to TfL's pill alone", () => {
+    const { host, control, toggleBtn, popover } = mountControl();
+    control.update(buildTflStatusSnapshot([]));
+    const find = (part: string) =>
+      host.querySelector<HTMLElement>(`.coverage-badge__${part}`)!;
+    const pressEscape = () =>
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+
+    toggleBtn.click();
+    find("toggle").click();
+    expect(popover.hidden).toBe(true);
+    expect(find("popover").hidden).toBe(false);
+    pressEscape();
+    expect(find("popover").hidden).toBe(true);
+    expect(document.activeElement).toBe(document.body);
+
+    find("toggle").click();
+    toggleBtn.click();
+    expect(find("popover").hidden).toBe(true);
+    expect(popover.hidden).toBe(false);
+    pressEscape();
+    expect(popover.hidden).toBe(true);
+    expect(document.activeElement).toBe(toggleBtn);
   });
 });

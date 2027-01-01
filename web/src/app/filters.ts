@@ -27,6 +27,7 @@ import {
   type RentBedroomBand,
   type WeekdayTrip,
 } from "../worker/types";
+import type { LooserLimitFinder } from "./looserLimits";
 import type { MapTotals } from "./mapTotals";
 import type { MapView } from "./mapView";
 import type { SavedFlats } from "./savedFlats";
@@ -82,6 +83,9 @@ export interface FiltersNeeds {
     | "lacksFigures"
     | "totalsDrawn"
   >;
+  readonly looserLimits: LooserLimitFinder;
+  /** Loosen a limit, with the same effects as its own control. */
+  readonly loosen: NonNullable<ControlPanelHandlers["onLoosen"]>;
   readonly updateMapKey: MapKey["update"];
   readonly acceptWorkplace: (pin: PinInput) => boolean;
   readonly searchForPlace: (kind: AddedPlace) => void;
@@ -109,6 +113,8 @@ export function createFilters({
   flyTo,
   savedFlats,
   totals,
+  looserLimits,
+  loosen,
   updateMapKey,
   acceptWorkplace,
   searchForPlace,
@@ -293,6 +299,7 @@ export function createFilters({
     onStartAddPlace: () => searchForPlace("trip"),
     onStartSetHome: () => searchForPlace("home"),
     onHomeChange: setHome,
+    onLoosen: loosen,
     onAreaLimitsChange: (areaLimits: AreaLimits) => {
       setState({ areaLimits });
       refreshVisualLayers();
@@ -331,7 +338,14 @@ export function createFilters({
     const loading =
       state.loading || totals.areasPending() || totals.awaitsExtras();
     const view = { ...state, loading };
-    controlPanel.update(view, summary, savedFlats.store);
+    looserLimits.update(
+      !loading &&
+        state.cells.length > 0 &&
+        summary.reachableHexes === 0 &&
+        totals.drawnMode === state.mode,
+    );
+    const looser = looserLimits.latest;
+    controlPanel.update(view, summary, savedFlats.store, looser);
     updateMapKey(view, summary, totals);
   }
 

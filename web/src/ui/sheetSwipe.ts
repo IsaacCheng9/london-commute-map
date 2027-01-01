@@ -65,19 +65,6 @@ function isShown(element: HTMLElement): boolean {
   return getComputedStyle(element).display !== "none";
 }
 
-function findTouchById(
-  touches: TouchList,
-  identifier: number,
-): Touch | undefined {
-  for (let i = 0; i < touches.length; i += 1) {
-    const touch = touches.item(i);
-    if (touch && touch.identifier === identifier) {
-      return touch;
-    }
-  }
-  return undefined;
-}
-
 /** Create the handle that shows a sheet can be dragged and also resizes it. */
 export function createSheetHandle(className: string): HTMLButtonElement {
   const handle = document.createElement("button");
@@ -93,9 +80,8 @@ export function createSheetHandle(className: string): HTMLButtonElement {
 
 /**
  * Let a mobile bottom sheet be dragged up to a taller height, back down, and
- * then away. CSS sets both heights, so this only measures them. Supports
- * PointerEvent browsers with an overscroll touch guard as well as touch-event
- * fallback environments.
+ * then away. CSS sets both heights, so this only measures them. Pointer events
+ * move it, and a touch listener stops the browser from scrolling instead.
  */
 export function attachSheetSwipeDismiss(
   options: SheetSwipeDismissOptions,
@@ -108,7 +94,6 @@ export function attachSheetSwipeDismiss(
     isActive,
     onDismiss,
   } = options;
-  const usePointerEvents = "PointerEvent" in window;
   let activeDrag: ActiveSheetDrag | null = null;
   /** Whether the last press moved the sheet, so its click must not as well. */
   let dragged = false;
@@ -179,9 +164,6 @@ export function attachSheetSwipeDismiss(
     window.removeEventListener("pointermove", handleWindowPointerMove);
     window.removeEventListener("pointerup", handleWindowPointerUp);
     window.removeEventListener("pointercancel", handleWindowPointerCancel);
-    window.removeEventListener("touchmove", handleWindowTouchMove);
-    window.removeEventListener("touchend", handleWindowTouchEnd);
-    window.removeEventListener("touchcancel", handleWindowTouchCancel);
   };
 
   const clearDrag = (): void => {
@@ -207,10 +189,10 @@ export function attachSheetSwipeDismiss(
     pointerId: number,
     clientX: number,
     clientY: number,
-  ): boolean => {
+  ): void => {
     const drag = activeDrag;
     if (!drag || drag.pointerId !== pointerId) {
-      return false;
+      return;
     }
     const dx = clientX - drag.startX;
     const dy = clientY - drag.startY;
@@ -219,12 +201,12 @@ export function attachSheetSwipeDismiss(
       if (Math.abs(dx) >= DRAG_ABORT_X_PX && Math.abs(dx) > Math.abs(dy)) {
         clearDrag();
         runHeldRedraw();
-        return false;
+        return;
       }
       if (dy !== 0 && !movesSheet(drag, dy)) {
         clearDrag();
         runHeldRedraw();
-        return false;
+        return;
       }
       if (Math.abs(dy) >= DRAG_LOCK_PX) {
         drag.heights ??= measureHeights();
@@ -234,7 +216,7 @@ export function attachSheetSwipeDismiss(
     }
 
     if (!drag.lockedVertical || !drag.heights) {
-      return false;
+      return;
     }
 
     // Follow the finger between the two heights, then slide off the screen.
@@ -243,7 +225,6 @@ export function attachSheetSwipeDismiss(
     const slide = Math.min(DRAG_MAX_Y, Math.max(0, low - height));
     sheetEl.style.maxHeight = `${Math.min(tall, Math.max(low, height))}px`;
     sheetEl.style.transform = slide > 0 ? `translateY(${slide}px)` : "";
-    return true;
   };
 
   const finishDrag = (
@@ -290,45 +271,6 @@ export function attachSheetSwipeDismiss(
     finishDrag(event.pointerId, event.clientY, true);
   };
 
-  const handleWindowTouchMove = (event: TouchEvent): void => {
-    const drag = activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findTouchById(event.touches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    const locked = updateDrag(touch.identifier, touch.clientX, touch.clientY);
-    if (locked && event.cancelable) {
-      event.preventDefault();
-    }
-  };
-
-  const handleWindowTouchEnd = (event: TouchEvent): void => {
-    const drag = activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findTouchById(event.changedTouches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    finishDrag(touch.identifier, touch.clientY, false);
-  };
-
-  const handleWindowTouchCancel = (event: TouchEvent): void => {
-    const drag = activeDrag;
-    if (!drag) {
-      return;
-    }
-    const touch = findTouchById(event.changedTouches, drag.pointerId);
-    if (!touch) {
-      return;
-    }
-    finishDrag(touch.identifier, touch.clientY, true);
-  };
-
   const startDrag = (
     target: EventTarget | null,
     pointerId: number,
@@ -351,17 +293,9 @@ export function attachSheetSwipeDismiss(
       startTime: performance.now(),
       lockedVertical: false,
     };
-    if (usePointerEvents) {
-      window.addEventListener("pointermove", handleWindowPointerMove);
-      window.addEventListener("pointerup", handleWindowPointerUp);
-      window.addEventListener("pointercancel", handleWindowPointerCancel);
-    } else {
-      window.addEventListener("touchmove", handleWindowTouchMove, {
-        passive: false,
-      });
-      window.addEventListener("touchend", handleWindowTouchEnd);
-      window.addEventListener("touchcancel", handleWindowTouchCancel);
-    }
+    window.addEventListener("pointermove", handleWindowPointerMove);
+    window.addEventListener("pointerup", handleWindowPointerUp);
+    window.addEventListener("pointercancel", handleWindowPointerCancel);
   };
 
   const handleSheetPointerDown = (event: PointerEvent): void => {
@@ -369,17 +303,6 @@ export function attachSheetSwipeDismiss(
       return;
     }
     startDrag(event.target, event.pointerId, event.clientX, event.clientY);
-  };
-
-  const handleSheetTouchStart = (event: TouchEvent): void => {
-    if (event.touches.length !== 1) {
-      return;
-    }
-    const touch = event.touches.item(0);
-    if (!touch) {
-      return;
-    }
-    startDrag(event.target, touch.identifier, touch.clientX, touch.clientY);
   };
 
   const handleSheetTouchMoveGuard = (event: TouchEvent): void => {
@@ -413,16 +336,10 @@ export function attachSheetSwipeDismiss(
   sheetEl.addEventListener("click", ignoreDragClick, true);
   handleEl.addEventListener("click", handleClick);
 
-  if (usePointerEvents) {
-    sheetEl.addEventListener("pointerdown", handleSheetPointerDown);
-    sheetEl.addEventListener("touchmove", handleSheetTouchMoveGuard, {
-      passive: false,
-    });
-  } else {
-    sheetEl.addEventListener("touchstart", handleSheetTouchStart, {
-      passive: true,
-    });
-  }
+  sheetEl.addEventListener("pointerdown", handleSheetPointerDown);
+  sheetEl.addEventListener("touchmove", handleSheetTouchMoveGuard, {
+    passive: false,
+  });
 
   return {
     clearDrag: abortDrag,
@@ -440,12 +357,8 @@ export function attachSheetSwipeDismiss(
       abortDrag();
       sheetEl.removeEventListener("click", ignoreDragClick, true);
       handleEl.removeEventListener("click", handleClick);
-      if (usePointerEvents) {
-        sheetEl.removeEventListener("pointerdown", handleSheetPointerDown);
-        sheetEl.removeEventListener("touchmove", handleSheetTouchMoveGuard);
-      } else {
-        sheetEl.removeEventListener("touchstart", handleSheetTouchStart);
-      }
+      sheetEl.removeEventListener("pointerdown", handleSheetPointerDown);
+      sheetEl.removeEventListener("touchmove", handleSheetTouchMoveGuard);
     },
   };
 }

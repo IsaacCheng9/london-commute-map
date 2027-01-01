@@ -162,7 +162,7 @@ To add the feed to a whole snapshot, pass `--rail-gtfs <zip>` to `snapshot build
 - checks each download against its published checksum, which it must have, and rejects feeds that are far too large, take over five minutes to arrive, or have too few trains
 - sends `GITHUB_TOKEN`, if set, when it asks GitHub for the list of releases, because GitHub limits anonymous requests from shared addresses
 - tries the three newest releases, then the last good copy in `--rail-gtfs-cache <zip>`, and otherwise stops without publishing
-- considers only weekdays and Saturdays with at least 95% of the trains on the feed's busiest one, both across the map and within London (counting Saturday afternoons and late evenings separately), then applies its usual checks on TfL lines. It rejects `--weekday` and `--saturday` dates that fall short
+- considers only weekdays and Saturdays with at least 95% of the trains on the feed's busiest one, both across the map and within London (counting Saturday afternoons and late evenings separately), then applies its usual checks on TfL lines. It rejects `--weekday` and `--saturday` dates that fall short.
 - never copies the feed to R2
 
 Trains bring many more areas within reach, most of them outside London. The weekly refresh builds rents, crime and neighbourhood data for whatever the new timetable reaches. If one of those fails and it keeps the live copy, areas missing from that copy have no figures until the next refresh that works.
@@ -335,8 +335,8 @@ Each hexagon also records the number of sales and the latest sale date (days sin
 }
 ```
 
-- London boroughs are matched by ONS code, then by name, and other councils by code. They are stored under the names `neighbourhood.bin` uses, so the website needs `--neighbourhood-onspd` data to show them
-- A council missing the newest month, or the same month one or five years earlier, is left out. ONS doesn't publish the City of London
+- London boroughs are matched by ONS code, then by name, and other councils by code. They are stored under the names `neighbourhood.bin` uses, so the website needs `--neighbourhood-onspd` data to show them.
+- A council missing the newest month, or the same month one or five years earlier, is left out. ONS doesn't publish the City of London.
 - Fewer than 25 London boroughs counts as a failed download, because the file's layout has probably changed
 
 ## Street Crime
@@ -363,11 +363,11 @@ uv run commute-etl crime build \
 
 Forces outside London follow the areas in the map rather than a fixed list:
 
-- **Which forces:** the three newest files show which force records most crime in each district, so one poor or unreadable file doesn't hide a force. A force is used if any of its crimes there fall in an area on the map
-- **One force per district:** neighbouring forces record a few crimes in each other's districts, so only a district's own force counts. If that force publishes nothing, the district has no figure instead of a very low one, though an area with no recorded crime can still show the figure of a neighbouring district within 1 km
-- **Missing months:** a month with less than half a force's usual number of crimes is left out, and the rest are scaled up to a full year. A force with less than three quarters of the months is left out, with a warning in the log
-- **Comparison:** the percentile always compares with London's own figures, inside and outside it, so a town's figures never count towards it. Percentiles can still move by a point when the map gains areas in or right beside London
-- **Edge of London:** an area with crimes recorded in a London LSOA uses London's figures only. An area with no recorded crime uses the nearest LSOA, on either side of the boundary
+- **Which forces:** the three newest files show which force records most crime in each district, so one poor or unreadable file doesn't hide a force. A force is used if any of its crimes there fall in an area on the map.
+- **One force per district:** neighbouring forces record a few crimes in each other's districts, so only a district's own force counts. If that force publishes nothing, the district has no figure instead of a very low one, though an area with no recorded crime can still show the figure of a neighbouring district within 1 km.
+- **Missing months:** a month with less than half a force's usual number of crimes is left out, and the rest are scaled up to a full year. A force with less than three quarters of the months is left out, with a warning in the log.
+- **Comparison:** the percentile always compares with London's own figures, inside and outside it, so a town's figures never count towards it. Percentiles can still move by a point when the map gains areas in or right beside London.
+- **Edge of London:** an area with crimes recorded in a London LSOA uses London's figures only. An area with no recorded crime uses the nearest LSOA, on either side of the boundary.
 
 ## Neighbourhood Data
 
@@ -407,9 +407,9 @@ uv run commute-etl neighbourhood build \
 2. **3 `u8` from version 2:** minutes to the nearest Good or better school, GP and hospital
 3. **8 `u8` from version 3:** minutes to the nearest Good or better primary, Good or better secondary, Outstanding school, Outstanding primary, Outstanding secondary, Expected standard or better school, Expected or better primary, and Expected or better secondary
 4. **2 `u8` from version 4:** typical noise in decibels and the percentage of land at risk of flooding
-5. **1 `u8` from version 5:** minutes to the nearest convenience store. Before this, the supermarket figure was for the nearest shop tagged `shop=supermarket`, whatever its size
+5. **1 `u8` from version 5:** minutes to the nearest convenience store. Before this, the supermarket figure was for the nearest shop tagged `shop=supermarket`, whatever its size.
 6. **2 `u8` from version 6:** percentages of homes and businesses that can get broadband of 100 Mbps or faster, and of 30 Mbps or faster
-7. **3 `u16` from version 7:** counts of pubs and bars, restaurants, and cafés within a 15-minute walk. `65535` means no data, and `0` means there are none
+7. **3 `u16` from version 7:** counts of pubs and bars, restaurants, and cafés within a 15-minute walk. `65535` means no data, and `0` means there are none.
 8. **1 `u8` from version 8:** percentage of the land within a 15-minute walk that is public green space
 
 In the one-byte columns, `255` means no data. For schools and hospitals it means none within 5 km, unless the whole column is `255`, which means the source couldn't answer. For GPs it can also mean that only an unconfirmed branch surgery is nearby. The website says that no hospital is near only if `sources.neighbourhood` in `manifest.json` lists `NHS`, because older files missed some.
@@ -441,9 +441,9 @@ Versions 1 and 2 only name the nearest place. They have a `u16` column for each 
 
 OpenStreetMap tags many small shops as supermarkets, so `shop_kind` in [`neighbourhood.py`](src/commute_etl/neighbourhood.py) goes by the chain. For example, a Tesco Superstore is a supermarket, and a Tesco Express is a convenience store however it is tagged.
 
-- **Supermarket:** Tesco, Sainsbury's, Asda, Morrisons, Aldi, Lidl, Waitrose, M&S food shops, Whole Foods Market, Iceland and The Food Warehouse, when tagged `shop=supermarket`. The last two also count as `shop=frozen_food`, and an M&S department store counts if a tag says that it sells food
+- **Supermarket:** Tesco, Sainsbury's, Asda, Morrisons, Aldi, Lidl, Waitrose, M&S food shops, Whole Foods Market, Iceland and The Food Warehouse, when tagged `shop=supermarket`. The last two also count as `shop=frozen_food`, and an M&S department store counts if a tag says that it sells food.
 - **Convenience store:** everything tagged `shop=convenience`, those chains' small shops (such as Sainsbury's Local, Morrisons Daily and Little Waitrose), and every other `shop=supermarket`, such as Co-op, Budgens and independent shops
-- **Neither:** wholesalers such as Costco, other frozen food shops such as Farmfoods, and closed shops. A shop is closed if it is tagged `disused:shop=yes`, or has a `disused:shop` or `was:shop` tag but no `shop` tag. Beside a `shop` tag, any other value names what was there before
+- **Neither:** wholesalers such as Costco, other frozen food shops such as Farmfoods, and closed shops. A shop is closed if it is tagged `disused:shop=yes`, or has a `disused:shop` or `was:shop` tag but no `shop` tag. Beside a `shop` tag, any other value names what was there before.
 
 The chain is read from `brand`, or from `name` and then `operator` if there is no brand. The words that mark a small shop or one that sells food can also be in `branch` or `alt_name`. Aldi Local counts as a supermarket on purpose, as it still suits a weekly shop. To add a chain or one of its small shops, edit `_MAJOR_SUPERMARKETS`.
 
@@ -468,9 +468,9 @@ OpenStreetMap misses some, and more restaurants and cafés than pubs. In Decembe
 The [counts of pubs, restaurants and cafés](#pubs-restaurants-and-cafés) reach 930 metres instead. The two differ only by rounding: walking times are whole minutes, so 15 minutes takes in anything up to 15½.
 
 - **Counted:** parks, commons, nature reserves, recreation grounds and village greens, and gardens tagged as open
-- **Counted within about 75 to 100 metres of a public path:** woods, heath, scrub and grassland, because most of those outside London are private and the map seldom says so. The path marks a square of points, which reaches furthest at its corners, and the 5-metre comparison above used the same square
+- **Counted within about 75 to 100 metres of a public path:** woods, heath, scrub and grassland, because most of those outside London are private and the map seldom says so. The path marks a square of points, which reaches furthest at its corners, and the 5-metre comparison above used the same square.
 - **Left out:** farmland and meadows, golf courses, schools, sports centres, cemeteries, grass beside roads and flats, and land tagged as private or for customers, such as Kew Gardens
-- **Water, the sea and tidal mud** count as neither green space nor land, so the Thames doesn't lower the figure. From Canvey eastwards the street map draws the estuary only as a coastline, so everything on the seaward side of that line counts as sea
+- **Water, the sea and tidal mud** count as neither green space nor land, so the Thames doesn't lower the figure. From Canvey eastwards the street map draws the estuary only as a coastline, so everything on the seaward side of that line counts as sea.
 
 Around commuter towns, a low figure doesn't mean built-up: of the areas outside London at 5% or less, over half have farmland or meadow on at least 30% of the land nearby. Large woods with few mapped paths also read low, as does Windsor Great Park, which is mapped only as a protected area.
 
@@ -480,9 +480,9 @@ Around commuter towns, a low figure doesn't mean built-up: of the areas outside 
 
 Each source is read for the areas on the map plus 5 km around them, so a wider map needs no other setting:
 
-- **Council:** the name comes from the council tax table, matched by the ONS code of the nearest postcode. It can be a borough, city or district, such as `Guildford`
-- **Council tax:** the Band D figure covers the whole bill: the council, any county, police and fire service, and the average parish charge. A home's own parish can charge more or less than the average
-- **Parks, shops, gyms and green space:** these only cover the street map given to `--osm-path`, which also confirms branch GP surgeries. Areas beyond it measure to the nearest place inside it, so give it a street map that covers the whole map
+- **Council:** the name comes from the council tax table, matched by the ONS code of the nearest postcode. It can be a borough, city or district, such as `Guildford`.
+- **Council tax:** the Band D figure covers the whole bill: the council, any county, police and fire service, and the average parish charge. A home's own parish can charge more or less than the average.
+- **Parks, shops, gyms and green space:** these only cover the street map given to `--osm-path`, which also confirms branch GP surgeries. Areas beyond it measure to the nearest place inside it, so give it a street map that covers the whole map.
 
 ### Noise and Flood Risk
 
@@ -520,7 +520,7 @@ Ofsted only lists an ungraded inspection beside a grade when the inspection came
 
 - `Standards maintained` keeps an existing Outstanding grade
 - `Some aspects not as strong` cancels it
-- `Standards maintained` with no grade in the file doesn't count, because it could describe a Good school. This leaves out some schools whose Outstanding grade is from before September 2019
+- `Standards maintained` with no grade in the file doesn't count, because it could describe a Good school. This leaves out some schools whose Outstanding grade is from before September 2019.
 
 Expected standard or better counts every Good or better school, plus schools whose `Curriculum and teaching` grade is `Expected standard`. Ofsted says [old and new grades can't be compared](https://www.gov.uk/guidance/understanding-ofsted-report-cards-and-grades), so this is the map's own rule for older judgements:
 
@@ -531,7 +531,7 @@ Expected standard or better counts every Good or better school, plus schools who
 Types follow the `Ofsted phase` column:
 
 - Infant, junior and first schools are primary, and middle schools follow the phase Ofsted gives them
-- All-through schools count as both primary and secondary. Ofsted files them under Secondary, so `Statutory lowest age` (7 or under) identifies them
+- All-through schools count as both primary and secondary. Ofsted files them under Secondary, so `Statutory lowest age` (7 or under) identifies them.
 - Nursery schools, and sixth forms that start at 16, only count towards any type
 - Special schools and alternative provision, such as pupil referral units and hospital schools, don't count at all, because children are usually placed there by a council or another school
 - Files without both the phase and `Statutory lowest age` columns still build, with the primary and secondary columns left blank and every school counted

@@ -13,13 +13,13 @@ To run it, follow [Run It Locally](../README.md#run-it-locally) in the main READ
 | [`src/main.ts`](src/main.ts) | Creates the parts below and connects them |
 | `src/app/` | What the app does: one file for each job, such as opening an area (`areaDetails.ts`), working out the map's times (`mapTimes.ts`) or deciding which panels are open (`sheets.ts`). They share the state in `store.ts` |
 | `src/ui/` | What people see: panels, sections and wording, plus the fares and other typed-in figures |
-| `src/map/` | Drawing the map, its colours, the routes and the area limits. `hexTiles.ts` cuts the areas into map tiles in a worker, each when the map asks for it, as MapLibre would keep a copy of every area at every zoom. `areaAspects.ts` compares areas on things such as noise and green space, `aspectScales.ts` gives each one its colours, `areaDescription.ts` turns what stands out into a sentence, and `whatMatters.ts` ranks areas by the ones someone picks |
+| `src/map/` | Drawing the map, its colours, the routes and the area limits. `hexTiles.ts` cuts the areas into map tiles in a worker, each when the map asks for it, as MapLibre would keep a copy of every area at every zoom. `areaAspects.ts` compares areas on things such as noise and green space, `aspectScales.ts` gives each one its colours, `areaDescription.ts` turns what stands out into a sentence, `whatMatters.ts` ranks areas by the ones someone picks, and `similarAreas.ts` finds places much like an area for less |
 | `src/state/` | The settings, links, and what the browser stores |
 | `src/worker/` | Loading the data and running the engine, away from the page |
 | `tests/` | Vitest tests |
 | `bench/` | [Speed checks](#speed-checks) |
 
-Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. Files that end in `.tsx` are drawn with [React](https://react.dev): the area details, the comparison, Top areas, the map's key, the search box, the dialogs and the filters. Their components turn the latest settings and results into the page, and keep no copy of them. React changes only what differs, and so keeps focus and open boxes. In windows at least 1,280 pixels wide, `ui/expandButton.tsx` lets a panel grow over most of the map: the area details then open every section in two or three columns, and `Top areas` sets its best five side by side in the comparison's own table, until they shrink again. The phone's top bar, the live TfL status and the notices on the map still draw themselves.
+Most files in `src/app/` export a `create…` function that lists what it needs from the others. `main.ts` passes those in, so the running parts never import each other. The other files are small helpers, and `store.ts`, which holds the shared settings and results. Files that end in `.tsx` are drawn with [React](https://react.dev): the area details, the comparison, Top areas, the map's key, the live TfL status and notices on the map, the search box, the dialogs, the filters, the phone's top bar and the map picker's banner. Their components turn the latest settings and results into the page, and keep no copy of them. React changes only what differs, and so keeps focus and open boxes. In windows at least 1,280 pixels wide, `ui/expandButton.tsx` lets a panel grow over most of the map: the area details then open every section in two or three columns, and `Top areas` sets its best five side by side in the comparison's own table, until they shrink again.
 
 The filters, in `src/ui/filters/`, have a file for each section, and `controlPanel.tsx` puts them together. To add a setting under More options, add two things to its group's file, such as `trains.tsx`: an entry that says when it counts as changed and how to describe it, and its control. That covers the drawing. A new setting also needs its starting value in `state/appState.ts`, its place in links in `state/urlState.ts` and `URL_SYNCED_KEYS` in `app/store.ts`, its handler's type in `ui/filters/view.ts`, and what happens when it changes in `app/filters.ts` and `app/settings.ts`. One that changes travel times must also reach the router, usually through `app/routeRequest.ts`. `fields.tsx` has the sliders, menus, tick boxes and text boxes to build it from.
 
@@ -246,7 +246,18 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 ### Totals for Every Area
 
-`Max total cost`, the `Total cost` colour, the `Total cost` ranking and the chart use the same total as area details. The map works them out only while one of these is in use. It finds the route behind every area in one go and prices each different route once, so changing the days, railcard or bedrooms finds no new routes. An area where any part isn't known has no total. The limit hides it, the colour marks it `Total not known`, and the ranking and chart leave it out.
+`Max total cost`, the `Total cost` colour, the `Total cost` ranking and the chart use the same total as area details. The map works them out only while one of these is in use, and [similar areas](#similar-but-cheaper) once for each change of settings, without showing them on the map. It finds the route behind every area in one go and prices each different route once, so changing the days, railcard or bedrooms finds no new routes. An area where any part isn't known has no total. The limit hides it, the colour marks it `Total not known`, and the ranking and chart leave it out.
+
+### Similar but Cheaper
+
+Area details list up to three places that save at least £50 a month, such as `Near New Malden`, 5 minutes quicker for £70 less. Savings compare monthly totals, or rents alone where the total isn't known, and say so. The limits below are in [`similarAreas.ts`](src/map/similarAreas.ts), chosen from the data of December 2026.
+
+- A similar place can be better, but at most 5 minutes slower, 2 dB noisier and a tenth higher for crime. It has at least four fifths of the green space, or is within 2 percentage points. It also has to fit the filters.
+- A place without one of these figures is never listed, and an area without one says that too little is known to compare.
+- At least three hexagons around a station must match and save as much, so that one just inside a cheaper borough doesn't count.
+- Rents are the same across a borough or district, so each rent is listed once. The first two are the biggest savings. The third is the nearest of the rest, because the biggest savings are much the same places from everywhere.
+- It starts after the area's other figures have arrived, because pricing every area for the first time takes the engine about 0.6 seconds, or 1.2 with two workplaces. It pauses between searches to answer clicks, though one search can take about 0.5 seconds.
+- The demo leaves this out, as it has no noise figures.
 
 ### Rents and Sold Prices
 
@@ -288,12 +299,14 @@ TfL usually changes fares each March, and a [weekly check](../docs/hosting.md#6-
 
 - `More options` counts the settings that differ from the defaults, such as `2 changed`, so that a link or saved search never hides one.
 - The limits on cost, schools, parks, air, rent and crime all fade an area on the map and remove it from the count, `Top areas` and its exports. An area without a figure for a limit is hidden too.
+- When nothing fits, the filters offer up to three single changes that would bring areas back, such as `10 more minutes: 16 areas`, and `Top areas` offers them instead while it is open. Each goes only as far as is worthwhile: `findLooserLimits.ts` picks the step that adds the most areas for its size, and counts no more than ten, as that is enough to choose from. It leaves out going far for very little, such as `65 more minutes` for one area. The page already holds every figure for this. If no single change is enough, it names the two limits that most often hide an area together.
+- A looser limit on changes needs new routes, so the engine tries one more change in the background, once for each map and again if total costs change. There is no offer for a longer trip to the station, because it hardly ever helps.
 - A limit that the data can't answer is shown as unavailable and isn't applied. It stays in the link in case a later visit can use it.
 - There is no choice for the WHO nitrogen dioxide guideline, because few areas meet it and none are near the centre.
 
 ### Area Details and the Map's Card
 
-- The answer comes first: the time on a typical and a bad day, the monthly cost, and whether the area fits your limits or how far over it is. It also says if a commute needs a drive, including the shorter of two. A last sentence says what stands out against the rest of the map, such as `A park close by, but a long walk to a gym`, and is left out if nothing does. It leaves out the park where it already mentions green space. The comparison leaves it out too, because its columns are too narrow. Everything else is in `Commute`, `Monthly cost`, `Neighbourhood` and `Quick Trips`, which say their main figure while closed.
+- The answer comes first: the time on a typical and a bad day, the monthly cost, and whether the area fits your limits or how far over it is. It also says if a commute needs a drive, including the shorter of two. A last sentence says what stands out against the rest of the map, such as `A park close by, but a long walk to a gym`, and is left out if nothing does. It leaves out the park where it already mentions green space. The comparison leaves it out too, because its columns are too narrow. Everything else is in `Commute`, `Monthly cost`, `Neighbourhood`, `Quick Trips` and `Similar but cheaper`, which say their main figure while closed.
 - If the worker is busy, an area opens with the figures already on the map and says `Loading…` for the rest.
 - The map's card tells first-time visitors to choose an area. Once they have, it counts the areas that fit the limits instead.
 - A printed page opens every section and leaves out the buttons.

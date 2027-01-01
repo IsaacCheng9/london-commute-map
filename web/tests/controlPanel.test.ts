@@ -141,21 +141,6 @@ function extractMobileMediaBlocks(css: string): string {
   return blocks.join(" ");
 }
 
-function withNoPointerEvents(fn: () => void): void {
-  const originalDescriptor = Object.getOwnPropertyDescriptor(
-    window,
-    "PointerEvent",
-  );
-  Reflect.deleteProperty(window, "PointerEvent");
-  try {
-    fn();
-  } finally {
-    if (originalDescriptor) {
-      Object.defineProperty(window, "PointerEvent", originalDescriptor);
-    }
-  }
-}
-
 function mountPanel(overrides: Partial<AppState> = {}) {
   const container = document.createElement("aside");
   document.body.appendChild(container);
@@ -577,7 +562,7 @@ describe("ControlPanel mobile bottom sheet", () => {
     bodyEl.scrollTop = 0;
     heading.dispatchEvent(pointerEvent("pointerdown", { clientY: 300 }));
 
-    const downwardAtTop = dispatchTouch(bodyEl, "touchmove", { clientY: 312 });
+    const downwardAtTop = dispatchTouch(bodyEl, "touchmove", { clientY: 303 });
     expect(downwardAtTop.defaultPrevented).toBe(true);
 
     const upwardAtTop = dispatchTouch(bodyEl, "touchmove", { clientY: 288 });
@@ -638,84 +623,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
   });
 
-  it("falls back cleanly to touch events when PointerEvent is unavailable", () => {
-    withNoPointerEvents(() => {
-      const { container, handlers, toggleBtn } = createPanel({
-        mobileSheetExpanded: false,
-      });
-
-      dispatchTouch(toggleBtn, "touchstart", { clientY: 780 });
-      dispatchTouch(window, "touchmove", { clientY: 730 });
-      expect(container.classList.contains("is-dragging")).toBe(true);
-      expect(container.style.transform).toBe("translateY(-50px)");
-
-      dispatchTouch(window, "touchend", { clientY: 730 });
-      expect(container.classList.contains("is-dragging")).toBe(false);
-      expect(container.style.transform).toBe("");
-      expect(handlers.onToggleMobileSheet).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("cancels a touch-fallback drag cleanly on touchcancel and suppresses trailing click", () => {
-    withNoPointerEvents(() => {
-      const { container, handlers, toggleBtn } = createPanel({
-        mobileSheetExpanded: false,
-      });
-
-      dispatchTouch(toggleBtn, "touchstart", { clientY: 780 });
-      dispatchTouch(window, "touchmove", { clientY: 730 });
-      expect(container.classList.contains("is-dragging")).toBe(true);
-      expect(container.style.transform).toBe("translateY(-50px)");
-
-      dispatchTouch(window, "touchcancel", { clientY: 730 });
-      expect(container.classList.contains("is-dragging")).toBe(false);
-      expect(container.style.transform).toBe("");
-      expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
-
-      toggleBtn.click();
-      expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
-    });
-  });
-
-  it("supports touch-fallback body swipe-down at scrollTop 0 and ignores interactive controls", () => {
-    withNoPointerEvents(() => {
-      const { container, handlers, bodyEl } = createPanel({
-        mobileSheetExpanded: true,
-      });
-
-      const cutoffSlider = container.querySelector<HTMLInputElement>(
-        "#cutoff-slider",
-      )!;
-      const timeSelect = container.querySelector<HTMLSelectElement>(
-        "#commute-time-select",
-      )!;
-      const hubButton = container.querySelector<HTMLButtonElement>(".hub-chip")!;
-
-      for (const target of [cutoffSlider, timeSelect, hubButton]) {
-        dispatchTouch(target, "touchstart", { clientY: 300 });
-        dispatchTouch(window, "touchmove", { clientY: 380 });
-        dispatchTouch(window, "touchend", { clientY: 380 });
-      }
-      expect(container.classList.contains("is-dragging")).toBe(false);
-      expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
-
-      bodyEl.scrollTop = 0;
-      const heading = bodyEl.querySelector<HTMLElement>(
-        ".panel-section__title",
-      )!;
-      dispatchTouch(heading, "touchstart", { clientY: 300 });
-      const moveEvent = dispatchTouch(window, "touchmove", { clientY: 360 });
-      expect(moveEvent.defaultPrevented).toBe(true);
-      expect(container.classList.contains("is-dragging")).toBe(true);
-      expect(container.style.transform).toBe("translateY(60px)");
-
-      dispatchTouch(window, "touchend", { clientY: 360 });
-      expect(container.classList.contains("is-dragging")).toBe(false);
-      expect(container.style.transform).toBe("");
-      expect(handlers.onToggleMobileSheet).toHaveBeenCalledTimes(1);
-    });
-  });
-
   it("arms toggle click suppression on pointer lift after a held horizontal abort", () => {
     vi.useFakeTimers();
     const { container, handlers, toggleBtn } = createPanel({
@@ -758,28 +665,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     // Lifting after the external flip must not invert the toggle.
     window.dispatchEvent(pointerEvent("pointerup", { clientY: 320 }));
     expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
-  });
-
-  it("prevents native overscroll immediately on a 3px downward body touchmove in touch-fallback mode", () => {
-    withNoPointerEvents(() => {
-      const { container, bodyEl } = createPanel({
-        mobileSheetExpanded: true,
-      });
-
-      bodyEl.scrollTop = 0;
-      const heading = bodyEl.querySelector<HTMLElement>(
-        ".panel-section__title",
-      )!;
-      dispatchTouch(heading, "touchstart", { clientY: 300 });
-
-      const smallDownwardMove = dispatchTouch(window, "touchmove", {
-        clientY: 303,
-      });
-      expect(smallDownwardMove.defaultPrevented).toBe(true);
-      expect(container.classList.contains("is-dragging")).toBe(false);
-
-      dispatchTouch(window, "touchend", { clientY: 303 });
-    });
   });
 
   it("keeps mobile floating top search, compact Filters header, and desktop search re-attachment cleanly styled", async () => {
@@ -985,28 +870,6 @@ describe("ControlPanel mobile bottom sheet", () => {
     }
 
     expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
-  });
-
-  it("ignores a multi-touch start on the toggle bar in touch-fallback mode", () => {
-    withNoPointerEvents(() => {
-      const { container, handlers, toggleBtn } = createPanel({
-        mobileSheetExpanded: false,
-      });
-
-      dispatchTouch(toggleBtn, "touchstart", {
-        clientY: 780,
-        touches: [
-          { identifier: 7, clientX: 160, clientY: 780 },
-          { identifier: 8, clientX: 200, clientY: 780 },
-        ],
-      });
-      dispatchTouch(window, "touchmove", { clientY: 720 });
-      expect(container.classList.contains("is-dragging")).toBe(false);
-      expect(container.style.transform).toBe("");
-
-      dispatchTouch(window, "touchend", { clientY: 720 });
-      expect(handlers.onToggleMobileSheet).not.toHaveBeenCalled();
-    });
   });
 
   it("ticks any mix of ways to the station, and says how they combine", () => {

@@ -9,6 +9,7 @@ import {
   createFlat,
   type Flat,
 } from "../src/state/flats";
+import type { SimilarArea, SimilarAreas } from "../src/map/similarAreas";
 import type { LineLiveStatus } from "../src/ui/tflStatus";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import type { RidesRequest } from "../src/worker/rideTiming";
@@ -20,7 +21,7 @@ const hexB = engine.getStationHex("stratford")!;
 
 /** What arrives on its own, after the details. */
 type Facts = {
-  -readonly [K in "places" | "lastTrain" | "lineStatuses" | "people"]?: AreaDetailsView[K];
+  -readonly [K in "places" | "lastTrain" | "lineStatuses" | "people" | "backups"]?: AreaDetailsView[K];
 };
 
 /** What the map says about the limits, which each test can change. */
@@ -28,6 +29,7 @@ type Totals = {
   allowedAreas: ReadonlySet<string> | null;
   awaitsExtras: () => boolean;
   areasPending: () => boolean;
+  findTotals: () => ReturnType<AreaDetailsNeeds["totals"]["findTotals"]>;
 };
 
 const comparedAreas = {
@@ -91,6 +93,7 @@ async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
     onTravelChange: noop,
     onAddFlat: noop,
     onEditFlat: noop,
+    onOpenArea: noop,
   };
   createAreaPanel(root, actions).draw(view);
   // Let the download of how busy trains are finish.
@@ -142,7 +145,9 @@ async function open(extra: Partial<HexExplanation> = {}) {
     allowedAreas: null,
     awaitsExtras: () => false,
     areasPending: () => false,
+    findTotals: async () => null,
   };
+  const flyTo = vi.fn();
   // Accept any call to the parts that these tests leave out.
   const noop = new Proxy({}, { get: () => () => undefined });
   const flats = createSavedFlats({
@@ -161,13 +166,14 @@ async function open(extra: Partial<HexExplanation> = {}) {
     workerClient: { explainHex, commuteByTime: async () => null },
     savedFlats: flats,
     totals,
+    flyTo,
     comparedAreas,
     mapController: noop,
     areaFacts: {
       getPlaces: () => facts.places,
       getLastTrain: () => facts.lastTrain,
       getPeople: () => facts.people,
-      getBackups: () => undefined,
+      getBackups: () => facts.backups,
       loadNearestPlaces: async () => {},
     },
     phoneBar: noop,
@@ -183,6 +189,8 @@ async function open(extra: Partial<HexExplanation> = {}) {
     store,
     facts,
     totals,
+    flyTo,
+    times,
     /** Questions about trains, to answer in turn. */
     trains,
     trainLine: () => card.querySelector(".fold__frequency")?.textContent,
@@ -582,6 +590,182 @@ describe("what the area details say they show", () => {
     store.setState({ maxCutoffMins: 35 });
     details.updateDetails("limits");
     expect(details.getView()).not.toBe(before);
+  });
+
+  /** Fill in what similar areas need and the demo leaves out. */
+  function addFigures({ state, setState }: Awaited<ReturnType<typeof open>>["store"]) {
+    const figures = engine.getAreaFigures();
+    const noiseDb = new Uint8Array(figures.h3Indexes.length).fill(50);
+    setState({
+      areaFigures: { ...figures, noiseDb },
+      hasCrime: true,
+      cells: state.cells.map((cell) => ({
+        ...cell,
+        nearestStationId: cell.bestStationId,
+        nearestStationName: cell.bestStationName,
+      })),
+    });
+  }
+
+  it("finds similar areas once the card has been left alone", async () => {
+    const { card, choose, arrive, details, store, facts, totals, flyTo } =
+      await open();
+    const findTotals = vi.spyOn(totals, "findTotals");
+    const line = () =>
+      card.querySelector('[data-section="similar"] .fold__line')?.textContent;
+    const wait = () => vi.advanceTimersByTimeAsync(250);
+    store.setState({ engineSource: "wasm" });
+    choose(hexA);
+    await arrive();
+    await wait();
+    // The figures it compares can arrive after the first area opens.
+    expect([line(), findTotals.mock.calls.length]).toEqual(["Loading\u2026", 0]);
+    addFigures(store);
+    details.updateDetails("limits");
+    await wait();
+    // Finding prices would hold up the area's own figures, so those go first.
+    expect(findTotals).not.toHaveBeenCalled();
+    // Nor can it keep to limits that are still being worked out.
+    facts.backups = null;
+    totals.areasPending = () => true;
+    details.updateDetails("backups");
+    await wait();
+    expect(findTotals).not.toHaveBeenCalled();
+    totals.areasPending = () => false;
+    details.updateDetails("limits");
+    await wait();
+    expect(line()).toMatch(/^\u00a3\d+\/mo less rent near /);
+
+    // Nothing is worked out again for the same settings, or while dragging.
+    details.refreshOpenInspector();
+    await wait();
+    expect(findTotals).toHaveBeenCalledTimes(1);
+    for (const maxCutoffMins of [50, 40, 1]) {
+      store.setState({ maxCutoffMins });
+      details.updateDetails("limits");
+    }
+    expect(line()).toMatch(/less rent/);
+    await wait();
+    expect(findTotals).toHaveBeenCalledTimes(2);
+    expect(line()).toMatch(/^Nowhere similar/);
+
+    store.setState({ maxCutoffMins: 60 });
+    details.updateDetails("limits");
+    await wait();
+    const button = card.querySelector<HTMLElement>(".shortlist-row")!;
+    const { h3Index } = (details.getView()!.similar as SimilarAreas).areas[0]!;
+    const body = card.querySelector(".inspector-card__body")!;
+    body.scrollTop = 300;
+    button.focus();
+    button.click();
+    expect(body.scrollTop).toBe(0);
+    expect(store.state.selectedHexId).toBe(h3Index);
+    expect(flyTo).toHaveBeenCalledOnce();
+    expect(document.activeElement!.className).toBe("inspector-card__close");
+    await arrive();
+    expect(line()).toBe("Loading\u2026");
+
+    // The demo makes up no noise, and real data can lack a file.
+    for (const without of [
+      { hasCrime: false },
+      { hasCrime: true, areaFigures: null },
+      { ...store.state, engineSource: "demo" as const },
+    ]) {
+      store.setState(without);
+      details.refreshOpenInspector();
+      expect(line()).toBeUndefined();
+    }
+  });
+
+  it("opens a similar area while new times hide the card", async () => {
+    const { card, choose, arrive, details, store, facts, times } =
+      await open();
+    store.setState({ engineSource: "wasm" });
+    facts.backups = null;
+    addFigures(store);
+    choose(hexA);
+    await arrive();
+    await vi.advanceTimersByTimeAsync(250);
+    const button = card.querySelector<HTMLElement>(".shortlist-row")!;
+    times.isCurrent = () => false;
+    button.click();
+    expect(card.hidden).toBe(true);
+    expect(store.state.selectedHexId).not.toBe(hexA);
+
+    // Keep a keyboard user's place once the new times arrive.
+    times.isCurrent = () => true;
+    details.reopenSelected();
+    await arrive();
+    expect(card.hidden).toBe(false);
+    expect(document.activeElement!.className).toBe("inspector-card__close");
+  });
+
+  it("says how each similar area differs, and what it may save", async () => {
+    const { choose, arrive, details } = await open();
+    choose(hexA);
+    await arrive();
+    const view = details.getView()!;
+    const same = {
+      ...{ h3Index: hexB, stationName: "Hackney Central" },
+      ...{ savingGbp: 200, rentSavingGbp: 180, extraMins: 2 },
+      ...{ hasMoreGreen: false, hasLessNoise: false },
+    };
+    const read = async (changes: Partial<SimilarArea>, usesTotals = true) => {
+      const areas = [{ ...same, ...changes }];
+      const root = await redraw({ ...view, similar: { usesTotals, areas } });
+      const texts = (selector: string) =>
+        [...root.querySelectorAll(selector)].map((el) => el.textContent);
+      return [
+        ...texts(".shortlist-row__match"),
+        ...texts(".shortlist-row__saving, .shortlist-row__rent-saving"),
+      ];
+    };
+    const alike = "Similar commute, green space and noise";
+    expect(await read({})).toEqual([alike, "\u00a3200/mo less"]);
+    expect(await read({}, false)).toEqual([alike, "\u00a3200/mo less rent"]);
+    expect(
+      await read({ extraMins: -6, hasMoreGreen: true, upTo: "here" }),
+    ).toEqual([
+      "6 min quicker \u00b7 more green space \u00b7 similar noise",
+      "Up to \u00a3200/mo less",
+    ]);
+    expect(
+      await read({ extraMins: 4, hasLessNoise: true, upTo: "there" }),
+    ).toEqual([
+      "4 min slower \u00b7 less noise \u00b7 similar green space",
+      "At least \u00a3200/mo less",
+    ]);
+    // Fares can make the rent alone save much more or less.
+    for (const [rentSavingGbp, text] of [
+      [300, "rent \u00a3300 less"],
+      [20, "similar rent"],
+      [-90, "rent \u00a390 more"],
+    ] as const) {
+      expect((await read({ rentSavingGbp })).at(-1)).toBe(text);
+    }
+  });
+
+  it("drops similar areas for settings that changed meanwhile", async () => {
+    const { choose, arrive, details, store, facts, totals } = await open();
+    store.setState({ engineSource: "wasm" });
+    facts.backups = null;
+    addFigures(store);
+    let answer: () => void = () => {};
+    totals.findTotals = () =>
+      new Promise((resolve) => (answer = () => resolve(null)));
+    choose(hexA);
+    await arrive();
+    await vi.advanceTimersByTimeAsync(250);
+    const old = answer;
+    store.setState({ officeDays: 1 });
+    details.updateDetails("travel");
+    old();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(details.getView()!.similar).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(250);
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(details.getView()!.similar).toMatchObject({ usesTotals: false });
   });
 
   it("leaves out nothing that the card shows", async () => {

@@ -12,6 +12,7 @@ import { FlatsHere, Listings } from "./homes";
 import { getNeighbourhoodSection } from "./neighbourhood";
 import type { AreaActions } from "./panel";
 import { getQuickTripsSection } from "./quickTrips";
+import { getSimilarSection } from "./similar";
 
 /** Set the area against the reader's current home, if they gave one. */
 function HomeLine({
@@ -93,6 +94,7 @@ export function Card({
         </div>
         <div className="inspector-card__column">
           {draw(getQuickTripsSection(view))}
+          {draw(getSimilarSection(view, actions))}
           <Listings view={view} />
           <FlatsHere view={view} actions={actions} />
         </div>

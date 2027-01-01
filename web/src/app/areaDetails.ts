@@ -1,7 +1,9 @@
 /** Open an area, load its details, and say what they show. */
 import { cellToLatLng } from "h3-js";
+import { lacksAspect } from "../map/areaAspects";
 import { meetsOtherLimits } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
+import { findSimilarAreas, type SimilarAreas } from "../map/similarAreas";
 import {
   MAX_COMPARED_HEXES,
   cleanQuickTripName,
@@ -39,6 +41,7 @@ import type { ComparedAreas } from "./comparedAreas";
 import type { createHome } from "./home";
 import type { MapTimes } from "./mapTimes";
 import type { MapTotals } from "./mapTotals";
+import type { MapView } from "./mapView";
 import type { PeopleNearby } from "./people";
 import type { PhoneBar, PhoneChip } from "./phoneBar";
 import { withCurrentPlaces } from "./quickTrips";
@@ -52,6 +55,8 @@ import { isCompactViewport, isMobileViewport } from "./viewport";
 const EARLY_DETAILS_MS = 50;
 /** Several times what a new map takes, even on a slow phone. */
 const OLD_DETAILS_MS = 3000;
+/** Long enough that dragging a limit, or passing through, starts no search. */
+const SIMILAR_DELAY_MS = 200;
 /** Everything that an open area's details show. */
 export interface AreaDetailsView {
   readonly details: HexExplanation;
@@ -85,6 +90,8 @@ export interface AreaDetailsView {
   readonly places?: NearestPlaces;
   readonly lastTrain?: LastTrains;
   readonly people?: PeopleNearby;
+  /** Undefined while they load, and null if the data can never say. */
+  readonly similar?: SimilarAreas | "unknown" | null;
 }
 
 /** What can change in the details while the rest stays as it is. */
@@ -102,6 +109,7 @@ const PARTS = {
   places: "places",
   "last-train": "lastTrain",
   people: "people",
+  similar: "similar",
   quickTrips: "details",
 } as const satisfies Record<string, keyof AreaDetailsView>;
 export type DetailsPart = keyof typeof PARTS;
@@ -153,7 +161,11 @@ export interface AreaDetailsNeeds {
     | "getPlaces"
     | "loadNearestPlaces"
   >;
-  readonly totals: Pick<MapTotals, "allowedAreas" | "areasPending" | "awaitsExtras">;
+  readonly totals: Pick<
+    MapTotals,
+    "allowedAreas" | "areasPending" | "awaitsExtras" | "findTotals"
+  >;
+  readonly flyTo: MapView["flyTo"];
   readonly savedFlats: Pick<
     SavedFlats,
     "addFlatIn" | "getFlatsIn" | "openFlat"
@@ -186,6 +198,7 @@ export function createAreaDetails({
   comparedAreas,
   areaFacts: { getPlaces, getLastTrain, getPeople, getBackups, loadNearestPlaces },
   totals,
+  flyTo,
   savedFlats,
   phoneBar,
   onSchoolChange,
@@ -213,6 +226,11 @@ export function createAreaDetails({
   } | null = null;
   /** The open area's Scheduled times, which are missing while they load. */
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
+  /** The latest similar areas, and all that they were worked out from. */
+  let similar:
+    | { from: readonly unknown[]; areas: SimilarAreas | "unknown" }
+    | undefined;
+  let similarTimer = 0;
   /** What the card shows now, even if it is old, or null while it is hidden. */
   let view: AreaDetailsView | null = null;
   /** Runs while the card shows dimmed details from before a new map. */
@@ -236,6 +254,11 @@ export function createAreaDetails({
     onTravelChange,
     onAddFlat: savedFlats.addFlatIn,
     onEditFlat: savedFlats.openFlat,
+    onOpenArea: (h3Index) => {
+      const [lat, lng] = cellToLatLng(h3Index);
+      flyTo(lng, lat, 12);
+      void selectHex(h3Index, { focusInspectorClose: true });
+    },
   });
 
   function hideCard(): void {
@@ -342,6 +365,72 @@ export function createAreaDetails({
     return byTime?.key === getByTimeKey() ? byTime.times : undefined;
   }
 
+  /** List what decides the open area's similar areas. */
+  const getSimilarInputs = () => [
+    state.selectedHexId,
+    state.cells,
+    ...[state.mode, state.rentBedrooms, state.areaFigures, state.hasCrime],
+    ...[state.maxCutoffMins, state.maxRentGbp, state.maxCrimePer1k],
+    ...[state.officeDays, state.railcard, state.parkingGbp],
+    totals.allowedAreas,
+  ];
+
+  /** Return whether nowhere has one of the figures that similar areas need. */
+  function lacksSimilar(): boolean {
+    const { areaFigures, engineSource, hasCrime, schoolKey } = state;
+    if (engineSource === "demo") return true;
+    return (
+      areaFigures !== undefined &&
+      (!hasCrime ||
+        lacksAspect(areaFigures, "green", schoolKey) ||
+        lacksAspect(areaFigures, "quiet", schoolKey))
+    );
+  }
+
+  /**
+   * Return whether an area's own figures are still on their way. The first
+   * prices can hold the worker for a second, and would make these wait.
+   */
+  const awaitsWorker = ({ h3Index, ridesRequest }: HexExplanation): boolean =>
+    getCommuteByTime() === undefined ||
+    (ridesRequest !== undefined && getBackups(h3Index) === undefined);
+
+  /** Find similar areas once the open area's own details are on screen. */
+  async function findSimilar(): Promise<void> {
+    const { selectedHexId, areaFigures } = state;
+    // The limits are checked again once what these wait for arrives.
+    const isWaiting = totals.awaitsExtras() || totals.areasPending();
+    if (!areaFigures || isWaiting || lacksSimilar()) return;
+    if (!view || !hasCurrentDetails() || awaitsWorker(view.details)) return;
+    const from = getSimilarInputs();
+    const isNow = (inputs: readonly unknown[] = []) =>
+      getSimilarInputs().every((input, i) => input === inputs[i]);
+    if (isNow(similar?.from)) return;
+    const prices = await totals.findTotals();
+    if (prices === undefined || !isNow(from) || !hasCurrentDetails()) return;
+    const areas = findSimilarAreas(state.cells, selectedHexId!, {
+      ...state,
+      figures: areaFigures,
+      allowedAreas: totals.allowedAreas,
+      totals: prices?.totals ?? null,
+      upTo: prices?.upTo,
+    });
+    similar = { from, areas: areas ?? "unknown" };
+    updateDetails("similar");
+  }
+
+  function loadSimilar(): void {
+    clearTimeout(similarTimer);
+    similarTimer = window.setTimeout(() => void findSimilar(), SIMILAR_DELAY_MS);
+  }
+
+  /** Return an area's similar ones, even while new limits change them. */
+  function getSimilar(h3Index: string): AreaDetailsView["similar"] {
+    if (lacksSimilar()) return null;
+    const [area, cells] = similar?.from ?? [];
+    return area === h3Index && cells === state.cells ? similar!.areas : undefined;
+  }
+
   /** Return whether the open area's details are for the current settings. */
   function hasCurrentDetails(): boolean {
     return (
@@ -407,6 +496,7 @@ export function createAreaDetails({
       places: getPlaces(details.h3Index),
       lastTrain: getLastTrain(details.h3Index),
       people: getPeople(details.h3Index),
+      similar: getSimilar(details.h3Index),
     };
   }
 
@@ -430,6 +520,7 @@ export function createAreaDetails({
     void loadNearestPlaces();
     void loadCommuteByTime();
     void loadTrainFrequency();
+    loadSimilar();
   }
 
   /** Change one thing in the area details, as the rest may still load. */
@@ -437,6 +528,8 @@ export function createAreaDetails({
     const isTrips = only === "quickTrips";
     // Old details stay as they were, and new ones will have every change.
     if (!view || oldTimer || (isTrips && !state.explanation)) return;
+    // New limits and prices change these, and late figures make way for them.
+    if (only !== "similar") loadSimilar();
     const next = getNextView(isTrips ? undefined : view.details);
     // The map is drawn for more than its limits, and often while dragging.
     const isSame =

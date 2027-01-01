@@ -155,6 +155,8 @@ const backupRequests: Extract<
 
 class TestWorker extends EventTarget {
   postMessage(message: WorkerRequest) {
+    // An earlier test's page can still have a timer running.
+    if (this !== port) return;
     // These follow any details on real data, so keep them apart.
     if (message.type === "COMMUTE_BY_TIME") byTimeRequests.push(message);
     else if (message.type === "BACKUPS" || message.type === "DROP_BACKUPS")
@@ -1133,18 +1135,25 @@ describe("application routing and map interactions", () => {
     );
 
     const banner = el(".map-pick-banner");
+    const topBar = el(".mobile-top-chrome");
     expect(banner.hidden).toBe(true);
+    // Read out what to do, as the focus stays where it was.
+    expect(banner.getAttribute("role")).toBe("status");
+    expect(banner.getAttribute("aria-live")).toBe("polite");
 
     // Arm map pick in single-office mode and cancel with Escape.
     el(".pin-drop-btn").click();
     expect(el(".pin-drop-btn").textContent).toBe("Cancel map pick");
     expect(banner.hidden).toBe(false);
+    expect(banner.classList.contains("map-pick-banner--b")).toBe(false);
+    expect(topBar.hidden).toBe(true);
     expect(el(".map-pick-banner__text").textContent).toBe(
       "Click anywhere on the map to set your workplace \u00b7 Esc to cancel",
     );
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(banner.hidden).toBe(true);
+    expect(topBar.hidden).toBe(false);
     expect(el(".pin-drop-btn").textContent).toBe("Pick on map");
 
     // Touchscreens have no Escape key, but the Cancel button stays.
@@ -1172,6 +1181,7 @@ describe("application routing and map interactions", () => {
     el(".pin-drop-btn--b").click();
     expect(el(".pin-drop-btn--b").textContent).toBe("Cancel map pick");
     expect(banner.hidden).toBe(false);
+    expect(banner.classList.contains("map-pick-banner--b")).toBe(true);
     expect(el(".map-pick-banner__text").textContent).toBe(
       "Click anywhere on the map to set Workplace B \u00b7 Esc to cancel",
     );
@@ -4072,6 +4082,15 @@ describe("station access mode and max access time app wiring", () => {
         cells: [nullCell],
       },
     });
+    // With no area left, the page also tries one more change.
+    const expectTrial = async () => {
+      // A new map cancels the last one, which takes a moment to be noticed.
+      await vi.advanceTimersByTimeAsync(0);
+      const { payload } = next("COMPUTE_ISOCHRONE");
+      expect(payload).toMatchObject({ isTrial: true, maxChanges: 1 });
+      return payload;
+    };
+    await expectTrial();
     await search();
     expect(el(".search-feedback").textContent).toBe(
       "No station within a 15-minute walk of SE15 4QN has a direct route.",
@@ -4092,6 +4111,7 @@ describe("station access mode and max access time app wiring", () => {
           cells: [nullCell],
         },
       });
+      await expectTrial();
     };
     await toggleCouple();
     await search();
@@ -4111,10 +4131,33 @@ describe("station access mode and max access time app wiring", () => {
         cells: [nullCell],
       },
     });
+    const lastTrial = await expectTrial();
     await search();
 
     const explainReq = next("EXPLAIN_HEX");
     expect(explainReq.h3Index).toBe(searchedHex);
+
+    // On a new map, the open area's details don't wait for the trial.
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: { ...engine.computeIsochrone(lastTrial), cells: [nullCell] },
+    });
+    requests.length = 0;
+    moveSlider(slider, 25);
+    const walk25Iso = next("COMPUTE_ISOCHRONE");
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...engine.computeIsochrone(walk25Iso.payload),
+        engineSource: "wasm",
+        cells: [nullCell],
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requests.map(({ type }) => type).slice(0, 2)).toEqual([
+      "EXPLAIN_HEX",
+      "COMPUTE_ISOCHRONE",
+    ]);
   });
 
   it("opens the inspector with maxAccessMins < 30 when any time is reachable, and rejects only when every time is null", async () => {
@@ -7948,6 +7991,11 @@ describe("station access mode and max access time app wiring", () => {
     );
     expect(compareChip.hidden).toBe(true);
     expect(shortlistChip.textContent).toBe("Top areas (2)");
+    expect(
+      [filtersChip, shortlistChip, compareChip].map((chip) =>
+        chip.getAttribute("aria-controls"),
+      ),
+    ).toEqual(["control-panel", "shortlist-drawer", "comparison-tray"]);
 
     // Clicking disabled Crime is a no-op; clicking Rent changes the colours,
     // which are no longer among the filters.
@@ -8157,6 +8205,9 @@ describe("station access mode and max access time app wiring", () => {
 
     isMobile = true;
     changeListeners.forEach((cb) => cb());
+    // Picking hides the comparison for now, so its chip reads as closed.
+    const compareChip = el('[data-mobile-chip="compare"]');
+    expect(compareChip.getAttribute("aria-expanded")).toBe("false");
 
     el(".map-pick-banner__cancel").click();
     expect(el(".map-pick-banner").hidden).toBe(true);
@@ -8604,6 +8655,9 @@ describe("station access mode and max access time app wiring", () => {
     expect(cheapestBtn.getAttribute("aria-pressed")).toBe("true");
     expect(crime80Btn.getAttribute("aria-pressed")).toBe("true");
     expect(filtersDot.hidden).toBe(false);
+    expect(el('[data-mobile-chip="filters"]').getAttribute("aria-label")).toBe(
+      "Filters (active)",
+    );
     expect(shortlistChip.textContent).toBe("Top areas (1)");
     expect(el(".reach-stat__value").textContent).toBe("1");
 
@@ -9313,6 +9367,7 @@ describe("live TfL disruption status integration", () => {
     refreshBtn.click();
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(document.querySelector(".tfl-status")).toBeNull();
   });
 
   it("updates open Inspector leg badges in place across background polls without resetting focus or scroll", async () => {

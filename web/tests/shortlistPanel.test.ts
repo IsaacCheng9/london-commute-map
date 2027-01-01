@@ -1600,7 +1600,7 @@ describe("ShortlistPanel", () => {
       "Top areas (0)",
     );
     expect(host.querySelector(".shortlist-empty")!.textContent).toContain(
-      "No station areas match",
+      "No areas fit your limits",
     );
 
     update({ cells: sampleCells(), inspectorOpen: false });
@@ -1991,9 +1991,11 @@ describe("ShortlistPanel", () => {
   it("renders compact crime metric on rows, Max crime segmented filter, empty message, callbacks, and hides row when !hasCrime", () => {
     const onSortChange = vi.fn();
     const onMaxCrimeChange = vi.fn();
+    const onLoosen = vi.fn();
     const panel = createPanel(host, {
       onSortChange,
       onMaxCrimeChange,
+      onLoosen,
     });
 
     const cells: HexCommuteCell[] = [
@@ -2086,22 +2088,25 @@ describe("ShortlistPanel", () => {
       false,
     );
     expect(host.querySelector(".shortlist-empty")!.textContent).toBe(
-      "No areas match the active commute, rent, and crime filters.",
+      "No areas fit your limits.",
     );
 
-    // Name every filter once school, park or air limits could be the cause.
+    // Offer what would help, and let the app loosen it.
+    const settings = { maxCrimePer1k: 80 };
     panel.update(
       makeViewState({
-        cells,
-        hasCrime: true,
+        cells: [cells[1]!],
         maxCrimePer1k: 50,
-        sortBy: "best",
-        allowedAreas: new Set(),
-        areaLimitsLabel: "park within 5 min",
+        looser: { picks: [{ label: "Crime rate up to 80: 1 area", settings }] },
       }),
     );
+    host.querySelector<HTMLButtonElement>(".shortlist-empty button")!.click();
+    expect(onLoosen).toHaveBeenCalledWith(settings);
+    panel.update(
+      makeViewState({ cells: [], looser: { picks: [], pair: "commute and rent" } }),
+    );
     expect(host.querySelector(".shortlist-empty")!.textContent).toBe(
-      "No areas match all your filters. Try relaxing one.",
+      "No areas fit your limits.Try loosening your commute and rent limits together.",
     );
 
     // Clicking Cheapest in controlled mode fires onSortChange("rent") and lets parent update once.

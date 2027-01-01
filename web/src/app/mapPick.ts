@@ -3,6 +3,7 @@ import type {
   CommuteMapController,
   MapInteractionMode,
 } from "../map/mapController";
+import { createMapPickBanner } from "../ui/mapPickBanner";
 import { state, type SetState } from "./store";
 
 export interface MapPickNeeds {
@@ -22,20 +23,9 @@ export function createMapPick({
   recomputeIsochrone,
   refreshControlPanel,
 }: MapPickNeeds) {
-  const mapPickBanner = document.createElement("div");
-  mapPickBanner.className = "map-pick-banner";
-  mapPickBanner.setAttribute("role", "status");
-  mapPickBanner.setAttribute("aria-live", "polite");
-  mapPickBanner.hidden = true;
-  const mapPickText = document.createElement("span");
-  mapPickText.className = "map-pick-banner__text";
-  const mapPickCancelBtn = document.createElement("button");
-  mapPickCancelBtn.type = "button";
-  mapPickCancelBtn.className = "map-pick-banner__cancel";
-  mapPickCancelBtn.textContent = "Cancel";
-  mapPickCancelBtn.addEventListener("click", () => cancelMapPick());
-  mapPickBanner.append(mapPickText, mapPickCancelBtn);
-  bannerHost.appendChild(mapPickBanner);
+  const bannerEl = document.createElement("div");
+  bannerHost.appendChild(bannerEl);
+  const banner = createMapPickBanner(bannerEl, cancelMapPick);
 
   function onPinDropped(slot: "A" | "B", lng: number, lat: number): void {
     const label = `Pinned location (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
@@ -74,30 +64,10 @@ export function createMapPick({
     refreshControlPanel();
   }
 
-  function refreshMapPickBanner(): void {
-    const active = state.interactionMode !== "inspect";
-    mapPickBanner.hidden = !active;
-    if (!active) return;
-
-    mapPickBanner.classList.toggle(
-      "map-pick-banner--b",
-      state.interactionMode === "drop_b",
-    );
-    const target = !state.coupleMode
-      ? "your workplace"
-      : state.interactionMode === "drop_b"
-        ? "Workplace B"
-        : "Workplace A";
-    // The banner's own Cancel button is enough on a touchscreen.
-    mapPickText.textContent = window.matchMedia?.("(pointer: coarse)").matches
-      ? `Tap anywhere on the map to set ${target}`
-      : `Click anywhere on the map to set ${target} \u00b7 Esc to cancel`;
-  }
-
   return {
     onPinDropped,
     onToggleDropPin,
     cancelMapPick,
-    refreshMapPickBanner,
+    refreshMapPickBanner: (): void => banner.update(state),
   };
 }

@@ -131,7 +131,12 @@ export function Frame({
           onChange={handlers.onWeightsChange}
         />
         <CrimeChoices view={view} onChange={handlers.onMaxCrimeChange} />
-        <AreaList view={view} areas={areas} onPick={actions.onPickArea} />
+        <AreaList
+          view={view}
+          areas={areas}
+          onPick={actions.onPickArea}
+          onLoosen={handlers.onLoosen}
+        />
         {table && (
           <AreaTable
             view={view}

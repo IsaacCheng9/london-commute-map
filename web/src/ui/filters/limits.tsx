@@ -1,4 +1,5 @@
 /** Set the longest commute and the highest rent, beside how many areas fit. */
+import { useRef } from "react";
 import {
   MAX_RENT_UNCAPPED_GBP,
   type ReachabilitySummary,
@@ -12,6 +13,8 @@ import {
 import { Choice } from "../choice";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
+import type { LooserLimits as Looser } from "../findLooserLimits";
+import { LooserLimits } from "../looserLimits";
 import { Slider } from "./fields";
 import type { FilterProps, LendingProps } from "./view";
 import { hasRoutingFailed } from "./words";
@@ -68,9 +71,14 @@ export function CommuteAndRent({ state, handlers }: FilterProps) {
 
 export function Limits({
   summary,
+  looser,
   isLent,
   ...props
-}: LendingProps & { readonly summary: ReachabilitySummary }) {
+}: LendingProps & {
+  readonly summary: ReachabilitySummary;
+  readonly looser: Looser | undefined;
+}) {
+  const countRef = useRef<HTMLDivElement>(null);
   const { reachableHexes } = summary;
   const isUnknown = hasRoutingFailed(props.state) || props.state.loading;
   return (
@@ -78,7 +86,7 @@ export function Limits({
       {/* Keep the result in view beside the limits that change it. */}
       <div className="panel-section__row">
         <h2 className="panel-section__title">Your limits</h2>
-        <div className="reach-stat">
+        <div ref={countRef} className="reach-stat" tabIndex={-1}>
           <strong className="reach-stat__value">
             {isUnknown ? "\u2014" : reachableHexes.toLocaleString("en-GB")}
           </strong>
@@ -93,6 +101,17 @@ export function Limits({
         </div>
       </div>
       {!isLent && <CommuteAndRent {...props} />}
+      {/* Stay below the sliders, so that neither moves while being dragged. */}
+      {!isLent && looser && (
+        <LooserLimits
+          looser={looser}
+          onLoosen={(settings) => {
+            // The button is about to go, so move on to the count.
+            countRef.current!.focus();
+            props.handlers.onLoosen?.(settings);
+          }}
+        />
+      )}
     </section>
   );
 }
