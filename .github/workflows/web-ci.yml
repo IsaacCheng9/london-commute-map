@@ -48,3 +48,29 @@ jobs:
 
       - name: Build production bundle
         run: npm run build
+
+  speed-checks:
+    name: Speed checks still work
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the pinned toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+
+      - name: Install dependencies
+        run: npm ci --prefix web
+
+      # Find out now, not in the daily run, that a change to the page stopped
+      # the speed checks from clicking something. Slow times don't fail here.
+      - name: Use the page once as the speed checks do
+        run: node web/bench/check.mjs

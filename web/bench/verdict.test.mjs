@@ -35,9 +35,13 @@ describe("comparing two versions", () => {
     expect(judge(name, [250], [1250]).failed).toBe(true);
   });
 
-  it("fails one more request or redraw, even from none", () => {
-    const row = judge("Commute slider: requests", [0, 0], [1, 1]);
-    expect(row).toMatchObject({ failed: true, note: "+1" });
+  it("shows more requests or redraws without failing them", () => {
+    for (const before of [0, 5]) {
+      const after = before + 9;
+      const row = judge("First area: requests", [before], [after]);
+      expect(row).toMatchObject({ failed: false, note: "+9" });
+      expect(table([row])).toContain(`| ${before} | ${after} | +9 |`);
+    }
   });
 
   it("passes what the older version could not do", () => {
