@@ -3222,7 +3222,7 @@ details[open] > .fold__summary::after {
 
 .shortlist-row > .shortlist-row__matters {
   grid-area: 3 / 2 / auto / -1;
-  font-size: 0.72rem;
+  font-size: var(--text-note, 0.72rem);
   color: var(--ink-secondary);
 }
 
