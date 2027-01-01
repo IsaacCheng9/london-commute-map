@@ -49,6 +49,8 @@ export interface SearchList {
   readonly activeIndex: number;
   readonly adding: AddedPlace | null;
   readonly coupleMode: boolean;
+  /** Ask which place was meant, as Enter found several. */
+  readonly isAsking?: boolean;
   /** Say that a search is under way, or found nothing. */
   readonly status?: string;
   /** Offer to search OpenStreetMap, which is never asked while typing. */
@@ -99,6 +101,12 @@ export class Searcher {
   private results: readonly SearchPlace[] = [];
   private activeIndex = -1;
   private searching = false;
+  private isLoading = false;
+  /**
+   * What the last Enter still waits for: the stations, an answer from a search,
+   * or a choice between several places.
+   */
+  private entered: "stations" | "answer" | "choice" | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPostcodeRequestAt: number | null = null;
@@ -128,10 +136,18 @@ export class Searcher {
   public updateContext(context: {
     readonly coupleMode: boolean;
     readonly localPlaces?: readonly LocalPlace[];
+    /** Whether the map, which brings the stations, is on its way. */
+    readonly isLoading?: boolean;
   }): void {
-    const { coupleMode, localPlaces = this.localPlaces } = context;
+    const {
+      coupleMode,
+      localPlaces = this.localPlaces,
+      isLoading = false,
+    } = context;
     const placesChanged = localPlaces !== this.localPlaces;
-    if (coupleMode === this.coupleMode && !placesChanged) return;
+    this.isLoading = isLoading;
+    const canGoOn = this.entered === "stations" && !this.lacksStations;
+    if (coupleMode === this.coupleMode && !placesChanged && !canGoOn) return;
     this.coupleMode = coupleMode;
     this.localPlaces = localPlaces;
     const trimmed = this.query.trim();
@@ -139,7 +155,16 @@ export class Searcher {
       const keepUnselected = this.searching || this.needsRemoteSubmit(trimmed);
       this.refreshMergedResults(trimmed, this.results, !keepUnselected);
     }
-    if (this.isOpen) this.updateView();
+    if (canGoOn) this.submit();
+    else if (this.isOpen) this.updateView();
+  }
+
+  /** Whether stations are still loading, so only office areas are known. */
+  private get lacksStations(): boolean {
+    return (
+      this.isLoading &&
+      !this.localPlaces.some(({ source }) => source === "station")
+    );
   }
 
   public setFeedback(message: string | null): void {
@@ -209,6 +234,7 @@ export class Searcher {
   public type(query: string): void {
     this.query = query;
     this.feedback = null;
+    this.entered = null;
     this.cancelPending();
     this.suggest(query.trim());
     this.updateView();
@@ -227,14 +253,34 @@ export class Searcher {
   }
 
   /**
-   * Choose the highlighted place, or search online if there is none yet.
-   * Return false if nothing was typed.
+   * Choose the highlighted place. If there is none yet, ask which station a
+   * workplace is at, or search online. Return false if nothing was typed.
    */
   public submit(): boolean {
     const trimmed = this.query.trim();
     if (!trimmed) return false;
 
     if (this.activeIndex < 0) {
+      if (classifyRemoteQuery(trimmed) === "place" && !this.searching) {
+        if (this.lacksStations) {
+          this.entered = "stations";
+          this.isOpen = true;
+          this.updateView();
+          return true;
+        }
+        // Other searches are often for the area that a station is named after.
+        if (
+          this.adding === "workplace" &&
+          matchLocalPlaces(trimmed, this.localPlaces).isLikely
+        ) {
+          this.entered = "choice";
+          this.activeIndex = 0;
+          this.isOpen = true;
+          this.updateView();
+          return true;
+        }
+      }
+      this.entered = "answer";
       if (this.abortController || this.rateLimitTimer !== null) {
         if (this.inFlightQueryKind === "outcode") {
           this.pendingOutcodeNominatimFallback = true;
@@ -261,6 +307,7 @@ export class Searcher {
   /** Search OpenStreetMap for what was typed. */
   public searchOnline(): void {
     this.cancelPending();
+    this.entered = "answer";
     this.startNominatimSearch(this.query.trim(), ++this.requestSeq);
   }
 
@@ -294,6 +341,7 @@ export class Searcher {
   private close(): void {
     this.cancelPending();
     this.searching = false;
+    this.entered = null;
     this.isOpen = false;
   }
 
@@ -308,7 +356,11 @@ export class Searcher {
 
   private describeList(): SearchList {
     const { results: places, activeIndex, adding, coupleMode } = this;
-    const list = { places, activeIndex, adding, coupleMode };
+    const isAsking = this.entered === "choice";
+    const list = { places, activeIndex, adding, coupleMode, isAsking };
+    if (this.entered === "stations") {
+      return { ...list, status: "Loading stations..." };
+    }
     if (this.searching) return { ...list, status: "Searching places..." };
     const query = this.query.trim();
     if (this.canOfferNominatimAction(query)) {
@@ -395,7 +447,10 @@ export class Searcher {
   private suggest(trimmed: string): void {
     this.isOpen = trimmed.length > 0;
     this.searching = false;
-    const local = trimmed ? matchLocalPlaces(trimmed, this.localPlaces) : [];
+    const { places: local, isClear } = matchLocalPlaces(
+      trimmed,
+      this.localPlaces,
+    );
     const show = (places: readonly SearchPlace[], hasDefault: boolean) => {
       this.results = places;
       this.activeIndex = hasDefault && places.length > 0 ? 0 : -1;
@@ -410,7 +465,11 @@ export class Searcher {
     if (kind === "place") {
       // Comply with Nominatim usage policy: never auto-query while typing.
       // Show local matches alongside an explicit OpenStreetMap search action.
-      show(mergePlaces(local, cached ?? []), cached !== undefined);
+      // Don't take an office area while its station may still be loading.
+      show(
+        mergePlaces(local, cached ?? []),
+        (isClear && !this.lacksStations) || cached !== undefined,
+      );
       return;
     }
 
@@ -435,7 +494,10 @@ export class Searcher {
   ): void {
     const activePlace =
       this.activeIndex >= 0 ? this.results[this.activeIndex] : undefined;
-    const local = matchLocalPlaces(query, this.localPlaces);
+    const { places: local, isClear } = matchLocalPlaces(
+      query,
+      this.localPlaces,
+    );
     const merged = mergePlaces(local, remoteSource.filter(isRemotePlace));
     this.results = merged;
     let nextIndex = activePlace
@@ -449,7 +511,8 @@ export class Searcher {
     this.activeIndex =
       nextIndex >= 0
         ? nextIndex
-        : allowDefaultSelection && merged.length > 0
+        : (allowDefaultSelection || (isClear && !this.searching)) &&
+            merged.length > 0
           ? 0
           : -1;
   }
@@ -649,6 +712,14 @@ export class Searcher {
         ? (remote?.length ?? 0) > 0 || this.hasNominatimCache(query)
         : kind === "place" || remote !== null;
     this.refreshMergedResults(query, combinedRemote, allowDefaultSelection);
+    if (this.entered === "answer" && remote !== null) {
+      const [only, ...others] = this.results;
+      if (only && others.length === 0) {
+        this.choose(only);
+        return;
+      }
+      this.entered = only ? "choice" : null;
+    }
     this.updateView();
   }
 

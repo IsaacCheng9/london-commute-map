@@ -5,6 +5,14 @@
  */
 import { cellToLatLng } from "h3-js";
 import { OFFICE_HUBS, type HexCommuteCell } from "../../worker/types";
+import {
+  FIT,
+  normalizeQuery,
+  scoreMisspelling,
+  scoreName,
+  simplify,
+  withoutNote,
+} from "./stationNames";
 
 export type PlaceSource = "hub" | "station" | "postcode" | "outcode" | "area";
 
@@ -90,14 +98,6 @@ function subtitlesConflict(
   const aInB = partsA.every((part) => setB.has(part));
   const bInA = partsB.every((part) => setA.has(part));
   return !aInB && !bInA;
-}
-
-function normalizeQuery(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/['.]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
 }
 
 export function isWithinLondonBounds(lat: number, lng: number): boolean {
@@ -223,7 +223,11 @@ export function buildLocalPlaces(
       aliases,
     });
     seenNames.add(normalizeQuery(hub.name));
-    seenNames.add(normalizeQuery(hub.timetableStation));
+    // Leave out a station that the button is named after, but let Oxford Circus
+    // find its station as well as Mayfair.
+    if (hub.timetableStation.startsWith(hub.name)) {
+      seenNames.add(normalizeQuery(hub.timetableStation));
+    }
   }
 
   // Pick the canonical entrance hex (coLocatedStations) when present, falling
@@ -317,58 +321,83 @@ export function buildLocalPlaces(
   return places;
 }
 
-/** Match local preset hubs and loaded stations synchronously with zero network delay. */
+export interface LocalMatches {
+  readonly places: readonly SearchPlace[];
+  /** Whether the first is clearly the one meant, so that Enter can take it. */
+  readonly isClear: boolean;
+  /** Whether any is likely, rather than only having the same letters in it. */
+  readonly isLikely: boolean;
+}
+
+/** Match known stations and office areas at once, with no network delay. */
 export function matchLocalPlaces(
   query: string,
   localPlaces: readonly LocalPlace[],
-): SearchPlace[] {
-  const normalizedQuery = normalizeQuery(query);
-  if (!normalizedQuery) {
-    return [];
-  }
+): LocalMatches {
+  const typed = simplify(query);
+  if (!typed) return { places: [], isClear: false, isLikely: false };
 
-  const scored: Array<{ place: SearchPlace; score: number }> = [];
-  for (const item of localPlaces) {
-    const candidates = [item.label, ...(item.aliases ?? [])]
-      .map((value) => normalizeQuery(value))
-      .filter((value) => value.length > 0);
+  const rank = (score: typeof scoreName) =>
+    localPlaces
+      .map((place) => {
+        const { label, aliases = [], source } = place;
+        // Put an office area before its station, unless the station was named.
+        const fit = Math.min(
+          score(typed, label),
+          ...aliases.map((alias) => score(typed, alias) + 0.3),
+        );
+        return { place, fit: source === "hub" ? fit : fit + 0.2 };
+      })
+      .filter(({ fit }) => fit < Infinity)
+      .sort(
+        (a, b) =>
+          a.fit - b.fit || a.place.label.localeCompare(b.place.label),
+      );
+  let matches = rank(scoreName);
+  // Try other spellings only if nothing matches, as they take longer.
+  if (matches.length === 0) matches = rank(scoreMisspelling);
 
-    let bestScore = Number.POSITIVE_INFINITY;
-    for (const candidate of candidates) {
-      if (candidate === normalizedQuery) {
-        bestScore = Math.min(bestScore, 0);
-      } else if (candidate.startsWith(normalizedQuery)) {
-        bestScore = Math.min(bestScore, 1);
-      } else if (candidate.includes(` ${normalizedQuery}`)) {
-        bestScore = Math.min(bestScore, 2);
-      } else if (candidate.includes(normalizedQuery)) {
-        bestScore = Math.min(bestScore, 3);
-      }
-    }
+  return {
+    places: matches.slice(0, MAX_LOCAL_RESULTS).map(({ place }) => ({
+      id: place.id,
+      label: place.label,
+      subtitle:
+        place.subtitle ?? (place.source === "hub" ? "Office hub" : "Station"),
+      lng: place.lng,
+      lat: place.lat,
+      source: place.source,
+      hubId: place.hubId,
+    })),
+    isClear: isClearMatch(typed, matches),
+    isLikely: matches.some(({ fit }) => Math.floor(fit) !== FIT.inside),
+  };
+}
 
-    if (bestScore < Number.POSITIVE_INFINITY) {
-      const sourceBias = item.source === "hub" ? 0 : 0.25;
-      scored.push({
-        score: bestScore + sourceBias,
-        place: {
-          id: item.id,
-          label: item.label,
-          subtitle:
-            item.subtitle ??
-            (item.source === "hub" ? "Office hub" : "Station"),
-          lng: item.lng,
-          lat: item.lat,
-          source: item.source,
-          hubId: item.hubId,
-        },
-      });
-    }
-  }
+// Streets, shortened, that are better known than the small stop so named.
+const BETTER_KNOWN_STREET = /^((abbey|avenue) rd|(church|george|pk) st)$/;
 
-  scored.sort(
-    (a, b) => a.score - b.score || a.place.label.localeCompare(b.place.label),
+/**
+ * Take a whole name, or the only one that is unfinished or has a slip in it,
+ * but ask about anything else. 'Imperial' could be a college, not a wharf.
+ */
+function isClearMatch(
+  typed: string,
+  matches: readonly { readonly place: LocalPlace; readonly fit: number }[],
+): boolean {
+  const [first, ...others] = matches;
+  if (!first || BETTER_KNOWN_STREET.test(typed)) return false;
+  const fit = Math.floor(first.fit);
+  if (fit === FIT.exact) return true;
+  if (fit !== FIT.unfinished && fit !== FIT.misspelt) return false;
+  const name = withoutNote(first.place.label);
+  return (
+    typed.length >= 3 &&
+    others.every(
+      ({ place }) =>
+        place.source === "hub" || // Near the station, not named after it.
+        withoutNote(place.label) === name,
+    )
   );
-  return scored.slice(0, MAX_LOCAL_RESULTS).map((entry) => entry.place);
 }
 
 export function isRemotePlace(place: SearchPlace): boolean {

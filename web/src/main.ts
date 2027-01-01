@@ -514,7 +514,10 @@ function bootstrap(): void {
     );
     if (state.selectedHexId === null) areaDetails.resetSize();
     refreshStatusPills();
-    locationSearch.updateContext({ coupleMode: state.coupleMode });
+    locationSearch.updateContext({
+      coupleMode: state.coupleMode,
+      isLoading: state.loading,
+    });
     refreshShortlistPanel();
     refreshComparisonPanel();
     refreshMapPickBanner();

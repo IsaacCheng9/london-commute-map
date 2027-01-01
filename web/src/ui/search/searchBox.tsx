@@ -139,9 +139,14 @@ interface SuggestionsProps {
 }
 
 function Suggestions({ list, searcher }: SuggestionsProps) {
-  const { places, activeIndex, adding, status, remote } = list;
+  const { places, activeIndex, adding, isAsking, status, remote } = list;
   return (
     <>
+      {isAsking && (
+        <li key="asking" className="search-status" role="status">
+          Which one?
+        </li>
+      )}
       {places.map((place, index) => (
         <Suggestion
           key={`place:${place.id}`}
@@ -176,16 +181,18 @@ function Suggestions({ list, searcher }: SuggestionsProps) {
               Addresses, neighbourhoods &amp; landmarks
             </span>
           </button>
-          {remote.isOnEnter && (
-            <div className="search-result__actions">
-              <span className="search-result__meta">Enter</span>
-            </div>
-          )}
+          {remote.isOnEnter && <EnterHint />}
         </li>
       )}
     </>
   );
 }
+
+const EnterHint = () => (
+  <div className="search-result__actions search-result__enter">
+    <span className="search-result__meta">Enter</span>
+  </div>
+);
 
 interface SuggestionProps extends SuggestionsProps {
   readonly id: string;
@@ -221,6 +228,7 @@ function Suggestion({
           {`${place.subtitle} \u00b7 ${action}`}
         </span>
       </button>
+      {adding && isActive && <EnterHint />}
       {!adding && (
         <div className="search-result__actions">
           {(coupleMode ? (["A", "B"] as const) : (["A"] as const)).map(

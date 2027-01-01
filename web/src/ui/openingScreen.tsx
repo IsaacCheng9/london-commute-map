@@ -75,6 +75,8 @@ export function showOpeningScreen(
   let filters!: FilterProps;
   let isChosen = false;
   let isSeen = true;
+  /** Go on to the map once the place is known, as its button was pressed. */
+  let wantsMap = false;
   let screen: ReturnType<typeof showDialog> | undefined;
 
   const takeBack = lend((newFilters) => {
@@ -84,7 +86,8 @@ export function showOpeningScreen(
 
   function showMap(): void {
     // Look up what was typed but not chosen, rather than ignore it.
-    if (!search.hasText() && isChosen) dialog.close();
+    wantsMap = search.hasText();
+    if (!wantsMap && isChosen) dialog.close();
     else if (!search.submit()) {
       search.setFeedback("Choose where you work first.");
     }
@@ -118,6 +121,7 @@ export function showOpeningScreen(
   );
   const { dialog, draw } = screen;
   dialog.querySelector(".hub-grid")!.before(searchContainer);
+  dialog.addEventListener("input", () => (wantsMap = false));
   search.clear("workplace");
 
   return {
@@ -131,13 +135,16 @@ export function showOpeningScreen(
       const searched = document.activeElement?.closest(".search-box");
       search.clear("workplace");
       if (!isWithinLondonBounds(lat, lng)) {
+        wantsMap = false;
         search.setFeedback(`${label} is too far from London for this map.`);
         return false;
       }
       isChosen = true;
       draw(ask());
-      // Put a phone's keyboard away after a search, and move on to the next question.
-      if (searched) {
+      // Otherwise put a phone's keyboard away after a search, and move on to the
+      // next question.
+      if (wantsMap) dialog.close();
+      else if (searched) {
         dialog.querySelector<HTMLElement>(".access-ways input")!.focus();
       }
       return !hubId || hubId !== current.hubId;
