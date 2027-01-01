@@ -69,4 +69,4 @@ Random days were no quicker. This is the engine as the website runs it, in WebAs
 
 A small part of the error isn't luck. On average, the bad-day time came out about 0.4 minutes too low with 50 days and 0.2 with 100, because the 45th of only 50 days tends to fall slightly short of the true 9 in 10.
 
-It would be worth another look if the engine got much faster, or if the way it makes up delays changed.
+It would be worth another look if the way the engine makes up delays changed, or now that it [times several days at once](delayed-days-together.md). That came after these timings, and makes extra days cheaper.

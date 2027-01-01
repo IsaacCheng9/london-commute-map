@@ -8,6 +8,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
+      - .cargo/**
       - engine/**
       - .github/workflows/rust-ci.yml
   workflow_dispatch:

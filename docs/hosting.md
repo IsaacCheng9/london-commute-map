@@ -102,7 +102,7 @@ See [web/.env.example](../web/.env.example) for local development equivalents.
 
 [pages-deploy.yml](../.github/workflows/pages-deploy.yml) builds the engine and puts it in `web/dist/wasm/`, so R2 needs only the data and the base map. If the engine's code hasn't changed, it reuses the last build. The site asks for both engine files with `?v=` and a hash of that code, so a new page never runs an old engine that the browser kept. The plain addresses still work, and `scripts/check_times.py` uses them. If `VITE_WASM_URL` points to your own copy of the engine, update that copy before you deploy the site.
 
-Pushes to `main` touching `web/**`, `engine/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, or `.github/workflows/pages-deploy.yml` are skipped until `CLOUDFLARE_PAGES_PROJECT` is set. Once configured, trigger the first deployment from the **Actions** tab (**Deploy Web to Cloudflare Pages -> Run workflow**, choosing `production` or `preview`) or push a change under `web/` or `engine/`.
+Pushes to `main` touching `web/**`, `engine/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/**`, or `.github/workflows/pages-deploy.yml` are skipped until `CLOUDFLARE_PAGES_PROJECT` is set. Once configured, trigger the first deployment from the **Actions** tab (**Deploy Web to Cloudflare Pages -> Run workflow**, choosing `production` or `preview`) or push a change under `web/` or `engine/`.
 
 ## 4. Verify Range requests, CORS, and WASM loading
 

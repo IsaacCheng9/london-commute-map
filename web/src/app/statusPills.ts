@@ -5,6 +5,7 @@ import { describeCoverageGap } from "../ui/coverageBadge";
 import { createMapNotices } from "../ui/mapNotices";
 import type { ShortlistPanel } from "../ui/topAreas/panel";
 import { TflStatusPoller, type TflStatusSnapshot } from "../ui/tflStatus";
+import { OLD_BROWSER_NOTICE } from "../worker/types";
 import { state } from "./store";
 import { isMobileViewport } from "./viewport";
 
@@ -66,6 +67,7 @@ export function createStatusPills({
     notices.update({
       // The source starts as the demo, so wait until its areas are drawn.
       isDemo: state.engineSource === "demo" && state.cells.length > 0,
+      isBrowserOld: state.snapshotNotice === OLD_BROWSER_NOTICE,
       gap:
         isPicking || state.selectedHexId !== null
           ? null

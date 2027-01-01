@@ -24,12 +24,15 @@
 //! the walk from home to a stop, which the caller adds: people can only walk on
 //! from a stop without services, such as a station entrance, to a train or boat.
 
+mod days;
+
 use std::fmt;
 use std::ops::{BitAnd, BitOr, Not};
 
 use crate::snapshot::{
     DelayTable, MAX_STOP_TIME_MINS, NOT_SERVED, SnapshotError, Timetable, TransitMode,
 };
+pub(crate) use days::{DAYS, EachDay, pack_delay};
 
 /// Sentinel duration or timestamp indicating a stop or hex is unreachable.
 pub const UNREACHABLE: u16 = u16::MAX;
@@ -285,8 +288,8 @@ struct Run {
 }
 
 /// The best arrival at the workplace from a trip or a stop, by the number of
-/// rides left. The last entry allows the most. On simulated days the soonest is
-/// best, while planning first prefers those that people choose from.
+/// rides left. The last entry allows the most. The soonest is best, except that
+/// planning first prefers those that people choose from.
 trait Labels: Copy + PartialEq {
     const NEVER: Self;
     /// Alight at `stop` and finish at minute `at`, which ranks as `end`, unless
@@ -298,22 +301,19 @@ trait Labels: Copy + PartialEq {
     fn arrival(self) -> u16;
     /// Keep the sooner of each pair.
     fn lower(&mut self, other: Self);
-    /// Lower labels for boarding to those of a trip, where `now` is no earlier
-    /// than `open`. Return whether any fell, and whether one of those allows a
-    /// change before it.
+    /// Lower labels for boarding to those of a trip. Return whether any fell,
+    /// and whether one of those allows a change before it.
     fn board(
         &mut self,
         riding: Self,
-        open: impl Fn() -> Self,
-        now: u16,
         ride: impl Fn() -> Ride,
         rides: &mut Vec<Ride>,
     ) -> (bool, bool);
 }
 
-/// Labels for simulated days, which hold nothing but arrivals. They pack 16
-/// bits for each number of rides into one integer, as comparing all of them at
-/// once makes those days much faster.
+/// Labels that hold nothing but arrivals, to list journeys and to find the calls
+/// that matter on simulated days. They pack 16 bits for each number of rides
+/// into one integer, as comparing all of them at once is much faster.
 trait DayLabels: Labels + Not<Output = Self> + BitAnd<Output = Self> + BitOr<Output = Self> {
     /// Set every entry to the same minute.
     fn all(at: u16) -> Self;
@@ -361,17 +361,10 @@ macro_rules! day_labels {
             fn board(
                 &mut self,
                 riding: Self,
-                open: impl Fn() -> Self,
-                now: u16,
                 _: impl Fn() -> Ride,
                 _: &mut Vec<Ride>,
             ) -> (bool, bool) {
                 let is_sooner = !riding.at_least(*self);
-                // Most calls change nothing, so look no further for those.
-                if is_sooner == 0 {
-                    return (false, false);
-                }
-                let is_sooner = is_sooner & Self::all(now).at_least(open());
                 *self = self.or(is_sooner, riding);
                 is_sooner.is_set()
             }
@@ -503,8 +496,6 @@ impl<const N: usize> Labels for [Planned; N] {
     fn board(
         &mut self,
         riding: Self,
-        _: impl Fn() -> Self,
-        _: u16,
         ride: impl Fn() -> Ride,
         rides: &mut Vec<Ride>,
     ) -> (bool, bool) {
@@ -556,7 +547,7 @@ const RUN_FINISH: u32 = 1 << 29;
 const RUN_SURFACE: u32 = 1 << 28;
 const RUN: u32 = RUN_SURFACE - 1;
 
-/// Buffers for one pass over the trips, reused between simulated days.
+/// Labels for one pass over the trips.
 #[derive(Debug, Clone)]
 struct Pass<L> {
     stops: Vec<StopLabels<L>>,
@@ -628,24 +619,11 @@ pub(crate) struct Search<'a> {
     open: Open,
 }
 
-/// Minutes by the number of rides left, or for any number of them.
+/// Minutes for any number of rides, or for up to so many by how many are left.
 #[derive(Debug)]
 enum Open {
     AnyRides(Vec<u16>),
-    UpTo(Vec<u64>),
-}
-
-/// Buffers for timing simulated days.
-#[derive(Debug, Clone)]
-pub(crate) struct DayPass {
-    steps: Vec<Step>,
-    labels: AnyPass,
-}
-
-#[derive(Debug, Clone)]
-enum AnyPass {
-    AnyRides(Pass<u16>),
-    UpTo(Pass<u64>),
+    UpTo(usize, Vec<u64>),
 }
 
 impl<'a> Search<'a> {
@@ -726,8 +704,7 @@ impl<'a> Search<'a> {
         };
         let first = goal.saturating_sub(MAX_JOURNEY_MINS);
         let mut search = Self::new(timetable, query, first, goal + spare);
-        let mut steps = Vec::new();
-        search.sort_calls(None, &mut steps);
+        let steps = search.sort_calls();
         let mut pass = Pass::<[Planned; N]>::new(timetable);
         let mut rides = Vec::new();
         let earliest = choice_mins.map_or(goal + 1, |mins| goal.saturating_sub(mins));
@@ -816,7 +793,7 @@ impl<'a> Search<'a> {
             search.open = if N == RIDES {
                 Open::AnyRides(search.keep_useful_calls(&steps, &pass, &latest))
             } else {
-                Open::UpTo(search.keep_useful_calls(&steps, &pass, &latest))
+                Open::UpTo(N, search.keep_useful_calls(&steps, &pass, &latest))
             };
             search.list_walks();
             if !to_work {
@@ -836,33 +813,23 @@ impl<'a> Search<'a> {
         ends: &[u16],
         mut offer: impl FnMut(u16, Choice),
     ) {
-        let first = self.first;
-        let open = |_| Labels::NEVER;
-        self.sweep(
-            steps,
-            pass,
-            ends,
-            first,
-            open,
-            rides,
-            |stop, now, labels| {
-                let arrive = labels.arrival();
-                if arrive == LATE {
-                    return;
-                }
-                let fewest = labels
-                    .iter()
-                    .take_while(|label| label.arrive() > arrive)
-                    .count();
-                let journey = Choice {
-                    leave: now,
-                    arrive,
-                    rides: fewest as u8,
-                    ride: labels[fewest].ride(),
-                };
-                offer(stop, journey);
-            },
-        );
+        self.sweep(steps, pass, ends, rides, |stop, now, labels| {
+            let arrive = labels.arrival();
+            if arrive == LATE {
+                return;
+            }
+            let fewest = labels
+                .iter()
+                .take_while(|label| label.arrive() > arrive)
+                .count();
+            let journey = Choice {
+                leave: now,
+                arrive,
+                rides: fewest as u8,
+                ride: labels[fewest].ride(),
+            };
+            offer(stop, journey);
+        });
     }
 
     /// List the walks to each stop, leaving out those from a stop where nobody
@@ -1147,207 +1114,61 @@ impl<'a> Search<'a> {
         used
     }
 
-    /// Create the buffers for [`Self::time_day`].
-    pub(crate) fn day_pass(&self) -> DayPass {
-        DayPass {
-            steps: Vec::new(),
-            labels: match self.open {
-                Open::AnyRides(_) => AnyPass::AnyRides(Pass::new(self.timetable)),
-                Open::UpTo(_) => AnyPass::UpTo(Pass::new(self.timetable)),
-            },
-        }
-    }
-
-    /// Time every planned journey on a day with these delays, into `durations`.
-    ///
-    /// Never count less than planned. A late express could beat the slower
-    /// train someone chose, but a bad day should not look better for it.
-    pub(crate) fn time_day(&self, pass: &mut DayPass, delays: &[u16], durations: &mut [u16]) {
-        let DayPass { steps, labels } = pass;
-        self.sort_calls(Some(delays), steps);
-        match (labels, &self.open) {
-            (AnyPass::AnyRides(pass), Open::AnyRides(open)) => {
-                self.run_day(steps, pass, open, durations);
-            }
-            (AnyPass::UpTo(pass), Open::UpTo(open)) => self.run_day(steps, pass, open, durations),
-            _ => unreachable!("the buffers belong to another search"),
-        }
-    }
-
-    fn run_day<L: DayLabels>(
-        &self,
-        steps: &[Step],
-        pass: &mut Pass<L>,
-        open: &[L],
-        found: &mut [u16],
-    ) {
-        let (leave, arrive) = (&self.leave[..], &self.arrive[..]);
-        let open = |stop: usize| open[stop];
-        let rides = &mut Vec::new();
-        let last = leave.iter().copied().min().unwrap_or(0);
-        let mut ends: Vec<u16> = (0..=self.limit).collect();
-        if self.mode == QueryMode::ArriveBy {
-            // Find when people who leave as planned arrive. Nobody planned to
-            // arrive before the first of them, so don't tell sooner times apart.
-            let planned = leave
-                .iter()
-                .zip(arrive)
-                .filter(|(at, _)| **at != UNREACHABLE);
-            let soonest = planned.map(|(_, &arrive)| arrive).min().unwrap_or(0);
-            for end in &mut ends {
-                *end = soonest.max(*end);
-            }
-            found.fill(UNREACHABLE);
-            self.sweep(
-                steps,
-                pass,
-                &ends,
-                last,
-                open,
-                rides,
-                |stop, now, labels| {
-                    let stop = usize::from(stop);
-                    if leave[stop] <= now {
-                        found[stop] = found[stop].min(labels.arrival());
-                    }
-                },
-            );
-        } else {
-            // On the mirrored clock, find the last minute to leave home and
-            // still reach the workplace when people really left it. Only the
-            // minutes when someone did matter.
-            ends.fill(NEVER);
-            for (&leave, &arrive) in leave.iter().zip(arrive) {
-                if leave != UNREACHABLE {
-                    ends[usize::from(arrive)] = arrive;
-                }
-            }
-            for at in (1..ends.len()).rev() {
-                ends[at - 1] = ends[at - 1].min(ends[at]);
-            }
-            found.fill(0);
-            let last = last.saturating_sub(MAX_LATE_HOME_MINS);
-            self.sweep(
-                steps,
-                pass,
-                &ends,
-                last,
-                open,
-                rides,
-                |stop, now, labels| {
-                    let stop = usize::from(stop);
-                    if labels.arrival() <= arrive[stop] {
-                        found[stop] = found[stop].max(now);
-                    }
-                },
-            );
-        }
-        self.count_mins(found);
-    }
-
-    /// Turn the minute found for each stop on a simulated day into how long the
-    /// planned journey takes. That is the arrival at work, or on the way back,
-    /// the mirrored minute of getting home.
-    fn count_mins(&self, found: &mut [u16]) {
-        for (stop, found) in found.iter_mut().enumerate() {
-            let (leave, arrive) = (self.leave[stop], self.arrive[stop]);
-            // Someone by work can walk there instead of waiting for a train.
-            let no_ride = self.no_ride[stop];
-            *found = if leave == UNREACHABLE {
-                UNREACHABLE
-            } else if self.mode == QueryMode::ArriveBy {
-                match leave.saturating_add(no_ride).min(*found) {
-                    NEVER.. => UNREACHABLE,
-                    at => at.max(arrive) - leave,
-                }
-            } else {
-                match arrive.saturating_sub(no_ride).max(*found) {
-                    at if at + MAX_LATE_HOME_MINS < leave => UNREACHABLE,
-                    at => arrive - at.min(leave),
-                }
-            };
-        }
-    }
-
-    /// Sort the calls that run on this day from the last to the first, keeping
-    /// each trip's own calls in order within a minute.
-    fn sort_calls(&self, delays: Option<&[u16]>, steps: &mut Vec<Step>) {
-        // Minutes to add to each call of a trip, which wrap to move them
-        // earlier. A train that is very late is no better than a cancelled one.
-        let shift = |run: &Run| {
-            let delay = delays.map_or(0, |delays| delays[run.trip as usize]);
-            (delay <= MAX_JOURNEY_MINS).then_some(match self.mode {
-                QueryMode::ArriveBy => delay,
-                QueryMode::DepartAfter => delay.wrapping_neg(),
-            })
-        };
-        let mut next = vec![0u32; (1 << 14) + 1];
-        for (index, run) in self.runs.iter().enumerate() {
-            let Some(shift) = shift(run) else { continue };
-            for call in &self.calls[run.start as usize..self.end_of(index)] {
-                next[usize::from((call.at & MINUTE).wrapping_add(shift) & MINUTE)] += 1;
-            }
+    /// Sort the calls from the last to the first, keeping each trip's own calls
+    /// in order within a minute.
+    fn sort_calls(&self) -> Vec<Step> {
+        let mut next = vec![0u32; usize::from(self.limit) + 1];
+        for call in &self.calls {
+            next[usize::from(call.at & MINUTE)] += 1;
         }
         let mut total = 0;
-        for next in next[..=usize::from(self.limit)].iter_mut().rev() {
+        for next in next.iter_mut().rev() {
             total += std::mem::replace(next, total);
         }
-        steps.clear();
-        steps.resize(total as usize, Step::default());
+        let mut steps = vec![Step::default(); self.calls.len()];
         for (index, run) in self.runs.iter().enumerate() {
-            let Some(shift) = shift(run) else { continue };
             let surface = if run.kind == 1 { RUN_SURFACE } else { 0 };
             for call in &self.calls[run.start as usize..self.end_of(index)] {
-                let at = (call.at & MINUTE).wrapping_add(shift);
-                if at <= self.limit {
-                    let flags = u32::from(call.at & !MINUTE) << 16;
-                    let next = &mut next[usize::from(at)];
-                    steps[*next as usize] = Step {
-                        run: index as u32 | flags | surface,
-                        stop: call.stop,
-                        at,
-                    };
-                    *next += 1;
-                }
+                let at = call.at & MINUTE;
+                let flags = u32::from(call.at & !MINUTE) << 16;
+                let next = &mut next[usize::from(at)];
+                steps[*next as usize] = Step {
+                    run: index as u32 | flags | surface,
+                    stop: call.stop,
+                    at,
+                };
+                *next += 1;
             }
         }
+        steps
     }
 
-    /// Go through sorted calls from the last minute to the first, stopping
-    /// after minute `last`. Reaching the workplace at minute `i` counts as
-    /// `ends[i]`, or not at all when that is [`NEVER`] or missing.
+    /// Go through sorted calls from the last minute to the first. Reaching the
+    /// workplace at minute `i` counts as `ends[i]`, or not at all when that is
+    /// [`NEVER`] or missing.
     ///
     /// Pass the labels of a stop where people could leave this minute to
-    /// `reached`. On a simulated day, `open` gives the first minute when
-    /// boarding at a stop matters. Planning adds every ride to `rides`.
+    /// `reached`. Planning adds every ride to `rides`.
     #[inline]
     fn sweep<L: Labels>(
         &self,
         steps: &[Step],
         pass: &mut Pass<L>,
         ends: &[u16],
-        last: u16,
-        open: impl Fn(usize) -> L,
         rides: &mut Vec<Ride>,
         mut reached: impl FnMut(u16, u16, &L),
     ) {
         let Pass { stops, riding, due } = pass;
-        let limit = ends.len() as u16 - 1;
         let never = StopLabels {
             board: [L::NEVER; 2],
             onward: [L::NEVER; 2],
         };
-        stops.clear();
         stops.resize(self.finish.len(), never);
-        riding.clear();
         riding.resize(self.runs.len(), L::NEVER);
-        due.iter_mut().for_each(Vec::clear);
 
         let minutes = due.len() as u16;
-        let start = steps.partition_point(|step| step.at > limit);
-        let end = steps.partition_point(|step| step.at >= last);
-        let mut now = limit + 1;
-        for step in &steps[start..end] {
+        let mut now = self.limit + 1;
+        for step in steps {
             while now > step.at {
                 now -= 1;
                 settle(
@@ -1369,9 +1190,8 @@ impl<'a> Search<'a> {
                     alight: 0,
                     leave: now,
                 };
-                let open = || open(usize::from(step.stop));
                 let board = &mut here.board[kind];
-                let (is_lower, spreads) = board.board(*riding, open, now, ride, rides);
+                let (is_lower, spreads) = board.board(*riding, ride, rides);
                 if is_lower {
                     let labels = *board;
                     reached(step.stop, now, &labels);
@@ -1379,7 +1199,7 @@ impl<'a> Search<'a> {
                     // minutes. The snapshots have none.
                     let mut offer = |to: u16, slot: u16, wait: u16| {
                         match now.checked_sub(wait.max(1)) {
-                            Some(at) if at < last => {}
+                            Some(at) if at < self.first => {}
                             Some(at) if spreads => {
                                 due[usize::from(at % minutes)].push((to, slot, labels));
                             }
@@ -1412,7 +1232,7 @@ impl<'a> Search<'a> {
                 }
             }
         }
-        while now > last {
+        while now > self.first {
             now -= 1;
             settle(
                 now,
@@ -1703,8 +1523,7 @@ pub fn list_journeys(
     let limit = query.time_mins.min(MAX_STOP_TIME_MINS);
     let first = limit.saturating_sub(MAX_NIGHT_MINS);
     let search = Search::new(timetable, query, first, limit);
-    let mut steps = Vec::new();
-    search.sort_calls(None, &mut steps);
+    let steps = search.sort_calls();
     let ends: Vec<u16> = (0..=limit).collect();
     // Take the arrival for the number of rides allowed, out of 1 to 4.
     let shift = 16 * u32::from(query.max_rounds.clamp(1, DEFAULT_MAX_ROUNDS) - 1);
@@ -1714,8 +1533,6 @@ pub fn list_journeys(
         &steps,
         &mut Pass::<u64>::new(timetable),
         &ends,
-        first,
-        |_| 0,
         &mut Vec::new(),
         |stop, now, labels| {
             if stop == from_stop {
@@ -1748,7 +1565,10 @@ pub fn time_day(
         });
     }
     let (search, _) = Search::plan(timetable, query, Some(CHOICE_MINS), true);
-    let mut durations = vec![UNREACHABLE; timetable.num_stops()];
-    search.time_day(&mut search.day_pass(), trip_delays, &mut durations);
-    Ok(durations)
+    let runs = search.runs.iter();
+    let delays: Vec<EachDay> = runs
+        .map(|run| [pack_delay(trip_delays[run.trip as usize]); DAYS])
+        .collect();
+    let mins = search.time_days(&delays);
+    Ok(mins.into_iter().map(|days| days[0]).collect())
 }

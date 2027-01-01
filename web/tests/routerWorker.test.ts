@@ -20,6 +20,7 @@ import {
   getMonthlyCouncilTaxGbp,
   getOfficeHub,
   hubToPinInput,
+  OLD_BROWSER_NOTICE,
   type PinInput,
   type WorkerResponse,
   type HexExplanation,
@@ -878,6 +879,49 @@ describe("routerWorker message handler", () => {
       notice:
         "Remote WASM snapshots unavailable (Missing glue); running built-in London demo engine.",
     });
+  });
+
+  it("says so when the browser is too old for the engine", async () => {
+    const messages: WorkerResponse[] = [];
+    const handler = createRouterWorkerHandler({
+      postMessage: (msg) => messages.push(msg),
+      loadSnapshots: async () => makeMockBundle(),
+      importWasm: async () => ({
+        default: async () => {
+          throw new WebAssembly.CompileError("Invalid opcode 0xfd");
+        },
+        WasmRouter: { from_snapshots: vi.fn() },
+      }),
+    });
+    const config = { snapshotBaseUrl: "https://r2.example.test/v1" };
+    await handler({ type: "INIT", requestId: 31, config });
+    expect(messages[0]).toMatchObject({
+      engineSource: "demo",
+      notice: OLD_BROWSER_NOTICE,
+    });
+  });
+
+  it("still shows the demo when the browser has WebAssembly turned off", async () => {
+    vi.stubGlobal("WebAssembly", undefined);
+    try {
+      const messages: WorkerResponse[] = [];
+      const handler = createRouterWorkerHandler({
+        postMessage: (msg) => messages.push(msg),
+        loadSnapshots: async () => makeMockBundle(),
+        importWasm: async () => {
+          throw new ReferenceError("WebAssembly is not defined");
+        },
+      });
+      const config = { snapshotBaseUrl: "https://r2.example.test/v1" };
+      await handler({ type: "INIT", requestId: 32, config });
+      expect(messages[0]).toMatchObject({
+        type: "INIT_READY",
+        engineSource: "demo",
+        notice: expect.stringContaining("WebAssembly is not defined"),
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("loads the engine beside the data, and falls back once either fails", async () => {

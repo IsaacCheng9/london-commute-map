@@ -113,6 +113,10 @@ export function defaultMaxAccessMinsFor(mode: AccessMode): number {
   return Math.min(DEFAULT_MAX_ACCESS_MINS, maxAccessMinsFor(mode));
 }
 
+/** Say why the demo is showing when the browser can't run the engine. */
+export const OLD_BROWSER_NOTICE =
+  "Your browser is too old for the real map, so these figures are made up. Update it to see real times.";
+
 /** Ways to get to the station, with their longest time. */
 export interface AccessChoice {
   readonly accessMode: AccessMode;

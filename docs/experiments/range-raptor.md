@@ -45,7 +45,7 @@ With no delays, both gave the same time for every stop. With delays, they matche
 - **There's little to skip.** The map needs times from every area, so almost every train matters to someone.
 - **Going in order is quick.** The scan reads one sorted list from start to end, which suits a processor better than jumping between lines.
 
-Published tests point the same way, though the gap depends on tuning. In [the connection scan paper](https://arxiv.org/pdf/1703.05997), finding the best journeys between one stop and every other in London took 0.97 seconds with range RAPTOR and 0.21 with a connection scan (Table 7). That scan used special processor instructions and a shortcut for walks, which the engine doesn't. Without them it took 0.75 seconds (Table 6).
+Published tests point the same way, though the gap depends on tuning. In [the connection scan paper](https://arxiv.org/pdf/1703.05997), finding the best journeys between one stop and every other in London took 0.97 seconds with range RAPTOR and 0.21 with a connection scan (Table 7). That scan used special processor instructions and a shortcut for walks, which the engine didn't. Without them it took 0.75 seconds (Table 6).
 
 ## What This Doesn't Show
 
