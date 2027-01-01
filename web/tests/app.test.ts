@@ -609,7 +609,8 @@ describe("application routing and map interactions", () => {
     clickMap();
     const { payload } = next("COMPUTE_ISOCHRONE");
     expect(payload.pinA).toMatchObject({ lat: 51.47, lng: -0.454 });
-    expect(features()).toHaveLength(0);
+    // Keep old areas drawn while loading rather than blanking in an extra pass.
+    expect(features()).toHaveLength(1);
     expect(workplaceBox()!.value).toBe("Pinned location (51.470, -0.454)");
     // The old details wait, marked as out of date, and go if it fails.
     expect(el("#inspector-card").hidden).toBe(false);
@@ -619,6 +620,7 @@ describe("application routing and map interactions", () => {
       requestId: payload.requestId,
       message: "Outside coverage",
     });
+    expect(features()).toHaveLength(0);
     expect(el("#inspector-card").hidden).toBe(true);
     expect(el('[role="alert"]').textContent).toBe("Outside coverage");
     expect(el(".reach-stat__value").textContent).toBe("\u2014");
@@ -641,6 +643,131 @@ describe("application routing and map interactions", () => {
     expect(el(".pill--status").hidden).toBe(true);
     expect(el(".pill--status").textContent).toBe("");
     expect(workplaceBox()!.value).toBe("Liverpool Street");
+  });
+
+  it("updates areas once on workplace change without a blanking pass", async () => {
+    expect(features()).toHaveLength(1);
+    drawn.length = 0;
+
+    chooseOffice("Bank");
+    // Keep old areas drawn while the new isochrone computes, but ignore clicks.
+    expect(drawn).toHaveLength(0);
+    clickMap();
+    expect(requests.filter(({ type }) => type === "EXPLAIN_HEX")).toHaveLength(
+      0,
+    );
+
+    await route();
+    expect(drawn).toHaveLength(1);
+    expect(features()).toHaveLength(1);
+  });
+
+  it("ignores stale hex clicks while loading without collapsing Top areas or sheets", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => matchWidth(query, 1100));
+    const shortlistToggle = el(".shortlist-toggle");
+    const shortlistDrawer = el("#shortlist-drawer");
+
+    shortlistToggle.click();
+    expect(shortlistDrawer.hidden).toBe(false);
+    expect(shortlistToggle.getAttribute("aria-expanded")).toBe("true");
+
+    chooseOffice("Bank");
+    expect(features()).toHaveLength(1);
+
+    // Clicking a stale hex while loading must not trigger makeWayForDetails.
+    clickMap();
+    expect(shortlistDrawer.hidden).toBe(false);
+    expect(shortlistToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(requests.filter(({ type }) => type === "EXPLAIN_HEX")).toHaveLength(
+      0,
+    );
+
+    // Open the mobile filter sheet while loading and verify stale clicks leave it open.
+    const mobileToggle = el(".control-panel__mobile-toggle");
+    mobileToggle.click();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+    clickMap();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+
+    // Once the search finishes, clicking a hex closes the sheet and explains the area.
+    await route();
+    clickMap();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
+    expect(requests.filter(({ type }) => type === "EXPLAIN_HEX")).toHaveLength(
+      1,
+    );
+  });
+
+  it("hides hover tooltips on new search and ignores stale hex hover while loading", async () => {
+    const tooltip = el(".map-tooltip");
+    const props = {
+      h3Index,
+      bestStationName: "Barking",
+      walkMins: 6,
+      accessMode: "walk" as const,
+      activeMins: 28,
+      medianRentGbp: 1850,
+      medianPriceKGbp: 450,
+    };
+
+    hover({ x: 100, y: 200 }, props);
+    expect(tooltip.hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("pointer");
+
+    // Starting a new search hides the open tooltip and resets the cursor.
+    chooseOffice("Bank");
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    // Moving over stale hexes while loading must not show a stale tooltip or pointer.
+    hover({ x: 120, y: 220 }, props);
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    // Hover resumes once the new areas finish loading.
+    await route();
+    hover({ x: 120, y: 220 }, props);
+    expect(tooltip.hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("pointer");
+  });
+
+  it("clears stale areas when a workplace search fails or finds no areas", async () => {
+    expect(features()).toHaveLength(1);
+    drawn.length = 0;
+
+    chooseOffice("Bank");
+    const failed = next("COMPUTE_ISOCHRONE");
+    expect(drawn).toHaveLength(0);
+    await reply({
+      type: "ERROR",
+      requestId: failed.payload.requestId,
+      message: "Worker error",
+    });
+    expect(drawn).toHaveLength(1);
+    expect(features()).toHaveLength(0);
+
+    // Recover with valid areas, then clear when a search returns empty cells.
+    chooseOffice("Liverpool Street");
+    await route();
+    expect(features()).toHaveLength(1);
+    drawn.length = 0;
+
+    chooseOffice("Victoria");
+    const empty = next("COMPUTE_ISOCHRONE");
+    expect(drawn).toHaveLength(0);
+    const result = engine.computeIsochrone(empty.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: { ...result, cells: [] },
+    });
+    expect(drawn).toHaveLength(1);
+    expect(features()).toHaveLength(0);
   });
 
   it("shows weekday trips home and offers no Saturday trip", async () => {
@@ -1119,10 +1246,18 @@ describe("application routing and map interactions", () => {
     expect(scheduledMins).not.toBe(p90Mins);
     expect(activeMins).toBe(scheduledMins);
 
-    // Those areas are out of date, so the next change starts with none.
+    // Those areas are out of date, so the next change is not silent and clears
+    // the map if it fails too.
     el(".horizon-pill:nth-child(2)").click();
-    expect(features()).toHaveLength(0);
+    const retry = next("COMPUTE_ISOCHRONE");
     expect(el("#control-panel").textContent).toContain("Updating");
+    expect(el(".reach-stat__value").textContent).toBe("\u2014");
+    await reply({
+      type: "ERROR",
+      requestId: retry.payload.requestId,
+      message: "Routing failed",
+    });
+    expect(features()).toHaveLength(0);
   });
 
   it("clears an unmapped URL hex after routing so it is not re-serialized", async () => {

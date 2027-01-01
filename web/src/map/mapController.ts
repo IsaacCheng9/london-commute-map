@@ -568,6 +568,7 @@ export class CommuteMapController {
   private baseTransitNetwork: TransitNetworkOverlay | null = null;
   private liveStatuses: ReadonlyMap<string, LineLiveStatus> | null = null;
   private selectedHexId: string | null = null;
+  private hexInteractionDisabled = false;
   private hoveredHex = false;
   private hoveredTransitLine = false;
   private lastTooltipText = "";
@@ -722,6 +723,17 @@ export class CommuteMapController {
       "fill-opacity",
       getHexFillOpacityExpression(mode),
     );
+  }
+
+  /** Disable hex hover and clicks while stale areas stay drawn during loading. */
+  public setHexInteractionDisabled(disabled: boolean): void {
+    this.hexInteractionDisabled = disabled;
+    if (disabled && this.hoveredHex) {
+      this.hideTooltip();
+      if (this.interactionMode === "inspect") {
+        this.map.getCanvas().style.cursor = "";
+      }
+    }
   }
 
   /** Show these areas, with a line round those that fit if asked to. */
@@ -1539,6 +1551,9 @@ export class CommuteMapController {
   private findHex(
     features: MapLayerMouseEvent["features"],
   ): HexFeatureProperties | undefined {
+    if (this.hexInteractionDisabled) {
+      return undefined;
+    }
     return features
       ?.map((feature) => this.hexShapes.get(feature.properties.h3Index))
       .find((hex) => hex !== undefined);
