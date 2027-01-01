@@ -1493,7 +1493,7 @@ describe("ShortlistPanel", () => {
     ).toEqual([
       ["Up to \u00a32,250", "rent \u00a31,950"],
       ilford,
-      ["Not known", "rent \u00a31,400"],
+      ["Total not known", "rent \u00a31,400"],
     ]);
     expect(show({ areaTotals: new Map([[barking!, 1700]]) })[2]).toEqual([
       "\u00a31,700",
