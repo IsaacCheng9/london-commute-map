@@ -4745,7 +4745,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#inspector-card").hidden).toBe(false);
     // The area keeps its name, and says where the new route starts.
     expect(el("#inspector-card .inspector-card__title").textContent).toBe(
-      "Hatfield",
+      railExplanation.bestStationName,
     );
     expect(el("#inspector-card .inspector-card__meta").textContent).toContain(
       "to Dalston Junction",
