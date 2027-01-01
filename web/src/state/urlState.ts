@@ -691,6 +691,7 @@ export function parseUrlState(search: string, base: AppState): AppState {
 /**
  * Serialize shareable map search state into a compact URL query string.
  * Parameters matching default state are omitted so default views stay at "/".
+ * Quick-trip places are private, so leave them out, as older links did not.
  */
 export function serializeUrlState(state: AppState): string {
   const parts: string[] = [];
@@ -854,12 +855,6 @@ export function serializeUrlState(state: AppState): string {
   const compared = sanitizeComparedHexIds(state.comparedHexIds);
   if (compared.length > 0) {
     parts.push(`cmp=${compared.join(",")}`);
-  }
-
-  for (const place of state.quickTripPlaces) {
-    parts.push(
-      `qt=${formatCoord(place.lat)},${formatCoord(place.lng)},${encodeLabel(place.label)}`,
-    );
   }
 
   return parts.length > 0 ? `?${parts.join("&")}` : "";

@@ -1,12 +1,12 @@
 import type { AppState } from "../state/appState";
-import { formatRentBedroomShortLabel } from "../worker/types";
+import { formatRentBedroomShortLabel, type PinInput } from "../worker/types";
 
 export const SAVED_SEARCHES_STORAGE_KEY = "lcm.savedSearches.v1";
 export const MAX_SAVED_SEARCHES = 10;
 export const MAX_SAVED_SEARCH_NAME_LENGTH = 60;
 // Fit the longest valid search, about 3,400 characters. Most of that is two
-// 80-character workplace names and three 30-character quick trip names, where
-// each character can take 12 once encoded.
+// 80-character workplace names and, in older searches, three 30-character
+// quick trip names, where each character can take 12 once encoded.
 const MAX_SAVED_SEARCH_QUERY_LENGTH = 4096;
 
 export interface SavedSearch {
@@ -250,6 +250,31 @@ export function saveSavedSearch(
     ...unsynced.saved.filter((item) => item.id !== id),
   ].slice(0, MAX_SAVED_SEARCHES);
   return { ...syncSearches(unsynced, storage), saved };
+}
+
+/**
+ * Take quick-trip places that the reader now has out of older searches, so
+ * that a search can't bring back a place once the reader removes it.
+ */
+export function dropSavedPlaces(places: readonly PinInput[]): void {
+  const storage = getDefaultStorage();
+  const spots = places.map(({ lat, lng }) => `${lat.toFixed(5)},${lng.toFixed(5)}`);
+  const isHeld = (entry: string): boolean => {
+    const [lat, lng] = entry.split(",").map(Number);
+    return spots.includes(`${lat?.toFixed(5)},${lng?.toFixed(5)}`);
+  };
+  let isChanged = false;
+  const searches = loadSavedSearches(storage).map((search) => {
+    const params = new URLSearchParams(search.query);
+    const entries = params.getAll("qt");
+    const kept = entries.filter((entry) => !isHeld(entry));
+    if (kept.length === entries.length) return search;
+    isChanged = true;
+    params.delete("qt");
+    for (const entry of kept) params.append("qt", entry);
+    return { ...search, query: `?${params}` };
+  });
+  if (isChanged) persistSearches(searches, storage);
 }
 
 /**

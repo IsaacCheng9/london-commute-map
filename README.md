@@ -50,7 +50,7 @@ Most commute maps assume that every train runs on time. This one also shows what
 - Press Back to return to the area or list before, without losing your settings
 - Come back to your last search, save others, share an area or comparison, print the details or export the list
 
-Your last search stays in your browser. So do your home and saved flats, which are never part of a shared link.
+Your last search stays in your browser. So do your home, saved flats and own quick-trip places, which are never part of a shared link.
 
 ### More Pictures
 

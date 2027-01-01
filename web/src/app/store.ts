@@ -3,12 +3,17 @@ import { createInitialAppState, type AppState } from "../state/appState";
 import { readCurrentHome } from "../state/currentHome";
 import { readLastSearch, saveLastSearch } from "../state/lastSearch";
 import {
+  readQuickTripPlaces,
+  saveQuickTripPlaces,
+} from "../state/quickTripPlaces";
+import {
   hasUrlState,
   nameSearch,
   parseUrlState,
   serializeUrlState,
   writeUrlState,
 } from "../state/urlState";
+import { dropSavedPlaces } from "../ui/savedSearches";
 import { isMobileViewport } from "./viewport";
 
 const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
@@ -42,7 +47,6 @@ const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
   "pinB",
   "selectedHexId",
   "comparedHexIds",
-  "quickTripPlaces",
 ];
 
 const lastSearch = readLastSearch();
@@ -59,6 +63,8 @@ const initialParsed = parseUrlState(
   createInitialAppState(),
 );
 
+const ownPlaces = readQuickTripPlaces();
+
 /** Whether someone shared a comparison, which then opens on a phone too. */
 const isComparisonShared =
   new URLSearchParams(window.location.search).get("show") === "compare";
@@ -67,6 +73,9 @@ const isComparisonShared =
 export let state: AppState = {
   ...initialParsed,
   home: readCurrentHome(),
+  // An older link's places may be the reader's own, but never replace any.
+  quickTripPlaces:
+    ownPlaces.length > 0 ? ownPlaces : initialParsed.quickTripPlaces,
   comparisonOpen:
     isLink &&
     (isComparisonShared ||
@@ -88,7 +97,13 @@ let isOwn =
   isRestored ||
   describeSearch() === lastSearch ||
   window.history.state?.isOwn === true;
+if (state.quickTripPlaces.length > 0) keepQuickTripPlaces();
 if (isOwn) writeAddress();
+
+function keepQuickTripPlaces(): void {
+  saveQuickTripPlaces(state.quickTripPlaces);
+  dropSavedPlaces(state.quickTripPlaces);
+}
 
 /**
  * Show the search and an open area in the address. Name the default workplace
@@ -161,6 +176,7 @@ export function setState(patch: Partial<AppState>): void {
   if (changesTravelPrices(patch)) {
     state = { ...state, areaTravel: patch.areaTravel };
   }
+  if ("quickTripPlaces" in patch) keepQuickTripPlaces();
   if (URL_SYNCED_KEYS.some((key) => key in patch)) {
     const isChosen = ["pinA", "pinB", "coupleMode"].some((key) => key in patch);
     // Start-up sets the same values again, which must not save an old tab's
