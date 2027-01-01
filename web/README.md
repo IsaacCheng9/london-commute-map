@@ -438,9 +438,15 @@ node bench/compare.mjs main HEAD
 
 It takes 1 to 4 minutes. The script builds both commits under `target/bench`, then uses each in turn in Chrome with the live map data: the first map, opening areas, quick trips, new workplaces, `Typical day` and `Bad day`, and a slider. It also counts requests to the engine and map redraws, and weighs the downloads. The browser cannot reach any website, so TfL and National Rail are never called. Times leave out painting, which depends on the graphics card.
 
-The [Benchmarks workflow](../.github/workflows/benchmarks.yml) compares `main` every day with the commit in [`bench/starting-commit.txt`](bench/starting-commit.txt), so that small slowdowns fail once they add up. Move it to a newer commit to accept a slowdown or a feature's extra request, or to keep a speed-up. That accepts every other change since the last move too, so check the other rows first. Days without a change that affects speed are skipped, unless the last run failed. GitHub emails whoever last changed the schedule when a run fails.
+The [Benchmarks workflow](../.github/workflows/benchmarks.yml) compares `main` every day with the commit in [`bench/starting-commit.txt`](bench/starting-commit.txt), so that small slowdowns fail once they add up. Move it to a newer commit to accept a slowdown, or to keep a speed-up. That accepts every other change since the last move too, so check the other rows first. Days without a change that affects speed are skipped, unless the last run failed. GitHub emails whoever last changed the schedule when a run fails.
 
-Pull requests are not checked by themselves. To check a risky one, run the workflow on its branch, which compares it with the commit of `main` it started from:
+Pull requests that change the site don't compare speeds, but [Web CI](../.github/workflows/web-ci.yml) uses the page once in the same way. It fails if something can't be measured, such as after a button is renamed. Update [`bench/page.mjs`](bench/page.mjs) then, keeping it working on the older commit too. To run it yourself on your last commit:
+
+```bash
+node bench/check.mjs
+```
+
+To compare the speed of a risky change, run the workflow on its branch, which compares it with the commit of `main` it started from:
 
 ```bash
 gh workflow run benchmarks.yml --ref my-branch
@@ -454,9 +460,8 @@ A figure fails only if it is over its limit twice in a row. The limits are in [`
 | Quick trips, and opening areas while they are timed | 100% and 100 ms |
 | Engine time for a whole map | 20% |
 | Downloads | 20% |
-| Requests to the engine and map redraws | None |
 
-If a change renames something that the check clicks, update [`bench/page.mjs`](bench/page.mjs) too.
+Requests to the engine and map redraws are only shown, as new features often add some. If they slow the page down a lot, the times should show it. Anything that can't be measured always fails.
 
 ## Deployment
 
