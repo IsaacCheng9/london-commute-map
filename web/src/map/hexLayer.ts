@@ -229,6 +229,8 @@ export function computeReachabilitySummary(
   };
 }
 
+const [BEST, GOOD, MIDDLE, POOR, WORST] = STEP_COLOURS;
+
 interface CommuteRampStop {
   readonly minutes: number;
   readonly color: string;
@@ -240,14 +242,14 @@ interface CommuteRampStop {
  * without a legendLabel extend the map ramp beyond the legend ticks.
  */
 const COMMUTE_RAMP_STOPS: readonly CommuteRampStop[] = [
-  { minutes: 5, color: "#0c3c78" },
-  { minutes: 15, color: "#0f6ea8", legendLabel: "15 min" },
-  { minutes: 30, color: "#3ab05b", legendLabel: "30 min" },
-  { minutes: 45, color: "#eab932", legendLabel: "45 min" },
-  { minutes: 60, color: "#e87030", legendLabel: "60 min" },
-  { minutes: 75, color: "#c23232", legendLabel: "75+ min" },
-  { minutes: 90, color: "#7c1d2e" },
-  { minutes: 120, color: "#3d0f2b" },
+  { minutes: 5, color: "#0f3268" },
+  { minutes: 15, color: BEST, legendLabel: "15 min" },
+  { minutes: 30, color: GOOD, legendLabel: "30 min" },
+  { minutes: 45, color: MIDDLE, legendLabel: "45 min" },
+  { minutes: 60, color: POOR, legendLabel: "60 min" },
+  { minutes: 75, color: WORST, legendLabel: "75+ min" },
+  { minutes: 90, color: "#660f26" },
+  { minutes: 120, color: "#380c26" },
 ];
 
 export const COMMUTE_LEGEND_STOPS: readonly {
@@ -264,7 +266,7 @@ export interface HexFillStyle {
 }
 
 const LIGHT_OUTLINE = "rgba(255, 255, 255, 0.28)";
-const REACHABLE_OPACITY = {
+export const REACHABLE_OPACITY = {
   commute: 0.74,
   rent: 0.8,
   total: 0.8,
@@ -301,46 +303,31 @@ export const RENT_EXCLUDED_FILL: HexFillStyle = {
   outline: LIGHT_OUTLINE,
 };
 
-/** Style routable cells without a rent in the rent overlay. */
+/**
+ * Style routable cells without the figure that the map shows. It is paler than
+ * any map colour, as to colour-blind people a darker purple looks like part of
+ * the blend from blue to green. Areas beyond the time limit don't fade, as a
+ * fainter purple would look like a faded colour.
+ */
 export const NO_RENT_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.rent,
+  color: "#d6c1ff",
+  opacity: 0.85,
   outline: LIGHT_OUTLINE,
 };
-
-/** Style routable cells in the total cost overlay when a part is not known. */
-export const NO_TOTAL_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.total,
-  outline: LIGHT_OUTLINE,
-};
-
-/** Style routable cells without crime data in the crime overlay. */
-export const NO_CRIME_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.crime,
-  outline: LIGHT_OUTLINE,
-};
-
-/** Style routable cells without a figure for the chosen aspect. */
-export const NO_ASPECT_FILL = NO_CRIME_FILL;
-
-/** Style routable cells without P90-Scheduled spread in the fragility overlay. */
-export const NO_FRAGILITY_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.fragility,
-  outline: LIGHT_OUTLINE,
-};
+export const NO_TOTAL_FILL = NO_RENT_FILL;
+export const NO_CRIME_FILL = NO_RENT_FILL;
+export const NO_ASPECT_FILL = NO_RENT_FILL;
+export const NO_FRAGILITY_FILL = NO_RENT_FILL;
 
 export const RENT_LEGEND_STOPS: readonly {
   readonly label: string;
   readonly color: string;
 }[] = [
-  { label: "\u00a31.3k", color: "#1d7874" },
-  { label: "\u00a31.8k", color: "#679e89" },
-  { label: "\u00a32.3k", color: "#e9be6c" },
-  { label: "\u00a32.8k", color: "#df6b4c" },
-  { label: "\u00a33.3k+", color: "#8c2345" },
+  { label: "\u00a31.3k", color: BEST },
+  { label: "\u00a31.8k", color: GOOD },
+  { label: "\u00a32.3k", color: MIDDLE },
+  { label: "\u00a32.8k", color: POOR },
+  { label: "\u00a33.3k+", color: WORST },
 ];
 
 /**
@@ -348,11 +335,11 @@ export const RENT_LEGEND_STOPS: readonly {
  * one-bedroom areas to the dearest twentieth of three-bedroom ones.
  */
 const TOTAL_RAMP_STOPS = [
-  { gbp: 1700, color: "#1d7874", label: "\u00a31.7k" },
-  { gbp: 2000, color: "#679e89", label: "\u00a32k" },
-  { gbp: 2400, color: "#e9be6c", label: "\u00a32.4k" },
-  { gbp: 2900, color: "#df6b4c", label: "\u00a32.9k" },
-  { gbp: 3500, color: "#8c2345", label: "\u00a33.5k+" },
+  { gbp: 1700, color: BEST, label: "\u00a31.7k" },
+  { gbp: 2000, color: GOOD, label: "\u00a32k" },
+  { gbp: 2400, color: MIDDLE, label: "\u00a32.4k" },
+  { gbp: 2900, color: POOR, label: "\u00a32.9k" },
+  { gbp: 3500, color: WORST, label: "\u00a33.5k+" },
 ] as const;
 
 export const TOTAL_LEGEND_STOPS: readonly {
@@ -396,11 +383,11 @@ interface FragilityRampStop {
 }
 
 const FRAGILITY_RAMP_STOPS: readonly FragilityRampStop[] = [
-  { mins: 0, color: "#2a9d8f", legendLabel: "0 min" },
-  { mins: 5, color: "#74b47e", legendLabel: "5 min" },
-  { mins: 10, color: "#e6b34a", legendLabel: "10 min" },
-  { mins: 15, color: "#e76f51", legendLabel: "15 min" },
-  { mins: 25, color: "#9b1d36", legendLabel: "25+ min" },
+  { mins: 0, color: BEST, legendLabel: "0 min" },
+  { mins: 5, color: GOOD, legendLabel: "5 min" },
+  { mins: 10, color: MIDDLE, legendLabel: "10 min" },
+  { mins: 15, color: POOR, legendLabel: "15 min" },
+  { mins: 25, color: WORST, legendLabel: "25+ min" },
 ];
 
 export const FRAGILITY_LEGEND_STOPS: readonly {
@@ -498,15 +485,15 @@ export function getHexFillColorExpression(
           ["linear"],
           figure("medianRentGbp"),
           1250,
-          "#1d7874",
+          BEST,
           1750,
-          "#679e89",
+          GOOD,
           2250,
-          "#e9be6c",
+          MIDDLE,
           2750,
-          "#df6b4c",
+          POOR,
           3350,
-          "#8c2345",
+          WORST,
         ]
       : overlayMode === "crime"
         ? colourSteps(SCALES.crime, figure("crimeRatePer1k"))
@@ -536,14 +523,7 @@ export function getHexFillColorExpression(
             : commuteRamp;
   const color = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.color,
-    noData:
-      overlayMode === "crime" || isAspect(overlayMode)
-        ? NO_CRIME_FILL.color
-        : overlayMode === "fragility"
-          ? NO_FRAGILITY_FILL.color
-          : overlayMode === "total"
-            ? NO_TOTAL_FILL.color
-            : NO_RENT_FILL.color,
+    noData: NO_RENT_FILL.color,
     rentExcluded: RENT_EXCLUDED_FILL.color,
     routable: ramp,
   });
@@ -567,7 +547,7 @@ export function getHexFillOpacityExpression(
   ];
   const opacity = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.opacity,
-    noData: routableOpacity,
+    noData: NO_RENT_FILL.opacity,
     rentExcluded: RENT_EXCLUDED_FILL.opacity,
     routable: routableOpacity,
   });

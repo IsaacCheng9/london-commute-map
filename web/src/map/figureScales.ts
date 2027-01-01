@@ -32,11 +32,12 @@ export const SCALES = {
   noise: { starts: [47, 51, 55, 60], unknown: 255 },
   flood: { starts: [2, 5, 10, 30], unknown: 255 },
   // Air is in tenths. Only air within the World Health Organization's
-  // guidelines, 10 for NO2 and 5 for PM2.5, can be green.
+  // guidelines, 10 for NO2 and 5 for PM2.5, can be blue or green.
   no2: { starts: [81, 101, 151, 201], perUnit: 10, unknown: 0 },
   // Nowhere is within the guideline yet.
   pm25: { starts: [41, 51, 81, 91], perUnit: 10, unknown: 0 },
   green: { starts: [20, 15, 10, 5], moreIsBetter: true, unknown: 255 },
+  // The best step means that everyone can get it, which is true of many areas.
   broadband: { starts: [100, 90, 70, 50], moreIsBetter: true, unknown: 255 },
   // Almost everyone can get 30 Mbps, so lacking it is worse.
   mbps30: { starts: [100, 95, 90, 80], moreIsBetter: true, unknown: 255 },
@@ -44,13 +45,17 @@ export const SCALES = {
   crime: { starts: [40, 60, 80, 110], perUnit: 1 },
 } as const satisfies Readonly<Record<string, FigureScale>>;
 
-/** One colour for each step, which also differ in brightness. */
+/**
+ * One colour for each step, which the blended maps share. People who mix up red
+ * and green can tell them apart, as neighbours differ in brightness, and the
+ * good side looks bluer to them and the poor side yellower.
+ */
 export const STEP_COLOURS = [
-  "#2a9d8f",
-  "#74b47e",
-  "#e6b34a",
-  "#e76f51",
-  "#9b1d36",
+  "#1a55a5",
+  "#2fa880",
+  "#f6dc6a",
+  "#e0620c",
+  "#a0182e",
 ] as const;
 
 export function findStep(

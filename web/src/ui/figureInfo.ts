@@ -52,7 +52,7 @@ export const notes = {
   best:
     "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Anything you tick in the filters under What matters to you counts for 40%. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Each station appears once.",
   compared:
-    "The dots go from green for the best to red for the worst, in the same steps as the map's colours. Orange and red ones are diamonds. On a computer, hover over a dot to compare it with the rest of the map.",
+    "The dots go from blue for the best to red for the worst, in the same steps as the map's colours. Orange and red ones are diamonds. On a computer, hover over a dot to compare it with the rest of the map.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
   green:
