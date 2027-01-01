@@ -59,14 +59,16 @@ export function TravelMenus({
 }) {
   return (
     <>
-      <LabelMenu
-        name="Days in the office"
-        words={formatOfficeDays(officeDays)}
-        value={String(officeDays)}
-        choices={DAY_CHOICES}
-        onChange={(value) => onChange({ officeDays: Number(value) })}
-      />
-      {", "}
+      <span className="label-menu-start">
+        <LabelMenu
+          name="Days in the office"
+          words={formatOfficeDays(officeDays)}
+          value={String(officeDays)}
+          choices={DAY_CHOICES}
+          onChange={(value) => onChange({ officeDays: Number(value) })}
+        />
+        ,
+      </span>{" "}
       <LabelMenu
         name="Railcard"
         words={formatRailcard(railcard)}

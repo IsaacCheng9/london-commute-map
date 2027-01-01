@@ -150,6 +150,22 @@ it("leaves details from before the latest change out of print", async () => {
   expect(print).toMatch(/\.inspector-card--old \{\s*display: none;/);
 });
 
+it("has no text too small to read in area details", async () => {
+  const css = await readStylesCss();
+  const listSizes = (text: string, name: string) =>
+    [...text.matchAll(new RegExp(`${name}: ([\\d.]+)rem`, "g"))].map(([, rem]) => Number(rem));
+  const [computer, phone] = [...css.matchAll(/\.inspector-card \{[^}]*--text-note[^}]*/g)];
+  expect(Math.min(...listSizes(computer![0], "--text-\\w+"))).toBe(0.75);
+  expect(Math.min(...listSizes(phone![0], "--text-\\w+"))).toBe(0.8125);
+  // Shared styles may be smaller, but only for the other panels.
+  const only =
+    /^\.(area-answer|backup|flats-here|home-line|horizon-stat|housing-metric|inspector-(?!card__compare|section)|leg-|listing-pill|neighbourhood-row|normal-route|other-station|tax-metric|time-chart)/;
+  const tooSmall = [...css.matchAll(/^([^\s@}][^{}]*) \{([^{}]*)/gm)].filter(
+    ([, selector, body]) => only.test(selector!) && listSizes(body!, "font-size").some((rem) => rem < 0.75),
+  );
+  expect(tooSmall.map(([, selector]) => selector)).toEqual([]);
+});
+
 it("prints every closed section in full", async () => {
   const [, print] = (await readStylesCss()).split("@media print");
   expect(print).toMatch(/\.fold::details-content \{\s*content-visibility: visible;/);
