@@ -346,6 +346,8 @@ describe("opening screen", () => {
     await finishLoading();
     await drawMap();
     type("Farringdon station");
+    const taken = el('.search-results [aria-selected="true"]');
+    expect(taken.textContent).toMatch(/^Farringdon.*Enter$/);
     button("Show the map").click();
     expect(screen()).toBeNull();
     expect(asked().at(-1)).toBe("Farringdon");

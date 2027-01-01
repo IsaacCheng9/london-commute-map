@@ -361,16 +361,22 @@ export function matchLocalPlaces(
   };
 }
 
-// Small stops that share their name with a better-known street.
-const BETTER_KNOWN_STREETS = new Set([
+// Small stations that share their name with a better-known street, university,
+// venue or area, or are often typed for it, like St James's Street.
+const SHARED_NAMES = new Set([
   "Abbey Road",
+  "Arena",
   "Avenue Road",
+  "Birkbeck",
   "Blackhorse Lane",
   "Church Street",
   "Coombe Lane",
   "George Street",
   "Harrington Road",
+  "Newington",
   "Park Street",
+  "Ravensbourne",
+  "St James Street",
   "Wood Street",
 ]);
 
@@ -382,7 +388,7 @@ function isClearMatch(
   matches: readonly { readonly place: LocalPlace; readonly fit: number }[],
 ): boolean {
   const [first, ...others] = matches;
-  if (!first || BETTER_KNOWN_STREETS.has(first.place.label)) return false;
+  if (!first || SHARED_NAMES.has(first.place.label)) return false;
   const fit = Math.floor(first.fit);
   if (fit > FIT.sameName) return false;
   return others.every(

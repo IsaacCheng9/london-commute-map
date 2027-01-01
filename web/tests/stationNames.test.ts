@@ -7,12 +7,14 @@ import {
 
 const STATIONS = [
   "Abbey Road",
+  "Arena",
   "Baker Street",
   "Bank DLR",
   "Bankside Pier",
   "Battersea Power Station",
   "Bethnal Green",
   "Bethnal Green Rail",
+  "Birkbeck",
   "Bond Street",
   "Canary Wharf (Elizabeth line)",
   "Canary Wharf DLR",
@@ -27,12 +29,15 @@ const STATIONS = [
   "Kensington (Olympia)",
   "Leicester Square",
   "Milford (Surrey)",
+  "Newington",
   "Old Street",
   "Oxford Circus",
   "Paddington",
   "Park Street",
+  "Ravensbourne",
   "Sloane Square",
   "South Kensington",
+  "St James Street",
   "St. Paul's",
   "Stratford",
   "Stratford International",
@@ -111,13 +116,18 @@ describe("matching what someone typed to a station", () => {
     // These are real streets.
     ["Barker Street", ["Baker Street"]],
     ["Boyd Street", ["Bond Street"]],
-    // The street is better known than the small stop.
+    // Another place is better known than the small station.
     ["Abbey Road", ["Abbey Road"]],
     ["Abby Road", ["Abbey Road"]],
     ["London Abbey Road", ["Abbey Road"]],
     ["Park Street", ["Park Street"]],
     ["Wood Stree", ["Wood Street"]],
     ["London Wood Street station", ["Wood Street"]],
+    ["Arena", ["Arena"]],
+    ["Birkbeck", ["Birkbeck"]],
+    ["Newington", ["Newington"]],
+    ["Ravensbourne", ["Ravensbourne"]],
+    ["St James St", ["St James Street"]],
   ])("offers what '%s' could be without taking one", (typed, labels) => {
     expect(match(typed)).toEqual({ isClear: false, labels });
   });

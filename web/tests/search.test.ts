@@ -1319,6 +1319,29 @@ describe("LocationSearch UI", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  it("doesn't take a postcode area when the search for more fails", async () => {
+    vi.useFakeTimers();
+    const onSetWorkplace = vi.fn();
+    const area = { outcode: "SE1", latitude: 51.5, longitude: -0.1 };
+    const fetchImpl = async (input: string | URL | Request) =>
+      String(input).includes("postcodes.io")
+        ? jsonResponse({ status: 200, result: area })
+        : jsonResponse({}, false, 503);
+    const searcher = new Searcher(
+      { onInspectPlace: vi.fn(), onSetWorkplace },
+      { debounceMs: 50, nominatimMinIntervalMs: 0, fetchImpl },
+      () => {},
+    );
+    searcher.clear("workplace");
+    searcher.type("SE1");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(searcher.view.list.places).toHaveLength(1);
+    searcher.searchOnline();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(searcher.view.feedback).toContain("Search isn't working");
+    expect(onSetWorkplace).not.toHaveBeenCalled();
+  });
+
   it("doesn't take a workplace from one letter", () => {
     const onSetWorkplace = vi.fn();
     const handlers = { onInspectPlace: vi.fn(), onSetWorkplace };
