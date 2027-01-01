@@ -50,7 +50,7 @@ A whole search in WebAssembly:
 
 - **On the website, a new workplace took 287 ms instead of 555**, with buses and `Bad day`. About 100 ms of that is the page and the map, which didn't change.
 - **The times are identical.** 144 varied searches gave the same scheduled, typical and bad-day minutes for all 6.2 million area results.
-- **Memory didn't grow after a mix of searches.** The engine held 70 MB after these instead of 75. Someone who starts with a limit of two changes needs up to 18 MB more, at 75 MB instead of 57, which is still no more than others use.
+- **Memory didn't grow after a mix of searches.** The engine held 70 MB after these instead of 75. Someone who starts with a limit of two changes needs up to 18 MB more, at 75 MB instead of 57.
 
 **SIMD is essential.** These instructions work on 16 bytes at once. Without them, the new version took 914 ms to work with buses, against 456 ms for the old one in the same run.
 

@@ -213,8 +213,10 @@ export function createRouterWorkerHandler(
       };
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      // Browsers from before SIMD can't compile the engine.
-      const isOldBrowser = error instanceof WebAssembly.CompileError;
+      // Browsers from before SIMD can't compile the engine. Check the name, as
+      // some have WebAssembly turned off, and updating them wouldn't help.
+      const isOldBrowser =
+        error instanceof Error && error.name === "CompileError";
       return {
         source: "demo",
         railEngine: null,

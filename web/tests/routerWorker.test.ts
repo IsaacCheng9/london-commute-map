@@ -901,6 +901,29 @@ describe("routerWorker message handler", () => {
     });
   });
 
+  it("still shows the demo when the browser has WebAssembly turned off", async () => {
+    vi.stubGlobal("WebAssembly", undefined);
+    try {
+      const messages: WorkerResponse[] = [];
+      const handler = createRouterWorkerHandler({
+        postMessage: (msg) => messages.push(msg),
+        loadSnapshots: async () => makeMockBundle(),
+        importWasm: async () => {
+          throw new ReferenceError("WebAssembly is not defined");
+        },
+      });
+      const config = { snapshotBaseUrl: "https://r2.example.test/v1" };
+      await handler({ type: "INIT", requestId: 32, config });
+      expect(messages[0]).toMatchObject({
+        type: "INIT_READY",
+        engineSource: "demo",
+        notice: expect.stringContaining("WebAssembly is not defined"),
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("loads the engine beside the data, and falls back once either fails", async () => {
     const stuck = new Promise<never>(() => {});
     const load = async (data: Promise<never>, engine: Promise<never>) => {
