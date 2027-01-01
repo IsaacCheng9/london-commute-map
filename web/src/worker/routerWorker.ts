@@ -1,6 +1,7 @@
 import type { PlaceRow } from "./areaPlaces";
 import areaPlacesUrl from "./areaPlaces.json?url";
 import { LondonDemoEngine } from "./demoEngine";
+import { packIsochrone } from "./isochroneReply";
 import { loadLastTrains, type LastTrainFinder } from "./lastTrains";
 import { loadNearestPlaces, type PlaceLookup } from "./nearestPlaces";
 import {
@@ -700,7 +701,12 @@ if (
   typeof self.postMessage === "function"
 ) {
   const handleMessage = createRouterWorkerHandler({
-    postMessage: (message) => self.postMessage(message),
+    postMessage: (message) =>
+      self.postMessage(
+        message.type === "ISOCHRONE_RESULT"
+          ? packIsochrone(message.payload)
+          : message,
+      ),
   });
   self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
     void handleMessage(event.data);

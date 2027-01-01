@@ -1,4 +1,5 @@
 import type { TravelOptions } from "../ui/travelMenus";
+import { unpackIsochrone, type PackedIsochrone } from "./isochroneReply";
 import type { RideFigures, RideTimingArgs } from "./rideTiming";
 import type {
   AccessMode,
@@ -404,7 +405,7 @@ export class RouterWorkerClient {
     return id;
   }
 
-  private handleMessage(message: WorkerResponse): void {
+  private handleMessage(message: WorkerResponse | PackedIsochrone): void {
     switch (message.type) {
       case "INIT_READY": {
         const pending = this.initPending.get(message.requestId);
@@ -452,7 +453,12 @@ export class RouterWorkerClient {
       }
 
       case "ISOCHRONE_RESULT": {
-        this.isochroneSeq.resolve(message.payload.requestId, message.payload);
+        const { requestId } = message.payload;
+        if (requestId !== this.isochroneSeq.getLatestId()) return;
+        this.isochroneSeq.resolve(
+          requestId,
+          "fields" in message ? unpackIsochrone(message) : message.payload,
+        );
         return;
       }
 
