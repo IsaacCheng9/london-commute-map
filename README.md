@@ -10,7 +10,7 @@ Try it at [london-commute-map.pages.dev](https://london-commute-map.pages.dev/).
 
 Say where you work, and it colours every area by the journey from door to door. Choose an area to see the route, what a month there costs and what the neighbourhood is like.
 
-![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Clapham Common are on the right, with its commute, monthly cost and neighbourhood open: 31 minutes on a typical day, 34 on a bad day and £2,242 a month.](https://github.com/user-attachments/assets/ac958096-d914-4940-b6aa-31c9a8f38c28)
+![Map of London coloured by commute time to King's Cross on a bad day, from blue for the quickest to red for the slowest. Filters are on the left, a card explaining the colours is at the bottom, and details of Clapham are on the right, with its commute, monthly cost and neighbourhood open: 31 minutes on a typical day, 34 on a bad day and £2,242 a month.](https://github.com/user-attachments/assets/396c0816-a146-4683-8455-8fb25dbc4590)
 
 **Contents:**
 
@@ -81,51 +81,51 @@ Your last search stays in your browser. So do your home, saved flats and own qui
 <details>
 <summary>First visit: say where you work</summary>
 
-![Opening screen over the map that asks 'Where do you work?', with a search box, seven office areas, tick boxes for walking, cycling or driving to the station, and optional limits for commute, bedrooms and rent](https://github.com/user-attachments/assets/a04f0d60-6bc8-43ab-be87-70e99568a153)
+![Opening screen over the map that asks 'Where do you work?', with a search box, seven office areas, tick boxes for walking, cycling or driving to the station, and optional limits for commute, bedrooms and rent](https://github.com/user-attachments/assets/f7fdad62-e2ca-43a3-9093-fa11e9dd7320)
 
 </details>
 
 <details>
 <summary>Everything about one area, expanded</summary>
 
-![Details of Blackheath over most of the map: each step of the journey, the quickest ways without Southeastern or the Northern line, times for other arrivals, monthly cost, neighbourhood, crime, who lives nearby, Saturday trips and similar but cheaper areas](https://github.com/user-attachments/assets/232d65cb-8fc7-4aa1-8344-9a21e69bdf65)
+![Details of Blackheath over most of the map: each step of the journey, the quickest ways without Southeastern or the Northern line, times for other arrivals, monthly cost, neighbourhood, crime, who lives nearby, Saturday trips and similar but cheaper areas](https://github.com/user-attachments/assets/6a17f996-f67b-4e07-9f0e-b97a5ff7ddac)
 
 </details>
 
 <details>
 <summary>Top areas for two workplaces</summary>
 
-![Map coloured by the longer commute to King's Cross and Canary Wharf, with the best matches within 45 minutes listed on the right, starting with Abbey Wood and Lea Bridge](https://github.com/user-attachments/assets/d7044c11-dd4c-4b1b-bb19-ce144925aa82)
+![Map coloured by the longer commute to King's Cross and Canary Wharf, with a line around the areas within 45 minutes. The best matches are numbered on the map and listed on the right, starting with Abbey Wood and Leyton](https://github.com/user-attachments/assets/cb1c1e90-15e2-467e-9809-818e9e36f535)
 
 </details>
 
 <details>
 <summary>What a longer commute saves</summary>
 
-![Chart of total monthly cost against commute time, which says that 20 more minutes saves about £450 a month, near Blackhorse Road instead of King's Cross](https://github.com/user-attachments/assets/01d02265-9fdc-4349-bd9f-ae7de1e85fd8)
+![Chart of total monthly cost against commute time, which says that 20 more minutes saves about £450 a month, near Walthamstow instead of King's Cross](https://github.com/user-attachments/assets/1f5a789a-beb8-4392-ab9b-821bfbfc2e28)
 
 </details>
 
 <details>
 <summary>Three areas side by side</summary>
 
-![Full-screen table comparing Blackheath, Wimbledon and Ealing Broadway by commute, train frequency, backups if a line stops, crowding, monthly cost, crime, amenities and noise](https://github.com/user-attachments/assets/03060d1a-2251-4284-b0ac-03a4b4b75bca)
+![Full-screen table comparing Blackheath, Wimbledon and Ealing. It starts with what stands out about each, then gives commute, train frequency, backups if a line stops, crowding, monthly cost, crime and amenities](https://github.com/user-attachments/assets/aa73308b-1db8-417c-9db2-1b9fa7185c54)
 
 </details>
 
 <details>
 <summary>Three saved flats side by side (made up)</summary>
 
-![Full-screen table comparing invented flats in Walthamstow, Balham and Ealing by commute, their own rent, total cost, rent per square metre, council tax band, notes and Saturday trips](https://github.com/user-attachments/assets/d55c03d2-26e2-48b1-8502-1b9cabd9c8d2)
+![Full-screen table comparing invented flats in Walthamstow, Balham and Ealing by what stands out, commute, their own rent, total cost, rent per square metre, council tax band and notes](https://github.com/user-attachments/assets/b3744edd-f917-4b99-8c44-266f6aa95019)
 
 </details>
 
 <details>
 <summary>On a phone</summary>
 
-![Phone screen with a search box and buttons for filters, top areas and train lines above the map, and the card explaining its colours at the bottom](https://github.com/user-attachments/assets/863ec07f-17e1-43a3-87b1-d8b558cc9f70)
+![Phone screen with a search box and buttons for filters, top areas and train lines above the map, and the card explaining its colours at the bottom](https://github.com/user-attachments/assets/3892ffc9-bf05-4b7c-879c-92c85af265b9)
 
-![Phone screen with the route from Alexandra Palace to King's Cross on the map, above a panel that gives its commute, monthly cost and neighbourhood](https://github.com/user-attachments/assets/78cc6aae-fb69-42d7-bb74-57c505cb864c)
+![Phone screen with the route from Wood Green to King's Cross on the map, above a panel that gives its commute, monthly cost and neighbourhood](https://github.com/user-attachments/assets/b7852544-c43c-4d38-9228-451f828584bb)
 
 </details>
 
