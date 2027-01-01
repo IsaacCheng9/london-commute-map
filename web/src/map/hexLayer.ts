@@ -266,7 +266,7 @@ export interface HexFillStyle {
 }
 
 const LIGHT_OUTLINE = "rgba(255, 255, 255, 0.28)";
-const REACHABLE_OPACITY = {
+export const REACHABLE_OPACITY = {
   commute: 0.74,
   rent: 0.8,
   total: 0.8,
@@ -303,36 +303,21 @@ export const RENT_EXCLUDED_FILL: HexFillStyle = {
   outline: LIGHT_OUTLINE,
 };
 
-/** Style routable cells without a rent in the rent overlay. */
+/**
+ * Style routable cells without the figure that the map shows. It is paler than
+ * any map colour, as to colour-blind people a darker purple looks like part of
+ * the blend from blue to green. Areas beyond the time limit don't fade, as a
+ * fainter purple would look like a faded colour.
+ */
 export const NO_RENT_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.rent,
+  color: "#d6c1ff",
+  opacity: 0.85,
   outline: LIGHT_OUTLINE,
 };
-
-/** Style routable cells in the total cost overlay when a part is not known. */
-export const NO_TOTAL_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.total,
-  outline: LIGHT_OUTLINE,
-};
-
-/** Style routable cells without crime data in the crime overlay. */
-export const NO_CRIME_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.crime,
-  outline: LIGHT_OUTLINE,
-};
-
-/** Style routable cells without a figure for the chosen aspect. */
-export const NO_ASPECT_FILL = NO_CRIME_FILL;
-
-/** Style routable cells without P90-Scheduled spread in the fragility overlay. */
-export const NO_FRAGILITY_FILL: HexFillStyle = {
-  color: "#796590",
-  opacity: REACHABLE_OPACITY.fragility,
-  outline: LIGHT_OUTLINE,
-};
+export const NO_TOTAL_FILL = NO_RENT_FILL;
+export const NO_CRIME_FILL = NO_RENT_FILL;
+export const NO_ASPECT_FILL = NO_RENT_FILL;
+export const NO_FRAGILITY_FILL = NO_RENT_FILL;
 
 export const RENT_LEGEND_STOPS: readonly {
   readonly label: string;
@@ -538,14 +523,7 @@ export function getHexFillColorExpression(
             : commuteRamp;
   const color = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.color,
-    noData:
-      overlayMode === "crime" || isAspect(overlayMode)
-        ? NO_CRIME_FILL.color
-        : overlayMode === "fragility"
-          ? NO_FRAGILITY_FILL.color
-          : overlayMode === "total"
-            ? NO_TOTAL_FILL.color
-            : NO_RENT_FILL.color,
+    noData: NO_RENT_FILL.color,
     rentExcluded: RENT_EXCLUDED_FILL.color,
     routable: ramp,
   });
@@ -569,7 +547,7 @@ export function getHexFillOpacityExpression(
   ];
   const opacity = matchHexState(overlayMode, {
     unreachable: UNREACHABLE_FILL.opacity,
-    noData: routableOpacity,
+    noData: NO_RENT_FILL.opacity,
     rentExcluded: RENT_EXCLUDED_FILL.opacity,
     routable: routableOpacity,
   });

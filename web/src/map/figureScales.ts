@@ -46,9 +46,9 @@ export const SCALES = {
 } as const satisfies Readonly<Record<string, FigureScale>>;
 
 /**
- * One colour for each step, which the blended maps share. Each step also gets
- * lighter up to the middle one and darker after it, so that people who mix up
- * red and green can tell them apart.
+ * One colour for each step, which the blended maps share. People who mix up red
+ * and green can tell them apart, as neighbours differ in brightness, and the
+ * good side looks bluer to them and the poor side yellower.
  */
 export const STEP_COLOURS = [
   "#1a55a5",
