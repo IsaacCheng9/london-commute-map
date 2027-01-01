@@ -3155,6 +3155,8 @@ details[open] > .fold__summary::after {
   .shortlist-row {
     grid-area: 1 / 1 / span 3 / -1;
     grid-template: subgrid / subgrid;
+    /* Keep the middle of the row above the button, so it opens the area. */
+    padding-block: 8px 4px;
   }
 }
 
@@ -3175,11 +3177,24 @@ details[open] > .fold__summary::after {
   cursor: pointer;
 }
 
-/* Reach 24px, or more for a finger, without growing the row. */
+/* Reach 24px without growing the row or covering the middle of it. */
 .shortlist-nearby::after {
   position: absolute;
-  inset: -4px -8px -8px;
+  inset: 0 -8px -9px;
   content: "";
+}
+
+/* What matters takes a third line, which puts the second in the middle. */
+.shortlist-item:has(.shortlist-row__matters) {
+  .shortlist-row {
+    grid-row-end: span 4;
+  }
+
+  .shortlist-nearby {
+    grid-row: 4;
+    max-width: 100%;
+    margin: 0 0 3px 4.5px;
+  }
 }
 
 .shortlist-nearby__names {
@@ -5198,6 +5213,10 @@ select:focus-visible {
 
   .shortlist-row {
     padding: 8px 10px;
+  }
+
+  .shortlist-item:has(.shortlist-nearby) .shortlist-row {
+    padding-block: 11px 5px;
   }
 
   /* Bottom-Anchored Area Comparison Sheet */
