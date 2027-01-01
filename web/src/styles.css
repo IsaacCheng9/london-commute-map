@@ -1651,10 +1651,6 @@ details[open] > .fold__summary::after {
   color: var(--accent-primary);
 }
 
-.map-key__line--adding {
-  font-weight: 600;
-}
-
 /* Floating Hex Inspector Card */
 .inspector-card {
   /* Every size of text in here, where nothing may be smaller than the first.

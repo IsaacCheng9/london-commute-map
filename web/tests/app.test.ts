@@ -317,9 +317,8 @@ describe("application routing and map interactions", () => {
   });
 
   it("says what the colours mean, and which kind of day they allow for", async () => {
-    const day = el(".map-key__day") as HTMLSelectElement;
+    const day = el('select[aria-label="Kind of day"]') as HTMLSelectElement;
     const keys = el(".map-key .legend-keys");
-    const line = el(".map-key__line");
     const count = el(".reach-stat__value");
     expect(el(".map-key__title").textContent).toBe("Time to King's Cross");
     expect(day.selectedOptions[0]!.textContent).toBe("on a bad day");
@@ -336,19 +335,19 @@ describe("application routing and map interactions", () => {
     expect(count.textContent).toBe("0");
     expect(day.selectedOptions[0]!.textContent).toBe("with no delays");
     // The map keeps its old colours until the new times arrive.
-    expect(keys.textContent).toContain("9 in 10 journeys are quicker.");
-    expect(line.textContent).toBe("Updating\u2026");
+    expect(keys.textContent).toMatch(/Updating\u2026$/);
+    expect(keys.textContent).not.toContain("timetable");
     await route();
     expect(count.textContent).toBe("1");
     expect(keys.textContent).toContain("Times come from the timetable.");
-    expect(line.textContent).not.toBe("Updating\u2026");
+    expect(keys.textContent).not.toContain("Updating");
     day.value = "p50";
     day.dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toBe("?mode=p50&cutoff=45");
     await route();
     expect(keys.textContent).toContain("Half of journeys are quicker.");
     chooseTrip("evening");
-    expect(line.textContent).toBe("Updating\u2026");
+    expect(keys.textContent).toMatch(/Updating\u2026$/);
     await route();
     // The day is about times, so leave it out when the colours are not.
     el('[data-overlay-mode="rent"]').click();
@@ -368,7 +367,7 @@ describe("application routing and map interactions", () => {
 
     clickMap();
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(line.textContent).toMatch(/^[\d,]+ areas? within 60 min$/);
+    expect(line.hidden).toBe(true);
     expect(window.localStorage.getItem("lcm.areaOpened.v1")).not.toBeNull();
   });
 
@@ -4512,11 +4511,11 @@ describe("station access mode and max access time app wiring", () => {
       await start(query);
       expect(features()).toEqual([]);
       expect(updating()).toBe(true);
-      expect(el(".map-key__line").textContent).toBe("Updating\u2026");
+      expect(el(".legend-keys").textContent).toContain("Updating\u2026");
       await arrive(42);
       expect(features()).toHaveLength(1);
       // The total, as a limit or as the colours, still waits for prices.
-      expect(el(".map-key__line").textContent === "Updating\u2026").toBe(
+      expect(el(".legend-keys").textContent!.includes("Updating")).toBe(
         /total/i.test(query),
       );
     });
@@ -8038,7 +8037,7 @@ describe("station access mode and max access time app wiring", () => {
     const filtersChip = el('[data-mobile-chip="filters"]') as HTMLButtonElement;
     const colour = (mode: string) =>
       el(`.map-key [data-overlay-mode="${mode}"]`) as HTMLButtonElement;
-    const day = el(".map-key__day") as HTMLSelectElement;
+    const day = el('select[aria-label="Kind of day"]') as HTMLSelectElement;
     const shortlistChip = el(
       '[data-mobile-chip="shortlist"]',
     ) as HTMLButtonElement;
@@ -10883,7 +10882,7 @@ describe("Best match weights, export, and saved searches integration", () => {
 
 describe("what the map lacks or makes up", () => {
   const ADDING = "Adding buses\u2026 times may change";
-  const key = () => el(".map-key__line").textContent;
+  const key = () => el(".legend-keys").lastChild!.textContent;
   const limits = () => el(".area-answer__limits").textContent;
   const notices = () =>
     [...document.querySelectorAll(".map-notice")].map((e) => e.textContent);
@@ -10981,7 +10980,7 @@ describe("what the map lacks or makes up", () => {
   it("says nothing about buses that no one asked for", async () => {
     await start("?buses=0", { hasBuses: true });
     await route("wasm");
-    expect([news(), key()]).toEqual([[], expect.stringContaining("Choose any area")]);
+    expect([news(), key()]).toEqual([[], "9 in 10 journeys are quicker."]);
     await reply({ type: "BUSES_READY", available: false });
     expect(notices()).toEqual([]);
   });
@@ -11010,7 +11009,7 @@ describe("what the map lacks or makes up", () => {
     expect(notices()).toEqual(["Buses didn't loadTry again"]);
     expect([news(), key()]).toEqual([
       ["Buses didn't load"],
-      expect.stringContaining("Choose any area"),
+      "9 in 10 journeys are quicker.",
     ]);
   });
 
@@ -11108,7 +11107,7 @@ describe("what the map lacks or makes up", () => {
     button("See an example with made-up figures").click();
     await vi.waitFor(() => expect(requests).not.toHaveLength(0));
     chooseTrip("evening");
-    button("Share link").click();
+    button("Share").click();
     expect(window.location.search).toBe(query);
     // A saved search would lack the settings that the example dropped.
     expect(button("Save current").disabled).toBe(true);
