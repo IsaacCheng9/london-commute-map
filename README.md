@@ -47,7 +47,7 @@ This map answers both at once: every area on one page, on an ordinary day and on
   | `Bad day` (P90) | 9 in 10 journeys are quicker |
 
 - Set the longest commute and highest rent you'd accept, or tick `Include council tax and travel` to make it one budget for all three. You can also limit crime, air pollution, and the walk to schools and parks. A dark line surrounds the areas that fit, and the rest turn paler. If nowhere fits, the map suggests which limit to loosen and how many areas that would bring back.
-- Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, green space, or the walk to parks, schools, supermarkets and gyms. For schools, choose primary, secondary or both, and the lowest rating. You can also draw the train and tube lines on top.
+- Colour the map by commute, rent, total cost, crime, delay risk (the minutes a bad day adds), noise, air quality, green space, or the walk to parks, schools, supermarkets and gyms. For schools, choose primary, secondary or any, and the lowest rating. You can also draw the train and tube lines on top.
 - Walk, cycle or drive to the station, change your walking speed, limit changes, or avoid buses and dearer high-speed trains
 
 ### Look Closer at One
@@ -71,7 +71,7 @@ This map answers both at once: every area on one page, on an ordinary day and on
 - Find each of the top areas by its number on the map, and go through them one by one without going back to the list. Nearby stations share a row. On a computer, expand the list to set the best five side by side.
 - Put up to five areas and five flats you've found side by side, or three areas on a phone. Full screen starts with what stands out about each, such as `Quickest, by 10 min`, then shows every figure at once. Flats use their own rent, size and council tax band.
 - Compare every area with where you live now
-- Press Back to return to the area or list before, without losing your settings
+- Press Back to close what you opened last, without losing your settings. On a computer, it also returns to the area before.
 - Come back to your last search, save others, share an area or comparison, print the details or export the list
 
 Your last search stays in your browser. So do your home, saved flats and own quick-trip places, which are never part of a shared link.
@@ -152,7 +152,7 @@ flowchart LR
 ```
 
 1. Once a week, the pipeline reads timetables for one ordinary weekday and Saturday, and works out walks, cycle rides and drives to each station along real streets
-2. Your browser downloads the results and finds the routes itself, so moving a slider needs no server. That takes Chrome from 2021, or Firefox or Safari from 2023. Older browsers show a demo with made-up figures.
+2. Your browser downloads the results and finds the routes itself, so moving a slider needs no server. That takes Chrome from 2021, or Firefox or Safari from 2023. Older browsers are asked to update, and can show an example with made-up figures.
 3. For each area, the engine takes the shortest journey from door to door that arrives in the 30 minutes before your chosen time. That includes the walk to the station, reaching the platform and changing trains.
 4. It then replays that commute over 50 or 100 simulated days. It assumes that trains on the same line tend to be late together, and that any train can be cancelled.
 
