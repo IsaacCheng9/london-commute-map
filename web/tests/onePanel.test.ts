@@ -285,6 +285,7 @@ afterEach(() => {
   delete (Element.prototype as Partial<Element>).checkVisibility;
   window.history.replaceState(null, "", "/");
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -2419,7 +2420,11 @@ const keepFlats = (count: number) => {
 
 it("shares an open area on its own, from a button that names itself", async () => {
   const { copied } = catchLinks(vi.fn());
-  await open(`?rent=1800&hex=${surbiton}&cmp=${surbiton},${stratford}`);
+  const areas = `cmp=${surbiton},${stratford}`;
+  await open(`?rent=1800&hex=${surbiton}&${areas}`);
+  // A comparison's link leaves out the area behind it.
+  await pressOn(".comparison-tray .share-button");
+  expect(copied()).toBe(`?a=kings_cross&rent=1800&${areas}&show=compare`);
   await pressOn(".comparison-tray__close");
   const button = el(".inspector-card .share-button");
   expect([button.title, button.getAttribute("aria-label")]).toEqual([
@@ -2457,6 +2462,26 @@ it.each([
   expect(subtitle.textContent).toBe(words);
   await vi.advanceTimersByTimeAsync(1000);
   expect(subtitle.textContent).toBe(usual);
+});
+
+it("says so after a phone's share menu, and makes room for the words", async () => {
+  [phone, compact] = [true, false];
+  keepFlats(2);
+  const share = vi.fn(async () => {});
+  catchLinks(share);
+  await open(`?cmp=${surbiton},${stratford}&show=compare`);
+  const button = el(".comparison-tray .share-button");
+  const actions = el(".comparison-tray__actions");
+  expect(button.getAttribute("aria-label")).toBe("Share this comparison");
+  await pressOn(".comparison-tray .share-button");
+  const words = "Your 2 flats aren't in it.";
+  expect(el(".comparison-tray__subtitle").textContent).toBe(words);
+  expect(actions.textContent).toContain("Add a flat");
+
+  share.mockRejectedValueOnce(new DOMException("No", "NotAllowedError"));
+  await pressOn(".comparison-tray .share-button");
+  expect(button.textContent).toBe("Link copied");
+  expect(actions.textContent).not.toContain("Add a flat");
 });
 
 it("offers no link to a comparison of flats alone", async () => {
@@ -2498,7 +2523,7 @@ it.each([
   await open(`?a=bank_monument${query}`);
   expect(shown()).toBe(isOpen ? "comparison" : "");
   expect(window.location.search).not.toContain("show");
-  expect(steps()).toBe(1);
+  expect(steps()).toBe(isOpen ? 2 : 1);
   if (isOpen) expect(await pressOn(".comparison-tray__close")).toBe("");
   expect(steps()).toBe(1);
 });

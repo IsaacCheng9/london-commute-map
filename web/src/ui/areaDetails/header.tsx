@@ -5,8 +5,8 @@ import { isHomebound } from "../../worker/types";
 import { isBusStop, NAME_LOADING, nameStop } from "../areaName";
 import { classNames } from "../classNames";
 import { formatHomeZone } from "../monthlyCost";
-import { getAreaNames, isShownWalkOnly } from "./figures";
 import { ShareButton, useShare } from "../shareButton";
+import { getAreaNames, isShownWalkOnly } from "./figures";
 import { LOADING } from "./fold";
 import type { AreaActions } from "./panel";
 

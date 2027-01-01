@@ -61,6 +61,8 @@ export function Frame({
     isShared && flats > 0
       ? `Your ${flats === 1 ? "flat isn't" : `${flats} flats aren't`} in it.`
       : "";
+  // Five buttons don't fit a small phone, so make room to say what happened.
+  const isTight = view.canAddFlat && isMobileViewport();
   const trayRef = useSheetSwipe({
     name: "comparison-tray",
     isOpen,
@@ -105,9 +107,13 @@ export function Frame({
           </div>
           <div className="comparison-tray__actions">
             {onShare && view.comparedHexIds.length > 0 && (
-              <ShareButton sharing={sharing} leftOut={leftOut} />
+              <ShareButton
+                sharing={sharing}
+                iconName={isTight ? "Share this comparison" : undefined}
+                leftOut={leftOut}
+              />
             )}
-            {view.canAddFlat && (
+            {view.canAddFlat && !(isTight && sharing.status) && (
               <button
                 type="button"
                 className="comparison-tray__full"
