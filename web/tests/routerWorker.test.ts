@@ -7975,9 +7975,9 @@ describe("routerWorker message handler", () => {
       pm25Ugm3: 9.8,
       compared: expect.objectContaining({
         park: expect.objectContaining({ level: 1 }),
-        gigabit: expect.objectContaining({ level: 1 }),
+        gigabit: expect.objectContaining({ level: 2 }),
         // The best of a bad lot isn't good.
-        no2: expect.objectContaining({ level: 3 }),
+        no2: expect.objectContaining({ level: 5 }),
       }),
     });
     expect("medianDownloadMbps" in exp1.neighbourhood!).toBe(false);

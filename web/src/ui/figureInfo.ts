@@ -46,13 +46,13 @@ export const notes = {
   zone:
     "The zone is your home station's. 2/3 counts as either. It is blank if the nearest stop has none, such as a pier, or if you walk or cycle all the way.",
   crime:
-    "Offences recorded by police each year for every 1,000 residents, such as violence and burglary, but not shoplifting or drugs. Places with many visitors, marked as a busy area, can look worse. The dot compares the rate with areas in London.",
+    "Offences recorded by police each year for every 1,000 residents, such as violence and burglary, but not shoplifting or drugs. Places with many visitors, marked as a busy area, can look worse.",
   people:
     "Who lives nearby is from the March 2021 Census. That was during a lockdown, so some students and renters may have been counted elsewhere. Quiet areas count people up to about 900 metres away, and have no figures if there are still too few. Ages 15 to 19 and 50 to 64 aren't shown.",
   best:
     "Best match weighs shorter commutes, cheaper rent and lower crime. Use Tune to change how much each one counts. Anything you tick in the filters under What matters to you counts for 40%. Total cost adds rent, council tax and travel, and leaves out areas where any part isn't known. Each station appears once.",
   compared:
-    "The dots compare each figure with the rest of the map, from green for the best fifth to red for the worst. Orange and red ones are diamonds. Figures that are good in themselves, such as a 10-minute walk, are never orange or red, and poor ones are never green. On a computer, hover over a dot for its exact place.",
+    "The dots go from green for the best to red for the worst, in the same steps as the map's colours. Orange and red ones are diamonds. On a computer, hover over a dot to compare it with the rest of the map.",
   amenities:
     "Estimated walking times to the nearest supermarket, gym and sizeable park (at least two hectares, or about three football pitches).",
   green:

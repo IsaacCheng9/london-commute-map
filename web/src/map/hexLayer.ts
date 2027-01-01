@@ -11,6 +11,12 @@ import {
 } from "../worker/types";
 import { isAspect, type AspectKey } from "./areaAspects";
 import { ASPECT_SCALES } from "./aspectScales";
+import {
+  SCALES,
+  STEP_COLOURS,
+  labelSteps,
+  type FigureScale,
+} from "./figureScales";
 
 export type MapOverlayMode =
   | "commute"
@@ -354,35 +360,34 @@ export const TOTAL_LEGEND_STOPS: readonly {
   readonly color: string;
 }[] = TOTAL_RAMP_STOPS;
 
-interface CrimeRampStop {
-  readonly ratePer1k: number;
-  readonly color: string;
-  readonly legendLabel: string;
-}
+const pairWithColours = (labels: readonly string[]) =>
+  labels.map((label, i) => ({ label, color: STEP_COLOURS[i]! }));
 
-const CRIME_RAMP_STOPS: readonly CrimeRampStop[] = [
-  { ratePer1k: 25, color: "#2b83ba", legendLabel: "25" },
-  { ratePer1k: 50, color: "#4ba39a", legendLabel: "50" },
-  { ratePer1k: 80, color: "#f3a94c", legendLabel: "80" },
-  { ratePer1k: 115, color: "#d73027", legendLabel: "115" },
-  { ratePer1k: 160, color: "#7a0177", legendLabel: "160+" },
-];
+export const CRIME_LEGEND_STOPS = pairWithColours(labelSteps(SCALES.crime));
 
-export const CRIME_LEGEND_STOPS: readonly {
-  readonly label: string;
-  readonly color: string;
-}[] = CRIME_RAMP_STOPS.map((stop) => ({
-  label: stop.legendLabel,
-  color: stop.color,
-}));
-
-/** Reuse the crime colours, the clearest here to people who are colour-blind. */
 export const getAspectLegendStops = (key: AspectKey) =>
-  ASPECT_SCALES[key].stops.map(([value, label], i) => ({
-    value,
-    label,
-    color: CRIME_RAMP_STOPS[i]!.color,
-  }));
+  pairWithColours(ASPECT_SCALES[key].labels);
+
+/**
+ * Give each step one colour, without blending, so that an area looks the same
+ * as the dot in its details.
+ */
+function colourSteps(
+  { starts, moreIsBetter }: FigureScale,
+  input: ExpressionSpecification,
+): ExpressionSpecification {
+  const [first, ...rest] = moreIsBetter
+    ? [...STEP_COLOURS].reverse()
+    : STEP_COLOURS;
+  // The map needs these to rise, but the best figure can be the highest.
+  const rising = moreIsBetter ? [...starts].reverse() : starts;
+  return [
+    "step",
+    input,
+    first,
+    ...rising.flatMap((start, i) => [start, rest[i]]),
+  ] as ExpressionSpecification;
+}
 
 interface FragilityRampStop {
   readonly mins: number;
@@ -486,15 +491,7 @@ export function getHexFillColorExpression(
     ...COMMUTE_RAMP_STOPS.flatMap((stop) => [stop.minutes, stop.color]),
   ] as ExpressionSpecification;
   const ramp: ExpressionSpecification = isAspect(overlayMode)
-    ? ([
-        "interpolate",
-        ["linear"],
-        figure("aspect"),
-        // The map needs these to rise, but the best figure can be the highest.
-        ...getAspectLegendStops(overlayMode)
-          .sort((a, b) => a.value - b.value)
-          .flatMap((stop) => [stop.value, stop.color]),
-      ] as ExpressionSpecification)
+    ? colourSteps(ASPECT_SCALES[overlayMode].scale, figure("aspect"))
     : overlayMode === "rent"
       ? [
           "interpolate",
@@ -512,12 +509,7 @@ export function getHexFillColorExpression(
           "#8c2345",
         ]
       : overlayMode === "crime"
-        ? ([
-            "interpolate",
-            ["linear"],
-            figure("crimeRatePer1k"),
-            ...CRIME_RAMP_STOPS.flatMap((stop) => [stop.ratePer1k, stop.color]),
-          ] as ExpressionSpecification)
+        ? colourSteps(SCALES.crime, figure("crimeRatePer1k"))
         : overlayMode === "fragility"
           ? ([
               "interpolate",

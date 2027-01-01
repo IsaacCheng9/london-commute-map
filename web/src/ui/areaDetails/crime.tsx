@@ -1,7 +1,9 @@
 /** The Crime section, inside the Neighbourhood group. */
 import type { AreaDetailsView } from "../../app/areaDetails";
+import { SCALES, findStep } from "../../map/figureScales";
 import { formatCrimePeriod, formatCrimeRank } from "../crime";
 import { notes } from "../figureInfo";
+import { ComparedDot } from "./comparedDot";
 import { loadingSection, type Section } from "./fold";
 
 export function getCrimeSection({
@@ -44,9 +46,8 @@ export function getCrimeSection({
             <span className="inspector-crime__pct">
               {/* Visitors make a busy area's rate look worse than it is. */}
               {!crime.highFootfall && (
-                <span
-                  className="compared-dot"
-                  data-level={Math.ceil(percentileRank / 20)}
+                <ComparedDot
+                  level={findStep(SCALES.crime, crime.residentialRatePer1k)}
                 />
               )}
               {rank}
