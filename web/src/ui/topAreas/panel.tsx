@@ -16,7 +16,7 @@ import type {
   RentBedroomBand,
 } from "../../worker/types";
 import type { ListedArea, Steps } from "../areaDetails/steps";
-import { tidyAreaName } from "../areaName";
+import { formatLabel, labelArea } from "../areaName";
 import { classNames } from "../classNames";
 import type {
   ComparisonPanelViewState,
@@ -177,7 +177,7 @@ export function createShortlistPanel(
         }))
       : areas.map(({ hexId, stationName }) => ({
           hexId,
-          name: tidyAreaName(stationName),
+          name: formatLabel(labelArea(hexId, stationName)),
         }));
   }
 

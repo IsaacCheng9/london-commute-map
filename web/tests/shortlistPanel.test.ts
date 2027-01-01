@@ -3,6 +3,7 @@ import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AspectKey } from "../src/map/areaAspects";
 import { rankWhatMatters } from "../src/map/whatMatters";
+import { setPlaceFinder } from "../src/ui/areaName";
 import { notes } from "../src/ui/figureInfo";
 import type { ShortlistPanelViewState } from "../src/ui/topAreas/panel";
 import {
@@ -1532,6 +1533,14 @@ describe("ShortlistPanel", () => {
       previous: undefined,
       next: { hexId: listed[1], name: "Finsbury Park" },
     });
+
+    // Say which of two areas in one place it is, as the rows do.
+    setPlaceFinder(() => "Essex");
+    expect(panel.getSteps()).toMatchObject({
+      name: "Essex near Barking",
+      next: { name: "Essex near Finsbury Park" },
+    });
+    setPlaceFinder(null);
 
     // Totals can empty the list for a moment, which must not end this.
     show({ cells: [], selectedHexId: listed[0] });
