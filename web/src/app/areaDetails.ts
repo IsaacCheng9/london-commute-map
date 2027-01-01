@@ -65,6 +65,16 @@ const EARLY_DETAILS_MS = 50;
 const OLD_DETAILS_MS = 3000;
 /** Long enough that dragging a limit, or passing through, starts no search. */
 const SIMILAR_DELAY_MS = 200;
+/** How many recent areas and charts replay without asking the worker again. */
+const CACHE_SIZE = 8;
+
+/** Move or add an entry at the back, forgetting the oldest when full. */
+function remember<T>(cache: Map<string, T>, key: string, entry: T): T {
+  cache.delete(key);
+  cache.set(key, entry);
+  if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  return entry;
+}
 /** Everything that an open area's details show. */
 export interface AreaDetailsView {
   readonly details: HexExplanation;
@@ -243,6 +253,16 @@ export function createAreaDetails({
   } | null = null;
   /** The open area's Scheduled times, which are missing while they load. */
   let byTime: { key: string; times?: CommuteByTime | null } | undefined;
+  /** Recently answered charts, keyed by everything that can change them. */
+  const byTimeCache = new Map<
+    string,
+    { times: CommuteByTime; revision: number }
+  >();
+  /** Recently explained areas, keyed the same way as their worker request. */
+  const explainedCache = new Map<
+    string,
+    { request: string; revision: number; explanation: HexExplanation }
+  >();
   /** The latest similar areas, and all that they were worked out from. */
   let similar:
     | { from: readonly unknown[]; areas: SimilarAreas | "unknown" }
@@ -305,6 +325,8 @@ export function createAreaDetails({
   }
 
   function hideSelected(): void {
+    // Allow a failed chart to retry when the user re-opens this area.
+    if (byTime?.times === null) byTime = undefined;
     mapController.setSelectedHex(null);
     mapController.setRouteOverlay(null);
     hideCard();
@@ -347,12 +369,54 @@ export function createAreaDetails({
     clearSelected();
   }
 
-  /** Name what the open area's times depend on, whichever time is chosen. */
+  /** Name what the open area's chart depends on: area, engine/data flags
+   * (engineSource, walkSpeed, busesReady, drivesReady), and the full route
+   * request (trip, pins, access, maxChanges, includeBuses, includeHighSpeed)
+   * except mode and chosen departure/arrival time, since the chart shows
+   * Scheduled times across every hour at once. */
   function getByTimeKey(): string {
-    const { selectedHexId, walkSpeed, busesReady } = state;
+    const { selectedHexId, engineSource, walkSpeed, busesReady, drivesReady } =
+      state;
     const anyTime = { mode: 0, morningArriveMins: 0, eveningDepartMins: 0 };
     const request = { ...getRouteRequest(), ...anyTime };
-    return JSON.stringify([selectedHexId, walkSpeed, busesReady, request]);
+    return JSON.stringify([
+      selectedHexId,
+      engineSource,
+      walkSpeed,
+      busesReady,
+      Boolean(drivesReady),
+      request,
+    ]);
+  }
+
+  /** Name what an area's explanation depends on: engine/data flags
+   * (engineSource, walkSpeed, busesReady, drivesReady), the full route
+   * request (mode, trip, times, pins, access, maxChanges, buses, high-speed),
+   * and quick-trip places. Paired with times.revision on read and cleared on
+   * prepareForNewTimes(). */
+  function getExplainKey(routeRequest = getRouteRequest()): string {
+    const { engineSource, walkSpeed, busesReady, drivesReady, quickTripPlaces } =
+      state;
+    return JSON.stringify([
+      engineSource,
+      walkSpeed,
+      busesReady,
+      Boolean(drivesReady),
+      routeRequest,
+      quickTripPlaces,
+    ]);
+  }
+
+  /** Return whether an explanation already holds every current quick trip. */
+  function hasAllQuickTrips(exp: HexExplanation): boolean {
+    return (
+      !exp.quickTripsStatus &&
+      state.quickTripPlaces.every((place) =>
+        exp.quickTrips?.places?.some(
+          (saved) => saved.lat === place.lat && saved.lng === place.lng,
+        ),
+      )
+    );
   }
 
   /** Chart the open area's commute at other times, once its details show. */
@@ -360,12 +424,32 @@ export function createAreaDetails({
     const key = getByTimeKey();
     const isOld = !hasCurrentDetails();
     if (state.engineSource === "demo" || isOld || key === byTime?.key) return;
-    byTime = { key };
+    const current = times.revision;
+    const replay = byTimeCache.get(key);
+    // A new map can change the chart even when every input above matches.
+    if (replay && replay.revision === current) {
+      const entry = remember(byTimeCache, key, replay);
+      byTime = { key, times: entry.times };
+      if (view?.commuteByTime !== entry.times) updateDetails("by-time");
+      return;
+    }
+    const pending: { key: string; times?: CommuteByTime | null } = { key };
+    byTime = pending;
     // After a failure, leave the chart out, as the details work without it.
     const found = await workerClient
       .commuteByTime(state.selectedHexId!, getRouteRequest())
       .catch((error) => (error instanceof SupersededRequestError ? undefined : null));
-    if (found === undefined) return;
+    if (found === undefined) {
+      if (byTime === pending) byTime = undefined;
+      return;
+    }
+    if (found !== null && current === times.revision) {
+      remember(byTimeCache, key, { times: found, revision: current });
+    }
+    if (key !== getByTimeKey() || current !== times.revision) {
+      if (byTime === pending) byTime = undefined;
+      return;
+    }
     byTime = { key, times: found };
     updateDetails("by-time");
   }
@@ -381,7 +465,13 @@ export function createAreaDetails({
   /** Return the open area's chart, undefined while it loads, or null. */
   function getCommuteByTime(): CommuteByTime | null | undefined {
     if (state.engineSource === "demo") return null;
-    return byTime?.key === getByTimeKey() ? byTime.times : undefined;
+    const key = getByTimeKey();
+    if (byTime?.key === key) return byTime.times;
+    if (!hasCurrentDetails()) return undefined;
+    const replay = byTimeCache.get(key);
+    return replay && replay.revision === times.revision
+      ? replay.times
+      : undefined;
   }
 
   /** List what decides the open area's similar areas. */
@@ -564,6 +654,23 @@ export function createAreaDetails({
   /** Change one thing in the area details, as the rest may still load. */
   function updateDetails(only: DetailsPart): void {
     const isTrips = only === "quickTrips";
+    // Keep the cached explanation in sync once quick trips finish timing.
+    if (
+      isTrips &&
+      state.explanation &&
+      hasCurrentDetails() &&
+      hasAllQuickTrips(state.explanation)
+    ) {
+      const { h3Index } = state.explanation;
+      const entry = explainedCache.get(h3Index);
+      if (entry && entry.revision === times.revision) {
+        remember(explainedCache, h3Index, {
+          request: getExplainKey(),
+          revision: times.revision,
+          explanation: state.explanation,
+        });
+      }
+    }
     // Adding buses leaves the old times up for a moment, so don't check those.
     const isOldTime = only === "limits" && !view?.details.loading;
     // Old details stay as they were, and new ones will have every change.
@@ -672,8 +779,18 @@ export function createAreaDetails({
       return;
     }
 
-    const cachedCompared = comparedAreas.getCurrentDetails(h3Index);
-    if (cachedCompared) {
+    // Re-opening an area replays its details until the request, the places
+    // beside it, or the map's revision says they can no longer be right.
+    const requestKey = getExplainKey(routeRequest);
+    const replayed = explainedCache.get(h3Index);
+    const cachedDetails =
+      comparedAreas.getCurrentDetails(h3Index) ??
+      (replayed &&
+      replayed.request === requestKey &&
+      replayed.revision === current
+        ? remember(explainedCache, h3Index, replayed).explanation
+        : undefined);
+    if (cachedDetails) {
       pendingSelectionFocus = null;
       selectedExplainSeq += 1;
       activeSelectedExplainSeq = null;
@@ -681,10 +798,10 @@ export function createAreaDetails({
       mapController.setSelectedHex(h3Index);
       setState({
         selectedHexId: h3Index,
-        explanation: cachedCompared,
+        explanation: cachedDetails,
         routingError: undefined,
       });
-      mapController.setRouteOverlay(cachedCompared);
+      mapController.setRouteOverlay(cachedDetails);
       refreshOpenInspector();
       const shortlistFocusEligible = isFocusEligible(shortlistEl, "shortlist");
       const comparisonFocusEligible = isFocusEligible(comparisonEl, "compare");
@@ -742,6 +859,11 @@ export function createAreaDetails({
         quickTripPlaces,
       });
       if (current !== times.revision || state.selectedHexId !== h3Index) return;
+      remember(explainedCache, h3Index, {
+        request: requestKey,
+        revision: current,
+        explanation,
+      });
       pendingSelectionFocus = null;
       if (activeSelectedExplainSeq === explainSeq) {
         activeSelectedExplainSeq = null;
@@ -803,6 +925,8 @@ export function createAreaDetails({
     }
     // The worker drops an unfinished chart for a new map, so ask again.
     if (byTime?.times === undefined) byTime = undefined;
+    byTimeCache.clear();
+    explainedCache.clear();
     // Keep the selected area open, so that someone can go on typing in it, but
     // not another area that was about to make way for it.
     const isOpen = view?.details.h3Index === state.selectedHexId;

@@ -13,7 +13,12 @@ import type { SimilarArea, SimilarAreas } from "../src/map/similarAreas";
 import type { LineLiveStatus } from "../src/ui/tflStatus";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import type { RidesRequest } from "../src/worker/rideTiming";
-import type { HexExplanation, RouteLeg } from "../src/worker/types";
+import type {
+  CommuteByTime,
+  HexExplanation,
+  RouteLeg,
+} from "../src/worker/types";
+import { COMMUTE_TIME_OPTIONS } from "../src/worker/types";
 
 const engine = new LondonDemoEngine();
 const hexA = engine.getStationHex("clapham_junction")!;
@@ -105,7 +110,14 @@ async function redraw(view: AreaDetailsView): Promise<HTMLElement> {
 }
 
 /** Open the area details on the demo's map, answering for the worker. */
-async function open(extra: Partial<HexExplanation> = {}) {
+async function open(
+  extra: Partial<HexExplanation> = {},
+  /** The chart each question about times at other hours should bring back. */
+  charts: (
+    h3Index: string,
+    ask: number,
+  ) => Promise<CommuteByTime | null> = async () => null,
+) {
   vi.resetModules();
   const { setRideSource } = await import("../src/ui/trainFrequency");
   const { createAreaDetails } = await import("../src/app/areaDetails");
@@ -130,9 +142,13 @@ async function open(extra: Partial<HexExplanation> = {}) {
     isRecomputing: () => true,
   };
   let answer: () => void = () => {};
+  /** Which areas the worker was asked to explain, and to chart, in order. */
+  const explainAsks: string[] = [];
+  const chartAsks: string[] = [];
   const explainHex = (request: { h3Index: string }) =>
     new Promise<HexExplanation>((resolve) => {
       const { h3Index } = request;
+      explainAsks.push(h3Index);
       answer = () =>
         resolve({
           ...engine.explainHex(h3Index, store.state.mode, trip, pinA, null),
@@ -166,7 +182,13 @@ async function open(extra: Partial<HexExplanation> = {}) {
     comparisonEl: document.body,
     setState: store.setState,
     times,
-    workerClient: { explainHex, commuteByTime: async () => null },
+    workerClient: {
+      explainHex,
+      commuteByTime: async (h3Index: string) => {
+        chartAsks.push(h3Index);
+        return charts(h3Index, chartAsks.length);
+      },
+    },
     savedFlats: flats,
     totals,
     flyTo,
@@ -196,6 +218,8 @@ async function open(extra: Partial<HexExplanation> = {}) {
     totals,
     flyTo,
     times,
+    explainAsks,
+    chartAsks,
     /** Questions about trains, to answer in turn. */
     trains,
     trainLine: () => card.querySelector(".fold__frequency")?.textContent,
@@ -233,6 +257,14 @@ const severe: LineLiveStatus = {
   statusDescription: "Severe Delays",
 };
 const tripTimes = { scheduledMins: 20, p50Mins: 22, p90Mins: 30 };
+
+/** A chart whose bars line up with the times on offer for the morning trip. */
+const chartAt = (mins: number): CommuteByTime => ({
+  times: COMMUTE_TIME_OPTIONS.morning.map((time) =>
+    time === 540 ? mins : mins + 5,
+  ),
+  edgeMins: 1200,
+});
 
 describe("what the area details say they show", () => {
   beforeEach(() => {
@@ -888,5 +920,379 @@ describe("what the area details say they show", () => {
     setState({ quickTripPlaces: [{ ...gym, label: "Swim" }] });
     updateDetails("quickTrips");
     await same("a quick trip renamed while times load");
+  });
+});
+
+describe("what the area details remember between opens", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    history.replaceState(null, "", "/");
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("replays a re-opened area without asking the worker again", async () => {
+    const chart = chartAt(28);
+    const { choose, arrive, details, explainAsks, chartAsks, trains } =
+      await open({}, async (h3Index) => (h3Index === hexA ? chart : null));
+    choose(hexA);
+    await arrive();
+    expect(explainAsks).toEqual([hexA]);
+    expect(chartAsks).toEqual([hexA]);
+    expect(details.getView()!.commuteByTime).toBe(chart);
+    trains[0]!(halfHourly);
+    await vi.advanceTimersByTimeAsync(0);
+    const ridesRequest = details.getView()!.details.ridesRequest;
+    choose(hexB);
+    await arrive();
+    expect(explainAsks).toEqual([hexA, hexB]);
+    expect(chartAsks).toEqual([hexA, hexB]);
+    trains[1]!(halfHourly);
+    await vi.advanceTimersByTimeAsync(0);
+    // Re-opening the first area replays its details, chart and train times.
+    choose(hexA);
+    await arrive();
+    expect(explainAsks).toEqual([hexA, hexB]);
+    expect(chartAsks).toEqual([hexA, hexB]);
+    expect(trains.length).toBe(2);
+    // The very same ride request, so the timing replays from its answer too.
+    expect(details.getView()!.details.ridesRequest).toBe(ridesRequest);
+    expect(details.getView()!.commuteByTime).toBe(chart);
+    expect(details.getView()!.trainFrequency).not.toBeUndefined();
+  });
+
+  it("asks again when a filter changes the answer, and shows fresh times", async () => {
+    const first = chartAt(30);
+    const second = chartAt(40);
+    const { choose, arrive, details, store, times, explainAsks, chartAsks } =
+      await open({}, async (h3Index, ask) =>
+        h3Index === hexA ? (ask === 1 ? first : second) : null,
+      );
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBe(first);
+    // Changing a filter recomputes the map, as the settings screen does.
+    store.setState({ includeHighSpeed: false });
+    times.revision += 1;
+    choose(hexA);
+    await arrive();
+    // The route may have changed, so neither the details nor the chart replay.
+    expect(explainAsks.length).toBe(2);
+    expect(chartAsks.length).toBe(2);
+    expect(details.getView()!.commuteByTime).toBe(second);
+  });
+
+  it("keeps nothing from a new map, even with the same settings", async () => {
+    const chart = chartAt(30);
+    const fresh = chartAt(35);
+    let latest: CommuteByTime = chart;
+    const { choose, arrive, details, times, explainAsks, chartAsks } =
+      await open({}, async () => latest);
+    choose(hexA);
+    await arrive();
+    expect(chartAsks.length).toBe(1);
+    // New data can move the trains without any setting changing.
+    details.prepareForNewTimes();
+    times.revision += 1;
+    latest = fresh;
+    choose(hexB);
+    await arrive();
+    choose(hexA);
+    await arrive();
+    // The chart asks the very same question as before, so it has to be redone.
+    expect(explainAsks.length).toBe(3);
+    expect(chartAsks).toEqual([hexA, hexB, hexA]);
+    expect(details.getView()!.commuteByTime).toBe(fresh);
+  });
+
+  it("evicts the least recently used area past 8 entries", async () => {
+    const { choose, arrive, store, explainAsks, chartAsks } = await open(
+      {},
+      async (_, ask) => chartAt(20 + ask),
+    );
+    const hexes = store.state.cells.slice(0, 9).map((cell) => cell.h3Index);
+    expect(hexes.length).toBe(9);
+    for (const hex of hexes.slice(0, 8)) {
+      choose(hex);
+      await arrive();
+    }
+    expect(explainAsks.length).toBe(8);
+    expect(chartAsks.length).toBe(8);
+    // Touch the oldest entry so the second one becomes least recently used.
+    choose(hexes[0]!);
+    await arrive();
+    expect(explainAsks.length).toBe(8);
+    expect(chartAsks.length).toBe(8);
+    // Opening a ninth area evicts hexes[1], while keeping hexes[0].
+    choose(hexes[8]!);
+    await arrive();
+    expect(explainAsks.length).toBe(9);
+    expect(chartAsks.length).toBe(9);
+    choose(hexes[0]!);
+    await arrive();
+    expect(explainAsks.length).toBe(9);
+    expect(chartAsks.length).toBe(9);
+    choose(hexes[1]!);
+    await arrive();
+    expect(explainAsks.length).toBe(10);
+    expect(chartAsks.length).toBe(10);
+  });
+
+  it("busts cached details and charts when time, mode, access, walk speed, or buses change", async () => {
+    const { choose, arrive, store, explainAsks, chartAsks } = await open(
+      {},
+      async (_, ask) => chartAt(25 + ask),
+    );
+    choose(hexA);
+    await arrive();
+    expect(explainAsks).toEqual([hexA]);
+    expect(chartAsks).toEqual([hexA]);
+
+    // Changing arrival time or day-kind invalidates the explanation key.
+    store.setState({ morningArriveMins: 510 });
+    choose(hexA);
+    await arrive();
+    expect(explainAsks.length).toBe(2);
+
+    store.setState({ mode: "scheduled" });
+    choose(hexA);
+    await arrive();
+    expect(explainAsks.length).toBe(3);
+
+    // Changing access mode, walk speed, or buses ready invalidates both caches.
+    store.setState({ accessMode: "walk,cycle" });
+    choose(hexA);
+    await arrive();
+    expect(explainAsks.length).toBe(4);
+    expect(chartAsks.length).toBe(2);
+
+    store.setState({ walkSpeed: "slower" });
+    choose(hexA);
+    await arrive();
+    expect(explainAsks.length).toBe(5);
+    expect(chartAsks.length).toBe(3);
+
+    store.setState({ busesReady: true });
+    choose(hexA);
+    await arrive();
+    expect(explainAsks.length).toBe(6);
+    expect(chartAsks.length).toBe(4);
+
+    store.setState({ drivesReady: true });
+    choose(hexA);
+    await arrive();
+    expect(explainAsks.length).toBe(7);
+    expect(chartAsks.length).toBe(5);
+
+    // Changing quick-trip places busts the explanation cache, not the chart.
+    store.setState({
+      quickTripPlaces: [{ lat: 51.5, lng: -0.1, label: "Gym" }],
+    });
+    choose(hexA);
+    await arrive();
+    expect(explainAsks.length).toBe(8);
+    expect(chartAsks.length).toBe(5);
+  });
+
+  it("does not clobber a cached area's chart when an older chart request finishes late", async () => {
+    const chartA = chartAt(28);
+    const chartB = chartAt(36);
+    let resolveB!: (value: CommuteByTime | null) => void;
+    const { choose, arrive, details, chartAsks } = await open(
+      {},
+      (h3Index) =>
+        h3Index === hexA
+          ? Promise.resolve(chartA)
+          : new Promise<CommuteByTime | null>((resolve) => {
+              resolveB = resolve;
+            }),
+    );
+    // Warm hexA in both caches.
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBe(chartA);
+
+    // Open uncached hexB (chart still in flight), then switch back to cached hexA.
+    choose(hexB);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBeUndefined();
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBe(chartA);
+
+    // hexB's late chart resolves: hexA stays intact, and hexB is cached for next time.
+    resolveB(chartB);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(details.getView()!.commuteByTime).toBe(chartA);
+
+    choose(hexB);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBe(chartB);
+    expect(chartAsks).toEqual([hexA, hexB]);
+  });
+
+  it("replays a chart that arrives after the inspector closes", async () => {
+    const chartA = chartAt(28);
+    let resolveA!: (value: CommuteByTime | null) => void;
+    const { choose, arrive, details, explainAsks, chartAsks } = await open(
+      {},
+      () =>
+        new Promise<CommuteByTime | null>((resolve) => {
+          resolveA = resolve;
+        }),
+    );
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBeUndefined();
+
+    details.closeInspector();
+    resolveA(chartA);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Re-opening hexA replays both its explanation and the now-cached chart.
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBe(chartA);
+    expect(explainAsks).toEqual([hexA]);
+    expect(chartAsks).toEqual([hexA]);
+  });
+
+  it("replays a chart that arrives after switching to an uncached area in flight", async () => {
+    const chartA = chartAt(28);
+    let resolveA!: (value: CommuteByTime | null) => void;
+    const { choose, arrive, details, explainAsks, chartAsks } = await open(
+      {},
+      () =>
+        new Promise<CommuteByTime | null>((resolve) => {
+          resolveA = resolve;
+        }),
+    );
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBeUndefined();
+
+    // Switch to hexB while hexB's explanation is still in flight.
+    choose(hexB);
+    resolveA(chartA);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Re-opening hexA renders the cached chart instead of hanging on loading.
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBe(chartA);
+    expect(explainAsks).toEqual([hexA, hexB]);
+    expect(chartAsks).toEqual([hexA]);
+  });
+
+  it("retries cleanly on re-open when an in-flight chart fails while closed", async () => {
+    const chartA = chartAt(28);
+    let rejectFirst!: (reason?: unknown) => void;
+    let resolveSecond!: (value: CommuteByTime | null) => void;
+    const { choose, arrive, details, explainAsks, chartAsks } = await open(
+      {},
+      (_, ask) => {
+        if (ask === 1) {
+          return new Promise<CommuteByTime | null>((_, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        if (ask === 2) {
+          return new Promise<CommuteByTime | null>((resolve) => {
+            resolveSecond = resolve;
+          });
+        }
+        return Promise.resolve(chartA);
+      },
+    );
+
+    // First attempt rejects after the inspector closes.
+    choose(hexA);
+    await arrive();
+    details.closeInspector();
+    rejectFirst(new Error("worker error"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Second attempt resolves to null after the inspector closes.
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBeUndefined();
+    details.closeInspector();
+    resolveSecond(null);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Third attempt succeeds and renders the chart on re-open.
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBe(chartA);
+    expect(explainAsks).toEqual([hexA]);
+    expect(chartAsks).toEqual([hexA, hexA, hexA]);
+  });
+
+  it("does not cache a failed or null chart and retries it on re-open", async () => {
+    const chartA = chartAt(28);
+    const chartB = chartAt(36);
+    let hexAAsks = 0;
+    const { choose, arrive, details, explainAsks, chartAsks } = await open(
+      {},
+      async (h3Index) => {
+        if (h3Index === hexB) return chartB;
+        hexAAsks += 1;
+        if (hexAAsks === 1) throw new Error("worker failed");
+        if (hexAAsks === 2) return null;
+        return chartA;
+      },
+    );
+
+    // A rejected chart leaves the chart out while open and is not cached.
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBeNull();
+
+    // Switching away and back retries and gets null, still not cached.
+    choose(hexB);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBe(chartB);
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBeNull();
+
+    // Closing and re-opening retries again and renders the fresh chart.
+    details.closeInspector();
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.commuteByTime).toBe(chartA);
+    expect(explainAsks).toEqual([hexA, hexB]);
+    expect(chartAsks).toEqual([hexA, hexB, hexA, hexA]);
+  });
+
+  it("keeps cached explanations in sync once quick trips finish timing", async () => {
+    const { choose, arrive, details, store, explainAsks } = await open({
+      quickTripsStatus: "timing",
+      quickTrips: undefined,
+    });
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.details.quickTripsStatus).toBe("timing");
+
+    // Simulate refreshQuickTrips finishing and updating the active explanation.
+    const timed = {
+      ...store.state.explanation!,
+      quickTripsStatus: undefined,
+      quickTrips: { presets: [], places: [] },
+    };
+    store.setState({ explanation: timed });
+    details.updateDetails("quickTrips");
+
+    // Switching away and back replays the timed explanation without re-asking.
+    choose(hexB);
+    await arrive();
+    choose(hexA);
+    await arrive();
+    expect(explainAsks).toEqual([hexA, hexB]);
+    expect(details.getView()!.details.quickTripsStatus).toBeUndefined();
+    expect(details.getView()!.details.quickTrips).toEqual({
+      presets: [],
+      places: [],
+    });
   });
 });
