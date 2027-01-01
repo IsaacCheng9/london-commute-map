@@ -91,6 +91,10 @@ vi.mock("maplibre-gl", () => ({
         ]);
         return { center, zoom };
       }
+      fitBounds(bounds: [Point, Point], options: never) {
+        Object.assign(fake, this.cameraForBounds(bounds, options));
+        fake.moves += 1;
+      }
       queryRenderedFeatures() {}
     },
   },
@@ -341,6 +345,54 @@ describe("the map above a phone's details", () => {
     tap(EAST_DULWICH);
     close();
     expect(getView()).toEqual({ center: [-0.0187, 51.5035], zoom: 12 });
+  });
+
+  it.each([
+    ["shows both workplaces, and stays there", false],
+    ["stays on an open area when a second workplace is added", true],
+  ])("%s", (_, isOpen) => {
+    tap(EAST_DULWICH);
+    if (!isOpen) close();
+    const before = getView();
+    setState({ coupleMode: true });
+    view.showWorkplaces();
+    const after = getView();
+    if (isOpen) return expect(after).toEqual(before);
+    for (const { lat, lng } of [state.pinA, state.pinB]) {
+      const [x, y] = project([lng, lat]);
+      expect(x).toBe(Math.min(Math.max(x, 0), 390));
+      expect(y).toBe(Math.min(Math.max(y, 120), 844 - 190));
+    }
+    tap(EAST_DULWICH);
+    close();
+    expect(getView()).toEqual(after);
+  });
+
+  it("goes back to the first view after a search opens an area", async () => {
+    view.flyTo(-0.0925, 51.3755, 12);
+    choose(EAST_CROYDON);
+    await Promise.resolve();
+    close();
+    expect(getView()).toEqual(OPENING_VIEW);
+  });
+
+  it("forgets the view when an area closes in a wide window", () => {
+    tap(EAST_DULWICH);
+    windowWidth = 1920;
+    close();
+    windowWidth = 390;
+    fake.center = [-0.2, 51.4];
+    tap(EAST_DULWICH);
+    close();
+    expect(getView().center).toEqual([-0.2, 51.4]);
+  });
+
+  it("fits the route of an area that was tapped and closed too soon", () => {
+    view.mapController["callbacks"].onHexClick!(EAST_CROYDON);
+    setState({ selectedHexId: EAST_CROYDON });
+    close();
+    choose(EAST_CROYDON);
+    expect(fake.zoom).toBeLessThan(11);
   });
 
   it("flies straight to an area on wide windows, and not back", () => {

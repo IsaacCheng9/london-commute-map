@@ -193,6 +193,11 @@ export function createMapView({
     /** Show both workplaces at once, clear of the filters. */
     showWorkplaces(): void {
       const isPhone = isMobileViewport();
+      if (isPhone) {
+        // An open area decides what a phone shows.
+        if (state.selectedHexId !== null) return;
+        phoneMap.forgetView();
+      }
       const pins = [state.pinA, state.pinB].map(
         ({ lat, lng }) => [lat, lng] as const,
       );
