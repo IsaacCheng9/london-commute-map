@@ -1,15 +1,7 @@
 import { cellToBoundary } from "h3-js";
-import maplibregl, {
-  type Map as MapLibreMap,
-  type VectorTileSource,
-} from "maplibre-gl";
+import maplibregl, { type Map as MapLibreMap } from "maplibre-gl";
 import { HEX_COLOUR_KEYS, type HexFeatureProperties } from "./hexLayer";
-import {
-  HEX_TILE_LAYER,
-  HEX_TILES_PROTOCOL,
-  HEX_TILES_URL,
-  RING_LENGTH,
-} from "./hexTiles";
+import { HEX_TILE_LAYER, HEX_TILES_PROTOCOL, RING_LENGTH } from "./hexTiles";
 import type { HexTileRequest } from "./hexTileWorker";
 // Build this small worker into the page's own script, to save a download that
 // the first map would wait for.
@@ -64,8 +56,8 @@ export class HexShapes {
   }
 
   private loadShapes(): void {
-    const source = this.map.getSource<VectorTileSource>(this.sourceId);
-    if (!source || this.loaded === this.ids.size) return;
+    if (!this.map.getSource(this.sourceId)) return;
+    if (this.loaded === this.ids.size) return;
     // A tile still on its way would keep its old shapes for good, so wait.
     if (!this.map.isSourceLoaded(this.sourceId)) {
       this.map.once("render", () => this.loadShapes());
@@ -79,7 +71,10 @@ export class HexShapes {
     );
     this.ask({ h3Indexes, corners }, [corners.buffer]);
     this.loaded = this.ids.size;
-    source.setTiles([HEX_TILES_URL]);
+    // Ask for the tiles again just after a frame is drawn. Choosing an area
+    // pauses them until then, and MapLibre would read the old ones again.
+    this.map.once("render", () => this.map.refreshTiles(this.sourceId));
+    this.map.triggerRepaint();
   }
 
   private getTile(url: string): Promise<{ data: Uint8Array }> {

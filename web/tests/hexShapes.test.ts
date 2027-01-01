@@ -53,7 +53,7 @@ const area = (
 });
 
 describe("HexShapes", () => {
-  const setTiles = vi.fn();
+  const refreshTiles = vi.fn();
   const setFeatureState = vi.fn();
   let values: Map<number, Record<string, unknown>>;
   let shapes: HexShapes;
@@ -69,13 +69,14 @@ describe("HexShapes", () => {
         .map((h3Index, id) => [h3Index, values.get(id)]),
     );
   const render = () => onRender.splice(0).forEach((listener) => listener());
+  const triggerRepaint = vi.fn(render);
   const colours = (hex: HexFeatureProperties) =>
     Object.fromEntries(HEX_COLOUR_KEYS.map((key) => [key, hex[key] ?? null]));
   const NOTHING = Object.fromEntries(HEX_COLOUR_KEYS.map((key) => [key, null]));
 
   beforeEach(() => {
     addAreas.mockClear();
-    setTiles.mockClear();
+    refreshTiles.mockClear();
     values = new Map();
     setFeatureState.mockReset();
     setFeatureState.mockImplementation(({ id }, state) => {
@@ -86,11 +87,13 @@ describe("HexShapes", () => {
     onRender = [];
     const getSource = () => {
       if (lost) throw new Error("no style");
-      return { setTiles };
+      return {};
     };
     const map = {
       getSource,
       setFeatureState,
+      refreshTiles,
+      triggerRepaint,
       isSourceLoaded: () => tilesLoaded,
       once: (_: "render", listener: () => void) => onRender.push(listener),
     };
@@ -99,7 +102,7 @@ describe("HexShapes", () => {
 
   it("sends closed [lng, lat] shapes, then has the map ask for its tiles", () => {
     shapes.update([area(A), area(B)]);
-    expect(setTiles).toHaveBeenCalledOnce();
+    expect(refreshTiles).toHaveBeenCalledOnce();
     const [{ h3Indexes, corners }] = addAreas.mock.lastCall!;
     expect(h3Indexes).toEqual([A, B]);
     expect(corners).toHaveLength(28);
@@ -129,23 +132,31 @@ describe("HexShapes", () => {
     make.mockRestore();
   });
 
+  it("asks for tiles after a frame, as choosing an area holds them until then", () => {
+    triggerRepaint.mockImplementationOnce(() => {});
+    shapes.update([area(A)]);
+    expect(refreshTiles).not.toHaveBeenCalled();
+    render();
+    expect(refreshTiles).toHaveBeenCalledExactlyOnceWith("areas");
+  });
+
   it("waits for tiles on their way before adding areas", () => {
     shapes.update([area(A)]);
     tilesLoaded = false;
     shapes.update([area(A), area(B)]);
     shapes.update([area(A), area(B), area(C)]);
     render();
-    expect(setTiles).toHaveBeenCalledOnce();
+    expect(refreshTiles).toHaveBeenCalledOnce();
     tilesLoaded = true;
     render();
-    expect(setTiles).toHaveBeenCalledTimes(2);
+    expect(refreshTiles).toHaveBeenCalledTimes(2);
     expect(Object.keys(drawn())).toEqual([A, B, C]);
     expect(drawn()[C]).toEqual(colours(area(C)));
   });
 
   it("sends only the values that changed, and no shapes", () => {
     shapes.update([area(A), area(B)]);
-    setTiles.mockClear();
+    refreshTiles.mockClear();
     setFeatureState.mockClear();
     shapes.update([area(A), area(B)]);
     expect(setFeatureState).not.toHaveBeenCalled();
@@ -154,7 +165,7 @@ describe("HexShapes", () => {
     expect(setFeatureState.mock.calls).toEqual([
       [{ source: "areas", sourceLayer: "hexes", id: 1 }, { reachable: false }],
     ]);
-    expect(setTiles).not.toHaveBeenCalled();
+    expect(refreshTiles).not.toHaveBeenCalled();
     expect(shapes.get(B)?.p50Mins).toBe(1);
   });
 
@@ -168,7 +179,7 @@ describe("HexShapes", () => {
     const back = area(B, { withinBudget: false, activeMins: -1 });
     shapes.update([back]);
     expect(drawn()).toEqual({ [A]: NOTHING, [B]: colours(back) });
-    expect(setTiles).toHaveBeenCalledTimes(1);
+    expect(refreshTiles).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the last aspect alone once no colour reads it", () => {
@@ -185,13 +196,13 @@ describe("HexShapes", () => {
   it("loads only the areas that are new, after those already there", () => {
     shapes.update([area(A), area(C)]);
     shapes.update([area(A), area(B, { activeMins: 7 }), area(C)]);
-    expect(setTiles).toHaveBeenCalledTimes(2);
+    expect(refreshTiles).toHaveBeenCalledTimes(2);
     expect(addAreas.mock.lastCall![0].h3Indexes).toEqual([B]);
     expect(drawn()[B]?.activeMins).toBe(7);
 
     shapes.update([area(C)]);
     shapes.update([area(A), area(B)]);
-    expect(setTiles).toHaveBeenCalledTimes(2);
+    expect(refreshTiles).toHaveBeenCalledTimes(2);
   });
 
   it("sends every value again after the drawing context is lost", () => {
@@ -200,7 +211,7 @@ describe("HexShapes", () => {
     values.clear();
     shapes.restore();
     // The worker still has the shapes.
-    expect(setTiles).toHaveBeenCalledTimes(1);
+    expect(refreshTiles).toHaveBeenCalledTimes(1);
     expect(drawn()).toEqual({ [A]: colours(area(A)), [B]: undefined });
   });
 
