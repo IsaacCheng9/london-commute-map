@@ -7,6 +7,8 @@ import { getColumns } from "../comparison/columns";
 import { KeepNote } from "../comparison/keepNote";
 import type { ComparisonPanelViewState } from "../comparison/panel";
 import { Table } from "../comparison/table";
+import { Explain } from "../explain";
+import { NearbyNames, describeNearby } from "./list";
 import type { ShortlistPanelHandlers, ShortlistPanelViewState } from "./panel";
 import type { ShortlistArea } from "./ranking";
 
@@ -53,9 +55,15 @@ export function AreaTable({
               return (
                 <>
                   {nearby.length > 0 && (
-                    <div className="comparison-col__nearby">
-                      also {nearby.join(", ")}
-                    </div>
+                    // The headings stay in view, so a long list would leave
+                    // no room for the figures.
+                    <Explain
+                      name={label}
+                      note={describeNearby(label, nearby)}
+                      className="comparison-col__nearby"
+                    >
+                      <NearbyNames nearby={nearby} />
+                    </Explain>
                   )}
                   <CompareButton
                     compare={{

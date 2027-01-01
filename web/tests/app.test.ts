@@ -9812,10 +9812,11 @@ describe("Best match weights, export, and saved searches integration", () => {
       engineSource: "wasm",
       extrasLoading: true,
     });
+    const near = ["barking", "stratford", "ilford", "whitechapel"];
     const { payload } = next("COMPUTE_ISOCHRONE");
     const result = engine.computeIsochrone(payload);
     const cells = result.cells.filter(({ h3Index: id }) =>
-      [secondH3Index, engine.getStationHex("barking")].includes(id),
+      near.some((station) => engine.getStationHex(station) === id),
     );
     await reply({
       type: "ISOCHRONE_RESULT",
@@ -9825,10 +9826,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       type: "EXTRAS_READY",
       extras: {
         nearStations: {
-          byStation: new Map([
-            ["stratford", new Set(["barking"])],
-            ["barking", new Set(["stratford"])],
-          ]),
+          byStation: new Map(near.map((station) => [station, new Set(near)])),
           southBank: new Set(),
         },
       },
@@ -9836,13 +9834,24 @@ describe("Best match weights, export, and saved searches integration", () => {
     });
     el(".shortlist-toggle").click();
     expect(document.querySelectorAll(".shortlist-row")).toHaveLength(1);
-    expect(el(".shortlist-row__station").textContent).toBe("Barking");
-    expect(el(".shortlist-nearby").textContent).toBe("also Stratford");
+    expect(el(".shortlist-row__station").textContent).toBe("Ilford");
+    const names = el(".shortlist-nearby").textContent;
+    expect(names).toMatch(/^also .+ \+[12]$/);
 
     el("#shortlist-panel .expand-button").click();
     const headings = document.querySelectorAll("#shortlist-panel .comparison-col");
     expect(headings).toHaveLength(1);
-    expect(headings[0]!.textContent).toContain("also Stratford");
+    // The headings cover the figures as they scroll, so open the rest apart.
+    const button = headings[0]!.querySelector<HTMLElement>(
+      ".comparison-col__nearby",
+    )!;
+    expect(button.textContent).toBe(names);
+    const { textContent } = headings[0]!;
+    button.click();
+    expect(el(".figure-tip").textContent).toMatch(
+      /^(?=.*Stratford)(?=.*Barking)(?=.*Whitechapel).* are nearby\./,
+    );
+    expect(headings[0]!.textContent).toBe(textContent);
   });
 
   it("syncs Best match weight presets and custom Tune sliders to URL and restores Balanced on Reset", async () => {

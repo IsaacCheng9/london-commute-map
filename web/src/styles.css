@@ -3698,9 +3698,15 @@ details[open] > .fold__summary::after {
 }
 
 .comparison-col__nearby {
+  display: flex;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
   color: var(--ink-secondary);
-  font-size: 0.66rem;
-  font-weight: 500;
+  font: 500 0.66rem/24px var(--font-sans);
+  white-space: pre;
+  cursor: help;
 }
 
 /* Some stops have long names, which would push the figures down on phones. */
