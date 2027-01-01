@@ -1,6 +1,6 @@
 # Can Top Areas Skip Distance Checks?
 
-**Yes. With buses, ranking took 29% less time at a 60-minute limit and 44% less at 90 minutes.** All 96 shortlists matched, including the order of nearby names. Measured on 1 January 2027.
+**Yes, but the gain is small. With buses, ranking took 26–29% less time at a 60-minute limit and 44–45% less at 90 minutes, which saves up to 3 ms.** All 96 shortlists matched, including the order of nearby names. Measured on 1 January 2027.
 
 ## Why Latitude Helps
 
