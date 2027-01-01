@@ -48,6 +48,8 @@ interface Area {
   /** Minutes longer without the line, or sooner to leave, or what is known. */
   readonly longer?: number;
   readonly sooner?: number;
+  /** Whether the other way needs a car. */
+  readonly byCar?: boolean;
   readonly backups?: Backups | null | "loading" | "no other way" | "not certain";
   readonly isLoading?: boolean;
 }
@@ -76,7 +78,7 @@ function explain(h3Index: string, area: Area): HexExplanation {
   } as HexExplanation;
 }
 
-function getBackups({ longer = 10, sooner, backups }: Area): Backups | null | undefined {
+function getBackups({ longer = 10, sooner, byCar, backups }: Area): Backups | null | undefined {
   if (backups === "loading") return undefined;
   if (backups === null || typeof backups === "object") return backups;
   const journey = {
@@ -86,6 +88,7 @@ function getBackups({ longer = 10, sooner, backups }: Area): Backups | null | un
   const isNone = backups === "no other way" || backups === "not certain";
   const backup = {
     ...{ ...journey, service: "Victoria line" },
+    ...(byCar && { accessMode: "drive" as const }),
     mins: isNone ? null : sooner ? 20 : 30 + longer,
     // A way that is 10 minutes quicker leaves that much less sooner.
     lossMins: isNone ? Infinity : sooner ? sooner - 10 : longer,
@@ -323,6 +326,23 @@ describe("what stands out", () => {
     const { points, texts } = compare([{ longer: 10 }, { longer: 10 }, { sooner: 18 }]);
     expect(texts("backups")[2]).toContain("Leaving 18 min sooner");
     expect(points).toEqual([NONE, NONE, ["Bad: Worst if a line stops, by 8 min"]]);
+  });
+
+  it("says when the best way round a stopped line needs a car", () => {
+    const { points, texts } = compare([{ longer: 6, byCar: true }, { longer: 20 }]);
+    expect(points[0]).toEqual(["Good: Best if a line stops, by 14 min"]);
+    expect(texts("backups")[0]).toContain(
+      "+6 min36 min without the Victoria line, driving to the station",
+    );
+  });
+
+  it("judges crime on the figures shown", () => {
+    // The first pair shows as 61.0 and 71.0. Both are too close to call.
+    for (const [low, high] of [[60.96, 71.04], [54.4, 64.4]]) {
+      const { points, best } = compare([{ crime: low }, { crime: high }]);
+      expect(points).toEqual([]);
+      expect(best("crime")).toEqual([false, false]);
+    }
   });
 
   it("treats anything below 40 dB as 40, as it could be just under", () => {

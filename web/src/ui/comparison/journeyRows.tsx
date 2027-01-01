@@ -104,13 +104,17 @@ function describeWorst(
     workplaces.map((one) => listLosses(one, edgeMins, trip, tripMins)),
   );
   if (!worst) return { value: "About as long", rank: 0 };
-  const { workplace, without, time, change, longerMins, isDoubtful } = worst;
+  const { workplace, without, time, change, longerMins, drive, isDoubtful } =
+    worst;
   // Rank by the minutes on screen, or last if there is no other way.
   const rank = worst.shownMins ?? Number.MAX_VALUE;
   // Lead with the change, as another row has the usual time.
   const [value, sub] =
     longerMins !== undefined
-      ? [`+${longerMins} min`, `${time} ${without}`]
+      ? [
+          `+${longerMins} min`,
+          [`${time} ${without}`, drive].filter(Boolean).join(", "),
+        ]
       : change
         ? [change[0]!.toUpperCase() + change.slice(1), `${time} ${without}`]
         : [time, without];

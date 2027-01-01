@@ -43,8 +43,9 @@ const SCALES: Readonly<Record<string, Scale>> = {
   "last-saturday-train": { close: 10 },
   // The walk is an estimate from the middle of an area.
   access: { close: 2 },
-  // Crimes per 1,000 residents, where a middling area in London has about 65.
-  crime: { close: 10, best: "Least crime", worst: "Most crime" },
+  // In tenths of a crime per 1,000 residents, where a middling area in London
+  // has about 650.
+  crime: { close: 100, best: "Least crime", worst: "Most crime" },
   // Points out of 100, where this is one part in 25 of the land nearby.
   green: { close: 4, best: "Most green space", worst: "Least green space" },
   // Most people can't hear a change of less than 3 dB.
