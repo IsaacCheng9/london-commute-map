@@ -11,7 +11,7 @@ use super::{
     QueryMode, Run, SAME_STOP_BUS_TRANSFER_MINS, Search, UNREACHABLE,
 };
 
-/// Most days to time in one pass, which fill 64 bytes: a typical cache line.
+/// Most days to time in one pass, as smaller passes were slower.
 pub(crate) const DAYS: usize = 64;
 /// One number for each day, such as how late a trip runs.
 pub(crate) type EachDay = [u8; DAYS];
