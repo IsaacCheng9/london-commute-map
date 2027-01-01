@@ -43,7 +43,8 @@ export const launch = () =>
 
 /** Watch the page's messages to the engine and the map, from inside it. */
 function watch() {
-  localStorage.setItem("lcm.welcomeSeen.v1", "1");
+  // Open both versions straight on the map with the default commute limit.
+  history.replaceState(null, "", "/?cutoff=60");
   const seen = {}; // How many messages of each type have arrived.
   const drawing = new Set();
   const b = { seen, requests: 0, redraws: 0, drawnAt: 0 };
@@ -138,12 +139,24 @@ function watch() {
     await b.until(() => seen.ISOCHRONE_RESULT > answers);
     return (await b.drawn(start)) - start;
   };
+  b.workplace = (name) => {
+    // Older versions already show the hubs. Time only the choice on both.
+    const field = '.control-panel input[aria-label="Workplace A"]';
+    document.querySelector(field)?.click();
+    return b.press(name);
+  };
   b.slide = async (value) => {
     const slider = document.querySelector("#cutoff-slider");
     const start = performance.now();
-    slider.value = value;
+    // Set the number so React still sees a change when it checks .value.
+    slider.valueAsNumber = value;
     slider.dispatchEvent(new Event("input", { bubbles: true }));
-    return (await b.drawn(start)) - start;
+    const end = await b.drawn(start);
+    const label = slider.parentElement.querySelector(".slider-value");
+    if (label.textContent !== `${value} mins`) {
+      throw new Error(`Commute limit did not change to ${value} mins`);
+    }
+    return end - start;
   };
 }
 
@@ -209,12 +222,13 @@ export async function visit(browser, server, { warmUp = false } = {}) {
     const later = [[660, 460], [720, 370], [620, 350], [760, 450], [680, 420]];
     await time("Later areas", "click", later);
     const offices = ["Bank", "Victoria", "Canary Wharf"];
-    await time("New workplace", "press", offices);
+    await time("New workplace", "workplace", offices);
     // Older versions, which may be the ones compared, call these P50 and P90.
     const typical = ["Typical day", "P50"];
     const bad = ["Bad day", "P90"];
     await time("Switch the kind of day", "press", [typical, bad, typical]);
-    await time("Commute slider", "slide", [60, 45, 50, 55]);
+    // Start away from the default so all four moves change the limit.
+    await time("Commute slider", "slide", [45, 50, 55, 60]);
     return figures;
   } finally {
     await context.close();
