@@ -47,6 +47,7 @@ Most commute maps assume that every train runs on time. This one also shows what
 - Rank areas under `Top areas` by best match, rent, commute or total cost, or chart what a longer commute would save. Tick what matters to you, such as quiet streets, clean air or a park nearby, and best match counts it too. Nearby stations share a row, and each row has a number on the map. Go through them one by one without going back to the list. On a computer, expand it to set the best five side by side
 - Put up to five areas and five flats you've found side by side, or three areas on a phone. Full screen starts with what stands out about each, such as `Quickest, by 10 min`, then shows every figure at once. Flats use their own rent, size and council tax band
 - Compare every area with where you live now
+- Press Back to return to the area or list before, without losing your settings
 - Come back to your last search, save others, share a link, print the details or export the list
 
 Your last search stays in your browser. So do your home and saved flats, which are never part of a shared link.

@@ -1,8 +1,10 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
+import { cellToLatLng } from "h3-js";
 import { createAreaDetails } from "./app/areaDetails";
 import { createAreaFacts } from "./app/areaFacts";
+import { createBackSteps } from "./app/backSteps";
 import { createComparedAreas } from "./app/comparedAreas";
 import { createFilters } from "./app/filters";
 import { createHome } from "./app/home";
@@ -29,7 +31,7 @@ import {
   withoutRemembering,
 } from "./app/store";
 import { createTopAreas } from "./app/topAreas";
-import { isCompactViewport, isShown } from "./app/viewport";
+import { isCompactViewport, isOnePanelViewport, isShown } from "./app/viewport";
 import { CURRENT_HOME_STORAGE_KEY, readCurrentHome } from "./state/currentHome";
 import { FLATS_STORAGE_KEY } from "./state/flats";
 import { createMapKey } from "./ui/mapKey";
@@ -317,7 +319,10 @@ function bootstrap(): void {
     },
     table,
     refreshHome: () => home.refreshHome(),
-    refreshMobileChrome: () => phoneBar.refreshMobileChrome(),
+    refreshMobileChrome() {
+      phoneBar.refreshMobileChrome();
+      backSteps.queue();
+    },
     refreshControlPanel,
     refreshVisualLayers,
     refreshTotals,
@@ -390,6 +395,7 @@ function bootstrap(): void {
     shortlistPanel.dispose();
     comparedAreas.dispose();
     statusPills.dispose();
+    backSteps.dispose();
   };
   window.addEventListener("pagehide", handlePageHide);
 
@@ -492,7 +498,7 @@ function bootstrap(): void {
         return;
       }
       if (state.selectedHexId !== null) {
-        if (state.mobileSheetExpanded && isCompactViewport()) {
+        if (state.mobileSheetExpanded && isOnePanelViewport()) {
           toggleMobileFiltersSheet();
           return;
         }
@@ -502,7 +508,31 @@ function bootstrap(): void {
     }
   });
 
+  const backSteps = createBackSteps({
+    countCompared,
+    isTopAreasOpen: shortlistPanel.isExpanded,
+    openArea(h3Index) {
+      const [lat, lng] = cellToLatLng(h3Index);
+      // Beside the open list, only move the map if the area is hidden.
+      if (shortlistPanel.isExpanded()) mapView.checkAgain();
+      else flyTo(lng, lat);
+      areaDetails.openAgain(h3Index);
+    },
+    closeArea: closeInspector,
+    panels: {
+      filters: toggleMobileFiltersSheet,
+      compare: (open) => setComparisonOpen(open && countCompared() > 0),
+      top(open) {
+        if (open) shortlistPanel.expand();
+        else shortlistPanel.collapse(shortlistEl.contains(document.activeElement));
+      },
+      // Leave picking a place on the map to its own button.
+      pick: cancelMapPick,
+    },
+  });
+
   onStateChange((patch, previous) => {
+    backSteps.queue();
     totals.update(patch);
     // An open area's time is final once no more buses are coming.
     if (patch.busTimes || patch.includeBuses !== undefined) {

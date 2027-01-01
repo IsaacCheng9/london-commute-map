@@ -19,6 +19,7 @@ const EXPAND_QUERY = "(min-width: 1280px)";
 const engine = new LondonDemoEngine();
 const hatfield = engine.getStationHex("hatfield")!;
 const stratford = engine.getStationHex("stratford")!;
+const surbiton = engine.getStationHex("surbiton")!;
 const five = [
   stratford,
   ...["brixton", "richmond", "canary_wharf", "clapham_junction"].map(
@@ -173,8 +174,8 @@ function lastFit() {
   return { bounds, ...options };
 }
 
-async function open(query: string): Promise<void> {
-  window.history.replaceState(null, "", `/${query}`);
+async function open(query: string, entry: unknown = null): Promise<void> {
+  window.history.replaceState(entry, "", `/${query}`);
   document.body.innerHTML =
     '<main><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
   await import("../src/main");
@@ -1981,4 +1982,413 @@ it("goes through Top areas from the details on a small window", async () => {
   await clickArea(engine.getStationHex("tottenham_hale")!);
   expect(title()).toBe(names[0]);
   expect(steps()).toBeNull();
+});
+
+const steps = () => window.history.state.steps.length;
+/** Say what is open, in place of looking at the page. */
+const shown = () => {
+  const hex = new URLSearchParams(window.location.search).get("hex");
+  const areas = { [surbiton]: "surbiton", [stratford]: "stratford" };
+  return [
+    hex && (areas[hex] ?? hex),
+    !el(".comparison-tray").hidden && "comparison",
+    !el("#shortlist-drawer").hidden && "list",
+    el(".control-panel--expanded") && "filters",
+    el(".map-pick-banner")?.checkVisibility() && "pick",
+  ]
+    .filter(Boolean)
+    .join(" + ");
+};
+/** Let jsdom reach another entry in its history, which takes two tasks. */
+const finishGoingBack = () => vi.advanceTimersByTimeAsync(5);
+async function go(by: number): Promise<string> {
+  window.history.go(by);
+  await finishGoingBack();
+  return shown();
+}
+/** Press something, and wait for any step back that closing it takes. */
+async function pressOn(selector: string): Promise<string> {
+  el(selector).click();
+  await finishGoingBack();
+  return shown();
+}
+/** Leave an area out of the next maps, as new settings can. */
+const lose = (lost: string) => {
+  changeMap = (payload) => ({
+    type: "ISOCHRONE_RESULT",
+    payload: {
+      ...payload,
+      cells: payload.cells.filter(({ h3Index }) => h3Index !== lost),
+    },
+  });
+};
+const openList = () =>
+  pressOn(phone ? ".mobile-chip--shortlist" : ".shortlist-toggle");
+
+it("goes back through each area on a computer, then to the map", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  await clickArea(surbiton);
+  expect(steps()).toBe(4);
+  expect(await go(-1)).toBe("stratford");
+  expect(el("#inspector-card").hidden).toBe(false);
+  expect(await go(-1)).toBe("surbiton");
+  expect(await go(-1)).toBe("");
+  expect(el("#inspector-card").hidden).toBe(true);
+  // The next press leaves the site, as this is the entry that opened it.
+  expect(steps()).toBe(1);
+  expect(await go(2)).toBe("stratford");
+  // Closing goes to the map, rather than to the area before.
+  expect(await pressOn(".inspector-card__close")).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("only closes an area on a phone, however many were opened", async () => {
+  [phone, compact] = [true, false];
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  expect(steps()).toBe(2);
+  expect(await go(-1)).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it.each(["phone", "compact", "wide"])(
+  "goes back from an area to the list it came from (%s)",
+  async (layout) => {
+    [phone, compact] = [layout === "phone", layout === "compact"];
+    await open("?a=kings_cross");
+    expect(await openList()).toBe("list");
+    expect(await pressOn(".shortlist-list button")).not.toMatch(/^$|list/);
+    expect(await go(-1)).toBe("list");
+    expect(await go(-1)).toBe("");
+    // Opening the list over an area on a phone returns to it instead.
+    await go(2);
+    expect(await openList()).toMatch(layout === "phone" ? /^list/ : / list$/);
+    expect(steps()).toBe(layout === "phone" ? 2 : 4);
+  },
+);
+
+it("goes back through Top areas beside the details, and holds the map still", async () => {
+  docks = true;
+  await open("?a=kings_cross");
+  placePanels();
+  await openList();
+  const names = rowNames();
+  for (const row of [0, 1]) {
+    rows()[row]!.click();
+    await finishGoingBack();
+  }
+  expect([title(), steps()]).toEqual([names[1], 4]);
+  map.easeTo.mockClear();
+  map.fitBounds.mockClear();
+  map.project.mockImplementation(() => ({ x: 460, y: 500 }));
+  expect(await go(-1)).toMatch(/ list$/);
+  expect(title()).toBe(names[0]);
+  expect(map.easeTo).not.toHaveBeenCalled();
+  expect(map.fitBounds).not.toHaveBeenCalled();
+  // Closing the list leaves the area, which Back then closes.
+  expect(await pressOn(".shortlist-drawer__close")).not.toMatch(/^$|list/);
+  expect(steps()).toBe(2);
+  expect(await go(-1)).toBe("");
+});
+
+it.each([
+  ["phone", ["list", ""]],
+  ["compact", ["first", "list", ""]],
+])("goes back after pressing Next above the details (%s)", async (layout, wanted) => {
+  [phone, compact] = [layout === "phone", layout === "compact"];
+  await open("?a=kings_cross");
+  await openList();
+  const names = rowNames();
+  await pressOn(".shortlist-row");
+  await pressOn(".area-steps button:last-child");
+  expect(title()).toBe(names[1]);
+  for (const want of wanted) {
+    const now = await go(-1);
+    if (want === "first") expect(title()).toBe(names[0]);
+    else expect(now).toBe(want);
+  }
+  expect(steps()).toBe(1);
+});
+
+it("goes back from an area to the comparison it came from", async () => {
+  await open(`?cmp=${surbiton},${stratford}`);
+  expect(shown()).toBe("comparison");
+  expect(
+    await pressOn(`.comparison-col__select[data-hex-id="${stratford}"]`),
+  ).toBe("stratford");
+  expect(await go(-1)).toBe("comparison");
+  expect(await go(-1)).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("never reopens a comparison that was closed beside an area", async () => {
+  compact = false;
+  await open(`?cmp=${surbiton},${stratford}`);
+  await pressOn(".comparison-tray__close");
+  await pressOn(".comparison-toggle");
+  await clickArea(surbiton);
+  expect(shown()).toBe("surbiton + comparison");
+  expect(await pressOn(".comparison-tray__close")).toBe("surbiton");
+  expect(await go(-1)).toBe("");
+  expect(steps()).toBe(1);
+});
+
+const three = [surbiton, stratford, five[1]].join();
+
+it.each([
+  ["compact", "surbiton"],
+  ["wide", "surbiton + comparison"],
+])("leaves only from the map after a comparison's link (%s)", async (layout, both) => {
+  compact = layout === "compact";
+  await open(`?cmp=${three}`);
+  expect(steps()).toBe(2);
+  await clickArea(surbiton);
+  expect(shown()).toBe(both);
+  // Closing the comparison leaves the area, which Back then closes.
+  if (!compact) {
+    expect(await pressOn(".comparison-tray__close")).toBe("surbiton");
+    expect(steps()).toBe(2);
+    expect(await go(-1)).toBe("");
+    expect(steps()).toBe(1);
+    await pressOn(".comparison-toggle");
+    await clickArea(surbiton);
+  }
+  await pressOn(".inspector-card__close");
+  if (!compact) await pressOn(".comparison-tray__close");
+  expect([shown(), steps()]).toEqual(["", 1]);
+});
+
+it("closes the area that a link opened before leaving", async () => {
+  await open(`?hex=${surbiton}`);
+  expect([shown(), steps()]).toEqual(["surbiton", 2]);
+  expect(await go(-1)).toBe("");
+  expect([steps(), window.location.search]).toEqual([1, "?a=kings_cross"]);
+});
+
+it("never reopens a comparison that was closed over an area", async () => {
+  await open(`?cmp=${three}`);
+  await clickArea(surbiton);
+  expect(await pressOn(".comparison-toggle")).toMatch(/comparison$/);
+  expect(await pressOn(".comparison-tray__close")).toBe("surbiton");
+  expect(await go(-1)).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("closes an area after a link's own area has left the map", async () => {
+  await open(`?hex=${surbiton}`);
+  await clickArea(stratford);
+  lose(surbiton);
+  await pressOn(".control-panel__mobile-toggle");
+  chooseOffice("Bank");
+  await settle();
+  await pressOn(".control-panel__mobile-toggle");
+  expect(shown()).toBe("stratford");
+  window.history.back();
+  for (let i = 0; i < 3; i += 1) await finishGoingBack();
+  expect([shown(), steps()]).toEqual(["", 1]);
+});
+
+it("gives an area its step if it opens while another closes", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  el(".inspector-card__close").click();
+  // The browser has begun to go back, but hasn't arrived.
+  await Promise.resolve();
+  await clickArea(stratford);
+  await finishGoingBack();
+  expect([shown(), steps()]).toEqual(["stratford", 2]);
+  expect(await go(-1)).toBe("");
+});
+
+it("passes over a comparison that has since been emptied", async () => {
+  await open(`?cmp=${surbiton}`);
+  await pressOn(".comparison-toggle");
+  await clickArea(surbiton);
+  await pressOn(".inspector-card__compare");
+  expect([shown(), steps()]).toEqual(["surbiton", 3]);
+  window.history.back();
+  for (let i = 0; i < 3; i += 1) await finishGoingBack();
+  expect([shown(), steps()]).toEqual(["", 1]);
+});
+
+it("changes something even where the emptied comparison was under the same area", async () => {
+  compact = false;
+  await open(`?cmp=${surbiton}`);
+  await pressOn(".comparison-toggle");
+  await clickArea(surbiton);
+  await openList();
+  expect(await pressOn(".shortlist-drawer__close")).toBe("surbiton");
+  await pressOn(".inspector-card__compare");
+  window.history.back();
+  for (let i = 0; i < 4; i += 1) await finishGoingBack();
+  expect(shown()).not.toBe("surbiton");
+});
+
+it.each([
+  ["moves to the list's button when Back closes it from inside", true],
+  ["stays put when Back closes the list from outside", false],
+])("the focus %s", async (_, isInside) => {
+  await open("?a=kings_cross");
+  await openList();
+  const outside = el(".about-btn");
+  (isInside ? el(".shortlist-list button") : outside).focus();
+  expect(await go(-1)).toBe("");
+  expect(document.activeElement).toBe(
+    isInside ? el(".shortlist-toggle") : outside,
+  );
+});
+
+it("keeps the address and its area for the real map after an example", async () => {
+  extras = { failure: "data" } as SnapshotExtras;
+  const query = `?hex=${five[1]}`;
+  await open(query);
+  await finishGoingBack();
+  lose(five[1]!);
+  await pressOn(".load-failed .home-link");
+  const opened = () => !el("#inspector-card").hidden;
+  expect([opened(), window.location.search]).toEqual([false, query]);
+  await clickArea(surbiton);
+  expect([opened(), window.location.search]).toEqual([true, query]);
+  await go(-1);
+  expect([opened(), window.location.search]).toEqual([false, query]);
+});
+
+it("adds no step for a setting, and keeps it when going back", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await pressOn(".control-panel__mobile-toggle");
+  const before = steps();
+  const slider = el("#cutoff-slider") as HTMLInputElement;
+  for (const mins of [50, 45, 40]) moveSlider(slider, mins);
+  chooseOffice("Bank");
+  await settle();
+  expect(steps()).toBe(before);
+  const { search } = window.location;
+  expect(await go(-1)).toBe("surbiton");
+  expect(window.location.search).toBe(search);
+  await go(-1);
+  expect(window.location.search).toBe("?cutoff=40&a=bank_monument");
+});
+
+it("gives the area back when a phone's filters close", async () => {
+  [phone, compact] = [true, false];
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  expect(await pressOn(".mobile-chip--filters")).toBe("surbiton + filters");
+  chooseOffice("Bank");
+  await settle();
+  expect(await pressOn(".header-action-btn--close")).toBe("surbiton");
+  expect(el("#inspector-card").textContent).toContain("to Bank");
+  expect(steps()).toBe(2);
+  await pressOn(".mobile-chip--filters");
+  expect(await go(-1)).toBe("surbiton");
+  await pressOn(".mobile-chip--filters");
+  // Earlier tests' pages hear this too, and change the address.
+  press("Escape");
+  expect(el(".control-panel--expanded")).toBeNull();
+  expect(el("#inspector-card").hidden).toBe(false);
+});
+
+it("stops picking a place on the map, and returns to the filters", async () => {
+  [phone, compact] = [true, false];
+  await open("?a=kings_cross");
+  await pressOn(".mobile-chip--filters");
+  pickOnMap();
+  await finishGoingBack();
+  expect(shown()).toBe("pick");
+  expect(await go(-1)).toBe("filters");
+  expect(await go(1)).toBe("");
+});
+
+it.each([
+  ["an area", "compact", [surbiton, stratford], "stratford", "surbiton"],
+  // A reload closes the list, so its step goes too.
+  ["a list", "compact", [surbiton, "list"], "surbiton", ""],
+  ["a phone's filters", "phone", [surbiton, "filters"], "surbiton", ""],
+])("carries on after a reload with %s open", async (_, layout, things, now, next) => {
+  [phone, compact] = [layout === "phone", layout === "compact"];
+  await open("?a=kings_cross");
+  for (const thing of things) {
+    if (thing === "list") await openList();
+    else if (thing === "filters") await pressOn(".mobile-chip--filters");
+    else await clickArea(thing);
+  }
+  const { state } = window.history;
+  const { search } = window.location;
+  window.dispatchEvent(new Event("pagehide"));
+  vi.resetModules();
+  await open(search, state);
+  await finishGoingBack();
+  expect(shown()).toBe(now);
+  expect(await go(-1)).toBe(next);
+});
+
+it("skips an area that new settings took off the map", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  lose(surbiton);
+  await pressOn(".control-panel__mobile-toggle");
+  chooseOffice("Bank");
+  await settle();
+  await go(-1);
+  expect(shown()).toBe("stratford");
+  window.history.back();
+  // It takes a second step to pass the missing area.
+  for (let i = 0; i < 3; i += 1) await finishGoingBack();
+  expect(shown()).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("goes back to an area while a new map loads, and then opens it", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  holding = ["COMPUTE_ISOCHRONE"];
+  await pressOn(".control-panel__mobile-toggle");
+  chooseOffice("Bank");
+  await settle();
+  expect(await go(-2)).toBe("surbiton");
+  for (const answer of held.splice(0)) answer();
+  await settle();
+  expect(shown()).toBe("surbiton");
+  expect(el("#inspector-card").textContent).toContain("to Bank");
+  expect(steps()).toBe(2);
+});
+
+it("keeps fewer steps than the browser does", async () => {
+  await open("?a=kings_cross");
+  for (let i = 0; i < 40; i += 1) {
+    await clickArea(i % 2 === 0 ? surbiton : stratford);
+  }
+  expect(steps()).toBe(30);
+  expect(await pressOn(".inspector-card__close")).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("leaves each entry's own address behind when adding a step", async () => {
+  await open("?a=kings_cross");
+  const left: string[] = [];
+  const { pushState } = window.history;
+  vi.spyOn(window.history, "pushState").mockImplementation((...args) => {
+    left.push(window.location.search);
+    pushState.apply(window.history, args);
+  });
+  await clickArea(surbiton);
+  await clickArea(stratford);
+  expect(left).toEqual(["?a=kings_cross", `?hex=${surbiton}`]);
+});
+
+it("still opens areas when the browser refuses another step", async () => {
+  await open("?a=kings_cross");
+  vi.spyOn(window.history, "pushState").mockImplementation(() => {
+    throw new DOMException("Too many", "SecurityError");
+  });
+  await clickArea(surbiton);
+  expect(shown()).toBe("surbiton");
+  expect(steps()).toBe(1);
+  expect(await pressOn(".inspector-card__close")).toBe("");
 });

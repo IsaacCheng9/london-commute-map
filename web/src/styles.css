@@ -5236,6 +5236,11 @@ select:focus-visible {
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  /* Keep an open area behind the filters, ready for when they close. */
+  .control-panel--expanded ~ .inspector-card {
+    visibility: hidden;
+  }
+
   .inspector-card.is-dragging {
     transition: none;
     will-change: transform;

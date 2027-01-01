@@ -87,14 +87,16 @@ let isOwn =
 if (isOwn) writeAddress();
 
 /**
- * Show the search in the address. Name the default workplace only if nothing
- * else is set, as the plain address opens the last search or asks for one.
+ * Show the search and an open area in the address. Name the default workplace
+ * only if nothing else is set, as the plain address opens the last search or
+ * asks for one.
  */
-function writeAddress(): void {
+export function writeAddress(selectedHexId = state.selectedHexId): void {
   // The example drops settings that the real map needs again, such as driving.
   if (state.loadFailure) return;
-  const query = serializeUrlState(state);
-  const search = query || !(isLink || isOwn) ? query : nameSearch(state);
+  const shown = { ...state, selectedHexId };
+  const query = serializeUrlState(shown);
+  const search = query || !(isLink || isOwn) ? query : nameSearch(shown);
   writeUrlState(search, isOwn && !isIncomplete);
 }
 
