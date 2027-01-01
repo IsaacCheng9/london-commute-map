@@ -11,6 +11,12 @@ import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
 import { compareFigures } from "./comparedFigures";
 import { nameService, splitStop } from "./services";
 import {
+  findAreaPlaces,
+  MISSING_PLACES,
+  type AreaPlaces,
+  type PlaceRow,
+} from "./areaPlaces";
+import {
   findNearStations,
   isSouthOfThames,
   type NearStations,
@@ -702,7 +708,7 @@ export class WasmEngine {
   >();
   private readonly nearestRailWalk = new Map<
     string,
-    { stop: number; mins: number }
+    { stop: number; mins: number; readonly normalMins: number }
   >();
   private nearestCycle?: NearestStations;
   private nearestDrive?: NearestStations;
@@ -855,7 +861,7 @@ export class WasmEngine {
           !isBusStop &&
           walk < (this.nearestRailWalk.get(h3)?.mins ?? Infinity)
         ) {
-          this.nearestRailWalk.set(h3, { stop, mins: walk });
+          this.nearestRailWalk.set(h3, { stop, mins: walk, normalMins: walk });
         }
         if (
           isBusStop &&
@@ -1330,6 +1336,31 @@ export class WasmEngine {
       this.canonicalRailStationsByHex,
       new Set(southBank),
     );
+  }
+
+  /** Find the place that each area is in, or undefined without boroughs. */
+  public getAreaPlaces(listed: readonly PlaceRow[]): AreaPlaces | undefined {
+    const nb = this.neighbourhood;
+    if (!nb || listed.length === 0) return undefined;
+    const rows = [...listed];
+    for (const name of MISSING_PLACES) {
+      const coords = this.stopCoordsByName.get(name);
+      if (coords) rows.push([name, coords[1], coords[0], 0]);
+    }
+    const places = findAreaPlaces(
+      rows,
+      nb.hexH3Indices.map((h3Index, id) => {
+        const borough = nb.stringTable[nb.boroughNameIdx[id]!];
+        const walk = this.nearestRailWalk.get(h3Index);
+        const station = walk && {
+          name: this.stopNames.get(walk.stop)!,
+          // Choosing another walking speed must not rename an area.
+          mins: walk.normalMins,
+        };
+        return { h3Index, borough, station };
+      }),
+    );
+    return { names: rows.map(([name]) => name), places };
   }
 
   private crimeSummary(h3: string): CrimeSummary | undefined {

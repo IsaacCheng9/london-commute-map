@@ -1,3 +1,5 @@
+import type { PlaceRow } from "./areaPlaces";
+import areaPlacesUrl from "./areaPlaces.json?url";
 import { LondonDemoEngine } from "./demoEngine";
 import { loadLastTrains, type LastTrainFinder } from "./lastTrains";
 import { loadNearestPlaces, type PlaceLookup } from "./nearestPlaces";
@@ -58,7 +60,10 @@ export interface RouterWorkerDeps {
   readonly importWasm?: (url: string) => Promise<WasmRouterBindings>;
   readonly loadPlaces?: typeof loadNearestPlaces;
   readonly loadDrives?: typeof loadRemoteDrives;
+  readonly loadAreaPlaces?: typeof loadAreaPlaces;
 }
+
+const AREA_PLACES_TIMEOUT_MS = 10_000;
 
 interface WasmInitResult {
   readonly source: EngineSource;
@@ -81,6 +86,17 @@ function loadOnce<T>(load: () => Promise<T>): () => Promise<T> {
       loading = undefined;
       throw error;
     }));
+}
+
+/** Load the list of places, or an empty one, as the map works without it. */
+async function loadAreaPlaces(): Promise<readonly PlaceRow[]> {
+  try {
+    // Everything that follows the first map waits for this.
+    const signal = AbortSignal.timeout(AREA_PLACES_TIMEOUT_MS);
+    return await (await fetch(areaPlacesUrl, { signal })).json();
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -372,6 +388,12 @@ export function createRouterWorkerHandler(
               ? loadLastTrains(baseUrl, manifest, bindings)
               : undefined;
           });
+          // Start this only now, so that it doesn't slow the first map.
+          const loadingPlaces = railEngine
+            ? (deps.loadAreaPlaces ?? loadAreaPlaces)()
+            : [];
+          let listedPlaces = complete ? [] : await loadingPlaces;
+          if (generation !== initGeneration) return;
           const transitNetwork =
             railEngine !== null
               ? initResult.transitNetwork
@@ -392,7 +414,10 @@ export function createRouterWorkerHandler(
                 : {}),
               ...(areaFigures ? { areaFigures } : {}),
               ...(railEngine
-                ? { nearStations: railEngine.getNearStations() }
+                ? {
+                    nearStations: railEngine.getNearStations(),
+                    areaPlaces: railEngine.getAreaPlaces(listedPlaces),
+                  }
                 : {}),
             };
           };
@@ -412,7 +437,8 @@ export function createRouterWorkerHandler(
             notice: snapshotNotice,
           });
           if (complete) {
-            extras = complete.then((loaded) => {
+            extras = complete.then(async (loaded) => {
+              listedPlaces = await loadingPlaces;
               if (generation !== initGeneration || !railEngine) return;
               extras = undefined;
               snapshots = dropRouterFiles(loaded);

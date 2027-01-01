@@ -4,6 +4,7 @@ import { buildLocalPlaces, matchLocalPlaces } from "../src/ui/search/places";
 import { buildTopAreasShortlist } from "../src/ui/topAreas/ranking";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { estimateDirectWalkMins } from "../src/worker/directWalk";
+import type { PlaceRow } from "../src/worker/areaPlaces";
 import type { loadNearestPlaces } from "../src/worker/nearestPlaces";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
@@ -6340,7 +6341,7 @@ describe("routerWorker message handler", () => {
   });
 
   /** Start with the late files held back, and return a way to send them. */
-  async function startEarly() {
+  async function startEarly(listed: readonly PlaceRow[] = []) {
     const core = makeMockBundle();
     const crime = {
       header: {
@@ -6414,6 +6415,7 @@ describe("routerWorker message handler", () => {
         },
       }),
       loadBusSnapshots,
+      loadAreaPlaces: async () => listed,
       importWasm: async () => ({
         default: async () => undefined,
         WasmRouter: { from_snapshots: fromSnapshots },
@@ -6517,6 +6519,44 @@ describe("routerWorker message handler", () => {
     expect(fromSnapshots).toHaveBeenCalledTimes(1);
     expect(router.load_walks).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["normal", "slower"] as const)(
+    "names areas after their places at a %s walking speed",
+    async (walkSpeed) => {
+      // The station at the second area is a 12-minute walk away.
+      const [lat, lng] = cellToLatLng(second);
+      const listed: readonly PlaceRow[] = [
+        ["King's Cross", lat + 0.007, lng, 0],
+        ["Elsewhere", lat + 0.005, lng, 0],
+      ];
+      const { core, arrive, handler, init, messages, router } =
+        await startEarly(listed);
+      router.stop_name = (id: number) => ["Neasden", "King's Cross"][id];
+      await handler({ type: "SET_WALK_SPEED", walkSpeed });
+      const neighbourhood = {
+        header: {},
+        hexH3Indices: [first, second],
+        boroughNameIdx: Uint16Array.of(1, 1),
+        outcodeIdx: Uint16Array.of(0, 0),
+        stringTable: ["", "Camden"],
+      } as unknown as RemoteSnapshotBundle["neighbourhood"];
+      const walks = {
+        ...core.walks,
+        stationEdgeOffsets: Uint32Array.of(0, 1, 2),
+        edgeHexIds: Uint16Array.of(0, 1),
+        edgeWalkMins: Uint8Array.of(4, 12),
+      };
+      arrive({ ...core, walks, neighbourhood });
+      await init;
+      const ready = messages.find((msg) => msg.type === "EXTRAS_READY")!;
+      const { names, places } = ready.extras!.areaPlaces!;
+      // The list leaves out Neasden, so it comes from its station.
+      expect([...places].map((place) => names[place])).toEqual([
+        "Neasden",
+        "King's Cross",
+      ]);
+    },
+  );
 
   it("skips a waiting map that a newer one replaced", async () => {
     const { core, arrive, messages, compute, init } = await startEarly();
