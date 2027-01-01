@@ -8538,4 +8538,136 @@ describe("routerWorker message handler", () => {
     expect(unmatched.length).toBeGreaterThan(0);
     expect(unmatched.length).toBeLessThan(all.length / 2);
   });
+
+  it("handles both Uint16Array and plain number[] router isochrone results identically", () => {
+    const bundle = makeMockBundle();
+    const makeEngine = (useTypedArrays: boolean) => {
+      const wrap = (values: number[]) =>
+        useTypedArrays ? Uint16Array.from(values) : values;
+      const router = {
+        num_stops: () => 2,
+        num_hexes: () => 2,
+        stop_name: (id: number) =>
+          ["Canary Wharf", "King's Cross St. Pancras"][id],
+        load_walks: vi.fn(),
+        load_cycles: vi.fn(),
+        has_cycles: () => false,
+        hex_h3_indices_for_access: vi.fn(() =>
+          BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+        ),
+        query_isochrone_with_access: vi.fn((stop: number, direction: number) => ({
+          num_hexes: 2,
+          scheduled_mins: wrap(
+            stop === 0
+              ? [direction ? 65535 : 30, direction ? 40 : 15]
+              : [22, 65535],
+          ),
+          p50_mins: wrap(
+            stop === 0
+              ? [direction ? 65535 : 32, direction ? 43 : 18]
+              : [25, 65535],
+          ),
+          p90_mins: wrap(
+            stop === 0
+              ? [65535, direction ? 49 : 25]
+              : [31, 65535],
+          ),
+        })),
+        explain_hex_with_access: vi.fn(),
+      };
+      return new WasmEngine(
+        {
+          default: async () => undefined,
+          WasmRouter: { from_snapshots: () => router },
+        },
+        bundle,
+      );
+    };
+
+    const typedEngine = makeEngine(true);
+    const plainEngine = makeEngine(false);
+    const pinA = hubToPinInput(getOfficeHub("canary_wharf"));
+    const pinB = hubToPinInput(getOfficeHub("kings_cross"));
+    const [secondLat, secondLng] = cellToLatLng(second);
+    const customPin: PinInput = {
+      label: "Custom near both stops",
+      lat: secondLat,
+      lng: secondLng,
+    };
+
+    for (const [trip, firstPin, secondPin] of [
+      ["morning", pinA, null],
+      ["evening", pinA, null],
+      ["morning", pinA, pinB],
+      ["morning", customPin, null],
+    ] as const) {
+      const request = {
+        requestId: 1,
+        maxCutoffMins: 60,
+        mode: "p90" as const,
+        trip,
+        pinA: firstPin,
+        pinB: secondPin,
+      };
+      const typedRes = typedEngine.computeIsochrone(request);
+      const plainRes = plainEngine.computeIsochrone(request);
+      expect(typedRes.cells).toEqual(plainRes.cells);
+    }
+
+    const morning = typedEngine.computeIsochrone({
+      requestId: 2,
+      maxCutoffMins: 60,
+      mode: "p90",
+      trip: "morning",
+      pinA,
+      pinB: null,
+    });
+    expect(
+      morning.cells.map(({ scheduledMins, p50Mins, p90Mins }) => ({
+        scheduledMins,
+        p50Mins,
+        p90Mins,
+      })),
+    ).toEqual([
+      { scheduledMins: 30, p50Mins: 32, p90Mins: null },
+      { scheduledMins: 15, p50Mins: 18, p90Mins: 25 },
+    ]);
+
+    const badRouter = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(() => ({
+        num_hexes: 2,
+        scheduled_mins: Uint16Array.from([30]),
+        p50_mins: Uint16Array.from([32, 18]),
+        p90_mins: Uint16Array.from([40, 25]),
+      })),
+      explain_hex_with_access: vi.fn(),
+    };
+    const badEngine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => badRouter },
+      },
+      bundle,
+    );
+    expect(() =>
+      badEngine.computeIsochrone({
+        requestId: 3,
+        maxCutoffMins: 60,
+        mode: "p90",
+        trip: "morning",
+        pinA,
+        pinB: null,
+      }),
+    ).toThrow("Router result does not match the walk table.");
+  });
 });

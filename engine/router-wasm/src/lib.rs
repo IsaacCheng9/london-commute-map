@@ -585,6 +585,31 @@ impl WasmRouter {
     }
 }
 
+/// Convert a hex isochrone result into a JS object whose minute arrays are
+/// `Uint16Array` instances. `Uint16Array` crosses the WASM boundary in a bulk
+/// typed-array copy without per-element JS boxing.
+fn isochrone_to_js(result: &MonteCarloHexResult) -> Result<JsValue, JsValue> {
+    let obj = js_sys::Object::new();
+    let set = |key: &str, value: JsValue| -> Result<(), JsValue> {
+        js_sys::Reflect::set(&obj, &JsValue::from_str(key), &value)?;
+        Ok(())
+    };
+    set(
+        "scheduled_mins",
+        js_sys::Uint16Array::from(result.scheduled_mins.as_slice()).into(),
+    )?;
+    set(
+        "p50_mins",
+        js_sys::Uint16Array::from(result.p50_mins.as_slice()).into(),
+    )?;
+    set(
+        "p90_mins",
+        js_sys::Uint16Array::from(result.p90_mins.as_slice()).into(),
+    )?;
+    set("num_hexes", JsValue::from(result.num_hexes))?;
+    Ok(obj.into())
+}
+
 #[wasm_bindgen]
 impl WasmRouter {
     /// Decodes all four binary snapshot buffers into a reusable `WasmRouter`.
@@ -680,7 +705,7 @@ impl WasmRouter {
                 seed,
             )
             .map_err(|err| JsValue::from_str(&err))?;
-        serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
+        isochrone_to_js(&result)
     }
 
     /// Runs a dual-pin couple overlap query (`max(a, b)` per hex).
@@ -706,7 +731,7 @@ impl WasmRouter {
                 seed,
             )
             .map_err(|err| JsValue::from_str(&err))?;
-        serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
+        isochrone_to_js(&result)
     }
 
     /// Explain the best station, walk time, legs, and dominant reliability driver.
@@ -817,7 +842,7 @@ impl WasmRouter {
                 max_changes,
             )
             .map_err(|err| JsValue::from_str(&err))?;
-        serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
+        isochrone_to_js(&result)
     }
 
     /// Run a dual-pin couple overlap query (`max(a, b)` per hex) with custom
@@ -851,7 +876,7 @@ impl WasmRouter {
                 max_changes,
             )
             .map_err(|err| JsValue::from_str(&err))?;
-        serde_wasm_bindgen::to_value(&result).map_err(|err| JsValue::from_str(&err.to_string()))
+        isochrone_to_js(&result)
     }
 
     /// Explain a single hex under `access_mode`, `max_access_mins`, and any
