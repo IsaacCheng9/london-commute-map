@@ -452,6 +452,7 @@ describe("quick trips in the app", () => {
     for (const [type, listener] of addedListeners.splice(0)) {
       window.removeEventListener(type, listener);
     }
+    window.localStorage.removeItem("lcm.savedSearches.v1");
     window.history.replaceState(null, "", "/");
   });
 
@@ -593,7 +594,32 @@ describe("quick trips in the app", () => {
     addPlace("Victoria");
     two!.click();
     expect(names()).toEqual([gym.label, mum.label, "Victoria"]);
-    window.localStorage.removeItem("lcm.savedSearches.v1");
+  });
+
+  it("doesn't bring back a removed place with an older saved search", async () => {
+    const query = `${oldLink(mum, gym, remote)}&a=bank_monument`;
+    window.localStorage.setItem(
+      "lcm.savedSearches.v1",
+      JSON.stringify([{ id: "one", name: "one", savedAt: 1, query }]),
+    );
+    await start(oldLink(gym));
+    const apply = () => {
+      el<HTMLButtonElement>(".header-action-btn--saved").click();
+      el(".saved-searches-item__apply").click();
+    };
+    const remove = () => rows()[0]!.querySelector("button")!.click();
+    addPlace("Victoria");
+    apply();
+    expect(names()).toEqual([gym.label, "Victoria", mum.label]);
+    remove();
+    remove();
+    remove();
+    // Only the place that didn't fit is still to come.
+    apply();
+    expect(names()).toEqual([remote.label]);
+    remove();
+    apply();
+    expect(names()).toEqual([]);
   });
 
   it("follows places changed in another tab", async () => {
@@ -688,7 +714,6 @@ describe("quick trips in the app", () => {
     el(".saved-searches-item__apply").click();
     expect(names()).toEqual(trips.map(({ label }) => label));
     expect(window.location.search).toBe(full);
-    window.localStorage.removeItem("lcm.savedSearches.v1");
   });
 
   it("refreshes every compared area and says when there is no route", async () => {

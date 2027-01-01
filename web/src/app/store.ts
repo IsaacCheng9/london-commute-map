@@ -13,6 +13,7 @@ import {
   serializeUrlState,
   writeUrlState,
 } from "../state/urlState";
+import { dropSavedPlaces } from "../ui/savedSearches";
 import { isMobileViewport } from "./viewport";
 
 const URL_SYNCED_KEYS: readonly (keyof AppState)[] = [
@@ -96,8 +97,13 @@ let isOwn =
   isRestored ||
   describeSearch() === lastSearch ||
   window.history.state?.isOwn === true;
-if (state.quickTripPlaces.length > 0) saveQuickTripPlaces(state.quickTripPlaces);
+if (state.quickTripPlaces.length > 0) keepQuickTripPlaces();
 if (isOwn) writeAddress();
+
+function keepQuickTripPlaces(): void {
+  saveQuickTripPlaces(state.quickTripPlaces);
+  dropSavedPlaces(state.quickTripPlaces);
+}
 
 /**
  * Show the search and an open area in the address. Name the default workplace
@@ -170,7 +176,7 @@ export function setState(patch: Partial<AppState>): void {
   if (changesTravelPrices(patch)) {
     state = { ...state, areaTravel: patch.areaTravel };
   }
-  if ("quickTripPlaces" in patch) saveQuickTripPlaces(state.quickTripPlaces);
+  if ("quickTripPlaces" in patch) keepQuickTripPlaces();
   if (URL_SYNCED_KEYS.some((key) => key in patch)) {
     const isChosen = ["pinA", "pinB", "coupleMode"].some((key) => key in patch);
     // Start-up sets the same values again, which must not save an old tab's

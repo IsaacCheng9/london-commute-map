@@ -387,7 +387,7 @@ Settings that differ from the defaults go into the page's address, and [`urlStat
 
 #### What Stays in the Browser
 
-These stay in `localStorage`. Home and flats never go into links, exports or saved searches, and your own quick-trip places never go into links or saved searches:
+These stay in `localStorage`. Home, flats and your own quick-trip places never go into links, exports or saved searches:
 
 | Key | Holds |
 | --- | --- |
@@ -400,7 +400,7 @@ These stay in `localStorage`. Home and flats never go into links, exports or sav
 | `lcm.openSections.v1` | Which sections are open |
 | `lcm.areaOpened.v1` | Whether someone has opened an area |
 
-Links and searches from before `lcm.quickTrips.v1` can still hold quick-trip places. A link's are used only if you have none, and a saved search adds its own while there is room for three.
+Links and searches from before `lcm.quickTrips.v1` can still hold quick-trip places. A link's are used only if you have none, and a saved search adds its own while there is room for three. Once you have a place, older searches lose it, so they can't bring it back after you remove it.
 
 `Reset` keeps home, flats and quick-trip places. Safari can delete all of this after seven days of use without a visit, which is why flats have `Save to a file`.
 
