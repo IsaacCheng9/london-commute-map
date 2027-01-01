@@ -11,7 +11,7 @@ import {
   type AppState,
 } from "../state/appState";
 import type { FlatStore } from "../state/flats";
-import { nameArea } from "../ui/areaName";
+import { nameArea, namePlace } from "../ui/areaName";
 import type { AnswerLimits } from "../ui/areaDetails/answerText";
 import type { HomeView } from "../ui/homeComparison";
 import type { CompareState } from "../ui/areaDetails/header";
@@ -498,7 +498,9 @@ export function createAreaDetails({
     const { h3Index } = details;
     return {
       details,
-      areaName: nameArea(state.cells.find((cell) => cell.h3Index === h3Index)),
+      areaName:
+        nameArea(state.cells.find((cell) => cell.h3Index === h3Index)) ??
+        namePlace(h3Index, details.bestStationName),
       steps: getSteps(),
       mode: state.mode,
       chosenMode: state.mode,

@@ -1,5 +1,6 @@
 import { flushSync } from "react-dom";
 import type { AreaDetailsView } from "../src/app/areaDetails";
+import { namePlace } from "../src/ui/areaName";
 import { DEFAULT_PARKING_GBP } from "../src/ui/monthlyCost";
 import type { HomeView } from "../src/ui/homeComparison";
 import type { CompareState } from "../src/ui/areaDetails/header";
@@ -90,6 +91,7 @@ export class TestCard {
   ): void {
     this.view = {
       details,
+      areaName: namePlace(details.h3Index, details.bestStationName),
       mode,
       chosenMode: mode,
       trip,

@@ -26,11 +26,52 @@ export function tidyAreaName(name: string): string {
     : stop.replace(/ (?:(?:DLR|Rail|Railway|Underground) )?Station$/, "");
 }
 
+/** Stands for a name until it is final, so that none changes once shown. */
+export const NAME_LOADING = "\u2026";
+
+type PlaceFinder = (h3Index: string) => string | undefined;
+let findPlace: PlaceFinder | "loading" | null = null;
+
+/** Set how to find an area's place, or null to name areas after stations. */
+export function setPlaceFinder(finder: typeof findPlace): void {
+  findPlace = finder;
+}
+
 /**
- * Name an area on the map, or return nothing if it has no name. Use this
- * wherever an area is named, as its route can start from another station.
+ * Name the place an area is in, or else its station, or return nothing if
+ * neither is known. Use this or `nameArea` wherever an area is named.
  */
-export function nameArea(cell: HexCommuteCell | undefined): string | undefined {
-  const name = cell?.bestStationName?.trim() || cell?.nearestStationName?.trim();
-  return name ? tidyAreaName(name) : undefined;
+export function namePlace(h3Index: string, station = ""): string | undefined {
+  if (findPlace === "loading") return NAME_LOADING;
+  return findPlace?.(h3Index) ?? (tidyAreaName(station.trim()) || undefined);
+}
+
+/** Name an area on the map, as its route can start from another station. */
+export const nameArea = (cell: HexCommuteCell | undefined) =>
+  cell &&
+  namePlace(
+    cell.h3Index,
+    cell.bestStationName?.trim() || cell.nearestStationName,
+  );
+
+/** Name a route's station or stop, unless that is the area's name already. */
+export function nameStop(station = "", areaName = ""): string | undefined {
+  const name = tidyAreaName(station.trim());
+  if (!name || [name, NAME_LOADING].includes(areaName)) return undefined;
+  return isBusStop(station) && !OTHER_STATION.test(name) ? `${name} stop` : name;
+}
+
+/** An area's name, and what tells it apart from others in the same place. */
+export interface AreaLabel {
+  readonly name: string;
+  readonly near?: string;
+}
+
+/** Write that in one line, such as "Croydon near East Croydon". */
+export const formatLabel = ({ name, near }: AreaLabel): string =>
+  near ? `${name} near ${near}` : name;
+
+export function labelArea(h3Index: string, station?: string): AreaLabel {
+  const name = namePlace(h3Index, station) ?? "";
+  return { name, near: nameStop(station, name) };
 }

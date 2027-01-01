@@ -1,6 +1,7 @@
 /** Name each column, with buttons to open its area, remove it or edit it. */
 import type { ReactNode } from "react";
 import type { Flat } from "../../state/flats";
+import { formatLabel } from "../areaName";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
 import { classNames } from "../classNames";
@@ -59,7 +60,7 @@ function Heading({
   readonly isLoading: boolean;
   readonly actions: HeadingActions;
 }) {
-  const { name, label, flat } = column;
+  const { name, near, label, flat } = column;
   const { onRemove } = actions;
   return (
     <th
@@ -67,7 +68,7 @@ function Heading({
       className={classNames("comparison-col", isSelected && "is-selected")}
     >
       {/* Print hides these buttons and shows this name instead. */}
-      <div className="comparison-col__head" data-name={name}>
+      <div className="comparison-col__head" data-name={formatLabel(column)}>
         <button
           type="button"
           className={classNames(
@@ -82,6 +83,7 @@ function Heading({
           onClick={() => actions.onSelect(column)}
         >
           <span>{name}</span>
+          {near && <small>{`near ${near}`}</small>}
         </button>
         {onRemove && (
           <button

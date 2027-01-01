@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { isHomebound } from "../../worker/types";
-import { isBusStop, tidyAreaName } from "../areaName";
+import { isBusStop, NAME_LOADING, nameStop } from "../areaName";
 import { classNames } from "../classNames";
 import { formatHomeZone } from "../monthlyCost";
 import { getAreaNames, isShownWalkOnly } from "./figures";
@@ -33,26 +33,18 @@ function Heading({ view }: { readonly view: AreaDetailsView }) {
   }
   const homebound = isHomebound(trip);
   const names = getAreaNames(view);
-  // Without a route there is no station to name it after, so use the borough.
-  const station = tidyAreaName(
-    bestStationName ?? names.shift() ?? "No route available",
-  );
-  const title = (bestStationName && areaName) || station;
+  // Without a place or a route, name it after its borough.
+  const title = areaName ?? names.shift() ?? "No route available";
   const zone = formatHomeZone(details);
-  const stop =
-    title !== station
-      ? station
-      : isBusStop(bestStationName)
-        ? "the bus stop"
-        : "station";
+  const stop = nameStop(bestStationName, areaName);
+  const from = stop ? ` from ${stop}` : "";
+  const to = stop ?? (isBusStop(bestStationName) ? "the bus stop" : "station");
   const access = isShownWalkOnly(view)
     ? `direct walk${homebound ? " home" : ""}`
-    : `${accessMode} ${homebound ? "home" : `to ${stop}`}`;
+    : `${accessMode} ${homebound ? `home${from}` : `to ${to}`}`;
   return (
     <div className="inspector-card__heading">
-      <h2 className="inspector-card__title">
-        {title}
-      </h2>
+      <h2 className="inspector-card__title">{title}</h2>
       <div className="inspector-card__meta">
         {names.length > 0 && (
           <span className="inspector-card__area">{names.join(" \u00b7 ")}</span>
@@ -129,7 +121,7 @@ export function Header({
         >
           {"\u00d7"}
         </button>
-        {!view.home.home && !loading && (
+        {!view.home.home && !loading && view.areaName !== NAME_LOADING && (
           <button
             type="button"
             className="home-link home-link--set"

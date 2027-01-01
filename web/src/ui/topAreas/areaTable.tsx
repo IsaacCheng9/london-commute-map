@@ -1,7 +1,7 @@
 /** Set the best areas side by side, in the comparison's own table. */
 import { useRef } from "react";
 import { MAX_COMPARED_HEXES } from "../../state/appState";
-import { tidyAreaName } from "../areaName";
+import { formatLabel, labelArea } from "../areaName";
 import { CompareButton } from "../areaDetails/header";
 import { getColumns } from "../comparison/columns";
 import { KeepNote } from "../comparison/keepNote";
@@ -29,8 +29,9 @@ export function AreaTable({
   const scrollerRef = useRef<HTMLDivElement>(null);
   // Keep the list's name for each area, as its route can use another station.
   const columns = getColumns(table).map((column, index) => {
-    const name = tidyAreaName(areas[index]!.stationName);
-    return { ...column, name, label: name, isRepeated: false };
+    const { hexId, stationName } = areas[index]!;
+    const area = labelArea(hexId, stationName);
+    return { ...column, ...area, label: formatLabel(area), isRepeated: false };
   });
   return (
     <div

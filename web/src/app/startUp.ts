@@ -1,5 +1,7 @@
 import type { CommuteMapController } from "../map/mapController";
+import { findArea } from "../map/areaAspects";
 import { loadStreetTiles } from "../map/streetTiles";
+import { setPlaceFinder } from "../ui/areaName";
 import { showLoadFailed } from "../ui/loadFailedCard";
 import {
   chooseAccess,
@@ -108,6 +110,12 @@ export function createStartUp({
     const hasCycles = extras.hasCycles ?? state.hasCycles;
     const hasCrime = extras.hasCrime ?? state.hasCrime;
     const areaFigures = extras.areaFigures ?? null;
+    const { names, places } = extras.areaPlaces ?? {};
+    setPlaceFinder(
+      areaFigures && places
+        ? (id) => names![places[findArea(areaFigures, id) ?? -1]!]
+        : null,
+    );
     const shown = withoutMissingFigures(state, { hasCrime, areaFigures });
     const overlayChanged = shown.overlayMode !== state.overlayMode;
     setState({
@@ -184,7 +192,8 @@ export function createStartUp({
         busTimes: hasBuses ? "adding" : undefined,
       });
       extrasLoading = Boolean(ack.extrasLoading);
-      if (!extrasLoading) useExtras(ack);
+      if (extrasLoading) setPlaceFinder("loading");
+      else useExtras(ack);
       mapController.setTransitNetwork(ack.transitNetwork ?? null);
       if (ack.engineSource === "wasm") {
         statusPills.startLiveStatus();

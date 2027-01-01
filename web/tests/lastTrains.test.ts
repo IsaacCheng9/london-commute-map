@@ -165,6 +165,7 @@ describe("finding last trains in the worker", () => {
     const names = ["Victoria", "King's Cross St. Pancras", "Pimlico", "Tottenham Court Road"];
     const handle = createRouterWorkerHandler({
       postMessage: (message) => messages.push(message),
+      loadAreaPlaces: async () => [],
       loadSnapshots: async () =>
         ({
           timetableBytes: new Uint8Array(36),

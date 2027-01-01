@@ -98,7 +98,10 @@ export function Row({
       >
         <span className="shortlist-row__rank">{rank}</span>
         <span className="shortlist-row__main">
-          <span className="shortlist-row__station">{row.name}</span>
+          <span className="shortlist-row__station">
+            {row.name}
+            {row.near && <> <small>{`near ${row.near}`}</small></>}
+          </span>
           <span className="shortlist-row__meta">
             {facts.map((fact, index) => (
               <Fragment key={fact.id}>
@@ -115,7 +118,7 @@ export function Row({
         </span>
         {row.note && <FactText fact={row.note} />}
       </button>
-      {row.nearby?.[0] && <Nearby name={row.name} nearby={row.nearby} />}
+      {row.nearby?.[0] && <Nearby name={row.near ?? row.name} nearby={row.nearby} />}
     </li>
   );
 }

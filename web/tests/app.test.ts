@@ -25,6 +25,7 @@ import {
   hubToPinInput,
   type WorkerRequest,
   type WorkerResponse,
+  type SnapshotExtras,
 } from "../src/worker/types";
 import { moveSlider } from "./moveSlider";
 import { matchWidth } from "./setup";
@@ -435,7 +436,7 @@ describe("application routing and map interactions", () => {
 
     const firstProps = {
       h3Index,
-      bestStationName: "Hatfield",
+      bestStationName: "Barking",
       walkMins: 6,
       accessMode: "walk" as const,
       activeMins: 28,
@@ -456,7 +457,7 @@ describe("application routing and map interactions", () => {
     expect(tooltip.hidden).toBe(false);
     expect(document.body.style.cursor).toBe("pointer");
     expect(tooltip.textContent).toBe(
-      "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k",
+      "Barking\nStation: 6 min walk\n28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k",
     );
     expect(tooltip.style.transform).toMatch(/^translate3d\(114px, 164px, 0(px)?\)$/);
     expect(offsetWidthSpy).toHaveBeenCalledTimes(1);
@@ -472,7 +473,7 @@ describe("application routing and map interactions", () => {
     hover({ x: 140, y: 240 }, secondProps);
     expect(tooltip.hidden).toBe(false);
     expect(tooltip.textContent).toBe(
-      "Stratford Bus Station (4m walk) \u00b7 19 min \u00b7 Rent (1-bed) \u00a32,200/mo \u00b7 Sale \u00a3520k",
+      "Stratford Bus Station\nBus stop: 4 min walk\n19 min \u00b7 Rent (1-bed) \u00a32,200/mo \u00b7 Sale \u00a3520k",
     );
     expect(offsetWidthSpy).toHaveBeenCalledTimes(2);
     expect(offsetHeightSpy).toHaveBeenCalledTimes(2);
@@ -3359,7 +3360,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(walkFeatureProps.accessMode).toBe("walk");
     hover({ x: 200, y: 300 }, walkFeatureProps);
     expect(el(".map-tooltip").textContent).toContain(
-      `(${walkFeatureProps.walkMins}m walk)`,
+      `: ${walkFeatureProps.walkMins} min walk\n`,
     );
 
     // Search feedback in WASM walk mode quotes the walk limit for an unmapped cell.
@@ -3394,7 +3395,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(cycleFeatureProps.accessMode).toBe("cycle");
     hover({ x: 200, y: 300 }, cycleFeatureProps);
     expect(el(".map-tooltip").textContent).toContain(
-      `(${cycleFeatureProps.walkMins}m cycle)`,
+      `: ${cycleFeatureProps.walkMins} min cycle\n`,
     );
 
     // Scrub max access slider to 15 min.
@@ -4379,7 +4380,7 @@ describe("station access mode and max access time app wiring", () => {
 
   describe("while the cycling, crime and neighbourhood files load", () => {
     /** Open the page, and return a way to answer its search if it is held. */
-    const start = async (query: string, hold = false, change = {}) => {
+    const start = async (query: string, hold = false, change = {}, only = [h3Index]) => {
       vi.resetModules();
       requests.length = 0;
       listeners.clear();
@@ -4413,7 +4414,7 @@ describe("station access mode and max access time app wiring", () => {
             ...result,
             engineSource: "wasm",
             cells: result.cells
-              .filter((cell) => cell.h3Index === h3Index)
+              .filter((cell) => only.includes(cell.h3Index))
               .map(({ crimeRatePer1k: _, ...cell }) => ({ ...cell, ...change })),
           },
         });
@@ -4423,10 +4424,11 @@ describe("station access mode and max access time app wiring", () => {
       return answer;
     };
     const figures = engine.getAreaFigures();
-    const arrive = (crime: number | null) =>
+    const arrive = (crime: number | null, late: SnapshotExtras = {}) =>
       reply({
         type: "EXTRAS_READY",
         extras: {
+          ...late,
           hasCycles: true,
           hasCrime: crime !== null,
           areaFigures: figures,
@@ -4453,6 +4455,48 @@ describe("station access mode and max access time app wiring", () => {
       expect(features()[0]!.crimeRatePer1k).toBe(42);
       expect(exportButtons()).toEqual([false, false]);
       expect(requests).toEqual([]);
+    });
+
+    /** Draw two areas in one place, and compare them with one open. */
+    const openTwo = async () => {
+      const ids = [secondH3Index, engine.getStationHex("canary_wharf")!];
+      await start(`?cmp=${ids.join()}`, false, {}, ids);
+      const texts = (selector: string) =>
+        [...document.querySelectorAll(selector)].map((found) => found.textContent);
+      const label = () => {
+        hover({ x: 200, y: 300 }, { h3Index: ids[1]!, bestStationName: "Canary Wharf", walkMins: 4, accessMode: "walk" });
+        return el(".map-tooltip").textContent!.split("\n").slice(0, 2);
+      };
+      return { texts, label };
+    };
+
+    it("gives an area one name everywhere, once the places are known", async () => {
+      const { texts, label } = await openTwo();
+      expect(label()[0]).toBe("\u2026");
+      expect(texts(".comparison-col__select span")).toEqual(["\u2026", "\u2026"]);
+      const places = new Uint16Array(figures.h3Indexes.length).fill(1);
+      await arrive(42, { areaPlaces: { names: ["Elsewhere", "Stratford"], places } });
+      expect(label()).toEqual(["Stratford", "Canary Wharf: 4 min walk"]);
+      // The station or stop tells apart two areas in one place.
+      const both = ["Stratford", "Stratfordnear Canary Wharf"];
+      expect(texts(".comparison-col__select")).toEqual(both);
+      const removes = document.querySelectorAll(".comparison-col__remove");
+      expect([...removes].map((button) => button.getAttribute("aria-label"))).toEqual([
+        "Remove Stratford from Compare",
+        "Remove Stratford near Canary Wharf from Compare",
+      ]);
+      el(".shortlist-toggle").click();
+      expect(texts(".shortlist-row__station").sort()).toEqual([
+        "Stratford",
+        "Stratford near Canary Wharf",
+      ]);
+    });
+
+    it("names areas after their stations without the list of places", async () => {
+      const { texts, label } = await openTwo();
+      await arrive(42);
+      expect(label()).toEqual(["Canary Wharf", "Station: 4 min walk"]);
+      expect(texts(".comparison-col__select")).toEqual(["Stratford", "Canary Wharf"]);
     });
 
     it.each([
@@ -5456,7 +5500,7 @@ describe("station access mode and max access time app wiring", () => {
     const tooltip = el(".map-tooltip");
     hover({ x: 100, y: 200 }, {
       h3Index,
-      bestStationName: "Hatfield",
+      bestStationName: "Barking",
       walkMins: 6,
       accessMode: "walk" as const,
       activeMins: 28,
@@ -5465,12 +5509,12 @@ describe("station access mode and max access time app wiring", () => {
       crimeRatePer1k: 54.2,
     });
     expect(tooltip.textContent).toBe(
-      "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k \u00b7 Crime 54.2/1k",
+      "Barking\nStation: 6 min walk\nCrime 54.2/1k \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k",
     );
 
     hover({ x: 120, y: 210 }, {
       h3Index,
-      bestStationName: "Hatfield",
+      bestStationName: "Barking",
       walkMins: 6,
       accessMode: "walk" as const,
       activeMins: 28,
@@ -5479,7 +5523,7 @@ describe("station access mode and max access time app wiring", () => {
       crimeRatePer1k: 0,
     });
     expect(tooltip.textContent).toBe(
-      "Hatfield (6m walk) \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k \u00b7 Crime No data",
+      "Barking\nStation: 6 min walk\nCrime No data \u00b7 28 min \u00b7 Rent (1-bed) \u00a31,850/mo \u00b7 Sale \u00a3450k",
     );
   });
 

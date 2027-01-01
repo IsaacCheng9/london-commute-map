@@ -11,6 +11,12 @@ import { HIGH_SPEED_SHIFT, isHighSpeed } from "./highSpeed";
 import { compareFigures } from "./comparedFigures";
 import { nameService, splitStop } from "./services";
 import {
+  findAreaPlaces,
+  MISSING_PLACES,
+  type AreaPlaces,
+  type PlaceRow,
+} from "./areaPlaces";
+import {
   findNearStations,
   isSouthOfThames,
   type NearStations,
@@ -676,6 +682,14 @@ function resolveTripPin(place: PinInput): { pin: PinInput; pinKey: string } {
   return { pin, pinKey: `${pin.hubId ?? ""}/${pin.lat}/${pin.lng}` };
 }
 
+type NearestStation = Pick<
+  HexCommuteCell,
+  | "nearestStationId"
+  | "nearestStationName"
+  | "nearestStationMins"
+  | "accessMode"
+>;
+
 export class WasmEngine {
   public readonly hasCycles: boolean;
   public readonly hasCrime: boolean;
@@ -702,7 +716,7 @@ export class WasmEngine {
   >();
   private readonly nearestRailWalk = new Map<
     string,
-    { stop: number; mins: number }
+    { stop: number; mins: number; readonly normalMins: number }
   >();
   private nearestCycle?: NearestStations;
   private nearestDrive?: NearestStations;
@@ -855,7 +869,7 @@ export class WasmEngine {
           !isBusStop &&
           walk < (this.nearestRailWalk.get(h3)?.mins ?? Infinity)
         ) {
-          this.nearestRailWalk.set(h3, { stop, mins: walk });
+          this.nearestRailWalk.set(h3, { stop, mins: walk, normalMins: walk });
         }
         if (
           isBusStop &&
@@ -1332,6 +1346,31 @@ export class WasmEngine {
     );
   }
 
+  /** Find the place that each area is in, or undefined without boroughs. */
+  public getAreaPlaces(listed: readonly PlaceRow[]): AreaPlaces | undefined {
+    const nb = this.neighbourhood;
+    if (!nb || listed.length === 0) return undefined;
+    const rows = [...listed];
+    for (const name of MISSING_PLACES) {
+      const coords = this.stopCoordsByName.get(name);
+      if (coords) rows.push([name, coords[1], coords[0], 0]);
+    }
+    const places = findAreaPlaces(
+      rows,
+      nb.hexH3Indices.map((h3Index, id) => {
+        const borough = nb.stringTable[nb.boroughNameIdx[id]!];
+        const walk = this.nearestRailWalk.get(h3Index);
+        const station = walk && {
+          name: this.stopNames.get(walk.stop)!,
+          // Choosing another walking speed must not rename an area.
+          mins: walk.normalMins,
+        };
+        return { h3Index, borough, station };
+      }),
+    );
+    return { names: rows.map(([name]) => name), places };
+  }
+
   private crimeSummary(h3: string): CrimeSummary | undefined {
     if (!this.crime) return undefined;
     const id = this.crimeIds.get(h3);
@@ -1693,11 +1732,8 @@ export class WasmEngine {
 
   private formatNearestStation(
     edge: { stop: number; mins: number } | undefined,
-  ): {
-    nearestStationId?: string;
-    nearestStationName?: string;
-    nearestStationMins?: number;
-  } {
+    accessMode: ResolvedAccessMode = "walk",
+  ): NearestStation {
     if (!edge) return {};
     const stationName = this.stopNames.get(edge.stop)?.trim();
     if (!stationName) return {};
@@ -1705,6 +1741,7 @@ export class WasmEngine {
       nearestStationId: String(edge.stop),
       nearestStationName: stationName,
       nearestStationMins: edge.mins,
+      ...(accessMode !== "walk" && { accessMode }),
     };
   }
 
@@ -1712,11 +1749,7 @@ export class WasmEngine {
     h3Index: string,
     accessMode: AccessMode,
     maxAccessMins: number,
-  ): {
-    nearestStationId?: string;
-    nearestStationName?: string;
-    nearestStationMins?: number;
-  } {
+  ): NearestStation {
     const maxWalkMins = hasWay(accessMode, "walk")
       ? capAccessMins("walk", maxAccessMins)
       : -1;
@@ -1732,9 +1765,11 @@ export class WasmEngine {
         : []),
     ].sort((a, b) => a.mins - b.mins)[0];
     // Most people near a station go there without the car, even if they have one.
-    if (near) return this.formatNearestStation(near);
+    if (near) {
+      return this.formatNearestStation(near, near === cycle ? "cycle" : "walk");
+    }
     if (drive && drive.mins <= capAccessMins("drive", maxAccessMins)) {
-      return this.formatNearestStation(drive);
+      return this.formatNearestStation(drive, "drive");
     }
 
     // Fall back to bus-inclusive walk edges only when no rail station is within
@@ -1955,12 +1990,15 @@ export class WasmEngine {
         // Prefer a rail station (walk or cycle) over a closer bus stop when
         // rescuing direct-walk hexes beyond maxAccessMins.
         const rail = this.nearestRailWalk.get(h3Index);
-        station = this.formatNearestStation(
-          (rail && rail.mins <= walkCap ? rail : undefined) ??
-            this.nearestBy("drive", accessMode, h3Index) ??
-            this.nearestCycle?.get(h3Index) ??
-            this.nearestWalk.get(h3Index),
-        );
+        const drive = this.nearestBy("drive", accessMode, h3Index);
+        const cycle = this.nearestCycle?.get(h3Index);
+        if (rail && rail.mins <= walkCap) {
+          station = this.formatNearestStation(rail);
+        } else if (drive) station = this.formatNearestStation(drive, "drive");
+        else if (cycle) station = this.formatNearestStation(cycle, "cycle");
+        else {
+          station = this.formatNearestStation(this.nearestWalk.get(h3Index));
+        }
       }
       const canonicalStations = this.canonicalRailStationsByHex.get(h3Index);
       return {

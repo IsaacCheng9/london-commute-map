@@ -16,7 +16,7 @@ import type {
   RentBedroomBand,
 } from "../../worker/types";
 import type { ListedArea, Steps } from "../areaDetails/steps";
-import { tidyAreaName } from "../areaName";
+import { formatLabel, labelArea } from "../areaName";
 import { classNames } from "../classNames";
 import type {
   ComparisonPanelViewState,
@@ -30,7 +30,6 @@ import {
   type ChartFigures,
   type ChartView,
 } from "./chartFigures";
-import { formatPlace } from "./deals";
 import { Frame, type FrameActions } from "./frame";
 import {
   buildTopAreasShortlist,
@@ -173,11 +172,11 @@ export function createShortlistPanel(
     return isChart
       ? (figures?.deals ?? []).map((deal) => ({
           hexId: deal.h3Index,
-          name: formatPlace(deal),
+          name: formatLabel(labelArea(deal.h3Index, deal.station)),
         }))
       : areas.map(({ hexId, stationName }) => ({
           hexId,
-          name: tidyAreaName(stationName),
+          name: formatLabel(labelArea(hexId, stationName)),
         }));
   }
 

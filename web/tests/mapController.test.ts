@@ -7,7 +7,7 @@ import {
   buildTflStatusSnapshot,
   parseTflStatusResponse,
 } from "../src/ui/tflStatus";
-import type { HexFeatureProperties } from "../src/map/hexLayer";
+import type { HexFeatureProperties, MapOverlayMode } from "../src/map/hexLayer";
 import { HexShapes } from "../src/map/hexShapes";
 import type { SchoolKey, TransitMode } from "../src/worker/types";
 
@@ -757,7 +757,38 @@ describe("CommuteMapController attribution and scale controls", () => {
 
     showHex(controller, { totalGbp: 2853, activeMins: 40 });
     expect(tooltip.hidden).toBe(true);
-    expect(hover()).toMatch(/^40 min .* Total \u00a32,853\/mo$/);
+    expect(hover()).toMatch(/^Total \u00a32,853\/mo \u00b7 40 min /);
+    controller.dispose();
+  });
+
+  it("keeps the label beside the pointer clear of an area's details", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+    showHex(controller, {});
+    Object.defineProperty(container, "clientWidth", { value: 1000 });
+    const details = document.createElement("aside");
+    details.id = "inspector-card";
+    document.body.append(details);
+    const edge = vi.spyOn(details, "getBoundingClientRect");
+    const tooltip = container.querySelector<HTMLElement>(".map-tooltip")!;
+    Object.defineProperty(tooltip, "offsetWidth", { value: 200 });
+    const findLeft = (left: number) => {
+      edge.mockReturnValue({ left } as DOMRect);
+      mockState.layerListeners.get("mousemove:commute-hexes-fill")!({
+        point: { x: 690, y: 120 },
+        features: [{ properties: { h3Index: HEX_ID } }],
+      });
+      return parseFloat(tooltip.style.transform.split("(")[1]!);
+    };
+    expect(findLeft(700)).toBe(700 - 200 - 14);
+    // On a phone they cover the width, so there is no space to keep to.
+    expect(findLeft(0)).toBe(704);
+    details.hidden = true;
+    expect(findLeft(700)).toBe(704);
+    details.remove();
     controller.dispose();
   });
 
@@ -801,8 +832,9 @@ describe("CommuteMapController attribution and scale controls", () => {
         point: { x: 100, y: 120 },
         features: [showHex(controller, { activeMins: 42, aspect, schoolKey })],
       });
-      const { textContent } = container.querySelector(".map-tooltip")!;
-      return textContent!.split(" \u00b7 ").at(-1);
+      // The figure that the map is coloured by comes first, in bold.
+      return container.querySelector(".map-tooltip strong:last-of-type")!
+        .textContent;
     };
     expect(hoverAspect("quiet", 56)).toBe("Noise 56 dB");
     expect(hoverAspect("quiet", 0)).toBe("Noise <40 dB");
@@ -828,6 +860,18 @@ describe("CommuteMapController attribution and scale controls", () => {
       "School (Good+) not known",
     );
 
+    const firstFigure = (mode: MapOverlayMode) => {
+      controller.setOverlayMode(mode);
+      mockState.onListeners.get("mousemove")?.({
+        point: { x: 100, y: 120 },
+        features: [showHex(controller, { activeMins: 42, medianRentGbp: 1500, fragilityMins: 7 })],
+      });
+      return container.querySelector(".map-tooltip")!.textContent!.split(" \u00b7 ")[0];
+    };
+    expect(firstFigure("commute")).toBe("42 min");
+    expect(firstFigure("rent")).toBe("Rent (1-bed) \u00a31,500/mo");
+    expect(firstFigure("fragility")).toBe("Delay risk: +7m on a bad day");
+
     controller.setOverlayMode("total");
     const hover = (totalGbp: number, totalUpTo = false) => {
       mockState.onListeners.get("mousemove")?.({
@@ -845,11 +889,11 @@ describe("CommuteMapController attribution and scale controls", () => {
       return container.querySelector(".map-tooltip")!.textContent;
     };
     const usual = "42 min \u00b7 Rent (1-bed) \u00a31,500/mo \u00b7 Sale \u00a3365k";
-    expect(hover(1756)).toBe(`${usual} \u00b7 Total \u00a31,756/mo`);
+    expect(hover(1756)).toBe(`Total \u00a31,756/mo \u00b7 ${usual}`);
     expect(hover(1756, true)).toBe(
-      `${usual} \u00b7 Total up to \u00a31,756/mo`,
+      `Total up to \u00a31,756/mo \u00b7 ${usual}`,
     );
-    expect(hover(0)).toBe(`${usual} \u00b7 Total not known`);
+    expect(hover(0)).toBe(`Total not known \u00b7 ${usual}`);
     expect(hover(-1)).toBe(usual);
 
     // Say why a time is missing, as the card does.

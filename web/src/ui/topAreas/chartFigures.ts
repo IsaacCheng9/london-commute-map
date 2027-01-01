@@ -3,12 +3,12 @@ import { NO_TOTALS_TITLE, lacksTotals } from "../../map/areaLimits";
 import type { HexFeatureProperties } from "../../map/hexLayer";
 import type { AppState } from "../../state/appState";
 import { formatReliabilityLabel } from "../../worker/types";
+import { labelArea } from "../areaName";
 import { formatMonthlyGbp } from "../monthlyCost";
 import type { AreaRow } from "./areaRows";
 import {
   describeDeals,
   findBestDeals,
-  formatPlace,
   formatSaving,
   type ChartDot,
 } from "./deals";
@@ -73,7 +73,7 @@ export function getChartFigures(view: ChartView): ChartFigures {
 /** Describe a deal, and what it saves over the quicker one before it. */
 export function describeDeal(deal: ChartDot, last?: ChartDot): AreaRow {
   return {
-    name: formatPlace(deal),
+    ...labelArea(deal.h3Index, deal.station),
     facts: [
       { id: "commute", text: `${deal.mins} min` },
       last !== undefined && {

@@ -3241,9 +3241,14 @@ details[open] > .fold__summary::after {
   font-weight: 600;
   line-height: 1.25;
   color: var(--ink-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+/* The station, which takes a line of its own if it doesn't fit beside. */
+.shortlist-row__station small {
+  display: inline-block;
+  color: var(--ink-secondary);
+  font-size: 0.7rem;
+  font-weight: 500;
 }
 
 .shortlist-row__meta {
@@ -3260,11 +3265,6 @@ details[open] > .fold__summary::after {
 .shortlist-row__matters.is-primary {
   color: var(--accent-primary);
   font-weight: 700;
-}
-
-/* The card is narrow, and its rows are few enough to let long names wrap. */
-.fold .shortlist-row__station {
-  white-space: normal;
 }
 
 .fold .shortlist-list {
@@ -3688,6 +3688,17 @@ details[open] > .fold__summary::after {
   cursor: pointer;
 }
 
+.comparison-col__select small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--ink-secondary);
+  font-size: 0.66rem;
+  font-weight: 500;
+  white-space: normal;
+}
+
 .comparison-col__select:hover,
 .comparison-col__select.is-selected {
   color: var(--accent-primary);
@@ -3980,7 +3991,12 @@ details[open] > .fold__summary::after {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
   max-width: calc(100% - 28px);
   width: max-content;
+  white-space: pre-line;
   will-change: transform;
+}
+
+.map-tooltip strong {
+  font-weight: 700;
 }
 
 /* A tap opens the details, which say more and would cover this label. */

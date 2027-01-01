@@ -5,7 +5,7 @@ import maplibregl, {
   type GeoJSONSource,
   type MapLayerMouseEvent,
 } from "maplibre-gl";
-import { tidyAreaName } from "../ui/areaName";
+import { isBusStop, namePlace, nameStop } from "../ui/areaName";
 import { formatHousing } from "../ui/housing";
 import { MADE_BY_HTML } from "../ui/madeBy";
 import { matchLineLiveStatus, type LineLiveStatus } from "../ui/tflStatus";
@@ -1644,12 +1644,21 @@ export class CommuteMapController {
     const nextText = liveStatusText
       ? `${displayName} \u00b7 ${liveStatusText}`
       : displayName;
-    this.showTooltipText(x, y, nextText);
+    this.showTooltip(x, y, [nextText]);
   }
 
-  private showTooltipText(x: number, y: number, nextText: string): void {
+  /** Show a label beside the pointer, with every second part in bold. */
+  private showTooltip(x: number, y: number, parts: readonly string[]): void {
+    const nextText = parts.join("");
     if (nextText !== this.lastTooltipText) {
-      this.tooltipEl.textContent = nextText;
+      this.tooltipEl.replaceChildren(
+        ...parts.map((part, index) => {
+          if (index % 2 === 0) return part;
+          const bold = document.createElement("strong");
+          bold.textContent = part;
+          return bold;
+        }),
+      );
       this.lastTooltipText = nextText;
       this.tooltipEl.hidden = false;
       this.tooltipWidth = this.tooltipEl.offsetWidth;
@@ -1659,11 +1668,22 @@ export class CommuteMapController {
     const pad = 14;
     const maxX = Math.max(
       pad,
-      this.container.clientWidth - this.tooltipWidth - pad,
+      this.getClearWidth() - this.tooltipWidth - pad,
     );
     const clampedX = Math.min(x + pad, maxX);
     const clampedY = Math.max(pad, y - this.tooltipHeight - 8);
     this.tooltipEl.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0)`;
+  }
+
+  /** Measure the map up to an area's details, if they are at its right. */
+  private getClearWidth(): number {
+    const width = this.container.clientWidth;
+    const details = document.getElementById("inspector-card");
+    if (!details || details.hidden) return width;
+    const left =
+      details.getBoundingClientRect().left -
+      this.container.getBoundingClientRect().left;
+    return left > width / 2 ? left : width;
   }
 
   private renderTooltip(
@@ -1679,36 +1699,49 @@ export class CommuteMapController {
     );
     const rentLabel = `Rent (${formatRentBedroomShortLabel(hex.rentBedrooms)})`;
     const rentText = formatHousing(hex.medianRentGbp, "/mo");
-    const priceText = formatHousing(hex.medianPriceKGbp, "k");
-
-    const accessUnit = hex.accessMode ?? "walk";
-    const prefix =
-      station && walkMins !== undefined && walkMins >= 0
-        ? `${tidyAreaName(station)} (${walkMins}m ${accessUnit}) \u00b7 `
-        : "";
-    let overlaySuffix = "";
+    const figures = [minsText, `${rentLabel} ${rentText}`];
     if (this.overlayMode === "crime") {
       const crimeText =
         hex.crimeRatePer1k > 0
           ? `${hex.crimeRatePer1k.toFixed(1)}/1k`
           : "No data";
-      overlaySuffix = ` \u00b7 Crime ${crimeText}`;
+      figures.unshift(`Crime ${crimeText}`);
     } else if (this.overlayMode === "total") {
       const total = hex.totalGbp;
       if (total >= 0) {
-        overlaySuffix = ` \u00b7 Total ${total > 0 ? `${hex.totalUpTo ? "up to " : ""}${formatHousing(total, "/mo")}` : "not known"}`;
+        figures.unshift(
+          `Total ${total > 0 ? `${hex.totalUpTo ? "up to " : ""}${formatHousing(total, "/mo")}` : "not known"}`,
+        );
       }
     } else if (this.overlayMode === "fragility") {
       const fragilityText =
         hex.fragilityMins >= 0
           ? `+${hex.fragilityMins}m on a bad day`
           : "No data";
-      overlaySuffix = ` \u00b7 Delay risk: ${fragilityText}`;
+      figures.unshift(`Delay risk: ${fragilityText}`);
     } else if (isAspect(this.overlayMode)) {
       const { read } = ASPECT_SCALES[this.overlayMode];
-      overlaySuffix = ` \u00b7 ${read(hex.aspect ?? -1, hex.schoolKey ?? DEFAULT_SCHOOL_KEY)}`;
+      figures.unshift(
+        read(hex.aspect ?? -1, hex.schoolKey ?? DEFAULT_SCHOOL_KEY),
+      );
+    } else if (this.overlayMode === "rent") {
+      figures.reverse();
     }
-    const nextText = `${prefix}${minsText} \u00b7 ${rentLabel} ${rentText} \u00b7 Sale ${priceText}${overlaySuffix}${lineStatusSuffix}`;
-    this.showTooltipText(x, y, nextText);
+    figures.push(`Sale ${formatHousing(hex.medianPriceKGbp, "k")}`);
+    const place = namePlace(hex.h3Index, station) ?? "";
+    const stop =
+      nameStop(station, place) ??
+      (isBusStop(station) ? "Bus stop" : "Station");
+    const access =
+      station && walkMins !== undefined && walkMins >= 0
+        ? `\n${stop}: ${walkMins} min ${hex.accessMode ?? "walk"}`
+        : "";
+    this.showTooltip(x, y, [
+      "",
+      place,
+      place && `${access}\n`,
+      figures[0]!,
+      ["", ...figures.slice(1)].join(" \u00b7 ") + lineStatusSuffix,
+    ]);
   }
 }

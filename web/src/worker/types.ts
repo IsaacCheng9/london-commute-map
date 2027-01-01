@@ -1,6 +1,7 @@
 import type { Step } from "../map/figureScales";
 import type { CouncilTaxBand } from "../state/councilTax";
 import type { TravelOptions } from "../ui/travelMenus";
+import type { AreaPlaces } from "./areaPlaces";
 import type { NearStations } from "./nearStations";
 import type { RentTrend } from "./rentTrends";
 import type { RideFigures, RidesRequest, RideTimingArgs } from "./rideTiming";
@@ -1019,6 +1020,7 @@ export interface SnapshotExtras {
   readonly hasLateTrains?: boolean;
   readonly areaFigures?: AreaFigures;
   readonly nearStations?: NearStations;
+  readonly areaPlaces?: AreaPlaces;
 }
 
 export interface WorkerInitConfig {

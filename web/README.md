@@ -66,6 +66,7 @@ The first map waits only for the engine, `manifest.json` and the [four core file
 - The cycling, crime and neighbourhood files have 30 seconds to arrive, and the page goes without any that take longer.
 - When the manifest lists `compactFiles`, the worker downloads the smaller [compact copies](../etl/README.md#compact-copies), restores them and checks their SHA-256. If one is missing or wrong, it downloads the original, and if that is wrong too, the file counts as failed.
 - Who lives near each area comes with the site instead ([`people.json`](../etl/README.md#who-lives-nearby), about 300 KB), so any snapshot works with it. It loads when an area is opened or compared. If that fails, the figures are left out and the next drawing tries again.
+- The names of places also come with the site (`areaPlaces.json`, 33 KB compressed). They load after the first map's files, and every area is then named at once. Until then, an area's name shows as `…`. If the list doesn't arrive within 3 seconds, or the map's data has no boroughs, areas are named after their stations.
 - The engine makes its own copy of each file, so the worker keeps only what the page still reads. A new walking speed replaces the engine's walks, not the whole engine.
 - The panel's footer shows the date of the data. A missing or unreadable manifest doesn't stop the core files from loading.
 
@@ -323,11 +324,21 @@ Area details list up to three places that save at least £50 a month, such as `N
 - The map's card tells first-time visitors to choose an area. Once they have, it counts the areas that fit the limits instead.
 - A printed page opens every section and leaves out the buttons.
 
+### Names of Areas
+
+Each area is named after the place it is in, such as Walthamstow, wherever the site shows it. The name doesn't depend on the workplace, buses or any other setting. The station or stop beneath it can, as it is the one that the route uses.
+
+- **The list:** [`areaPlaces.json`](src/worker/areaPlaces.json) holds 2,551 places from OpenStreetMap, each with its position and how many metres to add to its distance. Less important places add more, as do those without a Wikidata entry or a station of the same name.
+- **The rule:** `findAreaPlaces` in [`areaPlaces.ts`](src/worker/areaPlaces.ts) picks the closest place after adding those metres, and 600 m for a place in another borough. A station within a 15-minute walk pulls the area towards the place it is named after, so the area around Enfield Chase station is Enfield.
+- **Adding a place:** OpenStreetMap leaves out some places, such as Neasden. To add one that has a station, add the station's name to `MISSING_PLACES` in the same file.
+- **Refreshing the list** is optional, and can rename some areas. [`scripts/area_places.mjs`](../scripts/area_places.mjs) makes it again from a new download, and says how to get one.
+- **In the code:** use `labelArea`, `nameArea` or `namePlace` from [`src/ui/areaName.ts`](src/ui/areaName.ts) wherever an area is named, so that the names agree.
+
 ### Top Areas and the Chart
 
 - `Top areas` starts with `Best match`, which combines commute, rent and crime: `Balanced` weighs them 45/35/20, or 55/45 without crime data. `Tune` changes the weights and sets a limit on crime. Each row gives the commute, the month's total and the rent. The total needs every area's fares, so the list asks for them when it opens.
 - Stations in the same place share a row, such as `Canary Wharf` with `also South Quay +3`. Going down the ranking, a station joins the first place whose own station is within about a 15-minute walk, and otherwise starts a place. The row's figures are therefore always the best of its place, apart from piers. `src/worker/nearStations.ts` finds which stations are near each other from `h3_walks.bin`, and tells the two sides of the Thames apart by postcode. Bus stops have no such walks, so one joins a place if their best areas are within 1 km and on the same side. A pier is left out if a listed station is near it.
-- `nameArea` in `src/ui/areaName.ts` names an area after its nearest station, so that the list, the details and the comparison agree. The details then say which station the route uses, such as `15 min walk to Cutty Sark`.
+- A row is named after the place that its best area is in, with the station beside it, such as `Croydon near East Croydon`. The other stations in the row keep their own names, as they can be in other places.
 - The rows, or the chart's best deals, have the same numbers on the map, each of which opens its area. Where two overlap, the better one is on top.
 - From 1221px wide and 641px high, the list stays open on the left while you go through areas, and the map moves only if the next one is hidden. Smaller windows close the list and put `Previous` and `Next` above the details instead, until you close them or press another area on the map.
 - Once expanded, the table asks the engine only for its own areas, and not at all while it is closed.
