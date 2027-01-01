@@ -243,6 +243,19 @@ it.each([
   },
 );
 
+it("hides the day's words with its menu", async () => {
+  const style = document.createElement("style");
+  // The print styles hide more, and come after the rest.
+  style.textContent = (await readStylesCss()).split("@media print")[0]!;
+  document.head.append(style);
+  const { show, el } = mount();
+  const display = () => getComputedStyle(el(DAY).parentElement!).display;
+  expect(display()).not.toBe("none");
+  show({ overlayMode: "schools" });
+  expect(display()).toBe("none");
+  style.remove();
+});
+
 it("shows each scale, with only the greys that the map can have", () => {
   const { show, text, scale } = mount();
   const keys = () => text(".legend-keys");

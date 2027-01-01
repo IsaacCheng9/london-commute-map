@@ -1488,6 +1488,13 @@ details[open] > .fold__summary::after {
   text-align: center;
 }
 
+/* The longest labels need more than a fifth of a narrow phone's row. */
+@media (max-width: 768px) {
+  .legend-labels--steps > span {
+    flex-basis: auto;
+  }
+}
+
 .legend-keys {
   display: flex;
   flex-wrap: wrap;
@@ -4275,7 +4282,7 @@ span:has(+ .school-options-btn) {
 }
 
 /* Fill the height of a row that a menu has to itself. */
-:is(.inline-control-row, .map-key__row) > .label-menu {
+:is(.inline-control-row, .map-key__row) > .label-menu:not([hidden]) {
   align-self: stretch;
   display: inline-flex;
   align-items: center;
