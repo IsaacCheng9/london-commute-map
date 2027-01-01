@@ -286,6 +286,18 @@ describe("the answer above an area's figures", () => {
     }
   });
 
+  it("looks for homes at what a total limit leaves for rent", () => {
+    const shown = answer(
+      { neighbourhood: { councilTaxBandDGbp: 2388, outcode: "E10" } },
+      { limits: { ...limits, maxTotalGbp: 1500 } },
+    );
+    const total = Number(shown.cost!.match(/\u00a3([\d,]+)/)![1]!.replace(",", ""));
+    const left = 1500 - (total - leyton.medianRent1BedGbp!);
+    expect(left).toBeGreaterThan(1000);
+    const zoopla = shown.root.querySelectorAll<HTMLAnchorElement>(".listing-pill")[1]!;
+    expect(zoopla.href).toContain(`price_max=${Math.floor(left / 100) * 100}`);
+  });
+
   it("says nothing about the limits while the figures for one arrive", () => {
     // Even a miss that is known would leave out the one still to come.
     for (const maxRentGbp of [4000, 1400]) {
