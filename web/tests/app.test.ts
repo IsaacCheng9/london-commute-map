@@ -1421,6 +1421,27 @@ describe("application routing and map interactions", () => {
     expect(requests).toHaveLength(0);
   });
 
+  it("returns to the workplace's box before its suggestions go", () => {
+    const pick = (name: string) => {
+      typeWorkplace(name);
+      const suggestion = el(".work-field .search-result__main");
+      suggestion.focus();
+      suggestion.click();
+      expect(workplaceBox()!.value).toBe(name);
+    };
+    pick("Soho");
+    expect(document.activeElement).toBe(workplaceBox());
+    // A touch screen would open its keyboard over the map.
+    Element.prototype.scrollIntoView = () => {};
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query) => ({ matches: query === "(pointer: coarse)" }) as MediaQueryList,
+    );
+    const focus = vi.spyOn(workplaceBox()!, "focus");
+    pick("Bank");
+    expect(focus).not.toHaveBeenCalled();
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
   it("keeps the keyboard's place as the second workplace comes and goes", async () => {
     typeWorkplace("moorg", "B");
     const escape = { key: "Escape", bubbles: true };

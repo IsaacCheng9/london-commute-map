@@ -162,6 +162,11 @@ export function WorkplaceField({
         className="search-results"
         role="listbox"
         hidden={!view.isOpen}
+        // Leave a suggestion's button before it goes, or the browser may move
+        // the keyboard out of this box. Touch screens would open theirs.
+        onClickCapture={() => {
+          if (!isTouch()) input.current!.focus();
+        }}
       >
         <Suggestions listId={listId} list={view.list} searcher={searcher} />
       </ul>
