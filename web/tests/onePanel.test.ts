@@ -2012,6 +2012,16 @@ async function pressOn(selector: string): Promise<string> {
   await finishGoingBack();
   return shown();
 }
+/** Leave an area out of the next maps, as new settings can. */
+const lose = (lost: string) => {
+  changeMap = (payload) => ({
+    type: "ISOCHRONE_RESULT",
+    payload: {
+      ...payload,
+      cells: payload.cells.filter(({ h3Index }) => h3Index !== lost),
+    },
+  });
+};
 const openList = () =>
   pressOn(phone ? ".mobile-chip--shortlist" : ".shortlist-toggle");
 
@@ -2067,6 +2077,7 @@ it("goes back from an area to the comparison it came from", async () => {
     await pressOn(`.comparison-col__select[data-hex-id="${stratford}"]`),
   ).toBe("stratford");
   expect(await go(-1)).toBe("comparison");
+  expect(await go(-1)).toBe("");
   expect(steps()).toBe(1);
 });
 
@@ -2080,6 +2091,99 @@ it("never reopens a comparison that was closed beside an area", async () => {
   expect(await pressOn(".comparison-tray__close")).toBe("surbiton");
   expect(await go(-1)).toBe("");
   expect(steps()).toBe(1);
+});
+
+const three = [surbiton, stratford, five[1]].join();
+
+it.each([
+  ["compact", "surbiton"],
+  ["wide", "surbiton + comparison"],
+])("leaves only from the map after a comparison's link (%s)", async (layout, both) => {
+  compact = layout === "compact";
+  await open(`?cmp=${three}`);
+  expect(steps()).toBe(2);
+  await clickArea(surbiton);
+  expect(shown()).toBe(both);
+  // Closing the comparison leaves the area, which Back then closes.
+  if (!compact) {
+    expect(await pressOn(".comparison-tray__close")).toBe("surbiton");
+    expect(steps()).toBe(2);
+    expect(await go(-1)).toBe("");
+    expect(steps()).toBe(1);
+    await pressOn(".comparison-toggle");
+    await clickArea(surbiton);
+  }
+  await pressOn(".inspector-card__close");
+  if (!compact) await pressOn(".comparison-tray__close");
+  expect([shown(), steps()]).toEqual(["", 1]);
+});
+
+it("closes the area that a link opened before leaving", async () => {
+  await open(`?hex=${surbiton}`);
+  expect([shown(), steps()]).toEqual(["surbiton", 2]);
+  expect(await go(-1)).toBe("");
+  expect([steps(), window.location.search]).toEqual([1, "?a=kings_cross"]);
+});
+
+it("never reopens a comparison that was closed over an area", async () => {
+  await open(`?cmp=${three}`);
+  await clickArea(surbiton);
+  expect(await pressOn(".comparison-toggle")).toMatch(/comparison$/);
+  expect(await pressOn(".comparison-tray__close")).toBe("surbiton");
+  expect(await go(-1)).toBe("");
+  expect(steps()).toBe(1);
+});
+
+it("closes an area after a link's own area has left the map", async () => {
+  await open(`?hex=${surbiton}`);
+  await clickArea(stratford);
+  lose(surbiton);
+  await pressOn(".control-panel__mobile-toggle");
+  chooseOffice("Bank");
+  await settle();
+  await pressOn(".control-panel__mobile-toggle");
+  expect(shown()).toBe("stratford");
+  window.history.back();
+  for (let i = 0; i < 3; i += 1) await finishGoingBack();
+  expect([shown(), steps()]).toEqual(["", 1]);
+});
+
+it("gives an area its step if it opens while another closes", async () => {
+  await open("?a=kings_cross");
+  await clickArea(surbiton);
+  el(".inspector-card__close").click();
+  // The browser has begun to go back, but hasn't arrived.
+  await Promise.resolve();
+  await clickArea(stratford);
+  await finishGoingBack();
+  expect([shown(), steps()]).toEqual(["stratford", 2]);
+  expect(await go(-1)).toBe("");
+});
+
+it("passes over a comparison that has since been emptied", async () => {
+  await open(`?cmp=${surbiton}`);
+  await pressOn(".comparison-toggle");
+  await clickArea(surbiton);
+  await pressOn(".inspector-card__compare");
+  expect([shown(), steps()]).toEqual(["surbiton", 3]);
+  window.history.back();
+  for (let i = 0; i < 3; i += 1) await finishGoingBack();
+  expect([shown(), steps()]).toEqual(["", 1]);
+});
+
+it("keeps the address and its area for the real map after an example", async () => {
+  extras = { failure: "data" } as SnapshotExtras;
+  const query = `?hex=${five[1]}`;
+  await open(query);
+  await finishGoingBack();
+  lose(five[1]!);
+  await pressOn(".load-failed .home-link");
+  const opened = () => !el("#inspector-card").hidden;
+  expect([opened(), window.location.search]).toEqual([false, query]);
+  await clickArea(surbiton);
+  expect([opened(), window.location.search]).toEqual([true, query]);
+  await go(-1);
+  expect([opened(), window.location.search]).toEqual([false, query]);
 });
 
 it("adds no step for a setting, and keeps it when going back", async () => {
@@ -2156,13 +2260,7 @@ it("skips an area that new settings took off the map", async () => {
   await open("?a=kings_cross");
   await clickArea(surbiton);
   await clickArea(stratford);
-  changeMap = (payload) => ({
-    type: "ISOCHRONE_RESULT",
-    payload: {
-      ...payload,
-      cells: payload.cells.filter(({ h3Index }) => h3Index !== surbiton),
-    },
-  });
+  lose(surbiton);
   await pressOn(".control-panel__mobile-toggle");
   chooseOffice("Bank");
   await settle();
