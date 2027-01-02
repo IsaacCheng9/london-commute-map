@@ -797,17 +797,52 @@ describe("TflStatusControl", () => {
     expect(popover.hidden).toBe(false);
     expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
 
-    const rows = Array.from(popover.querySelectorAll(".tfl-status__row"));
-    expect(rows).toHaveLength(3);
-    expect(rows[0]?.textContent).toContain("Northern");
-    expect(rows[0]?.textContent).toContain("Severe Delays");
-    expect(rows[0]?.querySelector(".tfl-status__reason")?.textContent).toBe(
+    const disruptedList = popover.querySelector<HTMLUListElement>(
+      "ul.tfl-status__disrupted-list",
+    );
+    expect(disruptedList).not.toBeNull();
+    expect(disruptedList?.getAttribute("aria-label")).toBe("Disrupted lines");
+
+    const cards = Array.from(
+      popover.querySelectorAll<HTMLLIElement>(".tfl-status__disrupted-card"),
+    );
+    expect(cards).toHaveLength(2);
+    expect(cards[0]?.textContent).toContain("Northern");
+    expect(cards[0]?.textContent).toContain("Severe Delays");
+    expect(cards[0]?.style.borderLeftColor).toBe("rgb(0, 0, 0)");
+    expect(cards[0]?.querySelector(".tfl-status__reason")?.textContent).toBe(
       "Signal failure at Camden Town.",
     );
     expect(
-      (rows[0]?.querySelector(".tfl-status__reason") as HTMLElement)?.title,
+      (cards[0]?.querySelector(".tfl-status__reason") as HTMLElement)?.title,
     ).toBe("Northern Line: Signal failure at Camden Town.");
-    expect(rows[2]?.querySelector(".tfl-status__reason")).toBeNull();
+    expect(cards[1]?.textContent).toContain("DLR");
+    expect(cards[1]?.textContent).toContain("Minor Delays");
+    expect(cards[1]?.style.borderLeftColor).toBe("rgb(0, 164, 167)");
+
+    const goodHeading = popover.querySelector(".tfl-status__good-heading");
+    expect(goodHeading?.textContent).toBe("Running well (1)");
+    const goodChipsList = popover.querySelector<HTMLUListElement>(
+      "ul.tfl-status__good-chips",
+    );
+    expect(goodChipsList).not.toBeNull();
+    expect(goodChipsList?.getAttribute("aria-labelledby")).toBe(goodHeading?.id);
+
+    const goodChips = Array.from(
+      popover.querySelectorAll<HTMLLIElement>(".tfl-status__good-chip"),
+    );
+    expect(goodChips).toHaveLength(1);
+    expect(goodChips[0]?.textContent).toBe("Victoria");
+    expect(goodChips[0]?.title).toBe("Victoria: Good Service");
+    const goodDot = goodChips[0]?.querySelector<HTMLElement>(
+      ".tfl-status__good-dot",
+    );
+    expect(goodDot?.style.backgroundColor).toBe("rgb(0, 152, 212)");
+    expect(goodDot?.getAttribute("aria-hidden")).toBe("true");
+    expect(
+      disruptedList!.compareDocumentPosition(goodChipsList!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeGreaterThan(0);
 
     refreshBtn.focus();
     refreshBtn.click();
@@ -873,11 +908,13 @@ describe("TflStatusControl", () => {
       );
       control.update(snapshot);
 
-      // Re-applying the same snapshot skips rebuilding line rows.
-      const initialRow = popover.querySelector(".tfl-status__row");
-      expect(initialRow).not.toBeNull();
+      // Re-applying the same snapshot skips rebuilding disrupted cards.
+      const initialCard = popover.querySelector(".tfl-status__disrupted-card");
+      expect(initialCard).not.toBeNull();
       control.update(snapshot);
-      expect(popover.querySelector(".tfl-status__row")).toBe(initialRow);
+      expect(popover.querySelector(".tfl-status__disrupted-card")).toBe(
+        initialCard,
+      );
 
       toggleBtn.click();
       expect(popover.hidden).toBe(false);
@@ -917,7 +954,9 @@ describe("TflStatusControl", () => {
       control.update(snapshot, false);
       expect(toggleBtn.closest<HTMLElement>(".tfl-status")?.hidden).toBe(false);
       expect(popover.hidden).toBe(true);
-      expect(popover.querySelector(".tfl-status__row")).toBe(initialRow);
+      expect(popover.querySelector(".tfl-status__disrupted-card")).toBe(
+        initialCard,
+      );
     } finally {
       window.removeEventListener("keydown", windowEscape);
     }
@@ -943,7 +982,10 @@ describe("TflStatusControl", () => {
     control.update(answer(10, 10));
     expect(popover.hidden).toBe(false);
     expect(popover.textContent).toContain("Updated 10:00");
-    expect(popover.textContent).toContain("Good Service");
+    expect(popover.textContent).toContain("All lines running well (1)");
+    expect(
+      popover.querySelector<HTMLLIElement>(".tfl-status__good-chip")?.title,
+    ).toBe("Victoria: Good Service");
     expect(document.activeElement).toBe(refreshBtn);
 
     control.update(null);
@@ -981,5 +1023,127 @@ describe("TflStatusControl", () => {
     pressEscape();
     expect(popover.hidden).toBe(true);
     expect(document.activeElement).toBe(toggleBtn);
+  });
+
+  it("renders all-good state with no disrupted list and all lines in the good chip strip", () => {
+    const { control, toggleBtn, popover } = mountControl();
+    const allGood = buildTflStatusSnapshot(
+      parseTflStatusResponse([
+        {
+          id: "central",
+          name: "Central",
+          modeName: "tube",
+          lineStatuses: [
+            { statusSeverity: 10, statusSeverityDescription: "Good Service" },
+          ],
+        },
+        {
+          id: "victoria",
+          name: "Victoria",
+          modeName: "tube",
+          lineStatuses: [
+            { statusSeverity: 18, statusSeverityDescription: "No Issues" },
+          ],
+        },
+        {
+          id: "dlr",
+          name: "DLR",
+          modeName: "dlr",
+          lineStatuses: [
+            { statusSeverity: 10, statusSeverityDescription: "Good Service" },
+          ],
+        },
+      ]),
+      new Date(2026, 5, 1, 8, 30),
+    );
+    control.update(allGood);
+    toggleBtn.click();
+
+    expect(popover.querySelector(".tfl-status__disrupted-list")).toBeNull();
+    expect(popover.querySelector(".tfl-status__disrupted-card")).toBeNull();
+    expect(popover.querySelector(".tfl-status__good-heading")?.textContent).toBe(
+      "All lines running well (3)",
+    );
+    const chips = Array.from(
+      popover.querySelectorAll<HTMLLIElement>(".tfl-status__good-chip"),
+    );
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "Central",
+      "DLR",
+      "Victoria",
+    ]);
+    expect(chips.map((chip) => chip.title)).toEqual([
+      "Central: Good Service",
+      "DLR: Good Service",
+      "Victoria: No Issues",
+    ]);
+  });
+
+  it("renders all-disrupted state without a Running well section and preserves severity order", () => {
+    const { control, toggleBtn, popover } = mountControl();
+    const allDisrupted = buildTflStatusSnapshot(
+      parseTflStatusResponse([
+        {
+          id: "district",
+          name: "District",
+          modeName: "tube",
+          lineStatuses: [
+            {
+              statusSeverity: 9,
+              statusSeverityDescription: "Minor Delays",
+            },
+          ],
+        },
+        {
+          id: "central",
+          name: "Central",
+          modeName: "tube",
+          lineStatuses: [
+            {
+              statusSeverity: 3,
+              statusSeverityDescription: "Part Suspended",
+              reason: "Central Line: No service between White City and Ealing Broadway.",
+            },
+          ],
+        },
+      ]),
+      new Date(2026, 5, 1, 18, 45),
+    );
+    control.update(allDisrupted);
+    toggleBtn.click();
+
+    expect(popover.querySelector(".tfl-status__good-section")).toBeNull();
+    expect(popover.querySelector(".tfl-status__good-heading")).toBeNull();
+    expect(popover.querySelector(".tfl-status__good-chips")).toBeNull();
+
+    const cards = Array.from(
+      popover.querySelectorAll<HTMLLIElement>(".tfl-status__disrupted-card"),
+    );
+    expect(cards).toHaveLength(2);
+    expect(cards[0]?.classList.contains("tfl-status__disrupted-card--severe")).toBe(
+      true,
+    );
+    expect(cards[0]?.style.borderLeftColor).toBe("rgb(227, 32, 23)");
+    expect(cards[0]?.querySelector(".tfl-status__line-name")?.textContent).toBe(
+      "Central",
+    );
+    expect(cards[0]?.querySelector(".tfl-status__badge")?.textContent).toBe(
+      "Part Suspended",
+    );
+    expect(cards[0]?.querySelector(".tfl-status__reason")?.textContent).toBe(
+      "No service between White City and Ealing Broadway.",
+    );
+
+    expect(cards[1]?.classList.contains("tfl-status__disrupted-card--minor")).toBe(
+      true,
+    );
+    expect(cards[1]?.style.borderLeftColor).toBe("rgb(0, 120, 42)");
+    expect(cards[1]?.querySelector(".tfl-status__line-name")?.textContent).toBe(
+      "District",
+    );
+    expect(cards[1]?.querySelector(".tfl-status__badge")?.textContent).toBe(
+      "Minor Delays",
+    );
+    expect(cards[1]?.querySelector(".tfl-status__reason")).toBeNull();
   });
 });
