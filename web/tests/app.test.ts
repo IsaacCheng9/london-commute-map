@@ -203,6 +203,16 @@ function next<T extends WorkerRequest["type"]>(type: T) {
   return request as Extract<WorkerRequest, { type: T }>;
 }
 
+/**
+ * Take the next explanation request, unless reopening the area replayed its
+ * details from cache, which asks nothing.
+ */
+function nextExplainIfAsked() {
+  return requests[0]?.type === "EXPLAIN_HEX"
+    ? next("EXPLAIN_HEX")
+    : undefined;
+}
+
 async function route(
   engineSource: "demo" | "wasm" = "demo",
   hexes: readonly string[] = [h3Index],
@@ -568,7 +578,15 @@ describe("application routing and map interactions", () => {
   });
 
   it("dismisses the inspector by button or Escape and ignores late explanations", async () => {
-    for (const action of ["button", "escape", "late"]) {
+    for (const [asked, action] of ["button", "escape", "late"].entries()) {
+      if (asked > 0) {
+        // A fresh kind of day makes the area a fresh question again, so that
+        // every round still has an explanation on its way.
+        document
+          .querySelectorAll<HTMLElement>(".horizon-pill")
+          [asked === 1 ? 1 : 2]!.click();
+        await route();
+      }
       clickMap();
       const q = next("EXPLAIN_HEX");
       const escape = () =>
@@ -938,18 +956,20 @@ describe("application routing and map interactions", () => {
 
     const inspectActiveHex = async () => {
       clickMap();
-      const q = next("EXPLAIN_HEX");
-      await reply({
-        type: "EXPLAIN_RESULT",
-        requestId: q.requestId,
-        explanation: engine.explainHex(
-          q.h3Index,
-          q.mode,
-          q.trip,
-          q.pinA,
-          q.pinB,
-        ),
-      });
+      const q = nextExplainIfAsked();
+      if (q) {
+        await reply({
+          type: "EXPLAIN_RESULT",
+          requestId: q.requestId,
+          explanation: engine.explainHex(
+            q.h3Index,
+            q.mode,
+            q.trip,
+            q.pinA,
+            q.pinB,
+          ),
+        });
+      }
       expect(routeLines()?.features.length).toBeGreaterThan(0);
       expect(routeStops()?.features.length).toBeGreaterThan(0);
     };
@@ -1441,18 +1461,20 @@ describe("application routing and map interactions", () => {
 
     // 3. Choosing a workplace clears any active route overlay, updates pinA, syncs URL, and recomputes.
     clickMap();
-    const explainBeforeWorkplace = next("EXPLAIN_HEX");
-    await reply({
-      type: "EXPLAIN_RESULT",
-      requestId: explainBeforeWorkplace.requestId,
-      explanation: engine.explainHex(
-        explainBeforeWorkplace.h3Index,
-        explainBeforeWorkplace.mode,
-        explainBeforeWorkplace.trip,
-        explainBeforeWorkplace.pinA,
-        explainBeforeWorkplace.pinB,
-      ),
-    });
+    const explainBeforeWorkplace = nextExplainIfAsked();
+    if (explainBeforeWorkplace) {
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: explainBeforeWorkplace.requestId,
+        explanation: engine.explainHex(
+          explainBeforeWorkplace.h3Index,
+          explainBeforeWorkplace.mode,
+          explainBeforeWorkplace.trip,
+          explainBeforeWorkplace.pinA,
+          explainBeforeWorkplace.pinB,
+        ),
+      });
+    }
     expect(routeLines()?.features.length).toBeGreaterThan(0);
     expect(routeStops()?.features.length).toBeGreaterThan(0);
 
@@ -2266,18 +2288,20 @@ describe("application routing and map interactions", () => {
     // 2. Window Escape keydown from default state.
     clickMap();
     expect(resetBtn.disabled).toBe(false);
-    const escapeExplain = next("EXPLAIN_HEX");
-    await reply({
-      type: "EXPLAIN_RESULT",
-      requestId: escapeExplain.requestId,
-      explanation: engine.explainHex(
-        escapeExplain.h3Index,
-        escapeExplain.mode,
-        escapeExplain.trip,
-        escapeExplain.pinA,
-        escapeExplain.pinB,
-      ),
-    });
+    const escapeExplain = nextExplainIfAsked();
+    if (escapeExplain) {
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: escapeExplain.requestId,
+        explanation: engine.explainHex(
+          escapeExplain.h3Index,
+          escapeExplain.mode,
+          escapeExplain.trip,
+          escapeExplain.pinA,
+          escapeExplain.pinB,
+        ),
+      });
+    }
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(resetBtn.disabled).toBe(true);
 
@@ -2613,18 +2637,20 @@ describe("application routing and map interactions", () => {
 
     // Opening the inspector and closing via Escape also restores the badge.
     clickMap();
-    const secondExplain = next("EXPLAIN_HEX");
-    await reply({
-      type: "EXPLAIN_RESULT",
-      requestId: secondExplain.requestId,
-      explanation: engine.explainHex(
-        secondExplain.h3Index,
-        secondExplain.mode,
-        secondExplain.trip,
-        secondExplain.pinA,
-        secondExplain.pinB,
-      ),
-    });
+    const secondExplain = nextExplainIfAsked();
+    if (secondExplain) {
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: secondExplain.requestId,
+        explanation: engine.explainHex(
+          secondExplain.h3Index,
+          secondExplain.mode,
+          secondExplain.trip,
+          secondExplain.pinA,
+          secondExplain.pinB,
+        ),
+      });
+    }
     expect(badge.hidden).toBe(true);
 
     document.body.dispatchEvent(
@@ -2935,6 +2961,9 @@ describe("application routing and map interactions", () => {
 
     // 2. Narrow viewport: do not steal focus if user moved focus elsewhere while loading.
     el(".inspector-card__close").click();
+    // Switch day-kind so the shortlist row asks the worker again instead of replaying from cache.
+    document.querySelectorAll<HTMLElement>(".horizon-pill")[1]!.click();
+    await route();
     toggle.click();
     el(".shortlist-row").click();
     const searchInput = el('input[aria-label="Search location"]');
@@ -2964,18 +2993,20 @@ describe("application routing and map interactions", () => {
     wideRow.click();
     expect(document.activeElement).toBe(wideRow);
 
-    const wideExplain = next("EXPLAIN_HEX");
-    await reply({
-      type: "EXPLAIN_RESULT",
-      requestId: wideExplain.requestId,
-      explanation: engine.explainHex(
-        wideExplain.h3Index,
-        wideExplain.mode,
-        wideExplain.trip,
-        wideExplain.pinA,
-        wideExplain.pinB,
-      ),
-    });
+    const wideExplain = nextExplainIfAsked();
+    if (wideExplain) {
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: wideExplain.requestId,
+        explanation: engine.explainHex(
+          wideExplain.h3Index,
+          wideExplain.mode,
+          wideExplain.trip,
+          wideExplain.pinA,
+          wideExplain.pinB,
+        ),
+      });
+    }
     expect(el("#inspector-card").hidden).toBe(false);
     expect(document.activeElement).toBe(wideRow);
 
@@ -3848,10 +3879,10 @@ describe("station access mode and max access time app wiring", () => {
       await sendBackups(38);
       expect(line()).toBe("Without the Victoria line: 38 min, 11 longer");
 
-      // Opening it again asks nothing new.
+      // Opening it again asks nothing new, not even its details.
       el(".inspector-card__close").click();
       clickMap();
-      await answerRides();
+      expect(requests.some((req) => req.type === "EXPLAIN_HEX")).toBe(false);
       expect(asked()).toEqual([h3Index]);
       expect(line()).toContain("38 min");
 
@@ -8614,18 +8645,20 @@ describe("station access mode and max access time app wiring", () => {
     const firstRow = el(".shortlist-row") as HTMLButtonElement;
     firstRow.focus();
     firstRow.click();
-    const inspectorCloseExplain = next("EXPLAIN_HEX");
-    await reply({
-      type: "EXPLAIN_RESULT",
-      requestId: inspectorCloseExplain.requestId,
-      explanation: engine.explainHex(
-        inspectorCloseExplain.h3Index,
-        inspectorCloseExplain.mode,
-        inspectorCloseExplain.trip,
-        inspectorCloseExplain.pinA,
-        inspectorCloseExplain.pinB,
-      ),
-    });
+    const inspectorCloseExplain = nextExplainIfAsked();
+    if (inspectorCloseExplain) {
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: inspectorCloseExplain.requestId,
+        explanation: engine.explainHex(
+          inspectorCloseExplain.h3Index,
+          inspectorCloseExplain.mode,
+          inspectorCloseExplain.trip,
+          inspectorCloseExplain.pinA,
+          inspectorCloseExplain.pinB,
+        ),
+      });
+    }
     expect(el("#inspector-card").hidden).toBe(false);
     const inspectorClose = el(".inspector-card__close") as HTMLButtonElement;
     inspectorClose.focus();
@@ -8638,18 +8671,20 @@ describe("station access mode and max access time app wiring", () => {
     const secondRow = el(".shortlist-row") as HTMLButtonElement;
     secondRow.focus();
     secondRow.click();
-    const inspectorEscapeExplain = next("EXPLAIN_HEX");
-    await reply({
-      type: "EXPLAIN_RESULT",
-      requestId: inspectorEscapeExplain.requestId,
-      explanation: engine.explainHex(
-        inspectorEscapeExplain.h3Index,
-        inspectorEscapeExplain.mode,
-        inspectorEscapeExplain.trip,
-        inspectorEscapeExplain.pinA,
-        inspectorEscapeExplain.pinB,
-      ),
-    });
+    const inspectorEscapeExplain = nextExplainIfAsked();
+    if (inspectorEscapeExplain) {
+      await reply({
+        type: "EXPLAIN_RESULT",
+        requestId: inspectorEscapeExplain.requestId,
+        explanation: engine.explainHex(
+          inspectorEscapeExplain.h3Index,
+          inspectorEscapeExplain.mode,
+          inspectorEscapeExplain.trip,
+          inspectorEscapeExplain.pinA,
+          inspectorEscapeExplain.pinB,
+        ),
+      });
+    }
     expect(el("#inspector-card").hidden).toBe(false);
     const inspectorEscapeFocus = el(
       ".inspector-card__close",
