@@ -251,8 +251,8 @@ function getFlood({ floodPct, compared }: NeighbourhoodSummary): AreaRow {
   };
 }
 
-/** List the rows that have a figure. */
-function listRows(
+/** List the everyday rows shown directly inside Neighbourhood. */
+function listPrimaryRows(
   area: NeighbourhoodSummary,
   schoolKey: SchoolKey,
   drives: boolean,
@@ -263,11 +263,59 @@ function listRows(
     ...(area.greenSpacePct === undefined ? [] : [getGreenSpace(area)]),
     getGoingOut(area),
     getServices(area, schoolKey, drives),
+  ].filter((row) => listParts(row).length > 0);
+}
+
+/** List the technical and environmental rows grouped in a sub-fold. */
+function listSecondaryRows(area: NeighbourhoodSummary): AreaRow[] {
+  return [
     getBroadband(area),
     getAir(area),
     ...(area.noiseDb === undefined ? [] : [getNoise(area)]),
     ...(area.floodPct === undefined ? [] : [getFlood(area)]),
   ].filter((row) => listParts(row).length > 0);
+}
+
+const AIR_SUMMARY: Readonly<Record<string, readonly [rank: number, text: string]>> = {
+  "Meets WHO guideline": [0, "Air meets WHO"],
+  "Above WHO guideline": [1, "Air above WHO"],
+  "Above 2040 target": [2, "Air above 2040 target"],
+  "Above UK limit": [3, "Air above UK limit"],
+};
+
+/** Pick the worst available air rating for the closed sub-fold summary. */
+function summariseAir({ no2Ugm3, pm25Ugm3 }: NeighbourhoodSummary): {
+  readonly text: string;
+  readonly notable: boolean;
+} | null {
+  const ratings = [rateAir("no2", no2Ugm3), rateAir("pm25", pm25Ugm3)]
+    .map((reading) => reading && AIR_SUMMARY[reading.rating])
+    .filter((entry): entry is readonly [number, string] => Boolean(entry));
+  if (ratings.length === 0) return null;
+  const [rank, text] = ratings.reduce((worst, next) =>
+    next[0] > worst[0] ? next : worst,
+  );
+  // Highlight air ahead of noise/flood when it meets WHO or breaches UK limits.
+  return { text, notable: rank === 0 || rank === 3 };
+}
+
+/** Summarise broadband, air, noise and flood in up to three scannable highlights. */
+function summariseEnvironment(area: NeighbourhoodSummary): string {
+  const [fastest] = listBroadband(area);
+  const broadband = fastest
+    ? `${fastest[0]} ${fastest[1]}`
+    : formatMedianSpeed(area);
+  const air = summariseAir(area);
+  const noise = noiseReading(area.noiseDb);
+  const flood = floodReading(area.floodPct);
+  const highlights = [
+    broadband,
+    air?.notable ? air.text : null,
+    noise && `${noise.band} noise`,
+    flood && `${flood.band} flood risk`,
+    air && !air.notable ? air.text : null,
+  ].filter((part): part is string => Boolean(part));
+  return highlights.length > 0 ? join(...highlights.slice(0, 3)) : "Unavailable";
 }
 
 const listParts = ({ parts }: AreaRow): Part[] =>
@@ -323,6 +371,46 @@ function Figures({
   });
 }
 
+function RowList({
+  rows,
+  className,
+  places,
+  drives,
+  schoolKey,
+  onSchoolChange,
+}: {
+  readonly rows: readonly AreaRow[];
+  readonly className: string;
+  readonly places: NearestPlaces | undefined;
+  readonly drives: boolean;
+  readonly schoolKey: SchoolKey;
+  readonly onSchoolChange: AreaActions["onSchoolChange"];
+}) {
+  return (
+    <section className={className}>
+      <dl className="neighbourhood-list">
+        {rows.map((row) => (
+          <div
+            key={row.key}
+            className="neighbourhood-row"
+            data-neighbourhood-row={row.key}
+          >
+            <ExplainedRow label={row.label} note={row.note}>
+              <Figures
+                row={row}
+                places={places}
+                drives={drives}
+                schoolKey={schoolKey}
+                onSchoolChange={onSchoolChange}
+              />
+            </ExplainedRow>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export function getNeighbourhoodSection(
   view: AreaDetailsView,
   { onSchoolChange }: AreaActions,
@@ -330,47 +418,70 @@ export function getNeighbourhoodSection(
   const { details, schoolKey, engineSource, places, drives } = view;
   const key = "neighbourhood";
   const title = "Neighbourhood";
+  const envKey = "environment";
+  const envTitle = "Environment & broadband";
   const crime = getCrimeSection(view);
   const people = getPeopleSection(view);
-  const sections = [crime, people];
-  if (details.loading) return loadingSection(key, title, { sections });
+  if (details.loading) {
+    const sections = [loadingSection(envKey, envTitle), crime, people];
+    return loadingSection(key, title, { sections });
+  }
   const crimeLine =
     crime && `Crime ${crime.line![0]!.toLowerCase()}${crime.line!.slice(1)}`;
   const area = details.neighbourhood;
-  const rows = area ? listRows(area, schoolKey, drives) : [];
-  if (rows.length === 0) {
-    const line = crimeLine || people?.line;
-    return line === undefined ? null : { key, title, line, sections };
+  const primaryRows = area ? listPrimaryRows(area, schoolKey, drives) : [];
+  const secondaryRows = area ? listSecondaryRows(area) : [];
+  const environment: Section | null =
+    area && secondaryRows.length > 0
+      ? {
+          key: envKey,
+          title: envTitle,
+          line: summariseEnvironment(area),
+          content: (
+            <RowList
+              rows={secondaryRows}
+              className="inspector-section"
+              places={places}
+              drives={drives}
+              schoolKey={schoolKey}
+              onSchoolChange={onSchoolChange}
+            />
+          ),
+        }
+      : null;
+  const sections = [environment, crime, people];
+  if (primaryRows.length === 0) {
+    const line = join(environment?.line ?? null, crimeLine) || people?.line;
+    if (line === undefined) return null;
+    return {
+      key,
+      title,
+      line,
+      ...(environment
+        ? {
+            value: engineSource === "demo" ? "Illustrative" : "",
+            note: area?.compared ? notes.compared : "",
+          }
+        : {}),
+      sections,
+    };
   }
-  const first = rows.find((row) => row.key !== "schools-health");
+  const first = primaryRows.find((row) => row.key !== "schools-health");
   return {
     key,
     title,
-    line: join(first ? readRow(first) : rows[0]!.label, crimeLine),
+    line: join(first ? readRow(first) : primaryRows[0]!.label, crimeLine),
     value: engineSource === "demo" ? "Illustrative" : "",
     note: area?.compared ? notes.compared : "",
     content: (
-      <section className="inspector-section inspector-neighbourhood">
-        <dl className="neighbourhood-list">
-          {rows.map((row) => (
-            <div
-              key={row.key}
-              className="neighbourhood-row"
-              data-neighbourhood-row={row.key}
-            >
-              <ExplainedRow label={row.label} note={row.note}>
-                <Figures
-                  row={row}
-                  places={places}
-                  drives={drives}
-                  schoolKey={schoolKey}
-                  onSchoolChange={onSchoolChange}
-                />
-              </ExplainedRow>
-            </div>
-          ))}
-        </dl>
-      </section>
+      <RowList
+        rows={primaryRows}
+        className="inspector-section inspector-neighbourhood"
+        places={places}
+        drives={drives}
+        schoolKey={schoolKey}
+        onSchoolChange={onSchoolChange}
+      />
     ),
     sections,
   };

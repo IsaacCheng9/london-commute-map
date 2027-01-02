@@ -3055,6 +3055,7 @@ describe("HexInspectorCard sections", () => {
         "Rent \u00a31,450 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
       ],
       ["Neighbourhood", "", "Park 4m \u00b7 Crime above 98% of London \u00b7 Busy area"],
+      ["Environment & broadband", "", "Gigabit 92%"],
       ["Crime", "", "Above 98% of London \u00b7 Busy area"],
       ["Quick Trips (Bad day)", "weekday by 09:00", tripLine("Soho 24m", "Heathrow 52m")],
       ["Similar but cheaper", "", "Loading\u2026"],
@@ -3251,6 +3252,131 @@ describe("HexInspectorCard sections", () => {
     expect(status()).toBe("");
     expect(warnings()).toEqual([false, false]);
     card.dispose();
+  });
+
+  it("keeps everyday neighbourhood rows direct and groups technical rows in a closed sub-fold", async () => {
+    const best = { level: 1, matchesPct: 95 } as const;
+    const worst = { level: 5, matchesPct: 2 } as const;
+    const { card, root, section, toggle } = mount({
+      neighbourhood: {
+        parkWalkMins: 4,
+        greenSpacePct: 28,
+        goingOut: { pubs: 6, restaurants: 15, cafes: 8 },
+        schoolWalks: { good_any: 5 },
+        gpWalkMins: 4,
+        gigabitPct: 92,
+        broadband100Pct: 98,
+        no2Ugm3: 22.4,
+        pm25Ugm3: 9.8,
+        noiseDb: 50,
+        floodPct: 0,
+        compared: {
+          park: best,
+          gigabit: best,
+          no2: worst,
+          noise: best,
+          flood: best,
+        },
+      },
+    });
+
+    const primaryKeys = [
+      ...root.querySelectorAll(
+        ".inspector-neighbourhood [data-neighbourhood-row]",
+      ),
+    ].map((row) => row.getAttribute("data-neighbourhood-row"));
+    expect(primaryKeys).toEqual([
+      "amenities",
+      "green",
+      "going-out",
+      "schools-health",
+    ]);
+
+    const env = section("environment");
+    expect(env).not.toBeNull();
+    expect(section("neighbourhood").contains(env)).toBe(true);
+    expect(env.open).toBe(false);
+    expect(env.querySelector("h4")?.textContent).toBe("Environment & broadband");
+    expect(env.querySelector(".fold__line")?.textContent).toBe(
+      "Gigabit 92% \u00b7 Low noise \u00b7 Very low flood risk",
+    );
+
+    const secondaryKeys = [
+      ...env.querySelectorAll("[data-neighbourhood-row]"),
+    ].map((row) => row.getAttribute("data-neighbourhood-row"));
+    expect(secondaryKeys).toEqual(["broadband", "air", "noise", "flood"]);
+    expect(env.querySelectorAll(".compared-dot")).toHaveLength(4);
+
+    // Expanding the card opens the secondary sub-fold automatically.
+    const expand = root.querySelector<HTMLButtonElement>(".expand-button")!;
+    flushSync(() => expand.click());
+    expect(env.open).toBe(true);
+    flushSync(() => expand.click());
+    expect(env.open).toBe(false);
+
+    // Opening it manually reveals all notes and remembers the open state.
+    await toggle("environment");
+    expect(env.open).toBe(true);
+    expect(readNote(env, "Broadband")).toBe(notes.speeds);
+    expect(readNote(env, "Air Quality")).toBe(notes.air);
+    expect(readNote(env, "Road & Rail Noise")).toBe(noiseNote);
+    expect(readNote(env, "Flood Risk")).toBe(floodNote);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toContain(
+      "environment",
+    );
+    card.dispose();
+  });
+
+  it("handles primary-only, secondary-only, and notable-air environment summaries cleanly", () => {
+    const primaryOnly = mount({
+      neighbourhood: { parkWalkMins: 4, greenSpacePct: 20 },
+    });
+    expect(primaryOnly.section("environment")).toBeNull();
+    expect(
+      primaryOnly.root.querySelectorAll(
+        ".inspector-neighbourhood [data-neighbourhood-row]",
+      ),
+    ).toHaveLength(2);
+    primaryOnly.card.dispose();
+
+    const secondaryOnly = mount({
+      neighbourhood: { gigabitPct: 88, no2Ugm3: 44, noiseDb: 62, floodPct: 5 },
+      crime: undefined,
+    });
+    expect(
+      secondaryOnly.root.querySelector(".inspector-neighbourhood"),
+    ).toBeNull();
+    expect(
+      secondaryOnly
+        .section("neighbourhood")
+        .querySelector(":scope > summary > .fold__line")?.textContent,
+    ).toBe("Gigabit 88% \u00b7 Air above UK limit \u00b7 High noise");
+    expect(
+      secondaryOnly
+        .section("environment")
+        .querySelector(".fold__line")?.textContent,
+    ).toBe("Gigabit 88% \u00b7 Air above UK limit \u00b7 High noise");
+    secondaryOnly.card.dispose();
+
+    const unavailableOnly = mount({
+      neighbourhood: { parkWalkMins: 4, noiseDb: null, floodPct: null },
+    });
+    expect(
+      unavailableOnly
+        .section("environment")
+        .querySelector(".fold__line")?.textContent,
+    ).toBe("Unavailable");
+    unavailableOnly.card.dispose();
+
+    const partialAir = mount({
+      neighbourhood: { parkWalkMins: 4, gigabitPct: 92, no2Ugm3: 22.9 },
+    });
+    expect(
+      partialAir
+        .section("environment")
+        .querySelector(".fold__line")?.textContent,
+    ).toBe("Gigabit 92% \u00b7 Air above WHO");
+    partialAir.card.dispose();
   });
 });
 
