@@ -1,4 +1,5 @@
 import { cellToLatLng, latLngToCell } from "h3-js";
+import { haversineMetres } from "./thames";
 import {
   WALK_DETOUR_FACTOR,
   capWithDirectWalk,
@@ -1080,6 +1081,8 @@ export class WasmEngine {
     AccessMode,
     IsochroneTableIndex
   >();
+  /** Dense normal-speed walk minutes per walk hex for queried hub stops. */
+  private readonly stopWalkTables = new Map<number, Uint8Array>();
   private readonly walkTable: AccessCellTable;
   private readonly walkRentIdx?: Int32Array;
   private cached?: {
@@ -2343,11 +2346,77 @@ export class WasmEngine {
     };
   }
 
+  /**
+   * Return the hub's station ID when `pin` sits at a preset hub whose stop has
+   * OSM walk edges in `h3_walks.bin`.
+   */
+  private hubWalkStop(pin: PinInput): number | undefined {
+    if (!pin.hubId) return undefined;
+    const hub = OFFICE_HUBS.find((h) => h.id === pin.hubId);
+    if (!hub || pin.lat !== hub.lat || pin.lng !== hub.lng) return undefined;
+    const stop = this.stops.get(hub.timetableStation);
+    const { walks } = this.snapshots;
+    if (stop === undefined || stop >= walks.header.numStations) {
+      return undefined;
+    }
+    if (walks.stationEdgeOffsets[stop]! >= walks.stationEdgeOffsets[stop + 1]!) {
+      return undefined;
+    }
+    const coords = this.stopCoords[stop];
+    if (
+      !coords ||
+      haversineMetres(coords[1], coords[0], hub.lat, hub.lng) > 600
+    ) {
+      return undefined;
+    }
+    return stop;
+  }
+
+  /**
+   * Return a dense table of normal-speed OSM walk minutes to `stop` indexed by
+   * walk hex ID (`NO_MINS` when unreachable within 45 min).
+   */
+  private getStopWalkTable(stop: number): Uint8Array {
+    const cached = this.stopWalkTables.get(stop);
+    if (cached) return cached;
+    const { walks } = this.snapshots;
+    const walkCount = this.walkTable.indices.length;
+    const mins = new Uint8Array(walkCount);
+    mins.fill(NO_MINS);
+    const start = walks.stationEdgeOffsets[stop]!;
+    const end = walks.stationEdgeOffsets[stop + 1]!;
+    for (let i = start; i < end; i++) {
+      const hexId = walks.edgeHexIds[i]!;
+      if (hexId < walkCount) {
+        mins[hexId] = walks.edgeWalkMins[i]!;
+      }
+    }
+    if (this.stopWalkTables.size >= 4) {
+      const oldest = this.stopWalkTables.keys().next().value!;
+      this.stopWalkTables.delete(oldest);
+    }
+    this.stopWalkTables.set(stop, mins);
+    return mins;
+  }
+
   private directWalkMinsFor(
     hexId: number,
     pin: PinInput,
     table: AccessCellTable,
   ): number {
+    const hubStop = this.hubWalkStop(pin);
+    if (hubStop !== undefined) {
+      const walkId =
+        table === this.walkTable
+          ? hexId
+          : findH3Index(this.walkTable.h3, table.h3.u64[hexId]!);
+      if (walkId >= 0) {
+        const raw = this.getStopWalkTable(hubStop)[walkId]!;
+        return raw === NO_MINS
+          ? Infinity
+          : scaleWalkMins(raw, this.walkSpeed) + (pin.officeWalkMins ?? 0);
+      }
+    }
     const lat = table.hexLatLngs[2 * hexId]!;
     const lng = table.hexLatLngs[2 * hexId + 1]!;
     // The office could be on any side of its preset, so go there first.
@@ -2529,9 +2598,17 @@ export class WasmEngine {
     const { walkIdx, rentIdx, crimeIdx, cycleIdx, driveIdx } = idx;
     const walkCap = directWalkCapMins(maxAccessMins);
     const speedKmh = WALK_SPEEDS_KMH[this.walkSpeed];
+    const hubStopA = this.hubWalkStop(pinA);
+    const stopWalksA =
+      hubStopA !== undefined ? this.getStopWalkTable(hubStopA) : null;
+    const officeWalkA = pinA.officeWalkMins ?? 0;
     const maxLatDiffA = directWalkMaxLatDiff(pinA, walkCap, speedKmh);
     const maxLngDiffA = maxLatDiffA * 2.22;
     const checkLngA = Math.abs(pinA.lat) < 60;
+    const hubStopB = pinB ? this.hubWalkStop(pinB) : undefined;
+    const stopWalksB =
+      hubStopB !== undefined ? this.getStopWalkTable(hubStopB) : null;
+    const officeWalkB = pinB?.officeWalkMins ?? 0;
     const maxLatDiffB = pinB ? directWalkMaxLatDiff(pinB, walkCap, speedKmh) : -1;
     const maxLngDiffB = maxLatDiffB * 2.22;
     const checkLngB = pinB !== null && Math.abs(pinB.lat) < 60;
@@ -2620,15 +2697,24 @@ export class WasmEngine {
 
       const lat = hexLatLngs[2 * id]!;
       const lng = hexLatLngs[2 * id + 1]!;
-      const directWalkA = boundedDirectWalkMins(
-        lat,
-        lng,
-        pinA,
-        speedKmh,
-        maxLatDiffA,
-        maxLngDiffA,
-        checkLngA,
-      );
+      let directWalkA: number;
+      if (stopWalksA && walkId >= 0) {
+        const raw = stopWalksA[walkId]!;
+        directWalkA =
+          raw === NO_MINS
+            ? Infinity
+            : scaleWalkMins(raw, this.walkSpeed) + officeWalkA;
+      } else {
+        directWalkA = boundedDirectWalkMins(
+          lat,
+          lng,
+          pinA,
+          speedKmh,
+          maxLatDiffA,
+          maxLngDiffA,
+          checkLngA,
+        );
+      }
 
       let schedA: number | null;
       let p50A: number | null;
@@ -2656,15 +2742,23 @@ export class WasmEngine {
       let p90Mins = p90A;
       let directWalkB = 0;
       if (pinB !== null && resultsB) {
-        directWalkB = boundedDirectWalkMins(
-          lat,
-          lng,
-          pinB,
-          speedKmh,
-          maxLatDiffB,
-          maxLngDiffB,
-          checkLngB,
-        );
+        if (stopWalksB && walkId >= 0) {
+          const raw = stopWalksB[walkId]!;
+          directWalkB =
+            raw === NO_MINS
+              ? Infinity
+              : scaleWalkMins(raw, this.walkSpeed) + officeWalkB;
+        } else {
+          directWalkB = boundedDirectWalkMins(
+            lat,
+            lng,
+            pinB,
+            speedKmh,
+            maxLatDiffB,
+            maxLngDiffB,
+            checkLngB,
+          );
+        }
         let schedB: number | null;
         let p50B: number | null;
         let p90B: number | null;

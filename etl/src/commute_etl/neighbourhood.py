@@ -79,6 +79,7 @@ from commute_etl.rents import (
     normalize_postcode,
     read_hex_filter,
 )
+from commute_etl.thames import crossing_distance_m, is_south_of_thames
 from commute_etl.walks import MAX_HEXES, haversine_m
 
 logger = logging.getLogger(__name__)
@@ -581,20 +582,22 @@ class _Authority(NamedTuple):
 class _SpatialPointGrid[T]:
     """Lightweight 2D angular bucket index for bounded nearest-point lookup."""
 
-    def __init__(self, max_dist_m: float) -> None:
+    def __init__(self, max_dist_m: float, *, thames_aware: bool = False) -> None:
         self._max_dist_m = max_dist_m
+        self._thames_aware = thames_aware
         self._lat_step = math.degrees(max(max_dist_m, 1.0) / _EARTH_RADIUS_M)
         # Widen longitude buckets conservatively for up to 53.9 deg N.
         self._lon_step = self._lat_step * 1.7
-        self._buckets: dict[tuple[int, int], list[tuple[float, float, T]]] = (
+        self._buckets: dict[tuple[int, int], list[tuple[float, float, bool, T]]] = (
             defaultdict(list)
         )
 
     def add(self, lat: float, lon: float, payload: T) -> None:
         """Insert a point and payload into the spatial grid."""
+        south = is_south_of_thames(lat, lon) if self._thames_aware else False
         self._buckets[
             (math.floor(lat / self._lat_step), math.floor(lon / self._lon_step))
-        ].append((lat, lon, payload))
+        ].append((lat, lon, south, payload))
 
     def payloads(self) -> list[T]:
         """Return every payload, in the order added for those at one point."""
@@ -603,15 +606,24 @@ class _SpatialPointGrid[T]:
     def nearest_each(self, lat: float, lon: float) -> list[tuple[T, float]]:
         """Return each payload in range with its distance, nearest first."""
         gx, gy = math.floor(lat / self._lat_step), math.floor(lon / self._lon_step)
+        query_south = is_south_of_thames(lat, lon) if self._thames_aware else False
         best: dict[T, float] = {}
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
-                for p_lat, p_lon, payload in self._buckets.get((gx + dx, gy + dy), ()):
+                for p_lat, p_lon, p_south, payload in self._buckets.get(
+                    (gx + dx, gy + dy), ()
+                ):
+                    limit = best.get(payload, self._max_dist_m)
                     dist = haversine_m(lat, lon, p_lat, p_lon)
-                    if dist <= best.get(payload, self._max_dist_m):
-                        # Move it to the end, as `nearest` prefers later points.
-                        best.pop(payload, None)
-                        best[payload] = dist
+                    if dist > limit:
+                        continue
+                    if self._thames_aware and p_south != query_south:
+                        dist = crossing_distance_m(lat, lon, p_lat, p_lon)
+                        if dist > limit:
+                            continue
+                    # Move it to the end, as `nearest` prefers later points.
+                    best.pop(payload, None)
+                    best[payload] = dist
         return sorted(reversed(best.items()), key=lambda item: item[1])
 
     def nearest(self, lat: float, lon: float) -> tuple[float, T] | None:
@@ -619,25 +631,69 @@ class _SpatialPointGrid[T]:
         if not self._buckets:
             return None
         gx, gy = math.floor(lat / self._lat_step), math.floor(lon / self._lon_step)
+        query_south = is_south_of_thames(lat, lon) if self._thames_aware else False
         best: tuple[float, T] | None = None
         best_dist = self._max_dist_m
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
-                for p_lat, p_lon, payload in self._buckets.get((gx + dx, gy + dy), ()):
+                for p_lat, p_lon, p_south, payload in self._buckets.get(
+                    (gx + dx, gy + dy), ()
+                ):
                     dist = haversine_m(lat, lon, p_lat, p_lon)
-                    if dist <= best_dist:
-                        best_dist = dist
-                        best = (dist, payload)
+                    if dist > best_dist:
+                        continue
+                    if self._thames_aware and p_south != query_south:
+                        dist = crossing_distance_m(lat, lon, p_lat, p_lon)
+                        if dist > best_dist:
+                            continue
+                    best_dist = dist
+                    best = (dist, payload)
         return best
+
+    def nearest_same_bank(self, lat: float, lon: float) -> tuple[float, T] | None:
+        """Return closest same-bank point in range, else closest opposite-bank."""
+        if not self._buckets:
+            return None
+        gx, gy = math.floor(lat / self._lat_step), math.floor(lon / self._lon_step)
+        query_south = is_south_of_thames(lat, lon)
+        best_same: tuple[float, T] | None = None
+        best_same_dist = self._max_dist_m
+        best_other: tuple[float, T] | None = None
+        best_other_dist = self._max_dist_m
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for p_lat, p_lon, p_south, payload in self._buckets.get(
+                    (gx + dx, gy + dy), ()
+                ):
+                    dist = haversine_m(lat, lon, p_lat, p_lon)
+                    if p_south == query_south:
+                        if dist <= best_same_dist:
+                            best_same_dist = dist
+                            best_same = (dist, payload)
+                    elif best_same is None and dist <= best_other_dist:
+                        best_other_dist = dist
+                        best_other = (dist, payload)
+        return best_same if best_same is not None else best_other
 
     def within_range(self, lat: float, lon: float) -> Iterator[T]:
         """Yield the payload of every point in range."""
         gx, gy = math.floor(lat / self._lat_step), math.floor(lon / self._lon_step)
+        query_south = is_south_of_thames(lat, lon) if self._thames_aware else False
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
-                for p_lat, p_lon, payload in self._buckets.get((gx + dx, gy + dy), ()):
-                    if haversine_m(lat, lon, p_lat, p_lon) <= self._max_dist_m:
-                        yield payload
+                for p_lat, p_lon, p_south, payload in self._buckets.get(
+                    (gx + dx, gy + dy), ()
+                ):
+                    if haversine_m(lat, lon, p_lat, p_lon) > self._max_dist_m:
+                        continue
+                    if (
+                        self._thames_aware
+                        and p_south != query_south
+                        and crossing_distance_m(lat, lon, p_lat, p_lon)
+                        > self._max_dist_m
+                    ):
+                        continue
+                    yield payload
 
 
 def _is_int(value: Any) -> bool:
@@ -2713,10 +2769,10 @@ def _build_broadband_index(
     hex_shares: dict[int, list[_BroadbandShares]] = defaultdict(list)
     hex_speed: dict[int, list[float]] = defaultdict(list)
     shares_fallback_grid: _SpatialPointGrid[_BroadbandShares] = _SpatialPointGrid(
-        BROADBAND_FALLBACK_DIST_M
+        BROADBAND_FALLBACK_DIST_M, thames_aware=True
     )
     speed_fallback_grid: _SpatialPointGrid[float] = _SpatialPointGrid(
-        BROADBAND_FALLBACK_DIST_M
+        BROADBAND_FALLBACK_DIST_M, thames_aware=True
     )
     if shares_by_postcode or speed_by_postcode:
         for postcode in postcodes:
@@ -2756,7 +2812,7 @@ def _resolve_hex_broadband(
             round(statistics.fmean(ufbb)),
             round(statistics.fmean(sfbb)),
         )
-    elif nearest := broadband_index.shares_fallback_grid.nearest(lat, lon):
+    elif nearest := broadband_index.shares_fallback_grid.nearest_same_bank(lat, lon):
         gigabit, ufbb, sfbb = nearest[1]
         encoded_shares = round(gigabit), round(ufbb), round(sfbb)
     else:
@@ -2767,7 +2823,7 @@ def _resolve_hex_broadband(
             statistics.median(broadband_index.hex_speed[cell])
         )
     else:
-        fallback_spd = broadband_index.speed_fallback_grid.nearest(lat, lon)
+        fallback_spd = broadband_index.speed_fallback_grid.nearest_same_bank(lat, lon)
         speed_val = fallback_spd[1] if fallback_spd is not None else None
 
     return encoded_shares, _encode_positive_u16(speed_val)
@@ -2781,10 +2837,15 @@ def _distance_to_walk_mins(dist_m: float) -> int:
 
 
 def _build_point_grid[T](
-    items: Iterable[tuple[float, float, T]], max_dist_m: float
+    items: Iterable[tuple[float, float, T]],
+    max_dist_m: float,
+    *,
+    thames_aware: bool = False,
 ) -> _SpatialPointGrid[T]:
     """Build a bounded spatial grid from `(lat, lon, payload)` triples."""
-    grid: _SpatialPointGrid[T] = _SpatialPointGrid(max_dist_m)
+    grid: _SpatialPointGrid[T] = _SpatialPointGrid(
+        max_dist_m, thames_aware=thames_aware
+    )
     for lat, lon, payload in items:
         grid.add(lat, lon, payload)
     return grid
@@ -2794,7 +2855,9 @@ def _build_place_grid(places: Iterable[Place]) -> _SpatialPointGrid[Place]:
     """Index places by location, each carrying its own identity."""
     exact = [place.rounded() for place in places]
     return _build_point_grid(
-        ((place.lat, place.lon, place) for place in exact), OSM_MAX_DIST_M
+        ((place.lat, place.lon, place) for place in exact),
+        OSM_MAX_DIST_M,
+        thames_aware=True,
     )
 
 
@@ -3056,7 +3119,7 @@ def build_neighbourhood_table(
         )
     areas = {area for p in postcodes if (area := _postcode_area(p.postcode_norm))}
     pc_grid = _build_point_grid(
-        ((p.lat, p.lon, p) for p in postcodes), POSTCODE_MAX_DIST_M
+        ((p.lat, p.lon, p) for p in postcodes), POSTCODE_MAX_DIST_M, thames_aware=True
     )
 
     def _should_load(src: str | Path | None) -> bool:
@@ -3070,7 +3133,7 @@ def build_neighbourhood_table(
     authority_names = {item.code: name for name, item in authorities.items()}
     amenities = extract_osm_amenities(osm_path) if osm_path is not None else None
     park_grid = _build_point_grid(
-        amenities.park_points if amenities else (), OSM_MAX_DIST_M
+        amenities.park_points if amenities else (), OSM_MAX_DIST_M, thames_aware=True
     )
     super_grid = _build_place_grid(amenities.supermarkets if amenities else ())
     convenience_grid = _build_place_grid(
@@ -3078,7 +3141,9 @@ def build_neighbourhood_table(
     )
     gym_grid = _build_place_grid(amenities.gyms if amenities else ())
     going_out_grid = _build_point_grid(
-        amenities.going_out if amenities else (), GOING_OUT_MAX_DIST_M
+        amenities.going_out if amenities else (),
+        GOING_OUT_MAX_DIST_M,
+        thames_aware=True,
     )
     green_shares = (
         green_space_shares(osm_path, sorted_hexes)
@@ -3217,7 +3282,7 @@ def build_neighbourhood_table(
         borough = ""
         outcode = ""
         council_tax_gbp = 0
-        if (nearest_pc := pc_grid.nearest(lat, lon)) is not None:
+        if (nearest_pc := pc_grid.nearest_same_bank(lat, lon)) is not None:
             outcode = nearest_pc[1].outcode
             borough = nearest_pc[1].borough_name or authority_names.get(
                 nearest_pc[1].lad_code or "", ""

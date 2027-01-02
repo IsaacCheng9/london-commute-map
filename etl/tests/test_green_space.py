@@ -10,7 +10,9 @@ from commute_etl import green_space
 from commute_etl.green_space import green_space_shares
 from commute_etl.neighbourhood import NeighbourhoodSourceError
 
-CELL = h3_int.latlng_to_cell(51.5, -0.12, 9)
+# Use an inland London point so synthetic circle and coastline tests do not
+# straddle the River Thames; dedicated Thames tests sit below.
+CELL = h3_int.latlng_to_cell(51.6, -0.12, 9)
 LAT, LON = h3_int.cell_to_latlng(CELL)
 STREET = "highway=residential"
 # South, north, west and east edges in metres from the middle of the area.
@@ -280,3 +282,102 @@ def test_unknown_differs_from_none(tmp_path: Path) -> None:
 def test_no_areas(tmp_path: Path) -> None:
     """Return nothing for a map without areas."""
     assert green_space_shares(tmp_path / "missing.osm", []) == []
+
+
+def test_thames_excludes_opposite_bank_park_without_nearby_bridge(
+    tmp_path: Path,
+) -> None:
+    """Leave out opposite-bank parks when no Thames crossing fits in 900 m."""
+    rotherhithe = int("89194ad22cfffff", 16)
+    r_lat, r_lon = h3_int.cell_to_latlng(rotherhithe)
+    # Canary Wharf (~810 m east across the Thames, no crossing within 900 m).
+    cw_centre = (51.5035, -0.0195)
+    # Place a street on the south bank and a huge park only on the north bank.
+    osm_opp_only = _map(
+        tmp_path / "opp.osm",
+        ("leisure=park", (-300, 300, -300, 300)),
+        street=False,
+        centres=(cw_centre,),
+    )
+    # Add a south-bank street at Rotherhithe so the cell is mapped.
+    south_street = (
+        f'<node id="9001" lat="{r_lat - 0.0001}" lon="{r_lon}"/>'
+        f'<node id="9002" lat="{r_lat + 0.0001}" lon="{r_lon}"/>'
+        '<way id="900"><nd ref="9001"/><nd ref="9002"/>'
+        '<tag k="highway" v="residential"/></way></osm>'
+    )
+    osm_opp_only.write_text(osm_opp_only.read_text().replace("</osm>", south_street))
+    (share_opp_only,) = green_space_shares(osm_opp_only, [rotherhithe])
+    assert share_opp_only == 0
+
+    # A park on the same bank (Rotherhithe) is still counted normally.
+    osm_same = _map(
+        tmp_path / "same.osm",
+        ("leisure=park", (-250, 250, -350, -50)),
+        centres=((r_lat, r_lon),),
+    )
+    (share_same,) = green_space_shares(osm_same, [rotherhithe])
+    assert share_same is not None and share_same > 5
+
+
+def test_thames_counts_opposite_bank_park_via_nearby_bridge(tmp_path: Path) -> None:
+    """Count opposite-bank parks reachable within 900 m via a Thames bridge."""
+    # South bank just east of Westminster Bridge (~240 m from bridge centre).
+    south_cell = h3_int.latlng_to_cell(51.5005, -0.1190, 9)
+    s_lat, s_lon = h3_int.cell_to_latlng(south_cell)
+    # North-bank park right beside Westminster Bridge (~420 m via bridge).
+    north_park_centre = (51.5015, -0.1245)
+    osm_path = _map(
+        tmp_path / "bridge.osm",
+        ("leisure=park", (-180, 180, -180, 180)),
+        street=False,
+        centres=(north_park_centre,),
+    )
+    south_street = (
+        f'<node id="9001" lat="{s_lat - 0.0001}" lon="{s_lon}"/>'
+        f'<node id="9002" lat="{s_lat + 0.0001}" lon="{s_lon}"/>'
+        '<way id="900"><nd ref="9001"/><nd ref="9002"/>'
+        '<tag k="highway" v="residential"/></way></osm>'
+    )
+    osm_path.write_text(osm_path.read_text().replace("</osm>", south_street))
+    (share,) = green_space_shares(osm_path, [south_cell])
+    assert share is not None and share > 0
+
+
+def test_thames_single_crossing_applies_tunnel_overhead(tmp_path: Path) -> None:
+    """Route via a single crossing and apply its overhead to remaining range."""
+    # South bank beside Greenwich Foot Tunnel (about 105 m from tunnel centre;
+    # no other Thames crossing is within 5 km). With the 200 m tunnel overhead,
+    # about 595 m of opposite-bank reach remains (vs about 795 m without it).
+    south_cell = h3_int.latlng_to_cell(51.4828, -0.0098, 9)
+    s_lat, s_lon = h3_int.cell_to_latlng(south_cell)
+    south_street = (
+        f'<node id="9001" lat="{s_lat - 0.0001}" lon="{s_lon}"/>'
+        f'<node id="9002" lat="{s_lat + 0.0001}" lon="{s_lon}"/>'
+        '<way id="900"><nd ref="9001"/><nd ref="9002"/>'
+        '<tag k="highway" v="residential"/></way></osm>'
+    )
+
+    # Island Gardens park (about 234 m north of tunnel) fits within 595 m.
+    near_park_osm = _map(
+        tmp_path / "tunnel_near.osm",
+        ("leisure=park", (-120, 120, -120, 120)),
+        street=False,
+        centres=((51.4870, -0.0098),),
+    )
+    near_park_osm.write_text(near_park_osm.read_text().replace("</osm>", south_street))
+    (near_share,) = green_space_shares(near_park_osm, [south_cell])
+    assert near_share is not None and near_share > 0
+
+    # A north-bank park 650-750 m north of the tunnel would fit within 900 m
+    # without tunnel overhead (about 755 m), but is excluded once the 200 m
+    # overhead applies (about 955 m > 900 m).
+    far_park_osm = _map(
+        tmp_path / "tunnel_far.osm",
+        ("leisure=park", (-50, 50, -100, 100)),
+        street=False,
+        centres=((51.4912, -0.0098),),
+    )
+    far_park_osm.write_text(far_park_osm.read_text().replace("</osm>", south_street))
+    (far_share,) = green_space_shares(far_park_osm, [south_cell])
+    assert far_share == 0

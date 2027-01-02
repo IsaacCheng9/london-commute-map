@@ -393,4 +393,56 @@ describe("the three nearest places", () => {
     const { lat } = places.convenience!.alternatives![1]!;
     expect(lat).toBeCloseTo(LAT + 1500 * METRE, 6);
   });
+
+  it("routes opposite-bank places across Thames crossings instead of straight lines", async () => {
+    const rotherhitheHex = "89194ad22cfffff";
+    const places = [
+      // Across the Thames in Canary Wharf (~810 m straight-line, >4.5 km via Greenwich Foot Tunnel).
+      { name: "Waitrose Canary Wharf", lat: 51.5035, lng: -0.0195, columns: [SHOP] },
+      // Same bank in Surrey Quays (~1.5 km straight-line).
+      { name: "Tesco Surrey Quays", lat: 51.4932, lng: -0.0478, columns: [SHOP] },
+      // Across the Thames in Wapping (~1.75 km straight-line, ~4.5 km via Tower Bridge).
+      { name: "Wapping Gym", lat: 51.5043, lng: -0.0558, columns: [GYM] },
+    ];
+    const encoded = places.map(({ name }) => new TextEncoder().encode(name));
+    const table = 48 + 1 * 9;
+    const namesAt = table + 11 * places.length;
+    const length = encoded.reduce((sum, n) => sum + 1 + n.length, namesAt);
+    const bytes = new Uint8Array(length);
+    const view = new DataView(bytes.buffer);
+    bytes.set(new TextEncoder().encode("LCMP"));
+    view.setUint16(4, 3, true);
+    view.setUint32(8, 1, true);
+    view.setUint32(12, places.length, true);
+    const digest = await crypto.subtle.digest("SHA-256", NEIGHBOURHOOD);
+    bytes.set(new Uint8Array(digest), 16);
+    let at = namesAt;
+    places.forEach(({ lat, lng, columns }, i) => {
+      view.setInt32(table + 4 * i, Math.round(lat * 1e7), true);
+      view.setInt32(table + 4 * (places.length + i), Math.round(lng * 1e7), true);
+      const kinds = columns.reduce((bits, col) => bits | (1 << col), 0);
+      view.setUint16(table + 9 * places.length + 2 * i, kinds, true);
+      bytes[at] = encoded[i]!.length;
+      bytes.set(encoded[i]!, at + 1);
+      at += 1 + encoded[i]!.length;
+    });
+    const { snapshots, fetchImpl } = await publish(bytes);
+    const lookup = await loadNearestPlaces(
+      "https://x.test",
+      {
+        ...snapshots,
+        neighbourhood: { hexH3Indices: [rotherhitheHex] },
+      } as unknown as RemoteSnapshotBundle,
+      fetchImpl,
+    );
+    const found = lookup(rotherhitheHex);
+    expect(found.shop?.name).toBe("Tesco Surrey Quays");
+    expect(found.shop?.mins).toBeLessThan(30);
+    // Canary Wharf across the river must detour via Greenwich Foot Tunnel (>65 min).
+    expect(found.shop?.alternatives?.[0]?.name).toBe("Waitrose Canary Wharf");
+    expect(found.shop?.alternatives?.[0]?.mins).toBeGreaterThan(65);
+    // Wapping across the river must detour via Tower Bridge (>65 min).
+    expect(found.gym?.name).toBe("Wapping Gym");
+    expect(found.gym?.mins).toBeGreaterThan(65);
+  });
 });

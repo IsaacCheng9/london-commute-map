@@ -45,12 +45,14 @@ from commute_etl.neighbourhood import (
     NEIGHBOURHOOD_HEADER_STRUCT,
     NO_DATA_U8,
     NO_DATA_U16,
+    OSM_MAX_DIST_M,
     POSTCODE_MAX_DIST_M,
     NeighbourhoodSourceError,
     NeighbourhoodTable,
     OfstedSchool,
     build_neighbourhood_snapshot,
     build_neighbourhood_table,
+    check_places,
     extract_osm_amenities,
     extract_outcode,
     load_council_tax,
@@ -3524,3 +3526,189 @@ def test_towns_outside_london_get_their_own_figures(tmp_path: Path) -> None:
     assert rows[far_town]["school_walk_mins"] <= 5
     # County councils only charge part of the bill, so none is a council here.
     assert set(load_council_tax(council_tax)) == {"Camden", "St Albans", "Cambridge"}
+
+
+def test_thames_crossings_for_amenities_and_going_out(tmp_path: Path) -> None:
+    """Route cross-Thames amenities and going-out counts via pedestrian crossings."""
+    rotherhithe = int("89194ad22cfffff", 16)
+    waterloo = _hex(51.5031, -0.1132)
+
+    # Park polygon on the north bank (Canary Wharf, ~810 m straight-line from
+    # Rotherhithe, >4.5 km via Greenwich Foot Tunnel).
+    osm_xml = tmp_path / "thames_amenities.osm"
+    osm_xml.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        # Canary Wharf (north bank): closer straight-line to Rotherhithe.
+        '  <node id="1" lat="51.5035" lon="-0.0195">'
+        '<tag k="shop" v="supermarket"/><tag k="brand" v="Waitrose"/>'
+        '<tag k="name" v="Waitrose Canary Wharf"/></node>\n'
+        '  <node id="2" lat="51.5035" lon="-0.0195">'
+        '<tag k="amenity" v="pub"/><tag k="name" v="Canary Wharf Pub"/></node>\n'
+        # Surrey Quays / Rotherhithe (south bank): farther straight-line but same bank.
+        '  <node id="3" lat="51.4932" lon="-0.0478">'
+        '<tag k="shop" v="supermarket"/><tag k="brand" v="Tesco"/>'
+        '<tag k="name" v="Tesco Surrey Quays"/></node>\n'
+        '  <node id="4" lat="51.4995" lon="-0.0360">'
+        '<tag k="amenity" v="pub"/><tag k="name" v="Rotherhithe Pub"/></node>\n'
+        # Wapping (north bank): across the river from Rotherhithe, ~4.5 km via Tower Br.
+        '  <node id="5" lat="51.5043" lon="-0.0558">'
+        '<tag k="leisure" v="fitness_centre"/><tag k="name" v="Wapping Gym"/></node>\n'
+        # Embankment (north bank): ~790 m from Waterloo via Golden Jubilee Bridges.
+        '  <node id="6" lat="51.5074" lon="-0.1223">'
+        '<tag k="amenity" v="pub"/><tag k="name" v="Embankment Pub"/></node>\n'
+        # Large park on the Isle of Dogs (north bank, ~40,000 m2).
+        '  <node id="10" lat="51.5025" lon="-0.0210"/>\n'
+        '  <node id="11" lat="51.5025" lon="-0.0180"/>\n'
+        '  <node id="12" lat="51.5045" lon="-0.0180"/>\n'
+        '  <node id="13" lat="51.5045" lon="-0.0210"/>\n'
+        '  <way id="100">'
+        '<nd ref="10"/><nd ref="11"/><nd ref="12"/><nd ref="13"/><nd ref="10"/>'
+        '<tag k="leisure" v="park"/><tag k="name" v="Canary Wharf Park"/></way>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+    schools_csv = tmp_path / "thames_schools.csv"
+    schools_csv.write_text(
+        "URN,School name,Latitude,Longitude,Overall effectiveness\n"
+        "900001,Canary Wharf School,51.5035,-0.0195,1\n"
+        "900002,Rotherhithe Primary,51.4945,-0.0440,2\n",
+        encoding="utf-8",
+    )
+
+    table, _, places = build_neighbourhood_table(
+        target_hexes=[rotherhithe, waterloo],
+        council_tax_source=None,
+        osm_path=osm_xml,
+        ofsted_source=schools_csv,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    check_places(table, places)
+    rows = {row["hex_h3"]: row for row in table.to_dataframe().iter_rows(named=True)}
+
+    # Rotherhithe must pick same-bank Surrey Quays supermarket (~25 min) over
+    # cross-Thames Canary Wharf (~79 min via Greenwich Foot Tunnel).
+    assert 20 <= rows[rotherhithe]["supermarket_walk_mins"] <= 30
+    # Same-bank Rotherhithe Primary (~20 min) beats cross-Thames Canary Wharf School.
+    assert 15 <= rows[rotherhithe]["school_walk_mins"] <= 26
+    # Gym across the river in Wapping must detour via Tower Bridge (>65 min).
+    assert rows[rotherhithe]["gym_walk_mins"] > 65
+    # Park across the river in Canary Wharf must detour via Greenwich Foot Tunnel.
+    assert rows[rotherhithe]["park_walk_mins"] > 65
+    # Only the same-bank Rotherhithe pub counts within 15 min (not Canary Wharf pub).
+    assert rows[rotherhithe]["pubs_within_15_mins"] == 1
+    # Embankment pub IS within 15 min of Waterloo via Golden Jubilee Bridges.
+    assert rows[waterloo]["pubs_within_15_mins"] == 1
+
+
+def test_thames_same_bank_postcode_and_borough_preference(tmp_path: Path) -> None:
+    """Prefer same-bank postcodes so river-edge hexes keep their own borough."""
+    rotherhithe = int("89194ad22cfffff", 16)
+    greenwich_peninsula = int("89194ad2053ffff", 16)
+    # Fallback cell on north bank near Wapping with only a south-bank postcode nearby.
+    wapping = _hex(51.5043, -0.0558)
+
+    onspd = tmp_path / "thames_onspd.csv"
+    onspd.write_text(
+        "pcds,lat,long,lad25cd,doterm\n"
+        # North-bank E14 postcodes closer straight-line to Rotherhithe and GP.
+        "E14 8AA,51.5022,-0.0255,E09000030,\n"
+        "E14 9BB,51.5030,-0.0085,E09000030,\n"
+        # Same-bank south postcodes slightly farther away on their own banks.
+        "SE16 7CC,51.4985,-0.0365,E09000028,\n"
+        "SE10 0DD,51.4980,0.0020,E09000011,\n"
+        # Only postcode near Wapping is across the river in SE16 (~700 m south).
+        "SE16 4EE,51.4980,-0.0558,E09000028,\n",
+        encoding="utf-8",
+    )
+
+    table, _, _ = build_neighbourhood_table(
+        target_hexes=[rotherhithe, greenwich_peninsula, wapping],
+        council_tax_source=None,
+        onspd_path=onspd,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    rows = {row["hex_h3"]: row for row in table.to_dataframe().iter_rows(named=True)}
+
+    assert rows[rotherhithe]["outcode"] == "SE16"
+    assert rows[rotherhithe]["borough_name"] == "Southwark"
+    assert rows[greenwich_peninsula]["outcode"] == "SE10"
+    assert rows[greenwich_peninsula]["borough_name"] == "Greenwich"
+    # When no same-bank postcode exists in range, fall back to opposite bank.
+    assert rows[wapping]["outcode"] == "SE16"
+    assert rows[wapping]["borough_name"] == "Southwark"
+
+
+def test_thames_nearest_rejects_over_range_and_worse_opposite_bank(
+    tmp_path: Path,
+) -> None:
+    """Reject opposite-bank amenities beyond max range or worse than best."""
+    # Case (a): Thamesmead (south bank) to Barking Riverside (north bank) is
+    # about 1.8 km straight-line (< 5 km), but about 8.2 km via Woolwich Foot
+    # Tunnel (> OSM_MAX_DIST_M), so the amenity must yield NO_DATA_U8.
+    thamesmead = _hex(51.5030, 0.1150)
+    # Case (b): Rotherhithe (south bank) has same-bank Surrey Quays (about
+    # 1.5 km) visited before opposite-bank Canary Wharf (about 0.8 km
+    # straight-line < best_dist, about 4.7 km via crossing > best_dist) in the
+    # same spatial bucket, exercising the post-crossing best_dist rejection.
+    rotherhithe = int("89194ad22cfffff", 16)
+
+    osm_xml = tmp_path / "thames_reject.osm"
+    osm_xml.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6">\n'
+        # Opposite-bank supermarket within 5 km straight-line of Thamesmead,
+        # but > 5 km via crossing.
+        '  <node id="1" lat="51.5190" lon="0.1150">'
+        '<tag k="shop" v="supermarket"/><tag k="brand" v="Tesco"/>'
+        '<tag k="name" v="Tesco Barking Riverside"/></node>\n'
+        # Same-bank supermarket inserted BEFORE opposite-bank Canary Wharf.
+        '  <node id="2" lat="51.4932" lon="-0.0478">'
+        '<tag k="shop" v="supermarket"/><tag k="brand" v="Tesco"/>'
+        '<tag k="name" v="Tesco Surrey Quays"/></node>\n'
+        '  <node id="3" lat="51.5035" lon="-0.0195">'
+        '<tag k="shop" v="supermarket"/><tag k="brand" v="Waitrose"/>'
+        '<tag k="name" v="Waitrose Canary Wharf"/></node>\n'
+        "</osm>\n",
+        encoding="utf-8",
+    )
+
+    table, _, places = build_neighbourhood_table(
+        target_hexes=[thamesmead, rotherhithe],
+        council_tax_source=None,
+        osm_path=osm_xml,
+        no2_source=None,
+        pm25_source=None,
+        broadband_coverage_source=None,
+        broadband_performance_source=None,
+    )
+    check_places(table, places)
+    rows = {row["hex_h3"]: row for row in table.to_dataframe().iter_rows(named=True)}
+
+    assert rows[thamesmead]["supermarket_walk_mins"] == NO_DATA_U8
+    assert 20 <= rows[rotherhithe]["supermarket_walk_mins"] <= 30
+
+    # Verify _SpatialPointGrid.nearest directly so visit order is explicit.
+    grid: nb_mod._SpatialPointGrid[str] = nb_mod._SpatialPointGrid(
+        OSM_MAX_DIST_M, thames_aware=True
+    )
+    grid.add(51.5190, 0.1150, "barking_opp")
+    assert grid.nearest(*h3.cell_to_latlng(f"{thamesmead:x}")) is None
+
+    order_grid: nb_mod._SpatialPointGrid[str] = nb_mod._SpatialPointGrid(
+        OSM_MAX_DIST_M, thames_aware=True
+    )
+    order_grid.add(51.4932, -0.0478, "surrey_quays_same")
+    order_grid.add(51.5035, -0.0195, "canary_wharf_opp")
+    assert len(order_grid._buckets) == 1
+    nearest = order_grid.nearest(*h3.cell_to_latlng(f"{rotherhithe:x}"))
+    assert nearest is not None
+    dist_m, label = nearest
+    assert label == "surrey_quays_same"
+    assert 1_400.0 <= dist_m <= 1_600.0

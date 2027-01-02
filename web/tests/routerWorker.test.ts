@@ -8733,4 +8733,185 @@ describe("routerWorker message handler", () => {
       ],
     ]);
   });
+
+  it("uses h3_walks.bin OSM edges for hub direct walks and blocks bogus cross-Thames walks to Canary Wharf", () => {
+    const cw = getOfficeHub("canary_wharf");
+    const cwPin = hubToPinInput(cw);
+    const cwHex = latLngToCell(cw.lat, cw.lng, 9);
+    // North-bank hex on the Isle of Dogs (real OSM walk edge = 15 min).
+    const mudchuteHex = latLngToCell(51.4902, -0.0149, 9);
+    // South-bank hexes across the Thames with no OSM walk edge to Canary Wharf.
+    const rotherhitheHex = "89194ad22cfffff";
+    const greenwichPeninsulaHex = "89194ad2053ffff";
+    const northGreenwichHex = "89194ad201bffff";
+
+    const hexes = [
+      cwHex,
+      mudchuteHex,
+      rotherhitheHex,
+      greenwichPeninsulaHex,
+      northGreenwichHex,
+    ].sort((a, b) => (BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1));
+    const idOf = (h3: string) => hexes.indexOf(h3);
+
+    // Stop 0: Canary Wharf (walk edges only to north-bank cwHex=0m, mudchuteHex=15m).
+    // Stop 1: North Greenwich (south-bank station serving the 3 south-bank hexes).
+    const cwEdges = [
+      [idOf(cwHex), 0],
+      [idOf(mudchuteHex), 15],
+    ].sort(([a], [b]) => a! - b!);
+    const ngEdges = [
+      [idOf(rotherhitheHex), 8],
+      [idOf(greenwichPeninsulaHex), 6],
+      [idOf(northGreenwichHex), 2],
+    ].sort(([a], [b]) => a! - b!);
+
+    const walksBytes = buildLcmw(
+      hexes,
+      [0, cwEdges.length, cwEdges.length + ngEdges.length],
+      [...cwEdges.map(([id]) => id!), ...ngEdges.map(([id]) => id!)],
+      [...cwEdges.map(([, m]) => m!), ...ngEdges.map(([, m]) => m!)],
+    );
+    const walks = parseH3WalksBinary(walksBytes);
+    const base = makeMockBundle();
+    const bundle: RemoteSnapshotBundle = {
+      ...base,
+      timetable: { ...base.timetable, numStops: 2 },
+      walksBytes,
+      walks,
+      rents: {
+        header: { magic: "LCMR", version: 2, flags: 0, numHexes: hexes.length },
+        hexH3Indices: hexes,
+        medianRentGbp: new Uint16Array(hexes.length).fill(2200),
+        medianRent1BedGbp: new Uint16Array(hexes.length).fill(1800),
+        medianRent2BedGbp: new Uint16Array(hexes.length).fill(2400),
+        medianRent3BedGbp: new Uint16Array(hexes.length).fill(3000),
+        medianPriceKGbp: new Uint16Array(hexes.length).fill(500),
+        priceSalesCount: new Uint16Array(hexes.length).fill(0),
+        lastSoldDays: new Uint16Array(hexes.length).fill(0),
+      },
+    };
+
+    const stopNames = ["Canary Wharf", "North Greenwich"];
+    // Transit takes 34 min from the south-bank hexes and 25 min from Mudchute.
+    const transitMins = hexes.map((h) =>
+      h === cwHex ? 0 : h === mudchuteHex ? 25 : 34,
+    );
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => hexes.length,
+      stop_name: (id: number) => stopNames[id],
+      load_walks: vi.fn(),
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: () =>
+        BigUint64Array.from(hexes.map((h) => BigInt(`0x${h}`))),
+      query_isochrone_with_access: () => ({
+        num_hexes: hexes.length,
+        scheduled_mins: transitMins,
+        p50_mins: transitMins,
+        p90_mins: transitMins,
+      }),
+      explain_hex_with_access: (hex: number) => ({
+        hex_index: hex,
+        h3_index: BigInt(`0x${hexes[hex]!}`),
+        best_station_name:
+          hexes[hex] === mudchuteHex ? "Mudchute" : "North Greenwich",
+        walk_mins: 5,
+        access_mode: "walk",
+        scheduled_mins: transitMins[hex]!,
+        p50_mins: transitMins[hex]!,
+        p90_mins: transitMins[hex]!,
+        legs: [
+          {
+            kind: "Transit" as const,
+            route_name: "Jubilee line",
+            mode: "Tube" as const,
+            from_stop_name: "North Greenwich",
+            to_stop_name: "Canary Wharf",
+            duration_mins: 29,
+            p_cancel_bps: 0,
+            p90_delay_s: 0,
+          },
+        ],
+      }),
+    };
+
+    const engine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+
+    const iso = engine.computeIsochrone({
+      requestId: 1,
+      mode: "p90",
+      trip: "morning",
+      pinA: cwPin,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+    const byHex = new Map(iso.cells.map((c) => [c.h3Index, c]));
+
+    // Mudchute uses its 15-min OSM walk edge from h3_walks.bin (beating 25-min transit).
+    expect(byHex.get(mudchuteHex)?.p90Mins).toBe(15);
+    const mudchuteExp = engine.explainHex(
+      mudchuteHex,
+      "p90",
+      "morning",
+      cwPin,
+      null,
+    );
+    expect(mudchuteExp.walkMins).toBe(15);
+    expect(mudchuteExp.legs).toEqual([]);
+
+    // Walk speed scales the OSM edge (15 * 4.8 / 5.5 = 13 min faster).
+    const faster = engine.atWalkSpeed("faster");
+    expect(
+      faster.explainHex(mudchuteHex, "p90", "morning", cwPin, null).walkMins,
+    ).toBe(13);
+
+    // None of the 3 south-bank hexes get bogus 15-30 min direct walks across the Thames.
+    for (const southHex of [
+      rotherhitheHex,
+      greenwichPeninsulaHex,
+      northGreenwichHex,
+    ]) {
+      expect(byHex.get(southHex)?.p90Mins).toBe(34);
+      const exp = engine.explainHex(southHex, "p90", "morning", cwPin, null);
+      expect(exp.p90Mins).toBe(34);
+      expect(exp.directWalkMins).toBeUndefined();
+      expect(exp.legs).toHaveLength(1);
+    }
+
+    // Custom workplace pin at Canary Wharf (no hubId) also avoids cross-Thames direct walks.
+    const customCwPin = { label: "Canary Wharf Office", lat: cw.lat, lng: cw.lng };
+    const customIso = engine.computeIsochrone({
+      requestId: 2,
+      mode: "p90",
+      trip: "morning",
+      pinA: customCwPin,
+      pinB: null,
+      maxCutoffMins: 60,
+    });
+    const customByHex = new Map(customIso.cells.map((c) => [c.h3Index, c]));
+    for (const southHex of [
+      rotherhitheHex,
+      greenwichPeninsulaHex,
+      northGreenwichHex,
+    ]) {
+      expect(customByHex.get(southHex)?.p90Mins).toBe(34);
+      const exp = engine.explainHex(
+        southHex,
+        "p90",
+        "morning",
+        customCwPin,
+        null,
+      );
+      expect(exp.directWalkMins).toBeUndefined();
+      expect(exp.legs).toHaveLength(1);
+    }
+  });
 });

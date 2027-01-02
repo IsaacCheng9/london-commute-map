@@ -409,8 +409,8 @@ describe("the engine's memory", () => {
       { sharedFrom: rail },
     );
     expect(bus["timetable"].routeStops).toBe(rail["timetable"].routeStops);
-    const railExp = rail.explainHex(hexes[0]!, "scheduled", "morning", pinA, null);
-    const busExp = bus.explainHex(hexes[0]!, "scheduled", "morning", pinA, null);
+    const railExp = rail.explainHex(hexes[1]!, "scheduled", "morning", pinA, null);
+    const busExp = bus.explainHex(hexes[1]!, "scheduled", "morning", pinA, null);
     expect(busExp.legs[0]!.viaStops).toEqual(["Stockwell (Vic)"]);
     expect(busExp.legs[0]!.viaDepartureMins).toEqual([506]);
     expect(busExp.legs[0]!.viaStops).toEqual(railExp.legs[0]!.viaStops);

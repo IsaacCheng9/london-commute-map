@@ -1,3 +1,4 @@
+import { cellToLatLng } from "h3-js";
 import { describe, expect, it } from "vitest";
 import { buildRouteOverlayGeoJson } from "../src/map/mapController";
 import { LondonDemoEngine, combineMaxMinutes } from "../src/worker/demoEngine";
@@ -45,6 +46,46 @@ describe("directWalk", () => {
     // Identical coordinates take 0 minutes; any positive distance rounds up to at least 1.
     expect(estimateDirectWalkMins(51.5308, -0.1238, 51.5308, -0.1238)).toBe(0);
     expect(estimateDirectWalkMins(51.5308, -0.1238, 51.53081, -0.1238)).toBe(1);
+  });
+
+  it("routes cross-Thames direct walks via pedestrian bridges and foot tunnels", () => {
+    const cw = getOfficeHub("canary_wharf");
+    for (const southHex of [
+      "89194ad22cfffff", // SE16 Rotherhithe
+      "89194ad2053ffff", // SE10 Greenwich Peninsula
+      "89194ad201bffff", // North Greenwich
+    ]) {
+      const [lat, lng] = cellToLatLng(southHex);
+      expect(estimateDirectWalkMins(lat, lng, cw.lat, cw.lng)).toBeGreaterThan(
+        60,
+      );
+    }
+
+    // Rotherhithe <-> Wapping must detour via Tower Bridge rather than cross the river.
+    const [rothLat, rothLng] = cellToLatLng("89194ad22cfffff");
+    expect(
+      estimateDirectWalkMins(rothLat, rothLng, 51.5043, -0.0558),
+    ).toBeGreaterThan(60);
+
+    // Waterloo <-> Embankment uses Golden Jubilee Bridges (~13 min).
+    const waterlooEmbankment = estimateDirectWalkMins(
+      51.5031,
+      -0.1132,
+      51.5074,
+      -0.1223,
+    );
+    expect(waterlooEmbankment).toBeGreaterThanOrEqual(10);
+    expect(waterlooEmbankment).toBeLessThanOrEqual(16);
+
+    // Island Gardens <-> Cutty Sark uses Greenwich Foot Tunnel (~14 min).
+    const islandCutty = estimateDirectWalkMins(
+      51.4879,
+      -0.0103,
+      51.482,
+      -0.0095,
+    );
+    expect(islandCutty).toBeGreaterThanOrEqual(11);
+    expect(islandCutty).toBeLessThanOrEqual(17);
   });
 
   it("applies capWithDirectWalk at the 30 / 31 minute boundary", () => {
