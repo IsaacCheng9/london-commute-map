@@ -55,6 +55,56 @@
   border-radius: 0;
 }
 
+/* Give the primary journey breathing room and tuck secondary commute toggles underneath. */
+.inspector-card [data-section="journey"][open] > .fold__body {
+  padding-bottom: 12px;
+}
+
+.inspector-card
+  .fold--group
+  > .fold__body
+  > [data-section="journey"]
+  + .fold--secondary {
+  border-top-color: rgba(26, 34, 43, 0.16);
+}
+
+.inspector-card .fold--secondary > .fold__summary {
+  padding-block: 6px;
+}
+
+.inspector-card
+  .fold--secondary:not([open])
+  > .fold__summary
+  > .inspector-section__title {
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+.inspector-card .fold--group > .fold__body > .fold--secondary:last-child {
+  border-radius: 0 0 9px 9px;
+}
+
+.inspector-card
+  .fold--group
+  > .fold__body
+  > .fold--secondary:last-child[open]
+  > .fold__summary {
+  border-radius: 0;
+}
+
+@media screen {
+  .inspector-card
+    .fold--group
+    > .fold__body
+    > .fold--secondary:not([open]) {
+    background: rgba(241, 238, 231, 0.55);
+  }
+
+  .inspector-card .fold--group > .fold__body > .fold--secondary[open] {
+    background: var(--bg-card);
+  }
+}
+
 /*
  * Keep info icons quieter than the figures at rest, but at about 3:1 against
  * the card so they still read as buttons on touch screens without hover.

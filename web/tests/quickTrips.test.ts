@@ -1285,7 +1285,8 @@ describe("quick trips in the app", () => {
         el(`[data-section="${key}"] .fold__line`).textContent!;
       const known = lineOf("cost").replace("Loading\u2026", "");
       expect(known).toMatch(/^Rent \u00a3[\d,]+ \u00b7 $/);
-      const reliability = lineOf("reliability");
+      const reliability = lineOf("reliability").replace(" \u00b7 Loading\u2026", "");
+      expect(reliability).toMatch(/^\+\d+ min bad day$/);
       const sections = () => all("[data-section]").map((s) => s.dataset.section);
       const order = sections();
       el(".inspector-card__close").focus();
@@ -1295,7 +1296,7 @@ describe("quick trips in the app", () => {
       expect(card().textContent).not.toContain("Loading");
       expect([minutes(), rent()]).toEqual(early);
       expect(lineOf("cost").startsWith(known)).toBe(true);
-      expect(lineOf("reliability")).toBe(reliability);
+      expect(lineOf("reliability").endsWith(reliability)).toBe(true);
       expect(sections()).toEqual(order);
       expect(document.activeElement).toBe(el(".inspector-card__close"));
     });

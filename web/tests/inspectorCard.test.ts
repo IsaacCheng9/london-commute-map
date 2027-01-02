@@ -2981,7 +2981,7 @@ describe("HexInspectorCard sections", () => {
       ["Commute", "", "Great Northern"],
       ["Journey to King's Cross", "", "Great Northern"],
       ["If a line stops", "", "Loading\u2026"],
-      ["Delays", "", "A bad day (P90) adds 12 min"],
+      ["Delays", "", "Great Northern \u00b7 8.2% cancelled \u00b7 +12 min bad day"],
       [
         "Partial monthly cost",
         "",

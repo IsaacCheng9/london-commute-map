@@ -47,7 +47,9 @@ export function getByTimeSection(view: AreaDetailsView): Section | null {
   ) {
     return null;
   }
-  if (details.loading || !commuteByTime) return loadingSection(key, title);
+  if (details.loading || !commuteByTime) {
+    return loadingSection(key, title, { isSecondary: true });
+  }
   const { line, bars, note } = describeByTime(
     commuteByTime,
     trip,
@@ -57,6 +59,7 @@ export function getByTimeSection(view: AreaDetailsView): Section | null {
   return {
     key,
     title,
+    isSecondary: true,
     line,
     value: "Scheduled",
     content: <TimeChart bars={bars} note={note} />,

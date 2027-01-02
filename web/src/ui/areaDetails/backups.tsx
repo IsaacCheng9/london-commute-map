@@ -198,10 +198,13 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
       {text}
     </Ways>
   );
-  const loading = loadingSection(key, TITLE, { content: drawWays() });
+  const loading = loadingSection(key, TITLE, {
+    isSecondary: true,
+    content: drawWays(),
+  });
   if (details.loading) return loading;
   const say = (line: string, more = `${line}.`): Section => ({
-    ...{ key, title: TITLE, line },
+    ...{ key, title: TITLE, line, isSecondary: true },
     content: <p className="inspector-disclosure__text">{more}</p>,
   });
   // The unlettered figures are for the longer commute, or the missing one.
@@ -223,6 +226,7 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
   return {
     key,
     title: TITLE,
+    isSecondary: true,
     line: !worst
       ? "Another way takes about as long"
       : worst.backup!.mins === null
