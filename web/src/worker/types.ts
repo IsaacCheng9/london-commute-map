@@ -1,4 +1,5 @@
 import type { Step } from "../map/figureScales";
+import type { HexGeometryBatch } from "../shared/h3";
 import type { CouncilTaxBand } from "../state/councilTax";
 import type { TravelOptions } from "../ui/travelMenus";
 import type { AreaPlaces } from "./areaPlaces";
@@ -844,6 +845,8 @@ export interface IsochroneResponse {
   readonly requestId: number;
   readonly mode: ReliabilityMode;
   readonly cells: readonly HexCommuteCell[];
+  /** Packed centres and boundaries for hexes not previously sent to the page. */
+  readonly hexGeometry?: HexGeometryBatch;
   readonly computeMs: number;
   readonly engineSource: EngineSource;
   readonly pinA: ResolvedPin;
@@ -1124,6 +1127,11 @@ export type WorkerRequest =
   | {
       /** Stops looking for backups, so it needs no answer. */
       readonly type: "DROP_BACKUPS";
+    }
+  | {
+      readonly type: "CELLS_TO_LAT_LNG";
+      readonly requestId: number;
+      readonly h3Indexes: readonly string[];
     };
 
 export type WorkerResponse =
@@ -1193,6 +1201,12 @@ export type WorkerResponse =
       readonly type: "LAST_TRAINS_RESULT";
       readonly requestId: number;
       readonly lastTrains: Readonly<Record<string, LastTrains | undefined>>;
+    }
+  | {
+      readonly type: "CELLS_TO_LAT_LNG_RESULT";
+      readonly requestId: number;
+      readonly h3Indexes: readonly string[];
+      readonly centers: Float64Array;
     }
   | {
       readonly type: "ERROR";

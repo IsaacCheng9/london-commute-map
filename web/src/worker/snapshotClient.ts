@@ -1,3 +1,4 @@
+import { isValidRes9H3 } from "../shared/h3";
 import {
   restoreCompactBytes,
   sha256Hex,
@@ -271,38 +272,7 @@ export function formatH3Index(value: bigint): string {
   return value.toString(16).padStart(15, "0");
 }
 
-// H3 pentagon base cells (12 of the 122 base cells).
-const H3_PENTAGON_BASE_CELLS = new Uint8Array(122);
-for (const cell of [4, 14, 24, 38, 49, 58, 63, 72, 83, 97, 107, 117]) {
-  H3_PENTAGON_BASE_CELLS[cell] = 1;
-}
-
-/**
- * Validate an H3 resolution-9 cell from its little-endian 32-bit halves
- * without allocating strings or calling into h3-js.
- */
-export function isValidRes9H3(lo: number, hi: number): boolean {
-  // Bit 63: reserved (0), bits 62..59: mode (1), bits 58..56: reserved (0),
-  // bits 55..52: resolution (9) -> top 12 bits must equal 0x089.
-  if (hi >>> 20 !== 0x089) return false;
-  // Unused digits 10..15 (bits 17..0) must all be 7 (0x3ffff).
-  if ((lo & 0x3ffff) !== 0x3ffff) return false;
-  const baseCell = (hi >>> 13) & 0x7f;
-  if (baseCell > 121) return false;
-  // Active digits 1..9 occupy bits 44..18 (27 bits); none may be 7 (0b111).
-  const digits = ((hi & 0x1fff) << 14) | (lo >>> 18);
-  if ((digits & (digits >>> 1) & (digits >>> 2) & 0x1249249) !== 0) {
-    return false;
-  }
-  if (H3_PENTAGON_BASE_CELLS[baseCell]) {
-    // Pentagon cells omit the K-axis (digit 1) at the first non-zero digit.
-    for (let shift = 24; shift >= 0; shift -= 3) {
-      const digit = (digits >>> shift) & 7;
-      if (digit !== 0) return digit !== 1;
-    }
-  }
-  return true;
-}
+export { isValidRes9H3 };
 
 const snapshotH3U64 = new WeakMap<object, BigUint64Array>();
 
