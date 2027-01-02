@@ -6,7 +6,7 @@ import { launch, serve, visit } from "./page.mjs";
 
 const args = ["rev-parse", "HEAD"];
 const sha = execFileSync("git", args, { encoding: "utf8" }).trim();
-const server = await serve(build(sha), readData);
+const server = await serve(build(sha, { withCli: false }), readData);
 const browser = await launch();
 const use = (options) =>
   visit(browser, server, options).catch((error) => ({

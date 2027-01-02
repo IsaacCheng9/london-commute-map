@@ -20,10 +20,15 @@ on:
       - "web/src/ui/railcard.ts"
       - ".github/workflows/ci.yml"
       - ".github/workflows/snapshot-refresh.yml"
+      - "!**/*.md"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GIT_DEFAULT_HASH: sha256

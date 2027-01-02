@@ -10,11 +10,16 @@ on:
       - rust-toolchain.toml
       - .cargo/**
       - engine/**
+      - "!engine/**/*.md"
       - .github/workflows/rust-ci.yml
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GIT_DEFAULT_HASH: sha256
@@ -30,6 +35,9 @@ jobs:
       - name: Install the pinned toolchain from rust-toolchain.toml
         run: rustup toolchain install --no-self-update
 
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -41,9 +49,6 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace
-
-      - name: Check WASM compilation
-        run: cargo check -p router-wasm --target wasm32-unknown-unknown
 
       - name: Install wasm-bindgen CLI matching Cargo.lock
         uses: taiki-e/install-action@v2

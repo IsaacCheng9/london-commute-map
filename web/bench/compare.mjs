@@ -36,7 +36,7 @@ const commits = process.argv.slice(2, 4).map((name) => {
   const args = ["rev-parse", "--verify", `${name}^{commit}`];
   return execFileSync("git", args, { encoding: "utf8" }).trim();
 });
-const folders = commits.map(build);
+const folders = commits.map((sha) => build(sha));
 const sizes = folders.map(weigh);
 const servers = await Promise.all(folders.map((f) => serve(f, readData)));
 const browser = await launch();
