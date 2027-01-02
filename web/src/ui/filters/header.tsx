@@ -47,18 +47,19 @@ function Actions({ state, handlers, menu }: HeaderProps) {
 }
 
 /** Say when the map is updating or can't. */
-function Pills({ state }: Pick<HeaderProps, "state">) {
-  const status = state.loading
-    ? "Updating..."
-    : hasRoutingFailed(state)
-      ? "Routing failed"
-      : "";
+function Pills({
+  status,
+  loading,
+}: {
+  readonly status: string;
+  readonly loading: boolean;
+}) {
   return (
     <div className="status-pills" hidden={!status}>
       <span
         className={classNames(
           "pill pill--status",
-          status && !state.loading && "pill--error",
+          status && !loading && "pill--error",
         )}
         hidden={!status}
       >
@@ -76,6 +77,11 @@ interface HeaderProps {
 
 export function Header(props: HeaderProps) {
   const { state, menu } = props;
+  const status = state.loading
+    ? "Updating..."
+    : hasRoutingFailed(state)
+      ? "Routing failed"
+      : "";
   // Show this at every width, as More options and the filters may be closed.
   const error =
     state.routingError ??
@@ -89,11 +95,8 @@ export function Header(props: HeaderProps) {
         <h2 className="control-panel__mobile-title">Filters</h2>
         <Actions {...props} />
       </div>
-      <div className="header-meta-row">
-        <p className="control-panel__subtitle">
-          Door-to-door commute times, including bad days
-        </p>
-        <Pills state={state} />
+      <div className="header-meta-row" hidden={!status}>
+        <Pills status={status} loading={state.loading} />
       </div>
       <div className="routing-error" role="alert" hidden={!error}>
         {error}

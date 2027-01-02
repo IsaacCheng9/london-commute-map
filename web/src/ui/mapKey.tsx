@@ -1,6 +1,7 @@
 /** Say what the map's colours mean, and let people choose what they show. */
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import "./mapKey.css";
 import { AREA_LIMIT_KEYS, findLimitColumn } from "../map/areaLimits";
 import {
   FIT_LINE_COLOUR,
@@ -151,14 +152,16 @@ function Swatch({
   label,
   fill: { color, outline, opacity },
   isScale,
+  className,
 }: {
   label: string;
   fill: HexFillStyle;
   /** Whether it shows every colour, and so needs more room. */
   isScale?: boolean;
+  className?: string;
 }) {
   return (
-    <span className="legend-key">
+    <span className={classNames("legend-key", className)}>
       <span
         className={classNames(
           "legend-key__swatch",
@@ -189,6 +192,7 @@ function Key({
     lacksFigures,
   );
   const isCommute = colour === "commute";
+  const explainNote = isCommute ? `${note} ${dayText[drawnMode][1]}` : note;
   /**
    * Draw the scale's colours, which can end with how solid they are. Start from
    * the border, or the first colour would repeat under the far one.
@@ -221,7 +225,7 @@ function Key({
       <Colours state={state} onColour={onColour} />
       <div className="map-key__row">
         <h2 className="map-key__title">{title}</h2>
-        <Explain name={title} note={note} />
+        <Explain name={title} note={explainNote} />
         <Menu
           aria-label="Kind of day"
           hidden={!isCommute}
@@ -262,7 +266,11 @@ function Key({
         <Swatch label="No route in time" fill={UNREACHABLE_FILL} />
         {/* Driving alone leaves most of the map blank, and a notice says so. */}
         {state.accessMode !== "drive" && state.engineSource !== "demo" && (
-          <Swatch label="No homes or station nearby" fill={BLANK_FILL} />
+          <Swatch
+            className="legend-key--blank"
+            label="No homes or station nearby"
+            fill={BLANK_FILL}
+          />
         )}
         {missing && <Swatch label={missing[0]} fill={missing[1]} />}
         {isOutlined && (
@@ -280,8 +288,8 @@ function Key({
             fill={{ color: drawScale("33"), outline: "#64748b88", opacity: 1 }}
           />
         )}
-        {/* Use the same line, as a new one would move the filters above. */}
-        {progress || (isCommute && dayText[drawnMode][1])}
+        {/* Show active progress inline so a new row does not shift the filters. */}
+        {progress}
       </div>
       <p
         className="map-key__line"
