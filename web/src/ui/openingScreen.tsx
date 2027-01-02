@@ -1,13 +1,40 @@
 import type { MouseEventHandler } from "react";
+import { lacksTotals } from "../map/areaLimits";
+import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
+import type { AppState } from "../state/appState";
+import { formatRentBedroomShortLabel } from "../worker/types";
 import type { ControlPanel } from "./controlPanel";
 import { focusFirst, showDialog } from "./dialog";
-import { AccessWays } from "./filters/accessWays";
+import { AccessWays, formatWays } from "./filters/accessWays";
 import { CommuteAndRent } from "./filters/limits";
 import type { FilterProps } from "./filters/view";
 import { AddWorkplace } from "./filters/workplaces";
+import "./openingScreen.css";
 import { WorkplaceField } from "./search/workplaceField";
 
 export type OpeningScreen = ReturnType<typeof showOpeningScreen>;
+
+/** Summarise the optional station access and limit choices in one line. */
+function summariseOptions(state: AppState): string {
+  const { accessMode, maxCutoffMins, rentBedrooms, maxRentGbp, areaLimits } =
+    state;
+  const isTotal = state.isTotalBudget && !lacksTotals(state.areaFigures);
+  const maxBudget = isTotal
+    ? (areaLimits.maxTotal ?? MAX_RENT_UNCAPPED_GBP)
+    : maxRentGbp;
+  const size =
+    rentBedrooms === "all"
+      ? "All sizes"
+      : formatRentBedroomShortLabel(rentBedrooms);
+  const parts = [formatWays(accessMode), `up to ${maxCutoffMins} min`, size];
+  if (maxBudget < MAX_RENT_UNCAPPED_GBP) {
+    const amount = `\u00a3${maxBudget.toLocaleString("en-GB")}/mo`;
+    parts.push(isTotal ? `up to ${amount} total` : `up to ${amount}`);
+  } else if (isTotal) {
+    parts.push("incl. council tax & travel");
+  }
+  return parts.join(" \u00b7 ");
+}
 
 interface QuestionsProps {
   readonly filters: FilterProps;
@@ -27,14 +54,16 @@ function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
   return (
     <>
       <div className="welcome-guide__scroll">
-        <p id="opening-name">London Commute Map</p>
-        <h2 id="opening-title" tabIndex={-1} ref={focusFirst}>
-          Where do you work?
-        </h2>
-        <p id="opening-lead">
-          This map shows how long it takes to get to work from areas in and
-          around London, allowing for delays, and what homes there cost to rent.
-        </p>
+        <header className="opening-screen__header">
+          <p id="opening-name">London Commute Map</p>
+          <h2 id="opening-title" tabIndex={-1} ref={focusFirst}>
+            Where do you work?
+          </h2>
+          <p id="opening-lead">
+            See commute times (allowing for delays) and typical rents in and
+            around London.
+          </p>
+        </header>
         <WorkplaceField
           slot="A"
           search={A}
@@ -62,14 +91,30 @@ function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
         ) : (
           <AddWorkplace {...filters} />
         )}
-        <h3 id="opening-access" className="panel-section__title">
-          How would you get to the station?
-        </h3>
-        <AccessWays {...filters} />
-        <h3 id="opening-limits" className="panel-section__title">
-          Limits (optional)
-        </h3>
-        <CommuteAndRent {...filters} />
+        <details className="opening-screen__more">
+          <summary className="opening-screen__more-toggle">
+            <span className="opening-screen__more-title">
+              Set limits or station access (optional)
+            </span>
+            <span className="opening-screen__more-summary">
+              {summariseOptions(state)}
+            </span>
+          </summary>
+          <div className="opening-screen__more-body">
+            <div className="opening-screen__group">
+              <h3 id="opening-access" className="panel-section__title">
+                How would you get to the station?
+              </h3>
+              <AccessWays {...filters} />
+            </div>
+            <div className="opening-screen__group">
+              <h3 id="opening-limits" className="panel-section__title">
+                Limits (optional)
+              </h3>
+              <CommuteAndRent {...filters} />
+            </div>
+          </div>
+        </details>
       </div>
       <footer className="welcome-guide__footer">
         <button type="button" className="home-link" onClick={onSkip}>
@@ -111,11 +156,19 @@ export function showOpeningScreen(
     onChooseWorkplace(slot) {
       if (slot === "A") isChosen = true;
       draw(ask());
-      // Otherwise put a phone's keyboard away after a search, and move on to the
-      // next question.
+      // Otherwise put a phone's keyboard away after a search, and move focus to
+      // the next visible control.
       if (wantsMap) showMap();
       else if (!document.activeElement?.closest(".hub-grid")) {
-        dialog.querySelector<HTMLElement>(".access-ways input")!.focus();
+        const more = dialog.querySelector<HTMLDetailsElement>(
+          ".opening-screen__more",
+        );
+        const next = more?.open
+          ? dialog.querySelector<HTMLElement>(".access-ways input")
+          : null;
+        (
+          next ?? dialog.querySelector<HTMLElement>(".welcome-guide__open")
+        )?.focus();
       }
     },
   });
