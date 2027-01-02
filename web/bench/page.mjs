@@ -211,15 +211,17 @@ export async function visit(browser, server, { warmUp = false } = {}) {
     const clickedAt = await page.evaluate(() => performance.now());
     await time("First area", "click", [[700, 400]]);
     // The first area starts the quick trips, so click again before they end.
-    // Each wait is down to luck, so keep the longest.
-    const early = [[740, 430], [600, 420], [700, 330], [780, 380]];
+    // Each wait is down to luck, so keep the longest. Keep every click well
+    // inside the region clear of the details card and workplace pin, or
+    // keepInView pans the map onto unmapped Thames gaps during later clicks.
+    const early = [[740, 430], [600, 420], [700, 310], [540, 380]];
     const longest = (times) => Math.max(...times);
     await time("Areas while quick trips are timed", "click", early, longest);
     figures["All quick trips"] = await until("quickTripsAt").then(
       async () => (await state()).quickTripsAt - clickedAt,
       (error) => error.message.split("\n")[0],
     );
-    const later = [[660, 460], [720, 370], [620, 350], [760, 450], [680, 420]];
+    const later = [[660, 460], [720, 370], [620, 290], [560, 450], [680, 420]];
     await time("Later areas", "click", later);
     const offices = ["Bank", "Victoria", "Canary Wharf"];
     await time("New workplace", "workplace", offices);
