@@ -17,10 +17,10 @@ import httpx
 import polars as pl
 import pytest
 from conftest import NhsFiles, branch_row, hospital_row, practice_row
-from pyproj import Transformer
 
 import commute_etl.neighbourhood as nb_mod
 from commute_etl import cli
+from commute_etl.crs import wgs84_to_osgb
 from commute_etl.neighbourhood import (
     _SCHOOL_V3_COLUMNS,
     _V7_COLUMNS,
@@ -1075,7 +1075,7 @@ def test_end_to_end_snapshot_and_cli_dispatch(
         encoding="utf-8",
     )
 
-    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    to_osgb = wgs84_to_osgb()
     cx, cy = to_osgb.transform(-0.1384, 51.4618)
     wx, wy = to_osgb.transform(-0.1210, 51.5084)
     no2_csv = _make_defra_csv(
@@ -2096,7 +2096,7 @@ def test_tiny_positive_speed_and_pollutants_clamp_to_one(tmp_path: Path) -> None
         "postcode,Median download speed (Mbit/s)\nSW4 7AB,0.4\n",
         encoding="utf-8",
     )
-    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    to_osgb = wgs84_to_osgb()
     x_coord, y_coord = to_osgb.transform(-0.1384, 51.4618)
     no2_csv = _make_defra_csv(
         tmp_path / "no2_tiny.csv", "no22024", [(1, x_coord, y_coord, "0.04")]
@@ -2131,7 +2131,7 @@ def test_cli_onspd_omission_rejects_explicit_and_warns_on_defaults(
     """Reject explicit ONSPD-dependent flags or warn on defaults."""
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
     walks_bin = _make_walks_bin(tmp_path / "walks.bin", [_hex(51.4618, -0.1384)])
-    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    to_osgb = wgs84_to_osgb()
     x_coord, y_coord = to_osgb.transform(-0.1384, 51.4618)
     no2_csv = _make_defra_csv(
         tmp_path / "no2.csv", "no22024", [(1, x_coord, y_coord, "20.0")]
@@ -2498,7 +2498,7 @@ def test_ofsted_schools_legacy_post2024_postcode_and_coords(
     ]
 
     # 3. OSGB36 Easting/Northing CSV (works without ONSPD).
-    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    to_osgb = wgs84_to_osgb()
     lx, ly = to_osgb.transform(-0.1384, 51.4618)
     ofsted_osgb_csv = tmp_path / "ofsted_osgb.csv"
     ofsted_osgb_csv.write_text(
@@ -2602,7 +2602,7 @@ def test_cli_neighbourhood_build_with_ofsted_csv_and_healthcare(
         f"postcode,{_OFCOM_SHARES}\nSW4 7AB,95.0,95.0,95.0\n",
         encoding="utf-8",
     )
-    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    to_osgb = wgs84_to_osgb()
     cx, cy = to_osgb.transform(-0.1384, 51.4618)
     no2_csv = _make_defra_csv(tmp_path / "no2.csv", "no22024", [(1, cx, cy, "22.0")])
     pm25_csv = _make_defra_csv(tmp_path / "pm25.csv", "pm252024g", [(1, cx, cy, "8.5")])
@@ -2713,7 +2713,7 @@ def test_snapshot_format_version_v8_default_and_older_opt_in(
         "100001,Clapham Academy,51.4618,-0.1384,1\n",
         encoding="utf-8",
     )
-    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    to_osgb = wgs84_to_osgb()
     cx, cy = to_osgb.transform(-0.1384, 51.4618)
     no2_csv = _make_defra_csv(tmp_path / "no2.csv", "no22024", [(1, cx, cy, "22.0")])
     pm25_csv = _make_defra_csv(tmp_path / "pm25.csv", "pm252024g", [(1, cx, cy, "8.5")])
@@ -3104,7 +3104,7 @@ def test_school_columns_add_expected_standard_without_changing_good(
 
 def test_school_columns_find_nearest_match_for_each_choice(tmp_path: Path) -> None:
     """Fill each v3 column from its own schools, and blank it without types."""
-    to_osgb = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
+    to_osgb = wgs84_to_osgb()
     rows = [
         # Good primary, Outstanding secondary, and Outstanding primary, each
         # further from the target. Two share a location but differ in type.

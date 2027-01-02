@@ -9,10 +9,11 @@ import polars as pl
 import pytest
 
 from commute_etl import cli
-from commute_etl.delays import WINDOW_SATURDAY_AFTERNOON
+from commute_etl.delays import WINDOW_SATURDAY_AFTERNOON, WINDOW_SATURDAY_LATE
 from commute_etl.gtfs_rail import (
     build_gtfs_stop_times,
     count_trains,
+    count_trains_batch,
     read_change_mins,
 )
 from commute_etl.timetable import NOT_SERVED, build_timetable
@@ -637,8 +638,15 @@ def test_count_reveals_holidays_and_saturday_closures(tmp_path: Path) -> None:
         changes=[("DAY1", "20270126", "2"), ("LATE", "20270220", "2")],
     )
     days = [WEEKDAY, date(2027, 1, 26), SATURDAY, date(2027, 2, 20)]
-    assert list(count_trains(feed, days).values()) == [4, 3, 2, 1]
-    assert list(count_trains(feed, days, london_only=True).values()) == [3, 2, 1, 0]
+    all_counts = count_trains(feed, days)
+    london_counts = count_trains(feed, days, london_only=True)
+    assert list(all_counts.values()) == [4, 3, 2, 1]
+    assert list(london_counts.values()) == [3, 2, 1, 0]
+    assert count_trains_batch(
+        feed,
+        days,
+        [(False, WINDOW_SATURDAY_LATE), (True, WINDOW_SATURDAY_LATE)],
+    ) == [all_counts, london_counts]
     midday = _feed(
         tmp_path / "midday.zip",
         {
@@ -759,6 +767,19 @@ def test_dates_outside_the_feed_period_are_rejected(tmp_path: Path) -> None:
     )
     days = [too_early, WEEKDAY, date(2027, 2, 6), SATURDAY, too_late]
     assert list(count_trains(late, days).values()) == [0, 1, 1, 0, 0]
+
+
+def test_blank_feed_period_dates_count_zero_trains(tmp_path: Path) -> None:
+    """Return zero counts cleanly when feed_info dates are blank."""
+    good = _feed(tmp_path / "good.zip", _FILLER)
+    for old in ("20270101", "20270330"):
+        blank = _damage(good, tmp_path / f"blank_{old}.zip", "feed_info", old, "")
+        assert count_trains(blank, [WEEKDAY, SATURDAY]) == {WEEKDAY: 0, SATURDAY: 0}
+        assert count_trains_batch(
+            blank,
+            [WEEKDAY, SATURDAY],
+            [(False, WINDOW_SATURDAY_LATE), (True, WINDOW_SATURDAY_AFTERNOON)],
+        ) == [{WEEKDAY: 0, SATURDAY: 0}, {WEEKDAY: 0, SATURDAY: 0}]
 
 
 def test_dates_without_trains_are_rejected(tmp_path: Path) -> None:

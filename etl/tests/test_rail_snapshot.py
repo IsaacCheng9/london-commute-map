@@ -234,6 +234,35 @@ def _checksum(content: bytes) -> str:
     return f"sha256:{hashlib.sha256(content).hexdigest()}"
 
 
+@pytest.fixture(scope="module")
+def _release_feeds(tmp_path_factory: pytest.TempPathFactory) -> dict[str, bytes]:
+    """Build synthetic GTFS release ZIP payloads once for this module."""
+    folder = tmp_path_factory.mktemp("rail_releases")
+    good_path = _rail(folder / "good.zip")
+    good = good_path.read_bytes()
+    corrupt = _corrupt(good_path, folder / "corrupt.zip").read_bytes()
+    blank = _damage(
+        good_path, folder / "blank.zip", "stops", "51.4952", ""
+    ).read_bytes()
+    padded: dict[str, bytes] = {}
+    for name, method in (("large", ZIP_STORED), ("unpacked", ZIP_DEFLATED)):
+        path = _rail(folder / f"{name}.zip")
+        with ZipFile(path, "a", method) as feed:
+            feed.writestr("shapes.txt", bytes(150_000 if name == "large" else 250_000))
+        padded[name] = path.read_bytes()
+    few = _feed(
+        folder / "few.zip", {"ONE": [("VICTRIC", "08:00"), ("ECROYDN", "08:20")]}
+    ).read_bytes()
+    return {
+        "good": good,
+        "corrupt": corrupt,
+        "blank": blank,
+        "large": padded["large"],
+        "unpacked": padded["unpacked"],
+        "few": few,
+    }
+
+
 @pytest.mark.parametrize(
     "problem",
     [
@@ -250,26 +279,19 @@ def _checksum(content: bytes) -> str:
     ],
 )
 def test_feed_download_moves_on_to_an_older_release(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _release_feeds: dict[str, bytes],
+    problem: str,
 ) -> None:
     """Skip an unusable release without damaging the cached copy."""
     monkeypatch.setattr(rs, "_MIN_TRAINS", 6)
     monkeypatch.setattr(rs, "_MAX_RAIL_DOWNLOAD_BYTES", 100_000)
     monkeypatch.setattr(gtfs_rail, "_MAX_UNPACKED_BYTES", 200_000)
-    good = _rail(tmp_path / "good.zip").read_bytes()
-    corrupt = _corrupt(tmp_path / "good.zip", tmp_path / "corrupt.zip").read_bytes()
-    blank = _damage(
-        tmp_path / "good.zip", tmp_path / "blank.zip", "stops", "51.4952", ""
-    ).read_bytes()
-    padded = {}
-    for name, method in (("large", ZIP_STORED), ("unpacked", ZIP_DEFLATED)):
-        path = _rail(tmp_path / f"{name}.zip")
-        with ZipFile(path, "a", method) as feed:
-            feed.writestr("shapes.txt", bytes(150_000 if name == "large" else 250_000))
-        padded[name] = path.read_bytes()
-    few = _feed(
-        tmp_path / "few.zip", {"ONE": [("VICTRIC", "08:00"), ("ECROYDN", "08:20")]}
-    ).read_bytes()
+    good = _release_feeds["good"]
+    corrupt = _release_feeds["corrupt"]
+    blank = _release_feeds["blank"]
+    few = _release_feeds["few"]
     newest: tuple[bytes | None, str | None] = {
         "missing": (None, None),
         "truncated": (good[:-200], _checksum(good[:-200])),
@@ -278,8 +300,11 @@ def test_feed_download_moves_on_to_an_older_release(
         "wrong checksum": (good, _checksum(b"something else")),
         "no checksum": (good, None),
         "too few trains": (few, _checksum(few)),
-        "too large": (padded["large"], _checksum(padded["large"])),
-        "too large unpacked": (padded["unpacked"], _checksum(padded["unpacked"])),
+        "too large": (_release_feeds["large"], _checksum(_release_feeds["large"])),
+        "too large unpacked": (
+            _release_feeds["unpacked"],
+            _checksum(_release_feeds["unpacked"]),
+        ),
         "too slow": (good, _checksum(good)),
     }[problem]
     cache = tmp_path / "cache" / _NAME
@@ -442,6 +467,7 @@ def test_refresh_adds_rail_only_when_asked(
     for module, name in (
         (snapshot, "build_gtfs_stop_times"),
         (rs, "count_trains"),
+        (rs, "count_trains_batch"),
         (rs, "resolve_rail_feed"),
     ):
         monkeypatch.setattr(module, name, fail)

@@ -26,6 +26,7 @@ dev = [
     "pillow",
     "pyrefly",
     "pytest",
+    "pytest-xdist",
     "ruff",
 ]
 
@@ -47,3 +48,9 @@ python-version = "3.15"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["../scripts"]
+# Parallelise by default while capping workers so high-core machines avoid
+# importing Polars/DuckDB/pyproj 16+ times; pass `-n 0` to run serially.
+addopts = "-n auto --maxprocesses=8"
+markers = [
+    "real_sleep: Allow real time.sleep calls in tests that measure wall-clock deadlines.",
+]

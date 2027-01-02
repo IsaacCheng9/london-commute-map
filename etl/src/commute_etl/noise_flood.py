@@ -7,6 +7,7 @@ summary stored beside this module. Recreate it from the `etl` directory with:
 """
 
 import csv
+import functools
 import gzip
 import io
 import math
@@ -18,8 +19,8 @@ from typing import Any
 
 import httpx
 from h3.api import basic_int as h3_int
-from pyproj import Transformer
 
+from commute_etl.crs import osgb_to_wgs84, wgs84_to_osgb
 from commute_etl.http import request_with_retry
 
 NOISE_FLOOD_PATH = Path(__file__).with_name("noise_flood.csv.gz")
@@ -77,6 +78,19 @@ type Point = tuple[float, float]
 type Layer = Callable[[float, float], float]
 
 
+@functools.lru_cache(maxsize=8)
+def _load_noise_flood_cached(
+    resolved: Path, ino: int, mtime_ns: int, ctime_ns: int, size: int
+) -> dict[int, tuple[int, int]]:
+    """Read and parse a noise/flood gzipped CSV keyed on file stat metadata."""
+    del ino, mtime_ns, ctime_ns, size
+    with gzip.open(resolved, "rt", encoding="ascii", newline="") as handle:
+        return {
+            int(row["hex_h3"], 16): (int(row["noise_db"]), int(row["flood_pct"]))
+            for row in csv.DictReader(handle)
+        }
+
+
 def load_noise_flood(path: Path = NOISE_FLOOD_PATH) -> dict[int, tuple[int, int]]:
     """Read the prepared summary, or nothing if the file is missing.
 
@@ -89,11 +103,10 @@ def load_noise_flood(path: Path = NOISE_FLOOD_PATH) -> dict[int, tuple[int, int]
     """
     if not path.is_file():
         return {}
-    with gzip.open(path, "rt", encoding="ascii", newline="") as handle:
-        return {
-            int(row["hex_h3"], 16): (int(row["noise_db"]), int(row["flood_pct"]))
-            for row in csv.DictReader(handle)
-        }
+    st = path.stat()
+    return _load_noise_flood_cached(
+        path.resolve(), st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size
+    ).copy()
 
 
 def _sample_points(centre: Point, corners: Sequence[Point]) -> list[Point]:
@@ -291,7 +304,7 @@ def _flood_layer(client: httpx.Client, service: str, layer: str, pixel_m: int) -
 
 def _cells() -> list[int]:
     """Return every cell well inside the downloaded rectangle and circle."""
-    to_lonlat = Transformer.from_crs(27700, 4326, always_xy=True)
+    to_lonlat = osgb_to_wgs84()
     west, east = _X_MIN_KM * 1000 + 500, _X_MAX_KM * 1000 - 500
     south, north = _Y_MIN_KM * 1000 + 500, _Y_MAX_KM * 1000 - 500
     corners = [(west, south), (east, south), (east, north), (west, north)]
@@ -322,7 +335,7 @@ def prepare_noise_flood(path: Path = NOISE_FLOOD_PATH) -> int:
         rivers, surface, deep = (
             _flood_layer(client, *layer) for layer in _FLOOD_LAYERS
         )
-    to_grid = Transformer.from_crs(4326, 27700, always_xy=True)
+    to_grid = wgs84_to_osgb()
     out = io.StringIO()
     out.write("hex_h3,noise_db,flood_pct\n")
     cells = _cells()

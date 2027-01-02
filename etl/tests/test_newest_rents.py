@@ -179,16 +179,15 @@ def test_builds_from_the_newest_sources_in_another_process(
     monkeypatch.setattr(newest_rents, "_CHANGE_LIMITS", (9, 9))
     sales: dict[int, str | int] = {
         2027: _sale("2027-01-29") + _sale("2027-12-01", price=9_000_000),
-        2026: _sale("2026-05-05") * newest_rents._MIN_SALES,
+        2026: _sale("2026-05-05") * 2,
         2025: _sale("2025-03-31", price=1) * 9 + _sale("2025-04-01"),
     }
     out = tmp_path / "work" / "new.bin"
     out.parent.mkdir()
     with _serving(sales, []) as client:
-        label = build_newest_rents(out, client=client, **sources)
+        label = build_newest_rents(out, client=client, min_sales=4, **sources)
     assert label == (
-        "ONS rents for 2027-01 + 250,002 HM Land Registry sales "
-        "from 2025-04-01 to 2027-01-29"
+        "ONS rents for 2027-01 + 4 HM Land Registry sales from 2025-04-01 to 2027-01-29"
     )
     assert list(out.parent.iterdir()) == [out]
     rows = {row["hex_h3"]: row for row in read_rents_bin(out).iter_rows(named=True)}

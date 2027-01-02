@@ -19,8 +19,8 @@ from xml.etree import ElementTree as ET
 
 import h3
 import polars as pl
-from pyproj import Transformer
 
+from commute_etl.crs import osgb_to_wgs84
 from commute_etl.delays import WINDOW_SATURDAY_AFTERNOON, WINDOW_SATURDAY_LATE
 from commute_etl.timetable import (
     MAX_STOP_TIME_MINS,
@@ -948,7 +948,7 @@ def _project_bus_stops(
     codes = list(raw_stops)
     eastings = [raw_stops[code].easting for code in codes]
     northings = [raw_stops[code].northing for code in codes]
-    to_wgs84 = Transformer.from_crs("EPSG:27700", "EPSG:4326", always_xy=True)
+    to_wgs84 = osgb_to_wgs84()
     lons, lats = to_wgs84.transform(eastings, northings)
 
     projected: dict[str, tuple[int, str, float, float]] = {}

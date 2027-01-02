@@ -34,9 +34,9 @@ import httpx
 import osmium
 import polars as pl
 from h3.api import basic_int as h3_int
-from pyproj import Transformer
 
 from commute_etl.crime import GREATER_LONDON_LOCAL_AUTHORITIES
+from commute_etl.crs import osgb_to_wgs84
 from commute_etl.green_space import green_space_shares
 from commute_etl.housing_prep import (
     DEFAULT_LONDON_BBOX,
@@ -2217,9 +2217,7 @@ def _parse_ofsted_csv_file(
     if newest and row_count < _MIN_NEWEST_OFSTED_ROWS:
         raise ValueError(f"has only {row_count} rows")
     if osgb_e:
-        lons, lats = Transformer.from_crs(
-            "EPSG:27700", "EPSG:4326", always_xy=True
-        ).transform(osgb_e, osgb_n)
+        lons, lats = osgb_to_wgs84().transform(osgb_e, osgb_n)
         for school, lat_raw, lon_raw in zip(osgb_schools, lats, lons, strict=True):
             lat_val = float(lat_raw)
             lon_val = float(lon_raw)
@@ -2343,7 +2341,7 @@ def load_defra_pcm_grid(
         NeighbourhoodSourceError: If a remote `source` fails to download or
             cannot be parsed.
     """
-    to_wgs84 = Transformer.from_crs("EPSG:27700", "EPSG:4326", always_xy=True)
+    to_wgs84 = osgb_to_wgs84()
     x_min, y_min, x_max, y_max = to_wgs84.transform_bounds(
         bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat, direction="INVERSE"
     )

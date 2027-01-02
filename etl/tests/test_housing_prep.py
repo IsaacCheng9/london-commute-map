@@ -979,6 +979,7 @@ def test_download_file_cleans_up_on_mid_stream_error(tmp_path: Path) -> None:
     assert [p.name for p in tmp_path.iterdir()] == ["data.csv"]
 
 
+@pytest.mark.real_sleep
 def test_download_file_stops_a_slow_response_early(tmp_path: Path) -> None:
     """Notice the deadline even if the data never fills a download chunk."""
     sent = 0

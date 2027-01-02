@@ -10,7 +10,8 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import polars as pl
-from pyproj import Transformer
+
+from commute_etl.crs import osgb_to_wgs84
 
 STOP_TIMES_SCHEMA: dict[str, pl.DataType] = {
     "service_day": pl.Utf8(),
@@ -348,7 +349,7 @@ def _build_stations(
         for s, n in names.items()
         if not s.startswith(("940GZZDL", "940GZZCR", "930G"))
     }
-    to_wgs84 = Transformer.from_crs("EPSG:27700", "EPSG:4326", always_xy=True)
+    to_wgs84 = osgb_to_wgs84()
 
     rows = []
     for station, members in by_station.items():
