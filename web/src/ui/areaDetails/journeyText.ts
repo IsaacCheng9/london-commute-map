@@ -115,6 +115,25 @@ export interface WalkStep {
 }
 export type Step = WalkStep | RouteLeg;
 
+/** Return the duration in minutes for a walk step or route leg. */
+export function getStepDurationMins(step: Step): number {
+  return "label" in step ? step.mins : step.durationMins;
+}
+
+/**
+ * Show the proportional duration strip only when the journey has at least two
+ * steps or a transit leg, and at least one positive-duration step. Single-step
+ * walk-only journeys skip it to avoid redundant chrome.
+ */
+export function shouldShowDurationBar(steps: readonly Step[]): boolean {
+  if (steps.length === 0) return false;
+  const hasTransit = steps.some(
+    (step) => !("label" in step) && step.mode !== undefined,
+  );
+  if (steps.length < 2 && !hasTransit) return false;
+  return steps.some((step) => getStepDurationMins(step) > 0);
+}
+
 /** List the walks and rides of a journey, in order, or none without a route. */
 export function listSteps(
   journey: Journey,
