@@ -3,7 +3,8 @@ use std::rc::Rc;
 use router_core::fixtures::build_london_validation_fixture;
 use router_core::snapshot::{WINDOW_WEEKDAY_AM, WalkTable};
 
-use crate::{CachedSearch, MAX_DELAYED_SEARCHES, MAX_KEPT_SEARCHES, SearchKey, WasmRouter};
+use crate::WasmRouter;
+use crate::cache::{CachedSearch, MAX_DELAYED_SEARCHES, MAX_KEPT_SEARCHES, SearchKey};
 
 #[test]
 fn kept_searches_match_fresh_ones() {
