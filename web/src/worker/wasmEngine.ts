@@ -125,10 +125,12 @@ type AccessArgs = [
   maxAccessMins: number,
   maxChanges?: number,
 ];
+type HexMinutes = Uint16Array | readonly number[];
+
 interface Times {
-  scheduled_mins: number[];
-  p50_mins: number[];
-  p90_mins: number[];
+  scheduled_mins: HexMinutes;
+  p50_mins: HexMinutes;
+  p90_mins: HexMinutes;
   num_hexes: number;
 }
 
@@ -568,6 +570,41 @@ type TripLookup = (id: number) => QuickTripTimes;
 interface TargetTimes {
   readonly target: Target;
   readonly result: Times;
+}
+
+/**
+ * Look up per-hex commute times across one or more target stops.
+ *
+ * Accepts either Uint16Array (current router-wasm output) or plain number[]
+ * (older cached engines and test fixtures) in one flat loop.
+ */
+function buildTripLookup(
+  results: readonly TargetTimes[],
+  directWalkFor: (id: number) => number,
+  walkCap: number,
+): TripLookup {
+  const entries = results.map(({ target, result }) => ({
+    snapWalkMins: target.snapWalkMins,
+    scheduled: result.scheduled_mins,
+    p50: result.p50_mins,
+    p90: result.p90_mins,
+  }));
+  return (id) => {
+    const directWalk = directWalkFor(id);
+    let scheduled: number | null = null;
+    let p50: number | null = null;
+    let p90: number | null = null;
+    for (const { snapWalkMins, scheduled: s, p50: m, p90: b } of entries) {
+      scheduled = minNullable(scheduled, minutes(s[id]!, snapWalkMins));
+      p50 = minNullable(p50, minutes(m[id]!, snapWalkMins));
+      p90 = minNullable(p90, minutes(b[id]!, snapWalkMins));
+    }
+    return {
+      scheduledMins: capWithDirectWalk(scheduled, directWalk, walkCap),
+      p50Mins: capWithDirectWalk(p50, directWalk, walkCap),
+      p90Mins: capWithDirectWalk(p90, directWalk, walkCap),
+    };
+  };
 }
 
 /** Results for one trip, with the stations behind each workplace's times. */
@@ -1836,31 +1873,11 @@ export class WasmEngine {
     });
     const primary = targets[0]!;
     const walkCap = directWalkCapMins(maxAccessMins);
-    const lookup: TripLookup = (id) => {
-      const directWalk = this.directWalkMinsFor(id, primary, table);
-      let scheduled: number | null = null;
-      let p50: number | null = null;
-      let p90: number | null = null;
-      for (const { target, result } of results) {
-        scheduled = minNullable(
-          scheduled,
-          minutes(result.scheduled_mins[id]!, target.snapWalkMins),
-        );
-        p50 = minNullable(
-          p50,
-          minutes(result.p50_mins[id]!, target.snapWalkMins),
-        );
-        p90 = minNullable(
-          p90,
-          minutes(result.p90_mins[id]!, target.snapWalkMins),
-        );
-      }
-      return {
-        scheduledMins: capWithDirectWalk(scheduled, directWalk, walkCap),
-        p50Mins: capWithDirectWalk(p50, directWalk, walkCap),
-        p90Mins: capWithDirectWalk(p90, directWalk, walkCap),
-      };
-    };
+    const lookup = buildTripLookup(
+      results,
+      (id) => this.directWalkMinsFor(id, primary, table),
+      walkCap,
+    );
     return { lookup, results };
   }
 
