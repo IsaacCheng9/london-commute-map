@@ -1,6 +1,10 @@
 import { cellToLatLng } from "h3-js";
 import { sha256, sha256Hex } from "./compactFiles";
-import { haversineKm } from "./directWalk";
+import {
+  haversineMetres,
+  isSouthOfThames,
+  walkingDistanceMetres,
+} from "./thames";
 import {
   fetchPinnedBinary,
   LCMN_V3_SCHOOL_COLUMNS,
@@ -31,8 +35,6 @@ const COLUMNS_BY_VERSION: Readonly<Record<number, readonly PlaceKey[]>> = {
 const NUM_NEAREST = 3;
 const MAX_METRES = 5_000;
 const WALK_MINS_PER_METRE = 1.25 / 75;
-// The builder's Earth has a slightly longer radius than haversineKm's.
-const METRES_PER_KM = 1_000 * (6_371.0088 / 6_371);
 const PHASES = [
   "",
   "Primary",
@@ -48,7 +50,7 @@ const RATINGS = [undefined, "expected", "good", "outstanding"] as const;
 export type PlaceLookup = (h3Index: string) => NearestPlaces;
 
 const metresBetween = (lat: number, lng: number, to: NearbyPlace) =>
-  haversineKm(lat, lng, to.lat, to.lng) * METRES_PER_KM;
+  haversineMetres(lat, lng, to.lat, to.lng);
 
 /** Give a name's words in lower case without accents, with spaces around. */
 function plainWords(name: string): string {
@@ -173,6 +175,7 @@ function makeNearestLookup(
     }
 
     const [lat, lng] = cellToLatLng(h3Index);
+    const homeSouth = isSouthOfThames(lat, lng);
     const near: { place: NearbyPlace; kind: number; metres: number }[] = [];
     for (let i = 0; i < numPlaces; i += 1) {
       const kind = placeKinds[i]!;
@@ -180,7 +183,21 @@ function makeNearestLookup(
       const placeLat = lats[i]!;
       // Leave out most places first, as 5 km is under 0.05 degrees of latitude.
       if (Math.abs(placeLat - lat) >= 0.05) continue;
-      const metres = haversineKm(lat, lng, placeLat, lngs[i]!) * METRES_PER_KM;
+      const placeLng = lngs[i]!;
+      const straight = haversineMetres(lat, lng, placeLat, placeLng);
+      if (straight > MAX_METRES) continue;
+      const placeSouth = isSouthOfThames(placeLat, placeLng);
+      const metres =
+        placeSouth === homeSouth
+          ? straight
+          : walkingDistanceMetres(
+              lat,
+              lng,
+              placeLat,
+              placeLng,
+              homeSouth,
+              placeSouth,
+            );
       if (metres > MAX_METRES) continue;
       near.push({ place: buildPlace(data, i), kind, metres });
     }

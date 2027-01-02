@@ -1,3 +1,5 @@
+import { crossingDistanceMetres, isSouthOfThames } from "./thames";
+
 /** Default maximum direct door-to-door walk (minutes) that can cap or replace transit. */
 export const DIRECT_WALK_CAP_MINS = 30;
 
@@ -38,7 +40,8 @@ export function haversineKm(
 }
 
 /**
- * Estimate direct door-to-door walking time in minutes between two points.
+ * Estimate direct door-to-door walking time in minutes between two points,
+ * routing opposite-bank Thames journeys through pedestrian crossings.
  * Returns 0 when the coordinates coincide, otherwise rounds up to at least 1 minute.
  */
 export function estimateDirectWalkMins(
@@ -48,7 +51,10 @@ export function estimateDirectWalkMins(
   toLng: number,
   speedKmh = WALK_SPEED_KMH,
 ): number {
-  const distanceKm = haversineKm(fromLat, fromLng, toLat, toLng);
+  const distanceKm =
+    isSouthOfThames(fromLat, fromLng) === isSouthOfThames(toLat, toLng)
+      ? haversineKm(fromLat, fromLng, toLat, toLng)
+      : crossingDistanceMetres(fromLat, fromLng, toLat, toLng) / 1_000;
   if (distanceKm <= 0) {
     return 0;
   }

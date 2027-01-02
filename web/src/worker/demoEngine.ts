@@ -7,6 +7,7 @@ import {
   getDirectWalkAlternative,
   isDirectWalkBetterOrEqual,
 } from "./directWalk";
+import { isSouthOfThames, walkingDistanceMetres } from "./thames";
 import { nameOffice } from "../ui/officeWalk";
 import { isAtGatwick, type Gateway } from "./gatwick";
 import {
@@ -2737,9 +2738,20 @@ export class LondonDemoEngine {
     const rawHexes: RawDemoHex[] = [];
     for (const h3Index of cellSet) {
       const [lat, lng] = cellToLatLng(h3Index);
+      const hexSouth = isSouthOfThames(lat, lng);
       const nearby: { station: StationDef; distM: number }[] = [];
       for (const station of STATIONS) {
-        const distM = haversineMeters(lat, lng, station.lat, station.lng);
+        const straight = haversineMeters(lat, lng, station.lat, station.lng);
+        if (straight > 2400) {
+          continue;
+        }
+        const distM = walkingDistanceMetres(
+          lat,
+          lng,
+          station.lat,
+          station.lng,
+          hexSouth,
+        );
         if (distM <= 2400) {
           nearby.push({ station, distM });
         }

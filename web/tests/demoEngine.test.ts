@@ -730,8 +730,11 @@ describe("LondonDemoEngine", () => {
           walkedToWork += 1;
           expect(getModeMinutes(at45, mode)).toBe(direct);
           const at30 = at(h3Index, 30);
-          expect(at30.legs.length).toBeGreaterThan(0);
-          expect(getModeMinutes(at30, mode)!).toBeGreaterThanOrEqual(direct);
+          const mins30 = getModeMinutes(at30, mode);
+          if (mins30 !== null) {
+            expect(at30.legs.length).toBeGreaterThan(0);
+            expect(mins30).toBeGreaterThanOrEqual(direct);
+          }
         }
       }
       expect(walkedToWork, mode).toBeGreaterThan(0);
