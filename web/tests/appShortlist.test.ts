@@ -1270,7 +1270,7 @@ describe("mobile shell, shortlist sorting, and area filters", () => {
     expect(el(".inspector-tax").textContent).toContain("Council Tax (Band D)");
     // Hatfield is outside the fare zones, but its trains take contactless.
     const cost = el('[data-section="cost"] > summary').textContent;
-    expect(cost).toMatch(/^Monthly costRent .*Travel up to \u00a3476\.67$/);
+    expect(cost).toMatch(/^Monthly costUp to \u00a3[\d,]+\/moRent .*Travel up to \u00a3476\.67$/);
     expect(el(".inspector-neighbourhood").textContent).toContain("Amenities");
     expect(el('[data-section="environment"]').textContent).toContain("Gigabit");
     expect(el(".inspector-quick-trips").textContent).toContain("Soho");

@@ -786,8 +786,11 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(requests).toHaveLength(0);
     expect(shown()).toEqual(costs("1 day a week", "31.20", "2,131"));
     // The closed section says so too, as the menu is hidden inside it.
-    expect(el('[data-section="cost"] .fold__line').textContent).toMatch(
-      /Travel \u00a331\.20, 1 day a week$/,
+    expect(
+      el('[data-section="cost"] .mv-cost-key[data-cost-part="travel"]').textContent,
+    ).toBe("Travel \u00a331.20");
+    expect(el('[data-section="cost"] .mv-cost-note').textContent).toBe(
+      "1 day a week",
     );
     expect(window.location.search).toContain("days=1");
     expect(document.activeElement).toBe(menu("#inspector-card"));
@@ -812,8 +815,8 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(shown()).toEqual(costs("2 days a week", "40.73", "2,141"));
     expect(menu("#comparison-panel", "Railcard").value).toBe("disabled");
     expect(document.activeElement).toBe(menu("#inspector-card", "Railcard"));
-    expect(el('[data-section="cost"] .fold__line').textContent).toMatch(
-      /, 2 days a week, with Disabled Persons Railcard$/,
+    expect(el('[data-section="cost"] .mv-cost-note').textContent).toBe(
+      "2 days a week, with Disabled Persons Railcard",
     );
     expect(window.location.search).toContain("railcard=disabled");
 

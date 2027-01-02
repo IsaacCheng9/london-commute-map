@@ -1,6 +1,7 @@
 /** The Neighbourhood group: what is near an area, around its crime figures. */
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
+import { SCALES, findStep } from "../../map/figureScales";
 import type {
   ComparedFigure,
   NearestPlaces,
@@ -411,6 +412,37 @@ function RowList({
   );
 }
 
+interface SummaryItem {
+  readonly key: string;
+  readonly text: string;
+  readonly compared?: ComparedFigure | undefined;
+  readonly level?: ComparedFigure["level"] | undefined;
+}
+
+/** Build the collapsed Neighbourhood summary with inline ComparedDots when available. */
+function buildNeighbourhoodSummaryContent(
+  items: readonly SummaryItem[],
+): ReactNode | undefined {
+  const hasDot = items.some(
+    (item) => item.compared !== undefined || item.level !== undefined,
+  );
+  if (!hasDot || items.length === 0) return undefined;
+  return (
+    <span className="mv-nbhd-summary">
+      {items.map(({ key, text, compared, level }) => (
+        <span key={key} className="mv-nbhd-item">
+          {compared ? (
+            <ComparedDot {...compared} />
+          ) : level !== undefined ? (
+            <ComparedDot level={level} />
+          ) : null}
+          <span className="mv-nbhd-item__text">{text}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export function getNeighbourhoodSection(
   view: AreaDetailsView,
   { onSchoolChange }: AreaActions,
@@ -428,6 +460,10 @@ export function getNeighbourhoodSection(
   }
   const crimeLine =
     crime && `Crime ${crime.line![0]!.toLowerCase()}${crime.line!.slice(1)}`;
+  const crimeLevel: ComparedFigure["level"] | undefined =
+    details.crime && !details.crime.highFootfall
+      ? findStep(SCALES.crime, details.crime.residentialRatePer1k)
+      : undefined;
   const area = details.neighbourhood;
   const primaryRows = area ? listPrimaryRows(area, schoolKey, drives) : [];
   const secondaryRows = area ? listSecondaryRows(area) : [];
@@ -453,10 +489,17 @@ export function getNeighbourhoodSection(
   if (primaryRows.length === 0) {
     const line = join(environment?.line ?? null, crimeLine) || people?.line;
     if (line === undefined) return null;
+    const summaryItems: SummaryItem[] = [
+      ...(environment?.line ? [{ key: "env", text: environment.line }] : []),
+      ...(crimeLine
+        ? [{ key: "crime", text: crimeLine, level: crimeLevel }]
+        : []),
+    ];
     return {
       key,
       title,
       line,
+      summaryContent: buildNeighbourhoodSummaryContent(summaryItems),
       ...(environment
         ? {
             value: engineSource === "demo" ? "Illustrative" : "",
@@ -467,10 +510,24 @@ export function getNeighbourhoodSection(
     };
   }
   const first = primaryRows.find((row) => row.key !== "schools-health");
+  const primaryItems: SummaryItem[] = first
+    ? listParts(first).map((part, index) => ({
+        key: part.place ?? `part-${index}`,
+        text: index === 0 && first.lead ? `${first.lead}${part.text}` : part.text,
+        compared: part.compared,
+      }))
+    : [{ key: "primary", text: primaryRows[0]!.label }];
+  const summaryItems: SummaryItem[] = [
+    ...primaryItems,
+    ...(crimeLine
+      ? [{ key: "crime", text: crimeLine, level: crimeLevel }]
+      : []),
+  ];
   return {
     key,
     title,
     line: join(first ? readRow(first) : primaryRows[0]!.label, crimeLine),
+    summaryContent: buildNeighbourhoodSummaryContent(summaryItems),
     value: engineSource === "demo" ? "Illustrative" : "",
     note: area?.compared ? notes.compared : "",
     content: (

@@ -5,20 +5,114 @@ import { nameService } from "../../worker/services";
 import {
   formatClockMins,
   isHomebound,
+  type BackupJourney,
   type ResolvedPin,
 } from "../../worker/types";
 import type { Journey } from "../journeys";
-import { findWorst, listLosses, type Loss } from "../backupText";
+import {
+  findWorst,
+  listLosses,
+  type Loss,
+  type WorstLoss,
+} from "../backupText";
 import { getTripMins } from "./figures";
 import { loadingSection, type Section } from "./fold";
 import { Steps } from "./journey";
-import { capitalise, findDisruption } from "./journeyText";
+import { capitalise, findDisruption, shortLineName } from "./journeyText";
+import { getLineColour } from "./lineColour";
 
 const TITLE = "If a line stops";
 const NO_RIDES = "This journey uses no trains or buses";
 const NO_ROUTE = "No route available";
 /** TfL's codes for suspended, part suspended and severe delays. */
 const STOPPED_CODES = new Set([2, 3, 6]);
+
+/** A replacement transit line or fallback access mode for a backup route. */
+export interface ReplacementLine {
+  readonly key: string;
+  readonly label: string;
+  readonly colour?: string;
+}
+
+/** Severity tier for a backup route's extra time or lack of route. */
+export type BackupSeverity = "good" | "mild" | "moderate" | "heavy" | "severe";
+
+/** Extract ordered unique replacement transit lines, or a Walk/Cycle/Drive pill. */
+export function extractReplacementLines(
+  backup: BackupJourney | undefined,
+): ReplacementLine[] {
+  if (!backup || backup.mins === null) return [];
+  const seen = new Set<string>();
+  const lines: ReplacementLine[] = [];
+  for (const leg of backup.legs) {
+    if (leg.mode === undefined) continue;
+    const service = nameService(leg.routeName);
+    if (seen.has(service)) continue;
+    seen.add(service);
+    lines.push({
+      key: service,
+      label: shortLineName(leg.mode, leg.routeName),
+      colour: getLineColour(leg.mode, leg.routeName),
+    });
+  }
+  if (lines.length > 0) return lines;
+  const fallback =
+    backup.accessMode === "drive"
+      ? "Drive"
+      : backup.accessMode === "cycle"
+        ? "Cycle"
+        : "Walk";
+  return [{ key: fallback.toLowerCase(), label: fallback }];
+}
+
+/** Classify a backup impact into a colour severity tier. */
+export function getBackupSeverity(
+  loss: Loss | undefined,
+): BackupSeverity {
+  if (!loss || !loss.backup) return "good";
+  if (loss.backup.mins === null) return "severe";
+  const extra = loss.longerMins ?? loss.shownMins ?? loss.backup.lossMins;
+  if (extra <= 5) return "mild";
+  if (extra <= 12) return "moderate";
+  if (extra <= 20) return "heavy";
+  return "severe";
+}
+
+/** Format the right-hand summary value for the collapsed If a line stops row. */
+function formatBackupSummaryValue(worst: WorstLoss | undefined): string {
+  if (!worst || !worst.backup) return "";
+  if (worst.backup.mins === null) {
+    return worst.isDoubtful ? "Not certain" : "No route";
+  }
+  const prefix = worst.isDoubtful ? "At most " : "";
+  if (worst.longerMins !== undefined && worst.longerMins > 0) {
+    return `${prefix}${worst.backup.mins}m (+${worst.longerMins}m)`;
+  }
+  return `${prefix}${worst.backup.mins}m`;
+}
+
+/** Render coloured replacement line pills (or neutral Walk/Cycle/Drive pill). */
+function ReplacementPills({
+  lines,
+}: {
+  readonly lines: readonly ReplacementLine[];
+}) {
+  return (
+    <span className="mv-pills">
+      {lines.map(({ key, label, colour }) => (
+        <span
+          key={key}
+          className={
+            colour ? "mv-line-pill" : "mv-line-pill mv-line-pill--neutral"
+          }
+          style={colour ? { backgroundColor: colour } : undefined}
+        >
+          {label}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 /** Lead with what another way costs, then the rest in smaller text. */
 function describeCost({
@@ -74,10 +168,27 @@ function Backup({
 }) {
   const { without, backup } = loss;
   const [cost, rest] = describeCost(loss);
+  const replacements = extractReplacementLines(backup);
+  const severity = getBackupSeverity(loss);
   const row = (
     <>
-      <div>
-        <Heading className="backup__title">{capitalise(without)}</Heading>
+      <div className="backup__head">
+        <span className="backup__title-row">
+          <span
+            className={`mv-dot mv-dot--backup-${severity}`}
+            data-backup-severity={severity}
+            aria-hidden="true"
+          />
+          <Heading className="backup__title">{capitalise(without)}</Heading>
+        </span>
+        {replacements.length > 0 && (
+          <span className="backup__via">
+            <span className="mv-arrow" aria-hidden="true">
+              {"\u2192"}
+            </span>
+            <ReplacementPills lines={replacements} />
+          </span>
+        )}
         <LiveBadges view={view} loss={loss} />
       </div>
       <span className="sr-only">: </span>
@@ -225,15 +336,63 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
   ]
     .filter(Boolean)
     .join(" ");
+  const severity = getBackupSeverity(worst);
+  const replacements = extractReplacementLines(worst?.backup);
+  const extraDetail =
+    worst && worst.backup?.mins !== null
+      ? worst.longerMins === undefined
+        ? worst.change
+        : worst.drive || ""
+      : "";
+  const summaryContent = !worst ? (
+    <span className="mv-status-row">
+      <span
+        className="mv-dot mv-dot--backup-good"
+        data-backup-severity="good"
+        aria-hidden="true"
+      />
+      <span className="mv-status-row__text">
+        Another way takes about as long
+      </span>
+    </span>
+  ) : worst.backup!.mins === null ? (
+    <span className="mv-status-row">
+      <span
+        className={`mv-dot mv-dot--backup-${severity}`}
+        data-backup-severity={severity}
+        aria-hidden="true"
+      />
+      <span className="mv-status-row__text">
+        {`${worst.workplace}${capitalise(worst.without)} \u2192 ${worst.time}`}
+      </span>
+    </span>
+  ) : (
+    <span className="mv-backup-summary">
+      <span
+        className={`mv-dot mv-dot--backup-${severity}`}
+        data-backup-severity={severity}
+        aria-hidden="true"
+      />
+      <span className="mv-backup-summary__prefix">
+        {`${worst.workplace}${capitalise(worst.without)}`}
+      </span>
+      <span className="mv-arrow" aria-hidden="true">
+        {"\u2192"}
+      </span>
+      <ReplacementPills lines={replacements} />
+      {extraDetail && (
+        <span className="mv-backup-summary__note">
+          {`\u00b7 ${extraDetail}`}
+        </span>
+      )}
+    </span>
+  );
   return {
     key,
     title: TITLE,
     isSecondary: true,
-    line: !worst
-      ? "Another way takes about as long"
-      : worst.backup!.mins === null
-        ? `${worst.workplace}${worst.time} ${worst.without}`
-        : `${worst.workplace}${capitalise(worst.without)}: ${[worst.time.toLowerCase(), worst.change].filter(Boolean).join(", ")}`,
+    summaryContent,
+    value: formatBackupSummaryValue(worst),
     note,
     content: drawWays(losses),
   };

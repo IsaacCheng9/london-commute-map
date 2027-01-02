@@ -326,6 +326,10 @@ describe("station access mode and max access time app wiring", () => {
     const line = () =>
       document.querySelector('#inspector-card [data-section="backups"] .fold__line')
         ?.textContent;
+    const summaryValue = () =>
+      document.querySelector(
+        '#inspector-card [data-section="backups"] > summary > .fold__value',
+      )?.textContent;
     const asked = () =>
       backupRequests.map((one) => (one.type === "BACKUPS" ? one.h3Index : "drop"));
     /** Explain the next area, with rides to ask about. */
@@ -358,14 +362,15 @@ describe("station access mode and max access time app wiring", () => {
       expect(asked()).toEqual([h3Index]);
       expect(line()).toBe("Loading\u2026");
       await sendBackups(38);
-      expect(line()).toBe("Without the Victoria line: 38 min, 11 longer");
+      expect(line()).toBe("Without the Victoria line\u2192Victoria");
+      expect(summaryValue()).toBe("38m (+11m)");
 
       // Opening it again asks nothing new, not even its details.
       el(".inspector-card__close").click();
       clickMap();
       expect(requests.some((req) => req.type === "EXPLAIN_HEX")).toBe(false);
       expect(asked()).toEqual([h3Index]);
-      expect(line()).toContain("38 min");
+      expect(summaryValue()).toContain("38m");
 
       setClickedH3Index(secondH3Index);
       clickMap();
@@ -389,7 +394,7 @@ describe("station access mode and max access time app wiring", () => {
       await sendBackups(99, 0);
       expect(line()).toBe("Loading\u2026");
       await sendBackups(38);
-      expect(line()).toContain("38 min");
+      expect(summaryValue()).toContain("38m");
 
       // Another kind of day can show another route.
       el(".horizon-pill").click();
@@ -412,7 +417,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(line()).toBe("Loading\u2026");
       expect(asked()).toEqual([h3Index, h3Index]);
       await sendBackups(41);
-      expect(line()).toContain("41 min");
+      expect(summaryValue()).toContain("41m");
 
       await reply({ type: "BUSES_READY", available: true });
       await route("wasm", [h3Index, secondH3Index]);
@@ -434,7 +439,7 @@ describe("station access mode and max access time app wiring", () => {
       await answerRides();
       expect(asked()).toEqual([h3Index, "drop", h3Index]);
       await sendBackups(38);
-      expect(line()).toContain("38 min");
+      expect(summaryValue()).toContain("38m");
     });
 
     it("says so after a failure, and asks nothing without a ride or for the demo", async () => {

@@ -25,12 +25,211 @@ import {
   getStepDurationMins,
   listSteps,
   nameRoute,
+  shortLineName,
   shouldShowDurationBar,
   type Step,
   type WalkStep,
 } from "./journeyText";
 import { getLineColour } from "./lineColour";
 import { TrainFacts } from "./trainFacts";
+
+type SummaryMetaItem =
+  | {
+      readonly kind: "access";
+      readonly verb: "walk" | "cycle" | "drive";
+      readonly mins: number;
+    }
+  | {
+      readonly kind: "transit";
+      readonly label: string;
+      readonly mins: number;
+      readonly colour: string;
+    };
+
+/** Build compact walk/access and transit pill items for a collapsed journey. */
+function buildJourneyMetaItems(steps: readonly Step[]): SummaryMetaItem[] {
+  const items: SummaryMetaItem[] = [];
+  for (const step of steps) {
+    const mins = getStepDurationMins(step);
+    if (mins <= 0) continue;
+    if ("label" in step) {
+      const verb = step.label.startsWith("Cycle ")
+        ? "cycle"
+        : step.label.startsWith("Drive ")
+          ? "drive"
+          : "walk";
+      const prev = items.at(-1);
+      if (prev && prev.kind === "access" && prev.verb === verb) {
+        items[items.length - 1] = { ...prev, mins: prev.mins + mins };
+      } else {
+        items.push({ kind: "access", verb, mins });
+      }
+      continue;
+    }
+    if (step.mode !== undefined) {
+      items.push({
+        kind: "transit",
+        label: shortLineName(step.mode, step.routeName),
+        mins,
+        colour: getLineColour(step.mode, step.routeName),
+      });
+    } else {
+      const prev = items.at(-1);
+      if (prev && prev.kind === "access" && prev.verb === "walk") {
+        items[items.length - 1] = { ...prev, mins: prev.mins + mins };
+      } else {
+        items.push({ kind: "access", verb: "walk", mins });
+      }
+    }
+  }
+  return items;
+}
+
+/** Sum the step minutes for one workplace journey when steps exist. */
+function sumStepMins(steps: readonly Step[]): number {
+  return steps.reduce((sum, step) => sum + Math.max(0, getStepDurationMins(step)), 0);
+}
+
+/** Draw the compact 6px proportional coloured route strip for a collapsed journey. */
+function CompactRouteStrip({ steps }: { readonly steps: readonly Step[] }) {
+  const segments = steps.flatMap((step, index) => {
+    const mins = getStepDurationMins(step);
+    if (mins <= 0) return [];
+    const isTransit = !("label" in step) && step.mode !== undefined;
+    const colour = isTransit
+      ? getLineColour(step.mode, step.routeName)
+      : undefined;
+    const name = "label" in step
+      ? step.label
+      : step.mode !== undefined
+        ? shortLineName(step.mode, step.routeName)
+        : nameRoute(step.routeName)[0];
+    return [
+      {
+        key: index,
+        mins,
+        isTransit,
+        colour,
+        title: `${name}: ${mins} min`,
+      },
+    ];
+  });
+  if (segments.length === 0) return null;
+  return (
+    <span className="mv-route-strip" aria-hidden="true">
+      {segments.map(({ key, mins, isTransit, colour, title }) => (
+        <span
+          key={key}
+          className={classNames(
+            "mv-route-strip__seg",
+            !isTransit && "mv-route-strip__seg--walk",
+          )}
+          style={
+            colour
+              ? { flexGrow: mins, backgroundColor: colour }
+              : { flexGrow: mins }
+          }
+          title={title}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** Render inline walk durations and official coloured line pills. */
+function JourneyMetaRow({
+  items,
+  fallback,
+}: {
+  readonly items: readonly SummaryMetaItem[];
+  readonly fallback: string;
+}) {
+  if (items.length === 0) {
+    return <span className="mv-journey-meta__text">{fallback}</span>;
+  }
+  return (
+    <span className="mv-journey-meta">
+      {items.map((item, index) =>
+        item.kind === "transit" ? (
+          <span
+            key={index}
+            className="mv-line-pill"
+            style={{ backgroundColor: item.colour }}
+          >
+            {`${item.label} ${item.mins}m`}
+          </span>
+        ) : (
+          <span key={index} className="mv-journey-meta__walk">
+            {`${item.mins}m ${item.verb}`}
+          </span>
+        ),
+      )}
+    </span>
+  );
+}
+
+/** Build the collapsed summary content for single or dual-workplace journeys. */
+function buildJourneySummaryContent(
+  first: Journey,
+  second: Journey | undefined,
+  homebound: boolean,
+) {
+  const stepsA = listSteps(first, homebound);
+  const hasTransitA = first.legs.some((leg) => leg.mode !== undefined);
+  if (!second) {
+    if (!hasTransitA || !shouldShowDurationBar(stepsA)) return undefined;
+    const items = buildJourneyMetaItems(stepsA);
+    return (
+      <span className="mv-journey-summary">
+        <CompactRouteStrip steps={stepsA} />
+        <JourneyMetaRow
+          items={items}
+          fallback={describeRoute(first, homebound)}
+        />
+      </span>
+    );
+  }
+  const stepsB = listSteps(second, homebound);
+  const hasTransitB = second.legs.some((leg) => leg.mode !== undefined);
+  if (
+    (!hasTransitA && !hasTransitB) ||
+    (stepsA.length === 0 && stepsB.length === 0)
+  ) {
+    return undefined;
+  }
+  const totalA = sumStepMins(stepsA);
+  const totalB = sumStepMins(stepsB);
+  const primarySteps =
+    hasTransitA && (!hasTransitB || totalA >= totalB) ? stepsA : stepsB;
+  const rows: readonly [string, Journey, readonly Step[], boolean][] = [
+    ["A", first, stepsA, hasTransitA],
+    ["B", second, stepsB, hasTransitB],
+  ];
+  return (
+    <span className="mv-journey-summary mv-journey-summary--dual">
+      {shouldShowDurationBar(primarySteps) && (
+        <CompactRouteStrip steps={primarySteps} />
+      )}
+      <span className="mv-journey-dual">
+        {rows.map(([tag, journey, steps, hasTransit]) => (
+          <span key={tag} className="mv-journey-dual__row">
+            <span className="mv-journey-dual__tag">{`${tag}:`}</span>
+            {hasTransit ? (
+              <JourneyMetaRow
+                items={buildJourneyMetaItems(steps)}
+                fallback={describeRoute(journey, homebound)}
+              />
+            ) : (
+              <span className="mv-journey-meta__walk">
+                {describeRoute(journey, homebound)}
+              </span>
+            )}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
 
 /** Draw a compact proportional duration bar above the step timeline. */
 function DurationBar({ steps }: { readonly steps: readonly Step[] }) {
@@ -395,6 +594,9 @@ export function getJourneySection(view: AreaDetailsView): Section {
   const modes = legs.flatMap(({ mode }) => mode ?? []);
   const lineA = describeRoute(first, homebound);
   const isDisrupted = legs.some((leg) => findDisruption(leg, view.lineStatuses));
+  const summaryContent = buildJourneySummaryContent(first, second, homebound);
+  const journeyTotal =
+    !second && details.scheduledMins !== null ? `${details.scheduledMins}m` : "";
   return {
     key,
     title,
@@ -402,8 +604,9 @@ export function getJourneySection(view: AreaDetailsView): Section {
     line: second
       ? `A: ${lineA} \u00b7 B: ${describeRoute(second, homebound)}`
       : lineA,
+    summaryContent,
     // Say so even while the journey is closed.
-    value: isDisrupted ? "Disrupted now" : "",
+    value: isDisrupted ? "Disrupted now" : journeyTotal,
     isWarning: isDisrupted,
     note: lineNote(modes),
     // Keep a line for how often trains run until that is known.

@@ -52,6 +52,18 @@ export function nameRoute(
   return [line.replace(/^Bus /, ""), towards];
 }
 
+/** Return a concise line or operator label for compact coloured route pills. */
+export function shortLineName(mode: TransitMode, routeName: string): string {
+  const service = nameService(routeName);
+  if (mode === "bus") {
+    return /^Bus\b/i.test(service) ? service : `Bus ${service}`;
+  }
+  if (mode === "tube" || mode === "elizabeth" || mode === "overground") {
+    return service.replace(/ line$/i, "");
+  }
+  return service;
+}
+
 /** Name a stop with what runs there, but without a line that it repeats. */
 function nameStop(stop: string): string {
   const [place, service] = splitStop(stop);
