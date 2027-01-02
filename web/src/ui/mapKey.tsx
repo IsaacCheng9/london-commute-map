@@ -300,16 +300,9 @@ function Key({
               fill={BLANK_FILL}
             />
           )}
-          {missing && (
-            <Swatch
-              className="legend-key--context"
-              label={missing[0]}
-              fill={missing[1]}
-            />
-          )}
+          {missing && <Swatch label={missing[0]} fill={missing[1]} />}
           {isOutlined && (
             <Swatch
-              className="legend-key--context"
               label="Fits"
               isScale
               fill={{
@@ -321,7 +314,6 @@ function Key({
           )}
           {hasOutside && (
             <Swatch
-              className="legend-key--context"
               label="Outside your limits"
               isScale
               // Match OUTSIDE_OPACITY, but with an edge that shows.

@@ -409,21 +409,6 @@ it("keeps switcher and inline controls in one dock row, adding a sub-row only fo
   expect(top.classList.contains("map-key__top--schools")).toBe(false);
 });
 
-it("marks contextual limit and missing swatches for inline separation", () => {
-  const { root, show } = mount();
-  const contextLabels = () =>
-    [...root.querySelectorAll(".legend-key--context")].map(
-      (node) => node.textContent,
-    );
-  expect(contextLabels()).toEqual([]);
-  show({ overlayMode: "rent" }, { hasOutside: true, isOutlined: true });
-  expect(contextLabels()).toEqual([
-    "No rent figure",
-    "Fits",
-    "Outside your limits",
-  ]);
-});
-
 it("says how to open an area until someone has, even on a later visit", () => {
   const { show, text, el } = mount();
   expect(text(".map-key__line")).toBe(HINT);
@@ -636,7 +621,7 @@ it("keeps compact map key layout, zoom wrapping, touch targets, and landscape gr
 
   // Keep wrapped inline controls right-aligned and avoid dangling dividers.
   expect(mapKeyCss).toMatch(/\.map-key__row \{[^}]*margin-left: auto;/);
-  expect(mapKeyCss).not.toMatch(/\.legend-key--context[^}]*border-left:/);
+  expect(mapKeyCss).not.toMatch(/\.legend-key[^}]*border-left:/);
 
   // Preserve >= 32px touch targets on phones and coarse-pointer tablets.
   const touchBlock = mapKeyCss.slice(
@@ -665,7 +650,9 @@ it("keeps compact map key layout, zoom wrapping, touch targets, and landscape gr
   ];
   expect(mobileControlRules.length).toBeGreaterThan(0);
   for (const [, , body] of mobileControlRules) {
-    expect(body).not.toMatch(/(?:min-height|height|width):\s*(?:[12]\d|\d)px/);
+    expect(body).not.toMatch(
+      /(?:min-height|height|width):\s*(?:3[01]|[12]?\d)px/,
+    );
   }
 
   // Keep the landscape-phone grid rule in statusPills.css targeting .map-key__scale.
