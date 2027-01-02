@@ -6,6 +6,8 @@ publish.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+# No doc-tests exist yet; re-enable if doc examples are added.
+doctest = false
 
 [dependencies]
 js-sys = "0.3"

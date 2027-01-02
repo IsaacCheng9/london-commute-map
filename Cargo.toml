@@ -32,3 +32,6 @@ cast_sign_loss = "allow"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+[profile.test]
+opt-level = 1

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[lib]
+# No doc-tests exist yet; re-enable if doc examples are added.
+doctest = false
+
 [features]
 default = []
 parallel = ["dep:rayon"]
