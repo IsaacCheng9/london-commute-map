@@ -609,7 +609,7 @@
     gap: 2px 16px;
   }
 
-  .map-key > :is(.legend-bar, .legend-labels, .legend-keys) {
+  .map-key > .map-key__scale {
     grid-column: 2;
   }
 

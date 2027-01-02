@@ -373,12 +373,40 @@ it("says it is updating until the map shows the new one", () => {
 });
 
 it("changes the kind of day from the menu", () => {
-  const { onDay, el } = mount();
+  const { onDay, show, el } = mount();
   const day = el<HTMLSelectElement>(DAY);
+  const label = () => day.previousElementSibling!.textContent;
+  expect([...day.options].map((option) => option.text)).toEqual([
+    "Scheduled (no delays)",
+    "Typical day",
+    "Bad day",
+  ]);
   expect(day.value).toBe("p90");
+  expect(label()).toBe("Bad day");
   day.value = "scheduled";
   day.dispatchEvent(new Event("change", { bubbles: true }));
   expect(onDay).toHaveBeenCalledWith("scheduled");
+  show({ mode: "p50" });
+  expect(label()).toBe("Typical");
+  show({ mode: "scheduled" });
+  expect(label()).toBe("Scheduled");
+});
+
+it("keeps switcher and inline controls in one dock row, adding a sub-row only for schools", () => {
+  const { show, el } = mount();
+  const top = el(".map-key__top");
+  expect(top.contains(el(".map-key__colours"))).toBe(true);
+  expect(top.contains(el(".map-key__row"))).toBe(true);
+  expect(top.contains(el(".figure-info"))).toBe(true);
+  expect(top.classList.contains("map-key__top--schools")).toBe(false);
+  expect(el(".map-key__scale").contains(el(".legend-bar"))).toBe(true);
+  expect(el(".map-key__scale").contains(el(".legend-labels"))).toBe(true);
+  expect(el(".map-key__scale").contains(el(".legend-keys"))).toBe(true);
+
+  show({ overlayMode: "schools" });
+  expect(top.classList.contains("map-key__top--schools")).toBe(true);
+  show({ overlayMode: "rent" });
+  expect(top.classList.contains("map-key__top--schools")).toBe(false);
 });
 
 it("says how to open an area until someone has, even on a later visit", () => {
@@ -557,4 +585,82 @@ it("says that times may change until the buses are in them", () => {
   expect(words()).toBe("Updating\u2026");
   show({ busTimes: "failed" });
   expect(words()).toBe("No homes or station nearby");
+});
+
+it("keeps compact map key layout, zoom wrapping, touch targets, and landscape grid invariants", async () => {
+  const nodePathModule = "node:path";
+  const nodeUrlModule = "node:url";
+  const { dirname, resolve } = (await import(nodePathModule)) as {
+    dirname(path: string): string;
+    resolve(...segments: string[]): string;
+  };
+  const { fileURLToPath } = (await import(nodeUrlModule)) as {
+    fileURLToPath(url: string): string;
+  };
+  const mapKeyCss = (
+    await readStylesCss(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../src/ui/mapKey.css"),
+    )
+  ).replace(/\s+/g, " ");
+  const stylesCss = (await readStylesCss()).replace(/\s+/g, " ");
+
+  // Keep the heading accessible to screen readers without taking a visual row.
+  expect(mapKeyCss).toMatch(
+    /\.map-key__title \{[^}]*position: absolute;[^}]*width: 1px;[^}]*height: 1px;[^}]*overflow: hidden;[^}]*clip-path: inset\(50%\);/,
+  );
+
+  // Allow the colour switcher to wrap cleanly at 125%-150% text zoom.
+  const coloursRule = mapKeyCss.match(
+    /\.map-key__top > \.map-key__colours \{[^}]*\}/,
+  )?.[0];
+  expect(coloursRule).toBeDefined();
+  expect(coloursRule).not.toContain("flex-wrap: nowrap");
+  expect(coloursRule).toContain("flex-wrap: wrap;");
+  expect(coloursRule).toContain("flex: 1 0 auto;");
+  expect(coloursRule).toContain("max-width: 100%;");
+
+  // Keep wrapped inline controls right-aligned and avoid dangling dividers.
+  expect(mapKeyCss).toMatch(/\.map-key__row \{[^}]*margin-left: auto;/);
+  expect(mapKeyCss).not.toMatch(/\.legend-key[^}]*border-left:/);
+
+  // Preserve >= 32px touch targets on phones and coarse-pointer tablets.
+  const touchBlock = mapKeyCss.slice(
+    mapKeyCss.indexOf(
+      "@media (max-width: 768px), (hover: none) and (pointer: coarse) {",
+    ),
+    mapKeyCss.indexOf("@media (max-width: 768px) {"),
+  );
+  expect(touchBlock).toMatch(
+    /\.map-key__colours \.segmented-control__btn \{[^}]*min-height: 32px;/,
+  );
+  expect(touchBlock).toMatch(
+    /\.map-key__row > \.label-menu:not\(\[hidden\]\)[^}]*min-height: 32px;/,
+  );
+  expect(touchBlock).toMatch(
+    /\.map-key \.figure-info:not\(\[hidden\]\) \{[^}]*width: 32px;[^}]*height: 32px;/,
+  );
+  const mobileBlock = mapKeyCss.slice(
+    mapKeyCss.indexOf("@media (max-width: 768px) {"),
+    mapKeyCss.indexOf("@media (max-width: 375px) {"),
+  );
+  const mobileControlRules = [
+    ...mobileBlock.matchAll(
+      /([^{}]*(?:segmented-control__btn|label-menu|figure-info|map-key__row)[^{}]*)\{([^}]*)\}/g,
+    ),
+  ];
+  expect(mobileControlRules.length).toBeGreaterThan(0);
+  for (const [, , body] of mobileControlRules) {
+    expect(body).not.toMatch(
+      /(?:min-height|height|width):\s*(?:3[01]|[12]?\d)px/,
+    );
+  }
+
+  // Keep the landscape-phone grid rule in statusPills.css targeting .map-key__scale.
+  expect(stylesCss).toMatch(
+    /@media \(max-width: 768px\) and \(max-height: 500px\) \{[\s\S]*\.map-key > \.map-key__scale \{ grid-column: 2; \}/,
+  );
+  expect(stylesCss).not.toContain(
+    ".map-key > :is(.legend-bar, .legend-labels, .legend-keys)",
+  );
+  expect(mapKeyCss).not.toContain(".map-key > .map-key__scale");
 });
