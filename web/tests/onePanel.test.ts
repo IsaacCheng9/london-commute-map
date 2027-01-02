@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import peopleFile from "../src/app/people.json?raw";
 import { FLATS_STORAGE_KEY } from "../src/state/flats";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
@@ -1661,6 +1660,23 @@ it("adds who lives nearby to the expanded Top areas once the file arrives", asyn
   await settle();
   const row = () => texts(`${TOP} [data-metric="people-others"] > td`);
   expect(row()).toEqual([]);
+  const nodeFsModule = "node:fs";
+  const nodePathModule = "node:path";
+  const nodeUrlModule = "node:url";
+  const [{ readFileSync }, { dirname, resolve }, { fileURLToPath }] =
+    await Promise.all([
+      import(nodeFsModule) as Promise<{ readFileSync(path: string): Uint8Array }>,
+      import(nodePathModule) as Promise<{
+        dirname(path: string): string;
+        resolve(...segments: string[]): string;
+      }>,
+      import(nodeUrlModule) as Promise<{ fileURLToPath(url: string): string }>,
+    ]);
+  const peopleFile = new Uint8Array(
+    readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../src/app/people.bin"),
+    ),
+  );
   send(new Response(peopleFile));
   await vi.waitFor(() => expect(row()).toHaveLength(5));
   expect(row().some((text) => /\d+%/.test(text))).toBe(true);

@@ -5,11 +5,13 @@ summary instead of rebuilding it each week. See `Who Lives Nearby` in the README
 """
 
 import argparse
+import gzip
 import io
-import json
 import re
+import struct
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Collection, Mapping, Sequence
 from itertools import accumulate, pairwise
 from pathlib import Path
@@ -22,7 +24,27 @@ from h3.api import basic_int as h3_int
 from commute_etl.map_area import MAP_CENTRE, MAP_RADIUS_M
 from commute_etl.neighbourhood import read_neighbourhood_bin
 
-PEOPLE_PATH = Path(__file__).parents[3] / "web/src/app/people.json"
+PEOPLE_PATH = Path(__file__).parents[3] / "web/src/app/people.bin"
+PEOPLE_BIN_MAGIC = b"LCMO"
+PEOPLE_BIN_VERSION = 1
+PEOPLE_BIN_FLAGS = 0
+_GZIP_MAGIC = b"\x1f\x8b"
+_MAX_PEOPLE_BYTES = 16 * 1024 * 1024
+PEOPLE_KEYS: tuple[str, ...] = (
+    "under15",
+    "twenties",
+    "thirtiesForties",
+    "over65",
+    "medianAge",
+    "children",
+    "privateRent",
+)
+_NUM_TENTHS = 9
+_MISSING_VALUE = 0xFF
+_MAX_VALUE = 100
+_MAX_AREA_KEY = 0xFFFFFFFFF
+# Magic, version, flags, area count, base key, and 7 x 9 tenths bytes.
+_PEOPLE_HEADER_STRUCT = struct.Struct("<4sHHIQ63s")
 _TABLE_URL = "https://www.nomisweb.co.uk/output/census/2021/census2021-{}.zip"
 # Streets on the map end 10 km past its last station, so no area is further.
 _RADIUS_KM = MAP_RADIUS_M / 1000 + 10
@@ -193,11 +215,9 @@ def summarise(
         map_areas: Cells on the live map, which the comparisons cover.
 
     Returns:
-        Contents of `people.json`.
+        Summary mapping ready for `encode_people_bin`.
     """
-    figures: dict[str, list[int | None]] = {
-        key: [] for key in (*_AGE_GROUPS, "medianAge", "children", "privateRent")
-    }
+    figures: dict[str, list[int | None]] = {key: [] for key in PEOPLE_KEYS}
     nearby = {
         near
         for cell in ages.keys() | children.keys()
@@ -241,6 +261,255 @@ def summarise(
     return {"areas": gaps, "figures": summary}
 
 
+def _is_int(value: object) -> bool:
+    """Return True for plain integers, rejecting booleans."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _encode_uleb128(value: int, out: bytearray) -> None:
+    """Append one non-negative integer in ULEB128 varint encoding."""
+    while value >= 0x80:
+        out.append((value & 0x7F) | 0x80)
+        value >>= 7
+    out.append(value)
+
+
+def encode_people_bin(summary: Mapping[str, Any]) -> bytes:
+    """Encode a people summary into the compact LCMO v1 binary format.
+
+    Args:
+        summary: Mapping with `areas` (first 36-bit key then positive gaps)
+            and `figures` keyed by `PEOPLE_KEYS`.
+
+    Returns:
+        Encoded LCMO v1 bytes.
+
+    Raises:
+        ValueError: If keys, counts, or figure values violate format bounds.
+    """
+    areas = summary["areas"]
+    figures = summary["figures"]
+    if not isinstance(areas, Sequence) or isinstance(areas, (str, bytes)):
+        raise ValueError("people.bin areas must be a sequence of integers")
+    if not isinstance(figures, Mapping):
+        raise ValueError("people.bin figures must be a mapping")
+    if set(figures.keys()) != set(PEOPLE_KEYS):
+        raise ValueError(
+            f"people.bin figures keys must match {PEOPLE_KEYS}, "
+            f"got {tuple(figures.keys())}"
+        )
+
+    num_areas = len(areas)
+    if num_areas > 0xFFFFFFFF:
+        raise ValueError(f"people.bin area count exceeds u32: {num_areas}")
+
+    if num_areas == 0:
+        base_key = 0
+        gaps: list[int] = []
+    else:
+        base_key = areas[0]
+        if not _is_int(base_key) or not (0 <= base_key <= _MAX_AREA_KEY):
+            raise ValueError(f"Invalid people.bin base key: {base_key!r}")
+        running_key = base_key
+        gaps = []
+        for gap in areas[1:]:
+            if not _is_int(gap) or gap <= 0:
+                raise ValueError(
+                    f"people.bin area gaps must be positive ints, got {gap!r}"
+                )
+            running_key += gap
+            if running_key > _MAX_AREA_KEY:
+                raise ValueError(
+                    f"people.bin area key exceeds 36-bit range: {running_key}"
+                )
+            gaps.append(gap)
+
+    tenths_bytes = bytearray()
+    columns: list[bytes] = []
+    for key in PEOPLE_KEYS:
+        entry = figures[key]
+        tenths = entry["tenths"]
+        values = entry["values"]
+        if len(tenths) != _NUM_TENTHS:
+            raise ValueError(f"people.bin {key} must have {_NUM_TENTHS} tenths")
+        for tenth in tenths:
+            if not _is_int(tenth) or not (0 <= tenth <= _MAX_VALUE):
+                raise ValueError(f"Invalid people.bin tenth for {key}: {tenth!r}")
+            tenths_bytes.append(tenth)
+        if len(values) != num_areas:
+            raise ValueError(
+                f"people.bin {key} has {len(values)} values, expected {num_areas}"
+            )
+        column = bytearray(num_areas)
+        for index, value in enumerate(values):
+            if value is None:
+                column[index] = _MISSING_VALUE
+            elif _is_int(value) and 0 <= value <= _MAX_VALUE:
+                column[index] = value
+            else:
+                raise ValueError(f"Invalid people.bin value for {key}: {value!r}")
+        columns.append(bytes(column))
+
+    out = bytearray(
+        _PEOPLE_HEADER_STRUCT.pack(
+            PEOPLE_BIN_MAGIC,
+            PEOPLE_BIN_VERSION,
+            PEOPLE_BIN_FLAGS,
+            num_areas,
+            base_key,
+            bytes(tenths_bytes),
+        )
+    )
+    for gap in gaps:
+        _encode_uleb128(gap, out)
+    for column in columns:
+        out.extend(column)
+    return bytes(out)
+
+
+def write_people_bin(path: Path, summary: Mapping[str, Any]) -> int:
+    """Encode and write a people summary to `path` as gzipped LCMO v1 binary.
+
+    Args:
+        path: Output file path.
+        summary: Summary mapping produced by `summarise`.
+
+    Returns:
+        Number of gzipped bytes written.
+    """
+    # Compress on disk because Cloudflare Pages serves .bin uncompressed.
+    encoded = gzip.compress(encode_people_bin(summary), compresslevel=9, mtime=0)
+    path.write_bytes(encoded)
+    return len(encoded)
+
+
+def _decompress_people_bin(data: bytes) -> bytes:
+    """Decompress gzipped `people.bin` bytes with a size cap."""
+    try:
+        inflater = zlib.decompressobj(wbits=31)
+        raw = inflater.decompress(data, _MAX_PEOPLE_BYTES)
+        if not inflater.eof or inflater.unused_data:
+            raise ValueError(
+                "people.bin gzip payload is truncated, too large, or has trailing bytes"
+            )
+        return raw
+    except zlib.error as exc:
+        raise ValueError(f"Malformed gzip people.bin data: {exc}") from exc
+
+
+def decode_people_bin(data: bytes | bytearray | memoryview) -> dict[str, Any]:
+    """Decode and validate an LCMO v1 `people.bin` payload.
+
+    Args:
+        data: Raw LCMO v1 binary bytes.
+
+    Returns:
+        Decoded summary mapping with `areas` and `figures`.
+
+    Raises:
+        ValueError: If the header, varints, length, or values are invalid.
+    """
+    raw = data if isinstance(data, (bytes, bytearray)) else bytes(data)
+    if len(raw) < _PEOPLE_HEADER_STRUCT.size:
+        raise ValueError("Truncated people.bin header")
+
+    magic, version, flags, num_areas, base_key, tenths_raw = (
+        _PEOPLE_HEADER_STRUCT.unpack_from(raw, 0)
+    )
+    if magic != PEOPLE_BIN_MAGIC:
+        raise ValueError(f"Invalid people.bin magic: {magic!r}")
+    if version != PEOPLE_BIN_VERSION:
+        raise ValueError(f"Unsupported people.bin version: {version}")
+    if flags != PEOPLE_BIN_FLAGS:
+        raise ValueError(f"Unsupported people.bin flags: {flags}")
+    if base_key > _MAX_AREA_KEY:
+        raise ValueError(f"people.bin base key exceeds 36-bit range: {base_key}")
+    if num_areas == 0 and base_key != 0:
+        raise ValueError(f"Empty people.bin must have zero base key, got {base_key}")
+
+    min_bytes = (
+        _PEOPLE_HEADER_STRUCT.size
+        + (num_areas - 1 if num_areas > 0 else 0)
+        + len(PEOPLE_KEYS) * num_areas
+    )
+    if len(raw) < min_bytes:
+        raise ValueError("Truncated people.bin payload")
+
+    for tenth in tenths_raw:
+        if tenth > _MAX_VALUE:
+            raise ValueError(f"Invalid people.bin tenth value: {tenth}")
+
+    areas: list[int] = [base_key] if num_areas else []
+    running_key = base_key
+    offset = _PEOPLE_HEADER_STRUCT.size
+    for _ in range(max(0, num_areas - 1)):
+        gap = 0
+        shift = 0
+        while True:
+            if offset >= len(raw):
+                raise ValueError("Truncated people.bin area gaps")
+            byte = raw[offset]
+            offset += 1
+            if shift == 35 and byte > 0x01:
+                raise ValueError("people.bin area gap overflows 36-bit key")
+            gap |= (byte & 0x7F) << shift
+            if (byte & 0x80) == 0:
+                break
+            shift += 7
+        if gap == 0:
+            raise ValueError("people.bin area keys must be strictly ascending")
+        running_key += gap
+        if running_key > _MAX_AREA_KEY:
+            raise ValueError(f"people.bin area key exceeds 36-bit range: {running_key}")
+        areas.append(gap)
+
+    expected_value_bytes = len(PEOPLE_KEYS) * num_areas
+    remaining = len(raw) - offset
+    if remaining < expected_value_bytes:
+        raise ValueError("Truncated people.bin figure columns")
+    if remaining > expected_value_bytes:
+        raise ValueError(
+            f"Unexpected trailing bytes in people.bin: "
+            f"{remaining - expected_value_bytes}"
+        )
+
+    figures: dict[str, dict[str, list[int] | list[int | None]]] = {}
+    for col_index, key in enumerate(PEOPLE_KEYS):
+        col_bytes = raw[offset : offset + num_areas]
+        offset += num_areas
+        values: list[int | None] = []
+        for byte in col_bytes:
+            if byte == _MISSING_VALUE:
+                values.append(None)
+            elif byte <= _MAX_VALUE:
+                values.append(byte)
+            else:
+                raise ValueError(f"Invalid people.bin figure value for {key}: {byte}")
+        tenths_start = col_index * _NUM_TENTHS
+        tenths = list(tenths_raw[tenths_start : tenths_start + _NUM_TENTHS])
+        figures[key] = {"tenths": tenths, "values": values}
+
+    return {"areas": areas, "figures": figures}
+
+
+def read_people_bin(path: Path) -> dict[str, Any]:
+    """Read and decode a gzipped or raw LCMO v1 `people.bin` file from disk.
+
+    Args:
+        path: Path to `people.bin`.
+
+    Returns:
+        Decoded summary mapping with `areas` and `figures`.
+
+    Raises:
+        ValueError: If the gzip wrapper or LCMO v1 payload is invalid.
+    """
+    raw = path.read_bytes()
+    if raw.startswith(_GZIP_MAGIC):
+        raw = _decompress_people_bin(raw)
+    return decode_people_bin(raw)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Download the Census tables and rewrite the map's file of who lives where."""
     parser = argparse.ArgumentParser(description=main.__doc__)
@@ -268,8 +537,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         *(count_by_cell(table, homes) for table in (ages, children, renting)),
         map_areas=map_areas,
     )
-    args.out.write_text(json.dumps(summary, separators=(",", ":")) + "\n")
-    print(f"Wrote {args.out.stat().st_size:,} bytes to {args.out}")
+    size = write_people_bin(args.out, summary)
+    print(f"Wrote {size:,} bytes to {args.out}")
 
 
 if __name__ == "__main__":

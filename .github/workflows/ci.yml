@@ -11,7 +11,7 @@ on:
       - "recorder/**"
       - "scripts/**"
       - "engine/router-core/tests/golden/**"
-      - "web/src/app/people.json"
+      - "web/src/app/people.bin"
       - "web/src/ui/crowding.json"
       - "web/src/worker/thames.json"
       # Prices typed in by hand, which must say when to check them again.
@@ -31,7 +31,7 @@ on:
       - "recorder/**"
       - "scripts/**"
       - "engine/router-core/tests/golden/**"
-      - "web/src/app/people.json"
+      - "web/src/app/people.bin"
       - "web/src/ui/crowding.json"
       - "web/src/worker/thames.json"
       # Prices typed in by hand, which must say when to check them again.

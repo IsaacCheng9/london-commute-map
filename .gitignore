@@ -242,5 +242,6 @@ data/
 *.parquet
 *.bin
 !engine/router-core/tests/golden/*.bin
+!web/src/app/people.bin
 *.pmtiles
 
