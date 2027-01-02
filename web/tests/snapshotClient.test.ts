@@ -1,5 +1,6 @@
 import { latLngToCell } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
+import publicHeaders from "../public/_headers?raw";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
   CRIME_FLAG_HIGH_FOOTFALL,
@@ -3464,5 +3465,14 @@ describe("snapshotClient immutable snapshot directories", () => {
     expect(fallbackBus.walks.header.numEdges).toBe(2);
     expect(pruned.requestedUrls).toContain(`${pinnedDir}/timetable_buses.bin`);
     expect(pruned.requestedUrls).toContain(`${latest}/timetable_buses.bin`);
+  });
+
+  it("configures must-revalidate on entry HTML routes in public/_headers", () => {
+    expect(publicHeaders).toMatch(
+      /^\/\n\s+Cache-Control: public, max-age=300, must-revalidate$/m,
+    );
+    expect(publicHeaders).toMatch(
+      /^\/index\.html\n\s+Cache-Control: public, max-age=300, must-revalidate$/m,
+    );
   });
 });

@@ -5,11 +5,15 @@
   Permissions-Policy: geolocation=(), microphone=(), camera=()
 
 # Short cache for the HTML entry point so deploys propagate quickly.
+# Cloudflare Pages sends no ETag or Last-Modified for the entry HTML, so a
+# 304 revalidation isn't yet possible; must-revalidate at least stops the
+# browser using an expired copy without asking, and makes revisits cheap the
+# day Pages does add a validator. no-cache would re-download every visit.
 /
-  Cache-Control: public, max-age=300
+  Cache-Control: public, max-age=300, must-revalidate
 
 /index.html
-  Cache-Control: public, max-age=300
+  Cache-Control: public, max-age=300, must-revalidate
 
 # Content-hashed Vite bundles are immutable.
 /assets/*
