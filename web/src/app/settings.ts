@@ -5,6 +5,7 @@ import type { CommuteMapController } from "../map/mapController";
 import { createInitialAppState, type AppState } from "../state/appState";
 import { addQuickTripPlaces } from "../state/quickTripPlaces";
 import { parseUrlState, serializeUrlState } from "../state/urlState";
+import { withOfficeWalk } from "../ui/officeWalk";
 import type { SavedSearch } from "../ui/savedSearches";
 import type { TravelOptions } from "../ui/travelMenus";
 import {
@@ -13,7 +14,12 @@ import {
   type SchoolKey,
 } from "../worker/types";
 import { withoutMissingFigures } from "./missingFigures";
-import { state, stopRemembering, type SetState } from "./store";
+import {
+  state,
+  stopRemembering,
+  withoutAdopting,
+  type SetState,
+} from "./store";
 import { isMobileViewport } from "./viewport";
 
 export interface SettingsNeeds {
@@ -41,7 +47,10 @@ export interface SettingsNeeds {
   readonly updateDetails: (only: "mode" | "school" | "travel") => void;
   readonly toggleMobileFiltersSheet: () => void;
   readonly clearOldTotalsSoon: () => void;
+  readonly showHome: () => void;
+  readonly refreshHome: () => Promise<void>;
   readonly refreshControlPanel: () => void;
+  readonly refreshOpenInspector: () => void;
   readonly refreshVisualLayers: () => void;
   readonly refreshTotals: () => Promise<void>;
   readonly recomputeIsochrone: (options?: {
@@ -67,7 +76,10 @@ export function createSettings({
   updateDetails,
   toggleMobileFiltersSheet,
   clearOldTotalsSoon,
+  showHome,
+  refreshHome,
   refreshControlPanel,
+  refreshOpenInspector,
   refreshVisualLayers,
   refreshTotals,
   recomputeIsochrone,
@@ -242,9 +254,113 @@ export function createSettings({
     else refreshVisualLayers();
   }
 
+  /**
+   * Reset only the filter fields represented by active chips while preserving
+   * Workplace A, area selection, comparison, overlay, ranking, and lastSearch.
+   */
+  function resetFilters(): void {
+    const defaults = createInitialAppState();
+    const hadWalkA = (state.pinA.officeWalkMins ?? 0) > 0;
+    const hadCouple = state.coupleMode;
+    const dropBActive = state.interactionMode === "drop_b";
+    const modeChanged = state.mode !== defaults.mode;
+    const tripChanged = state.trip !== defaults.trip;
+    const morningChanged =
+      state.morningArriveMins !== defaults.morningArriveMins;
+    const eveningChanged =
+      state.eveningDepartMins !== defaults.eveningDepartMins;
+    const accessChanged = state.accessMode !== defaults.accessMode;
+    const maxAccessChanged = state.maxAccessMins !== defaults.maxAccessMins;
+    const walkSpeedChanged = state.walkSpeed !== defaults.walkSpeed;
+    const maxChangesChanged = state.maxChanges !== defaults.maxChanges;
+    const busesChanged =
+      state.hasBuses && state.includeBuses !== defaults.includeBuses;
+    const highSpeedChanged =
+      state.hasHighSpeed &&
+      state.includeHighSpeed !== defaults.includeHighSpeed;
+    const transitLinesChanged =
+      state.showTransitLines !== defaults.showTransitLines;
+    const parkingChanged = state.parkingGbp !== defaults.parkingGbp;
+    const rentBedroomsChanged = state.rentBedrooms !== defaults.rentBedrooms;
+    const needsHomeRefresh = busesChanged && !state.busesReady;
+    const resetHomeOffMap =
+      needsHomeRefresh && state.homeDetails === "off-map";
+
+    const needsRoute =
+      hadCouple ||
+      hadWalkA ||
+      tripChanged ||
+      morningChanged ||
+      eveningChanged ||
+      accessChanged ||
+      maxAccessChanged ||
+      walkSpeedChanged ||
+      maxChangesChanged ||
+      (busesChanged && state.busesReady) ||
+      highSpeedChanged;
+    const needsRecompute = needsRoute || modeChanged;
+
+    const patch: Partial<AppState> = {
+      mode: defaults.mode,
+      trip: defaults.trip,
+      morningArriveMins: defaults.morningArriveMins,
+      eveningDepartMins: defaults.eveningDepartMins,
+      maxCutoffMins: defaults.maxCutoffMins,
+      accessMode: defaults.accessMode,
+      maxAccessMins: defaults.maxAccessMins,
+      drivesFailed: false,
+      walkSpeed: defaults.walkSpeed,
+      maxChanges: defaults.maxChanges,
+      includeBuses: defaults.includeBuses,
+      includeHighSpeed: defaults.includeHighSpeed,
+      showTransitLines: defaults.showTransitLines,
+      maxRentGbp: defaults.maxRentGbp,
+      rentBedrooms: defaults.rentBedrooms,
+      areaLimits: defaults.areaLimits,
+      isTotalBudget: defaults.isTotalBudget,
+      whatMatters: defaults.whatMatters,
+      ...(hadWalkA ? { pinA: withOfficeWalk(state.pinA, "0") } : {}),
+      ...(hadCouple
+        ? { coupleMode: defaults.coupleMode, pinB: defaults.pinB }
+        : {}),
+      ...(hadCouple || dropBActive
+        ? { interactionMode: defaults.interactionMode }
+        : {}),
+      ...(parkingChanged ? { parkingGbp: defaults.parkingGbp } : {}),
+      ...(resetHomeOffMap ? { homeDetails: undefined } : {}),
+    };
+
+    withoutAdopting(() => setState(patch));
+    if (hadCouple || dropBActive) {
+      mapController.setInteractionMode(defaults.interactionMode);
+    }
+    if (transitLinesChanged) {
+      mapController.setTransitLinesVisible(defaults.showTransitLines);
+    }
+    if (modeChanged) updateDetails("mode");
+    if (parkingChanged) updateDetails("travel");
+    if (resetHomeOffMap) showHome();
+
+    if (needsRecompute && isRoutingReady()) {
+      void recomputeIsochrone(
+        !needsRoute && modeChanged
+          ? { silent: hasValidIsochrone() }
+          : undefined,
+      );
+      return;
+    }
+
+    if (parkingChanged) clearOldTotalsSoon();
+    refreshVisualLayers();
+    if (rentBedroomsChanged) refreshOpenInspector();
+    if (needsHomeRefresh) void refreshHome();
+    void refreshTotals();
+  }
+
   return {
     applySavedSearch,
     resetSettings,
+    resetFilters,
     onSchoolChange,
     onTravelChange,
     changeMode,

@@ -10,7 +10,9 @@ const press = (box: ParentNode, name: string) =>
 
 /** Open a workplace's box, adding the second workplace's if it isn't there. */
 function open(slot: "A" | "B"): HTMLElement {
-  if (!workplaceBox(slot)) press(document, "+ Add a second workplace");
+  if (!workplaceBox(slot)) {
+    document.querySelector<HTMLButtonElement>(".work-add")!.click();
+  }
   const input = workplaceBox(slot)!;
   input.click();
   return input.closest(".work-field")!;

@@ -1038,6 +1038,7 @@ function createControlPanelHandlers(
     onToggleMobileSheet: vi.fn(),
     onShare: vi.fn(async () => "copied" as const),
     onReset: vi.fn(),
+    onResetFilters: vi.fn(),
     ...overrides,
   };
 }

@@ -1,5 +1,5 @@
 /** Set the longest commute and the highest rent or total, beside how many areas fit. */
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { NO_TOTALS_TITLE, lacksTotals } from "../../map/areaLimits";
 import {
   MAX_RENT_UNCAPPED_GBP,
@@ -23,7 +23,13 @@ import type { FilterProps, LendingProps } from "./view";
 import { hasRoutingFailed } from "./words";
 
 /** Set the highest rent, or the highest total if the budget covers more. */
-function Budget({ state, handlers }: Pick<FilterProps, "state" | "handlers">) {
+function Budget({
+  state,
+  handlers,
+  bedrooms,
+}: Pick<FilterProps, "state" | "handlers"> & {
+  readonly bedrooms: ReactNode;
+}) {
   const { maxRentGbp, areaLimits, officeDays, railcard, parkingGbp } = state;
   const { maxTotal = MAX_RENT_UNCAPPED_GBP, ...otherLimits } = areaLimits;
   // Keep a link's total limit, but don't offer to change one with no effect.
@@ -38,7 +44,15 @@ function Budget({ state, handlers }: Pick<FilterProps, "state" | "handlers">) {
     <>
       <Slider
         id="rent-slider"
-        label={`Max ${size} Monthly ${isTotal ? "Total" : "Rent"}`}
+        label={
+          <>
+            {"Max "}
+            <span className="budget-slider__size">{`${size} Monthly `}</span>
+            {isTotal ? "Total" : "Rent"}
+          </>
+        }
+        headerSlot={bedrooms}
+        rowClassName="slider-row--budget"
         min={1000}
         max={MAX_RENT_UNCAPPED_GBP}
         step={50}
@@ -114,6 +128,24 @@ function Budget({ state, handlers }: Pick<FilterProps, "state" | "handlers">) {
 /** The limits themselves, which the opening screen asks for too. */
 export function CommuteAndRent({ state, handlers }: FilterProps) {
   const { maxCutoffMins, rentBedrooms } = state;
+  const bedrooms = (
+    <div
+      className="segmented-control segmented-control--bedrooms"
+      role="group"
+      aria-label="Property size for monthly rent"
+    >
+      {RENT_BEDROOM_BANDS.map((band) => (
+        <Choice
+          key={band}
+          className="segmented-control__btn"
+          isChosen={band === rentBedrooms}
+          onClick={() => handlers.onRentBedroomsChange(band)}
+        >
+          {formatRentBedroomShortLabel(band)}
+        </Choice>
+      ))}
+    </div>
+  );
   return (
     <>
       <Slider
@@ -127,23 +159,7 @@ export function CommuteAndRent({ state, handlers }: FilterProps) {
         valueText={`${maxCutoffMins} mins`}
         onMove={handlers.onCutoffChange}
       />
-      <div
-        className="segmented-control segmented-control--bedrooms"
-        role="group"
-        aria-label="Property size for monthly rent"
-      >
-        {RENT_BEDROOM_BANDS.map((band) => (
-          <Choice
-            key={band}
-            className="segmented-control__btn"
-            isChosen={band === rentBedrooms}
-            onClick={() => handlers.onRentBedroomsChange(band)}
-          >
-            {formatRentBedroomShortLabel(band)}
-          </Choice>
-        ))}
-      </div>
-      <Budget state={state} handlers={handlers} />
+      <Budget state={state} handlers={handlers} bedrooms={bedrooms} />
     </>
   );
 }

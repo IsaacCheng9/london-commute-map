@@ -50,6 +50,7 @@ export interface ControlPanelHandlers {
   readonly onToggleMobileSheet: () => void;
   readonly onShare: () => Promise<ShareResult>;
   readonly onReset: () => void;
+  readonly onResetFilters: () => void;
   readonly onSaveSearch?: (name: string) => boolean | void;
   readonly onApplySavedSearch?: (search: SavedSearch) => void;
   readonly onDeleteSavedSearch?: (id: string) => boolean | void;

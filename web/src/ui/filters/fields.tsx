@@ -15,21 +15,26 @@ export function Slider({
   title,
   valueText,
   onMove,
+  headerSlot,
+  rowClassName,
   ...range
 }: Pick<ComponentProps<"input">, "min" | "max" | "step"> & {
   readonly id: string;
-  readonly label: string;
+  readonly label: ReactNode;
   readonly title?: string;
   readonly value: number;
   readonly valueText: string;
+  readonly headerSlot?: ReactNode;
+  readonly rowClassName?: string;
   readonly onMove: (value: number) => void;
 }) {
   return (
     <div className="slider-field">
-      <div className="slider-row">
+      <div className={classNames("slider-row", rowClassName)}>
         <label htmlFor={id} title={title}>
           {label}
         </label>
+        {headerSlot}
         <span className="slider-value">{valueText}</span>
       </div>
       <input

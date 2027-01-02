@@ -45,6 +45,7 @@ function makeHandlers(): ControlPanelHandlers & {
     onToggleMobileSheet: vi.fn(),
     onShare: vi.fn(async () => "copied" as const),
     onReset: vi.fn(),
+    onResetFilters: vi.fn(),
   };
 }
 
@@ -1781,10 +1782,12 @@ describe("ControlPanel settings", () => {
     return { ...ctx, el, type };
   }
 
-  it("offers a second workplace beside the heading, until it has a box", () => {
+  it("offers a compact + 2nd workplace button beside the primary workplace until opened", () => {
     const { el } = mount({});
     const button = el(".work-add");
-    expect(button.previousElementSibling!.textContent).toBe("Where you work");
+    expect(button.textContent).toBe("+ 2nd");
+    expect(button.getAttribute("aria-label")).toBe("Add a second workplace");
+    expect(button.closest(".work-row")?.contains(el(".work-field"))).toBe(true);
     button.click();
     expect(button.isConnected).toBe(false);
     expect(document.activeElement).toBe(el(".work-field--b input"));
