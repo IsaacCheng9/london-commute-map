@@ -62,6 +62,33 @@ const DAYS = [
   ],
 ] as const;
 
+const LIMITATIONS = [
+  [
+    "Timetables, not live conditions:",
+    "Journey times come from published timetables and historical averages, not today's disruption, engineering works, road traffic, or whether a station car park is full.",
+  ],
+  [
+    "Average, independent delays:",
+    "Delays use line or operator averages rather than individual trains, and assume each line or operator fails independently \u2013 a shared junction or signalling fault can disrupt backup routes too, and other lines get busier when one stops.",
+  ],
+  [
+    "Typical streets, not doorsteps:",
+    "Walks, cycles and drives represent a typical street in each small hexagon (about 350 m across) rather than your address, and don't account for hills or step-free access.",
+  ],
+  [
+    "Estimated costs, not live listings:",
+    "Rents are area estimates from official data rather than current listings, exclude utility bills, and travel costs estimate standard fares rather than every season-ticket or split-ticket option.",
+  ],
+  [
+    "Secondary checks use the timetable:",
+    "Backup routes, other arrival times and quick trips show scheduled times without simulated delays.",
+  ],
+  [
+    "Lag and blind spots in local figures:",
+    "Crime is measured per resident (so busy hubs look higher), OpenStreetMap misses some local places, and neighbourhood demographics are from the March 2021 Census.",
+  ],
+] as const;
+
 function HowToUse() {
   return (
     <section>
@@ -102,6 +129,21 @@ function Examples({ onPick }: ExamplesProps) {
         An example replaces your current settings. You can change anything
         afterwards.
       </p>
+    </section>
+  );
+}
+
+function Limitations() {
+  return (
+    <section>
+      <h3>Limitations</h3>
+      <ul>
+        {LIMITATIONS.map(([heading, detail]) => (
+          <li key={heading}>
+            <strong>{heading}</strong> {detail}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -168,12 +210,10 @@ function Sources() {
       <h3>Where the numbers come from</h3>
       <ul>
         <li>
-          <strong>Journey times</strong> are estimates from walking times,
-          simulated delays and published timetables for the Tube, Elizabeth
-          line, Overground, DLR, National Rail, high-speed trains, trams, River
-          Bus and buses. They do not change with today's disruption. If you
-          choose to drive to the station, they leave out road traffic and
-          whether the car park is full.
+          <strong>Journey times</strong> are estimates from walking, cycling or
+          driving times, simulated delays and published timetables for the Tube,
+          Elizabeth line, Overground, DLR, National Rail, high-speed trains,
+          trams, River Bus and buses.
         </li>
         <li>
           <strong>National Rail, Elizabeth line and Overground</strong> times,
@@ -199,13 +239,12 @@ function Sources() {
           may use another station or train.
         </li>
         <li>
-          <strong>Rents</strong> are area estimates from official statistics,
-          not live listings.
+          <strong>Rents</strong> are area estimates from official statistics.
         </li>
         <li>
           <strong>Crime</strong> is police-recorded crime per 1,000 residents.
           It covers offences such as violence, burglary and vehicle crime, but
-          not shoplifting or drugs. Places with many visitors can look worse.
+          not shoplifting or drugs.
         </li>
         <li>
           <strong>
@@ -213,12 +252,10 @@ function Sources() {
               "Parks, green space, shops, gyms, pubs, restaurants and caf\u00e9s"
             }
           </strong>{" "}
-          come from OpenStreetMap, which misses some places. Broadband figures
-          are from Ofcom.
+          come from OpenStreetMap. Broadband figures are from Ofcom.
         </li>
         <li>
-          <strong>Who lives nearby</strong> is from the March 2021 Census, so it
-          may have changed.
+          <strong>Who lives nearby</strong> is from the March 2021 Census.
         </li>
         <li>
           <strong>Coverage varies.</strong> Some transport services and local
@@ -252,6 +289,7 @@ function Guide({ onPick, onClose }: GuideProps) {
           <div>
             <HowToUse />
             <Examples onPick={onPick} />
+            <Limitations />
           </div>
           <div>
             <HowToRead />
