@@ -309,6 +309,17 @@
   font-weight: 700;
 }
 
+/* Match the inner curve of the 1px bordered disclosure box on hover and focus. */
+.opening-screen
+  .opening-screen__more:not([open])
+  > .opening-screen__more-toggle {
+  border-radius: calc(var(--radius-sm) - 1px);
+}
+
+.opening-screen .opening-screen__more[open] > .opening-screen__more-toggle {
+  border-radius: calc(var(--radius-sm) - 1px) calc(var(--radius-sm) - 1px) 0 0;
+}
+
 .app-shell:has(~ .opening-screen)
   :is(.control-panel, .map-key, .mobile-top-chrome) {
   visibility: hidden;

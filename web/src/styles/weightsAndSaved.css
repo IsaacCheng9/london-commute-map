@@ -375,7 +375,7 @@
   min-width: 0;
   padding: 4px 6px;
   border: none;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-sm) - 3px);
   background: transparent;
   color: var(--ink-primary);
   font-weight: 600;
