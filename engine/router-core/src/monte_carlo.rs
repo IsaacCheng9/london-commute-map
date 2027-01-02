@@ -5,8 +5,8 @@
 use rayon::prelude::*;
 
 use crate::raptor::{
-    CHOICE_MINS, DAYS, EachDay, JourneyLeg, LegKind, QueryError, RaptorQuery, RaptorResult, Search,
-    TRIP_CANCELLED, UNREACHABLE, pack_delay, run_raptor,
+    CHOICE_MINS, DAYS, DELAY_NEVER, EachDay, JourneyLeg, LegKind, QueryError, RaptorQuery,
+    RaptorResult, Search, UNREACHABLE, pack_delay, run_raptor,
 };
 use crate::snapshot::{
     DelayTable, MAX_CANCEL_BPS, MAX_WALK_MINS, RentTable, Timetable, TransitMode, WalkTable,
@@ -166,8 +166,9 @@ const DELAY_STEPS: usize = 1024;
 /// with too many bad days and others with too few, and need more days for the
 /// same accuracy.
 struct SpreadDelays {
-    /// Minutes late by trip, then by day.
-    delays: Vec<u16>,
+    /// Pre-packed delay bytes (`0..=MAX_JOURNEY_MINS` or `DELAY_NEVER`) by
+    /// trip, then by day.
+    delays: Vec<u8>,
     num_days: usize,
 }
 
@@ -198,22 +199,23 @@ impl SpreadDelays {
         };
         // The tables take a tenth of a rail search, which may need no days.
         let num_lines = if days == 0 { 0 } else { delays.num_profiles() };
-        let lines: Vec<(Vec<f64>, Vec<u16>)> = (0..num_lines)
+        let lines: Vec<(Vec<f64>, Vec<u8>)> = (0..num_lines)
             .map(|line| {
                 let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(!seed) ^ line as u64);
                 let mut shared = Vec::new();
                 shuffle(&mut rng, DELAY_PROFILE_CORRELATION.sqrt(), &mut shared);
                 let delay_at = |step: usize| {
                     let x = (step as f64 + 0.5) * 8.0 / DELAY_STEPS as f64 - 4.0;
-                    sample_delay_mins(delays.quantiles(line), normal_cdf(x))
+                    pack_delay(sample_delay_mins(delays.quantiles(line), normal_cdf(x)))
                 };
                 (shared, (0..DELAY_STEPS).map(delay_at).collect())
             })
             .collect();
 
         let trips: Vec<usize> = (0..used.len()).filter(|&trip| used[trip]).collect();
-        let mut sampled = vec![0; trips.len() * days];
+        let mut sampled = vec![0u8; trips.len() * days];
         let mut own = Vec::new();
+        let mut cancelled = vec![false; days];
         for (&trip, sampled) in trips.iter().zip(sampled.chunks_mut(days.max(1))) {
             // Trips without a known profile always run on time.
             let line = usize::from(timetable.trip_delay_profile_id[trip]);
@@ -228,12 +230,20 @@ impl SpreadDelays {
             }
             // Cancel as many days as expected, rounded up or down at random.
             // Choose them for each trip, so a line never loses every train.
+            // Track cancelled days separately from DELAY_NEVER so profiles with
+            // delays above MAX_JOURNEY_MINS keep exact draw parity and terminate.
             let share = f64::from(delays.p_cancel_bps[line]) / f64::from(MAX_CANCEL_BPS);
-            let mut left = (share * days as f64 + rng.next_f64()) as usize;
-            while left > 0 {
-                let mins = &mut sampled[usize::from(rng.next_bounded_u16(num_days))];
-                left -= usize::from(*mins != TRIP_CANCELLED);
-                *mins = TRIP_CANCELLED;
+            let mut left = ((share * days as f64 + rng.next_f64()) as usize).min(days);
+            if left > 0 {
+                cancelled.fill(false);
+                while left > 0 {
+                    let day = usize::from(rng.next_bounded_u16(num_days));
+                    if !cancelled[day] {
+                        cancelled[day] = true;
+                        sampled[day] = DELAY_NEVER;
+                        left -= 1;
+                    }
+                }
             }
         }
         Self {
@@ -247,8 +257,12 @@ impl SpreadDelays {
     fn pack_days(&self, first: usize) -> impl ExactSizeIterator<Item = EachDay> + '_ {
         let num_days = self.num_days.max(1);
         self.delays.chunks(num_days).map(move |trip| {
-            let day = |i| trip.get(first + i).copied().unwrap_or(TRIP_CANCELLED);
-            std::array::from_fn(|i| pack_delay(day(i)))
+            let mut out = [DELAY_NEVER; DAYS];
+            if let Some(rest) = trip.get(first..) {
+                let len = rest.len().min(DAYS);
+                out[..len].copy_from_slice(&rest[..len]);
+            }
+            out
         })
     }
 }
@@ -1269,14 +1283,14 @@ pub fn collect_hex_routes(
 #[cfg(test)]
 mod tests {
     use super::{
-        AccessWay, MonteCarloStationResult, SharedHexes, SpreadDelays, normal_cdf,
-        project_monte_carlo_by_ways, project_monte_carlo_table_into,
-        project_monte_carlo_to_hexes_with_max_walk, project_to_hexes_by_ways,
-        project_to_hexes_with_max_walk,
+        AccessWay, DELAY_PROFILE_CORRELATION, DELAY_STEPS, MonteCarloStationResult, SharedHexes,
+        SpreadDelays, Xoshiro256StarStar, normal_cdf, normal_quantile, project_monte_carlo_by_ways,
+        project_monte_carlo_table_into, project_monte_carlo_to_hexes_with_max_walk,
+        project_to_hexes_by_ways, project_to_hexes_with_max_walk, sample_delay_mins, splitmix64,
     };
     use crate::fixtures::build_london_validation_fixture;
-    use crate::raptor::{TRIP_CANCELLED, UNREACHABLE};
-    use crate::snapshot::WalkTable;
+    use crate::raptor::{DAYS, DELAY_NEVER, EachDay, TRIP_CANCELLED, UNREACHABLE, pack_delay};
+    use crate::snapshot::{MAX_CANCEL_BPS, WalkTable};
 
     fn build_walk_table(hex_h3_indices: Vec<u64>, station_edges: &[&[(u16, u8)]]) -> WalkTable {
         let mut station_edge_offsets = Vec::with_capacity(station_edges.len() + 1);
@@ -1403,7 +1417,16 @@ mod tests {
         assert!(used.iter().filter(|&&used| used).count() >= 10);
         let worst_days = |seed| {
             let spread = SpreadDelays::new(timetable, &delays, &used, 100, seed);
-            let total = |day| spread.delays.iter().skip(day).step_by(100).sum::<u16>();
+            let total = |day| {
+                spread
+                    .delays
+                    .iter()
+                    .skip(day)
+                    .step_by(100)
+                    .copied()
+                    .map(u16::from)
+                    .sum::<u16>()
+            };
             let mut days: Vec<usize> = (0..100).collect();
             days.sort_by_key(|&day| std::cmp::Reverse(total(day)));
             days.truncate(10);
@@ -1425,7 +1448,7 @@ mod tests {
         let used = vec![true; timetable.num_trips()];
         let cancelled = |seed| {
             let spread = SpreadDelays::new(timetable, &delays, &used, 50, seed);
-            let days = spread.delays.iter().map(|&mins| mins == TRIP_CANCELLED);
+            let days = spread.delays.iter().map(|&mins| mins == DELAY_NEVER);
             days.collect::<Vec<_>>()
         };
         let days = cancelled(42);
@@ -1434,6 +1457,101 @@ mod tests {
         assert!((average - 0.75).abs() < 0.1, "{average} days a trip");
         // Trips follow the seed too, not only the lines they run on.
         assert_ne!(days, cancelled(43));
+    }
+
+    #[test]
+    fn spread_delays_prepacked_u8_matches_u16_reference_and_clamps_extreme_delays() {
+        let fixture = build_london_validation_fixture();
+        let timetable = &fixture.timetable;
+        let mut delays = fixture.delays.clone();
+        // Mix normal quantiles, exact 240-min boundary (14_400 s), above-240-min
+        // quantiles (clamped to DELAY_NEVER), and 100% cancellation.
+        delays.delay_quantiles_s[0..9]
+            .copy_from_slice(&[-60, 0, 120, 600, 3_600, 14_400, 14_460, 20_000, 30_000]);
+        delays.p_cancel_bps[0] = 5_000;
+        delays.delay_quantiles_s[9..18].fill(20_000);
+        delays.p_cancel_bps[1] = MAX_CANCEL_BPS;
+
+        let used: Vec<bool> = (0..timetable.num_trips()).map(|t| t % 2 == 0).collect();
+        let used_trips: Vec<usize> = (0..used.len()).filter(|&t| used[t]).collect();
+        let num_days = 100u16;
+        let days = usize::from(num_days);
+        let seed = 99u64;
+
+        let spread = SpreadDelays::new(timetable, &delays, &used, num_days, seed);
+        assert_eq!(
+            std::mem::size_of_val(spread.delays.as_slice()),
+            used_trips.len() * days
+        );
+
+        // Reference u16 sampling followed by pack_delay matches SpreadDelays bit-for-bit.
+        let normals: Vec<f64> = (0..days)
+            .map(|day| normal_quantile((day as f64 + 0.5) / days as f64))
+            .collect();
+        let mut order: Vec<u16> = Vec::with_capacity(days);
+        let mut shuffle = |rng: &mut Xoshiro256StarStar, weight: f64, out: &mut Vec<f64>| {
+            order.clear();
+            order.extend(0..num_days);
+            for i in (1..days).rev() {
+                order.swap(i, rng.next_bounded_u16(i as u16 + 1).into());
+            }
+            out.clear();
+            out.extend(order.iter().map(|&i| weight * normals[usize::from(i)]));
+        };
+        let lines: Vec<(Vec<f64>, Vec<u16>)> = (0..delays.num_profiles())
+            .map(|line| {
+                let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(!seed) ^ line as u64);
+                let mut shared = Vec::new();
+                shuffle(&mut rng, DELAY_PROFILE_CORRELATION.sqrt(), &mut shared);
+                let delay_at = |step: usize| {
+                    let x = (step as f64 + 0.5) * 8.0 / DELAY_STEPS as f64 - 4.0;
+                    sample_delay_mins(delays.quantiles(line), normal_cdf(x))
+                };
+                (shared, (0..DELAY_STEPS).map(delay_at).collect())
+            })
+            .collect();
+        let mut ref_u16 = vec![0u16; used_trips.len() * days];
+        let mut own = Vec::new();
+        for (&trip, sampled) in used_trips.iter().zip(ref_u16.chunks_mut(days)) {
+            let line = usize::from(timetable.trip_delay_profile_id[trip]);
+            let Some((shared, delay_at)) = lines.get(line) else {
+                continue;
+            };
+            let mut rng = Xoshiro256StarStar::seed_from_u64(splitmix64(seed) ^ trip as u64);
+            shuffle(&mut rng, (1.0 - DELAY_PROFILE_CORRELATION).sqrt(), &mut own);
+            for ((mins, shared), own) in sampled.iter_mut().zip(shared).zip(&own) {
+                let step = (shared + own + 4.0) * (DELAY_STEPS as f64 / 8.0);
+                *mins = delay_at[(step as usize).min(DELAY_STEPS - 1)];
+            }
+            let share = f64::from(delays.p_cancel_bps[line]) / f64::from(MAX_CANCEL_BPS);
+            let mut left = ((share * days as f64 + rng.next_f64()) as usize).min(days);
+            while left > 0 {
+                let mins = &mut sampled[usize::from(rng.next_bounded_u16(num_days))];
+                left -= usize::from(*mins != TRIP_CANCELLED);
+                *mins = TRIP_CANCELLED;
+            }
+        }
+        let expected_bytes: Vec<u8> = ref_u16.iter().copied().map(pack_delay).collect();
+        assert_eq!(spread.delays, expected_bytes);
+
+        // Verify pack_days across full, partial, and out-of-range windows.
+        for first in [0usize, DAYS, days] {
+            let actual: Vec<EachDay> = spread.pack_days(first).collect();
+            let expected: Vec<EachDay> = ref_u16
+                .chunks(days)
+                .map(|trip| {
+                    std::array::from_fn(|i| {
+                        pack_delay(trip.get(first + i).copied().unwrap_or(TRIP_CANCELLED))
+                    })
+                })
+                .collect();
+            assert_eq!(actual, expected, "pack_days mismatch at first={first}");
+        }
+
+        // Verify zero-day construction does not allocate or panic.
+        let empty = SpreadDelays::new(timetable, &delays, &used, 0, seed);
+        assert_eq!(empty.delays, Vec::<u8>::new());
+        assert_eq!(empty.pack_days(0).count(), 0);
     }
 
     #[test]

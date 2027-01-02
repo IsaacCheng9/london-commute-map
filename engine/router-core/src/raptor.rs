@@ -32,7 +32,7 @@ use std::ops::{BitAnd, BitOr, Not};
 use crate::snapshot::{
     DelayTable, MAX_STOP_TIME_MINS, NOT_SERVED, SnapshotError, Timetable, TransitMode,
 };
-pub(crate) use days::{DAYS, EachDay, pack_delay};
+pub(crate) use days::{DAYS, EachDay, NEVER as DELAY_NEVER, pack_delay};
 
 /// Sentinel duration or timestamp indicating a stop or hex is unreachable.
 pub const UNREACHABLE: u16 = u16::MAX;
