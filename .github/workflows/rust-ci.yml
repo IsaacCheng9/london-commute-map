@@ -1,8 +1,19 @@
 name: Rust CI
 
-# Pull requests check the code as merged, so don't check it again on main.
+# Run on pull requests and on pushes to main so post-merge integration breaks
+# are caught even when individual pull requests pass in isolation.
 on:
   pull_request:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/**
+      - engine/**
+      - "!engine/**/*.md"
+      - .github/workflows/rust-ci.yml
+  push:
     branches: [main]
     paths:
       - Cargo.toml
@@ -27,6 +38,7 @@ env:
 jobs:
   rust:
     name: Rust checks and WASM build
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'bump:') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

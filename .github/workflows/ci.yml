@@ -1,8 +1,28 @@
 name: CI
 
-# Pull requests check the code as merged, so don't check it again on main.
+# Run on pull requests and on pushes to main so post-merge integration breaks
+# are caught even when individual pull requests pass in isolation.
 on:
   pull_request:
+    branches: [main]
+    # The pipeline's tests read the files outside etl/ and scripts/.
+    paths:
+      - "etl/**"
+      - "recorder/**"
+      - "scripts/**"
+      - "engine/router-core/tests/golden/**"
+      - "web/src/app/people.json"
+      - "web/src/ui/crowding.json"
+      # Prices typed in by hand, which must say when to check them again.
+      - "web/src/ui/fareZones.ts"
+      - "web/src/ui/monthlyCost.ts"
+      - "web/src/ui/nationalRailFares.ts"
+      - "web/src/ui/outerFares.ts"
+      - "web/src/ui/railcard.ts"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/snapshot-refresh.yml"
+      - "!**/*.md"
+  push:
     branches: [main]
     # The pipeline's tests read the files outside etl/ and scripts/.
     paths:
@@ -36,6 +56,7 @@ env:
 jobs:
   etl:
     name: ETL checks
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'bump:') }}
     runs-on: ubuntu-latest
     defaults:
       run:
