@@ -307,7 +307,7 @@ trait Labels: Copy + PartialEq {
         &mut self,
         riding: Self,
         ride: impl Fn() -> Ride,
-        rides: &mut Vec<Ride>,
+        rides: &mut RideArena,
     ) -> (bool, bool);
 }
 
@@ -362,7 +362,7 @@ macro_rules! day_labels {
                 &mut self,
                 riding: Self,
                 _: impl Fn() -> Ride,
-                _: &mut Vec<Ride>,
+                _: &mut RideArena,
             ) -> (bool, bool) {
                 let is_sooner = !riding.at_least(*self);
                 *self = self.or(is_sooner, riding);
@@ -497,18 +497,18 @@ impl<const N: usize> Labels for [Planned; N] {
         &mut self,
         riding: Self,
         ride: impl Fn() -> Ride,
-        rides: &mut Vec<Ride>,
+        rides: &mut RideArena,
     ) -> (bool, bool) {
         let mut falls = (false, false);
         for (i, (old, new)) in self.iter_mut().zip(riding).enumerate() {
             if new.arrive() < old.arrive() {
                 // Leave out the stop, which alighting fills in.
-                *old = Planned::new(new.arrive(), 0, rides.len() as u32);
-                rides.push(Ride {
+                let id = rides.push(Ride {
                     next: new.ride(),
                     alight: new.alight(),
                     ..ride()
                 });
+                *old = Planned::new(new.arrive(), 0, id);
                 falls = (true, falls.1 || i + 1 < N);
             }
         }
@@ -518,9 +518,114 @@ impl<const N: usize> Labels for [Planned; N] {
 
 const NO_RIDE: u32 = u32::MAX;
 /// Marks a queued walk between rides, which is ready for a ride of either kind.
-const WALK: u16 = 2;
+const WALK: u8 = 2;
 /// Marks a queued walk that people can also start (or end) their journey with.
-const FIRST_WALK: u16 = 3;
+const FIRST_WALK: u8 = 3;
+
+/// Number of rides in one 64 KiB arena chunk (`4096 * 16 B = 64 KiB`).
+const RIDE_CHUNK_SHIFT: usize = 12;
+const RIDE_CHUNK_LEN: usize = 1 << RIDE_CHUNK_SHIFT;
+const RIDE_CHUNK_MASK: usize = RIDE_CHUNK_LEN - 1;
+/// Entries per 8 KiB chunk in [`DueBuckets`] (`1024 * 8 B = 8 KiB`).
+const DUE_CHUNK_LEN: usize = 1024;
+/// Cap recycled chunks in [`DueBuckets`] at 32 KiB so post-peak capacity
+/// returns to the allocator without causing per-minute doubling churn.
+const MAX_POOLED_DUE_CHUNKS: usize = 4;
+/// Cap retained `kept` buffers in [`Search::sweep`] at 8 KiB per minute bucket
+/// so post-peak spikes return to the allocator without per-minute churn.
+const MAX_POOLED_KEPT_BUCKET_BYTES: usize = 8 * 1024;
+
+const _: () = assert!(std::mem::size_of::<Due>() * DUE_CHUNK_LEN == 8 * 1024);
+
+/// Chunked minute wheel for queued label updates that keeps one active 8 KiB
+/// chunk per bucket and frees overflow spikes through a small recycled pool.
+#[derive(Debug)]
+struct DueBuckets {
+    active: Vec<Vec<Due>>,
+    full: Vec<Vec<Vec<Due>>>,
+    pool: Vec<Vec<Due>>,
+    chunk_len: usize,
+}
+
+impl DueBuckets {
+    fn new(minutes: usize, chunk_len: usize) -> Self {
+        Self {
+            active: (0..minutes).map(|_| Vec::new()).collect(),
+            full: (0..minutes).map(|_| Vec::new()).collect(),
+            pool: Vec::new(),
+            chunk_len,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, bucket: usize, due: Due) {
+        let chunk = &mut self.active[bucket];
+        if chunk.len() < chunk.capacity() {
+            chunk.push(due);
+        } else {
+            self.push_cold(bucket, due);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_cold(&mut self, bucket: usize, due: Due) {
+        let mut fresh = self
+            .pool
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(self.chunk_len));
+        fresh.push(due);
+        let prev = std::mem::replace(&mut self.active[bucket], fresh);
+        if !prev.is_empty() {
+            self.full[bucket].push(prev);
+        }
+    }
+
+    #[inline]
+    fn drain_bucket(&mut self, bucket: usize, mut f: impl FnMut(&[Due])) {
+        let full = &mut self.full[bucket];
+        if !full.is_empty() {
+            for mut chunk in std::mem::take(full) {
+                f(&chunk);
+                chunk.clear();
+                self.recycle(chunk);
+            }
+        }
+        let active = &mut self.active[bucket];
+        if !active.is_empty() {
+            f(active);
+            active.clear();
+        }
+    }
+
+    #[inline]
+    fn recycle(&mut self, chunk: Vec<Due>) {
+        if chunk.capacity() > 0 && self.pool.len() < MAX_POOLED_DUE_CHUNKS {
+            self.pool.push(chunk);
+        }
+    }
+}
+
+/// Queued label update for `stop`, pointing to `kept[bucket][label]`.
+#[derive(Debug, Clone, Copy)]
+struct Due {
+    stop: u16,
+    slot: u8,
+    bucket: u8,
+    label: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<Due>() == 8);
+
+/// Subtract `delta` from `bucket` modulo `minutes`, where `delta < minutes`.
+#[inline]
+pub(super) const fn sub_mod(bucket: usize, delta: usize, minutes: usize) -> usize {
+    if bucket >= delta {
+        bucket - delta
+    } else {
+        bucket + minutes - delta
+    }
+}
 
 /// How soon a stop reaches the workplace in the current minute, by rail (0) or
 /// by bus or boat (1).
@@ -553,31 +658,91 @@ struct Pass<L> {
     stops: Vec<StopLabels<L>>,
     /// How soon each trip reaches the workplace for people already on it.
     riding: Vec<L>,
-    /// Labels that start to apply in a later step, by minute. The longest walk
-    /// or change sets its length, so that the minutes never overlap.
-    due: Vec<Vec<(u16, u16, L)>>,
 }
 
 impl<L: Labels> Pass<L> {
-    fn new(timetable: &Timetable) -> Self {
-        let walks = timetable.transfer_walk_mins.iter().copied();
-        let longest = u16::from(walks.max().unwrap_or(0)).max(SAME_STOP_BUS_TRANSFER_MINS);
+    const fn new() -> Self {
         Self {
             stops: Vec::new(),
             riding: Vec::new(),
-            due: vec![Vec::new(); usize::from(longest) + 1],
         }
     }
 }
 
 /// One ride of a planned journey, on the search's clock.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Ride {
     trip: u32,
     next: u32,
     board: u16,
     alight: u16,
     leave: u16,
+}
+
+const _: () = assert!(std::mem::size_of::<Ride>() * RIDE_CHUNK_LEN == 64 * 1024);
+
+/// Append-only arena storing rides in fixed 64 KiB chunks so growth never
+/// reallocates earlier buffers.
+#[derive(Debug, Default)]
+struct RideArena {
+    full: Vec<Vec<Ride>>,
+    current: Vec<Ride>,
+    len: usize,
+}
+
+impl RideArena {
+    const fn new() -> Self {
+        Self {
+            full: Vec::new(),
+            current: Vec::new(),
+            len: 0,
+        }
+    }
+
+    #[inline]
+    const fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    fn push(&mut self, ride: Ride) -> u32 {
+        let id = self.len as u32;
+        self.len += 1;
+        if self.current.len() < self.current.capacity().min(RIDE_CHUNK_LEN) {
+            self.current.push(ride);
+        } else {
+            self.push_cold(ride);
+        }
+        id
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_cold(&mut self, ride: Ride) {
+        let mut fresh = Vec::with_capacity(RIDE_CHUNK_LEN);
+        fresh.push(ride);
+        let prev = std::mem::replace(&mut self.current, fresh);
+        if !prev.is_empty() {
+            self.full.push(prev);
+        }
+    }
+}
+
+impl std::ops::Index<usize> for RideArena {
+    type Output = Ride;
+
+    #[inline]
+    fn index(&self, index: usize) -> &Self::Output {
+        let chunk = index >> RIDE_CHUNK_SHIFT;
+        let offset = index & RIDE_CHUNK_MASK;
+        match chunk.cmp(&self.full.len()) {
+            std::cmp::Ordering::Less => &self.full[chunk][offset],
+            std::cmp::Ordering::Equal => &self.current[offset],
+            std::cmp::Ordering::Greater => {
+                panic!("ride index {index} out of bounds (len = {})", self.len)
+            }
+        }
+    }
 }
 
 /// A journey chosen for one stop, on the search's clock.
@@ -609,7 +774,9 @@ pub(crate) struct Search<'a> {
     /// the kind of walk and its minutes. The first list says where each stop's
     /// start.
     walk_starts: Vec<u32>,
-    walks: Vec<(u16, u16, u8)>,
+    walks: Vec<(u16, u8, u8)>,
+    longest: Vec<u8>,
+    max_walk: u8,
     calls: Vec<Call>,
     runs: Vec<Run>,
     /// Planned minutes on the search's clock.
@@ -657,6 +824,8 @@ impl<'a> Search<'a> {
             kinds: vec![[false; 2]; num_stops],
             walk_starts: Vec::new(),
             walks: Vec::new(),
+            longest: Vec::new(),
+            max_walk: 0,
             calls: Vec::new(),
             runs: Vec::new(),
             leave: vec![UNREACHABLE; num_stops],
@@ -705,8 +874,8 @@ impl<'a> Search<'a> {
         let first = goal.saturating_sub(MAX_JOURNEY_MINS);
         let mut search = Self::new(timetable, query, first, goal + spare);
         let steps = search.sort_calls();
-        let mut pass = Pass::<[Planned; N]>::new(timetable);
-        let mut rides = Vec::new();
+        let mut pass = Pass::<[Planned; N]>::new();
+        let mut rides = RideArena::new();
         let earliest = choice_mins.map_or(goal + 1, |mins| goal.saturating_sub(mins));
         // Put the shortest journey first. One that arrives before `earliest`
         // must save time even after a wait until then, or people who could
@@ -747,15 +916,22 @@ impl<'a> Search<'a> {
             .collect();
         let ends: Vec<u16> = (0..=search.limit).map(rank_end).collect();
         // The last minute to leave each stop and arrive by the chosen time.
-        let mut latest = vec![0; num_stops];
+        let mut latest = if has_days {
+            vec![0; num_stops]
+        } else {
+            Vec::new()
+        };
         search.offer_journeys(&steps, &mut pass, &mut rides, &ends, |stop, new| {
             let stop = usize::from(stop);
-            latest[stop] = new.leave.max(latest[stop]);
+            if has_days {
+                latest[stop] = new.leave.max(latest[stop]);
+            }
             let old = &mut choices[stop];
             if old.as_ref().is_none_or(|old| rank(&new) < rank(old)) {
                 *old = Some(new);
             }
         });
+        drop(ends);
 
         let mut result = RaptorResult {
             mode: query.mode,
@@ -780,6 +956,9 @@ impl<'a> Search<'a> {
             };
             result.first_rides[stop] = result.keep_rides(&rides, &mut moved, choice.ride);
         }
+        drop(moved);
+        drop(rides);
+        drop(choices);
         result.rides.shrink_to_fit();
         if has_days {
             // Count walks from a stop too, or late trains to it are left out.
@@ -791,10 +970,11 @@ impl<'a> Search<'a> {
                 }
             }
             search.open = if N == RIDES {
-                Open::AnyRides(search.keep_useful_calls(&steps, &pass, &latest))
+                Open::AnyRides(search.keep_useful_calls(steps, pass, &latest))
             } else {
-                Open::UpTo(N, search.keep_useful_calls(&steps, &pass, &latest))
+                Open::UpTo(N, search.keep_useful_calls(steps, pass, &latest))
             };
+            drop(latest);
             search.list_walks();
             if !to_work {
                 search.limit = goal;
@@ -809,7 +989,7 @@ impl<'a> Search<'a> {
         &self,
         steps: &[Step],
         pass: &mut Pass<[Planned; N]>,
-        rides: &mut Vec<Ride>,
+        rides: &mut RideArena,
         ends: &[u16],
         mut offer: impl FnMut(u16, Choice),
     ) {
@@ -836,18 +1016,30 @@ impl<'a> Search<'a> {
     /// starts or gets off.
     fn list_walks(&mut self) {
         self.walks.clear();
-        self.walk_starts = vec![0];
+        self.walk_starts.clear();
+        self.walk_starts.reserve(self.kinds.len() + 1);
+        self.walk_starts.push(0);
+        let min_wait = SAME_STOP_BUS_TRANSFER_MINS as u8;
+        self.longest.clear();
+        self.longest.reserve(self.kinds.len());
+        let mut max_walk = min_wait;
         for stop in 0..self.kinds.len() as u16 {
             let (peers, walks) = self.walks_to(stop);
+            let mut stop_longest = min_wait;
             for (&peer, &walk) in peers.iter().zip(walks) {
                 if can_walk_on(self.timetable, peer, stop) {
                     self.walks.push((peer, FIRST_WALK, walk));
+                    stop_longest = stop_longest.max(walk);
                 } else if self.kinds[usize::from(peer)] != [false; 2] {
                     self.walks.push((peer, WALK, walk));
+                    stop_longest = stop_longest.max(walk);
                 }
             }
+            self.longest.push(stop_longest);
+            max_walk = max_walk.max(stop_longest);
             self.walk_starts.push(self.walks.len() as u32);
         }
+        self.max_walk = max_walk;
     }
 
     /// Return the stops with a walk to `stop`, in the direction of the search.
@@ -863,10 +1055,11 @@ impl<'a> Search<'a> {
     fn useful_routes(&self, rides: usize) -> Vec<usize> {
         let to_work = self.mode == QueryMode::ArriveBy;
         let mut can_finish: Vec<bool> = self.finish.iter().map(|&at| at != UNREACHABLE).collect();
+        let mut reached = can_finish.clone();
         let mut boarded = vec![false; can_finish.len()];
         let mut is_useful = vec![false; self.timetable.num_routes()];
         for _ in 0..rides {
-            let mut reached = can_finish.clone();
+            reached.copy_from_slice(&can_finish);
             for (route, is_useful) in is_useful.iter_mut().enumerate() {
                 let stops = self.timetable.stops_of_route(route);
                 let can_finish = |&stop: &u16| can_finish[usize::from(stop)];
@@ -888,7 +1081,7 @@ impl<'a> Search<'a> {
                     }
                 }
             }
-            can_finish = reached;
+            std::mem::swap(&mut can_finish, &mut reached);
         }
         (0..is_useful.len())
             .filter(|&route| is_useful[route])
@@ -930,9 +1123,12 @@ impl<'a> Search<'a> {
                         } else {
                             MIRROR.saturating_sub(time_mins)
                         };
-                        let finish = self.finish[usize::from(stops[pos])] != UNREACHABLE;
-                        let finish = if finish { FINISH } else { 0 };
                         if (self.first..=self.limit).contains(&at) {
+                            let finish = if self.finish[usize::from(stops[pos])] == UNREACHABLE {
+                                0
+                            } else {
+                                FINISH
+                            };
                             self.calls.push(Call {
                                 stop: stops[pos],
                                 at: at | flags | finish,
@@ -971,8 +1167,8 @@ impl<'a> Search<'a> {
     /// could board at each stop.
     fn keep_useful_calls<L: DayLabels, const N: usize>(
         &mut self,
-        steps: &[Step],
-        pass: &Pass<[Planned; N]>,
+        steps: Vec<Step>,
+        pass: Pass<[Planned; N]>,
         latest: &[u16],
     ) -> Vec<L> {
         let to_work = self.mode == QueryMode::ArriveBy;
@@ -988,6 +1184,18 @@ impl<'a> Search<'a> {
                 })
             })
             .collect();
+        // Whether people can change after getting off a trip of each kind.
+        let can_change: Vec<[bool; 2]> = pass
+            .stops
+            .iter()
+            .map(|stop| {
+                [
+                    stop.onward[0].alight(0).arrival() != NEVER,
+                    stop.onward[1].alight(0).arrival() != NEVER,
+                ]
+            })
+            .collect();
+        drop(pass);
 
         let mut open = vec![L::NEVER; self.leave.len()];
         for (stop, &leave) in self.leave.iter().enumerate() {
@@ -1002,13 +1210,10 @@ impl<'a> Search<'a> {
                 *open = open.since(MAX_LATE_HOME_MINS);
             }
         }
-        self.follow(steps, &mut open, &leads, allowed);
+        self.follow(&steps, &mut open, &leads, allowed);
+        drop(steps);
         let spare = if to_work { MAX_CATCH_UP_MINS } else { 0 };
 
-        // Whether people can change after getting off a trip of each kind.
-        let can_change = |stop: usize, kind: u32| {
-            pass.stops[stop].onward[kind as usize].alight(0).arrival() != NEVER
-        };
         let mut kept = 0;
         let mut runs = Vec::with_capacity(self.runs.len());
         self.kinds.fill([false; 2]);
@@ -1024,8 +1229,8 @@ impl<'a> Search<'a> {
                 let can_board = flags & BOARD != 0
                     && (to_work || at <= latest[id] + MAX_CATCH_UP_MINS)
                     && (L::all(at + spare).at_least(open[id]) & leads).is_set().0;
-                let can_alight =
-                    flags & ALIGHT != 0 && (flags & FINISH != 0 || can_change(id, run.kind));
+                let can_alight = flags & ALIGHT != 0
+                    && (flags & FINISH != 0 || can_change[id][run.kind as usize]);
                 // A ride needs somewhere to get off, which comes first here.
                 if !can_alight && (kept == start || !can_board) {
                     continue;
@@ -1162,10 +1367,10 @@ impl<'a> Search<'a> {
         steps: &[Step],
         pass: &mut Pass<L>,
         ends: &[u16],
-        rides: &mut Vec<Ride>,
+        rides: &mut RideArena,
         mut reached: impl FnMut(u16, u16, &L),
     ) {
-        let Pass { stops, riding, due } = pass;
+        let Pass { stops, riding } = pass;
         let never = StopLabels {
             board: [L::NEVER; 2],
             onward: [L::NEVER; 2],
@@ -1173,19 +1378,24 @@ impl<'a> Search<'a> {
         stops.resize(self.finish.len(), never);
         riding.resize(self.runs.len(), L::NEVER);
 
-        let minutes = due.len() as u16;
+        let minutes = usize::from(self.max_walk) + 1;
+        debug_assert!(minutes <= usize::from(u8::MAX) + 1);
+        let mut due = DueBuckets::new(minutes, DUE_CHUNK_LEN);
+        let mut kept: Vec<Vec<L>> = vec![Vec::new(); minutes];
+
         let mut now = self.limit + 1;
+        let mut this_minute = usize::from(now) % minutes;
         for step in steps {
             while now > step.at {
                 now -= 1;
-                settle(
-                    now,
-                    &mut due[usize::from(now % minutes)],
-                    stops,
-                    &mut reached,
-                );
+                this_minute = sub_mod(this_minute, 1, minutes);
+                due.drain_bucket(this_minute, |chunk| {
+                    settle(now, chunk, &kept, stops, &mut reached);
+                });
+                clear_or_drop_kept_bucket(&mut kept[this_minute]);
             }
-            let here = &mut stops[usize::from(step.stop)];
+            let stop_idx = usize::from(step.stop);
+            let here = &mut stops[stop_idx];
             let run = (step.run & RUN) as usize;
             let kind = usize::from(step.run & RUN_SURFACE != 0);
             let riding = &mut riding[run];
@@ -1202,29 +1412,49 @@ impl<'a> Search<'a> {
                 if is_lower {
                     let labels = *board;
                     reached(step.stop, now, &labels);
-                    // This minute's list is done, so round up a walk of no
-                    // minutes. The snapshots have none.
-                    let mut offer = |to: u16, slot: u16, wait: u16| {
-                        match now.checked_sub(wait.max(1)) {
-                            Some(at) if at < self.first => {}
-                            Some(at) if spreads => {
-                                due[usize::from(at % minutes)].push((to, slot, labels));
+                    let start = self.walk_starts[stop_idx] as usize;
+                    let end = self.walk_starts[stop_idx + 1] as usize;
+                    if spreads && now > self.first {
+                        let keep_bucket =
+                            sub_mod(this_minute, usize::from(self.longest[stop_idx]), minutes);
+                        let kept_bucket = &mut kept[keep_bucket];
+                        let label = kept_bucket.len() as u32;
+                        kept_bucket.push(labels);
+                        let bucket = keep_bucket as u8;
+                        // This minute's list is done, so round up a walk of no
+                        // minutes. The snapshots have none.
+                        let mut offer = |to: u16, slot: u8, wait: u16| {
+                            let wait = wait.max(1);
+                            if now >= self.first + wait {
+                                due.push(
+                                    sub_mod(this_minute, usize::from(wait), minutes),
+                                    Due {
+                                        stop: to,
+                                        slot,
+                                        bucket,
+                                        label,
+                                    },
+                                );
                             }
+                        };
+                        for &(peer, slot, walk) in &self.walks[start..end] {
+                            offer(peer, slot, walk.into());
+                        }
+                        let kinds = self.kinds[stop_idx];
+                        if kinds[0] {
+                            offer(step.stop, 0, change_mins(kind == 0));
+                        }
+                        if kinds[1] {
+                            offer(step.stop, 1, SAME_STOP_BUS_TRANSFER_MINS);
+                        }
+                    } else if !spreads {
+                        for &(peer, slot, walk) in &self.walks[start..end] {
                             // Nobody can change here, so only people who set
                             // off nearby can use it.
-                            Some(at) if slot == FIRST_WALK => reached(to, at, &labels),
-                            _ => {}
-                        }
-                    };
-                    let start = self.walk_starts[usize::from(step.stop)] as usize;
-                    let end = self.walk_starts[usize::from(step.stop) + 1] as usize;
-                    for &(peer, slot, walk) in &self.walks[start..end] {
-                        offer(peer, slot, walk.into());
-                    }
-                    if spreads {
-                        let kinds = self.kinds[usize::from(step.stop)];
-                        for (slot, _) in kinds.iter().enumerate().filter(|(_, has)| **has) {
-                            offer(step.stop, slot as u16, change_mins(kind + slot == 0));
+                            let wait = u16::from(walk).max(1);
+                            if slot == FIRST_WALK && now >= self.first + wait {
+                                reached(peer, now - wait, &labels);
+                            }
                         }
                     }
                 }
@@ -1232,7 +1462,7 @@ impl<'a> Search<'a> {
             if step.run & RUN_ALIGHT != 0 {
                 riding.lower(here.onward[kind].alight(step.stop));
                 if step.run & RUN_FINISH != 0 {
-                    let done = now + self.finish[usize::from(step.stop)];
+                    let done = now + self.finish[stop_idx];
                     if let Some(&end) = ends.get(usize::from(done)) {
                         riding.finish(done, end, step.stop);
                     }
@@ -1241,13 +1471,25 @@ impl<'a> Search<'a> {
         }
         while now > self.first {
             now -= 1;
-            settle(
-                now,
-                &mut due[usize::from(now % minutes)],
-                stops,
-                &mut reached,
-            );
+            this_minute = sub_mod(this_minute, 1, minutes);
+            due.drain_bucket(this_minute, |chunk| {
+                settle(now, chunk, &kept, stops, &mut reached);
+            });
+            clear_or_drop_kept_bucket(&mut kept[this_minute]);
         }
+    }
+}
+
+/// Clear a settled `kept` bucket in place when its allocation fits within
+/// [`MAX_POOLED_KEPT_BUCKET_BYTES`], or drop oversized spikes back to the
+/// allocator.
+#[inline]
+fn clear_or_drop_kept_bucket<T>(bucket: &mut Vec<T>) {
+    let max_cap = MAX_POOLED_KEPT_BUCKET_BYTES / std::mem::size_of::<T>();
+    if bucket.capacity() <= max_cap {
+        bucket.clear();
+    } else {
+        *bucket = Vec::new();
     }
 }
 
@@ -1255,11 +1497,19 @@ impl<'a> Search<'a> {
 #[inline]
 fn settle<L: Labels>(
     now: u16,
-    due: &mut Vec<(u16, u16, L)>,
+    due: &[Due],
+    kept: &[Vec<L>],
     stops: &mut [StopLabels<L>],
     reached: &mut impl FnMut(u16, u16, &L),
 ) {
-    for (stop, slot, labels) in due.drain(..) {
+    for &Due {
+        stop,
+        slot,
+        bucket,
+        label,
+    } in due
+    {
+        let labels = kept[usize::from(bucket)][label as usize];
         let onward = &mut stops[usize::from(stop)].onward;
         if slot >= WALK {
             onward[0].lower(labels);
@@ -1309,18 +1559,16 @@ pub struct RaptorResult {
 impl RaptorResult {
     /// Copy a ride and the ones after it from `found`, once each, and return
     /// its new position.
-    fn keep_rides(&mut self, found: &[Ride], moved: &mut [u32], first: u32) -> u32 {
+    fn keep_rides(&mut self, found: &RideArena, moved: &mut [u32], first: u32) -> u32 {
         if first == NO_RIDE {
             return NO_RIDE;
         }
         let index = first as usize;
         if moved[index] == NO_RIDE {
-            let next = self.keep_rides(found, moved, found[index].next);
+            let ride = found[index];
+            let next = self.keep_rides(found, moved, ride.next);
             moved[index] = self.rides.len() as u32;
-            self.rides.push(Ride {
-                next,
-                ..found[index]
-            });
+            self.rides.push(Ride { next, ..ride });
         }
         moved[index]
     }
@@ -1538,9 +1786,9 @@ pub fn list_journeys(
     let mut soonest = vec![NEVER; ends.len()];
     search.sweep(
         &steps,
-        &mut Pass::<u64>::new(timetable),
+        &mut Pass::<u64>::new(),
         &ends,
-        &mut Vec::new(),
+        &mut RideArena::new(),
         |stop, now, labels| {
             if stop == from_stop {
                 let soonest = &mut soonest[usize::from(now)];
@@ -1578,4 +1826,188 @@ pub fn time_day(
         .map(|run| [pack_delay(trip_delays[run.trip as usize]); DAYS]);
     let mins = search.time_days(delays);
     Ok(mins.into_iter().map(|days| days[0]).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DUE_CHUNK_LEN, Due, DueBuckets, MAX_POOLED_DUE_CHUNKS, MAX_POOLED_KEPT_BUCKET_BYTES,
+        RIDE_CHUNK_LEN, Ride, RideArena, clear_or_drop_kept_bucket,
+    };
+
+    #[test]
+    fn ride_arena_grows_in_fixed_64kib_chunks() {
+        assert_eq!(std::mem::size_of::<Due>(), 8);
+        assert_eq!(std::mem::size_of::<Ride>() * RIDE_CHUNK_LEN, 64 * 1024);
+
+        let mut arena = RideArena::new();
+        assert_eq!(arena.len(), 0);
+        assert_eq!(arena.full.len(), 0);
+        assert_eq!(arena.current.capacity(), 0);
+
+        let total = RIDE_CHUNK_LEN * 2 + 137;
+        for i in 0..total {
+            let ride = Ride {
+                trip: i as u32,
+                next: (i as u32).wrapping_mul(3),
+                board: (i % 1000) as u16,
+                alight: ((i + 7) % 1000) as u16,
+                leave: (i % 1440) as u16,
+            };
+            let id = arena.push(ride);
+            assert_eq!(id, i as u32);
+        }
+
+        assert_eq!(arena.len(), total);
+        assert_eq!(arena.full.len(), 2);
+        for chunk in &arena.full {
+            assert_eq!(chunk.len(), RIDE_CHUNK_LEN);
+            assert_eq!(chunk.capacity(), RIDE_CHUNK_LEN);
+        }
+        assert_eq!(arena.current.len(), 137);
+        assert_eq!(arena.current.capacity(), RIDE_CHUNK_LEN);
+
+        for i in [
+            0,
+            1,
+            RIDE_CHUNK_LEN - 1,
+            RIDE_CHUNK_LEN,
+            RIDE_CHUNK_LEN + 1,
+            RIDE_CHUNK_LEN * 2 - 1,
+            RIDE_CHUNK_LEN * 2,
+            total - 1,
+        ] {
+            assert_eq!(
+                arena[i],
+                Ride {
+                    trip: i as u32,
+                    next: (i as u32).wrapping_mul(3),
+                    board: (i % 1000) as u16,
+                    alight: ((i + 7) % 1000) as u16,
+                    leave: (i % 1440) as u16,
+                }
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "out of bounds")]
+    fn ride_arena_panics_on_future_chunk_index() {
+        let mut arena = RideArena::new();
+        arena.push(Ride {
+            trip: 0,
+            next: 0,
+            board: 0,
+            alight: 0,
+            leave: 0,
+        });
+        assert_eq!(arena.len(), 1);
+        let _ = arena[RIDE_CHUNK_LEN];
+    }
+
+    #[test]
+    #[should_panic(expected = "index out of bounds")]
+    fn ride_arena_panics_on_current_chunk_out_of_bounds() {
+        let mut arena = RideArena::new();
+        arena.push(Ride {
+            trip: 0,
+            next: 0,
+            board: 0,
+            alight: 0,
+            leave: 0,
+        });
+        let _ = arena[1];
+    }
+
+    #[test]
+    fn due_buckets_and_kept_pool_recycle_without_retaining_spikes() {
+        assert_eq!(std::mem::size_of::<Due>() * DUE_CHUNK_LEN, 8 * 1024);
+        let mut due = DueBuckets::new(4, 8);
+        let mut empty = Vec::new();
+        due.drain_bucket(0, |chunk| empty.extend_from_slice(chunk));
+        assert_eq!(empty.len(), 0);
+        assert_eq!(due.pool.len(), 0);
+
+        for i in 0..80u32 {
+            due.push(
+                1,
+                Due {
+                    stop: i as u16,
+                    slot: 0,
+                    bucket: 0,
+                    label: i,
+                },
+            );
+        }
+        let mut seen = Vec::new();
+        due.drain_bucket(1, |chunk| seen.extend(chunk.iter().map(|d| d.label)));
+        assert_eq!(seen, (0..80u32).collect::<Vec<_>>());
+        assert_eq!(due.pool.len(), MAX_POOLED_DUE_CHUNKS);
+        assert!(due.pool.iter().all(Vec::is_empty));
+        assert!(due.active[1].is_empty());
+        assert!(due.active[1].capacity() >= 8);
+        assert!(due.full[1].is_empty());
+
+        // Push a second batch into bucket 1 to verify in-place active-chunk
+        // reuse with no stale entries and without popping from the pool.
+        let active_ptr = due.active[1].as_ptr();
+        for i in 100..105u32 {
+            due.push(
+                1,
+                Due {
+                    stop: i as u16,
+                    slot: 1,
+                    bucket: 1,
+                    label: i,
+                },
+            );
+        }
+        assert_eq!(due.active[1].as_ptr(), active_ptr);
+        assert_eq!(due.pool.len(), MAX_POOLED_DUE_CHUNKS);
+        assert!(due.full[1].is_empty());
+        let mut seen_bucket_1 = Vec::new();
+        due.drain_bucket(1, |chunk| {
+            seen_bucket_1.extend(chunk.iter().map(|d| d.label));
+        });
+        assert_eq!(seen_bucket_1, (100..105u32).collect::<Vec<_>>());
+        assert!(due.active[1].is_empty());
+        assert!(due.active[1].capacity() >= 8);
+
+        // Push a multi-chunk batch into bucket 2 to verify recycled chunks are
+        // popped from the pool and drained without stale entries.
+        for i in 200..220u32 {
+            due.push(
+                2,
+                Due {
+                    stop: i as u16,
+                    slot: 2,
+                    bucket: 2,
+                    label: i,
+                },
+            );
+        }
+        assert_eq!(due.pool.len(), MAX_POOLED_DUE_CHUNKS - 3);
+        assert_eq!(due.full[2].len(), 2);
+        let mut seen_bucket_2 = Vec::new();
+        due.drain_bucket(2, |chunk| {
+            seen_bucket_2.extend(chunk.iter().map(|d| d.label));
+        });
+        assert_eq!(seen_bucket_2, (200..220u32).collect::<Vec<_>>());
+        assert!(due.full[2].is_empty());
+        assert!(due.active[2].is_empty());
+        assert!(due.active[2].capacity() >= 8);
+        assert_eq!(due.pool.len(), MAX_POOLED_DUE_CHUNKS - 1);
+        assert!(due.pool.iter().all(Vec::is_empty));
+
+        let max_cap = MAX_POOLED_KEPT_BUCKET_BYTES / std::mem::size_of::<u64>();
+        let mut small = Vec::with_capacity(16);
+        small.push(1u64);
+        clear_or_drop_kept_bucket(&mut small);
+        assert!(small.is_empty() && small.capacity() >= 16);
+
+        let mut spike = Vec::with_capacity(max_cap + 1);
+        spike.push(1u64);
+        clear_or_drop_kept_bucket(&mut spike);
+        assert!(spike.is_empty() && spike.capacity() == 0);
+    }
 }
