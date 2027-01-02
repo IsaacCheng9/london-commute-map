@@ -79,3 +79,31 @@ it("changes one thing at a time, and keeps what this data can't answer", () => {
   update(figures);
   expect(box("parks").checked).toBe(false);
 });
+
+it("starts folded with a short summary, and names chosen aspects when closed", () => {
+  const { root, update } = build();
+  const fold = root.querySelector<HTMLDetailsElement>(".fold")!;
+  expect(fold.open).toBe(false);
+  expect(fold.querySelector("h2")!.textContent).toBe("What matters to you?");
+  expect(fold.querySelector(".fold__value")!.textContent).toBe("");
+  expect(fold.querySelector(".fold__line")!.textContent).toBe("Ranks Top areas");
+
+  update(figures, ["quiet", "parks"]);
+  expect(fold.querySelector(".fold__value")!.textContent).toBe("2 chosen");
+  expect(fold.querySelector(".fold__line")!.textContent).toBe(
+    "Quiet streets, Park",
+  );
+});
+
+it("omits hidden ticked aspects from the closed fold count and summary line", () => {
+  const { root, update } = build();
+  const fold = root.querySelector<HTMLDetailsElement>(".fold")!;
+
+  update(figures, ["quiet", "gym"]);
+  expect(fold.querySelector(".fold__value")!.textContent).toBe("1 chosen");
+  expect(fold.querySelector(".fold__line")!.textContent).toBe("Quiet streets");
+
+  update(figures, ["gym"]);
+  expect(fold.querySelector(".fold__value")!.textContent).toBe("");
+  expect(fold.querySelector(".fold__line")!.textContent).toBe("Ranks Top areas");
+});

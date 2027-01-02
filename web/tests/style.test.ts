@@ -34,7 +34,6 @@ it("filters PMTiles layers by the Protomaps v4 schema", () => {
     ),
   );
   expect(filters).toEqual({
-    earth: ["==", "$type", "Polygon"],
     "landuse-parks": [
       "in", "kind",
       "park", "wood", "forest", "grass", "grassland", "meadow", "nature_reserve",
@@ -76,6 +75,27 @@ it("draws nothing that the street map's build script leaves out", () => {
     }
     expect(drawn).not.toEqual([]);
   }
+});
+
+it("ships no earth layer and nothing below zoom 7", () => {
+  // The background layer paints the earth's #f4f2ec, so the style draws no
+  // source-layer of its own, and the map is clamped to minZoom 7.2 anyway.
+  const layers = resolveBasemapStyle("https://tiles.example.test/v4.pmtiles").layers;
+  expect(layers.find(({ id }) => id === "background")).toMatchObject({
+    type: "background",
+    paint: { "background-color": "#f4f2ec" },
+  });
+  expect(
+    layers.flatMap((layer) =>
+      "source-layer" in layer ? [layer["source-layer"]] : [],
+    ),
+  ).not.toContain("earth");
+  const keptLayers = [
+    ...buildScript.matchAll(/--layer=(\w+)/g),
+  ].map(([, name]) => name);
+  expect(keptLayers).not.toContain("earth");
+  expect(Object.keys(JSON.parse(keptFeatures))).not.toContain("earth");
+  expect(buildScript).toContain("--minzoom=7");
 });
 
 it("makes cities and towns stand out from smaller places", () => {

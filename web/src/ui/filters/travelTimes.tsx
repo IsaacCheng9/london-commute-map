@@ -79,13 +79,14 @@ export function TravelTimes({ state, handlers }: FilterProps) {
       <p className="trip-note" id="trip-note" hidden={!demo}>
         {demo}
       </p>
-      <div className="horizon-pills">
+      <div className="horizon-pills" role="group" aria-label="Kind of day">
         {RELIABILITY_MODES.map((mode) => (
           <Choice
             key={mode}
             className="horizon-pill"
             isChosen={mode === state.mode}
             data-hint={hints[mode]}
+            title={hints[mode]}
             onClick={() => handlers.onModeChange(mode)}
           >
             {formatReliabilityLabel(mode)}

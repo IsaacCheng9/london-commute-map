@@ -14,6 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+import brotli
 import h3
 import httpx
 import polars as pl
@@ -83,6 +84,7 @@ class RecordingS3Client:
 
     def __init__(self, *, head_overrides: dict[str, int] | None = None) -> None:
         self.objects: dict[tuple[str, str], bytes] = {}
+        self.extra_args_by_key: dict[tuple[str, str], dict[str, Any] | None] = {}
         self.upload_log: list[tuple[str, dict[str, Any] | None]] = []
         self.delete_log: list[list[str]] = []
         self.events: list[tuple[str, str]] = []
@@ -97,6 +99,9 @@ class RecordingS3Client:
     ) -> None:
         """Record uploaded bytes, key order, and ExtraArgs."""
         self.objects[(Bucket, Key)] = Path(Filename).read_bytes()
+        self.extra_args_by_key[(Bucket, Key)] = (
+            dict(ExtraArgs) if ExtraArgs is not None else None
+        )
         self.upload_log.append(
             (Key, dict(ExtraArgs) if ExtraArgs is not None else None)
         )
@@ -111,11 +116,15 @@ class RecordingS3Client:
         return {"Contents": [], "IsTruncated": False}
 
     def head_object(self, *, Bucket: str, Key: str) -> Mapping[str, Any]:
-        """Return overridden or actual ContentLength."""
+        """Return overridden or actual ContentLength, plus stored encoding."""
         self.events.append(("head", Key))
         if Key in self.head_overrides:
             return {"ContentLength": self.head_overrides[Key]}
-        return {"ContentLength": len(self.objects[(Bucket, Key)])}
+        response: dict[str, Any] = {"ContentLength": len(self.objects[(Bucket, Key)])}
+        extra = self.extra_args_by_key.get((Bucket, Key))
+        if extra and "ContentEncoding" in extra:
+            response["ContentEncoding"] = extra["ContentEncoding"]
+        return response
 
     def delete_objects(
         self, *, Bucket: str, Delete: Mapping[str, Any]
@@ -945,8 +954,16 @@ def test_publish_snapshot_keeps_every_file_readable_while_latest_is_replaced(
     sources: list[list[str]] = []
 
     def read(client: RecordingS3Client, name: str) -> bytes | None:
-        stored = client.objects.get(("commute-bucket", f"snapshots/latest/{name}"))
-        return stored and gzip.decompress(stored)
+        key = ("commute-bucket", f"snapshots/latest/{name}")
+        stored = client.objects.get(key)
+        if stored is None:
+            return None
+        encoding = (client.extra_args_by_key.get(key) or {}).get("ContentEncoding")
+        if encoding == "gzip":
+            return gzip.decompress(stored)
+        if encoding == "br":
+            return brotli.decompress(stored)
+        return stored
 
     class CheckingS3Client(RecordingS3Client):
         def upload_file(
@@ -1000,6 +1017,185 @@ def test_publish_snapshot_keeps_every_file_readable_while_latest_is_replaced(
     assert first > 0
     assert sources[:first] == [["compact"] * 3] * first
     assert sources[-1] == ["compact"] * 3
+
+
+def _publish_sample_snapshot(
+    tmp_path: Path,
+) -> tuple[Path, RecordingS3Client, R2Store]:
+    """Build a small snapshot and publish it to an in-memory bucket."""
+    snap_dir = tmp_path / "snap"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=_write_sample_stop_times(tmp_path / "stop_times.parquet"),
+        ejt_path=_write_sample_ejt(tmp_path / "ejt.csv"),
+        osm_path=_write_sample_osm(tmp_path / "mini.osm"),
+        snapshot_id="2026-12-28",
+    )
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client,
+    )
+    publish_snapshot(snapshot_dir=snap_dir, update_latest=True, store=store)
+    return snap_dir, client, store
+
+
+def test_publish_snapshot_uploads_compact_copies_as_brotli(tmp_path: Path) -> None:
+    """Compact copies go up as brotli with raw-byte hashes in the manifest."""
+    snap_dir, client, _ = _publish_sample_snapshot(tmp_path)
+    for prefix_key, expected_cache_control in (
+        ("snapshots/2026-12-28", IMMUTABLE_CACHE_CONTROL),
+        ("snapshots/latest", LATEST_CACHE_CONTROL),
+    ):
+        listed = json.loads(
+            client.objects[("commute-bucket", f"{prefix_key}/manifest.json")]
+        )["compactFiles"]
+        assert listed
+        for name, entry in listed.items():
+            key = f"{prefix_key}/{name.replace('.bin', '.compact.bin')}"
+            stored = client.objects[("commute-bucket", key)]
+            # The browser unpacks brotli, so its hash covers the restored bytes.
+            original = restore_bytes(brotli.decompress(stored), entry["steps"])
+            assert original == (snap_dir / name).read_bytes()
+            assert hashlib.sha256(original).hexdigest() == entry["sha256"]
+            assert client.extra_args_by_key[("commute-bucket", key)] == {
+                "ContentType": BINARY_CONTENT_TYPE,
+                "CacheControl": expected_cache_control,
+                "ContentEncoding": "br",
+            }
+
+
+def test_publish_snapshot_uploads_compact_copies_gzip_when_brotli_off(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One switch rolls the compact copies back to pre-compressed gzip."""
+    monkeypatch.setattr(snapshot, "COMPACT_BROTLI", False)
+    snap_dir, client, _ = _publish_sample_snapshot(tmp_path)
+    for prefix_key, expected_cache_control in (
+        ("snapshots/2026-12-28", IMMUTABLE_CACHE_CONTROL),
+        ("snapshots/latest", LATEST_CACHE_CONTROL),
+    ):
+        listed = json.loads(
+            client.objects[("commute-bucket", f"{prefix_key}/manifest.json")]
+        )["compactFiles"]
+        assert listed
+        for name, entry in listed.items():
+            key = f"{prefix_key}/{name.replace('.bin', '.compact.bin')}"
+            stored = client.objects[("commute-bucket", key)]
+            original = restore_bytes(gzip.decompress(stored), entry["steps"])
+            assert original == (snap_dir / name).read_bytes()
+            assert hashlib.sha256(original).hexdigest() == entry["sha256"]
+            assert client.extra_args_by_key[("commute-bucket", key)] == {
+                "ContentType": BINARY_CONTENT_TYPE,
+                "CacheControl": expected_cache_control,
+                "ContentEncoding": "gzip",
+            }
+
+
+def test_publish_snapshot_compresses_each_compact_copy_once_across_targets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compress each compact copy once and reuse across dated and latest/."""
+    real_compress = brotli.compress
+    compress_calls = 0
+
+    def counting_compress(data: bytes, **kwargs: Any) -> bytes:
+        nonlocal compress_calls
+        compress_calls += 1
+        return real_compress(data, **kwargs)
+
+    monkeypatch.setattr(snapshot.brotli, "compress", counting_compress)
+    _, client, _ = _publish_sample_snapshot(tmp_path)
+
+    listed = json.loads(
+        client.objects[("commute-bucket", "snapshots/latest/manifest.json")]
+    )["compactFiles"]
+    assert compress_calls == len(listed)
+    for name in listed:
+        compact_name = name.replace(".bin", ".compact.bin")
+        assert (
+            client.objects[("commute-bucket", f"snapshots/2026-12-28/{compact_name}")]
+            == client.objects[("commute-bucket", f"snapshots/latest/{compact_name}")]
+        )
+
+
+def test_publish_snapshot_brotli_round_trip_check_rejects_bad_storage(
+    tmp_path: Path,
+) -> None:
+    """Fail loudly if R2 drops ContentEncoding or corrupts stored brotli."""
+    snap_dir = tmp_path / "snap_bad_br"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=_write_sample_stop_times(tmp_path / "stop_times.parquet"),
+        ejt_path=_write_sample_ejt(tmp_path / "ejt.csv"),
+        osm_path=_write_sample_osm(tmp_path / "mini.osm"),
+        snapshot_id="2026-12-28",
+    )
+
+    class StripEncodingS3Client(RecordingS3Client):
+        def head_object(self, *, Bucket: str, Key: str) -> Mapping[str, Any]:
+            response = dict(super().head_object(Bucket=Bucket, Key=Key))
+            response.pop("ContentEncoding", None)
+            return response
+
+    client_stripped = StripEncodingS3Client()
+    store_stripped = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client_stripped,
+    )
+    with pytest.raises(
+        RuntimeError, match="Brotli round-trip check failed.*ContentEncoding"
+    ):
+        publish_snapshot(
+            snapshot_dir=snap_dir,
+            update_latest=True,
+            store=store_stripped,
+        )
+    assert not any(
+        key.startswith("snapshots/latest/") for key, _ in client_stripped.upload_log
+    )
+
+    class CorruptDownloadS3Client(RecordingS3Client):
+        def download_file(self, Bucket: str, Key: str, Filename: str) -> None:
+            Path(Filename).write_bytes(b"not-valid-brotli")
+
+    client_corrupt = CorruptDownloadS3Client()
+    store_corrupt = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client_corrupt,
+    )
+    with pytest.raises(
+        RuntimeError, match="Brotli round-trip check failed.*brotli decompression"
+    ):
+        publish_snapshot(
+            snapshot_dir=snap_dir,
+            update_latest=True,
+            store=store_corrupt,
+        )
+    assert not any(
+        key.startswith("snapshots/latest/") for key, _ in client_corrupt.upload_log
+    )
+
+    class WrongPayloadS3Client(RecordingS3Client):
+        def download_file(self, Bucket: str, Key: str, Filename: str) -> None:
+            Path(Filename).write_bytes(brotli.compress(b"wrong-bytes"))
+
+    client_wrong = WrongPayloadS3Client()
+    store_wrong = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client_wrong,
+    )
+    with pytest.raises(RuntimeError, match="Brotli round-trip check failed.*unpack to"):
+        publish_snapshot(
+            snapshot_dir=snap_dir,
+            update_latest=True,
+            store=store_wrong,
+        )
+    assert not any(
+        key.startswith("snapshots/latest/") for key, _ in client_wrong.upload_log
+    )
 
 
 def test_publish_snapshot_verifies_head_size_before_uploading_manifest(

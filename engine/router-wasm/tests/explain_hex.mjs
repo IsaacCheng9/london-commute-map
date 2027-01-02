@@ -25,6 +25,9 @@ try {
     const query = [0, 0, 540, 1, 10, 42n];
     const iso = router.query_isochrone(...query);
     assert.equal(iso.num_hexes, router.num_hexes());
+    for (const key of ['scheduled_mins', 'p50_mins', 'p90_mins']) {
+        assert.ok(iso[key] instanceof Uint16Array, `expected ${key} to be Uint16Array`);
+    }
     const hatfield = 0x89195db0973ffffn;
     const indices = Array.from({ length: iso.num_hexes }, (_, i) => walks.readBigUInt64LE(20 + 8 * i));
     const index = indices.indexOf(hatfield);
@@ -49,6 +52,7 @@ try {
         const dual = router.query_dual_isochrone(...pins, ...args);
         assert.equal(dual.num_hexes, router.num_hexes());
         for (const key of ['scheduled_mins', 'p50_mins', 'p90_mins']) {
+            assert.ok(dual[key] instanceof Uint16Array, `expected dual ${key} to be Uint16Array`);
             const expected = a[key].map((mins, i) => Math.max(mins, b[key][i]));
             assert.notDeepEqual(a[key], expected);
             assert.notDeepEqual(b[key], expected);

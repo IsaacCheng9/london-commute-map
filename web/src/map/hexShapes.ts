@@ -171,22 +171,22 @@ export class HexShapes {
     for (const [h3Index, id] of this.ids) {
       const is = this.shown.get(h3Index);
       const was = this.sent.get(h3Index);
-      // Leave a figure that no colour reads any more, as blanking them all
-      // would slow the next change. It is sent again before it is next read.
-      const changed = this.colourKeys.filter(
-        (key) =>
-          (was?.[key] ?? null) !== (is?.[key] ?? null) &&
-          !(is && is[key] === undefined),
-      );
-      if (changed.length === 0) continue;
-      const last = was ?? {};
-      for (const key of changed) last[key] = is?.[key] ?? null;
-      this.sent.set(h3Index, last);
+      let update: Partial<Record<HexColourKey, unknown>> | undefined;
+      for (const key of this.colourKeys) {
+        const next = is?.[key];
+        // Keep a missing figure until the overlay supplies it again.
+        if (is && next === undefined) continue;
+        if ((was?.[key] ?? null) !== (next ?? null))
+          (update ??= {})[key] = next ?? null;
+      }
+      if (!update) continue;
+      // Retain inactive keys without mutating earlier MapLibre updates.
+      this.sent.set(h3Index, Object.assign(was ?? {}, update));
       // Blank old values instead of removing them, because MapLibre drops a
       // zero or false that is set soon after a removal.
       this.map.setFeatureState(
         { source: this.sourceId, sourceLayer: HEX_TILE_LAYER, id },
-        Object.fromEntries(changed.map((key) => [key, is?.[key] ?? null])),
+        update,
       );
     }
   }

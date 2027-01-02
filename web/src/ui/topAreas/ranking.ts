@@ -1,7 +1,10 @@
 /** Pick the best area around each station, and rank those. */
 import { cellToLatLng } from "h3-js";
 import { isWithinCrimeLimit } from "../../map/hexLayer";
-import type { WhatMattersRanking } from "../../map/whatMatters";
+import {
+  sameCacheKey,
+  type WhatMattersRanking,
+} from "../../map/whatMatters";
 import type { NearStations } from "../../worker/nearStations";
 import {
   DEFAULT_RENT_BEDROOM_BAND,
@@ -248,6 +251,57 @@ function assignBestMatchScores(
 }
 
 /**
+ * Keep the last two shortlists with the inputs that made them. The app redraws
+ * its panels whenever anything changes, and usually the areas stay the same,
+ * so the answer is reused while every input the build reads is unchanged: the
+ * same cells array, which is never edited in place, and the same ranking
+ * options, by value for the plain settings and by identity for the objects.
+ * Two slots let an empty total-cost shortlist and explainEmpty's rent check
+ * stay warm together across redraws.
+ */
+const SHORTLIST_CACHE_SIZE = 2;
+
+interface ShortlistCacheEntry {
+  readonly key: readonly unknown[];
+  readonly areas: readonly ShortlistArea[];
+}
+
+const shortlistCache: ShortlistCacheEntry[] = [];
+
+const SHORTLIST_OPTION_KEYS = {
+  mode: true,
+  maxCutoffMins: true,
+  maxRentGbp: true,
+  rentBedrooms: true,
+  maxCrimePer1k: true,
+  hasCrime: true,
+  sortBy: true,
+  weights: true,
+  whatMatters: true,
+  limit: true,
+  allowedAreas: true,
+  areaTotals: true,
+  upTo: true,
+  nearStations: true,
+} as const satisfies Record<keyof BuildTopAreasShortlistOptions, true>;
+
+const SHORTLIST_OPTION_KEY_LIST = Object.keys(
+  SHORTLIST_OPTION_KEYS,
+) as readonly (keyof BuildTopAreasShortlistOptions)[];
+
+/** Name each input the build reads, in the order the kept key holds. */
+function shortlistKey(
+  cells: readonly HexCommuteCell[],
+  options: BuildTopAreasShortlistOptions,
+): readonly unknown[] {
+  const key: unknown[] = [cells];
+  for (const field of SHORTLIST_OPTION_KEY_LIST) {
+    key.push(options[field]);
+  }
+  return key;
+}
+
+/**
  * Aggregate reachable cells by station, rank the best matching areas, and keep
  * the best one in each place.
  *
@@ -258,7 +312,31 @@ function assignBestMatchScores(
 export function buildTopAreasShortlist(
   cells: readonly HexCommuteCell[],
   options: BuildTopAreasShortlistOptions,
-): ShortlistArea[] {
+): readonly ShortlistArea[] {
+  const key = shortlistKey(cells, options);
+  const hitIndex = shortlistCache.findIndex((entry) =>
+    sameCacheKey(entry.key, key),
+  );
+  if (hitIndex !== -1) {
+    const hit = shortlistCache[hitIndex]!;
+    if (hitIndex > 0) {
+      shortlistCache.splice(hitIndex, 1);
+      shortlistCache.unshift(hit);
+    }
+    return hit.areas;
+  }
+  const areas = computeTopAreasShortlist(cells, options);
+  shortlistCache.unshift({ key, areas });
+  if (shortlistCache.length > SHORTLIST_CACHE_SIZE) {
+    shortlistCache.length = SHORTLIST_CACHE_SIZE;
+  }
+  return areas;
+}
+
+function computeTopAreasShortlist(
+  cells: readonly HexCommuteCell[],
+  options: BuildTopAreasShortlistOptions,
+): readonly ShortlistArea[] {
   const limit = options.limit ?? DEFAULT_LIMIT;
   if (limit <= 0 || cells.length === 0) {
     return [];

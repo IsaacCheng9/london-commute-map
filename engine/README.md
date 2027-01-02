@@ -34,7 +34,7 @@ It does three things:
 - Trips that share a delay profile tend to be late together (a one-factor Gaussian copula with `rho = 0.75`), though this [makes bad days slightly shorter](../docs/experiments/linked-delays.md). Cancellations are separate for each trip.
 - The results are the scheduled, typical (P50) and bad-day (P90) times.
 
-The browser version keeps up to 46 recent searches, so explaining an area or changing how people reach a station needs no new one. When full, it drops the oldest without delays, or the oldest with delays once it has 10 of those.
+The browser version keeps up to 46 recent searches, so changing how people reach a station needs no new one. Searches with delays keep the full `RaptorResult`, so explaining an area reuses it too; quick searches without delays keep only per-station scheduled times and re-run the timetable search if explained. When full, it drops the oldest without delays, or the oldest with delays once it has 10 of those.
 
 ## Command-Line Tools
 
@@ -163,7 +163,7 @@ In JavaScript, `explain_hex` and `explain_hex_with_access` return `h3_index` and
 
 `explain_hex_without_routes` explains an area by the timetable as if some routes weren't running, for a day when a line stops. Pass their positions in `route_names`. It skips their trips as it searches, so the timetable stays as it was, and it never keeps the search, so no map can use it.
 
-`explain_hex_by_other_station` explains an area's quickest journey by any home station except the stops in `left_out`. `view` says which time to choose by: `0` for scheduled, `1` for typical or `2` for bad day. It reuses the map's search if that is still kept, which takes about 0.1 ms, and otherwise runs it.
+`explain_hex_by_other_station` explains an area's quickest journey by any home station except the stops in `left_out`. `view` says which time to choose by: `0` for scheduled, `1` for typical or `2` for bad day. For searches with delays, it reuses the map's kept `RaptorResult`, which takes about 0.1 ms, and otherwise runs the search; quick searches without delays keep only per-station scheduled times, so explaining one always re-runs the timetable search.
 
 `hex_routes_with_access` returns the scheduled legs that `explain_hex_with_access` would give for every hexagon, in one call without simulated delays. Its `routes` hold each home station's legs once, and `hex_routes` gives each hexagon's position in them, or 65535 when no station is in reach. `hex_ways` gives the way each hexagon uses, as its position among the ways that `access_mode` allows. With `6`, for example, `2` means driving.
 

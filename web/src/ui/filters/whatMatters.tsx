@@ -5,7 +5,7 @@ import {
   lacksAspect,
   type Aspect,
 } from "../../map/areaAspects";
-import { TickBoxes } from "./fields";
+import { Fold, TickBoxes } from "./fields";
 import type { FilterProps } from "./view";
 
 export function WhatMatters({ state, handlers }: FilterProps) {
@@ -27,24 +27,31 @@ export function WhatMatters({ state, handlers }: FilterProps) {
       hidden: lacksAspect(areaFigures, key, schoolKey),
     };
   });
+  const chosenLabels = ASPECT_KEYS.filter(
+    (key) =>
+      whatMatters.includes(key) && !lacksAspect(areaFigures, key, schoolKey),
+  ).map((key) => ASPECTS[key].label);
   return (
     <section
       className="panel-section what-matters"
       hidden={boxes.every(({ hidden }) => hidden)}
     >
-      <div className="panel-section__row">
-        <h2 id="what-matters-title" className="panel-section__title">
-          What matters to you?
-        </h2>
-        <span className="snap-caption">Ranks Top areas</span>
-      </div>
-      <TickBoxes
-        className="what-matters__boxes"
-        aria-labelledby="what-matters-title"
-        boxes={boxes}
-        boxClassName="what-matters__box"
-        onTick={(matters) => handlers.onWhatMattersChange?.(matters)}
-      />
+      <Fold
+        title="What matters to you?"
+        headingTag="h2"
+        value={chosenLabels.length > 0 ? `${chosenLabels.length} chosen` : ""}
+        line={
+          chosenLabels.length > 0 ? chosenLabels.join(", ") : "Ranks Top areas"
+        }
+      >
+        <TickBoxes
+          className="what-matters__boxes"
+          aria-label="What matters to you?"
+          boxes={boxes}
+          boxClassName="what-matters__box"
+          onTick={(matters) => handlers.onWhatMattersChange?.(matters)}
+        />
+      </Fold>
     </section>
   );
 }

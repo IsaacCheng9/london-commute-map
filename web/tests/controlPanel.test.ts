@@ -188,7 +188,7 @@ describe("ControlPanel mobile bottom sheet", () => {
   it("keeps less common settings in a closed section that counts the changed ones", () => {
     const { panel, state, container } = createPanel();
     const more = container.querySelector<HTMLDetailsElement>(
-      ".fold",
+      ".fold--group",
     )!;
     const count = more.querySelector(".fold__value")!;
     expect(more.open).toBe(false);
@@ -287,7 +287,7 @@ describe("ControlPanel mobile bottom sheet", () => {
       quickTripPlaces: [{ lat: 51.5, lng: -0.1, label: "Gym" }],
     });
     panel.focusLastTrip();
-    expect(container.querySelector<HTMLDetailsElement>(".fold")!.open).toBe(true);
+    expect(container.querySelector<HTMLDetailsElement>(".fold--group")!.open).toBe(true);
   });
 
   it("marks a rent or crime limit in the folded summary only when it applies", () => {
@@ -1798,10 +1798,75 @@ describe("ControlPanel settings", () => {
     };
     expect(range("#cutoff-slider")).toEqual(["15", "120", "5"]);
     expect(range("#rent-slider")).toEqual(["1000", "4000", "50"]);
-    const walks = [...el<HTMLSelectElement>("#office-walk-A").options];
+    expect(el<HTMLSelectElement>("#office-walk-A")).toBeNull();
+    const addWalk = el<HTMLButtonElement>(".office-walk-add");
+    expect(addWalk.textContent).toBe("+ Add station-to-office walk");
+    addWalk.click();
+    const walkSelect = el<HTMLSelectElement>("#office-walk-A");
+    expect(document.activeElement).toBe(walkSelect);
+    const walks = [...walkSelect.options];
     expect(walks.map((walk) => Number(walk.value))).toEqual(
       Array.from({ length: 31 }, (_, mins) => mins),
     );
+  });
+
+  it("shows the office walk menu directly when a walk is already set", () => {
+    const { el } = mount({
+      pinA: { ...createInitialAppState().pinA, officeWalkMins: 8 },
+    });
+    expect(el(".office-walk-add")).toBeNull();
+    expect(el<HTMLSelectElement>("#office-walk-A").value).toBe("8");
+  });
+
+  it("tucks the office walk menu back away on zeroing, reset, and hub round-trips", () => {
+    const { el, panel, state } = mount({});
+    const initialPin = state.pinA;
+
+    // Opening at 0 then resetting with a fresh default PinInput collapses the row.
+    el<HTMLButtonElement>(".office-walk-add").click();
+    expect(el<HTMLSelectElement>("#office-walk-A").value).toBe("0");
+    panel.update(createInitialAppState(), EMPTY_SUMMARY);
+    expect(el("#office-walk-A")).toBeNull();
+    expect(el(".office-walk-add")).not.toBeNull();
+
+    // Returning a non-zero walk back to 0 collapses cleanly.
+    panel.update(
+      { ...state, pinA: { ...initialPin, officeWalkMins: 6 } },
+      EMPTY_SUMMARY,
+    );
+    expect(el<HTMLSelectElement>("#office-walk-A").value).toBe("6");
+    panel.update({ ...state, pinA: { ...initialPin } }, EMPTY_SUMMARY);
+    expect(el("#office-walk-A")).toBeNull();
+    expect(el(".office-walk-add")).not.toBeNull();
+
+    // Switching King's Cross -> Bank -> King's Cross after opening at 0 stays collapsed.
+    el<HTMLButtonElement>(".office-walk-add").click();
+    expect(el("#office-walk-A")).not.toBeNull();
+    panel.update(
+      { ...state, pinA: hubToPinInput(getOfficeHub("bank_monument")) },
+      EMPTY_SUMMARY,
+    );
+    expect(el("#office-walk-A")).toBeNull();
+    panel.update(
+      { ...state, pinA: hubToPinInput(getOfficeHub("kings_cross")) },
+      EMPTY_SUMMARY,
+    );
+    expect(el("#office-walk-A")).toBeNull();
+    expect(el(".office-walk-add")).not.toBeNull();
+  });
+
+  it("moves the focus to the add button after choosing no office walk", () => {
+    const { el, panel, state } = mount({});
+    const walked = { ...state, pinA: { ...state.pinA, officeWalkMins: 6 } };
+    panel.update(walked, EMPTY_SUMMARY);
+    const menu = el<HTMLSelectElement>("#office-walk-A");
+    menu.focus();
+    menu.value = "0";
+    menu.dispatchEvent(new Event("change", { bubbles: true }));
+    // The app answers with a new pin that has no walk.
+    panel.update({ ...state, pinA: { ...state.pinA } }, EMPTY_SUMMARY);
+    expect(el("#office-walk-A")).toBeNull();
+    expect(document.activeElement).toBe(el(".office-walk-add"));
   });
 
   it("says when no rent is left out, and names the highest one otherwise", () => {
