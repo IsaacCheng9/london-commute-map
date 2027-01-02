@@ -150,8 +150,8 @@ describe("Best match weights, export, and saved searches integration", () => {
     window.history.replaceState(null, "", "/?matters=quiet,parks");
     await import("../src/main");
     const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
-    await route("wasm", [h3Index, secondH3Index]);
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route("demo", [h3Index, secondH3Index]);
     expect(window.location.search).toBe("?matters=quiet,parks");
 
     el(".header-action-btn--saved").click();
@@ -981,8 +981,8 @@ describe("Best match weights, export, and saved searches integration", () => {
     storeSearch(`?cmp=${h3Index},${secondH3Index}`);
     await import("../src/main");
     const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
-    await route("wasm", [h3Index, secondH3Index]);
+    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
+    await route("demo", [h3Index, secondH3Index]);
     el(".shortlist-toggle").click();
     expect(el("#shortlist-drawer").hidden).toBe(false);
 
