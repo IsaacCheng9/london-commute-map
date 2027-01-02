@@ -538,6 +538,9 @@ describe("high-speed trains", () => {
       (SAVED[pin === kingsCross ? 1 : 0][hex]?.[mode === "p90" ? 1 : 0] ?? 0) >
         0;
     const { routes, ...areas } = engine.areaRoutes(request);
+    const routeMasks = router.hex_routes_with_access.mock.calls.map(
+      ([, , , mask]) => mask,
+    );
     const travel = priceAreas(engine, request);
     const avoid = { ...request, includeHighSpeed: false };
     const avoided = priceAreas(engine, avoid);
@@ -589,14 +592,16 @@ describe("high-speed trains", () => {
       });
       expect(normalRoute!.pinBLegs).toEqual(without.explanation.pinBLegs);
     }
-    // Ask for the same kind of trip with and without these trains.
+    // Ask for the same kind of trip with and without these trains, skipping
+    // the fallback route fetch when every high-speed hex stays faster.
     const window = trip === "morning" ? 1 : 4;
-    const masks = [window * 16, window];
-    expect(
-      router.hex_routes_with_access.mock.calls
-        .slice(0, pinB ? 4 : 2)
-        .map(([, , , mask]) => mask),
-    ).toEqual(pinB ? [...masks, ...masks] : masks);
+    const expectedMasks = [pinA, ...(pinB ? [pinB] : [])].flatMap((pin) => {
+      const hasTie = SAVED[pin === kingsCross ? 1 : 0].some(
+        (s) => s !== undefined && s[mode === "p90" ? 1 : 0] === 0,
+      );
+      return hasTie ? [window * 16, window] : [window * 16];
+    });
+    expect(routeMasks).toEqual(expectedMasks);
   });
 
   it("are avoided by way of every station near a workplace", async () => {
