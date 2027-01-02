@@ -62,7 +62,7 @@ function checkForm(form: HTMLFormElement): void {
 interface FlatFormProps {
   readonly opened: OpenedFlat;
   /** Where to move it to, if that has just been chosen. */
-  readonly place?: Pick<Flat, "lat" | "lng">;
+  readonly place?: Pick<Flat, "lat" | "lng" | "h3Index">;
   readonly handlers: FlatDialogHandlers;
   readonly close: () => void;
 }
@@ -236,7 +236,7 @@ function FlatForm({ opened, place, handlers, close }: FlatFormProps) {
  */
 export function openFlatDialog(
   opened: OpenedFlat,
-  place: Pick<Flat, "lat" | "lng"> | undefined,
+  place: Pick<Flat, "lat" | "lng" | "h3Index"> | undefined,
   handlers: FlatDialogHandlers,
 ): void {
   const { dialog } = showDialog(

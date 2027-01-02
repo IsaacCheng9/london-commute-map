@@ -1,5 +1,5 @@
 /** Rank the best areas, and chart what a longer commute would save. */
-import { cellToLatLng } from "h3-js";
+import { tryGetHexCenter } from "../shared/h3";
 import { describeAreaLimits, lacksTotals } from "../map/areaLimits";
 import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
@@ -111,8 +111,8 @@ export function createTopAreas({
       // Hold the map still while going through areas, unless one is hidden.
       checkAgain();
     } else {
-      const [lat, lng] = cellToLatLng(hexId);
-      flyTo(lng, lat, 12);
+      const center = tryGetHexCenter(hexId);
+      if (center) flyTo(center[1], center[0], 12);
     }
     void selectHex(hexId, { focusInspectorOnNarrow });
   }

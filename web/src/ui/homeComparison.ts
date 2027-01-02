@@ -178,7 +178,8 @@ export function describeHome(
 ): HomeText | null {
   if (!home) return null;
   // A flat near home can still cost more or less than home does.
-  if (area.h3Index === getHomeHex(home) && area.flatRentGbp === undefined) {
+  const homeHex = getHomeHex(home);
+  if (homeHex && area.h3Index === homeHex && area.flatRentGbp === undefined) {
     return { line: "Your current home is in this area", text: "Your home" };
   }
   if (homeDetails === undefined) {

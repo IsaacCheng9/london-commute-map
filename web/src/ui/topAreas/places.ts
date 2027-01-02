@@ -1,5 +1,5 @@
 /** Give each place one row, as stations close together are much the same. */
-import { cellToLatLng, greatCircleDistance } from "h3-js";
+import { getHexCenter, greatCircleDistance } from "../../shared/h3";
 import type { NearStations } from "../../worker/nearStations";
 import { isPier, tidyAreaName } from "../areaName";
 
@@ -34,7 +34,7 @@ export function groupPlaces<T extends Station>(
   const locate = ({ hexId }: Station): [number, number] => {
     const known = positions.get(hexId);
     if (known) return known;
-    const position = cellToLatLng(hexId);
+    const position = getHexCenter(hexId);
     positions.set(hexId, position);
     return position;
   };

@@ -1,4 +1,4 @@
-import { cellToLatLng, isValidCell } from "h3-js";
+import { isValidCell, isValidRes9Cell, tryGetHexCenter } from "../shared/h3";
 import { parseCouncilTaxBand, type CouncilTaxBand } from "./councilTax";
 import {
   MAX_HOUSING_GBP,
@@ -18,6 +18,8 @@ export interface Flat {
   readonly name: string;
   readonly lat: number;
   readonly lng: number;
+  /** Cached resolution-9 H3 cell when already resolved. */
+  readonly h3Index?: string;
   readonly rentGbp: number;
   /** 0 for a studio, 4 for four or more, or null when not known. */
   readonly bedrooms: number | null;
@@ -117,14 +119,24 @@ export const cleanFlatNotes = (raw: unknown) =>
 
 /** Start a flat at a place, with everything else still to be entered. */
 export function createFlat(
-  { lat, lng, label }: { lat: number; lng: number; label: string },
+  {
+    lat,
+    lng,
+    label,
+    h3Index,
+  }: { lat: number; lng: number; label: string; h3Index?: string },
   bedrooms: number | null,
 ): Omit<Flat, "rentGbp"> {
+  const validHex =
+    typeof h3Index === "string" && isValidRes9Cell(h3Index)
+      ? h3Index
+      : undefined;
   return {
     id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`,
     name: cleanFlatName(label),
     lat,
     lng,
+    ...(validHex ? { h3Index: validHex } : {}),
     bedrooms,
     link: null,
     size: null,
@@ -155,11 +167,16 @@ function parseFlat(value: any, bands: any = {}): Flat | null {
     return null;
   }
   const sizeUnit = value.sizeUnit === "sqft" ? "sqft" : "sqm";
+  const validHex =
+    typeof value.h3Index === "string" && isValidRes9Cell(value.h3Index)
+      ? value.h3Index
+      : undefined;
   return {
     id,
     name,
     lat,
     lng,
+    ...(validHex ? { h3Index: validHex } : {}),
     rentGbp,
     bedrooms: [0, 1, 2, 3, 4].includes(bedrooms) ? bedrooms : null,
     link: (typeof link === "string" && parseLink(link)) || null,
@@ -194,16 +211,54 @@ function parseFlats(value: any, bands: any = {}) {
   return { flats: mergeFlats([], read), unread: list.length - read.length };
 }
 
-/** Turn each area's old rent into a flat in the middle of that area. */
-function readOldRents(): readonly Flat[] {
+interface PendingOldRent {
+  readonly h3Index: string;
+  readonly rentGbp: unknown;
+  readonly index: number;
+}
+
+/** Read legacy area rents from storage, keeping valid H3 cell entries. */
+function readOldRentEntries(): readonly PendingOldRent[] {
   return Object.entries(readPrivate(OLD_RENTS_STORAGE_KEY) ?? {})
     .filter(([h3Index]) => isValidCell(h3Index))
-    .flatMap(([h3Index, rentGbp], index) => {
-      const [lat, lng] = cellToLatLng(h3Index);
-      const flat = createFlat({ lat, lng, label: `Listing ${index + 1}` }, null);
-      // Give the same rent the same ID, so moving it twice adds it once.
-      return parseFlat({ ...flat, id: `${h3Index}-${rentGbp}`, rentGbp }) ?? [];
+    .map(([h3Index, rentGbp], index) => ({ h3Index, rentGbp, index }));
+}
+
+/**
+ * Turn each legacy area rent whose centre is known into a flat in the middle
+ * of that area, deferring any whose centre has not arrived from the worker yet.
+ */
+function convertOldRents(entries: readonly PendingOldRent[]): {
+  readonly migrated: readonly Flat[];
+  readonly pending: readonly PendingOldRent[];
+} {
+  const migrated: Flat[] = [];
+  const pending: PendingOldRent[] = [];
+  for (const entry of entries) {
+    const center = tryGetHexCenter(entry.h3Index);
+    if (!center) {
+      pending.push(entry);
+      continue;
+    }
+    const [lat, lng] = center;
+    const flat = createFlat(
+      {
+        lat,
+        lng,
+        label: `Listing ${entry.index + 1}`,
+        ...(isValidRes9Cell(entry.h3Index) ? { h3Index: entry.h3Index } : {}),
+      },
+      null,
+    );
+    // Give the same rent the same ID, so moving it twice adds it once.
+    const parsed = parseFlat({
+      ...flat,
+      id: `${entry.h3Index}-${entry.rentGbp}`,
+      rentGbp: entry.rentGbp,
     });
+    if (parsed) migrated.push(parsed);
+  }
+  return { migrated, pending };
 }
 
 /** Take the oldest flats off the comparison once it is full. */
@@ -229,13 +284,42 @@ export class FlatStore {
   public flats: readonly Flat[] = [];
   /** False when the browser refused the last save, so a reload loses it. */
   public saved = true;
-  private readonly oldRents = [...readOldRents()];
+  private readonly oldRents: Flat[];
+  private pendingOldRents: PendingOldRent[];
 
   constructor() {
+    const { migrated, pending } = convertOldRents(readOldRentEntries());
+    this.oldRents = [...migrated];
+    this.pendingOldRents = [...pending];
     this.refresh();
     if (this.oldRents.length > 0) {
       this.save(limitCompared(mergeFlats(this.oldRents, this.flats)));
     }
+  }
+
+  /** Legacy rent hexes still waiting for worker-resolved centres. */
+  public get pendingOldRentHexes(): readonly string[] {
+    return [...new Set(this.pendingOldRents.map(({ h3Index }) => h3Index))];
+  }
+
+  /**
+   * Finish migrating any legacy area rents whose centres are now registered.
+   * Return true if the saved flat list changed.
+   */
+  public finishOldRentsMigration(): boolean {
+    if (this.pendingOldRents.length === 0) return false;
+    const { migrated, pending } = convertOldRents(this.pendingOldRents);
+    this.pendingOldRents = [...pending];
+    if (migrated.length > 0) {
+      this.oldRents.push(...migrated);
+      this.refresh();
+      this.save(limitCompared(mergeFlats(this.oldRents, this.flats)));
+      return true;
+    }
+    if (this.pendingOldRents.length === 0 && this.saved) {
+      savePrivate(OLD_RENTS_STORAGE_KEY, null);
+    }
+    return false;
   }
 
   public get full(): boolean {
@@ -266,7 +350,11 @@ export class FlatStore {
       savePrivate(FLATS_STORAGE_KEY, flats.length ? { flats } : null) &&
       savePrivate(FLAT_BANDS_STORAGE_KEY, flats.length ? this.bands : null);
     // Keep the old rents until the flats that replace them are safely stored.
-    if (this.saved && this.oldRents.splice(0).length > 0) {
+    if (
+      this.saved &&
+      this.pendingOldRents.length === 0 &&
+      this.oldRents.splice(0).length > 0
+    ) {
       savePrivate(OLD_RENTS_STORAGE_KEY, null);
     }
     return this.saved;
@@ -280,17 +368,22 @@ export class FlatStore {
   public put(edited: Flat, opened: Partial<Flat> = {}): boolean {
     this.refresh();
     const differs = (key?: keyof Flat) => key && edited[key] !== opened[key];
+    const moved = Boolean(differs("lat") || differs("lng"));
     const changes = Object.entries(edited).filter(([name]) => {
       const key = name as keyof Flat;
-      return differs(key) || differs(PAIRED[key]);
+      return differs(key) || differs(PAIRED[key]) || (moved && key === "h3Index");
     });
     const known = this.flats.find(({ id }) => id === edited.id);
-    const flat: Flat = {
+    const merged: Flat = {
       ...(known ?? edited),
       ...Object.fromEntries(changes),
       // Stay newer than the old copy even if the clock has gone back.
       savedAt: Math.max(Date.now(), (known?.savedAt ?? 0) + 1),
     };
+    const flat: Flat =
+      moved && edited.h3Index === undefined
+        ? (({ h3Index: _, ...rest }) => rest)(merged)
+        : merged;
     const flats = known
       ? this.flats.map((old) => (old === known ? flat : old))
       : [...this.flats, flat];

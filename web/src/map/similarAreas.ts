@@ -1,5 +1,5 @@
 /** Find places much like an area that cost less a month. */
-import { cellToLatLng, greatCircleDistance } from "h3-js";
+import { getHexCenter, greatCircleDistance } from "../shared/h3";
 import {
   DEFAULT_SCHOOL_KEY,
   getModeMinutes,
@@ -152,9 +152,9 @@ export function findSimilarAreas(
     .slice(0, MAX_AREAS - 1);
   // The biggest savings are often far across London, and much the same from
   // everywhere, so keep room for the nearest place too.
-  const from = cellToLatLng(h3Index);
+  const from = getHexCenter(h3Index);
   const measure = ({ h3Index: id }: SimilarArea) =>
-    greatCircleDistance(from, cellToLatLng(id), "km");
+    greatCircleDistance(from, getHexCenter(id), "km");
   const [nearest] = best
     .filter(({ rent: own }) => !biggest.some(({ rent }) => rent === own))
     .sort((a, b) => measure(a) - measure(b));

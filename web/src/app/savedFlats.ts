@@ -1,15 +1,17 @@
 /** Keep the saved flats, with the form and lists that show them. */
-import { cellToLatLng } from "h3-js";
+import { getHexCenter, tryGetHexCenter } from "../shared/h3";
 import { getHomeHex } from "../state/currentHome";
 import { FlatStore, createFlat, type Flat } from "../state/flats";
 import { NAME_LOADING, nameArea, namePlace } from "../ui/areaName";
 import { openFlatDialog, type FlatDialogHandlers } from "../ui/flatDialog";
 import type { SearchPlace } from "../ui/search/places";
+import type { RouterWorkerClient } from "../worker/workerClient";
 import { state, type SetState } from "./store";
 import { isShown } from "./viewport";
 
 export interface SavedFlatsNeeds {
   readonly setState: SetState<"comparisonOpen">;
+  readonly workerClient: Pick<RouterWorkerClient, "cellsToLatLng">;
   /** Search for a flat's place, or for a new place for this one. */
   readonly searchForPlace: (kind: "flat", flat?: Flat) => void;
   readonly getSearchedPlace: () => SearchPlace | null;
@@ -25,6 +27,7 @@ export type SavedFlats = ReturnType<typeof createSavedFlats>;
 
 export function createSavedFlats({
   setState,
+  workerClient,
   searchForPlace,
   getSearchedPlace,
   countCompared,
@@ -70,7 +73,7 @@ export function createSavedFlats({
 
   /** Fill in the form for a flat in this area, or at the place searched for. */
   function addFlatIn(h3Index: string): void {
-    const [lat, lng] = cellToLatLng(h3Index);
+    const [lat, lng] = getHexCenter(h3Index);
     const searchedPlace = getSearchedPlace();
     const isSearched =
       searchedPlace !== null && getHomeHex(searchedPlace) === h3Index;
@@ -78,7 +81,9 @@ export function createSavedFlats({
       nameArea(state.cells.find((cell) => cell.h3Index === h3Index)) ??
       namePlace(h3Index);
     const label = name && name !== NAME_LOADING ? name : "Flat";
-    openNewFlat(isSearched ? searchedPlace : { lat, lng, label });
+    openNewFlat(
+      isSearched ? { ...searchedPlace, h3Index } : { lat, lng, label, h3Index },
+    );
   }
 
   function getFlatsIn(h3Index: string): Pick<FlatStore, "flats" | "full"> {
@@ -90,9 +95,26 @@ export function createSavedFlats({
     return { flats: here.flats, full };
   }
 
-  function openNewFlat(place: Pick<SearchPlace, "lat" | "lng" | "label">): void {
+  function openNewFlat(
+    place: Pick<SearchPlace, "lat" | "lng" | "label"> & {
+      readonly h3Index?: string;
+    },
+  ): void {
     const bedrooms = parseInt(state.rentBedrooms) || null;
     openFlatDialog(createFlat(place, bedrooms), undefined, formHandlers);
+  }
+
+  /** Resolve any legacy listing-rent hexes via the worker and finish migrating. */
+  async function migratePendingOldRents(): Promise<void> {
+    const pending = flatStore.pendingOldRentHexes;
+    if (pending.length === 0) return;
+    const missing = pending.filter((id) => !tryGetHexCenter(id));
+    if (missing.length > 0) {
+      await workerClient.cellsToLatLng(missing).catch(() => undefined);
+    }
+    if (flatStore.finishOldRentsMigration()) {
+      showFlats();
+    }
   }
 
   /** Show saved flats in every list, and explain any new column's area. */
@@ -114,9 +136,12 @@ export function createSavedFlats({
     get compared(): readonly Flat[] {
       return flatStore.compared;
     },
-    openFlat: (flat: Flat, place?: Pick<Flat, "lat" | "lng">): void =>
-      openFlatDialog(flat, place, formHandlers),
+    openFlat: (
+      flat: Flat,
+      place?: Pick<Flat, "lat" | "lng" | "h3Index">,
+    ): void => openFlatDialog(flat, place, formHandlers),
     openNewFlat,
+    migratePendingOldRents,
     showFlats,
     /** Add flats to the comparison or take them out, without a redraw. */
     compare(flats: readonly Flat[], compared: boolean): void {

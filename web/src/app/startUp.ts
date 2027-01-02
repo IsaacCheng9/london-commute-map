@@ -54,6 +54,7 @@ export interface StartUpNeeds {
   readonly clearUnmatchedSelectedHex: () => void;
   readonly pruneUnmatchedComparedHexes: () => void;
   readonly refreshHome: () => Promise<void>;
+  readonly migratePendingOldRents?: () => Promise<void>;
   readonly refreshControlPanel: () => void;
   readonly refreshVisualLayers: () => void;
   readonly refreshTotals: () => Promise<void>;
@@ -73,6 +74,7 @@ export function createStartUp({
   clearUnmatchedSelectedHex,
   pruneUnmatchedComparedHexes,
   refreshHome,
+  migratePendingOldRents,
   refreshControlPanel,
   refreshVisualLayers,
   refreshTotals,
@@ -205,6 +207,9 @@ export function createStartUp({
         statusPills.startLiveStatus();
       }
       await recomputeIsochrone();
+      if (migratePendingOldRents) {
+        await migratePendingOldRents();
+      }
     } catch {
       // The example needs the worker too, so leave it out.
       showFailure("data");

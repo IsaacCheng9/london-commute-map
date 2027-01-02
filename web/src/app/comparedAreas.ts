@@ -1,5 +1,5 @@
 /** Compare areas and saved flats side by side. */
-import { cellToLatLng } from "h3-js";
+import { tryGetHexCenter } from "../shared/h3";
 import { lacksTotals } from "../map/areaLimits";
 import type { CommuteMapController } from "../map/mapController";
 import { areBusesComing } from "../state/appState";
@@ -128,8 +128,8 @@ export function createComparedAreas({
         ...(isOnePanelViewport() ? { comparisonOpen: false } : {}),
       });
       mapController.setInteractionMode("inspect");
-      const [lat, lon] = cellToLatLng(h3Index);
-      flyTo(lon, lat, 12);
+      const center = tryGetHexCenter(h3Index);
+      if (center) flyTo(center[1], center[0], 12);
       void selectHex(h3Index, { focusInspectorClose: focusInComparison });
     },
     onRemoveHex: (h3Index: string) => {
@@ -213,7 +213,7 @@ export function createComparedAreas({
    */
   function getComparedHexIds(areas = state.comparedHexIds): readonly string[] {
     const flats = state.comparisonOpen
-      ? savedFlats.compared.map(getHomeHex)
+      ? savedFlats.compared.map(getHomeHex).filter(Boolean)
       : [];
     const onMap = flats.filter((id) =>
       state.cells.some((cell) => cell.h3Index === id),

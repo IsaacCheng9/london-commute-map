@@ -1,4 +1,4 @@
-import { latLngToCell } from "h3-js";
+import { findRegisteredHexAt, isValidRes9Cell } from "../shared/h3";
 import { isWithinLondonBounds } from "../ui/search/places";
 import type { HexExplanation, PinInput } from "../worker/types";
 import { cleanQuickTripName } from "./appState";
@@ -7,6 +7,8 @@ import { cleanQuickTripName } from "./appState";
 export interface CurrentHome extends PinInput {
   /** Monthly rent and council tax, or null to use the area's typical ones. */
   readonly housingGbp: number | null;
+  /** Cached resolution-9 H3 cell when already resolved. */
+  readonly h3Index?: string;
 }
 
 /** Home's own area details, or why there are none. */
@@ -15,9 +17,17 @@ export type HomeDetails = HexExplanation | "off-map" | "failed";
 export const CURRENT_HOME_STORAGE_KEY = "lcm.currentHome.v1";
 export const MAX_HOUSING_GBP = 20_000;
 
-/** Find a place's area by location, so that it still works if the map grows. */
-export function getHomeHex({ lat, lng }: Pick<PinInput, "lat" | "lng">): string {
-  return latLngToCell(lat, lng, 9);
+/**
+ * Find a place's area by cached H3 index or registered hex boundaries, so that
+ * it still works if the map grows and never imports h3-js on the main thread.
+ */
+export function getHomeHex(
+  place: Pick<PinInput, "lat" | "lng"> & { readonly h3Index?: string },
+): string {
+  if (place.h3Index && isValidRes9Cell(place.h3Index)) {
+    return place.h3Index;
+  }
+  return findRegisteredHexAt(place.lat, place.lng) ?? "";
 }
 
 /**
@@ -66,14 +76,24 @@ export function savePrivate(key: string, value: object | null): boolean {
 /** Read home from this browser, ignoring anything malformed. */
 export function readCurrentHome(): CurrentHome | null {
   try {
-    const { lat, lng, label, housingGbp } = readPrivate(
+    const { lat, lng, label, housingGbp, h3Index } = readPrivate(
       CURRENT_HOME_STORAGE_KEY,
     );
     const name = typeof label === "string" ? cleanQuickTripName(label) : "";
     if (!name || !isWithinLondonBounds(lat, lng)) return null;
     const known = typeof housingGbp === "number";
     const gbp = known ? parseHousingGbp(String(housingGbp)) : null;
-    return { lat, lng, label: name, housingGbp: gbp ?? null };
+    const validHex =
+      typeof h3Index === "string" && isValidRes9Cell(h3Index)
+        ? h3Index
+        : undefined;
+    return {
+      lat,
+      lng,
+      label: name,
+      housingGbp: gbp ?? null,
+      ...(validHex ? { h3Index: validHex } : {}),
+    };
   } catch {
     return null;
   }

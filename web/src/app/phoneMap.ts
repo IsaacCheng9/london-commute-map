@@ -1,5 +1,5 @@
 /** Keep the chosen area in the strip of map above a phone's details. */
-import { cellToLatLng } from "h3-js";
+import { tryGetHexCenter } from "../shared/h3";
 import {
   buildRouteOverlayGeoJson,
   type CommuteMapController,
@@ -61,10 +61,11 @@ export function createPhoneMap(
     }
     const strip = getStrip();
     if (!strip) return;
+    const area = tryGetHexCenter(selectedHexId);
+    if (!area) return;
     before ??= mapController.getView();
     shown = selectedHexId;
     tapped = null;
-    const area = cellToLatLng(selectedHexId);
     const workplaces = (coupleMode ? [pinA, pinB] : [pinA]).map(
       ({ lat, lng }) => [lat, lng] as const,
     );
@@ -83,7 +84,8 @@ export function createPhoneMap(
       follow();
       if (!before || !shown || !isMobileViewport()) return;
       const strip = getStrip();
-      if (strip && !mapController.slideIntoStrip(cellToLatLng(shown), strip)) {
+      const area = tryGetHexCenter(shown);
+      if (strip && area && !mapController.slideIntoStrip(area, strip)) {
         checkSoon();
       }
     }, SETTLE_MS);

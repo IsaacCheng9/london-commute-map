@@ -1,5 +1,5 @@
 /** Draw the map, and keep the chosen places clear of the panels over it. */
-import { cellToLatLng } from "h3-js";
+import { tryGetHexCenter } from "../shared/h3";
 import {
   CommuteMapController,
   type MapControllerCallbacks,
@@ -156,7 +156,8 @@ export function createMapView({
     // The strip beside the expanded details is for their area, even if a
     // workplace was just chosen.
     const area =
-      (!isExpanded && chosen) || (selectedHexId && cellToLatLng(selectedHexId));
+      (!isExpanded && chosen) ||
+      (selectedHexId && tryGetHexCenter(selectedHexId));
     const areas = area ? [area] : [];
     // Zooming out for a workplace would undo the zoom to a chosen place, and
     // the strip of map beside the expanded details is too narrow for both.

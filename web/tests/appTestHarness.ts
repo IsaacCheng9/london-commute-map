@@ -5,8 +5,14 @@ import type {
   RouteLineFeatureCollection,
   RouteStopFeatureCollection,
 } from "../src/map/mapController";
+import {
+  resetHexRegistryForTests,
+  setH3TestFallbackForTests,
+} from "../src/shared/h3";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
+import { buildHexGeometryBatch } from "../src/worker/hexGeometry";
 import type { WorkerRequest, WorkerResponse } from "../src/worker/types";
+import { restoreH3TestFallbackForTests } from "./setup";
 
 export const engine = new LondonDemoEngine();
 export const h3Index = engine.getStationHex("hatfield")!;
@@ -58,23 +64,27 @@ export const addLayer = vi.fn();
 export const easeTo = vi.fn();
 export const fitBounds = vi.fn();
 
-vi.mock("../src/map/hexShapes", async (load) => {
-  const { HexShapes } = await load<typeof import("../src/map/hexShapes")>();
-  return {
-    HexShapes: class extends HexShapes {
-      override update(
-        hexes: readonly HexFeatureProperties[],
-        isOutlined?: boolean,
-      ) {
-        drawn.push(hexes);
-        super.update(hexes, isOutlined);
-      }
-      override get(h3Index: unknown) {
-        return invented.get(h3Index) ?? super.get(h3Index);
-      }
-    },
-  };
-});
+function mockHexShapes(): void {
+  vi.doMock("../src/map/hexShapes", async () => {
+    const { HexShapes } = await vi.importActual<
+      typeof import("../src/map/hexShapes")
+    >("../src/map/hexShapes");
+    return {
+      HexShapes: class extends HexShapes {
+        override update(
+          hexes: readonly HexFeatureProperties[],
+          isOutlined?: boolean,
+        ) {
+          drawn.push(hexes);
+          super.update(hexes, isOutlined);
+        }
+        override get(h3Index: unknown) {
+          return invented.get(h3Index) ?? super.get(h3Index);
+        }
+      },
+    };
+  });
+}
 
 // Leave out who lives where unless a test adds it, as some count downloads.
 export const noPeople = async (): Promise<PeopleLookup> => () => ({});
@@ -202,7 +212,19 @@ export function stubTestWorker(): TestWorker {
 }
 
 export async function reply(data: WorkerResponse) {
-  port.dispatchEvent(new MessageEvent("message", { data }));
+  const message: WorkerResponse =
+    data.type === "ISOCHRONE_RESULT" && !data.payload.hexGeometry
+      ? {
+          ...data,
+          payload: {
+            ...data.payload,
+            hexGeometry: buildHexGeometryBatch(
+              data.payload.cells.map((cell) => cell.h3Index),
+            ),
+          },
+        }
+      : data;
+  port.dispatchEvent(new MessageEvent("message", { data: message }));
   await Promise.resolve();
 }
 
@@ -314,7 +336,10 @@ export function resetAppHarness(options: ResetAppHarnessOptions = {}): void {
     fakeTimers = false,
   } = options;
   if (fakeTimers) vi.useFakeTimers();
+  setH3TestFallbackForTests(null);
+  resetHexRegistryForTests();
   vi.resetModules();
+  mockHexShapes();
   requests.length = 0;
   byTimeRequests.length = 0;
   backupRequests.length = 0;
@@ -367,6 +392,8 @@ export function cleanupAppHarness(
     window.localStorage.clear();
   }
   window.history.replaceState(null, "", "/");
+  resetHexRegistryForTests();
+  restoreH3TestFallbackForTests();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

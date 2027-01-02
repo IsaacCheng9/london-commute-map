@@ -1,5 +1,5 @@
-import { cellToBoundary } from "h3-js";
 import maplibregl, { type Map as MapLibreMap } from "maplibre-gl";
+import { getHexBoundary, writeHexRings } from "../shared/h3";
 import {
   DEFAULT_RENT_BEDROOM_BAND,
   getModeMinutes,
@@ -214,7 +214,7 @@ export class HexShapes {
     if (id === undefined || this.shownGenById[id] !== this.shownGeneration) {
       return undefined;
     }
-    return cellToBoundary(h3Index, true) as [number, number][];
+    return getHexBoundary(h3Index);
   }
 
   /**
@@ -417,10 +417,8 @@ export class HexShapes {
     }
     const h3Indexes = this.h3ById.slice(this.loaded);
     const corners = new Float64Array(h3Indexes.length * RING_LENGTH);
-    h3Indexes.forEach((h3Index, i) =>
-      // Ask for closed [lng, lat] rings, as tiles need.
-      corners.set(cellToBoundary(h3Index, true).flat(), i * RING_LENGTH),
-    );
+    // Copy closed [lng, lat] rings computed in the router worker.
+    writeHexRings(h3Indexes, corners);
     this.ask({ h3Indexes, corners }, [corners.buffer]);
     this.loaded = this.ids.size;
     // Ask for the tiles again just after a frame is drawn. Choosing an area
