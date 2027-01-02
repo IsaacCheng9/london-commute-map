@@ -46,35 +46,37 @@ export function TravelTimes({ state, handlers }: FilterProps) {
   const demo = describeDemo(state);
   return (
     <section className="panel-section">
-      {/* Name it, so that it isn't read with the button's name as well. */}
-      <h2 className="panel-section__title" aria-label="When you travel">
-        When you travel
-        <Explain name="When you travel" note={notes.times} />
-      </h2>
-      <div className="inline-control-row">
-        <Menu
-          id="trip-select"
-          aria-label="Trip"
-          aria-describedby="trip-note"
-          value={state.trip}
-          choices={TRIPS}
-          onChoose={(trip) => handlers.onTripChange(trip as WeekdayTrip)}
-        />
-        <label htmlFor="commute-time-select">
-          {isEvening ? "Leave at" : "Arrive by"}
-        </label>
-        <Menu
-          id="commute-time-select"
-          value={String(
-            isEvening ? state.eveningDepartMins : state.morningArriveMins,
-          )}
-          choices={isEvening ? EVENING_TIMES : MORNING_TIMES}
-          onChoose={(mins) =>
-            isEvening
-              ? handlers.onEveningDepartChange(Number(mins))
-              : handlers.onMorningArriveChange(Number(mins))
-          }
-        />
+      <div className="panel-section__row travel-times__row">
+        {/* Name it, so that it isn't read with the button's name as well. */}
+        <h2 className="panel-section__title" aria-label="When you travel">
+          When you travel
+          <Explain name="When you travel" note={notes.times} />
+        </h2>
+        <div className="inline-control-row travel-times__controls">
+          <Menu
+            id="trip-select"
+            aria-label="Trip"
+            aria-describedby="trip-note"
+            value={state.trip}
+            choices={TRIPS}
+            onChoose={(trip) => handlers.onTripChange(trip as WeekdayTrip)}
+          />
+          <label htmlFor="commute-time-select">
+            {isEvening ? "Leave at" : "Arrive by"}
+          </label>
+          <Menu
+            id="commute-time-select"
+            value={String(
+              isEvening ? state.eveningDepartMins : state.morningArriveMins,
+            )}
+            choices={isEvening ? EVENING_TIMES : MORNING_TIMES}
+            onChoose={(mins) =>
+              isEvening
+                ? handlers.onEveningDepartChange(Number(mins))
+                : handlers.onMorningArriveChange(Number(mins))
+            }
+          />
+        </div>
       </div>
       <p className="trip-note" id="trip-note" hidden={!demo}>
         {demo}

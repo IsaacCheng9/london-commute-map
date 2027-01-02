@@ -9,6 +9,7 @@ import type { ReachabilitySummary } from "../map/hexLayer";
 import { createInitialAppState, type AppState } from "../state/appState";
 import type { FlatStore } from "../state/flats";
 import { focusHomeCost } from "./currentHomeSection";
+import { ActiveChips } from "./filters/activeChips";
 import { Header } from "./filters/header";
 import { Limits } from "./filters/limits";
 import { MoreOptions } from "./filters/options";
@@ -85,6 +86,9 @@ export function createControlPanel(
             <Header state={state} handlers={handlers} menu={saved.menu} />
           </header>
           <div className="control-panel__body">
+            {!lendingProps.isLent && (
+              <ActiveChips state={state} handlers={handlers} />
+            )}
             <Workplaces {...lendingProps} />
             <TravelTimes {...props} />
             <Limits {...lendingProps} summary={summary} looser={looser} />
