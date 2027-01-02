@@ -254,12 +254,14 @@ function getDelaysSection({
     return loadingSection(key, title, { line, isSecondary: true });
   }
   const cushion = describeCushion(details, pinB);
+  const note = [cushion, details.reliabilityNotice].filter(Boolean).join("\n\n");
   return {
     key,
     title,
     isSecondary: true,
     line,
     value: engineSource === "demo" ? "Illustrative" : "",
+    note: note || undefined,
     content: (
       <section className="inspector-driver">
         {isTooLate && (
@@ -268,8 +270,6 @@ function getDelaysSection({
           </p>
         )}
         <p className="inspector-driver__text">{details.degradationDriver}</p>
-        {cushion && <p className="inspector-driver__note">{cushion}</p>}
-        <p className="inspector-disclosure__text">{details.reliabilityNotice}</p>
       </section>
     ),
   };

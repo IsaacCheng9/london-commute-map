@@ -610,7 +610,7 @@ describe("Gatwick text", () => {
         '[data-section="quick-trips"]',
       )!;
       expect(section.querySelector("h3")!.textContent).toBe(
-        `Quick Trips (${label})`,
+        mode === "scheduled" ? "Quick Trips" : `Quick Trips (${label})`,
       );
       expect(section.querySelector(".fold__value")!.textContent).toBe(
         "weekday by 09:00",
@@ -662,9 +662,7 @@ describe("Gatwick text", () => {
       const section = renderCard(saturday, mode).querySelector(
         '[data-section="quick-trips"]',
       )!;
-      expect(section.querySelector("h3")!.textContent).toBe(
-        "Quick Trips (Scheduled)",
-      );
+      expect(section.querySelector("h3")!.textContent).toBe("Quick Trips");
       expect(section.querySelector(".fold__value")!.textContent).toBe(
         "Saturday by 14:00",
       );

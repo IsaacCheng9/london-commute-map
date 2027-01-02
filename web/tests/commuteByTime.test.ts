@@ -24,16 +24,16 @@ function build(
     edgeMins?: number;
   } = {},
 ) {
-  const { line, ...chart } = describeByTime(
+  const { line, note, bars } = describeByTime(
     ...([{ times, edgeMins }, trip, chosen, twoWorkplaces] as const),
   );
-  const root = renderElement(createElement(TimeChart, chart)).root.firstElementChild!;
+  const root = renderElement(createElement(TimeChart, { bars })).root.firstElementChild!;
   const items = [...root.querySelectorAll("li")];
   return {
     line,
     items,
     spoken: items.map((li) => li.querySelector(".sr-only")!.textContent),
-    note: root.lastElementChild!.textContent!,
+    note,
     heights: items.map((li) => parseFloat(li.querySelector("i")!.style.minHeight)),
     clocks: items.map((li) => li.lastElementChild!.lastChild!.textContent!.trim()),
   };

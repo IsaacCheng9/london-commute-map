@@ -1,5 +1,5 @@
 /** Show another way to go if a line on the journey stops. */
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { nameService } from "../../worker/services";
 import {
@@ -117,17 +117,14 @@ type AllLosses = readonly (readonly Loss[])[];
 function Ways({
   view,
   losses,
-  children,
 }: {
   readonly view: AreaDetailsView;
   readonly losses: AllLosses;
-  readonly children: ReactNode;
 }) {
   const { pinA, pinB, backups } = view;
   const [openWays, setOpenWays] = useState<Record<string, boolean>>({});
   return (
     <>
-      {children}
       {losses.map((list, index) => {
         const pin = index === 0 ? pinA : pinB!;
         return (
@@ -193,10 +190,8 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
   if (engineSource === "demo") return null;
   const key = "backups";
   // Draw this while it loads too, as it remembers what is open.
-  const drawWays = (losses: AllLosses = [], text?: ReactNode) => (
-    <Ways key={details.h3Index} view={view} losses={losses}>
-      {text}
-    </Ways>
+  const drawWays = (losses: AllLosses = []) => (
+    <Ways key={details.h3Index} view={view} losses={losses} />
   );
   const loading = loadingSection(key, TITLE, {
     isSecondary: true,
@@ -223,6 +218,13 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
   );
   const worst = findWorst(losses);
   const edge = `The map's timetable ${homebound ? "ends" : "starts"} at ${formatClockMins(edgeMins)}, so a quicker way may be missing.`;
+  const note = [
+    "Other lines get busier when one stops, and a track fault can stop more than one company.",
+    "Timetable times, without delays.",
+    losses.flat().some(({ isDoubtful }) => isDoubtful) && edge,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return {
     key,
     title: TITLE,
@@ -232,13 +234,7 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
       : worst.backup!.mins === null
         ? `${worst.workplace}${worst.time} ${worst.without}`
         : `${worst.workplace}${capitalise(worst.without)}: ${[worst.time.toLowerCase(), worst.change].filter(Boolean).join(", ")}`,
-    value: "Scheduled",
-    content: drawWays(
-      losses,
-      <p className="inspector-disclosure__text">
-        {"Other lines get busier when one stops, and a track fault can stop more than one company."}
-        {losses.flat().some(({ isDoubtful }) => isDoubtful) && ` ${edge}`}
-      </p>,
-    ),
+    note,
+    content: drawWays(losses),
   };
 }

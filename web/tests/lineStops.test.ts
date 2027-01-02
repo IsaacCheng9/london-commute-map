@@ -181,6 +181,7 @@ describe("the section in the area details", () => {
       fold,
       line: fold?.querySelector(".fold__line")!.textContent,
       body: fold?.querySelector(".fold__body")!.textContent,
+      note: fold?.querySelector(".fold__info")?.getAttribute("aria-description"),
       titles: [...(fold?.querySelectorAll("h5, h6") ?? [])].map(
         (title) => `${title.tagName} ${title.textContent}`,
       ),
@@ -379,15 +380,17 @@ describe("the section in the area details", () => {
   it("says why it isn't certain near the start of the timetable", () => {
     const early = show(answer(workplace(without(null, Infinity))), { am: 420 });
     expect(early.line).toBe("Not certain without the Victoria line");
-    expect(early.body).toContain("timetable starts at 06:00, so a quicker way may be missing.");
-    expect(show(answer(workplace(without(null, Infinity)))).body).not.toContain("06:00");
+    expect(early.note).toContain("timetable starts at 06:00, so a quicker way may be missing.");
+    expect(early.body).not.toContain("06:00");
+    expect(show(answer(workplace(without(null, Infinity)))).note).not.toContain("06:00");
   });
 
   it("says why it isn't certain near the end of the timetable, going home", () => {
     const late = { ...answer(workplace(without(null, Infinity))), edgeMins: 1100 };
-    const { line, body } = show(late, { trip: "evening" });
+    const { line, body, note } = show(late, { trip: "evening" });
     expect(line).toBe("Not certain without the Victoria line");
-    expect(body).toContain("timetable ends at 18:20, so a quicker way may be missing.");
+    expect(note).toContain("timetable ends at 18:20, so a quicker way may be missing.");
+    expect(body).not.toContain("18:20");
   });
 
   it("keeps its height while it looks again", () => {

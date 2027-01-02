@@ -714,6 +714,182 @@ describe("Commute section hierarchy", () => {
     expect(css).toMatch(/\[data-section="journey"\]\s*\+\s*\.fold--secondary/);
     expect(css).toMatch(/\.fold--secondary:not\(\[open\]\)\s*>\s*\.fold__summary\s*>\s*\.inspector-section__title/);
     expect(css).toMatch(/@media screen\s*\{[\s\S]*?\.fold--secondary:not\(\[open\]\)/);
+    expect(css).toMatch(/\.fold--secondary\s*>\s*\.fold__body\s*>\s*\.fold__info\s*\{[^}]*top:\s*1px;/);
+    expect(css).toMatch(/\[data-section="by-time"\]\[open\]\s*>\s*\.fold__summary\s*>\s*\.fold__line\s*\{[^}]*margin-right:\s*48px;/);
+  });
+
+  it("omits static Scheduled badges and tucks methodology caveats into info tooltips without toggling folds", async () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const card = new TestCard(root, () => {});
+    card.render(
+      {
+        ...AREA,
+        scheduledMins: 18,
+        p50Mins: 19,
+        p90Mins: 22,
+        legs: [
+          {
+            ...LEG,
+            routeName: "Victoria line",
+            cancelRatePct: 7.3,
+            p90DelayMins: 10,
+          },
+        ],
+        degradationDriver:
+          "Biggest risk \u2013 Victoria line: Finsbury Park \u2192 King's Cross St. Pancras, 7.3% cancelled, 10 min late on a bad day (P90)",
+        reliabilityNotice:
+          "Based on average delays, not today's service. See About.",
+        crime: {
+          residentialRatePer1k: 120.4,
+          totalRatePer1k: 155.2,
+          violenceRatePer1k: 41.2,
+          asbOrderRatePer1k: 39.8,
+          burglaryRobberyRatePer1k: 21.1,
+          vehicleRatePer1k: 18.3,
+          percentileRank: 86,
+          highFootfall: true,
+          monthsCovered: 12,
+          latestYearMonth: 2026 * 12 + 9,
+        },
+        quickTrips: {
+          presets: [
+            {
+              label: "Soho",
+              lat: 51.513,
+              lng: -0.131,
+              times: { scheduledMins: 27, p50Mins: 29, p90Mins: 33 },
+            },
+          ],
+          saturdayHomeMins: 36,
+        },
+      },
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    card.change({ backups: BACKUPS, commuteByTime: BY_TIME });
+
+    const section = (key: string) =>
+      root.querySelector<HTMLDetailsElement>(`[data-section="${key}"]`)!;
+
+    const backups = section("backups");
+    const byTime = section("by-time");
+    const delays = section("reliability");
+    const crime = section("crime");
+    const quickTrips = section("quick-trips");
+
+    // No static 'Scheduled' value badge on secondary commute disclosures or '(Scheduled)' on Quick Trips.
+    expect(backups.querySelector(":scope > summary > .fold__value")?.textContent).toBe("");
+    expect(byTime.querySelector(":scope > summary > .fold__value")?.textContent).toBe("");
+    expect(quickTrips.querySelector(":scope > summary > h3")?.textContent).toBe("Quick Trips");
+    expect(quickTrips.querySelector(":scope > summary > .fold__value")?.textContent).toBe(
+      "Saturday by 14:00",
+    );
+    expect(root.querySelector("summary button")).toBeNull();
+
+    // Open each secondary disclosure and inspect inline content vs tooltip caveats.
+    await toggleFold(delays);
+    await toggleFold(backups);
+    await toggleFold(byTime);
+    await toggleFold(quickTrips);
+
+    const openTip = (fold: HTMLDetailsElement) => {
+      const wasOpen = fold.open;
+      const button = fold.querySelector<HTMLButtonElement>(
+        ":scope > .fold__body > .fold__info",
+      )!;
+      expect(button).not.toBeNull();
+      button.click();
+      expect(fold.open).toBe(wasOpen);
+      const tip = document.querySelector<HTMLElement>('[role="tooltip"]');
+      expect(tip).not.toBeNull();
+      const text = tip!.textContent!;
+      // Clicking again closes the tooltip and still never toggles the fold.
+      button.click();
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+      expect(fold.open).toBe(wasOpen);
+      return text;
+    };
+
+    // Delays keeps the actionable risk text inline and tucks cushion + reliability notice into (i).
+    expect(delays.querySelector(".inspector-driver__text")?.textContent).toContain(
+      "Biggest risk \u2013 Victoria line",
+    );
+    expect(delays.querySelector(".inspector-driver__note")).toBeNull();
+    expect(delays.querySelector(".fold__body")?.textContent).not.toContain(
+      "Based on average delays",
+    );
+    const delaysTip = openTip(delays);
+    expect(delaysTip).toContain("A bad day adds less to the whole journey (4 min)");
+    expect(delaysTip).toContain("Based on average delays, not today's service. See About.");
+
+    // If a line stops keeps only the backup rows inline and tucks the caveat into (i).
+    expect(backups.querySelector(".fold__body")?.textContent).not.toContain(
+      "Other lines get busier",
+    );
+    const backupsTip = openTip(backups);
+    expect(backupsTip).toContain(
+      "Other lines get busier when one stops, and a track fault can stop more than one company.",
+    );
+    expect(backupsTip).toContain("Timetable times, without delays.");
+
+    // Other arrival times keeps only the bar chart inline and tucks timetable methodology into (i).
+    expect(byTime.querySelector(".fold__body")?.textContent).not.toContain(
+      "Minutes from door to door",
+    );
+    const byTimeTip = openTip(byTime);
+    expect(byTimeTip).toContain("Timetable times, without delays.");
+    expect(byTimeTip).toContain("Minutes from door to door.");
+
+    // Crime keeps a compact visible Busy area marker without repeating the caveat in the tooltip.
+    expect(crime.querySelector(".inspector-crime__caveat")).toBeNull();
+    expect(crime.querySelector(".inspector-crime__busy")?.textContent).toBe(
+      "Busy area",
+    );
+    const crimeTip = openTip(crime);
+    expect(crimeTip).toContain("Offences recorded by police");
+    expect(crimeTip).toContain(
+      "Places with many visitors, marked as a busy area, can look worse.",
+    );
+    expect(crimeTip).not.toContain(
+      "Busy area: visitors can make this rate look higher.",
+    );
+
+    // Quick Trips keeps the scheduled timetable explanation inside its (i) tooltip.
+    const quickTripsTip = openTip(quickTrips);
+    expect(quickTripsTip).toContain("timetabled times");
+
+    // Too-late actionable note remains inline inside Delays when P90 is too late to time.
+    card.render(
+      {
+        ...AREA,
+        scheduledMins: 42,
+        p50Mins: 48,
+        p90Mins: null,
+        degradationDriver: "Piccadilly line delays drive P90 risk.",
+        reliabilityNotice:
+          "Based on average delays, not today's service. See About.",
+      },
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+    );
+    expect(delays.querySelector(".inspector-driver")?.textContent).toContain(
+      "Bad day (P90) has no time because",
+    );
+    expect(delays.querySelector(".inspector-driver")?.textContent).toContain(
+      "Piccadilly line delays drive P90 risk.",
+    );
+    expect(delays.querySelector(".inspector-driver")?.textContent).not.toContain(
+      "Based on average delays",
+    );
+
+    card.dispose();
   });
 });
 

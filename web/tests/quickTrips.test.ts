@@ -510,7 +510,7 @@ describe("quick trips in the app", () => {
         .click();
       expect(await answerAll()).not.toContain("QUICK_TRIPS");
       expect(el('[data-section="quick-trips"] h3').textContent).toBe(
-        `Quick Trips (${label})`,
+        label === "Scheduled" ? "Quick Trips" : `Quick Trips (${label})`,
       );
       expect(el(".inspector-quick-trips__place").textContent).toBe(
         `${mum.label}${mins}m`,

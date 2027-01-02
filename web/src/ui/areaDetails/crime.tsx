@@ -53,16 +53,14 @@ export function getCrimeSection({
               {rank}
             </span>
           )}
+          {crime.highFootfall && (
+            <span className="inspector-crime__busy">Busy area</span>
+          )}
         </div>
         <p className="inspector-crime__breakdown">{breakdown}</p>
         {crime.totalRatePer1k > crime.residentialRatePer1k && (
           <p className="inspector-crime__total">
             {`All crime, including theft: ${crime.totalRatePer1k.toFixed(1)} per 1,000`}
-          </p>
-        )}
-        {crime.highFootfall && (
-          <p className="inspector-crime__caveat">
-            Busy area: visitors can make this rate look higher
           </p>
         )}
       </section>

@@ -9,10 +9,8 @@ const TALLEST_BAR_PX = 56;
 
 export function TimeChart({
   bars,
-  note,
 }: {
   readonly bars: readonly TimeBar[];
-  readonly note: string;
 }) {
   return (
     <div className="inspector-section inspector-disclosure__text">
@@ -32,7 +30,6 @@ export function TimeChart({
           </li>
         ))}
       </ol>
-      <span>{note}</span>
     </div>
   );
 }
@@ -61,7 +58,7 @@ export function getByTimeSection(view: AreaDetailsView): Section | null {
     title,
     isSecondary: true,
     line,
-    value: "Scheduled",
-    content: <TimeChart bars={bars} note={note} />,
+    note: `Timetable times, without delays. ${note}`,
+    content: <TimeChart bars={bars} />,
   };
 }

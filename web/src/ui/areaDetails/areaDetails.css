@@ -72,6 +72,28 @@
   padding-block: 6px;
 }
 
+/* Align secondary fold info icons with the summary title row and keep open by-time text clear. */
+.inspector-card .fold--secondary > .fold__body > .fold__info {
+  top: 1px;
+}
+
+.inspector-card
+  [data-section="by-time"][open]
+  > .fold__summary
+  > .fold__line {
+  margin-right: 48px;
+}
+
+@media (max-width: 768px) {
+  .inspector-card .fold--secondary > .fold__body > .fold__info {
+    top: 9px;
+  }
+
+  .inspector-card [data-section="by-time"][open] > .fold__body > .fold__info {
+    top: 1px;
+  }
+}
+
 .inspector-card
   .fold--secondary:not([open])
   > .fold__summary
