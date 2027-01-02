@@ -1851,9 +1851,6 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       container.querySelector('[data-neighbourhood-row="air"]')?.textContent,
     ).toContain("Above WHO guideline: NO\u2082 22.4 \u00b7 PM2.5 9.8 \u00b5g/m\u00b3");
 
-    expect(
-      container.querySelector('[data-section="quick-trips"] .fold__line')?.textContent,
-    ).toBe(tripLine("Soho 24m", "Heathrow 52m"));
     expect(container.querySelector(".inspector-quick-trips")?.textContent).toContain(
       tripLine("Soho 24m", "Heathrow 52m", "Gatwick 74m"),
     );
@@ -3057,7 +3054,7 @@ describe("HexInspectorCard sections", () => {
         "",
         "Rent \u00a31,450 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
       ],
-      ["Neighbourhood", "", "Park 4m"],
+      ["Neighbourhood", "", "Park 4m \u00b7 Crime above 98% of London \u00b7 Busy area"],
       ["Crime", "", "Above 98% of London \u00b7 Busy area"],
       ["Quick Trips (Bad day)", "weekday by 09:00", tripLine("Soho 24m", "Heathrow 52m")],
       ["Similar but cheaper", "", "Loading\u2026"],

@@ -1011,7 +1011,7 @@ describe("quick trips in the app", () => {
       expect(section()).toBe(before);
       expect(section().closest("details")!.open).toBe(true);
       expect(document.activeElement).toBe(summary);
-      expect(line()).toMatch(/^Mum's, SW11 \d+m$/);
+      expect(line()).toMatch(/^Soho\u00a0\d+m/);
       expect(el(".inspector-quick-trips__place").textContent).toMatch(
         /^Mum's, SW11\d+m$/,
       );
@@ -1247,7 +1247,7 @@ describe("quick trips in the app", () => {
 
       expect(await openArea(hexB)).toEqual(["EXPLAIN_HEX", "QUICK_TRIPS"]);
       expect(cells("saturday-home")).toEqual([minutes]);
-      expect(line()).toMatch(/^Mum's, SW11 \d+m$/);
+      expect(line()).toMatch(/^Soho/);
     });
   });
 

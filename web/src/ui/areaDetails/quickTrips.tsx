@@ -61,15 +61,15 @@ export function getQuickTripsSection({
     return null;
   }
   const homeTime = formatSaturdayHome(saturdayHomeMins);
-  // Prefer the reader's own destinations in the two-place preview.
-  const preview = places.length
-    ? places.slice(0, 2).map((place) => `${place.label} ${format(place)}`)
-    : main.slice(0, 2);
+  const line = [
+    ...main,
+    ...places.map((place) => `${place.label} ${format(place)}`),
+  ].join(separator);
   return {
     key,
     title: formatQuickTripLabel("Quick Trips", mode),
     // Save the short closed line for the places, unless there are none.
-    line: preview.join(separator) || `${SATURDAY_HOME_LABEL} ${homeTime}`,
+    line: line || `${SATURDAY_HOME_LABEL} ${homeTime}`,
     value: trips.hint,
     note: [
       trips.note,

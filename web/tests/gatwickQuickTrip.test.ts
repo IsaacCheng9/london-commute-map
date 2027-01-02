@@ -616,7 +616,7 @@ describe("Gatwick text", () => {
         "weekday by 09:00",
       );
       expect(section.querySelector(".fold__line")!.textContent).toBe(
-        `Flight ${gatwick}m\u00a0\u00b7 Gatwick Road ${road}m`,
+        `${line}\u00a0\u00b7 Flight ${gatwick}m\u00a0\u00b7 Gatwick Road ${road}m`,
       );
       expect(
         section.querySelector(".inspector-quick-trips")!.textContent,
