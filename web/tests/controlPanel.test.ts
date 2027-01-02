@@ -1754,7 +1754,10 @@ describe("ControlPanel header", () => {
   it("moves the focus on from a deleted search, and stays open", () => {
     const { menu, press } = openSaved("Bank", "Soho");
     press(".saved-searches-item__delete");
-    expect(document.activeElement!.textContent).toBe("Soho");
+    expect(
+      document.activeElement!.querySelector(".saved-searches-item__name")!
+        .textContent,
+    ).toBe("Soho");
     press(".saved-searches-item__delete");
     expect(document.activeElement).toBe(menu.querySelector("input"));
     expect(menu.hidden).toBe(false);

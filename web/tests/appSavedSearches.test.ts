@@ -313,7 +313,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       new Event("submit", { bubbles: true, cancelable: true }),
     );
     expect(
-      [...document.querySelectorAll(".saved-searches-item__apply")].map(
+      [...document.querySelectorAll(".saved-searches-item__name")].map(
         (n) => n.textContent,
       ),
     ).toEqual(["Bank Budget 45m"]);
@@ -916,7 +916,7 @@ describe("Best match weights, export, and saved searches integration", () => {
         throw new DOMException("QuotaExceededError");
       });
     const names = () =>
-      [...document.querySelectorAll(".saved-searches-item__apply")].map(
+      [...document.querySelectorAll(".saved-searches-item__name")].map(
         (n) => n.textContent,
       );
     const save = (name: string) => {
@@ -962,7 +962,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       JSON.stringify([{ id: "s1", name: "Other tab", query: "", savedAt: 1 }]),
     );
     el(".header-action-btn--saved").click();
-    expect(el(".saved-searches-item__apply").textContent).toBe("Other tab");
+    expect(el(".saved-searches-item__name").textContent).toBe("Other tab");
   });
 
   const storeSearch = (query: string) =>
