@@ -1087,6 +1087,9 @@ impl<'a> Search<'a> {
     fn follow<L: DayLabels>(&self, steps: &[Step], open: &mut [L], leads: &[L], allowed: L) {
         // How late each trip must run for someone to be on it.
         let mut late = vec![L::NEVER; self.runs.len()];
+        // Earliest alighted arrival already propagated across outgoing walks
+        // from each stop, so redundant alights skip `reach_from`.
+        let mut alighted = vec![L::NEVER; open.len()];
         for step in steps.iter().rev() {
             let (run, stop) = ((step.run & RUN) as usize, usize::from(step.stop));
             if step.run & RUN_ALIGHT != 0 && late[run] != L::NEVER {
@@ -1094,7 +1097,11 @@ impl<'a> Search<'a> {
                 // have walked, and one walk never follows another, so only
                 // people getting off can walk on from here.
                 let at = late[run].ridden().after(step.at) | allowed;
-                self.reach_from(open, step.stop, at, |_| true);
+                let prev = alighted[stop];
+                alighted[stop].lower(at);
+                if alighted[stop] != prev {
+                    self.reach_from(open, step.stop, alighted[stop], |_| true);
+                }
             }
             if step.run & RUN_BOARD != 0 && leads[run].is_set().0 {
                 let can_catch = L::all(step.at + MAX_CATCH_UP_MINS).at_least(open[stop]);
