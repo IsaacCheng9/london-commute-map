@@ -25,7 +25,9 @@ await init({ module_or_path: readFileSync(resolve(engine, 'router_wasm_bg.wasm')
 function load(suffix) {
     const timetable = read(`timetable${suffix}.bin`);
     const walks = read(`h3_walks${suffix}.bin`);
-    const router = WasmRouter.from_snapshots(timetable, read('delays.bin'), walks, read('rents.bin'));
+    const router = WasmRouter.from_snapshots.length >= 4
+        ? WasmRouter.from_snapshots(timetable, read('delays.bin'), walks, read('rents.bin'))
+        : WasmRouter.from_snapshots(timetable, read('delays.bin'), walks);
     const areas = Array.from({ length: router.num_hexes() }, (_, i) => walks.readBigUInt64LE(20 + 8 * i));
     const stops = Array.from({ length: router.num_stops() }, (_, i) => router.stop_name(i));
     return { timetable, walks, router, areas, stops };

@@ -20,7 +20,7 @@ try {
 }
 
 const walks = read('h3_walks.bin');
-const router = WasmRouter.from_snapshots(read('timetable.bin'), read('delays.bin'), walks, read('rents.bin'));
+const router = WasmRouter.from_snapshots(read('timetable.bin'), read('delays.bin'), walks);
 try {
     const query = [0, 0, 540, 1, 10, 42n];
     const iso = router.query_isochrone(...query);
