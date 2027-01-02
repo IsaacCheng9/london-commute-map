@@ -76,6 +76,7 @@
 }
 
 .shortlist-drawer {
+  --shortlist-compare-size: 28px;
   pointer-events: auto;
   width: 344px;
   max-height: min(544px, calc(100dvh - 204px));
@@ -205,6 +206,12 @@
   font-weight: 600;
 }
 
+/* Keep the monthly-cost column heading aligned over costs beside Compare buttons. */
+.shortlist-drawer[data-view="list"]:has(.shortlist-item--comparable)
+  .shortlist-caption__cost {
+  padding-right: calc(var(--shortlist-compare-size, 28px) + 16px);
+}
+
 .shortlist-tuning {
   display: flex;
   flex-direction: column;
@@ -292,6 +299,72 @@
   padding: 0;
 }
 
+.shortlist-item--comparable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.shortlist-compare {
+  width: var(--shortlist-compare-size, 28px);
+  height: var(--shortlist-compare-size, 28px);
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(11, 110, 110, 0.42);
+  background: var(--bg-card);
+  color: var(--accent-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease,
+    opacity 130ms ease;
+}
+
+.shortlist-compare svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.shortlist-compare:hover:not(:disabled) {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+}
+
+.shortlist-compare.is-pinned {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+
+.shortlist-compare.is-pinned:hover:not(:disabled) {
+  background: #095959;
+  border-color: #095959;
+}
+
+.shortlist-compare:disabled {
+  border-color: var(--border-hairline);
+  background: var(--bg-muted);
+  color: var(--ink-subtle);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.shortlist-compare:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
 .shortlist-row {
   width: 100%;
   display: grid;
@@ -340,6 +413,29 @@
   }
 }
 
+.shortlist-item--comparable:has(.shortlist-nearby) {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 0;
+
+  .shortlist-row {
+    grid-area: 1 / 1 / span 3 / 4;
+    gap: 1px 9px;
+  }
+
+  .shortlist-compare {
+    grid-area: 1 / 4 / span 3 / 5;
+    align-self: center;
+    margin-left: 6px;
+  }
+
+  /* Give nearby station names their own row so they never collide with route dots or rent. */
+  .shortlist-nearby {
+    grid-row: 3;
+    max-width: 100%;
+    margin: 0 0 3px 4.5px;
+  }
+}
+
 .shortlist-nearby {
   position: relative;
   grid-area: 2 / 2;
@@ -375,6 +471,11 @@
     max-width: 100%;
     margin: 0 0 3px 4.5px;
   }
+}
+
+.shortlist-item--comparable:has(.shortlist-nearby):has(.shortlist-row__matters)
+  .shortlist-compare {
+  grid-row-end: span 4;
 }
 
 .shortlist-nearby__names {
@@ -453,6 +554,26 @@
   font-size: var(--text-note);
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
+}
+
+.shortlist-row__lines {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: 5px;
+  vertical-align: 0.05em;
+}
+
+.shortlist-row__line-dot.mode-tag {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  forced-color-adjust: none;
+  print-color-adjust: exact;
 }
 
 .shortlist-row__meta > [class] {

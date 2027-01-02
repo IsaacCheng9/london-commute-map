@@ -4,20 +4,12 @@
   display: none;
 }
 
-/* Keep clearance above the Compare pill while the drawer is bottom-stacked. */
-@media screen and (min-width: 769px) {
-  .app-shell--has-comparison
-    .shortlist-panel--expanded:not(.expanded-panel)
-    > .shortlist-drawer {
-    margin-bottom: 42px;
-  }
-}
-
-@media screen and (min-width: 1221px) and (min-height: 641px) {
+/* Keep clearance above the Compare pill while an inspector-open drawer is bottom-stacked on short screens. */
+@media screen and (min-width: 1221px) and (max-height: 640px) {
   .app-shell--has-comparison
     .shortlist-panel--expanded.shortlist-panel--inspector-open:not(.expanded-panel)
     > .shortlist-drawer {
-    margin-bottom: 0;
+    margin-bottom: 42px;
   }
 }
 

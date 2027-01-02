@@ -10,6 +10,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { canDockList, isShown } from "../../app/viewport";
 import type {
+  AreaTravel,
   EngineSource,
   HexCommuteCell,
   MaxChanges,
@@ -100,6 +101,10 @@ export interface ShortlistPanelViewState
   readonly selectedHexId: string | null;
   /** The areas in the reader's own comparison. */
   readonly pinnedHexIds: readonly string[];
+  /** Most areas that can be compared at once on this viewport. */
+  readonly maxCompared?: number;
+  /** Per-area travel prices and route lines, once loaded. */
+  readonly areaTravel?: AreaTravel;
   readonly inspectorOpen: boolean;
   readonly mapPickActive?: boolean;
 }

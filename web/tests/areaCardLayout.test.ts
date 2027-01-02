@@ -950,7 +950,10 @@ describe("Top Areas calm drawer", () => {
     const css = await readComponentCss("../src/ui/topAreas/topAreas.css");
     expect(css).toMatch(/\.shortlist-panel--expanded \.shortlist-toggle\s*\{\s*display:\s*none;/);
     expect(css).toMatch(
-      /\.app-shell--has-comparison[\s\S]*?\.shortlist-panel--expanded:not\(\.expanded-panel\)[\s\S]*?> \.shortlist-drawer\s*\{[^}]*margin-bottom:\s*42px;/,
+      /@media screen and \(min-width: 1221px\) and \(max-height: 640px\)\s*\{\s*\.app-shell--has-comparison[\s\S]*?\.shortlist-panel--expanded\.shortlist-panel--inspector-open:not\(\.expanded-panel\)[\s\S]*?> \.shortlist-drawer\s*\{[^}]*margin-bottom:\s*42px;/,
+    );
+    expect(css).not.toMatch(
+      /\.shortlist-panel--expanded:not\(\.expanded-panel\)\s*>\s*\.shortlist-drawer\s*\{[^}]*margin-bottom:\s*42px;/,
     );
     expect(css).toMatch(/\.shortlist-drawer \.shortlist-row\s*\{/);
     expect(css).not.toMatch(/^\s*\.shortlist-(?:list|row|item)\b/m);

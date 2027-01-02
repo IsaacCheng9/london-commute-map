@@ -318,7 +318,8 @@ function bootstrap(): void {
       getTableView: (hexIds) => comparedAreas.getTableView(hexIds),
       refreshComparedExplanations: () =>
         comparedAreas.refreshComparedExplanations(),
-      toggleComparedHex: (h3Index) => comparedAreas.toggleComparedHex(h3Index),
+      toggleComparedHex: (h3Index) =>
+        comparedAreas.toggleComparedHex(h3Index, { autoOpen: false }),
     },
     table,
     refreshHome: () => home.refreshHome(),

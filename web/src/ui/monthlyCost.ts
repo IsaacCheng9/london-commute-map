@@ -37,6 +37,7 @@ import {
   type PaidFare,
 } from "./outerFares";
 import { applyRailcard, DEFAULT_RAILCARD, type Railcard } from "./railcard";
+import { buildAreaRouteLines } from "./routeLines";
 import type { TravelOptions } from "./travelMenus";
 
 /*
@@ -678,7 +679,8 @@ export function getAreaTravel(
       (_, i) => prices[pinA[i]!]!.upTo || (pinB && prices[pinB[i]!]!.upTo),
     ),
   );
-  return { h3Indexes, travelGbp, upTo };
+  const routeLines = buildAreaRouteLines({ routes, pinA, pinB });
+  return { h3Indexes, travelGbp, upTo, routeLines };
 }
 
 /**

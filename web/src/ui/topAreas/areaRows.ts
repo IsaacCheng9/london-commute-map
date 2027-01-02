@@ -1,5 +1,7 @@
 /** Say what each area's row shows. To show more, add a fact to its list. */
+import type { RouteLine } from "../../worker/types";
 import { labelArea, type AreaLabel } from "../areaName";
+import { getAreaRouteLines } from "../routeLines";
 import type { ShortlistPanelViewState } from "./panel";
 import type { ShortlistArea } from "./ranking";
 
@@ -14,6 +16,8 @@ export interface Fact {
 }
 
 export interface AreaRow extends AreaLabel {
+  /** Ordered unique transit lines ridden from this area, when known. */
+  readonly lines?: readonly RouteLine[];
   /** Facts under the name, in order. */
   readonly facts: readonly (Fact | false)[];
   /** Facts on the right, one above the other. */
@@ -26,7 +30,7 @@ export interface AreaRow extends AreaLabel {
 
 type RowView = Pick<
   ShortlistPanelViewState,
-  "areaTotals" | "sortBy" | "totalsUnavailable" | "whatMatters"
+  "areaTotals" | "areaTravel" | "sortBy" | "totalsUnavailable" | "whatMatters"
 >;
 
 /** Format a month's total, which takes a moment to work out. */
@@ -47,8 +51,10 @@ export function describeArea(area: ShortlistArea, view: RowView): AreaRow {
   const { sortBy, totalsUnavailable, whatMatters } = view;
   const { activeMins, nearby, rentGbp } = area;
   const rent = `\u00a3${rentGbp.toLocaleString("en-GB")}`;
+  const lines = getAreaRouteLines(view.areaTravel, area.hexId);
   return {
     ...labelArea(area.hexId, area.stationName),
+    lines,
     nearby,
     facts: [
       {
