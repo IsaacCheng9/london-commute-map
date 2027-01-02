@@ -461,7 +461,7 @@
 }
 
 /* What matters takes a third line, which puts the second in the middle. */
-.shortlist-item:has(.shortlist-row__matters) {
+.shortlist-item:has(.shortlist-nearby):has(.shortlist-row__matters) {
   .shortlist-row {
     grid-row-end: span 4;
   }
