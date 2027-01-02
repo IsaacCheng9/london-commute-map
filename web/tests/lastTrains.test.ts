@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { cellToLatLng } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { notes } from "../src/ui/figureInfo";

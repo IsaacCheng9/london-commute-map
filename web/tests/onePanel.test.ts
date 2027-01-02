@@ -42,6 +42,8 @@ const { map, listeners } = vi.hoisted(() => ({
 let clicked = hatfield;
 
 vi.mock("maplibre-gl", () => {
+  const noop = () => {};
+  const source = { setData: noop };
   const container = { clientWidth: 960, clientHeight: 1080 };
   const on = (name: string, ...args: ((event: unknown) => void)[]) =>
     listeners.set(name, args.at(-1)!);
@@ -51,10 +53,10 @@ vi.mock("maplibre-gl", () => {
     once: on,
     getContainer: () => container,
     getCanvas: () => document.createElement("canvas"),
-    getSource: () => ({ setData: vi.fn() }),
+    getSource: () => source,
     isSourceLoaded: () => true,
-    refreshTiles: () => {},
-    triggerRepaint: () => {},
+    refreshTiles: noop,
+    triggerRepaint: noop,
     queryRenderedFeatures: () => [{ properties: { h3Index: clicked } }],
   };
   class Marker {
@@ -65,14 +67,14 @@ vi.mock("maplibre-gl", () => {
   }
   return {
     default: {
-      addProtocol: vi.fn(),
+      addProtocol: noop,
       NavigationControl: class {},
       AttributionControl: class {},
       ScaleControl: class {},
       Marker,
       Map: class {
         constructor() {
-          return new Proxy(known, { get: (o, key: string) => o[key] ?? vi.fn() });
+          return new Proxy(known, { get: (o, key: string) => o[key] ?? noop });
         }
       },
     },
@@ -190,6 +192,66 @@ async function clickArea(h3Index: string): Promise<void> {
   await settle();
 }
 
+const TEST_HEXES = new Set(
+  [
+    "hatfield",
+    "stratford",
+    "surbiton",
+    "brixton",
+    "richmond",
+    "canary_wharf",
+    "clapham_junction",
+    "tottenham_hale",
+    "walthamstow_central",
+    "barking",
+    "ilford",
+    "woolwich",
+    "east_croydon",
+    "finsbury_park",
+  ].map((id) => engine.getStationHex(id)!),
+);
+
+const isochroneCache = new Map<string, IsochroneResponse>();
+const explainCache = new Map<
+  string,
+  ReturnType<LondonDemoEngine["explainHex"]>
+>();
+
+function computeDemoIsochrone(
+  payload: Extract<WorkerRequest, { type: "COMPUTE_ISOCHRONE" }>["payload"],
+): IsochroneResponse {
+  const { requestId, ...rest } = payload;
+  const key = JSON.stringify(rest);
+  let cached = isochroneCache.get(key);
+  if (!cached) {
+    const found = engine.computeIsochrone(payload);
+    // Keep only the canonical station hexes exercised by this suite so map
+    // updates and shortlist rendering skip ~700 unused demo cells per test.
+    cached = {
+      ...found,
+      cells: found.cells.filter((cell) => TEST_HEXES.has(cell.h3Index)),
+    };
+    isochroneCache.set(key, cached);
+  }
+  return { ...cached, requestId, engineSource };
+}
+
+function explainDemoHex(
+  message: Extract<WorkerRequest, { type: "EXPLAIN_HEX" }>,
+): ReturnType<LondonDemoEngine["explainHex"]> {
+  const { h3Index, mode, trip, pinA, pinB } = message;
+  if (vi.isMockFunction(engine.explainHex)) {
+    return engine.explainHex(h3Index, mode, trip, pinA, pinB);
+  }
+  const key = JSON.stringify([h3Index, mode, trip, pinA, pinB]);
+  let cached = explainCache.get(key);
+  if (!cached) {
+    cached = engine.explainHex(h3Index, mode, trip, pinA, pinB);
+    explainCache.set(key, cached);
+  }
+  return cached;
+}
+
 beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers();
@@ -249,12 +311,11 @@ beforeEach(() => {
         const has = { hasBuses, hasDrives: true, hasPlaces: true };
         reply({ type: "INIT_READY", requestId, engineSource, ...has, ...extras });
       } else if (message.type === "COMPUTE_ISOCHRONE") {
-        const found = engine.computeIsochrone(message.payload);
-        const payload = { ...found, engineSource };
+        const payload = computeDemoIsochrone(message.payload);
         reply(changeMap?.(payload) ?? { type: "ISOCHRONE_RESULT", payload });
       } else if (message.type === "EXPLAIN_HEX") {
-        const { requestId, h3Index, mode, trip, pinA, pinB } = message;
-        const found = engine.explainHex(h3Index, mode, trip, pinA, pinB);
+        const { requestId } = message;
+        const found = explainDemoHex(message);
         // Only real data has trains to look up.
         const ridesRequest = engineSource === "wasm" && { rides: [] };
         const explanation = { ...found, ...(ridesRequest && { ridesRequest }) };
