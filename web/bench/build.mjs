@@ -21,18 +21,45 @@ function fetchBindgen(source) {
   const lock = readFileSync(join(source, "Cargo.lock"), "utf8");
   const [, version] = /name = "wasm-bindgen"\nversion = "(.+)"/.exec(lock);
   const name = `wasm-bindgen-${version}-${HOST}`;
-  if (!existsSync(join(OUT, name))) {
+  const bin = join(OUT, name, "wasm-bindgen");
+  if (!existsSync(bin)) {
     const url = `https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${version}/${name}.tar.gz`;
     run(OUT, "curl", ["-sSfLO", "--retry", "3", url]);
     run(OUT, "tar", ["-xzf", `${name}.tar.gz`]);
   }
-  return join(OUT, name, "wasm-bindgen");
+  return bin;
+}
+
+/** Build router-cli for an already-extracted commit folder. */
+function buildCli(source) {
+  const target = join(OUT, "cargo");
+  // Drop workspace crates from the shared target dir so Cargo recompiles this
+  // commit's sources even when their mtimes predate another commit's build,
+  // while external dependency crates stay cached.
+  run(source, "cargo", [
+    "clean",
+    "--release",
+    "--target-dir",
+    target,
+    "-p",
+    "router-core",
+    "-p",
+    "router-cli",
+  ]);
+  const cargo = ["build", "--release", "--locked", "--target-dir", target];
+  run(source, "cargo", [...cargo, "-p", "router-cli"]);
+  run(source, "cp", [join(target, "release/router-cli"), "."]);
 }
 
 /** Build a commit, and return its folder. */
-export function build(sha) {
+export function build(sha, { withCli = true } = {}) {
   const source = join(OUT, sha);
-  if (existsSync(join(source, "done"))) return source;
+  if (existsSync(join(source, "done"))) {
+    if (withCli && !existsSync(join(source, "router-cli"))) {
+      buildCli(source);
+    }
+    return source;
+  }
   console.error(`Building ${sha.slice(0, 8)}`);
   mkdirSync(source, { recursive: true });
   run(ROOT, "git", ["archive", "-o", join(source, "source.tar"), sha]);
@@ -49,8 +76,9 @@ export function build(sha) {
   // Share compiled libraries between commits, as few change between them.
   const target = join(OUT, "cargo");
   const cargo = ["build", "--release", "--locked", "--target-dir", target];
-  run(source, "cargo", [...cargo, "-p", "router-cli"]);
-  run(source, "cp", [join(target, "release/router-cli"), "."]);
+  if (withCli) {
+    buildCli(source);
+  }
   const wasm = "wasm32-unknown-unknown";
   run(source, "cargo", [...cargo, "-p", "router-wasm", "--target", wasm]);
   const module = join(target, wasm, "release/router_wasm.wasm");

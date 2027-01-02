@@ -24,6 +24,7 @@ export default defineConfig({
     format: "es",
   },
   test: {
+    pool: "threads",
     setupFiles: ["./tests/setup.ts"],
   },
 });
