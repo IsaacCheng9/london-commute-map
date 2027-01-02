@@ -218,18 +218,33 @@ export function summarizeSavedSearchTags(
   return tags;
 }
 
+function stripTransientSelection(state: AppState): AppState {
+  if (state.selectedHexId === null && state.comparedHexIds.length === 0) {
+    return state;
+  }
+  return {
+    ...state,
+    selectedHexId: null,
+    comparedHexIds: [],
+  };
+}
+
 /**
  * Return whether a saved search matches the live map state after normalizing
- * both through URL state parsing and serialization.
+ * both through URL state parsing and serialization, ignoring transient map
+ * selection and comparison state.
  */
 export function isSavedSearchActive(
   search: SavedSearch,
   currentState: AppState,
 ): boolean {
   const normalizedSearch = serializeUrlState(
-    parseSavedSearchState(search.query),
+    stripTransientSelection(parseSavedSearchState(search.query)),
   );
-  return normalizedSearch === serializeUrlState(currentState);
+  return (
+    normalizedSearch ===
+    serializeUrlState(stripTransientSelection(currentState))
+  );
 }
 
 function isValidSavedSearchCandidate(value: unknown): value is SavedSearch {

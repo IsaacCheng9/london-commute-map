@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInitialAppState } from "../src/state/appState";
+import { serializeUrlState } from "../src/state/urlState";
 import {
   MAX_SAVED_SEARCHES,
   MAX_SAVED_SEARCH_NAME_LENGTH,
@@ -308,6 +309,32 @@ describe("savedSearches", () => {
       "No buses",
     ]);
 
+    // Remaining constraint tag branches: <=2 changes, Cycle + drive, Scheduled,
+    // Typical day, No HS1, and Crime cap.
+    expect(
+      tagsFor("?a=victoria&changes=2&access=walk,cycle,drive"),
+    ).toEqual([
+      "Victoria",
+      "\u226460m",
+      "1-bed",
+      "\u22642 changes",
+      "Cycle + drive",
+    ]);
+    expect(tagsFor("?a=victoria&mode=scheduled&highspeed=0")).toEqual([
+      "Victoria",
+      "\u226460m",
+      "1-bed",
+      "Scheduled",
+      "No HS1",
+    ]);
+    expect(tagsFor("?a=victoria&mode=p50&maxCrime=80")).toEqual([
+      "Victoria",
+      "\u226460m",
+      "1-bed",
+      "Typical day",
+      "Crime \u226480",
+    ]);
+
     // Legacy aliases and minimal/empty queries resolve cleanly.
     expect(
       tagsFor("?a=soho_mayfair&mode=sat_late&trip=evening&cutoff=45&access=both"),
@@ -368,6 +395,56 @@ describe("savedSearches", () => {
       isSavedSearchActive(
         { id: "d2", name: "Default named", query: "?a=kings_cross&cutoff=60", savedAt: 1 },
         base,
+      ),
+    ).toBe(true);
+
+    // Transient map selection, comparison, and sheet state do not affect matching
+    // in either direction (live selection vs. saved query with hex/cmp).
+    const hexA = "89194ad14d3ffff";
+    const hexB = "89194ad14d7ffff";
+    const hexC = "89194ad32c7ffff";
+    const stateWithSelection = {
+      ...activeState,
+      selectedHexId: hexA,
+      comparedHexIds: [hexA, hexB],
+      comparisonOpen: true,
+      mobileSheetExpanded: true,
+    };
+    const serializedSelection = serializeUrlState(stateWithSelection);
+    expect(serializedSelection).toContain(`hex=${hexA}`);
+    expect(serializedSelection).toContain(`cmp=${hexA},${hexB}`);
+
+    expect(
+      isSavedSearchActive(
+        {
+          id: "plain-saved",
+          name: "Canary Direct",
+          query: "?cutoff=45&changes=0&beds=2&rent=1800&a=canary_wharf",
+          savedAt: 1,
+        },
+        stateWithSelection,
+      ),
+    ).toBe(true);
+    expect(
+      isSavedSearchActive(
+        {
+          id: "saved-with-selection",
+          name: "Canary Direct",
+          query: `?cutoff=45&changes=0&beds=2&rent=1800&a=canary_wharf&hex=${hexA}&cmp=${hexA},${hexB}`,
+          savedAt: 1,
+        },
+        activeState,
+      ),
+    ).toBe(true);
+    expect(
+      isSavedSearchActive(
+        {
+          id: "saved-with-other-selection",
+          name: "Canary Direct",
+          query: `?cutoff=45&changes=0&beds=2&rent=1800&a=canary_wharf&hex=${hexC}&cmp=${hexC}`,
+          savedAt: 1,
+        },
+        stateWithSelection,
       ),
     ).toBe(true);
 

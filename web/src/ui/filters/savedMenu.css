@@ -94,7 +94,7 @@
   border-color: rgba(11, 110, 110, 0.18);
 }
 
-.saved-searches-item__delete {
+.saved-searches-item .saved-searches-item__delete {
   margin-top: 2px;
 }
 
@@ -108,7 +108,7 @@
     font-size: 0.75rem;
   }
 
-  .saved-searches-item__delete {
+  .saved-searches-item .saved-searches-item__delete {
     margin-top: 0;
   }
 }
