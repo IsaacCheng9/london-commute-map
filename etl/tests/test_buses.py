@@ -1433,3 +1433,29 @@ def test_build_buses_snapshot_rejects_base_walks_station_count_mismatch(
             base_walks=wrong_walks,
             osm_path=_write_osm(tmp_path / "map.osm"),
         )
+
+
+def test_build_buses_snapshot_requires_osm_path_or_walk_graph(
+    tmp_path: Path,
+) -> None:
+    """Reject build_buses_snapshot when both osm_path and walk_graph are omitted."""
+    archive = _write_nested_tfl_archive(
+        tmp_path / "tfl.zip",
+        {"tfl_40-38-_-y05-1.xml": _bus_xml(line="38")},
+    )
+    rail_hex = h3.str_to_int(h3.latlng_to_cell(51.5308, -0.1238, 9))
+    base_walks = WalksTable(
+        hex_h3_indices=(rail_hex,),
+        station_edge_offsets=(0, 1, 1),
+        edge_hex_ids=(0,),
+        edge_walk_mins=(0,),
+    )
+
+    with pytest.raises(ValueError, match="Provide either osm_path or walk_graph"):
+        build_buses_snapshot(
+            bus_archive_path=archive,
+            weekday=WEEKDAY,
+            saturday=SATURDAY,
+            rail_stop_times=_sample_rail_stop_times(),
+            base_walks=base_walks,
+        )

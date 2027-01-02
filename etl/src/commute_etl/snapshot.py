@@ -1,6 +1,7 @@
 """Build, validate, and publish complete routing snapshot bundles to R2."""
 
 import argparse
+import gc
 import gzip
 import hashlib
 import json
@@ -98,10 +99,12 @@ from commute_etl.walks import (
     H3_RESOLUTION,
     MAX_CYCLE_MINS_LIMIT,
     MAX_DRIVE_MINS_LIMIT,
+    WalkGraph,
     WalksTable,
     _normalize_osm_paths,
     build_walks,
     deserialize_walks_bin,
+    extract_walk_graph,
     read_walks_bin,
 )
 
@@ -2259,44 +2262,102 @@ def build_snapshot(
             for idx, profile in enumerate(all_delay_profiles)
         }
         parsed_delays = parse_delays_binary(staged_delays.read_bytes())
-        timetable_bytes, stations_df = build_timetable(
-            stop_times,
-            delay_profiles=delay_profile_map,
-        )
-        staged_timetable.write_bytes(timetable_bytes)
-        stations_df.write_parquet(staged_stations)
-        # Of the rail inputs, only the GTFS feed includes the next morning's
-        # trains. The Night Tube makes Fridays unlike other weeknights.
-        include_late = (
-            rail_gtfs_path is not None and weekday is not None and weekday.weekday() < 4
-        )
-        if include_late:
-            staged_late.write_bytes(build_late_timetable(stop_times))
-        timetable_header = parse_timetable_binary(
-            timetable_bytes,
-            num_delay_profiles=parsed_delays.num_profiles,
-            allowed_modes=_VALID_RAIL_ROUTE_MODES,
-        )
+        # Parse the pedestrian OSM graph once and reuse it across rail
+        # transfers, walking sheds, and buses, then release it before building
+        # cycle/drive graphs or downstream layers so peak RAM stays flat.
+        walk_graph: WalkGraph | None = None
+        buses_timetable_header: TimetableHeader | None = None
+        buses_walks_table: WalksTable | None = None
+        try:
+            if osm_paths is not None:
+                walk_graph = extract_walk_graph(osm_paths)
 
-        # 3. Build or copy and validate h3_walks.bin.
-        if osm_paths is not None:
-            walks_result = build_walks(
-                osm_path=osm_paths,
-                stations_path=staged_stations,
-                out_path=staged_walks,
+            timetable_bytes, stations_df = build_timetable(
+                stop_times,
+                delay_profiles=delay_profile_map,
+                walk_graph=walk_graph,
             )
-            walks_table = walks_result.table
-        else:
-            assert walks_bin_path is not None
-            shutil.copyfile(walks_bin_path, staged_walks)
-            walks_table = read_walks_bin(staged_walks)
-            if walks_table.num_stations > timetable_header.num_stops:
-                raise ValueError(
-                    f"Pre-built walks station count ({walks_table.num_stations}) "
-                    f"exceeds timetable stop count ({timetable_header.num_stops})"
+            staged_timetable.write_bytes(timetable_bytes)
+            stations_df.write_parquet(staged_stations)
+            # Of the rail inputs, only the GTFS feed includes the next
+            # morning's trains. The Night Tube makes Fridays unlike other
+            # weeknights.
+            include_late = (
+                rail_gtfs_path is not None
+                and weekday is not None
+                and weekday.weekday() < 4
+            )
+            if include_late:
+                staged_late.write_bytes(
+                    build_late_timetable(stop_times, walk_graph=walk_graph)
                 )
+            timetable_header = parse_timetable_binary(
+                timetable_bytes,
+                num_delay_profiles=parsed_delays.num_profiles,
+                allowed_modes=_VALID_RAIL_ROUTE_MODES,
+            )
 
-        # 3b. Build or copy and validate optional h3_cycles.bin.
+            # 3. Build or copy and validate h3_walks.bin.
+            if osm_paths is not None:
+                walks_result = build_walks(
+                    osm_path=osm_paths,
+                    stations_path=staged_stations,
+                    out_path=staged_walks,
+                    walk_graph=walk_graph,
+                )
+                walks_table = walks_result.table
+            else:
+                assert walks_bin_path is not None
+                shutil.copyfile(walks_bin_path, staged_walks)
+                walks_table = read_walks_bin(staged_walks)
+                if walks_table.num_stations > timetable_header.num_stops:
+                    raise ValueError(
+                        "Pre-built walks station count "
+                        f"({walks_table.num_stations}) exceeds timetable "
+                        f"stop count ({timetable_header.num_stops})"
+                    )
+
+            # 3b. Build or copy and validate optional bus timetable + walks
+            # while the pedestrian OSM graph is already loaded.
+            if build_buses:
+                assert osm_paths is not None
+                assert tfl_archive_path is not None
+                assert weekday is not None
+                assert saturday is not None
+                buses_result = build_buses_snapshot(
+                    bus_archive_path=tfl_archive_path,
+                    weekday=weekday,
+                    saturday=saturday,
+                    rail_stop_times=stop_times,
+                    base_walks=walks_table,
+                    osm_path=osm_paths,
+                    walk_graph=walk_graph,
+                    delay_profiles=delay_profile_map,
+                    timetable_out=staged_buses_timetable,
+                    walks_out=staged_buses_walks,
+                )
+                buses_timetable_header = parse_timetable_binary(
+                    buses_result.timetable_bytes,
+                    num_delay_profiles=parsed_delays.num_profiles,
+                    allowed_modes=_VALID_ROUTE_MODES,
+                )
+                buses_walks_table = buses_result.walks_table
+            elif buses_timetable_bin_path is not None:
+                assert buses_walks_bin_path is not None
+                shutil.copyfile(buses_timetable_bin_path, staged_buses_timetable)
+                shutil.copyfile(buses_walks_bin_path, staged_buses_walks)
+                buses_timetable_header = parse_timetable_binary(
+                    staged_buses_timetable.read_bytes(),
+                    num_delay_profiles=parsed_delays.num_profiles,
+                    allowed_modes=_VALID_ROUTE_MODES,
+                )
+                buses_walks_table = read_walks_bin(staged_buses_walks)
+        finally:
+            del walk_graph
+            gc.collect()
+
+        # 3c. Build or copy and validate optional h3_cycles.bin and
+        # h3_drives.bin after freeing the pedestrian OSM graph.
         cycles_table: WalksTable | None = None
         if build_cycles:
             assert osm_paths is not None
@@ -2317,42 +2378,6 @@ def build_snapshot(
         elif drives_bin_path is not None:
             shutil.copyfile(drives_bin_path, staged_drives)
             drives_table = read_walks_bin(staged_drives)
-
-        # 3c. Build or copy and validate optional bus timetable + walks.
-        buses_timetable_header: TimetableHeader | None = None
-        buses_walks_table: WalksTable | None = None
-        if build_buses:
-            assert osm_paths is not None
-            assert tfl_archive_path is not None
-            assert weekday is not None
-            assert saturday is not None
-            buses_result = build_buses_snapshot(
-                bus_archive_path=tfl_archive_path,
-                weekday=weekday,
-                saturday=saturday,
-                rail_stop_times=stop_times,
-                base_walks=walks_table,
-                osm_path=osm_paths,
-                delay_profiles=delay_profile_map,
-                timetable_out=staged_buses_timetable,
-                walks_out=staged_buses_walks,
-            )
-            buses_timetable_header = parse_timetable_binary(
-                buses_result.timetable_bytes,
-                num_delay_profiles=parsed_delays.num_profiles,
-                allowed_modes=_VALID_ROUTE_MODES,
-            )
-            buses_walks_table = buses_result.walks_table
-        elif buses_timetable_bin_path is not None:
-            assert buses_walks_bin_path is not None
-            shutil.copyfile(buses_timetable_bin_path, staged_buses_timetable)
-            shutil.copyfile(buses_walks_bin_path, staged_buses_walks)
-            buses_timetable_header = parse_timetable_binary(
-                staged_buses_timetable.read_bytes(),
-                num_delay_profiles=parsed_delays.num_profiles,
-                allowed_modes=_VALID_ROUTE_MODES,
-            )
-            buses_walks_table = read_walks_bin(staged_buses_walks)
 
         # Give areas that only cycling, driving or buses reach their own figures.
         map_hexes = set(walks_table.hex_h3_indices)

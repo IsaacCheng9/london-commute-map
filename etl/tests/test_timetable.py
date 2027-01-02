@@ -28,6 +28,7 @@ from commute_etl.timetable import (
     serialize_timetable,
 )
 from commute_etl.transxchange import STOP_TIMES_SCHEMA
+from commute_etl.walks import WalkGraph, haversine_m, pack_walk_graph
 
 _GOLDEN = Path(__file__).parents[2] / "engine/router-core/tests/golden/timetable.bin"
 
@@ -1207,3 +1208,172 @@ def test_high_speed_platforms_are_a_longer_walk_at_st_pancras(
     assert walks[station, f"{station} (Southeastern High Speed)"] == {8}
     assert walks[station, f"{station} (Thameslink)"] == {2}
     assert walks["C", "C (Southeastern High Speed)"] == {2}
+
+
+def _synthetic_walk_graph(
+    nodes: dict[int, tuple[float, float]],
+    undirected_links: list[tuple[int, int, float]],
+) -> WalkGraph:
+    """Build a symmetric pedestrian WalkGraph from node coords and seconds."""
+    return pack_walk_graph(
+        pl.DataFrame(
+            [(node_id, lat, lon, True) for node_id, (lat, lon) in nodes.items()],
+            schema=["id", "lat", "lon", "street"],
+            orient="row",
+        ),
+        pl.DataFrame(
+            [
+                (a, b, secs)
+                for start, end, secs in undirected_links
+                for a, b in ((start, end), (end, start))
+            ],
+            schema=["start", "end", "secs"],
+            orient="row",
+        ),
+        ways_parsed=max(1, len(undirected_links)),
+    )
+
+
+def test_build_transfers_uses_walk_graph_and_blocks_river_barriers() -> None:
+    """Route transfers along OSM footpaths instead of straight lines across rivers."""
+    # Canary Wharf Pier and Rotherhithe Pier are ~346 m apart across the Thames,
+    # well inside the 500 m straight-line radius, with only a 25-minute bridge
+    # detour in the footpath graph. Canary Wharf station is ~208 m west of the
+    # pier, linked by a real 5.5-minute (330 s -> 6 min) footpath. Rural Stop
+    # lies outside the graph (unsnapped) and must keep same-station transfers.
+    cw_pier = (51.5050, -0.0290)
+    rotherhithe_pier = (51.5050, -0.0240)
+    cw_tube = (51.5050, -0.0320)
+    rural = (51.7000, -0.5000)
+
+    cross_river_m = haversine_m(*cw_pier, *rotherhithe_pier)
+    assert 300.0 < cross_river_m < 400.0
+
+    graph = _synthetic_walk_graph(
+        {
+            1: cw_pier,
+            2: rotherhithe_pier,
+            3: cw_tube,
+            4: (51.5090, -0.0265),  # Far bridge waypoint.
+        },
+        [
+            (1, 3, 330.0),  # 5.5 min real footpath -> 6 min (vs 4 min haversine).
+            (1, 4, 750.0),  # 12.5 min north to distant bridge.
+            (4, 2, 750.0),  # 12.5 min south across river (25 min total detour).
+        ],
+    )
+    stations = pl.DataFrame(
+        [
+            ("Canary Wharf Pier", *cw_pier),
+            ("Rotherhithe Pier", *rotherhithe_pier),
+            ("Canary Wharf", *cw_tube),
+            ("Rural Stop", *rural),
+        ],
+        schema=["station_name", "lat", "lon"],
+        orient="row",
+    )
+    # Entrance IDs are 0..3; platform IDs start at 4.
+    platforms = [
+        [(4, 1)],  # Canary Wharf Pier (RB1)
+        [(5, 1)],  # Rotherhithe Pier (RB1)
+        [(6, 4)],  # Canary Wharf (Jubilee, 4 min access)
+        [(7, 2), (8, 2)],  # Rural Stop (two rail platforms)
+    ]
+    rail_changes = {7: 7, 8: 7}
+
+    graph_edges = {
+        (u, v): mins
+        for u, v, mins in timetable._build_transfers(
+            stations, platforms, rail_changes, walk_graph=graph
+        )
+    }
+
+    # No bogus cross-river transfer between Canary Wharf Pier (0/4) and
+    # Rotherhithe Pier (1/5).
+    for pier_a in (0, 4):
+        for pier_b in (1, 5):
+            assert (pier_a, pier_b) not in graph_edges
+            assert (pier_b, pier_a) not in graph_edges
+
+    # Real footpath between Canary Wharf Pier (0/4) and Canary Wharf (2/6)
+    # uses the exact 6-minute graph time symmetrically.
+    assert graph_edges[0, 6] == graph_edges[6, 0] == 6 + 4
+    assert graph_edges[2, 4] == graph_edges[4, 2] == 6 + 1
+    assert graph_edges[4, 6] == graph_edges[6, 4] == 6 + timetable.CHANGE_MINS
+
+    # Same-station transfers remain intact for both snapped and unsnapped stops.
+    assert graph_edges[0, 4] == graph_edges[4, 0] == 1
+    assert graph_edges[1, 5] == graph_edges[5, 1] == 1
+    assert graph_edges[3, 7] == graph_edges[7, 3] == 2
+    assert graph_edges[3, 8] == graph_edges[8, 3] == 2
+    assert graph_edges[7, 8] == graph_edges[8, 7] == 7
+
+    # Fallback with walk_graph=None preserves the 500 m straight-line haversine
+    # behaviour for backward compatibility in tests without OSM fixtures.
+    fallback_edges = {
+        (u, v): mins
+        for u, v, mins in timetable._build_transfers(
+            stations, platforms, rail_changes, walk_graph=None
+        )
+    }
+    assert (4, 5) in fallback_edges
+    assert (5, 4) in fallback_edges
+    assert fallback_edges[4, 6] == 4 + timetable.CHANGE_MINS
+
+
+def test_build_timetable_and_late_timetable_pass_walk_graph(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Propagate walk_graph through build_timetable and build_late_timetable."""
+    # Stations S1 and S2 are ~222 m apart (within 500 m haversine); S3 and S4
+    # are >1 km away. Link S1 and S2 via a 20-minute detour so graph mode omits
+    # the transfer, connect S1 to S3 at the exact 9-minute cutoff (540 s), and
+    # connect S1 to S4 just past the cutoff (546 s).
+    p1 = (51.500, -0.1)
+    p2 = (51.502, -0.1)
+    p3 = (51.520, -0.1)
+    p4 = (51.540, -0.1)
+    graph = _synthetic_walk_graph(
+        {
+            1: p1,
+            2: p2,
+            3: p3,
+            4: p4,
+            5: (51.510, -0.1),
+        },
+        [
+            (1, 5, 600.0),
+            (5, 2, 600.0),  # 20 min total: past 9 min cutoff.
+            (1, 3, 540.0),  # Exactly 9.0 min: at inclusive cutoff.
+            (1, 4, 546.0),  # 9.1 min: just past cutoff.
+        ],
+    )
+    stop_times = pl.concat(
+        [
+            _trip("D1", "Victoria", [("S1", 480), ("S3", 490), ("S4", 500)]),
+            _trip("D2", "Central", [("S2", 480), ("S3", 495)]),
+            _trip("L1", "Victoria", [("S1", 1410), ("S3", 1420), ("S4", 1430)]),
+            _trip("L2", "Central", [("S2", 1410), ("S3", 1425)]),
+        ]
+    )
+
+    captured: list[tuple[list[str], list[tuple[int, int, int]]]] = []
+
+    def fake_serialize(names: Any, _routes: Any, transfers: Any) -> bytes:
+        captured.append((list(names), list(transfers)))
+        return b""
+
+    monkeypatch.setattr(timetable, "serialize_timetable", fake_serialize)
+
+    build_timetable(stop_times, walk_graph=graph)
+    build_late_timetable(stop_times, walk_graph=graph)
+
+    assert len(captured) == 2
+    for names, transfers in captured:
+        walks = {(names[u], names[v]): mins for u, v, mins in transfers}
+        assert ("A (Victoria)", "B (Central)") not in walks
+        assert ("B (Central)", "A (Victoria)") not in walks
+        assert ("A (Victoria)", "D (Victoria)") not in walks
+        assert ("D (Victoria)", "A (Victoria)") not in walks
+        assert walks["A (Victoria)", "C (Victoria)"] == 9 + timetable.CHANGE_MINS
+        assert walks["C (Victoria)", "A (Victoria)"] == 9 + timetable.CHANGE_MINS

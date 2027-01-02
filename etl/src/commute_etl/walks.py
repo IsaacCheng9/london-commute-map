@@ -1721,6 +1721,7 @@ def build_walks(
     steps_penalty: float = DEFAULT_STEPS_PENALTY,
     access_mode: AccessMode = DEFAULT_ACCESS_MODE,
     access_overhead_mins: float | None = None,
+    walk_graph: WalkGraph | None = None,
 ) -> WalksBuildResult:
     """Build an LCMW v1 walking or cycling access-shed snapshot from OSM inputs.
 
@@ -1748,6 +1749,9 @@ def build_walks(
         access_mode: Access mode: 'walk' (default), 'cycle' or 'drive'.
         access_overhead_mins: Fixed station overhead in minutes (defaults to
             0.0 for 'walk', 2.0 for 'cycle' and 5.0 for 'drive').
+        walk_graph: Optional pre-extracted WalkGraph matching `access_mode`,
+            `walk_speed_kmh`, and `steps_penalty`. Skips re-parsing `osm_path`
+            when supplied.
 
     Returns:
         WalksBuildResult summarising the generated snapshot and statistics.
@@ -1778,11 +1782,15 @@ def build_walks(
         parquet_out=parquet_out,
     )
     stations = load_stations(stations_path)
-    graph = extract_walk_graph(
-        osm_paths,
-        walk_speed_kmh=resolved_speed_kmh,
-        steps_penalty=steps_penalty,
-        access_mode=access_mode,
+    graph = (
+        walk_graph
+        if walk_graph is not None
+        else extract_walk_graph(
+            osm_paths,
+            walk_speed_kmh=resolved_speed_kmh,
+            steps_penalty=steps_penalty,
+            access_mode=access_mode,
+        )
     )
     computed = compute_walks_table(
         graph,

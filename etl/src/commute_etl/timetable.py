@@ -25,7 +25,7 @@ from commute_etl.delays import (
     parse_delays_binary,
 )
 from commute_etl.rents import _is_same_file, _staged_output
-from commute_etl.walks import haversine_m
+from commute_etl.walks import WalkGraph, compute_walks_between, haversine_m
 
 MODES: dict[str, int] = {
     "tube": 0,
@@ -176,6 +176,9 @@ _MAX_WALK_M = 500.0
 _WALK_M_PER_MIN = 80.0
 # Streets and passages are longer than the straight line between stations.
 _WALK_DETOUR = 1.3
+# Maximum real-street walk between stations, matching the 500 m straight-line
+# fallback ceiling (500 * 1.3 / 80 = 8.125 -> 9 min).
+_MAX_WALK_MINS = math.ceil(_MAX_WALK_M * _WALK_DETOUR / _WALK_M_PER_MIN)
 
 
 @dataclass(frozen=True, slots=True)
@@ -457,10 +460,66 @@ def _interchange_mins(station_name: str) -> int:
     return _lookup_station_override(_INTERCHANGE_MINS, station_name, CHANGE_MINS)
 
 
+def _inter_station_walks(
+    station_rows: Sequence[tuple[str, float, float]],
+    walk_graph: WalkGraph | None,
+) -> list[tuple[int, int, int]]:
+    """Compute directed inter-station walking times in whole minutes.
+
+    Uses real OSM footpaths via `compute_walks_between` when `walk_graph` is
+    provided, and falls back to straight-line haversine distance with detour
+    factor when `walk_graph` is None.
+
+    Args:
+        station_rows: Sequence of (station_name, lat, lon) per entrance stop.
+        walk_graph: Optional pedestrian WalkGraph for street-network routing.
+
+    Returns:
+        Directed (from_station, to_station, walk_mins) tuples for distinct
+        stations within the transfer walk cutoff.
+    """
+    if walk_graph is not None:
+        station_coords = [(float(lat), float(lon)) for _, lat, lon in station_rows]
+        reached = compute_walks_between(
+            walk_graph, station_coords, station_coords, _MAX_WALK_MINS
+        )
+        # Pedestrian graphs are undirected; symmetrise so floating-point
+        # rounding at the cutoff or minute boundary never produces one-way
+        # transfers.
+        pair_secs: dict[tuple[int, int], float] = {}
+        for a, targets in enumerate(reached):
+            for b, secs in targets.items():
+                if a == b:
+                    continue
+                pair = (a, b) if a < b else (b, a)
+                prev = pair_secs.get(pair)
+                if prev is None or secs < prev:
+                    pair_secs[pair] = secs
+        pairs: list[tuple[int, int, int]] = []
+        for (a, b), secs in sorted(pair_secs.items()):
+            walk = math.ceil(secs / 60.0)
+            pairs.append((a, b, walk))
+            pairs.append((b, a, walk))
+        return pairs
+
+    pairs = []
+    for a, (_, lat_a, lon_a) in enumerate(station_rows):
+        for b, (_, lat_b, lon_b) in enumerate(station_rows):
+            if a == b:
+                continue
+            metres = haversine_m(lat_a, lon_a, lat_b, lon_b)
+            if metres > _MAX_WALK_M:
+                continue
+            walk = math.ceil(metres * _WALK_DETOUR / _WALK_M_PER_MIN)
+            pairs.append((a, b, walk))
+    return pairs
+
+
 def _build_transfers(
     stations: pl.DataFrame,
     platforms: Sequence[Sequence[tuple[int, int]]],
     rail_changes: Mapping[int, int],
+    walk_graph: WalkGraph | None = None,
 ) -> list[tuple[int, int, int]]:
     """Link entrances and platforms within and between nearby stations.
 
@@ -482,41 +541,41 @@ def _build_transfers(
         platforms: Sequence per entrance of (platform_stop_id, access_mins).
         rail_changes: Minimum change time for each platform stop used by
             trains with an official one.
+        walk_graph: Optional pedestrian WalkGraph used to route inter-station
+            walks over real OSM footpaths instead of straight-line haversine.
 
     Returns:
         Directed (from stop, to stop, walk minutes) edges.
     """
     station_rows = stations.select("station_name", "lat", "lon").rows()
+    station_pairs: list[tuple[int, int, int, int]] = [
+        (a, a, 0, _interchange_mins(name_a))
+        for a, (name_a, _, _) in enumerate(station_rows)
+    ]
+    station_pairs.extend(
+        (a, b, walk, walk + CHANGE_MINS)
+        for a, b, walk in _inter_station_walks(station_rows, walk_graph)
+    )
     edges: list[tuple[int, int, int]] = []
-    for a, (name_a, lat_a, lon_a) in enumerate(station_rows):
-        for b, (_name_b, lat_b, lon_b) in enumerate(station_rows):
-            if a == b:
-                walk = 0
-                interchange = _interchange_mins(name_a)
-            else:
-                metres = haversine_m(lat_a, lon_a, lat_b, lon_b)
-                if metres > _MAX_WALK_M:
+    for a, b, walk, interchange in station_pairs:
+        edges.extend(
+            (a, platform, min(walk + access, _MAX_TRANSFER_MINS))
+            for platform, access in platforms[b]
+        )
+        edges.extend(
+            (platform, b, min(walk + access, _MAX_TRANSFER_MINS))
+            for platform, access in platforms[a]
+        )
+        for from_stop, from_access in platforms[a]:
+            for to_stop, to_access in platforms[b]:
+                if from_stop == to_stop:
                     continue
-                walk = math.ceil(metres * _WALK_DETOUR / _WALK_M_PER_MIN)
-                interchange = walk + CHANGE_MINS
-            edges.extend(
-                (a, platform, min(walk + access, _MAX_TRANSFER_MINS))
-                for platform, access in platforms[b]
-            )
-            edges.extend(
-                (platform, b, min(walk + access, _MAX_TRANSFER_MINS))
-                for platform, access in platforms[a]
-            )
-            for from_stop, from_access in platforms[a]:
-                for to_stop, to_access in platforms[b]:
-                    if from_stop == to_stop:
-                        continue
-                    mins = interchange
-                    if from_stop in rail_changes or to_stop in rail_changes:
-                        mins = max(mins, walk + from_access + to_access)
-                    if a == b and from_stop in rail_changes:
-                        mins = max(mins, rail_changes.get(to_stop, 0))
-                    edges.append((from_stop, to_stop, min(mins, _MAX_TRANSFER_MINS)))
+                mins = interchange
+                if from_stop in rail_changes or to_stop in rail_changes:
+                    mins = max(mins, walk + from_access + to_access)
+                if a == b and from_stop in rail_changes:
+                    mins = max(mins, rail_changes.get(to_stop, 0))
+                edges.append((from_stop, to_stop, min(mins, _MAX_TRANSFER_MINS)))
     return edges
 
 
@@ -615,6 +674,7 @@ def _build_rail_network(
     extra_entrance_slots: int = 0,
     windows: Iterable[tuple[int, str, int, int]] = WINDOWS,
     stations: pl.DataFrame | None = None,
+    walk_graph: WalkGraph | None = None,
 ) -> _RailNetwork:
     """Build rail entrances, platforms, routes, and transfers.
 
@@ -630,6 +690,8 @@ def _build_rail_network(
         windows: Time windows to keep trips from.
         stations: Entrances to use, from `_list_stations`, which must include
             every station in stop_times. By default, the stations of the trips.
+        walk_graph: Optional pedestrian WalkGraph for inter-station footpath
+            transfers. Falls back to 500 m straight-line haversine when None.
 
     Returns:
         Populated `_RailNetwork` with platform stop IDs offset by
@@ -750,7 +812,9 @@ def _build_rail_network(
         platform_names=platform_names,
         platforms=platforms,
         routes=list(routes.values()),
-        transfers=_build_transfers(stations, platforms, rail_changes),
+        transfers=_build_transfers(
+            stations, platforms, rail_changes, walk_graph=walk_graph
+        ),
         num_lines=len(line_ids),
     )
 
@@ -759,6 +823,7 @@ def build_timetable(
     stop_times: pl.DataFrame,
     *,
     delay_profiles: Mapping[tuple[str, int], int] | Mapping[str, int] | None = None,
+    walk_graph: WalkGraph | None = None,
 ) -> tuple[bytes, pl.DataFrame]:
     """Group stop times into routes and add walking changes.
 
@@ -772,6 +837,8 @@ def build_timetable(
         delay_profiles: Optional mapping from `(line, window_mask)` or `line`
             to `delays.bin` profile IDs (`0 <= id < 65535`). Matches
             `(line, window_mask)` first and falls back to `(line, 0)`.
+        walk_graph: Optional pedestrian WalkGraph for inter-station footpath
+            transfers. Falls back to 500 m straight-line haversine when None.
 
     Returns:
         Tuple of LCMT v1 bytes and a stations table with station_id, name, lat,
@@ -781,7 +848,11 @@ def build_timetable(
         ValueError: If no trip runs in any time window or a delay profile ID is
             out of range.
     """
-    net = _build_rail_network(stop_times, delay_profiles=delay_profiles)
+    net = _build_rail_network(
+        stop_times,
+        delay_profiles=delay_profiles,
+        walk_graph=walk_graph,
+    )
     stop_names = [*net.entrance_names, *net.platform_names]
     payload = serialize_timetable(stop_names, net.routes, net.transfers)
     return payload, net.stations.select(
@@ -789,7 +860,11 @@ def build_timetable(
     )
 
 
-def build_late_timetable(stop_times: pl.DataFrame) -> bytes:
+def build_late_timetable(
+    stop_times: pl.DataFrame,
+    *,
+    walk_graph: WalkGraph | None = None,
+) -> bytes:
     """Build the timetable of last trains home on a weeknight and a Saturday.
 
     Number the station entrances as `build_timetable` does, so that the same
@@ -798,6 +873,8 @@ def build_late_timetable(stop_times: pl.DataFrame) -> bytes:
 
     Args:
         stop_times: The stop times given to `build_timetable`.
+        walk_graph: Optional pedestrian WalkGraph for inter-station footpath
+            transfers. Falls back to 500 m straight-line haversine when None.
 
     Returns:
         LCMT v1 bytes.
@@ -810,7 +887,12 @@ def build_late_timetable(stop_times: pl.DataFrame) -> bytes:
         pl.col("mode") != "river_bus",
         pl.col("station_id").is_in(stations["station_id"].to_list()),
     )
-    net = _build_rail_network(trains, windows=LATE_WINDOWS, stations=stations)
+    net = _build_rail_network(
+        trains,
+        windows=LATE_WINDOWS,
+        stations=stations,
+        walk_graph=walk_graph,
+    )
     stop_names = [*net.entrance_names, *net.platform_names]
     return serialize_timetable(stop_names, net.routes, net.transfers)
 
