@@ -174,6 +174,70 @@ export interface BuildHexPropertiesOptions extends OtherLimits {
   readonly schoolKey?: SchoolKey;
 }
 
+/** Raw cells and filter options backing a lazy HexFeatureProperties list. */
+export interface HexPropertiesSource {
+  readonly cells: readonly HexCommuteCell[];
+  readonly options: BuildHexPropertiesOptions;
+}
+
+const hexPropertiesSources = new WeakMap<
+  readonly HexFeatureProperties[],
+  HexPropertiesSource
+>();
+
+/** Return the backing cells and options when a list was built lazily. */
+export function getHexPropertiesSource(
+  hexes: readonly HexFeatureProperties[],
+): HexPropertiesSource | undefined {
+  return hexPropertiesSources.get(hexes);
+}
+
+/** Build the map feature properties for one H3 commute cell. */
+export function buildHexProperty(
+  cell: HexCommuteCell,
+  options: BuildHexPropertiesOptions,
+  rentBedrooms: RentBedroomBand = options.rentBedrooms ??
+    DEFAULT_RENT_BEDROOM_BAND,
+): HexFeatureProperties {
+  const active = getModeMinutes(cell, options.mode);
+  const activeRentGbp = getRentForBand(cell, rentBedrooms);
+  const fits =
+    active !== null &&
+    active <= options.maxCutoffMins &&
+    isWithinRentBudget(activeRentGbp, options.maxRentGbp) &&
+    meetsOtherLimits(cell, options);
+  const fragilityMins =
+    cell.scheduledMins !== null && cell.p90Mins !== null
+      ? Math.max(0, cell.p90Mins - cell.scheduledMins)
+      : -1;
+
+  return {
+    h3Index: cell.h3Index,
+    activeMins: active ?? -1,
+    fits,
+    scheduledMins: cell.scheduledMins ?? -1,
+    p50Mins: cell.p50Mins ?? -1,
+    p90Mins: cell.p90Mins ?? -1,
+    fragilityMins,
+    medianRentGbp: activeRentGbp,
+    rentBedrooms,
+    totalGbp: options.areaTotals
+      ? (options.areaTotals.get(cell.h3Index) ?? 0)
+      : -1,
+    totalUpTo: options.upTo?.has(cell.h3Index) ?? false,
+    medianPriceKGbp: cell.medianPriceKGbp,
+    crimeRatePer1k: cell.crimeRatePer1k ?? 0,
+    aspect: options.readAspect?.(cell.h3Index),
+    schoolKey: options.schoolKey,
+    // The engine gives the map only the nearest station, not the route's.
+    bestStationName: cell.bestStationName || cell.nearestStationName,
+    walkMins: cell.walkMins ?? cell.nearestStationMins,
+    ...(cell.accessMode ? { accessMode: cell.accessMode } : {}),
+    pinAMins: cell.pinAMins ?? -1,
+    pinBMins: cell.pinBMins ?? -1,
+  };
+}
+
 /**
  * Work out what the map shows for each H3 commute cell.
  */
@@ -182,46 +246,145 @@ export function buildHexProperties(
   options: BuildHexPropertiesOptions,
 ): HexFeatureProperties[] {
   const rentBedrooms = options.rentBedrooms ?? DEFAULT_RENT_BEDROOM_BAND;
+  return cells.map((cell) => buildHexProperty(cell, options, rentBedrooms));
+}
 
-  return cells.map((cell) => {
-    const active = getModeMinutes(cell, options.mode);
-    const activeRentGbp = getRentForBand(cell, rentBedrooms);
-    const fits =
-      active !== null &&
-      active <= options.maxCutoffMins &&
-      isWithinRentBudget(activeRentGbp, options.maxRentGbp) &&
-      meetsOtherLimits(cell, options);
-    const fragilityMins =
-      cell.scheduledMins !== null && cell.p90Mins !== null
-        ? Math.max(0, cell.p90Mins - cell.scheduledMins)
-        : -1;
+function parseArrayIndex(prop: string | symbol, length: number): number {
+  if (typeof prop !== "string") return -1;
+  const index = Number(prop);
+  return Number.isInteger(index) &&
+    index >= 0 &&
+    index < length &&
+    String(index) === prop
+    ? index
+    : -1;
+}
 
-    return {
-      h3Index: cell.h3Index,
-      activeMins: active ?? -1,
-      fits,
-      scheduledMins: cell.scheduledMins ?? -1,
-      p50Mins: cell.p50Mins ?? -1,
-      p90Mins: cell.p90Mins ?? -1,
-      fragilityMins,
-      medianRentGbp: activeRentGbp,
-      rentBedrooms,
-      totalGbp: options.areaTotals
-        ? (options.areaTotals.get(cell.h3Index) ?? 0)
-        : -1,
-      totalUpTo: options.upTo?.has(cell.h3Index) ?? false,
-      medianPriceKGbp: cell.medianPriceKGbp,
-      crimeRatePer1k: cell.crimeRatePer1k ?? 0,
-      aspect: options.readAspect?.(cell.h3Index),
-      schoolKey: options.schoolKey,
-      // The engine gives the map only the nearest station, not the route's.
-      bestStationName: cell.bestStationName || cell.nearestStationName,
-      walkMins: cell.walkMins ?? cell.nearestStationMins,
-      ...(cell.accessMode ? { accessMode: cell.accessMode } : {}),
-      pinAMins: cell.pinAMins ?? -1,
-      pinBMins: cell.pinBMins ?? -1,
-    };
+/**
+ * Return a read-only array view over cells that materialises each
+ * HexFeatureProperties object only if read by index or iterated, letting
+ * HexShapes read cells directly without allocating 32k objects per tick.
+ */
+export function createLazyHexProperties(
+  cells: readonly HexCommuteCell[],
+  options: BuildHexPropertiesOptions,
+): readonly HexFeatureProperties[] {
+  if (cells.length === 0) return [];
+  const rentBedrooms = options.rentBedrooms ?? DEFAULT_RENT_BEDROOM_BAND;
+  const view = new Proxy([] as HexFeatureProperties[], {
+    get(target, prop, receiver) {
+      if (prop === "length") return cells.length;
+      if (prop === Symbol.iterator) {
+        return function* () {
+          for (let i = 0; i < cells.length; i++) {
+            yield buildHexProperty(cells[i]!, options, rentBedrooms);
+          }
+        };
+      }
+      const index = parseArrayIndex(prop, cells.length);
+      if (index !== -1) {
+        return buildHexProperty(cells[index]!, options, rentBedrooms);
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+    has(target, prop) {
+      if (parseArrayIndex(prop, cells.length) !== -1) return true;
+      return Reflect.has(target, prop);
+    },
+    ownKeys() {
+      const keys = new Array<string>(cells.length + 1);
+      for (let i = 0; i < cells.length; i++) keys[i] = String(i);
+      keys[cells.length] = "length";
+      return keys;
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      if (prop === "length") {
+        return {
+          value: cells.length,
+          writable: true,
+          enumerable: false,
+          configurable: false,
+        };
+      }
+      const index = parseArrayIndex(prop, cells.length);
+      if (index !== -1) {
+        return {
+          value: buildHexProperty(cells[index]!, options, rentBedrooms),
+          writable: false,
+          enumerable: true,
+          configurable: true,
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
   });
+  hexPropertiesSources.set(view, { cells, options });
+  return view;
+}
+
+export interface HexLayerFlags {
+  readonly lacksFigures: boolean;
+  readonly hasOutside: boolean;
+  readonly isOutlined: boolean;
+}
+
+/**
+ * Scan cells once with early exit to determine legend and outline flags
+ * without allocating HexFeatureProperties objects.
+ */
+export function scanHexFlags(
+  cells: readonly HexCommuteCell[],
+  options: BuildHexPropertiesOptions,
+  checkOutline: boolean,
+): HexLayerFlags {
+  const { mode, maxCutoffMins, maxRentGbp, readAspect } = options;
+  const rentBedrooms = options.rentBedrooms ?? DEFAULT_RENT_BEDROOM_BAND;
+  const uncappedRent = maxRentGbp >= MAX_RENT_UNCAPPED_GBP;
+  const maxCrime =
+    (options.hasCrime ?? true) &&
+    options.maxCrimePer1k !== null &&
+    options.maxCrimePer1k !== undefined
+      ? options.maxCrimePer1k
+      : null;
+  const allowedAreas = options.allowedAreas ?? null;
+  const needLacks = readAspect !== undefined;
+  let lacksFigures = false;
+  let hasOutside = false;
+  let isOutlined = false;
+
+  for (let i = 0; i < cells.length; i++) {
+    if ((!needLacks || lacksFigures) && hasOutside && (!checkOutline || isOutlined)) {
+      break;
+    }
+    const cell = cells[i]!;
+    const active = getModeMinutes(cell, mode);
+    if (active === null) continue;
+    const reachable = active >= 0;
+    if (needLacks && !lacksFigures && reachable && readAspect(cell.h3Index) === -1) {
+      lacksFigures = true;
+    }
+    if (!hasOutside || (checkOutline && !isOutlined)) {
+      let fits = active <= maxCutoffMins;
+      if (fits && !uncappedRent) {
+        const rent = getRentForBand(cell, rentBedrooms);
+        fits = rent > 0 && rent <= maxRentGbp;
+      }
+      if (fits && maxCrime !== null) {
+        const rate = cell.crimeRatePer1k ?? 0;
+        fits = Number.isFinite(rate) && rate > 0 && rate <= maxCrime;
+      }
+      if (fits && allowedAreas !== null) {
+        fits = allowedAreas.has(cell.h3Index);
+      }
+      if (fits) {
+        if (checkOutline) isOutlined = true;
+      } else if (reachable) {
+        hasOutside = true;
+      }
+    }
+  }
+
+  return { lacksFigures, hasOutside, isOutlined };
 }
 
 /** Count the areas that meet the commute, rent, crime and area limits. */
@@ -237,13 +400,24 @@ export function computeReachabilitySummary(
 ): ReachabilitySummary {
   let reachableHexes = 0;
   let affordableHexes = 0;
+  const uncappedRent = maxRentGbp >= MAX_RENT_UNCAPPED_GBP;
+  const checkCrime = hasCrime && maxCrimePer1k !== null;
 
-  for (const cell of cells) {
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i]!;
     const activeRentGbp = getRentForBand(cell, rentBedrooms);
-    const withinBudget =
-      isWithinRentBudget(activeRentGbp, maxRentGbp) &&
-      meetsOtherLimits(cell, { maxCrimePer1k, hasCrime, allowedAreas });
-    if (!withinBudget) continue;
+    if (!uncappedRent && (activeRentGbp <= 0 || activeRentGbp > maxRentGbp)) {
+      continue;
+    }
+    if (checkCrime) {
+      const rate = cell.crimeRatePer1k ?? 0;
+      if (!Number.isFinite(rate) || rate <= 0 || rate > maxCrimePer1k) {
+        continue;
+      }
+    }
+    if (allowedAreas !== null && !allowedAreas.has(cell.h3Index)) {
+      continue;
+    }
     if (activeRentGbp > 0) affordableHexes += 1;
 
     const active = getModeMinutes(cell, mode);

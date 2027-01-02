@@ -1,7 +1,11 @@
 /** Work out each area's total cost and which areas to draw, and draw them. */
 import { isAspect, readAspect } from "../map/areaAspects";
 import { findAllowedAreas, lacksTotals } from "../map/areaLimits";
-import { buildHexProperties } from "../map/hexLayer";
+import {
+  createLazyHexProperties,
+  scanHexFlags,
+  type BuildHexPropertiesOptions,
+} from "../map/hexLayer";
 import type { CommuteMapController } from "../map/mapController";
 import type { AppState } from "../state/appState";
 import { hasChangedLimits } from "../ui/mapKey";
@@ -228,7 +232,8 @@ export function createMapTotals({
       areaFigures?.schoolWalkMins,
       schoolKey,
     );
-    const hexes = buildHexProperties(awaitsExtras() ? [] : state.cells, {
+    const activeCells = awaitsExtras() ? [] : state.cells;
+    const hexOptions: BuildHexPropertiesOptions = {
       mode: state.mode,
       maxCutoffMins: state.maxCutoffMins,
       maxRentGbp: state.maxRentGbp,
@@ -244,7 +249,8 @@ export function createMapTotals({
           : undefined,
       // Name the kind that the figures are for, which can be the closest one.
       schoolKey: resolvedSchoolKey,
-    });
+    };
+    const hexes = createLazyHexProperties(activeCells, hexOptions);
     const activeAspect = isAspect(overlayMode)
       ? overlayMode === "schools"
         ? `${overlayMode}:${resolvedSchoolKey ?? schoolKey}`
@@ -260,22 +266,23 @@ export function createMapTotals({
     // to a different aspect overlay still clear immediately so stale figures
     // are not painted under a new scale.
     if (
-      hexes.length > 0 ||
+      activeCells.length > 0 ||
       !state.loading ||
       awaitsExtras() ||
       aspectChanged
     ) {
-      lacksFigures = hexes.some(
-        ({ aspect, activeMins }) => aspect === -1 && activeMins >= 0,
+      const flags = scanHexFlags(
+        activeCells,
+        hexOptions,
+        hasChangedLimits(state),
       );
-      hasOutside = hexes.some(
-        ({ fits, activeMins }) => !fits && activeMins >= 0,
-      );
+      lacksFigures = flags.lacksFigures;
+      hasOutside = flags.hasOutside;
       // The line is busy round the many areas that fit the usual limits.
-      isOutlined = hasChangedLimits(state) && hexes.some(({ fits }) => fits);
+      isOutlined = flags.isOutlined;
       totalsDrawn = areaTotals !== null;
       drawnMode = state.mode;
-      drawnAspect = hexes.length > 0 ? activeAspect : undefined;
+      drawnAspect = activeCells.length > 0 ? activeAspect : undefined;
       mapController.setHexInteractionDisabled(false);
       mapController.setHexData(hexes, isOutlined);
     } else {

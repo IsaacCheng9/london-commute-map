@@ -5,12 +5,14 @@ import {
   buildHexProperties,
   COMMUTE_LEGEND_STOPS,
   computeReachabilitySummary,
+  createLazyHexProperties,
   CRIME_LEGEND_STOPS,
   FRAGILITY_LEGEND_STOPS,
   getHexColourKeys,
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   getHexOutlineColorExpression,
+  getHexPropertiesSource,
   isWithinCrimeLimit,
   MAX_CRIME_FILTER_OPTIONS,
   NO_ASPECT_FILL,
@@ -20,6 +22,7 @@ import {
   NO_TOTAL_FILL,
   OUTSIDE_OPACITY,
   REACHABLE_OPACITY,
+  scanHexFlags,
   UNREACHABLE_FILL,
 } from "../src/map/hexLayer";
 import type { HexFeatureProperties, MapOverlayMode } from "../src/map/hexLayer";
@@ -967,5 +970,215 @@ describe("hexLayer", () => {
 
     expect(paintRent(excludedMissingRent)).toEqual(NO_RENT_FILL);
     expect(paintRent(allowedMissingRent)).toEqual(NO_RENT_FILL);
+  });
+
+  it("exposes lazy hex properties matching buildHexProperties without eager allocation", () => {
+    const sample = isochrone.cells.slice(0, 6);
+    const options = {
+      mode: "p90" as const,
+      maxCutoffMins: 45,
+      maxRentGbp: 2200,
+      rentBedrooms: "2bed" as const,
+      maxCrimePer1k: 90,
+      hasCrime: true,
+      allowedAreas: new Set(sample.slice(0, 4).map((c) => c.h3Index)),
+      areaTotals: new Map([[sample[0]!.h3Index, 2100]]),
+      upTo: new Set([sample[0]!.h3Index]),
+      readAspect: (h3: string) => (h3 === sample[1]!.h3Index ? -1 : 42),
+      schoolKey: "good_any" as const,
+    };
+    const eager = buildHexProperties(sample, options);
+    const lazy = createLazyHexProperties(sample, options);
+
+    expect(createLazyHexProperties([], options)).toEqual([]);
+    expect(getHexPropertiesSource(eager)).toBeUndefined();
+    expect(getHexPropertiesSource(lazy)).toEqual({ cells: sample, options });
+    expect(Array.isArray(lazy)).toBe(true);
+    expect(lazy).toHaveLength(eager.length);
+    expect(0 in lazy).toBe(true);
+    expect(eager.length in lazy).toBe(false);
+    expect("0.5" in lazy).toBe(false);
+    expect((lazy as unknown as Record<string, unknown>)["0.5"]).toBeUndefined();
+    expect(Object.keys(lazy)).toEqual(Object.keys(eager));
+    expect([...lazy]).toEqual(eager);
+    expect(lazy.map((h) => h.h3Index)).toEqual(eager.map((h) => h.h3Index));
+    expect(lazy.filter((h) => h.fits)).toEqual(eager.filter((h) => h.fits));
+    expect(lazy.flatMap((h) => (h.fits ? [h.activeMins] : []))).toEqual(
+      eager.flatMap((h) => (h.fits ? [h.activeMins] : [])),
+    );
+    expect(lazy.at(-1)).toEqual(eager.at(-1));
+  });
+
+  it("matches eager legend and outline flags in scanHexFlags", () => {
+    const sample = isochrone.cells.slice(0, 12);
+    const cases = [
+      {
+        mode: "p90" as const,
+        maxCutoffMins: 40,
+        maxRentGbp: 4000,
+        checkOutline: true,
+      },
+      {
+        mode: "p50" as const,
+        maxCutoffMins: 1,
+        maxRentGbp: 4000,
+        checkOutline: true,
+      },
+      {
+        mode: "scheduled" as const,
+        maxCutoffMins: 90,
+        maxRentGbp: 1800,
+        maxCrimePer1k: 60,
+        hasCrime: true,
+        readAspect: (h3: string) => (h3 === sample[3]!.h3Index ? -1 : 10),
+        checkOutline: false,
+      },
+      {
+        mode: "p90" as const,
+        maxCutoffMins: 90,
+        maxRentGbp: 4000,
+        allowedAreas: new Set<string>(),
+        readAspect: () => 5,
+        checkOutline: true,
+      },
+    ];
+    for (const { checkOutline, ...options } of cases) {
+      const eager = buildHexProperties(sample, options);
+      expect(scanHexFlags(sample, options, checkOutline)).toEqual({
+        lacksFigures: eager.some(
+          ({ aspect, activeMins }) => aspect === -1 && activeMins >= 0,
+        ),
+        hasOutside: eager.some(
+          ({ fits, activeMins }) => !fits && activeMins >= 0,
+        ),
+        isOutlined: checkOutline && eager.some(({ fits }) => fits),
+      });
+    }
+
+    // Separate rent-only and crime-only cases with checkOutline: true where
+    // each limit flips hasOutside and isOutlined independently.
+    const base = isochrone.cells[0]!;
+    const rentOnlyCells = [
+      {
+        ...base,
+        h3Index: isochrone.cells[0]!.h3Index,
+        p90Mins: 25,
+        medianRentGbp: 1800,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 40,
+      },
+      {
+        ...base,
+        h3Index: isochrone.cells[1]!.h3Index,
+        p90Mins: 25,
+        medianRentGbp: 2600,
+        medianRent1BedGbp: 2300,
+        crimeRatePer1k: 40,
+      },
+    ];
+    const rentOnlyCases = [
+      {
+        options: {
+          mode: "p90" as const,
+          maxCutoffMins: 60,
+          maxRentGbp: 4000,
+          rentBedrooms: "1bed" as const,
+        },
+        expected: { lacksFigures: false, hasOutside: false, isOutlined: true },
+      },
+      {
+        options: {
+          mode: "p90" as const,
+          maxCutoffMins: 60,
+          maxRentGbp: 1800,
+          rentBedrooms: "1bed" as const,
+        },
+        expected: { lacksFigures: false, hasOutside: true, isOutlined: true },
+      },
+      {
+        options: {
+          mode: "p90" as const,
+          maxCutoffMins: 60,
+          maxRentGbp: 1200,
+          rentBedrooms: "1bed" as const,
+        },
+        expected: { lacksFigures: false, hasOutside: true, isOutlined: false },
+      },
+    ];
+    for (const { options, expected } of rentOnlyCases) {
+      const eager = buildHexProperties(rentOnlyCells, options);
+      const actual = scanHexFlags(rentOnlyCells, options, true);
+      expect(actual).toEqual(expected);
+      expect(actual).toEqual({
+        lacksFigures: false,
+        hasOutside: eager.some(
+          ({ fits, activeMins }) => !fits && activeMins >= 0,
+        ),
+        isOutlined: eager.some(({ fits }) => fits),
+      });
+    }
+
+    const crimeOnlyCells = [
+      {
+        ...base,
+        h3Index: isochrone.cells[0]!.h3Index,
+        p90Mins: 25,
+        medianRentGbp: 1800,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 45,
+      },
+      {
+        ...base,
+        h3Index: isochrone.cells[1]!.h3Index,
+        p90Mins: 25,
+        medianRentGbp: 1800,
+        medianRent1BedGbp: 1500,
+        crimeRatePer1k: 95,
+      },
+    ];
+    const crimeOnlyCases = [
+      {
+        options: {
+          mode: "p90" as const,
+          maxCutoffMins: 60,
+          maxRentGbp: 4000,
+          maxCrimePer1k: 30,
+          hasCrime: false,
+        },
+        expected: { lacksFigures: false, hasOutside: false, isOutlined: true },
+      },
+      {
+        options: {
+          mode: "p90" as const,
+          maxCutoffMins: 60,
+          maxRentGbp: 4000,
+          maxCrimePer1k: 80,
+          hasCrime: true,
+        },
+        expected: { lacksFigures: false, hasOutside: true, isOutlined: true },
+      },
+      {
+        options: {
+          mode: "p90" as const,
+          maxCutoffMins: 60,
+          maxRentGbp: 4000,
+          maxCrimePer1k: 30,
+          hasCrime: true,
+        },
+        expected: { lacksFigures: false, hasOutside: true, isOutlined: false },
+      },
+    ];
+    for (const { options, expected } of crimeOnlyCases) {
+      const eager = buildHexProperties(crimeOnlyCells, options);
+      const actual = scanHexFlags(crimeOnlyCells, options, true);
+      expect(actual).toEqual(expected);
+      expect(actual).toEqual({
+        lacksFigures: false,
+        hasOutside: eager.some(
+          ({ fits, activeMins }) => !fits && activeMins >= 0,
+        ),
+        isOutlined: eager.some(({ fits }) => fits),
+      });
+    }
   });
 });

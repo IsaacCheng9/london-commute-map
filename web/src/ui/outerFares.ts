@@ -166,21 +166,54 @@ const parseStations = (prices: Readonly<Record<string, string>> = {}) =>
     ),
   );
 
-const STATIONS = new Map(
-  Object.entries<StationData>(data.stations).map(([name, station]) => [
-    stationKey(name),
-    {
-      trains: parseStations(station.trains),
-      direct: parseStations(station.direct),
-      tubeZone1: station.tubeZone1 ? parseFare(station.tubeZone1) : undefined,
-      tubeStations: parseStations(station.tubeStations),
-      anyRoute: station.anyRoute ?? false,
-      canaryWharf: station.canaryWharf
-        ? parseFare(station.canaryWharf)
-        : undefined,
-    },
-  ]),
-);
+interface ParsedStation {
+  readonly trains: ReadonlyMap<string, StationFare>;
+  readonly direct: ReadonlyMap<string, StationFare>;
+  readonly tubeZone1: StationFare | undefined;
+  readonly tubeStations: ReadonlyMap<string, StationFare>;
+  readonly anyRoute: boolean;
+  readonly canaryWharf: StationFare | undefined;
+}
+
+let rawStationsByKey: ReadonlyMap<string, StationData> | undefined;
+let parsedStations: Map<string, ParsedStation> | undefined;
+let noContactlessSet: ReadonlySet<string> | undefined;
+
+function getRawStations(): ReadonlyMap<string, StationData> {
+  if (!rawStationsByKey) {
+    const map = new Map<string, StationData>();
+    for (const [name, station] of Object.entries<StationData>(data.stations)) {
+      map.set(stationKey(name), station);
+    }
+    rawStationsByKey = map;
+  }
+  return rawStationsByKey;
+}
+
+function getStation(key: string): ParsedStation | undefined {
+  parsedStations ??= new Map();
+  let parsed = parsedStations.get(key);
+  if (parsed) return parsed;
+  const station = getRawStations().get(key);
+  if (!station) return undefined;
+  parsed = {
+    trains: parseStations(station.trains),
+    direct: parseStations(station.direct),
+    tubeZone1: station.tubeZone1 ? parseFare(station.tubeZone1) : undefined,
+    tubeStations: parseStations(station.tubeStations),
+    anyRoute: station.anyRoute ?? false,
+    canaryWharf: station.canaryWharf
+      ? parseFare(station.canaryWharf)
+      : undefined,
+  };
+  parsedStations.set(key, parsed);
+  return parsed;
+}
+
+function getNoContactless(): ReadonlySet<string> {
+  noContactlessSet ??= new Set(splitNames(data.noContactless));
+  return noContactlessSet;
+}
 
 /**
  * Tube stations in Zone 1 that can cost less than the others, because of
@@ -191,9 +224,6 @@ const CITY_STATIONS: ReadonlySet<string> = new Set(
     "Barbican; Farringdon; Liverpool Street; Moorgate; Old Street; Southwark",
   ),
 );
-const NO_CONTACTLESS: ReadonlySet<string> = new Set(
-  splitNames(data.noContactless),
-);
 
 /** Mark stations that are outside the numbered fare zones. */
 export const OUTSIDE_ZONES = "outside";
@@ -203,7 +233,7 @@ export function getHomeZone(stop: string): string | undefined {
   const zone = getFareZone(stop);
   if (zone !== undefined || stop.endsWith(" (Bus)")) return zone;
   const key = stationKey(stop);
-  return STATIONS.has(key) || NO_CONTACTLESS.has(key)
+  return getRawStations().has(key) || getNoContactless().has(key)
     ? OUTSIDE_ZONES
     : undefined;
 }
@@ -218,7 +248,7 @@ function getGateKey(ride: RailRide, stop: string): string {
 function getFareFrom(rides: readonly RailRide[]): StationFare | undefined {
   const first = rides[0]!;
   const last = rides.at(-1)!;
-  const station = STATIONS.get(stationKey(first.stops[0]!));
+  const station = getStation(stationKey(first.stops[0]!));
   if (!station) return undefined;
   const end = last.stops.at(-1)!;
   const onTube = rides.map(
@@ -273,9 +303,11 @@ export function getOuterFare(
   homebound: boolean,
 ): OuterFare | string | null {
   const ends = getEnds(rides);
-  const closed = ends.find((stop) => NO_CONTACTLESS.has(stationKey(stop)));
+  const noContactless = getNoContactless();
+  const closed = ends.find((stop) => noContactless.has(stationKey(stop)));
   if (closed) return `Fare not known, as ${getName(closed)} has no contactless`;
-  if (!ends.some((stop) => STATIONS.has(stationKey(stop)))) return null;
+  const rawStations = getRawStations();
+  if (!ends.some((stop) => rawStations.has(stationKey(stop)))) return null;
   const outward = getFareFrom(rides);
   const fare = outward ?? getFareFrom(reverse(rides));
   if (!fare) return `Fare not known for this route to ${getName(ends[1]!)}`;
