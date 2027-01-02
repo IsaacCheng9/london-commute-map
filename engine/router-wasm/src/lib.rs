@@ -259,11 +259,16 @@ impl WasmRouter {
         known.map_or_else(|| (vec![id], Vec::new()), |(_, targets)| targets.clone())
     }
 
-    fn evict_if_full(kept: &mut Vec<(SearchKey, Rc<CachedSearch>)>) {
+    /// Drop one entry when the cache is full. Drop the oldest quick search
+    /// first, as quick entries are roughly 10x cheaper to recompute than
+    /// delayed ones, unless inserting the new search would exceed
+    /// `MAX_DELAYED_SEARCHES` or no quick searches remain.
+    fn evict_if_full(kept: &mut Vec<(SearchKey, Rc<CachedSearch>)>, incoming_delayed: bool) {
         if kept.len() == MAX_KEPT_SEARCHES {
             let is_delayed = |(key, _): &(SearchKey, _)| key.num_draws > 0;
             let delayed = kept.iter().filter(|search| is_delayed(search)).count();
-            let drop_delayed = delayed >= MAX_DELAYED_SEARCHES;
+            let drop_delayed = delayed == kept.len()
+                || delayed + usize::from(incoming_delayed) > MAX_DELAYED_SEARCHES;
             let oldest = kept
                 .iter()
                 .position(|search| is_delayed(search) == drop_delayed);
@@ -272,9 +277,10 @@ impl WasmRouter {
     }
 
     /// Find the time from every station, unless a recent search did. To make
-    /// room, drop the oldest quick search without delays, as it is soon redone.
-    /// Once many have delays, drop the oldest of those, so that trying several
-    /// times of day leaves the quick ones ready.
+    /// room, drop the oldest quick search, as it is both soon redone and far
+    /// cheaper to recompute than one with delays. Drop a delayed entry only
+    /// when keeping the new search would exceed `MAX_DELAYED_SEARCHES`, or
+    /// when no quick entries remain.
     fn search(&self, key: SearchKey) -> Result<Rc<CachedSearch>, String> {
         let mut kept = self.searches.borrow_mut();
         let entry = if let Some(found) = kept.iter().position(|(other, _)| *other == key) {
@@ -296,7 +302,7 @@ impl WasmRouter {
                 .map_err(|e| e.to_string())?;
                 CachedSearch::Full(Box::new(result))
             };
-            Self::evict_if_full(&mut kept);
+            Self::evict_if_full(&mut kept, key.num_draws > 0);
             (key, Rc::new(cached))
         };
         let result = Rc::clone(&entry.1);
@@ -585,7 +591,7 @@ impl WasmRouter {
                 let entry = if let Some(found) = kept.iter().position(|(other, _)| *other == key) {
                     kept.remove(found)
                 } else {
-                    Self::evict_if_full(&mut kept);
+                    Self::evict_if_full(&mut kept, false);
                     (key, Rc::new(CachedSearch::Quick(plan.durations.clone())))
                 };
                 kept.push(entry);
@@ -1303,7 +1309,7 @@ mod tests {
         WalkTable,
     };
 
-    use super::{CachedSearch, MAX_DELAYED_SEARCHES, MAX_KEPT_SEARCHES, SearchKey, WasmRouter};
+    use super::{CachedSearch, MAX_DELAYED_SEARCHES, MAX_KEPT_SEARCHES, Rc, SearchKey, WasmRouter};
 
     #[test]
     fn kept_searches_match_fresh_ones() {
@@ -1410,6 +1416,180 @@ mod tests {
         // Keep the latest with delays, as the map is showing them.
         assert!((553..557).all(|time_mins| kept_keys().contains(&SearchKey { time_mins, ..slow })));
         assert!(explain(&router, fx.walks.num_hexes() as u32, kgx, None).is_err());
+    }
+
+    #[test]
+    fn quick_searches_evict_before_delayed_ones() {
+        let fx = build_london_validation_fixture();
+        let router = WasmRouter::from_snapshot_slices(
+            &fx.timetable.to_bytes().unwrap(),
+            &fx.delays.to_bytes().unwrap(),
+            &fx.walks.to_bytes().unwrap(),
+        )
+        .unwrap();
+        let base = SearchKey {
+            target_stop_id: fx.journeys[0].destination_stop,
+            mode: 0,
+            time_mins: 540,
+            window_mask: WINDOW_WEEKDAY_AM,
+            num_draws: 0,
+            seed: 42,
+            max_changes: None,
+        };
+        let quick = router.search(base).unwrap();
+        let delayed = router
+            .search(SearchKey {
+                num_draws: 20,
+                ..base
+            })
+            .unwrap();
+        let kept_keys = || -> Vec<SearchKey> {
+            let kept = router.searches.borrow();
+            kept.iter().map(|(key, _)| *key).collect()
+        };
+        let count_delayed = || kept_keys().iter().filter(|key| key.num_draws > 0).count();
+        let delayed_at = |time_mins| SearchKey {
+            time_mins,
+            num_draws: 20,
+            ..base
+        };
+        let quick_at = |time_mins| SearchKey { time_mins, ..base };
+
+        // Below the delayed cap, quick misses evict the oldest quick entries
+        // and leave delayed entries intact.
+        let below_cap = (MAX_DELAYED_SEARCHES - 2) as u16;
+        {
+            let mut kept = router.searches.borrow_mut();
+            kept.clear();
+            for time in 0..below_cap {
+                kept.push((delayed_at(300 + time), Rc::clone(&delayed)));
+            }
+            for time in 0..MAX_KEPT_SEARCHES as u16 - below_cap {
+                kept.push((quick_at(400 + time), Rc::clone(&quick)));
+            }
+        }
+        for time in 0..20 {
+            router.search(quick_at(700 + time)).unwrap();
+        }
+        let keys = kept_keys();
+        assert_eq!(keys.len(), MAX_KEPT_SEARCHES);
+        assert_eq!(count_delayed(), usize::from(below_cap));
+        assert!(!keys.contains(&quick_at(400)));
+        assert!(keys.contains(&quick_at(420)));
+        assert!(keys.contains(&quick_at(719)));
+        assert!(keys.contains(&delayed_at(300)));
+
+        // Re-querying an older quick entry promotes it past the eviction edge.
+        router.search(quick_at(420)).unwrap();
+        router.search(quick_at(720)).unwrap();
+        let keys = kept_keys();
+        assert!(keys.contains(&quick_at(420)));
+        assert!(!keys.contains(&quick_at(421)));
+
+        // At the delayed cap, a quick miss still evicts a quick entry rather
+        // than dropping a delayed search below the cap.
+        {
+            let mut kept = router.searches.borrow_mut();
+            kept.clear();
+            for time in 0..MAX_DELAYED_SEARCHES as u16 {
+                kept.push((delayed_at(300 + time), Rc::clone(&delayed)));
+            }
+            for time in 0..(MAX_KEPT_SEARCHES - MAX_DELAYED_SEARCHES) as u16 {
+                kept.push((quick_at(400 + time), Rc::clone(&quick)));
+            }
+        }
+        router.search(quick_at(799)).unwrap();
+        let keys = kept_keys();
+        assert_eq!(keys.len(), MAX_KEPT_SEARCHES);
+        assert_eq!(count_delayed(), MAX_DELAYED_SEARCHES);
+        assert!(keys.contains(&delayed_at(300)));
+        assert!(!keys.contains(&quick_at(400)));
+        assert!(keys.contains(&quick_at(799)));
+
+        // A quick explanation miss at the delayed cap also evicts a quick
+        // entry rather than dropping a delayed search below the cap.
+        router
+            .compute_hex_explanation_with_access(
+                0,
+                base.target_stop_id,
+                base.mode,
+                800,
+                base.window_mask,
+                0,
+                base.seed,
+                0,
+                30,
+                base.max_changes,
+            )
+            .unwrap();
+        let keys = kept_keys();
+        assert_eq!(keys.len(), MAX_KEPT_SEARCHES);
+        assert_eq!(count_delayed(), MAX_DELAYED_SEARCHES);
+        assert!(keys.contains(&delayed_at(300)));
+        assert!(!keys.contains(&quick_at(401)));
+        assert!(keys.contains(&quick_at(800)));
+
+        // Above the delayed cap, a quick miss reclaims the oldest delayed slot
+        // so quick charts can still recover their reserved share.
+        {
+            let mut kept = router.searches.borrow_mut();
+            kept.clear();
+            for time in 0..=MAX_DELAYED_SEARCHES as u16 {
+                kept.push((delayed_at(300 + time), Rc::clone(&delayed)));
+            }
+            for time in 0..(MAX_KEPT_SEARCHES - MAX_DELAYED_SEARCHES - 1) as u16 {
+                kept.push((quick_at(400 + time), Rc::clone(&quick)));
+            }
+        }
+        router.search(quick_at(798)).unwrap();
+        let keys = kept_keys();
+        assert_eq!(keys.len(), MAX_KEPT_SEARCHES);
+        assert_eq!(count_delayed(), MAX_DELAYED_SEARCHES);
+        assert!(!keys.contains(&delayed_at(300)));
+        assert!(keys.contains(&delayed_at(301)));
+        assert!(keys.contains(&quick_at(400)));
+        assert!(keys.contains(&quick_at(798)));
+
+        // At the delayed cap, a delayed miss evicts the oldest delayed search
+        // rather than stealing a quick slot.
+        {
+            let mut kept = router.searches.borrow_mut();
+            kept.clear();
+            for time in 0..MAX_DELAYED_SEARCHES as u16 {
+                kept.push((delayed_at(300 + time), Rc::clone(&delayed)));
+            }
+            for time in 0..(MAX_KEPT_SEARCHES - MAX_DELAYED_SEARCHES) as u16 {
+                kept.push((quick_at(400 + time), Rc::clone(&quick)));
+            }
+        }
+        router
+            .search(delayed_at(300 + MAX_DELAYED_SEARCHES as u16))
+            .unwrap();
+        let keys = kept_keys();
+        assert_eq!(keys.len(), MAX_KEPT_SEARCHES);
+        assert_eq!(count_delayed(), MAX_DELAYED_SEARCHES);
+        assert!(!keys.contains(&delayed_at(300)));
+        assert!(keys.contains(&delayed_at(301)));
+        assert!(keys.contains(&delayed_at(300 + MAX_DELAYED_SEARCHES as u16)));
+        assert!(keys.contains(&quick_at(400)));
+
+        // When no quick searches remain, a delayed miss evicts the oldest
+        // delayed search and keeps the latest one.
+        {
+            let mut kept = router.searches.borrow_mut();
+            kept.clear();
+            for time in 0..MAX_KEPT_SEARCHES as u16 {
+                kept.push((delayed_at(300 + time), Rc::clone(&delayed)));
+            }
+        }
+        router
+            .search(delayed_at(300 + MAX_KEPT_SEARCHES as u16))
+            .unwrap();
+        let keys = kept_keys();
+        assert_eq!(keys.len(), MAX_KEPT_SEARCHES);
+        assert!(!keys.contains(&delayed_at(300)));
+        assert!(keys.contains(&delayed_at(301)));
+        assert!(keys.contains(&delayed_at(300 + MAX_KEPT_SEARCHES as u16)));
     }
 
     #[test]
