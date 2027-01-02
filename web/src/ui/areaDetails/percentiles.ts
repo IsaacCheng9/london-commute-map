@@ -36,9 +36,11 @@ export interface PercentileDotInfo {
   readonly title: string;
 }
 
+type RentCacheKey = `${ReliabilityMode}:${RentBedroomBand}`;
+
 interface CellDistributions {
   readonly commute: Partial<Record<ReliabilityMode, Uint16Array>>;
-  readonly rent: Partial<Record<RentBedroomBand, Uint32Array>>;
+  readonly rent: Partial<Record<RentCacheKey, Uint32Array>>;
 }
 
 const distributionCache = new WeakMap<
@@ -60,6 +62,11 @@ function getCache(cells: readonly HexCommuteCell[]): CellDistributions {
   return cached;
 }
 
+function isReachable(cell: HexCommuteCell, mode: ReliabilityMode): boolean {
+  const mins = getModeMinutes(cell, mode);
+  return mins !== null && Number.isFinite(mins) && mins >= 0;
+}
+
 /** Return the sorted commute times (minutes) for all reachable cells. */
 function getSortedCommutes(
   cells: readonly HexCommuteCell[],
@@ -71,8 +78,7 @@ function getSortedCommutes(
 
   let count = 0;
   for (let i = 0; i < cells.length; i++) {
-    const mins = getModeMinutes(cells[i]!, mode);
-    if (mins !== null && Number.isFinite(mins) && mins >= 0) count += 1;
+    if (isReachable(cells[i]!, mode)) count += 1;
   }
   const values = new Uint16Array(count);
   let idx = 0;
@@ -87,30 +93,36 @@ function getSortedCommutes(
   return values;
 }
 
-/** Return the sorted positive monthly rents for a bedroom band. */
+/** Return the sorted positive monthly rents for reachable cells in a mode and band. */
 function getSortedRents(
   cells: readonly HexCommuteCell[],
+  mode: ReliabilityMode,
   band: RentBedroomBand,
 ): Uint32Array {
   const cache = getCache(cells);
-  const existing = cache.rent[band];
+  const key: RentCacheKey = `${mode}:${band}`;
+  const existing = cache.rent[key];
   if (existing) return existing;
 
   let count = 0;
   for (let i = 0; i < cells.length; i++) {
-    const rent = getRentForBand(cells[i]!, band);
+    const cell = cells[i]!;
+    if (!isReachable(cell, mode)) continue;
+    const rent = getRentForBand(cell, band);
     if (Number.isFinite(rent) && rent > 0) count += 1;
   }
   const values = new Uint32Array(count);
   let idx = 0;
   for (let i = 0; i < cells.length; i++) {
-    const rent = getRentForBand(cells[i]!, band);
+    const cell = cells[i]!;
+    if (!isReachable(cell, mode)) continue;
+    const rent = getRentForBand(cell, band);
     if (Number.isFinite(rent) && rent > 0) {
       values[idx++] = Math.round(rent);
     }
   }
   values.sort();
-  cache.rent[band] = values;
+  cache.rent[key] = values;
   return values;
 }
 
@@ -165,7 +177,7 @@ function buildDotInfo(
   }
   const worseCount = sorted.length - upperBound(sorted, Math.round(value));
   const rawPct = (worseCount / sorted.length) * 100;
-  const betterPct = Math.min(99, Math.round(rawPct));
+  const betterPct = rawPct < 1 ? 0 : Math.min(99, Math.round(rawPct));
   const pctLabel = rawPct < 1 ? "under 1" : String(betterPct);
   const band = toBand(betterPct);
   return {
@@ -191,18 +203,19 @@ export function getCommutePercentile(
   );
 }
 
-/** Rate an area's rent against areas with rent for the same bedroom band. */
+/** Rate an area's rent against reachable areas with rent for the same band. */
 export function getRentPercentile(
   cells: readonly HexCommuteCell[] | undefined,
+  mode: ReliabilityMode,
   band: RentBedroomBand,
   rentGbp: number | null,
 ): PercentileDotInfo | null {
   if (!cells || rentGbp === null || rentGbp <= 0) return null;
-  const sorted = getSortedRents(cells, band);
+  const sorted = getSortedRents(cells, mode, band);
   return buildDotInfo(
     sorted,
     rentGbp,
-    (pct) => `Cheaper than ${pct}% of areas on the map`,
+    (pct) => `Cheaper than ${pct}% of reachable areas`,
   );
 }
 
@@ -223,6 +236,6 @@ export function getTotalPercentile(
   return buildDotInfo(
     sorted,
     totalGbp,
-    (pct) => `Cheaper total than ${pct}% of areas on the map`,
+    (pct) => `Cheaper total than ${pct}% of priced areas`,
   );
 }

@@ -1313,4 +1313,77 @@ describe("what the area details remember between opens", () => {
       places: [],
     });
   });
+
+  it("requests area totals once details finish loading in total-budget mode", async () => {
+    const { choose, arrive, details, store, totals } = await open();
+    const refreshTotals = vi.spyOn(totals, "refreshTotals");
+    store.setState({
+      isTotalBudget: true,
+      areaFigures: engine.getAreaFigures(),
+    });
+
+    choose(hexA);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(details.getView()!.details.loading).toBe(true);
+    expect(refreshTotals).not.toHaveBeenCalled();
+
+    // Still loading: must not request totals prematurely.
+    details.refreshOpenInspector();
+    expect(refreshTotals).not.toHaveBeenCalled();
+
+    // Once details arrive without areaTotals, refreshTotals runs once.
+    await arrive();
+    expect(details.getView()!.details.loading).toBeUndefined();
+    expect(refreshTotals).toHaveBeenCalledTimes(1);
+
+    // Once areaTotals are present, refreshing the open inspector does not re-trigger.
+    totals.areaTotals = new Map([[hexA, 2100]]);
+    details.refreshOpenInspector();
+    expect(refreshTotals).toHaveBeenCalledTimes(1);
+  });
+
+  it("propagates cleared and updated areaTotals immediately on travel option changes", async () => {
+    const { card, choose, arrive, details, store, totals } = await open();
+    const initialTotals = new Map<string, number>([
+      [hexA, 2100],
+      ["hex-2", 1800],
+      ["hex-3", 1950],
+      ["hex-4", 2250],
+      ["hex-5", 2400],
+    ]);
+    store.setState({
+      isTotalBudget: true,
+      areaFigures: engine.getAreaFigures(),
+    });
+    totals.areaTotals = initialTotals;
+
+    choose(hexA);
+    await arrive();
+    expect(details.getView()!.areaTotals).toBe(initialTotals);
+    expect(
+      card.querySelector('.area-answer__cost .verdict-dot[data-percentile-metric="total"]'),
+    ).not.toBeNull();
+
+    // Changing travel options clears totals until recomputed; dot disappears immediately.
+    store.setState({ officeDays: 3, railcard: "anytime", parkingGbp: 8 });
+    totals.areaTotals = null;
+    details.updateDetails("travel");
+    expect(details.getView()!.areaTotals).toBeNull();
+    expect(card.querySelector(".area-answer__cost .verdict-dot")).toBeNull();
+
+    // Updated totals propagate back to the view and restore the dot.
+    const updatedTotals = new Map<string, number>([
+      [hexA, 2020],
+      ["hex-2", 1760],
+      ["hex-3", 1900],
+      ["hex-4", 2180],
+      ["hex-5", 2320],
+    ]);
+    totals.areaTotals = updatedTotals;
+    details.updateDetails("travel");
+    expect(details.getView()!.areaTotals).toBe(updatedTotals);
+    expect(
+      card.querySelector('.area-answer__cost .verdict-dot[data-percentile-metric="total"]'),
+    ).not.toBeNull();
+  });
 });

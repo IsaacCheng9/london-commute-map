@@ -209,8 +209,12 @@ export function describeTotalNote(
   const travelLabel = `commute travel${both} for ${days}${extrasText}`;
 
   if (!total) {
+    const reason =
+      rent === null
+        ? `estimated ${home} rent is not known`
+        : "council tax and travel are not known";
     return (
-      `No monthly total here because estimated ${home} rent is not known. ` +
+      `No monthly total here because ${reason}. ` +
       `Monthly totals combine estimated ${home} rent, Band D council tax and ` +
       `${travelLabel}, excluding utility bills.`
     );

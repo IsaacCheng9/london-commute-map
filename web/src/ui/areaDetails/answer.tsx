@@ -58,7 +58,7 @@ export function Answer({
     ? loading || !costs.total?.complete
       ? null
       : getTotalPercentile(areaTotals, costs.total.gbp)
-    : getRentPercentile(cells, rentBedrooms, costs.rent);
+    : getRentPercentile(cells, mode, rentBedrooms, costs.rent);
   // Wait for the area's crime, or the words would change as it arrives.
   const standsOut = loading
     ? ""

@@ -122,6 +122,7 @@
 }
 
 .verdict-tile__value {
+  min-width: 0;
   font-size: 1.0625rem;
   font-weight: 700;
   line-height: 1.18;
@@ -132,8 +133,10 @@
 }
 
 .verdict-tile__value.is-compact {
-  font-size: 0.9375rem;
+  font-size: clamp(0.8125rem, 3.4vw, 0.9375rem);
   letter-spacing: -0.015em;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .verdict-tile__value.is-missing {
@@ -146,6 +149,7 @@
   font-size: 0.78em;
   font-weight: 500;
   color: var(--ink-subtle);
+  white-space: nowrap;
 }
 
 .verdict-tile__sub {
@@ -175,8 +179,14 @@
 .inspector-card :is(.verdict-tile__label-row, .verdict-tile__sub) > .figure-info {
   width: 22px;
   height: 22px;
-  margin: -5px -4px -5px -2px;
+  margin: -5px -4px -5px 0;
   flex-shrink: 0;
+}
+
+.inspector-card
+  :is(.verdict-tile__label-row, .verdict-tile__sub)
+  > .figure-info:is(:hover, :focus-visible) {
+  outline-offset: -2px;
 }
 
 .inspector-card :is(.verdict-tile__label-row, .verdict-tile__sub) > .figure-info::before {
@@ -212,13 +222,13 @@
   }
 
   .verdict-tile__value.is-compact {
-    font-size: 0.9375rem;
+    font-size: clamp(0.8125rem, 3.4vw, 0.9375rem);
   }
 
   .inspector-card :is(.verdict-tile__label-row, .verdict-tile__sub) > .figure-info {
     width: 26px;
     height: 26px;
-    margin: -6px -5px -6px -3px;
+    margin: -6px -5px -6px 0;
   }
 }
 

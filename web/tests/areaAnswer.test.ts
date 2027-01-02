@@ -7,6 +7,7 @@ import type {
   HexExplanation,
   ResolvedPin,
   RouteLeg,
+  WorkplaceBackups,
 } from "../src/worker/types";
 import { TestCard, readNote } from "./areaCard";
 
@@ -44,6 +45,16 @@ const leyton: HexExplanation = {
   degradationDriver: "",
   reliabilityNotice: "",
 };
+const backupWorkplace = (dayMins: number): WorkplaceBackups => ({
+  main: {
+    mins: Number.isFinite(dayMins) ? dayMins : null,
+    dayMins,
+    legs: [central],
+    officeStationName: "Bank",
+    officeWalkMins: 0,
+  },
+  backups: [],
+});
 const limits = {
   maxCutoffMins: 60,
   maxRentGbp: 4000,
@@ -97,6 +108,7 @@ describe("the verdict hero and inline fit badge", () => {
     for (const p90Mins of [35, 90]) {
       const shown = answer({ p90Mins }, adding);
       expect(shown.badge).toBe("Adding buses\u2026");
+      expect(shown.badgeFull).toBeUndefined();
       expect(shown.limitsNote).toBe("Adding buses\u2026 times may change");
       expect(shown.root.querySelector(".is-met, .is-missed")).toBeNull();
     }
@@ -179,6 +191,45 @@ describe("the verdict hero and inline fit badge", () => {
             pinBMins: 31,
           },
         ],
+      },
+    ],
+    [
+      "two workplaces falling back to backups.workplaces when cells omit pin mins",
+      {
+        label: "Bad day commute",
+        value: "A 24m \u00b7 B 35m",
+        sub: "30m typical",
+        title: "Bank: 24 min \u00b7 Soho: 35 min",
+      },
+      {},
+      {
+        pinB: pin("Soho"),
+        cells: [{ ...leyton }],
+        backups: {
+          workplaces: [backupWorkplace(24), backupWorkplace(35)],
+          edgeMins: 360,
+        },
+      },
+    ],
+    [
+      "two workplaces falling back to longest commute when a backup dayMins is non-finite",
+      {
+        label: "Bad day commute",
+        value: "35 min",
+        sub: "30m typical",
+        title: "Longer commute to Bank and Soho",
+      },
+      {},
+      {
+        pinB: pin("Soho"),
+        cells: [{ ...leyton }],
+        backups: {
+          workplaces: [
+            backupWorkplace(24),
+            backupWorkplace(Number.POSITIVE_INFINITY),
+          ],
+          edgeMins: 360,
+        },
       },
     ],
     [
@@ -310,6 +361,17 @@ describe("the verdict hero and inline fit badge", () => {
     expect(noFare.total).toBe("\u00a31,634 partial");
     expect(noFare.totalNote).toContain("Travel is not known here.");
 
+    const noTaxOrFare = answer({
+      neighbourhood: undefined,
+      legs: [{ ...central, mode: "national_rail", fromStop: "Nowhere" }],
+    });
+    expect(noTaxOrFare.rentValue).toBe("\u00a31,435/mo");
+    expect(noTaxOrFare.total).toBe("No total");
+    expect(noTaxOrFare.totalNote).toContain(
+      "No monthly total here because council tax and travel are not known.",
+    );
+    expect(noTaxOrFare.totalNote).not.toContain("rent is not known");
+
     const noRent = answer({ medianRent1BedGbp: 0, medianRentGbp: 0 });
     expect(noRent.rentValue).toBe("Not known");
     expect(noRent.total).toBe("No total");
@@ -329,7 +391,7 @@ describe("the verdict hero and inline fit badge", () => {
 
     const shown = answer({}, { cells });
     expect(shown.commuteDot?.title).toMatch(/^Faster than \d+% of reachable areas$/);
-    expect(shown.rentDot?.title).toMatch(/^Cheaper than \d+% of areas on the map$/);
+    expect(shown.rentDot?.title).toMatch(/^Cheaper than \d+% of reachable areas$/);
 
     // Unreachable commute or missing rent omits only its own dot.
     const noRoute = answer(
@@ -375,7 +437,7 @@ describe("the verdict hero and inline fit badge", () => {
     expect(totalMode.totalNote).toContain("estimated 1-bed rent (\u00a31,435)");
     expect(totalMode.rentDot?.dataset.percentileMetric).toBe("total");
     expect(totalMode.rentDot?.title).toMatch(
-      /^Cheaper total than \d+% of areas on the map$/,
+      /^Cheaper total than \d+% of priced areas$/,
     );
 
     // Bedroom band label follows rentBedrooms in total mode too.
@@ -498,6 +560,7 @@ describe("the verdict hero and inline fit badge", () => {
   ])("shows missed badge %s and full reason: %s", (badge, text, details, missed) => {
     const shown = answer(details, { limits: { ...limits, ...missed } });
     expect(shown.badge).toBe(badge);
+    expect(shown.badgeFull).toBeUndefined();
     expect(shown.badgeClass).toContain("is-missed");
     expect(shown.limitsNote).toBe(text);
     expect(shown.isMissed).toBe(true);

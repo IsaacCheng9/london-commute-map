@@ -26,6 +26,8 @@ function FitBadge({ limits }: { readonly limits: LimitSummary | null }) {
       : limits.isMissed === true
         ? "\u2717 "
         : "";
+  const isShownInBody =
+    limits.isMissed === true || limits.isAddingBuses === true;
   return (
     <span
       className={classNames(
@@ -37,7 +39,7 @@ function FitBadge({ limits }: { readonly limits: LimitSummary | null }) {
       title={limits.text}
     >
       <span aria-hidden="true">{`${mark}${limits.badge}`}</span>
-      <span className="sr-only">{limits.text}</span>
+      {!isShownInBody && <span className="sr-only">{limits.text}</span>}
     </span>
   );
 }
