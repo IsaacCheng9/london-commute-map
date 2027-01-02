@@ -19,7 +19,7 @@ const mockState = vi.hoisted(() => {
   const onceListeners = new Map<string, Array<(event: unknown) => void>>();
   const onListeners = new Map<string, (event: unknown) => void>();
   const layerListeners = new Map<string, (event: unknown) => void>();
-  const addedSources = new Set<string>();
+  const addedSources = new Map<string, Record<string, unknown>>();
   const addedLayers: Array<Record<string, unknown>> = [];
   const layersAbove = new Map<unknown, string>();
   const sourceData = new Map<string, unknown[]>();
@@ -161,8 +161,8 @@ vi.mock("maplibre-gl", () => ({
         }
       }
 
-      addSource(id: string) {
-        mockState.addedSources.add(id);
+      addSource(id: string, spec: Record<string, unknown> = {}) {
+        mockState.addedSources.set(id, spec);
       }
       addLayer(layer: Record<string, unknown>, beforeId?: string) {
         mockState.addedLayers.push(layer);
@@ -253,7 +253,7 @@ function showHex(
     ...figures,
   };
   controller.setHexData([hex]);
-  return { properties: { h3Index: hex.h3Index } };
+  return { id: 0, properties: {} };
 }
 
 describe("CommuteMapController attribution and scale controls", () => {
@@ -596,11 +596,22 @@ describe("CommuteMapController attribution and scale controls", () => {
     const routeIdx = layerIds.indexOf("route-overlay-lines");
 
     expect(fillIdx).toBeGreaterThanOrEqual(0);
-    // Without these, MapLibre finds no areas in their tiles.
-    for (const index of [fillIdx, selectedIdx]) {
-      expect(mockState.addedLayers[index]!["source-layer"]).toBe("hexes");
-    }
+    // Vector layers need their source-layer; selected hex uses a 1-feature GeoJSON source.
+    expect(mockState.addedLayers[fillIdx]!["source-layer"]).toBe("hexes");
     const fitLineIdx = layerIds.indexOf("fit-line");
+    expect(mockState.addedSources.get("fit-line")).toEqual({
+      type: "vector",
+      tiles: ["fit-line://{z}/{x}/{y}"],
+    });
+    expect(mockState.addedLayers[fitLineIdx]!["source-layer"]).toBe("fit-line");
+    expect(mockState.addedSources.get("commute-hexes-selected")).toEqual({
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    expect(mockState.addedLayers[selectedIdx]!.source).toBe(
+      "commute-hexes-selected",
+    );
+    expect(mockState.addedLayers[selectedIdx]!["source-layer"]).toBeUndefined();
     expect(fitLineIdx).toBeGreaterThan(fillIdx);
     expect(casingIdx).toBeGreaterThan(fitLineIdx);
     expect(linesIdx).toBeGreaterThan(casingIdx);
@@ -708,21 +719,49 @@ describe("CommuteMapController attribution and scale controls", () => {
     controller.dispose();
   });
 
-  it("outlines the selected area only while it is shown", () => {
+  it("outlines the selected area via a 1-feature GeoJSON polygon only while it is shown", () => {
     const controller = new CommuteMapController(container, undefined, {
       onHexClick: vi.fn(),
       onPinDropped: vi.fn(),
     });
     fireOnce("style.load");
-    const outlined = () =>
-      (mockState.filters.get("commute-hexes-selected") as unknown[]).at(-1);
+    const selectedData = () =>
+      mockState.sourceData.get("commute-hexes-selected")?.at(-1) as
+        | {
+            type: string;
+            features: Array<{
+              properties: { h3Index: string };
+              geometry: { type: string; coordinates: number[][][] };
+            }>;
+          }
+        | undefined;
     showHex(controller, {});
+    // No setFilter call is ever made on the vector tile source.
+    expect(mockState.filters.has("commute-hexes-selected")).toBe(false);
+
     controller.setSelectedHex(HEX_ID);
-    expect(outlined()).toBe(HEX_ID);
+    expect(selectedData()?.features).toHaveLength(1);
+    expect(selectedData()?.features[0]?.properties.h3Index).toBe(HEX_ID);
+    expect(selectedData()?.features[0]?.geometry.type).toBe("Polygon");
+    expect(selectedData()?.features[0]?.geometry.coordinates[0]).toHaveLength(7);
+
+    // Repeating the same selected hex does not trigger redundant setData calls.
+    const countBefore =
+      mockState.sourceData.get("commute-hexes-selected")?.length ?? 0;
+    controller.setSelectedHex(HEX_ID);
+    expect(mockState.sourceData.get("commute-hexes-selected")?.length).toBe(
+      countBefore,
+    );
+
     controller.setHexData([]);
-    expect(outlined()).toBe("");
+    expect(selectedData()?.features).toEqual([]);
     showHex(controller, {});
-    expect(outlined()).toBe(HEX_ID);
+    expect(selectedData()?.features).toHaveLength(1);
+    expect(selectedData()?.features[0]?.properties.h3Index).toBe(HEX_ID);
+
+    controller.setSelectedHex(null);
+    expect(selectedData()?.features).toEqual([]);
+    expect(mockState.filters.has("commute-hexes-selected")).toBe(false);
     controller.dispose();
   });
 
@@ -781,35 +820,85 @@ describe("CommuteMapController attribution and scale controls", () => {
     controller.dispose();
   });
 
-  it("keeps the label beside the pointer clear of an area's details", () => {
+  it("keeps the label beside the pointer clear of an area's details and caches clear width", async () => {
+    const resizeCallbacks: Array<() => void> = [];
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resizeCallbacks.push(cb);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect = disconnect;
+      },
+    );
     const controller = new CommuteMapController(container, undefined, {
       onHexClick: vi.fn(),
       onPinDropped: vi.fn(),
     });
     fireOnce("style.load");
     showHex(controller, {});
-    Object.defineProperty(container, "clientWidth", { value: 1000 });
+    Object.defineProperty(container, "clientWidth", {
+      configurable: true,
+      value: 1000,
+    });
     const details = document.createElement("aside");
     details.id = "inspector-card";
     document.body.append(details);
     const edge = vi.spyOn(details, "getBoundingClientRect");
+    const containerRect = vi
+      .spyOn(container, "getBoundingClientRect")
+      .mockReturnValue({ left: 0 } as DOMRect);
     const tooltip = container.querySelector<HTMLElement>(".map-tooltip")!;
     Object.defineProperty(tooltip, "offsetWidth", { value: 200 });
-    const findLeft = (left: number) => {
-      edge.mockReturnValue({ left } as DOMRect);
+    const hover = () => {
       mockState.layerListeners.get("mousemove:commute-hexes-fill")!({
         point: { x: 690, y: 120 },
-        features: [{ properties: { h3Index: HEX_ID } }],
+        features: [{ id: 0, properties: {} }],
       });
       return parseFloat(tooltip.style.transform.split("(")[1]!);
     };
-    expect(findLeft(700)).toBe(700 - 200 - 14);
-    // On a phone they cover the width, so there is no space to keep to.
-    expect(findLeft(0)).toBe(704);
+
+    edge.mockReturnValue({ left: 700 } as DOMRect);
+    expect(hover()).toBe(700 - 200 - 14);
+    expect(edge).toHaveBeenCalledTimes(1);
+    expect(containerRect).toHaveBeenCalledTimes(1);
+
+    // Repeated mousemove uses cached clear width without calling getBoundingClientRect.
+    expect(hover()).toBe(700 - 200 - 14);
+    expect(hover()).toBe(700 - 200 - 14);
+    expect(edge).toHaveBeenCalledTimes(1);
+    expect(containerRect).toHaveBeenCalledTimes(1);
+
+    // Map resize invalidates the cache (e.g. phone layout where card covers width).
+    edge.mockReturnValue({ left: 0 } as DOMRect);
+    mockState.onListeners.get("resize")!({});
+    expect(hover()).toBe(704);
+    expect(edge).toHaveBeenCalledTimes(2);
+
+    // ResizeObserver invalidates the cache too.
+    edge.mockReturnValue({ left: 650 } as DOMRect);
+    resizeCallbacks.forEach((cb) => cb());
+    expect(hover()).toBe(650 - 200 - 14);
+    expect(edge).toHaveBeenCalledTimes(3);
+
+    // Class change (e.g. expanding inspector card) invalidates via MutationObserver.
+    edge.mockReturnValue({ left: 600 } as DOMRect);
+    details.classList.add("expanded-panel");
+    await Promise.resolve();
+    expect(hover()).toBe(600 - 200 - 14);
+    expect(edge).toHaveBeenCalledTimes(4);
+
+    // Hiding the details panel invalidates synchronously without waiting for observers.
     details.hidden = true;
-    expect(findLeft(700)).toBe(704);
+    expect(hover()).toBe(704);
+    expect(edge).toHaveBeenCalledTimes(4);
+
     details.remove();
     controller.dispose();
+    expect(disconnect).toHaveBeenCalled();
   });
 
   it("colours the areas again after the drawing context is restored", () => {

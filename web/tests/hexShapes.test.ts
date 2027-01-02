@@ -1,4 +1,6 @@
+import { VectorTile } from "@mapbox/vector-tile";
 import {
+  cellToBoundary,
   cellToLatLng,
   directedEdgeToBoundary,
   getDirectedEdgeDestination,
@@ -6,6 +8,7 @@ import {
   originToDirectedEdges,
 } from "h3-js";
 import maplibregl, { type Map as MapLibreMap } from "maplibre-gl";
+import Pbf from "pbf";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getHexColourKeys,
@@ -13,6 +16,13 @@ import {
   type HexFeatureProperties,
 } from "../src/map/hexLayer";
 import { HexShapes } from "../src/map/hexShapes";
+import {
+  FIT_LINE_PROTOCOL,
+  FIT_LINE_TILE_LAYER,
+  HEX_TILES_PROTOCOL,
+  projectMercatorX,
+  projectMercatorY,
+} from "../src/map/hexTiles";
 import type { HexTileRequest } from "../src/map/hexTileWorker";
 
 type NewAreas = Extract<HexTileRequest, { corners: Float64Array }>;
@@ -60,13 +70,13 @@ const area = (
 
 describe("HexShapes", () => {
   const refreshTiles = vi.fn();
-  const setData = vi.fn<(data: { coordinates: number[][][] }) => void>();
   const setFeatureState = vi.fn();
   let values: Map<number, Record<string, unknown>>;
   let shapes: HexShapes;
   let hasSource: boolean;
   let lost: boolean;
   let tilesLoaded: boolean;
+  let lineTilesLoaded: boolean;
   let onRender: (() => void)[];
   let HexTiles: typeof import("../src/map/hexTiles").HexTiles;
 
@@ -79,6 +89,10 @@ describe("HexShapes", () => {
     );
   const render = () => onRender.splice(0).forEach((listener) => listener());
   const triggerRepaint = vi.fn(render);
+  const protocolHandler = (name: string) =>
+    [...vi.mocked(maplibregl.addProtocol).mock.calls]
+      .reverse()
+      .find(([protocol]) => protocol === name)![1];
   // The commute colours, which the map starts on, read only these figures.
   const COLOUR_KEYS = getHexColourKeys("commute");
   const colours = (hex: HexFeatureProperties) =>
@@ -93,7 +107,6 @@ describe("HexShapes", () => {
     await import("../src/map/hexTileWorker");
     addAreas.mockClear();
     refreshTiles.mockClear();
-    setData.mockClear();
     values = new Map();
     setFeatureState.mockReset();
     setFeatureState.mockImplementation(({ id }, state) => {
@@ -102,17 +115,19 @@ describe("HexShapes", () => {
     hasSource = true;
     lost = false;
     tilesLoaded = true;
+    lineTilesLoaded = true;
     onRender = [];
     const getSource = () => {
       if (lost) throw new Error("no style");
-      return hasSource ? { setData } : undefined;
+      return hasSource ? {} : undefined;
     };
     const map = {
       getSource,
       setFeatureState,
       refreshTiles,
       triggerRepaint,
-      isSourceLoaded: () => tilesLoaded,
+      isSourceLoaded: (id: string) =>
+        id === "line" ? lineTilesLoaded : tilesLoaded,
       once: (_: "render", listener: () => void) => onRender.push(listener),
     };
     shapes = new HexShapes(map as unknown as MapLibreMap, "areas", "line");
@@ -120,7 +135,7 @@ describe("HexShapes", () => {
 
   it("sends closed [lng, lat] shapes, then has the map ask for its tiles", () => {
     shapes.update([area(A), area(B)]);
-    expect(refreshTiles).toHaveBeenCalledOnce();
+    expect(refreshTiles).toHaveBeenCalledExactlyOnceWith("areas");
     const [{ h3Indexes, corners }] = addAreas.mock.lastCall!;
     expect(h3Indexes).toEqual([A, B]);
     expect(corners).toHaveLength(28);
@@ -134,19 +149,45 @@ describe("HexShapes", () => {
     }
   });
 
+  it("looks up shown areas by integer feature ID and returns their boundaries", () => {
+    shapes.update([area(A, { activeMins: 15 }), area(B, { activeMins: 25 })]);
+    expect(shapes.getById(0)?.h3Index).toBe(A);
+    expect(shapes.getById(0)?.activeMins).toBe(15);
+    expect(shapes.getById(1)?.h3Index).toBe(B);
+    expect(shapes.getById(2)).toBeUndefined();
+    expect(shapes.getBoundary(A)).toEqual(cellToBoundary(A, true));
+    expect(shapes.getBoundary(C)).toBeUndefined();
+
+    shapes.update([area(A, { activeMins: 15 })]);
+    expect(shapes.getById(1)).toBeUndefined();
+    expect(shapes.getBoundary(B)).toBeUndefined();
+  });
+
   it("answers the map with the tile at the place it asks for", async () => {
     shapes.update([area(A)]);
-    const [protocol, getTile] = vi.mocked(maplibregl.addProtocol).mock
-      .lastCall!;
-    const make = vi.spyOn(HexTiles.prototype, "make");
+    const getTile = protocolHandler(HEX_TILES_PROTOCOL);
+    const origMake = HexTiles.prototype.make;
+    let madeCopy: Uint8Array | undefined;
+    const make = vi
+      .spyOn(HexTiles.prototype, "make")
+      .mockImplementation(function (
+        this: InstanceType<typeof HexTiles>,
+        z,
+        x,
+        y,
+      ) {
+        const res = origMake.call(this, z, x, y);
+        madeCopy = res.slice();
+        return res;
+      });
     const { data } = await getTile(
-      { url: `${protocol}://10/511/340` },
+      { url: `${HEX_TILES_PROTOCOL}://10/511/340` },
       new AbortController(),
     );
     // No spare room is sent along with it.
     expect(data.buffer.byteLength).toBe(data.byteLength);
     expect(make).toHaveBeenCalledExactlyOnceWith(10, 511, 340);
-    expect(data).toEqual(make.mock.results[0]!.value);
+    expect(data).toEqual(madeCopy);
     make.mockRestore();
   });
 
@@ -229,7 +270,7 @@ describe("HexShapes", () => {
       expected.push(...oldCalls(shown, ids));
       shapes.update(hexes);
     }
-    expect(setFeatureState.mock.calls.length).toBeGreaterThan(100); // that the random data moved.
+    expect(setFeatureState.mock.calls.length).toBeGreaterThan(100);
     expect(setFeatureState.mock.calls).toEqual(expected);
   });
 
@@ -264,16 +305,13 @@ describe("HexShapes", () => {
   it("sends late figures only when a colour reads them, and only once", () => {
     shapes.update([area(A), area(B)]);
     setFeatureState.mockClear();
-    // The extras that arrive late fill in crime for every area at once.
     shapes.update([
       area(A, { crimeRatePer1k: 24 }),
       area(B, { crimeRatePer1k: 5, fits: false }),
     ]);
-    // Only the limit goes, not the crime of all the areas, as no colour has it.
     expect(setFeatureState.mock.calls).toEqual([
       [{ source: "areas", sourceLayer: "hexes", id: 1 }, { fits: false }],
     ]);
-    // The crime goes when the colours start reading it, and not again after.
     setFeatureState.mockClear();
     shapes.setColourKeys(getHexColourKeys("crime"));
     expect(setFeatureState.mock.calls.map(([, state]) => state)).toEqual([
@@ -294,10 +332,8 @@ describe("HexShapes", () => {
     shapes.setColourKeys(getHexColourKeys("commute"));
     shapes.update([area(A, { aspect: undefined })]);
     expect(setFeatureState).not.toHaveBeenCalled();
-    // The map still has 12, so reading the aspect again sends nothing.
     shapes.setColourKeys(aspectKeys);
     expect(setFeatureState).not.toHaveBeenCalled();
-    // A figure the map has not got goes as soon as a colour reads it.
     shapes.update([area(A, { aspect: 20 })]);
     expect(setFeatureState.mock.calls).toEqual([
       [{ source: "areas", sourceLayer: "hexes", id: 0 }, { aspect: 20 }],
@@ -388,9 +424,7 @@ describe("HexShapes", () => {
     ]);
     shapes.setColourKeys(getHexColourKeys("commute"));
 
-    // Remove both areas while in commute mode.
     shapes.update([]);
-    // Re-add A with a new crime figure while in commute; B stays removed.
     setFeatureState.mockClear();
     shapes.update([area(A, { crimeRatePer1k: 31 })]);
     expect(setFeatureState.mock.calls).toEqual([
@@ -400,7 +434,6 @@ describe("HexShapes", () => {
       ],
     ]);
 
-    // Switching back to crime updates A and blanks the stale crime on removed B.
     setFeatureState.mockClear();
     shapes.setColourKeys(getHexColourKeys("crime"));
     expect(setFeatureState.mock.calls).toEqual([
@@ -414,7 +447,6 @@ describe("HexShapes", () => {
       ],
     ]);
 
-    // Re-adding B while in crime sends all three keys, including its crime figure.
     setFeatureState.mockClear();
     shapes.update([
       area(A, { crimeRatePer1k: 31 }),
@@ -440,93 +472,144 @@ describe("HexShapes", () => {
     expect(refreshTiles).toHaveBeenCalledTimes(2);
   });
 
-  describe("the line round the areas that fit", () => {
+  describe("the fit-line vector tile layer", () => {
     const all = gridDisk(A, 6).sort();
     const hexes = (fitting: readonly string[]) =>
       all.map((h3Index) => area(h3Index, { fits: fitting.includes(h3Index) }));
-    /** Say where each line's middle is, to about 10 cm. */
-    const middles = (lines: readonly number[][][]) =>
-      lines
-        .map(([from, to]) =>
-          [0, 1].map((n) => ((from![n]! + to![n]!) / 2).toFixed(6)).join(),
-        )
-        .sort();
-    const line = () => middles(setData.mock.lastCall?.[0].coordinates ?? []);
-    /** Find each side that an area shares with one that doesn't fit. */
-    const expected = (fitting: readonly string[]) =>
-      middles(
-        fitting
-          .flatMap(originToDirectedEdges)
-          .filter((edge) => !fitting.includes(getDirectedEdgeDestination(edge)))
-          .map((edge) => directedEdgeToBoundary(edge, true)),
-      );
+    const [centerLat, centerLng] = cellToLatLng(A);
+    const tileZ = 10;
+    const tileX = Math.floor(projectMercatorX(centerLng) * 2 ** tileZ);
+    const tileY = Math.floor(projectMercatorY(centerLat) * 2 ** tileZ);
+    const EXTENT = 8192;
 
-    it("surrounds them exactly, with holes and the edge of the map", async () => {
+    const tileEdges = async (): Promise<string[]> => {
+      const getTile = protocolHandler(FIT_LINE_PROTOCOL);
+      const { data } = await getTile(
+        { url: `${FIT_LINE_PROTOCOL}://${tileZ}/${tileX}/${tileY}` },
+        new AbortController(),
+      );
+      expect(data.buffer.byteLength).toBe(data.byteLength);
+      const layer = new VectorTile(new Pbf(data)).layers[FIT_LINE_TILE_LAYER];
+      if (!layer) return [];
+      const edges: string[] = [];
+      for (let i = 0; i < layer.length; i++) {
+        for (const line of layer.feature(i).loadGeometry()) {
+          for (let j = 1; j < line.length; j++) {
+            const p0 = line[j - 1]!;
+            const p1 = line[j]!;
+            edges.push(
+              [
+                `${Math.min(p0.x, p1.x)},${Math.min(p0.y, p1.y)}`,
+                `${Math.max(p0.x, p1.x)},${Math.max(p0.y, p1.y)}`,
+              ].join(":"),
+            );
+          }
+        }
+      }
+      return edges.sort();
+    };
+
+    const expected = (fitting: readonly string[]): string[] => {
+      const z2 = 2 ** tileZ;
+      return fitting
+        .flatMap(originToDirectedEdges)
+        .filter((edge) => !fitting.includes(getDirectedEdgeDestination(edge)))
+        .map((edge) => {
+          const [[lng0, lat0], [lng1, lat1]] = directedEdgeToBoundary(edge, true) as [
+            [number, number],
+            [number, number],
+          ];
+          const x0 = Math.round(EXTENT * (projectMercatorX(lng0) * z2 - tileX));
+          const y0 = Math.round(EXTENT * (projectMercatorY(lat0) * z2 - tileY));
+          const x1 = Math.round(EXTENT * (projectMercatorX(lng1) * z2 - tileX));
+          const y1 = Math.round(EXTENT * (projectMercatorY(lat1) * z2 - tileY));
+          return [
+            `${Math.min(x0, x1)},${Math.min(y0, y1)}`,
+            `${Math.max(x0, x1)},${Math.max(y0, y1)}`,
+          ].join(":");
+        })
+        .sort();
+    };
+
+    it("surrounds fitting areas exactly, with holes and the edge of the map", async () => {
       const ring = gridDisk(A, 2).filter((h3Index) => h3Index !== A);
       const east = all.filter((h3Index) => cellToLatLng(h3Index)[1] > -0.11);
       const fitting = [...new Set([...ring, ...east, all[0]!])];
       shapes.update(hexes(fitting), true);
-      await vi.waitFor(() => expect(line()).toEqual(expected(fitting)));
-      expect(line().length).toBeGreaterThan(30);
+      expect(refreshTiles).toHaveBeenCalledWith("line");
+      expect(await tileEdges()).toEqual(expected(fitting));
+      expect((await tileEdges()).length).toBeGreaterThan(30);
     });
 
-    it("ends on the latest areas, and goes once no line is due", async () => {
+    it("ends on the latest areas, and clears once no line is due", async () => {
       const steps = [1, 2, 3].map((size) => gridDisk(A, size));
       for (const step of steps) shapes.update(hexes(step), true);
-      await vi.waitFor(() => expect(line()).toEqual(expected(steps[2]!)));
-      for (const step of steps) shapes.update(hexes(step), true);
-      shapes.update(hexes(steps[0]!));
-      await vi.waitFor(() => expect(line()).toEqual([]));
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(line()).toEqual([]);
+      expect(await tileEdges()).toEqual(expected(steps[2]!));
+      shapes.update(hexes(steps[0]!), false);
+      expect(await tileEdges()).toEqual([]);
     });
 
-    it("ignores an older line that arrives after a newer one", async () => {
-      const answers: MessagePort[] = [];
-      vi.stubGlobal("onmessage", ({ data, ports }: MessageEvent) => {
-        if ("outlined" in data) answers.push(ports[0]!);
-      });
+    it("skips refreshing fit-line tiles when outlined areas are unchanged", () => {
+      const setOutline = vi.spyOn(HexTiles.prototype, "setOutline");
       shapes.update(hexes([A]), true);
-      shapes.update(hexes([]), true);
-      answers[1]!.postMessage([]);
-      await vi.waitFor(() => expect(setData).toHaveBeenCalledOnce());
-      answers[0]!.postMessage([[[0, 51], [0, 52]]]);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(setData).toHaveBeenCalledOnce();
+      expect(setOutline).toHaveBeenCalledTimes(1);
+      refreshTiles.mockClear();
+      setOutline.mockClear();
+
+      // Changing another figure without changing which areas fit does not redraw fit-line.
+      shapes.update(
+        all.map((h3Index) =>
+          area(h3Index, { fits: h3Index === A, p50Mins: 12 }),
+        ),
+        true,
+      );
+      expect(setOutline).not.toHaveBeenCalled();
+      expect(refreshTiles).not.toHaveBeenCalled();
+      setOutline.mockRestore();
     });
 
-    it("waits for the shapes of areas that came later", async () => {
+    it("waits for shapes and in-flight fit-line tiles before refreshing", async () => {
       shapes.update(hexes([A]).slice(0, 60), true);
+      expect(await tileEdges()).toHaveLength(6);
+      refreshTiles.mockClear();
+
+      // Wait while new hex shapes are still loading.
       tilesLoaded = false;
       const fitting = all.slice(50, 80);
-      await vi.waitFor(() => expect(line()).toHaveLength(6));
       shapes.update(hexes(fitting), true);
-      // The worker doesn't know all of them yet, so the old line must stay.
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(setData).toHaveBeenCalledOnce();
+      expect(refreshTiles).not.toHaveBeenCalled();
+
+      // Hold off fit-line refresh while fit-line tiles are in flight too.
       tilesLoaded = true;
+      lineTilesLoaded = false;
       render();
-      await vi.waitFor(() => expect(line()).toEqual(expected(fitting)));
+      expect(refreshTiles).toHaveBeenCalledExactlyOnceWith("areas");
+      expect(await tileEdges()).toHaveLength(6);
+
+      lineTilesLoaded = true;
+      render();
+      expect(refreshTiles).toHaveBeenLastCalledWith("line");
+      expect(await tileEdges()).toEqual(expected(fitting));
     });
 
     it("draws the latest line after the drawing context is lost", async () => {
       shapes.update(hexes([A]), true);
-      await vi.waitFor(() => expect(line()).toEqual(expected([A])));
+      expect(await tileEdges()).toEqual(expected([A]));
       lost = true;
       const latest = gridDisk(A, 1);
       expect(() => shapes.update(hexes(latest), true)).toThrow("no style");
       lost = false;
       shapes.restore();
-      await vi.waitFor(() => expect(line()).toEqual(expected(latest)));
+      expect(await tileEdges()).toEqual(expected(latest));
     });
 
-    it("asks for nothing until a line is due", async () => {
-      const outline = vi.spyOn(HexTiles.prototype, "outline");
+    it("asks for nothing until a line is due", () => {
+      const setOutline = vi.spyOn(HexTiles.prototype, "setOutline");
       shapes.update(hexes([A]));
       shapes.update(hexes([B]));
-      expect(outline).not.toHaveBeenCalled();
-      expect(setData).not.toHaveBeenCalled();
-      outline.mockRestore();
+      expect(setOutline).not.toHaveBeenCalled();
+      expect(refreshTiles).not.toHaveBeenCalledWith("line");
+      setOutline.mockRestore();
     });
   });
 

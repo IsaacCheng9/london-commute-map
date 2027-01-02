@@ -59,6 +59,12 @@ const getSourceSetData = (id: string) => {
   }
   return fn;
 };
+const selectedHexOnMap = (): string => {
+  const data = getSourceSetData("commute-hexes-selected").mock.lastCall?.[0] as
+    | { features?: Array<{ properties?: { h3Index?: string } }> }
+    | undefined;
+  return data?.features?.[0]?.properties?.h3Index ?? "";
+};
 /** Show Reset as if no search is remembered, as it could forget one. */
 const rememberNothing = () =>
   vi.spyOn(Storage.prototype, "getItem").mockReturnValue(null);
@@ -525,13 +531,10 @@ describe("application routing and map interactions", () => {
     pickOnMap();
     expect(document.body.style.cursor).toBe("");
 
-    // Clicking a hex still filters the selected outline layer.
+    // Clicking a hex updates the 1-feature selected polygon source without setFilter.
     clickMap();
-    expect(setFilter).toHaveBeenCalledWith("commute-hexes-selected", [
-      "==",
-      ["get", "h3Index"],
-      h3Index,
-    ]);
+    expect(selectedHexOnMap()).toBe(h3Index);
+    expect(setFilter).not.toHaveBeenCalled();
   });
 
   it("applies pending data on style load and wires the overlay and mobile sheet", () => {
@@ -603,11 +606,7 @@ describe("application routing and map interactions", () => {
         else escape();
       }
       expect(el("#inspector-card").hidden).toBe(true);
-      expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
-        "==",
-        ["get", "h3Index"],
-        "",
-      ]);
+      expect(selectedHexOnMap()).toBe("");
     }
   });
 
@@ -1050,11 +1049,7 @@ describe("application routing and map interactions", () => {
     expect(routeLines()).toEqual(emptyCollection);
     expect(routeStops()).toEqual(emptyCollection);
     expect(el('[role="alert"]').textContent).toBe("Route details unavailable");
-    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
-      "==",
-      ["get", "h3Index"],
-      "",
-    ]);
+    expect(selectedHexOnMap()).toBe("");
   });
 
   it("hydrates search state from URL query parameters on startup", async () => {
@@ -5232,11 +5227,7 @@ describe("station access mode and max access time app wiring", () => {
         ),
       },
     });
-    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
-      "==",
-      ["get", "h3Index"],
-      secondH3Index,
-    ]);
+    expect(selectedHexOnMap()).toBe(secondH3Index);
     const explainReq = next("EXPLAIN_HEX");
     expect(explainReq.h3Index).toBe(secondH3Index);
     await reply({
@@ -5413,11 +5404,7 @@ describe("station access mode and max access time app wiring", () => {
       expect(el("#inspector-card").hidden).toBe(true);
       expect(routeLines()).toEqual(emptyCollection);
       expect(routeStops()).toEqual(emptyCollection);
-      expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
-        "==",
-        ["get", "h3Index"],
-        "",
-      ]);
+      expect(selectedHexOnMap()).toBe("");
       expect(window.location.search).toBe("?a=kings_cross");
     }
   });
@@ -5471,11 +5458,7 @@ describe("station access mode and max access time app wiring", () => {
 
     expect(window.location.search).toBe("?buses=0");
     expect(el("#inspector-card").hidden).toBe(true);
-    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
-      "==",
-      ["get", "h3Index"],
-      "",
-    ]);
+    expect(selectedHexOnMap()).toBe("");
     expect(requests).toHaveLength(0);
   });
 
@@ -5526,11 +5509,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe("?a=kings_cross");
     expect(el(".bus-toggle").hidden).toBe(true);
     expect(el("#inspector-card").hidden).toBe(true);
-    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
-      "==",
-      ["get", "h3Index"],
-      "",
-    ]);
+    expect(selectedHexOnMap()).toBe("");
   });
 
   it("clears prior rail routingError and restores bus-only ?hex when silent bus refresh succeeds", async () => {
@@ -5604,11 +5583,7 @@ describe("station access mode and max access time app wiring", () => {
       expect.arrayContaining([h3Index, secondH3Index]),
     );
     expect(window.location.search).toBe(`?hex=${secondH3Index}`);
-    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
-      "==",
-      ["get", "h3Index"],
-      secondH3Index,
-    ]);
+    expect(selectedHexOnMap()).toBe(secondH3Index);
 
     const explainReq = next("EXPLAIN_HEX");
     expect(explainReq.h3Index).toBe(secondH3Index);
@@ -5673,11 +5648,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toBe("?a=kings_cross");
     expect(el(".bus-toggle").hidden).toBe(true);
     expect(el("#inspector-card").hidden).toBe(true);
-    expect(setFilter).toHaveBeenLastCalledWith("commute-hexes-selected", [
-      "==",
-      ["get", "h3Index"],
-      "",
-    ]);
+    expect(selectedHexOnMap()).toBe("");
   });
 
   it("switches to Crime overlay, updates map paint and hover tooltip, and syncs ?overlay=crime", async () => {
