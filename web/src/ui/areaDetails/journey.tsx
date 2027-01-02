@@ -7,6 +7,7 @@ import {
   type RouteLeg,
 } from "../../worker/types";
 import { describeOtherStation } from "../backupText";
+import { classNames } from "../classNames";
 import { lineNote } from "../figureInfo";
 import { getJourneys, type Journey } from "../journeys";
 import { ModeIcon } from "../modeIcon";
@@ -21,20 +22,125 @@ import {
   describeRoute,
   describeStops,
   findDisruption,
+  getStepDurationMins,
   listSteps,
   nameRoute,
+  shouldShowDurationBar,
+  type Step,
   type WalkStep,
 } from "./journeyText";
+import { getLineColour } from "./lineColour";
 import { TrainFacts } from "./trainFacts";
 
-function Walk({ step: { label, mins, caption } }: { readonly step: WalkStep }) {
+/** Draw a compact proportional duration bar above the step timeline. */
+function DurationBar({ steps }: { readonly steps: readonly Step[] }) {
+  const segments = steps.flatMap((step, index) => {
+    const mins = getStepDurationMins(step);
+    if (mins <= 0) return [];
+    const isTransit = !("label" in step) && step.mode !== undefined;
+    const colour = isTransit
+      ? getLineColour(step.mode, step.routeName)
+      : undefined;
+    const rawName =
+      "label" in step ? step.label : nameRoute(step.routeName)[0];
+    const name =
+      !("label" in step) && step.mode === "bus" && !/^Bus\b/.test(rawName)
+        ? `Bus ${rawName}`
+        : rawName;
+    return [
+      {
+        key: index,
+        mins,
+        isTransit,
+        colour,
+        title: `${name}: ${mins} min`,
+      },
+    ];
+  });
+  return (
+    <div className="journey-bar" aria-hidden="true">
+      {segments.map(({ key, mins, isTransit, colour, title }) => (
+        <span
+          key={key}
+          className={classNames(
+            "journey-bar__segment",
+            !isTransit && "journey-bar__segment--walk",
+          )}
+          style={
+            colour
+              ? { flexGrow: mins, backgroundColor: colour }
+              : { flexGrow: mins }
+          }
+          title={title}
+        />
+      ))}
+    </div>
+  );
+}
+
+type StepTrackProps = (
+  | {
+      readonly kind: "walk";
+      readonly isArrival: boolean;
+    }
+  | {
+      readonly kind: "transit";
+      readonly colour: string;
+      readonly showArrivalDot: boolean;
+    }
+) & {
+  readonly hasNext: boolean;
+};
+
+/** Draw the vertical spine dot and connector for one step. */
+function StepTrack(props: StepTrackProps) {
+  const isTransit = props.kind === "transit";
+  const showArrivalDot = isTransit && props.showArrivalDot;
+  const dotClass = isTransit
+    ? "leg-item__dot--transit"
+    : props.isArrival
+      ? "leg-item__dot--arrival"
+      : "leg-item__dot--walk";
+  const style = isTransit ? { backgroundColor: props.colour } : undefined;
+  return (
+    <span className="leg-item__track" aria-hidden="true">
+      <span className={classNames("leg-item__dot", dotClass)} style={style} />
+      {(props.hasNext || showArrivalDot) && (
+        <span
+          className={classNames(
+            "leg-item__line",
+            isTransit ? "leg-item__line--transit" : "leg-item__line--walk",
+            showArrivalDot && "leg-item__line--terminal",
+          )}
+          style={style}
+        />
+      )}
+      {showArrivalDot && (
+        <span className="leg-item__dot leg-item__dot--arrival leg-item__dot--end" />
+      )}
+    </span>
+  );
+}
+
+function Walk({
+  step: { label, mins, caption },
+  hasNext,
+  isArrival,
+}: {
+  readonly step: WalkStep;
+  readonly hasNext: boolean;
+  readonly isArrival: boolean;
+}) {
   return (
     <li className="leg-item leg-item--walk">
-      <div className="leg-item__head">
-        <span className="leg-item__route">{label}</span>
-        <span className="leg-item__mins">{`${mins} min`}</span>
+      <StepTrack kind="walk" hasNext={hasNext} isArrival={isArrival} />
+      <div className="leg-item__content">
+        <div className="leg-item__head">
+          <span className="leg-item__route">{label}</span>
+          <span className="leg-item__mins">{`${mins} min`}</span>
+        </div>
+        {caption && <p className="snap-caption">{caption}</p>}
       </div>
-      {caption && <p className="snap-caption">{caption}</p>}
     </li>
   );
 }
@@ -44,43 +150,70 @@ function Ride({
   leg,
   lineStatuses,
   isBackup,
+  hasNext,
+  isLast,
+  hasMultipleSteps,
 }: {
   readonly leg: RouteLeg;
   readonly lineStatuses: LineStatuses | undefined;
   readonly isBackup: boolean;
+  readonly hasNext: boolean;
+  readonly isLast: boolean;
+  readonly hasMultipleSteps: boolean;
 }) {
   const { mode, routeName } = leg;
   const [line, towards] = nameRoute(routeName);
   const disruption = findDisruption(leg, lineStatuses);
   const delays = isBackup ? null : describeLegDelays(leg);
+  const isTransit = mode !== undefined;
+  const isArrival = !isTransit && isLast && hasMultipleSteps;
+  const showArrivalDot = isTransit && isLast;
   return (
-    <li className="leg-item">
-      <div className="leg-item__head">
-        <div className="leg-item__left">
-          {mode ? (
-            <span className={getModeTagClass(mode, routeName)}>
-              <ModeIcon mode={mode} label={line} />
-              {line}
-            </span>
-          ) : (
-            <strong className="leg-item__route">{line}</strong>
-          )}
-          {towards && <strong className="leg-item__route">{towards}</strong>}
-          {disruption && (
-            <span
-              className={`leg-live-badge leg-live-badge--${disruption.severity}`}
-              title={disruption.reason || undefined}
-            >
-              {disruption.statusDescription}
-            </span>
-          )}
-        </div>
-        <span className="leg-item__mins">{`${leg.durationMins} min`}</span>
-      </div>
-      {(mode || !isBackup) && (
-        <div className="leg-item__stops">{describeStops(leg)}</div>
+    <li
+      className={classNames(
+        "leg-item",
+        isTransit ? "leg-item--transit" : "leg-item--transfer",
+        showArrivalDot && "leg-item--terminal-transit",
       )}
-      {delays && <div className="leg-item__metrics">{delays}</div>}
+    >
+      {isTransit ? (
+        <StepTrack
+          kind="transit"
+          colour={getLineColour(mode, routeName)}
+          hasNext={hasNext}
+          showArrivalDot={showArrivalDot}
+        />
+      ) : (
+        <StepTrack kind="walk" hasNext={hasNext} isArrival={isArrival} />
+      )}
+      <div className="leg-item__content">
+        <div className="leg-item__head">
+          <div className="leg-item__left">
+            {mode ? (
+              <span className={getModeTagClass(mode, routeName)}>
+                <ModeIcon mode={mode} label={line} />
+                {line}
+              </span>
+            ) : (
+              <strong className="leg-item__route">{line}</strong>
+            )}
+            {towards && <strong className="leg-item__route">{towards}</strong>}
+            {disruption && (
+              <span
+                className={`leg-live-badge leg-live-badge--${disruption.severity}`}
+                title={disruption.reason || undefined}
+              >
+                {disruption.statusDescription}
+              </span>
+            )}
+          </div>
+          <span className="leg-item__mins">{`${leg.durationMins} min`}</span>
+        </div>
+        {(mode || !isBackup) && (
+          <div className="leg-item__stops">{describeStops(leg)}</div>
+        )}
+        {delays && <div className="leg-item__metrics">{delays}</div>}
+      </div>
     </li>
   );
 }
@@ -99,6 +232,8 @@ export function Steps({
 }) {
   const { leaveArriveMins: times } = journey;
   const steps = listSteps(journey, homebound);
+  const showBar = shouldShowDurationBar(steps);
+  const hasMultipleSteps = steps.length > 1;
   return (
     <>
       {times && (
@@ -106,20 +241,31 @@ export function Steps({
           {`Leave ${formatClockMins(times[0])}, arrive ${formatClockMins(times[1])} with no delays`}
         </p>
       )}
+      {showBar && <DurationBar steps={steps} />}
       <ol className="leg-list">
         {steps.length === 0 && <li>No route available</li>}
-        {steps.map((step, index) =>
-          "label" in step ? (
-            <Walk key={index} step={step} />
+        {steps.map((step, index) => {
+          const hasNext = index < steps.length - 1;
+          const isLast = !hasNext;
+          return "label" in step ? (
+            <Walk
+              key={index}
+              step={step}
+              hasNext={hasNext}
+              isArrival={isLast && hasMultipleSteps}
+            />
           ) : (
             <Ride
               key={index}
               leg={step}
               lineStatuses={lineStatuses}
               isBackup={isBackup}
+              hasNext={hasNext}
+              isLast={isLast}
+              hasMultipleSteps={hasMultipleSteps}
             />
-          ),
-        )}
+          );
+        })}
       </ol>
     </>
   );

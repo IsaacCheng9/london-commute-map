@@ -222,3 +222,249 @@
   inset: -5px 0;
   height: calc(100% + 10px);
 }
+
+/* Proportional duration strip and colour-coded vertical transit spine. */
+.inspector-card {
+  --spine-walk: #9aa4b0;
+}
+
+.inspector-card .journey-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 7px;
+  /* Printing resets heights. */
+  min-height: 7px;
+  margin: 4px 0 10px;
+}
+
+.inspector-card .journey-bar__segment {
+  flex: 0 1 0%;
+  min-width: 5px;
+  border-radius: 999px;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.inspector-card .journey-bar__segment--walk {
+  background-color: var(--spine-walk);
+}
+
+.inspector-card .leg-list {
+  --spine-track-width: 15px;
+  --spine-dot-size: 9px;
+  --spine-dot-y: 5px;
+  --spine-gap: 2px;
+  gap: 0;
+}
+
+.inspector-card .leg-list > li:not(.leg-item) {
+  color: var(--ink-subtle);
+  font-size: var(--text-body);
+}
+
+.inspector-card .leg-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--spine-track-width) minmax(0, 1fr);
+  column-gap: 8px;
+  padding: 0;
+  border-top: 0;
+}
+
+.inspector-card .leg-item--terminal-transit {
+  min-height: 44px;
+}
+
+.inspector-card .leg-item__track {
+  position: relative;
+  display: block;
+  width: var(--spine-track-width);
+}
+
+.inspector-card .leg-item__dot {
+  position: absolute;
+  left: 50%;
+  top: var(--spine-dot-y);
+  width: var(--spine-dot-size);
+  height: var(--spine-dot-size);
+  /* Printing resets heights. */
+  min-height: var(--spine-dot-size);
+  border-radius: 50%;
+  transform: translateX(-50%);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.inspector-card .leg-item__dot--walk {
+  background: var(--bg-card);
+  border: 2px solid var(--spine-walk);
+}
+
+.inspector-card .leg-item__dot--transit {
+  border: 0;
+}
+
+.inspector-card .leg-item__dot--arrival {
+  background: var(--ink-primary);
+  border: 0;
+}
+
+.inspector-card .leg-item__dot--end {
+  top: auto;
+  bottom: 3px;
+}
+
+.inspector-card .leg-item__line {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--spine-dot-y) + var(--spine-dot-size) + var(--spine-gap));
+  bottom: calc(-1 * var(--spine-dot-y) + var(--spine-gap));
+  transform: translateX(-50%);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.inspector-card .leg-item__line--transit {
+  width: 3px;
+  border-radius: 999px;
+}
+
+.inspector-card .leg-item__line--walk {
+  width: 2px;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--spine-walk) 0 2.5px,
+    transparent 2.5px 5.5px
+  );
+}
+
+.inspector-card .leg-item__line--terminal {
+  bottom: calc(3px + var(--spine-dot-size) + var(--spine-gap));
+}
+
+.inspector-card .leg-item__content {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Keep inter-row spacing inside the content cell so the spine track spans the full row. */
+.inspector-card .leg-item:not(:last-child) > .leg-item__content {
+  padding-bottom: 10px;
+}
+
+.inspector-card .leg-item__head {
+  align-items: baseline;
+  gap: 8px;
+}
+
+.inspector-card .leg-item__left {
+  min-width: 0;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+
+.inspector-card .leg-item--transit .leg-item__route {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.inspector-card
+  .leg-list
+  > :is(.leg-item--walk, .leg-item--transfer)
+  .leg-item__route {
+  color: var(--ink-secondary);
+}
+
+.inspector-card
+  .inspector-section
+  > .leg-list
+  > :is(.leg-item--walk, .leg-item--transfer)
+  .leg-item__route {
+  font-weight: 400;
+}
+
+.inspector-card
+  .leg-list
+  > :is(.leg-item--walk, .leg-item--transfer)
+  .leg-item__mins {
+  color: var(--ink-subtle);
+}
+
+.inspector-card .leg-item__mins {
+  flex-shrink: 0;
+}
+
+.inspector-card .leg-item__stops {
+  line-height: 1.35;
+}
+
+.inspector-card .leg-item--transfer .leg-item__stops {
+  color: var(--ink-subtle);
+}
+
+.inspector-card .leg-item__metrics {
+  line-height: 1.35;
+}
+
+.inspector-card .leg-item .snap-caption {
+  margin-top: 1px;
+}
+
+.inspector-card .leg-list + .inspector-disclosure__text {
+  margin-top: 8px;
+}
+
+/* Keep backup journeys quieter than the primary journey spine. */
+.inspector-card .backup .journey-bar {
+  height: 5px;
+  /* Printing resets heights. */
+  min-height: 5px;
+  margin: 4px 0 8px;
+}
+
+.inspector-card .backup .leg-list {
+  --spine-track-width: 13px;
+  --spine-dot-size: 7px;
+  --spine-dot-y: 5px;
+  margin-top: 4px;
+  padding-left: 0;
+  border-left: 0;
+  gap: 0;
+}
+
+.inspector-card .backup .leg-item {
+  column-gap: 7px;
+}
+
+.inspector-card .backup .leg-item:not(:last-child) > .leg-item__content {
+  padding-bottom: 7px;
+}
+
+.inspector-card .backup .leg-item--terminal-transit {
+  min-height: 36px;
+}
+
+.inspector-card .backup .leg-item__line--transit {
+  width: 2.5px;
+}
+
+.inspector-card .backup .leg-item--transit .leg-item__route {
+  font-weight: 500;
+}
+
+.inspector-card .backup .leg-item .mode-tag {
+  font-size: var(--text-note);
+}
+
+@media (max-width: 768px) {
+  .inspector-card .leg-list {
+    --spine-dot-y: 6px;
+  }
+
+  .inspector-card .backup .leg-list {
+    --spine-dot-y: 6px;
+  }
+}
