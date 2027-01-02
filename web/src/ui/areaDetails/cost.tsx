@@ -258,17 +258,19 @@ function buildCostSummaryContent(
             </span>
           ) : (
             <span key={key} className="mv-cost-key" data-cost-part={key}>
-              <span
-                className="mv-swatch"
-                style={{ backgroundColor: colour }}
-                aria-hidden="true"
-              />
+              {gbp > 0 && (
+                <span
+                  className="mv-swatch"
+                  style={{ backgroundColor: colour }}
+                  aria-hidden="true"
+                />
+              )}
               {`${label} ${formatPartAmount(gbp, upTo)}`}
             </span>
           ),
         )}
         {unusualOptions.length > 0 && (
-          <span className="mv-cost-note">{`, ${unusualOptions.join(", ")}`}</span>
+          <span className="mv-cost-note">{unusualOptions.join(", ")}</span>
         )}
       </span>
     </span>

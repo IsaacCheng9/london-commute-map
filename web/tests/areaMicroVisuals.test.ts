@@ -572,13 +572,17 @@ describe("If a line stops Option A1 inline replacement line pills", () => {
     ).toEqual([{ key: "walk", label: "Walk" }]);
 
     expect(
+      extractReplacementLines(makeBackup({ legs: [], accessMode: "cycle" })),
+    ).toEqual([{ key: "cycle", label: "Cycle" }]);
+
+    expect(
       extractReplacementLines(makeBackup({ legs: [], accessMode: "drive" })),
     ).toEqual([{ key: "drive", label: "Drive" }]);
 
     expect(extractReplacementLines(makeBackup({ mins: null, legs: [] }))).toEqual([]);
   });
 
-  it("renders single-line, multi-line, walk/drive, no-route, and !worst summaries plus expanded row pills", () => {
+  it("renders single-line, multi-line, walk/cycle/drive, doubtful, no-route, and !worst summaries plus expanded row dots and pills", () => {
     const root = document.createElement("aside");
     const card = new TestCard(root, () => {});
 
@@ -597,7 +601,12 @@ describe("If a line stops Option A1 inline replacement line pills", () => {
         (p) => p.textContent,
       ),
     ).toEqual(["Piccadilly"]);
-    // Expanded individual Backup row also includes the inline replacement pill.
+    // Expanded individual Backup row includes severity dot beside title and inline replacement pill.
+    expect(
+      backupsFold().querySelector(".backup .backup__title-row > .mv-dot")?.getAttribute(
+        "data-backup-severity",
+      ),
+    ).toBe("mild");
     expect(
       [...backupsFold().querySelectorAll(".backup .backup__via .mv-line-pill")].map(
         (p) => p.textContent,
@@ -622,6 +631,11 @@ describe("If a line stops Option A1 inline replacement line pills", () => {
       backupsFold().querySelector(":scope > summary .mv-dot")?.getAttribute("data-backup-severity"),
     ).toBe("heavy");
     expect(
+      backupsFold().querySelector(".backup .backup__title-row > .mv-dot")?.getAttribute(
+        "data-backup-severity",
+      ),
+    ).toBe("heavy");
+    expect(
       [...backupsFold().querySelectorAll(":scope > summary .mv-line-pill")].map(
         (p) => p.textContent,
       ),
@@ -637,7 +651,138 @@ describe("If a line stops Option A1 inline replacement line pills", () => {
     expect(walkPill.textContent).toBe("Walk");
     expect(walkPill.classList.contains("mv-line-pill--neutral")).toBe(true);
 
-    // No route renders coral severe dot and No route value.
+    // Cycle-only fallback renders neutral Cycle pill.
+    card.change({
+      backups: makeBackups([
+        makeBackup({ mins: 40, dayMins: 40, lossMins: 6, legs: [], accessMode: "cycle" }),
+      ]),
+    });
+    const cyclePill = backupsFold().querySelector(":scope > summary .mv-line-pill")!;
+    expect(cyclePill.textContent).toBe("Cycle");
+    expect(cyclePill.classList.contains("mv-line-pill--neutral")).toBe(true);
+
+    // Doubtful finite backup shows "At most 80m (+53m)" in summary value.
+    card.change({
+      backups: {
+        edgeMins: 360,
+        workplaces: [
+          {
+            main: {
+              mins: 27,
+              dayMins: 27,
+              legs: [THAMESLINK_LEG],
+              stationName: "New Southgate",
+              walkMins: 13,
+              accessMode: "walk",
+              officeStationName: "King's Cross St. Pancras",
+              officeWalkMins: 5,
+              leaveArriveMins: [443, 470],
+            },
+            backups: [
+              makeBackup({
+                mins: 80,
+                dayMins: 80,
+                lossMins: 53,
+                legs: [PICCADILLY_LEG],
+              }),
+            ],
+          },
+        ],
+      },
+    });
+    card.render(
+      makeExplanation(),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
+      { morningArriveMins: 470 },
+    );
+    expect(
+      backupsFold().querySelector(":scope > summary > .fold__value")?.textContent,
+    ).toBe("At most 80m (+53m)");
+    expect(
+      backupsFold().querySelector(".backup .backup__title-row > .mv-dot")?.getAttribute(
+        "data-backup-severity",
+      ),
+    ).toBe("severe");
+
+    // Leaving sooner (longerMins === undefined) shows time value and summary note.
+    card.change({
+      backups: {
+        edgeMins: 360,
+        workplaces: [
+          {
+            main: {
+              mins: 27,
+              dayMins: 27,
+              legs: [THAMESLINK_LEG],
+              stationName: "New Southgate",
+              walkMins: 13,
+              accessMode: "walk",
+              officeStationName: "King's Cross St. Pancras",
+              officeWalkMins: 5,
+              leaveArriveMins: [513, 540],
+            },
+            backups: [
+              makeBackup({
+                mins: 22,
+                dayMins: 22,
+                lossMins: 13,
+                legs: [PICCADILLY_LEG],
+              }),
+            ],
+          },
+        ],
+      },
+    });
+    card.render(makeExplanation(), "p90", "morning", PIN_A, null, "wasm");
+    expect(
+      backupsFold().querySelector(":scope > summary > .fold__value")?.textContent,
+    ).toBe("22m");
+    expect(
+      backupsFold().querySelector(":scope > summary .mv-backup-summary__note")?.textContent,
+    ).toContain("leaving 18 min sooner");
+
+    // Drive backup shows driving note in summary (both when longer and when longerMins is undefined).
+    card.change({
+      backups: makeBackups([
+        makeBackup({
+          mins: 45,
+          dayMins: 45,
+          lossMins: 11,
+          accessMode: "drive",
+          legs: [PICCADILLY_LEG],
+        }),
+      ]),
+    });
+    expect(
+      backupsFold().querySelector(":scope > summary > .fold__value")?.textContent,
+    ).toBe("45m (+11m)");
+    expect(
+      backupsFold().querySelector(":scope > summary .mv-backup-summary__note")?.textContent,
+    ).toContain("driving to the station");
+
+    card.change({
+      backups: makeBackups([
+        makeBackup({
+          mins: 29,
+          dayMins: 29,
+          lossMins: 0,
+          accessMode: "drive",
+          legs: [PICCADILLY_LEG],
+        }),
+      ]),
+    });
+    expect(
+      backupsFold().querySelector(":scope > summary > .fold__value")?.textContent,
+    ).toBe("29m");
+    expect(
+      backupsFold().querySelector(":scope > summary .mv-backup-summary__note")?.textContent,
+    ).toContain("driving to the station");
+
+    // No route renders coral severe dot in both collapsed summary and expanded row.
     card.change({
       backups: makeBackups([makeBackup({ mins: null, lossMins: Infinity, legs: [] })]),
     });
@@ -647,8 +792,13 @@ describe("If a line stops Option A1 inline replacement line pills", () => {
     expect(
       backupsFold().querySelector(":scope > summary .mv-dot")?.getAttribute("data-backup-severity"),
     ).toBe("severe");
+    expect(
+      backupsFold().querySelector(".backup .backup__title-row > .mv-dot")?.getAttribute(
+        "data-backup-severity",
+      ),
+    ).toBe("severe");
 
-    // No worse backup (!worst) keeps green dot and clean copy.
+    // No worse backup (!worst) keeps green dot on summary and "good" dot on "About as long" expanded row.
     card.change({ backups: makeBackups([]) });
     expect(
       backupsFold().querySelector(":scope > summary .mv-dot")?.getAttribute("data-backup-severity"),
@@ -659,8 +809,22 @@ describe("If a line stops Option A1 inline replacement line pills", () => {
     expect(
       backupsFold().querySelector(":scope > summary > .fold__value")?.textContent,
     ).toBe("");
+    expect(
+      backupsFold().querySelector(".backup .backup__title-row > .mv-dot")?.getAttribute(
+        "data-backup-severity",
+      ),
+    ).toBe("good");
 
     expect(getBackupSeverity(undefined)).toBe("good");
+    expect(
+      getBackupSeverity({
+        without: "without Thameslink",
+        time: "About as long",
+        change: "",
+        isDoubtful: false,
+        rank: 0,
+      }),
+    ).toBe("good");
 
     card.dispose();
   });
@@ -709,9 +873,37 @@ describe("Collapsed Monthly cost stacked bar and colour key", () => {
       "rgb(123, 75, 148)",
     ]);
     expect(costSummary.querySelectorAll(".mv-swatch")).toHaveLength(3);
-    expect(costSummary.querySelector(".mv-cost-note")?.textContent).toContain(
-      "3 days a week",
+    const noteText = costSummary.querySelector(".mv-cost-note")?.textContent ?? "";
+    expect(noteText).toContain("3 days a week");
+    expect(noteText).not.toMatch(/^,/);
+
+    card.dispose();
+  });
+
+  it("omits the swatch for a GBP 0 travel component when rent and tax are positive", () => {
+    const root = document.createElement("aside");
+    const card = new TestCard(root, () => {});
+    card.render(
+      makeExplanation({
+        bestStationName: "King's Cross",
+        walkMins: 10,
+        directWalkMins: 10,
+        legs: [],
+      }),
+      "p90",
+      "morning",
+      PIN_A,
+      null,
+      "wasm",
     );
+
+    const costSummary = root.querySelector('[data-section="cost"] > summary')!;
+    const segs = [...costSummary.querySelectorAll<HTMLElement>(".mv-cost-bar__seg")];
+    expect(segs.map((s) => s.dataset.costPart)).toEqual(["rent", "tax"]);
+    expect(costSummary.querySelectorAll(".mv-swatch")).toHaveLength(2);
+    const travelKey = costSummary.querySelector('.mv-cost-key[data-cost-part="travel"]')!;
+    expect(travelKey.textContent).toBe("Travel \u00a30");
+    expect(travelKey.querySelector(".mv-swatch")).toBeNull();
 
     card.dispose();
   });
@@ -929,17 +1121,38 @@ describe("microVisuals.css print and WCAG AA invariants", () => {
       ([, rem]) => Number(rem) < 0.75,
     );
     expect(smallFonts).toEqual([]);
+
+    const qtTimeRule = css.match(/\.inspector-card \.mv-qt-cell__time\s*\{([^}]*)\}/);
+    expect(qtTimeRule).not.toBeNull();
+    expect(qtTimeRule![1]).not.toContain("white-space: nowrap");
+    expect(qtTimeRule![1]).toContain("overflow-wrap: break-word;");
+    expect(qtTimeRule![1]).toContain("text-align: right;");
+    expect(css).not.toMatch(/\.mv-cost-note\s*\{[^}]*margin-left:\s*-/);
   });
 
-  it("ensures every line pill colour meets WCAG AA (>= 4.5:1) with white text", () => {
+  it("ensures every line pill colour meets WCAG AA (>= 4.5:1) with white text", async () => {
     for (const [token, hex] of Object.entries(MODE_TAG_COLOURS)) {
       const ratio = contrastRatio(hex, "#ffffff");
       expect(ratio, `${token} (${hex}) contrast with #ffffff`).toBeGreaterThanOrEqual(4.5);
     }
-    // Bad-day delta text tints also meet WCAG AA on both white and active teal tint (#e1eded).
-    for (const hex of ["#0b6e6e", "#8a5403", "#b0392b"]) {
-      expect(contrastRatio(hex, "#ffffff")).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(hex, "#e1eded")).toBeGreaterThanOrEqual(4.5);
+    // Bad-day delta text tints parsed from CSS also meet WCAG AA on white and active teal tint (#e1eded).
+    const css = await readMicroVisualsCss();
+    for (const tier of ["low", "medium", "high"] as const) {
+      const selector = `.inspector-card .horizon-stat__delta--${tier}`;
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const rule = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+      expect(rule, `Missing CSS rule for ${selector}`).not.toBeNull();
+      const colourMatch = rule![1]!.match(/(?:^|[;\s])color:\s*(#[0-9a-fA-F]{6})\b/);
+      expect(colourMatch, `Missing hex color in ${selector}`).not.toBeNull();
+      const hex = colourMatch![1]!;
+      expect(
+        contrastRatio(hex, "#ffffff"),
+        `${selector} (${hex}) contrast with #ffffff`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(hex, "#e1eded"),
+        `${selector} (${hex}) contrast with #e1eded`,
+      ).toBeGreaterThanOrEqual(4.5);
     }
   });
 });

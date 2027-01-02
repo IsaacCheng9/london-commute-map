@@ -65,13 +65,13 @@ export function extractReplacementLines(
   return [{ key: fallback.toLowerCase(), label: fallback }];
 }
 
-/** Classify the worst backup impact into a colour severity tier. */
+/** Classify a backup impact into a colour severity tier. */
 export function getBackupSeverity(
-  worst: WorstLoss | undefined,
+  loss: Loss | undefined,
 ): BackupSeverity {
-  if (!worst) return "good";
-  if (!worst.backup || worst.backup.mins === null) return "severe";
-  const extra = worst.longerMins ?? worst.shownMins ?? worst.backup.lossMins;
+  if (!loss || !loss.backup) return "good";
+  if (loss.backup.mins === null) return "severe";
+  const extra = loss.longerMins ?? loss.shownMins ?? loss.backup.lossMins;
   if (extra <= 5) return "mild";
   if (extra <= 12) return "moderate";
   if (extra <= 20) return "heavy";
@@ -169,10 +169,18 @@ function Backup({
   const { without, backup } = loss;
   const [cost, rest] = describeCost(loss);
   const replacements = extractReplacementLines(backup);
+  const severity = getBackupSeverity(loss);
   const row = (
     <>
       <div className="backup__head">
-        <Heading className="backup__title">{capitalise(without)}</Heading>
+        <span className="backup__title-row">
+          <span
+            className={`mv-dot mv-dot--backup-${severity}`}
+            data-backup-severity={severity}
+            aria-hidden="true"
+          />
+          <Heading className="backup__title">{capitalise(without)}</Heading>
+        </span>
         {replacements.length > 0 && (
           <span className="backup__via">
             <span className="mv-arrow" aria-hidden="true">
@@ -336,11 +344,6 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
         ? worst.change
         : worst.drive || ""
       : "";
-  const plainLine = !worst
-    ? "Another way takes about as long"
-    : worst.backup!.mins === null
-      ? `${worst.workplace}${worst.time} ${worst.without}`
-      : `${worst.workplace}${capitalise(worst.without)}: ${[worst.time.toLowerCase(), worst.change].filter(Boolean).join(", ")}`;
   const summaryContent = !worst ? (
     <span className="mv-status-row">
       <span
@@ -388,7 +391,6 @@ export function getBackupsSection(view: AreaDetailsView): Section | null {
     key,
     title: TITLE,
     isSecondary: true,
-    line: plainLine,
     summaryContent,
     value: formatBackupSummaryValue(worst),
     note,

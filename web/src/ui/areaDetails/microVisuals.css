@@ -222,12 +222,24 @@
   color: var(--ink-subtle);
 }
 
-/* Expanded Backup row replacement pills below the title. */
+/* Expanded Backup row severity dot, title, and replacement pills. */
 .inspector-card .backup__head {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 3px;
   min-width: 0;
+}
+
+.inspector-card .backup__title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.inspector-card .backup__head > .leg-live-badge {
+  margin: 2px 4px 0 0;
 }
 
 .inspector-card .backup__via {
@@ -291,10 +303,6 @@
 .inspector-card .mv-cost-key--missing,
 .inspector-card .mv-cost-note {
   color: var(--ink-subtle);
-}
-
-.inspector-card .mv-cost-note {
-  margin-left: -5px;
 }
 
 .inspector-card .mv-swatch {
@@ -377,7 +385,7 @@
   font-weight: 700;
   color: var(--ink-primary);
   text-align: right;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 
 .inspector-card .inspector-quick-trips__last {
