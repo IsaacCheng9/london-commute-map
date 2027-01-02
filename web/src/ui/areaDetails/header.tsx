@@ -1,8 +1,8 @@
-/** Name the area, with buttons to compare, share, expand or close it. */
+/** Name the area, with buttons to compare it, close it or call it home. */
 import type { ReactNode } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { isHomebound } from "../../worker/types";
-import { isBusStop, nameStop } from "../areaName";
+import { isBusStop, NAME_LOADING, nameStop } from "../areaName";
 import { classNames } from "../classNames";
 import { formatHomeZone } from "../monthlyCost";
 import { ShareButton, useShare } from "../shareButton";
@@ -102,7 +102,9 @@ export function Header({
   /** Another button, beside the one that closes the details. */
   readonly children: ReactNode;
 }) {
-  const { h3Index } = view.details;
+  const { h3Index, loading } = view.details;
+  // An area that is only walked from can be far from any station.
+  const name = view.areaName ?? getAreaNames(view)[0] ?? "This area";
   const sharing = useShare(actions.onShare);
   return (
     <header className="inspector-card__header">
@@ -122,6 +124,16 @@ export function Header({
         >
           {"\u00d7"}
         </button>
+        {!view.home.home && !loading && view.areaName !== NAME_LOADING && (
+          <button
+            type="button"
+            className="home-link home-link--set"
+            title="Compare other areas with this one. Kept only in this browser."
+            onClick={() => actions.onSetHome(h3Index, name)}
+          >
+            Set as home
+          </button>
+        )}
       </div>
     </header>
   );

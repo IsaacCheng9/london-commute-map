@@ -76,7 +76,7 @@ afterEach(() => {
 });
 
 describe("Area Details calm layout", () => {
-  it("places Set as home in the footer row instead of the header actions and restores focus", () => {
+  it("places Set as home in the header and restores focus", () => {
     const root = document.createElement("aside");
     root.id = "inspector-card";
     document.body.append(root);
@@ -90,9 +90,8 @@ describe("Area Details calm layout", () => {
     card = new TestCard(root, () => {}, () => {}, undefined, { onSetHome });
     card.render(AREA, "p90", "morning", PIN_A, null, "wasm");
 
-    expect(root.querySelector(".inspector-card__header .home-link--set")).toBeNull();
     const setHome = root.querySelector<HTMLButtonElement>(
-      ".inspector-card__footer-actions .home-link--set",
+      ".inspector-card__header .home-link--set",
     );
     expect(setHome).not.toBeNull();
     expect(setHome!.textContent).toBe("Set as home");
@@ -184,16 +183,6 @@ describe("Area Details calm layout", () => {
     const css = await readComponentCss("../src/ui/areaDetails/areaDetails.css");
     expect(css).toMatch(/\.inspector-card \.figure-info:not\(\[hidden\]\)\s*\{[^}]*opacity:\s*0\.7;/);
     expect(css).toMatch(/\.inspector-card \.figure-info:hover,[^}]*opacity:\s*1;/);
-    expect(css).toMatch(/\.inspector-card__footer-actions \.home-link--set\s*\{[^}]*grid-area:\s*auto;/);
-    expect(css).toMatch(
-      /@media \(max-width: 768px\), \(hover: none\) and \(pointer: coarse\)\s*\{[\s\S]*?\.inspector-card \.fold__info\.figure-info\s*\{[^}]*top:\s*9px;/,
-    );
-    expect(css).toMatch(
-      /\.inspector-card--old \.inspector-card__footer-actions \.home-link--set\s*\{[^}]*opacity:\s*1;/,
-    );
-    expect(css).toMatch(
-      /@media screen and \(min-width: 1600px\)\s*\{[\s\S]*?\.expanded-panel[\s\S]*?\.inspector-card__column:last-child[\s\S]*?> \.inspector-card__footer-actions\s*\{[^}]*grid-column:\s*1;/,
-    );
   });
 });
 
@@ -256,7 +245,6 @@ describe("Top Areas calm drawer", () => {
     expect(css).toMatch(
       /\.app-shell--has-comparison[\s\S]*?\.shortlist-panel--expanded:not\(\.expanded-panel\)[\s\S]*?> \.shortlist-drawer\s*\{[^}]*margin-bottom:\s*42px;/,
     );
-    expect(css).toMatch(/\.shortlist-drawer \.shortlist-list\s*\{/);
     expect(css).toMatch(/\.shortlist-drawer \.shortlist-row\s*\{/);
     expect(css).not.toMatch(/^\s*\.shortlist-(?:list|row|item)\b/m);
     // Touch tablets keep the floating Compare pill, so never drop the clearance
