@@ -13,6 +13,8 @@ export interface Section {
   readonly title: string;
   /** Show a one-line summary while the section is closed. */
   readonly line?: string;
+  /** Optional rich summary elements shown inside .fold__line while closed. */
+  readonly summaryContent?: ReactNode;
   /** Show a key figure or status in the heading, open or closed. */
   readonly value?: string;
   /** Show that figure or status as a warning. */
@@ -74,7 +76,8 @@ export function Fold({
   readonly isExpanded: boolean;
   readonly headingTag?: "h3" | "h4";
 }) {
-  const { key, title, line, value, frequency, note, content } = section;
+  const { key, title, line, summaryContent, value, frequency, note, content } =
+    section;
   const { sections, startsOpen = false, isSecondary = false, isLoading } = section;
   // Only what differs from how a section starts is worth remembering.
   const savedKey = startsOpen ? closedKey(key) : key;
@@ -115,10 +118,11 @@ export function Fold({
         <span
           className={classNames(
             "fold__line",
+            Boolean(summaryContent) && "fold__line--rich",
             isLoading && line === LOADING && "loading-mark",
           )}
         >
-          {line}
+          {summaryContent ?? line}
         </span>
         {frequency && <span className="fold__frequency">{frequency}</span>}
       </summary>

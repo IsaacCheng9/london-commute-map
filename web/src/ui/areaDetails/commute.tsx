@@ -28,6 +28,24 @@ import { getJourneySection } from "./journey";
 import { describeCushion } from "./journeyText";
 import type { AreaActions } from "./panel";
 
+/** Severity tier for a positive bad-day delta on the Times grid. */
+export type BadDayDeltaTier = "low" | "medium" | "high";
+
+/** Classify a positive Bad-day delta into green, amber, or coral severity. */
+export function getBadDayDeltaTier(
+  details: HexExplanation,
+  mode: ReliabilityMode,
+): BadDayDeltaTier | null {
+  if (mode !== "p90") return null;
+  const { scheduledMins, p90Mins } = details;
+  if (scheduledMins === null || p90Mins === null) return null;
+  const diff = p90Mins - scheduledMins;
+  if (diff <= 0) return null;
+  if (diff <= 3) return "low";
+  if (diff <= 9) return "medium";
+  return "high";
+}
+
 /** Say how a kind of day differs from the timetable. */
 function describeDelta(details: HexExplanation, mode: ReliabilityMode): string {
   const { scheduledMins } = details;
@@ -74,29 +92,44 @@ function Times({
         {hasTimes && <Explain name={title} note={notes.times} />}
       </h4>
       <div className="horizon-grid">
-        {RELIABILITY_MODES.map((mode) => (
-          <button
-            key={mode}
-            type="button"
-            className={classNames(
-              "horizon-stat",
-              mode === chosenMode && "is-active",
-            )}
-            data-mode={mode}
-            aria-pressed={mode === chosenMode}
-            onClick={() => onModeChange(mode)}
-          >
-            <span className="horizon-stat__label" data-hint={hints[mode]}>
-              {formatReliabilityLabel(mode)}
-            </span>
-            <strong className="horizon-stat__value">
-              {formatCommuteMins(getModeMinutes(details, mode))}
-            </strong>
-            <span className="horizon-stat__delta">
-              {describeDelta(details, mode)}
-            </span>
-          </button>
-        ))}
+        {RELIABILITY_MODES.map((mode) => {
+          const deltaTier = getBadDayDeltaTier(details, mode);
+          return (
+            <button
+              key={mode}
+              type="button"
+              className={classNames(
+                "horizon-stat",
+                mode === chosenMode && "is-active",
+              )}
+              data-mode={mode}
+              aria-pressed={mode === chosenMode}
+              onClick={() => onModeChange(mode)}
+            >
+              <span className="horizon-stat__label" data-hint={hints[mode]}>
+                {formatReliabilityLabel(mode)}
+              </span>
+              <strong className="horizon-stat__value">
+                {formatCommuteMins(getModeMinutes(details, mode))}
+              </strong>
+              <span
+                className={classNames(
+                  "horizon-stat__delta",
+                  deltaTier !== null && `horizon-stat__delta--${deltaTier}`,
+                )}
+                data-delta-tier={deltaTier ?? undefined}
+              >
+                {deltaTier && (
+                  <span
+                    className={`mv-dot mv-dot--delta-${deltaTier}`}
+                    aria-hidden="true"
+                  />
+                )}
+                {describeDelta(details, mode)}
+              </span>
+            </button>
+          );
+        })}
       </div>
     </section>
   );
@@ -177,25 +210,44 @@ function findHeadlineRisk(
   };
 }
 
-/** Summarise delay risk in one scannable line for the collapsed Delays row. */
-export function describeDelaysSummary(
+/** Severity tier for the collapsed Delays summary dot. */
+export type DelaySeverity = "none" | "mild" | "moderate" | "heavy" | "severe";
+
+interface DelaysSummaryInfo {
+  readonly line: string;
+  readonly severity: DelaySeverity | null;
+}
+
+/** Summarise delay risk and its severity tier for the collapsed Delays row. */
+export function describeDelaysSummaryWithSeverity(
   details: HexExplanation,
   pinA: ResolvedPin,
   pinB: ResolvedPin | null,
-): string {
+): DelaysSummaryInfo {
   const { scheduledMins, p90Mins, loading } = details;
   const isTooLate = p90Mins === null && scheduledMins !== null;
-  if (isTooLate) return "A bad day (P90) is too late to time";
+  if (isTooLate) {
+    return {
+      line: "A bad day (P90) is too late to time",
+      severity: "severe",
+    };
+  }
   const extra =
     scheduledMins !== null && p90Mins !== null
       ? Math.max(0, p90Mins - scheduledMins)
       : null;
   if (loading) {
-    return extra !== null && extra > 0
-      ? `+${extra} min bad day \u00b7 ${LOADING}`
-      : LOADING;
+    return {
+      line:
+        extra !== null && extra > 0
+          ? `+${extra} min bad day \u00b7 ${LOADING}`
+          : LOADING,
+      severity: null,
+    };
   }
-  if (extra === null) return "No delay estimate";
+  if (extra === null) {
+    return { line: "No delay estimate", severity: null };
+  }
 
   const driver = details.degradationDriver;
   const walkOnlySwitchover =
@@ -214,28 +266,54 @@ export function describeDelaysSummary(
         : [...details.legs, ...(details.pinBLegs ?? [])];
   const risk = findHeadlineRisk(driver, candidateLegs);
   const hasTransitLeg = candidateLegs.some((leg) => leg.mode !== undefined);
+  const cancelPct = risk?.cancelPct ?? 0;
 
   if (!risk && extra === 0) {
     const isNoRail =
       !hasTransitLeg &&
       (driver.includes("No rail reliability penalty") ||
         details.walkMins !== undefined);
-    return isNoRail ? "No rail delay risk" : "No major delay risks";
+    return {
+      line: isNoRail ? "No rail delay risk" : "No major delay risks",
+      severity: "none",
+    };
   }
+
+  const classify = (): DelaySeverity => {
+    if (extra > 15 || cancelPct >= 15) return "severe";
+    if (extra > 9 || cancelPct >= 8) return "heavy";
+    if (extra > 3 || cancelPct >= 3) return "moderate";
+    return "mild";
+  };
 
   const prefix = binding ? `${binding}: ` : "";
   if (risk) {
     const cancelText = risk.cancelPct.toFixed(1);
     if (extra === 0) {
-      return risk.cancelPct >= 1
-        ? `${prefix}${risk.service} \u00b7 ${cancelText}% cancelled`
-        : "No major delay risks";
+      if (risk.cancelPct >= 1) {
+        return {
+          line: `${prefix}${risk.service} \u00b7 ${cancelText}% cancelled`,
+          severity: classify(),
+        };
+      }
+      return { line: "No major delay risks", severity: "none" };
     }
-    return risk.cancelPct > 0 && cancelText !== "0.0"
-      ? `${prefix}${risk.service} \u00b7 ${cancelText}% cancelled \u00b7 +${extra} min bad day`
-      : `${prefix}${risk.service} \u00b7 +${extra} min bad day`;
+    const line =
+      risk.cancelPct > 0 && cancelText !== "0.0"
+        ? `${prefix}${risk.service} \u00b7 ${cancelText}% cancelled \u00b7 +${extra} min bad day`
+        : `${prefix}${risk.service} \u00b7 +${extra} min bad day`;
+    return { line, severity: classify() };
   }
-  return `+${extra} min bad day`;
+  return { line: `+${extra} min bad day`, severity: classify() };
+}
+
+/** Summarise delay risk in one scannable line for the collapsed Delays row. */
+export function describeDelaysSummary(
+  details: HexExplanation,
+  pinA: ResolvedPin,
+  pinB: ResolvedPin | null,
+): string {
+  return describeDelaysSummaryWithSeverity(details, pinA, pinB).line;
 }
 
 function getDelaysSection({
@@ -249,7 +327,11 @@ function getDelaysSection({
   const isTooLate = p90Mins === null && scheduledMins !== null;
   const key = "reliability";
   const title = "Delays";
-  const line = describeDelaysSummary(details, pinA, pinB);
+  const { line, severity } = describeDelaysSummaryWithSeverity(
+    details,
+    pinA,
+    pinB,
+  );
   if (details.loading) {
     return loadingSection(key, title, { line, isSecondary: true });
   }
@@ -260,6 +342,16 @@ function getDelaysSection({
     title,
     isSecondary: true,
     line,
+    summaryContent: severity ? (
+      <span className="mv-status-row">
+        <span
+          className={`mv-dot mv-dot--delay-${severity}`}
+          data-delay-severity={severity}
+          aria-hidden="true"
+        />
+        <span className="mv-status-row__text">{line}</span>
+      </span>
+    ) : undefined,
     value: engineSource === "demo" ? "Illustrative" : "",
     note: note || undefined,
     content: (
@@ -290,9 +382,11 @@ export function getCommuteSection(
     key: "commute",
     title: "Commute",
     line: journey.line,
-    value:
-      journey.value ||
-      (view.trainFrequency ? describeFrequency(view.trainFrequency).value : ""),
+    value: journey.isWarning
+      ? journey.value
+      : view.trainFrequency
+        ? describeFrequency(view.trainFrequency).value
+        : "",
     isWarning: journey.isWarning,
     content: (
       <>
@@ -313,9 +407,9 @@ export function getCommuteSection(
     ),
     sections: [
       journey,
+      getDelaysSection(view),
       getBackupsSection(view),
       getByTimeSection(view),
-      getDelaysSection(view),
     ],
   };
 }

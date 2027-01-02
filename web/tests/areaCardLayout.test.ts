@@ -308,10 +308,10 @@ describe("Commute section hierarchy", () => {
       delays.querySelector(":scope > summary > .fold__line")?.textContent,
     ).toBe("Piccadilly line \u00b7 11.1% cancelled \u00b7 +20 min bad day");
 
-    // Order stays Journey -> Backups -> By-time -> Delays as direct siblings.
-    expect(journey.nextElementSibling).toBe(backups);
+    // Order puts Delays directly above If a line stops: Journey -> Delays -> Backups -> By-time.
+    expect(journey.nextElementSibling).toBe(delays);
+    expect(delays.nextElementSibling).toBe(backups);
     expect(backups.nextElementSibling).toBe(byTime);
-    expect(byTime.nextElementSibling).toBe(delays);
 
     // Toggling each disclosure opens/closes cleanly and persists state.
     await toggleFold(delays);
@@ -782,7 +782,7 @@ describe("Commute section hierarchy", () => {
     const quickTrips = section("quick-trips");
 
     // No static 'Scheduled' value badge on secondary commute disclosures or '(Scheduled)' on Quick Trips.
-    expect(backups.querySelector(":scope > summary > .fold__value")?.textContent).toBe("");
+    expect(backups.querySelector(":scope > summary > .fold__value")?.textContent).toBe("27m (+9m)");
     expect(byTime.querySelector(":scope > summary > .fold__value")?.textContent).toBe("");
     expect(quickTrips.querySelector(":scope > summary > h3")?.textContent).toBe("Quick Trips");
     expect(quickTrips.querySelector(":scope > summary > .fold__value")?.textContent).toBe(

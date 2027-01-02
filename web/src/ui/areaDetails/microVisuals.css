@@ -1,0 +1,421 @@
+/* Micro-visuals, replacement line pills, and scannable grids for Area Details. */
+
+/* Allow rich summary content inside collapsed folds to wrap cleanly. */
+.inspector-card .fold__line--rich {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* Shared decorative dots with print-safe height and colour preservation. */
+.inspector-card .mv-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  /* Printing resets heights inside aside panels. */
+  min-height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(26, 34, 43, 0.16);
+  forced-color-adjust: none;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.inspector-card .mv-dot--delay-none,
+.inspector-card .mv-dot--qt-fast {
+  background-color: #0b6e6e;
+}
+
+.inspector-card .mv-dot--delay-mild,
+.inspector-card .mv-dot--backup-good,
+.inspector-card .mv-dot--backup-mild,
+.inspector-card .mv-dot--delta-low,
+.inspector-card .mv-dot--qt-good {
+  background-color: #2fa880;
+}
+
+.inspector-card .mv-dot--delay-moderate,
+.inspector-card .mv-dot--backup-moderate,
+.inspector-card .mv-dot--delta-medium,
+.inspector-card .mv-dot--qt-moderate {
+  background-color: #d98a12;
+}
+
+.inspector-card .mv-dot--delay-heavy,
+.inspector-card .mv-dot--backup-heavy,
+.inspector-card .mv-dot--qt-slow {
+  background-color: #df6520;
+}
+
+.inspector-card .mv-dot--delay-severe,
+.inspector-card .mv-dot--backup-severe,
+.inspector-card .mv-dot--delta-high,
+.inspector-card .mv-dot--qt-far {
+  background-color: #c44536;
+}
+
+/* Bad-day delta dot and accessible text tint on the Times grid. */
+.inspector-card .horizon-stat__delta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.inspector-card .horizon-stat__delta > .mv-dot {
+  width: 6px;
+  height: 6px;
+  /* Printing resets heights inside aside panels. */
+  min-height: 6px;
+}
+
+.inspector-card .horizon-stat__delta--low {
+  color: #0b6e6e;
+  font-weight: 600;
+}
+
+.inspector-card .horizon-stat__delta--medium {
+  color: #8a5403;
+  font-weight: 600;
+}
+
+.inspector-card .horizon-stat__delta--high {
+  color: #b0392b;
+  font-weight: 600;
+}
+
+/* Shared official coloured transit line pills (WCAG AA white text). */
+.inspector-card .mv-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.inspector-card .mv-line-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: #ffffff;
+  font-size: var(--text-note);
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  forced-color-adjust: none;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.inspector-card .mv-line-pill--neutral {
+  background-color: var(--bg-muted);
+  border: 1px solid rgba(26, 34, 43, 0.16);
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+.inspector-card .mv-arrow {
+  color: var(--ink-subtle);
+  font-weight: 600;
+}
+
+/* Collapsed Journey compact 6px route strip and inline meta row. */
+.inspector-card .mv-journey-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 3px;
+}
+
+.inspector-card .mv-route-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  height: 6px;
+  /* Printing resets heights inside aside panels. */
+  min-height: 6px;
+}
+
+.inspector-card .mv-route-strip__seg {
+  flex: 0 1 0%;
+  min-width: 4px;
+  height: 6px;
+  /* Printing resets heights inside aside panels. */
+  min-height: 6px;
+  border-radius: 999px;
+  forced-color-adjust: none;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.inspector-card .mv-route-strip__seg--walk {
+  background-color: var(--spine-walk, #9aa4b0);
+}
+
+.inspector-card .mv-journey-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  line-height: 1.35;
+}
+
+.inspector-card .mv-journey-meta__walk {
+  color: var(--ink-subtle);
+  white-space: nowrap;
+}
+
+.inspector-card .mv-journey-dual {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inspector-card .mv-journey-dual__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.inspector-card .mv-journey-dual__tag {
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+/* Collapsed Delays and single-line status summaries with severity dot. */
+.inspector-card .mv-status-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 1px;
+  line-height: 1.35;
+}
+
+.inspector-card .mv-status-row > .mv-dot {
+  position: relative;
+  top: -1px;
+}
+
+.inspector-card .mv-status-row__text {
+  min-width: 0;
+  color: var(--ink-secondary);
+}
+
+/* Collapsed If a line stops summary with inline replacement line pills. */
+.inspector-card .mv-backup-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.inspector-card .mv-backup-summary__prefix {
+  color: var(--ink-secondary);
+}
+
+.inspector-card .mv-backup-summary__note {
+  color: var(--ink-subtle);
+}
+
+/* Expanded Backup row replacement pills below the title. */
+.inspector-card .backup__head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.inspector-card .backup__via {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Hide replacement pills once the backup steps timeline is expanded. */
+.inspector-card .backup[open] > .fold__summary .backup__via {
+  display: none;
+}
+
+/* Collapsed Monthly cost 5px stacked bar and colour-keyed figures. */
+.inspector-card .mv-cost-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 3px;
+}
+
+.inspector-card .mv-cost-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  height: 5px;
+  /* Printing resets heights inside aside panels. */
+  min-height: 5px;
+}
+
+.inspector-card .mv-cost-bar__seg {
+  flex: 0 1 0%;
+  min-width: 4px;
+  height: 5px;
+  /* Printing resets heights inside aside panels. */
+  min-height: 5px;
+  border-radius: 999px;
+  forced-color-adjust: none;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.inspector-card .mv-cost-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 9px;
+  line-height: 1.35;
+}
+
+.inspector-card .mv-cost-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.inspector-card .mv-cost-key--missing,
+.inspector-card .mv-cost-note {
+  color: var(--ink-subtle);
+}
+
+.inspector-card .mv-cost-note {
+  margin-left: -5px;
+}
+
+.inspector-card .mv-swatch {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  /* Printing resets heights inside aside panels. */
+  min-height: 7px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  forced-color-adjust: none;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+/* Collapsed Neighbourhood inline ComparedDot summary row. */
+.inspector-card .mv-nbhd-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.inspector-card .mv-nbhd-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-secondary);
+}
+
+.inspector-card .mv-nbhd-item > .compared-dot {
+  height: 7px;
+  /* Printing resets heights inside aside panels. */
+  min-height: 7px;
+  flex-shrink: 0;
+  vertical-align: 0;
+}
+
+/* Quick Trips 2x2 warm grid and Saturday all-night pill. */
+.inspector-card .mv-qt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+
+.inspector-card .mv-qt-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  background: #f7f5ef;
+  border: 1px solid rgba(26, 34, 43, 0.08);
+  border-radius: 6px;
+  font-size: var(--text-body);
+  font-variant-numeric: tabular-nums;
+  forced-color-adjust: none;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.inspector-card .mv-qt-cell__place {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink-secondary);
+}
+
+.inspector-card .mv-qt-cell__label {
+  overflow-wrap: anywhere;
+}
+
+.inspector-card .mv-qt-cell__time {
+  font-weight: 700;
+  color: var(--ink-primary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.inspector-card .inspector-quick-trips__last {
+  align-items: center;
+  color: var(--ink-subtle);
+  font-size: var(--text-note);
+  line-height: 1.35;
+}
+
+.inspector-card .inspector-quick-trips__last-text {
+  min-width: 0;
+}
+
+.inspector-card .mv-all-night-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-primary-soft);
+  border: 1px solid rgba(11, 110, 110, 0.24);
+  color: var(--accent-primary);
+  font-size: var(--text-note);
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
+  forced-color-adjust: none;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+/* Give secondary summary values legible emphasis on the right slot. */
+.inspector-card
+  :is([data-section="backups"], [data-section="cost"], [data-section="journey"]):not(
+    .fold--warning
+  )
+  > .fold__summary
+  > .fold__value {
+  color: var(--ink-primary);
+  font-weight: 600;
+}

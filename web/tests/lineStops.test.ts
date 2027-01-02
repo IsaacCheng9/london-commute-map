@@ -180,6 +180,7 @@ describe("the section in the area details", () => {
     return {
       fold,
       line: fold?.querySelector(".fold__line")!.textContent,
+      value: fold?.querySelector(":scope > summary > .fold__value")!.textContent,
       body: fold?.querySelector(".fold__body")!.textContent,
       note: fold?.querySelector(".fold__info")?.getAttribute("aria-description"),
       titles: [...(fold?.querySelectorAll("h5, h6") ?? [])].map(
@@ -197,15 +198,17 @@ describe("the section in the area details", () => {
     ...{ workplaces, edgeMins: 360 },
   });
 
-  it("starts closed after the journey, and sums up the worst", () => {
-    const { fold, line, titles, costs } = show(answer(workplace(without(38, 11))));
+  it("starts closed after delays, and sums up the worst", () => {
+    const { fold, line, value, titles, costs } = show(answer(workplace(without(38, 11))));
     expect(fold!.open).toBe(false);
-    expect(fold!.previousElementSibling).toBe(root.querySelector('[data-section="journey"]'));
-    expect(line).toBe("Without the Victoria line: 38 min, 11 longer");
+    expect(fold!.previousElementSibling).toBe(root.querySelector('[data-section="reliability"]'));
+    expect(line).toBe("Without the Victoria line\u2192Northern");
+    expect(value).toBe("38m (+11m)");
     expect(titles).toEqual(["H5 Without the Victoria line", "H5 Without the Jubilee line"]);
     expect(costs).toEqual([["11 min longer", "38 min"], ["About as long"]]);
     const none = show(answer(workplace(without(null, Infinity))));
-    expect(none.line).toBe("No other way within your limits without the Victoria line");
+    expect(none.line).toBe("Without the Victoria line \u2192 No other way within your limits");
+    expect(none.value).toBe("No route");
     expect(none.fold!.querySelector("ol")).toBeNull();
     expect(show(answer(workplace())).line).toBe("Another way takes about as long");
   });
@@ -347,10 +350,11 @@ describe("the section in the area details", () => {
   it("says which of two workplaces each part is for", () => {
     const walk = { main: journey(12, { legs: [] }), backups: [] };
     const pinB = { ...PIN, label: "Bank" };
-    const { line, titles, body } = show(answer(workplace(without(38, 11)), walk), {
+    const { line, value, titles, body } = show(answer(workplace(without(38, 11)), walk), {
       ...{ pinB, details: { pinBLegs: [] } },
     });
-    expect(line).toBe("A: Without the Victoria line: 38 min, 11 longer");
+    expect(line).toBe("A: Without the Victoria line\u2192Northern");
+    expect(value).toBe("38m (+11m)");
     expect(titles).toEqual([
       "H5 Workplace A: Oxford Circus",
       "H6 Without the Victoria line",
@@ -374,12 +378,14 @@ describe("the section in the area details", () => {
       ...{ pinB, details: { ...missing, legs: [VICTORIA], pinBLegs: [] } },
     });
     expect(one.body).toMatch(/Workplace B: BankNo route available\.$/);
-    expect(one.line).toBe("A: Without the Victoria line: 38 min, 11 longer");
+    expect(one.line).toBe("A: Without the Victoria line\u2192Northern");
+    expect(one.value).toBe("38m (+11m)");
   });
 
   it("says why it isn't certain near the start of the timetable", () => {
     const early = show(answer(workplace(without(null, Infinity))), { am: 420 });
-    expect(early.line).toBe("Not certain without the Victoria line");
+    expect(early.line).toBe("Without the Victoria line \u2192 Not certain");
+    expect(early.value).toBe("Not certain");
     expect(early.note).toContain("timetable starts at 06:00, so a quicker way may be missing.");
     expect(early.body).not.toContain("06:00");
     expect(show(answer(workplace(without(null, Infinity)))).note).not.toContain("06:00");
@@ -387,8 +393,9 @@ describe("the section in the area details", () => {
 
   it("says why it isn't certain near the end of the timetable, going home", () => {
     const late = { ...answer(workplace(without(null, Infinity))), edgeMins: 1100 };
-    const { line, body, note } = show(late, { trip: "evening" });
-    expect(line).toBe("Not certain without the Victoria line");
+    const { line, value, body, note } = show(late, { trip: "evening" });
+    expect(line).toBe("Without the Victoria line \u2192 Not certain");
+    expect(value).toBe("Not certain");
     expect(note).toContain("timetable ends at 18:20, so a quicker way may be missing.");
     expect(body).not.toContain("18:20");
   });

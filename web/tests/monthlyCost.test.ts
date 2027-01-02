@@ -1196,7 +1196,7 @@ describe("monthly cost display", () => {
       zone: "Zone 2",
       travel: "Travel (Adult)\u00a3156/moPay as you go, Zones 1-2",
       total: "\u00a32,256 total",
-      parts: "Monthly costRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel \u00a3156",
+      parts: "Monthly cost\u00a32,256/moRent \u00a32,000Tax \u00a3100Travel \u00a3156",
     });
   });
 
@@ -1248,7 +1248,7 @@ describe("monthly cost display", () => {
     const noTax = renderCard(explanation({ neighbourhood: undefined }));
     expect(noTax.total).toBe("\u00a32,156 partial");
     expect(noTax.parts).toBe(
-      "Partial monthly costRent \u00a32,000 \u00b7 no council tax figure \u00b7 Travel \u00a3156",
+      "Partial monthly cost\u00a32,156/moRent \u00a32,000no council tax figureTravel \u00a3156",
     );
     const noTravel = renderCard(
       explanation({ legs: [leg("Guildford", "Waterloo")] }),
@@ -1256,7 +1256,7 @@ describe("monthly cost display", () => {
     expect(noTravel.travel).toContain(`No price${NO_CONTACTLESS}`);
     expect(noTravel.total).toBe("\u00a32,100 partial");
     expect(noTravel.parts).toBe(
-      "Partial monthly costRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
+      "Partial monthly cost\u00a32,100/moRent \u00a32,000Tax \u00a3100no travel figure",
     );
   });
 
@@ -1299,7 +1299,7 @@ describe("monthly cost display", () => {
     expect(card.travel).toContain("Up to \u00a3585/moWeekly cap not included");
     expect(card.total).toBe("Up to \u00a32,685 total");
     expect(card.parts).toBe(
-      "Monthly costRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel up to \u00a3585",
+      "Monthly costUp to \u00a32,685/moRent \u00a32,000Tax \u00a3100Travel up to \u00a3585",
     );
     const row = renderTable(exp, explanation());
     expect(row("travel").cells[0]).toMatch(/^Up to \u00a3585\/mo/);
@@ -1331,7 +1331,7 @@ describe("monthly cost display", () => {
       const card = renderCard(exp, PIN_B);
       expect(card.travel).toContain("No price");
       expect(card.total).toBe("\u00a32,100 partial");
-      expect(card.parts).toMatch(/^Partial monthly costRent /);
+      expect(card.parts).toMatch(/^Partial monthly cost\u00a32,100\/moRent /);
       const row = renderTable(exp, exp, true);
       expect(row("est-total").cells[0]).toBe(
         "\u00a32,100/moRent + council tax, without travel",

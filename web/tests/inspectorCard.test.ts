@@ -917,10 +917,21 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
       ...["Overground", null, null, "River Bus"],
     ]);
     expect(
-      root.querySelector('[data-section="journey"] > summary')!.textContent,
-    ).toContain(
-      "Southeastern, then Victoria line, then Bus, then Elizabeth line, then Mildmay line",
-    );
+      [
+        ...root.querySelectorAll(
+          '[data-section="journey"] > summary .mv-line-pill',
+        ),
+      ].map((pill) => pill.textContent),
+    ).toEqual([
+      "Southeastern 23m",
+      "Victoria 23m",
+      "Bus 73 23m",
+      "Elizabeth 23m",
+      "Mildmay 23m",
+      "DLR 23m",
+      "Tram 23m",
+      "RB1 23m",
+    ]);
   });
 });
 
@@ -1818,7 +1829,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     expect(taxSection.textContent).toContain("\u00a385/mo \u00b7 \u00a31,015/yr");
     expect(
       container.querySelector('[data-section="cost"] summary')?.textContent,
-    ).toMatch(/^Partial monthly costRent /);
+    ).toMatch(/^Partial monthly cost\u00a32,185\/moRent /);
     expect(
       container.querySelector(".verdict-tile__total")?.textContent,
     ).toBe("\u00a32,185 partial");
@@ -1841,9 +1852,9 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       container.querySelector('[data-neighbourhood-row="air"]')?.textContent,
     ).toContain("Above WHO guideline: NO\u2082 22.4 \u00b7 PM2.5 9.8 \u00b5g/m\u00b3");
 
-    expect(container.querySelector(".inspector-quick-trips")?.textContent).toContain(
-      tripLine("Soho 24m", "Heathrow 52m", "Gatwick 74m"),
-    );
+    expect(
+      [...container.querySelectorAll(".mv-qt-cell")].map((c) => c.textContent),
+    ).toEqual(["Soho24m", "Heathrow52m", "Gatwick74m"]);
 
     const links = Array.from(
       container.querySelectorAll<HTMLAnchorElement>(".listing-pill"),
@@ -1913,8 +1924,8 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
     ).toBeNull();
     expect(container.querySelector('[data-neighbourhood-row="air"]')).toBeNull();
     expect(
-      container.querySelector(".inspector-quick-trips__value")?.textContent,
-    ).toBe(tripLine("Soho 19m"));
+      [...container.querySelectorAll(".mv-qt-cell")].map((c) => c.textContent),
+    ).toEqual(["Soho19m"]);
     expect(container.querySelector(".inspector-listings")).toBeNull();
 
     // medianDownloadMbps === 0 omits Mbps and both-null quickTrips hides the bar.
@@ -3022,13 +3033,17 @@ describe("HexInspectorCard sections", () => {
       ),
     ).toEqual([
       ["Commute", "", "Great Northern"],
-      ["Journey to King's Cross", "", "Great Northern"],
-      ["If a line stops", "", "Loading\u2026"],
+      [
+        "Journey to King's Cross",
+        "32m",
+        "7m walkGreat Northern 23m2m walk",
+      ],
       ["Delays", "", "Great Northern \u00b7 8.2% cancelled \u00b7 +12 min bad day"],
+      ["If a line stops", "", "Loading\u2026"],
       [
         "Partial monthly cost",
-        "",
-        "Rent \u00a31,450 \u00b7 Council tax \u00a3100 \u00b7 no travel figure",
+        "\u00a31,550/mo",
+        "Rent \u00a31,450Tax \u00a3100no travel figure",
       ],
       ["Neighbourhood", "", "Park 4m \u00b7 Crime above 98% of London \u00b7 Busy area"],
       ["Environment & broadband", "", "Gigabit 92%"],
@@ -3196,13 +3211,10 @@ describe("HexInspectorCard sections", () => {
         },
       ],
     });
-    const status = () => {
-      const [group, journey] = ["commute", "journey"].map(
+    const values = () =>
+      ["commute", "journey"].map(
         (key) => section(key).querySelector(".fold__value")!.textContent,
       );
-      expect(group).toBe(journey);
-      return journey;
-    };
     const warnings = () =>
       ["commute", "journey"].map((key) =>
         section(key).classList.contains("fold--warning"),
@@ -3220,12 +3232,12 @@ describe("HexInspectorCard sections", () => {
           ]),
         ).byLine,
       );
-    expect(status()).toBe("");
+    expect(values()).toEqual(["", "32m"]);
     report(6, "Severe Delays");
-    expect(status()).toBe("Disrupted now");
+    expect(values()).toEqual(["Disrupted now", "Disrupted now"]);
     expect(warnings()).toEqual([true, true]);
     report(10, "Good Service");
-    expect(status()).toBe("");
+    expect(values()).toEqual(["", "32m"]);
     expect(warnings()).toEqual([false, false]);
     card.dispose();
   });

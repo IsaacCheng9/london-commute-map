@@ -162,6 +162,56 @@ function TravelAssumptions({
   );
 }
 
+const COST_COLOURS = {
+  rent: "#0b6e6e",
+  tax: "#d98a12",
+  travel: "#7b4b94",
+} as const;
+
+interface CostPart {
+  readonly key: "rent" | "tax" | "travel";
+  readonly label: string;
+  readonly missingLabel: string;
+  readonly gbp: number | null;
+  readonly upTo: boolean;
+  readonly colour: string;
+}
+
+/** Build the structured rent, council tax, and travel cost entries. */
+function listCostParts({ rent, monthlyTax, travel }: AreaCosts): CostPart[] {
+  return [
+    {
+      key: "rent",
+      label: "Rent",
+      missingLabel: "rent",
+      gbp: rent,
+      upTo: false,
+      colour: COST_COLOURS.rent,
+    },
+    {
+      key: "tax",
+      label: "Tax",
+      missingLabel: "council tax",
+      gbp: monthlyTax,
+      upTo: false,
+      colour: COST_COLOURS.tax,
+    },
+    {
+      key: "travel",
+      label: "Travel",
+      missingLabel: "travel",
+      gbp: travel.gbp,
+      upTo: Boolean(travel.upTo),
+      colour: COST_COLOURS.travel,
+    },
+  ];
+}
+
+/** Format a single monthly amount without the trailing /mo suffix. */
+function formatPartAmount(gbp: number, upTo: boolean): string {
+  return formatMonthlyGbp(gbp, upTo).replace("/mo", "").replace("Up", "up");
+}
+
 /** Give each part of the total in a few words, or say that it isn't known. */
 function describeParts({ rent, monthlyTax, travel }: AreaCosts): string[] {
   const parts = [
@@ -172,7 +222,56 @@ function describeParts({ rent, monthlyTax, travel }: AreaCosts): string[] {
   return parts.map(([label, gbp, upTo]) =>
     gbp === null
       ? `no ${label.toLowerCase()} figure`
-      : `${label} ${formatMonthlyGbp(gbp, upTo).replace("/mo", "").replace("Up", "up")}`,
+      : `${label} ${formatPartAmount(gbp, Boolean(upTo))}`,
+  );
+}
+
+/** Build the stacked proportional bar and colour key when 2+ positive parts exist. */
+function buildCostSummaryContent(
+  costs: AreaCosts,
+  unusualOptions: readonly string[],
+): ReactNode | undefined {
+  const items = listCostParts(costs);
+  const positive = items.filter(
+    (item): item is CostPart & { readonly gbp: number } =>
+      item.gbp !== null && item.gbp > 0,
+  );
+  if (positive.length < 2) return undefined;
+  return (
+    <span className="mv-cost-summary">
+      <span className="mv-cost-bar" aria-hidden="true">
+        {positive.map(({ key, label, gbp, upTo, colour }) => (
+          <span
+            key={key}
+            className="mv-cost-bar__seg"
+            data-cost-part={key}
+            style={{ flexGrow: gbp, backgroundColor: colour }}
+            title={`${label}: ${formatPartAmount(gbp, upTo)}`}
+          />
+        ))}
+      </span>
+      <span className="mv-cost-legend">
+        {items.map(({ key, label, missingLabel, gbp, upTo, colour }) =>
+          gbp === null ? (
+            <span key={key} className="mv-cost-key mv-cost-key--missing">
+              {`no ${missingLabel} figure`}
+            </span>
+          ) : (
+            <span key={key} className="mv-cost-key" data-cost-part={key}>
+              <span
+                className="mv-swatch"
+                style={{ backgroundColor: colour }}
+                aria-hidden="true"
+              />
+              {`${label} ${formatPartAmount(gbp, upTo)}`}
+            </span>
+          ),
+        )}
+        {unusualOptions.length > 0 && (
+          <span className="mv-cost-note">{`, ${unusualOptions.join(", ")}`}</span>
+        )}
+      </span>
+    </span>
   );
 }
 
@@ -193,13 +292,16 @@ export function getCostSection(
   }
   const { travel, total } = costs;
   const options = getTravelOptions(view);
+  const unusual = travel.gbp === null ? [] : formatUnusualOptions(options);
+  const summaryValue = total
+    ? formatMonthlyGbp(total.gbp, travel.upTo && travel.gbp !== null)
+    : "";
   return {
     key: "cost",
     title: total?.complete === false ? "Partial monthly cost" : "Monthly cost",
-    line: [
-      parts.join(" \u00b7 "),
-      ...(travel.gbp === null ? [] : formatUnusualOptions(options)),
-    ].join(", "),
+    line: [parts.join(" \u00b7 "), ...unusual].join(", "),
+    summaryContent: buildCostSummaryContent(costs, unusual),
+    value: summaryValue,
     note: notes.total,
     content: (
       <>

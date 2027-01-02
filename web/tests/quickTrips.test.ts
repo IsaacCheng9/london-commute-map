@@ -1283,8 +1283,8 @@ describe("quick trips in the app", () => {
       const early = [minutes(), rent()];
       const lineOf = (key: string) =>
         el(`[data-section="${key}"] .fold__line`).textContent!;
-      const known = lineOf("cost").replace("Loading\u2026", "");
-      expect(known).toMatch(/^Rent \u00a3[\d,]+ \u00b7 $/);
+      const known = lineOf("cost").replace(" \u00b7 Loading\u2026", "");
+      expect(known).toMatch(/^Rent \u00a3[\d,]+$/);
       const reliability = lineOf("reliability").replace(" \u00b7 Loading\u2026", "");
       expect(reliability).toMatch(/^\+\d+ min bad day$/);
       const sections = () => all("[data-section]").map((s) => s.dataset.section);

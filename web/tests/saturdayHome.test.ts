@@ -295,7 +295,13 @@ describe("trip home from Soho text", () => {
     ],
   ])("follows it with the last train %#", (train, line, figure) => {
     const card = renderCard(explanation(48), "p90", train)!;
-    expect(card.querySelector(".inspector-quick-trips__saturday + *")!.textContent).toBe(line);
+    const lastRow = card.querySelector(".inspector-quick-trips__saturday + *")!;
+    expect(
+      lastRow.querySelector(".inspector-quick-trips__last-text")!.textContent,
+    ).toBe(line);
+    expect(
+      lastRow.querySelector(".mv-all-night-pill")?.textContent ?? null,
+    ).toBe(figure === "All night" ? "All night" : null);
     const row = renderRow(explanation(48), "p90", train, "last-saturday-train");
     expect([...row.children].map((cell) => cell.textContent)).toEqual([
       "Last Saturday train from Soho",

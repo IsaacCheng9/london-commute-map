@@ -539,17 +539,9 @@ describe("Gatwick text", () => {
 
   it("shows Gatwick in area details", () => {
     const host = renderCard(explanation(74));
-    const value = host.querySelector<HTMLElement>(
-      ".inspector-quick-trips__value",
-    )!;
-    expect(value.textContent).toBe(
-      tripLine(
-        "Soho 24m",
-        "Shoreditch 30m",
-        "Heathrow 24m",
-        "Gatwick 74m",
-      ),
-    );
+    expect(
+      [...host.querySelectorAll(".mv-qt-cell")].map((cell) => cell.textContent),
+    ).toEqual(["Soho24m", "Shoreditch30m", "Heathrow24m", "Gatwick74m"]);
     const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(
       `${describeTrips("p90", true).note}\n\n${notes.saturdayHome}`,
@@ -563,10 +555,9 @@ describe("Gatwick text", () => {
 
   it("leaves Gatwick out of area details when it has no route", () => {
     const host = renderCard(explanation(null));
-    const value = host.querySelector(".inspector-quick-trips__value")!;
-    expect(value.textContent).toBe(
-      tripLine("Soho 24m", "Shoreditch 30m", "Heathrow 24m"),
-    );
+    expect(
+      [...host.querySelectorAll(".mv-qt-cell")].map((cell) => cell.textContent),
+    ).toEqual(["Soho24m", "Shoreditch30m", "Heathrow24m"]);
     const info = host.querySelector('[data-section="quick-trips"] .figure-info')!;
     expect(info.getAttribute("aria-description")).toBe(
       `${describeTrips("p90", true).note}\n\n${notes.saturdayHome}`,
@@ -621,7 +612,7 @@ describe("Gatwick text", () => {
       expect(
         section.querySelector(".inspector-quick-trips")!.textContent,
       ).toBe(
-        `${line}Flight${gatwick}mGatwick Road${road}m${saturday.join("")}`,
+        `Soho${soho}mShoreditch${soho + 6}mHeathrow${soho}mGatwick${gatwick}mFlight${gatwick}mGatwick Road${road}m${saturday.join("")}`,
       );
 
       const { root, rows } = renderTable(explanation(74), mode);
@@ -671,13 +662,16 @@ describe("Gatwick text", () => {
       expect(
         loading.querySelector('[data-section="quick-trips"] h3')!.textContent,
       ).toBe("Quick Trips");
-      const line = tripLine(
-        ...["Soho 12m", "Shoreditch 18m", "Heathrow 12m"],
-        "Gatwick No trip after 12:00",
-      );
       expect(
-        section.querySelector(".inspector-quick-trips__value")!.textContent,
-      ).toBe(line);
+        [...section.querySelectorAll(".mv-qt-cell")].map(
+          (cell) => cell.textContent,
+        ),
+      ).toEqual([
+        "Soho12m",
+        "Shoreditch18m",
+        "Heathrow12m",
+        "GatwickNo trip after 12:00",
+      ]);
       expect(
         [...section.querySelectorAll(".inspector-quick-trips__place")].map(
           (row) => row.textContent,
