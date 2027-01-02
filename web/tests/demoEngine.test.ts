@@ -441,7 +441,8 @@ describe("LondonDemoEngine", () => {
     const { checked, sumMismatches } = getHubAudit();
     expect(checked).toBeGreaterThan(10_000);
     expect(sumMismatches).toEqual([]);
-  });
+    // Checking every area can take GitHub longer than the usual 5 seconds.
+  }, 20_000);
 
   it("matches the binding station and walk while retaining each partner's details", () => {
     const pinA = hubToPinInput(kingsCross);
