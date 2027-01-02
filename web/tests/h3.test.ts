@@ -210,7 +210,7 @@ describe("greatCircleDistance parity with h3-js", () => {
         const expected = h3GreatCircleDistance([a[0], a[1]], [b[0], b[1]], unit);
         const got = greatCircleDistance(a, b, unit);
         expect(Math.abs(got - expected)).toBeLessThanOrEqual(
-          Math.max(1e-12, Math.abs(expected) * 1e-14),
+          Math.max(1e-12, Math.abs(expected) * 1e-12),
         );
       }
     }

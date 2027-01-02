@@ -144,6 +144,7 @@ describe("isochrone replies", () => {
       vi.unstubAllGlobals();
       client.dispose();
       port2.close();
+      resetHexRegistryForTests();
       restoreH3TestFallbackForTests();
     }
   });
