@@ -11,10 +11,14 @@ import maplibregl, { type Map as MapLibreMap } from "maplibre-gl";
 import Pbf from "pbf";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  buildHexProperties,
+  createLazyHexProperties,
   getHexColourKeys,
   HEX_COLOUR_KEYS,
+  type BuildHexPropertiesOptions,
   type HexFeatureProperties,
 } from "../src/map/hexLayer";
+import type { HexCommuteCell } from "../src/worker/types";
 import { HexShapes } from "../src/map/hexShapes";
 import {
   FIT_LINE_PROTOCOL,
@@ -634,5 +638,411 @@ describe("HexShapes", () => {
       [A]: colours(latest[0]!),
       [B]: colours(latest[1]!),
     });
+  });
+
+  it("matches eager feature-state updates and lookups when fed lazy hex properties", () => {
+    const pool = gridDisk(A, 3).sort();
+    const mkCell = (
+      h3Index: string,
+      p90Mins: number | null,
+      rent: number,
+      crime: number,
+    ): HexCommuteCell => ({
+      h3Index,
+      scheduledMins: p90Mins === null ? null : Math.max(0, p90Mins - 6),
+      p50Mins: p90Mins === null ? null : Math.max(0, p90Mins - 3),
+      p90Mins,
+      medianRentGbp: rent,
+      medianRent1BedGbp: rent,
+      medianPriceKGbp: 450,
+      crimeRatePer1k: crime,
+      nearestStationName: "Station",
+      nearestStationMins: 4,
+    });
+    // First load a subset (simulating rail-only), then append remaining hexes
+    // out of sorted H3 order (simulating buses arriving), then pass a fresh
+    // sorted cells array (simulating workplace/day switch).
+    const railCells = pool
+      .filter((_, i) => i % 2 === 0)
+      .map((h3, i) => mkCell(h3, 20 + (i % 50), 1400 + i * 20, 40 + i));
+    const allCells = pool.map((h3, i) =>
+      mkCell(h3, i % 7 === 0 ? null : 20 + (i % 50), 1400 + i * 20, 40 + i),
+    );
+    const nextDayCells = pool.map((h3, i) =>
+      mkCell(h3, i % 7 === 0 ? null : 25 + (i % 45), 1400 + i * 20, 40 + i),
+    );
+
+    const baseOpts: BuildHexPropertiesOptions = {
+      mode: "p90",
+      maxCutoffMins: 60,
+      maxRentGbp: 4000,
+    };
+
+    shapes.update(createLazyHexProperties(railCells, baseOpts), false);
+    shapes.update(createLazyHexProperties(allCells, baseOpts), false);
+    setFeatureState.mockClear();
+
+    // Slider tick on the exact same cells reference: only changed fits update.
+    const sliderOpts: BuildHexPropertiesOptions = {
+      ...baseOpts,
+      maxCutoffMins: 40,
+    };
+    shapes.update(createLazyHexProperties(allCells, sliderOpts), true);
+    const expectedAfterSlider = buildHexProperties(allCells, sliderOpts);
+    for (const hex of expectedAfterSlider) {
+      expect(shapes.get(hex.h3Index)).toEqual(hex);
+      expect(drawn()[hex.h3Index]).toEqual({
+        activeMins: hex.activeMins,
+        fits: hex.fits,
+      });
+    }
+    expect(
+      setFeatureState.mock.calls.every(
+        ([, state]) => Object.keys(state).join(",") === "fits",
+      ),
+    ).toBe(true);
+
+    // Workplace/day switch with a fresh cells array in the same sorted order.
+    shapes.update(createLazyHexProperties(nextDayCells, sliderOpts), true);
+    const expectedNextDay = buildHexProperties(nextDayCells, sliderOpts);
+    for (const hex of expectedNextDay) {
+      expect(shapes.get(hex.h3Index)).toEqual(hex);
+      expect(drawn()[hex.h3Index]).toEqual({
+        activeMins: hex.activeMins,
+        fits: hex.fits,
+      });
+    }
+
+    // Switch to aspect overlay, then back to commute, verifying lazy aspect diff.
+    shapes.setColourKeys(getHexColourKeys("quiet"));
+    const aspectOpts: BuildHexPropertiesOptions = {
+      ...sliderOpts,
+      readAspect: (h3) => (h3 === A ? -1 : 55),
+    };
+    shapes.update(createLazyHexProperties(nextDayCells, aspectOpts), true);
+    expect(drawn()[A]).toMatchObject({ aspect: -1 });
+    expect(drawn()[pool.find((h) => h !== A)!]).toMatchObject({ aspect: 55 });
+
+    // Restore after context loss replays latest values from the lazy source.
+    values.clear();
+    shapes.restore();
+    expect(drawn()[A]).toMatchObject({ aspect: -1 });
+  });
+
+  it("clears and restores disappeared hexes from lazy sources in commute and non-commute overlays", () => {
+    const cells: HexCommuteCell[] = [
+      {
+        h3Index: A,
+        scheduledMins: 20,
+        p50Mins: 23,
+        p90Mins: 28,
+        medianRentGbp: 1900,
+        medianRent1BedGbp: 1600,
+        medianPriceKGbp: 450,
+        crimeRatePer1k: 45,
+        nearestStationName: "Station A",
+        nearestStationMins: 4,
+      },
+      {
+        h3Index: B,
+        scheduledMins: 32,
+        p50Mins: 36,
+        p90Mins: 44,
+        medianRentGbp: 2100,
+        medianRent1BedGbp: 1850,
+        medianPriceKGbp: 500,
+        crimeRatePer1k: 72,
+        nearestStationName: "Station B",
+        nearestStationMins: 5,
+      },
+      {
+        h3Index: C,
+        scheduledMins: null,
+        p50Mins: null,
+        p90Mins: null,
+        medianRentGbp: 1700,
+        medianRent1BedGbp: 1450,
+        medianPriceKGbp: 410,
+        crimeRatePer1k: 95,
+        nearestStationName: "Station C",
+        nearestStationMins: 6,
+      },
+    ];
+    const opts: BuildHexPropertiesOptions = {
+      mode: "p90",
+      maxCutoffMins: 40,
+      maxRentGbp: 4000,
+      maxCrimePer1k: 80,
+      hasCrime: true,
+    };
+    const expectedAll = buildHexProperties(cells, opts);
+
+    // Commute overlay: shrink [A, B, C] -> [A], then restore [A, B, C].
+    shapes.update(createLazyHexProperties(cells, opts), true);
+    for (const hex of expectedAll) {
+      expect(drawn()[hex.h3Index]).toEqual({
+        activeMins: hex.activeMins,
+        fits: hex.fits,
+      });
+    }
+
+    setFeatureState.mockClear();
+    shapes.update(createLazyHexProperties([cells[0]!], opts), true);
+    expect(setFeatureState.mock.calls).toEqual([
+      [
+        { source: "areas", sourceLayer: "hexes", id: 1 },
+        { activeMins: null, fits: null },
+      ],
+      [
+        { source: "areas", sourceLayer: "hexes", id: 2 },
+        { activeMins: null, fits: null },
+      ],
+    ]);
+    expect(drawn()[B]).toEqual({ activeMins: null, fits: null });
+    expect(drawn()[C]).toEqual({ activeMins: null, fits: null });
+    expect(shapes.get(B)).toBeUndefined();
+    expect(shapes.get(C)).toBeUndefined();
+
+    setFeatureState.mockClear();
+    shapes.update(createLazyHexProperties(cells, opts), true);
+    expect(setFeatureState.mock.calls).toEqual([
+      [
+        { source: "areas", sourceLayer: "hexes", id: 1 },
+        {
+          activeMins: expectedAll[1]!.activeMins,
+          fits: expectedAll[1]!.fits,
+        },
+      ],
+      [
+        { source: "areas", sourceLayer: "hexes", id: 2 },
+        {
+          activeMins: expectedAll[2]!.activeMins,
+          fits: expectedAll[2]!.fits,
+        },
+      ],
+    ]);
+    for (const hex of expectedAll) {
+      expect(drawn()[hex.h3Index]).toEqual({
+        activeMins: hex.activeMins,
+        fits: hex.fits,
+      });
+    }
+
+    // Non-commute overlay ("crime"): shrink [A, B, C] -> [A], then restore.
+    shapes.setColourKeys(getHexColourKeys("crime"));
+    for (const hex of expectedAll) {
+      expect(drawn()[hex.h3Index]).toEqual({
+        activeMins: hex.activeMins,
+        fits: hex.fits,
+        crimeRatePer1k: hex.crimeRatePer1k,
+      });
+    }
+
+    setFeatureState.mockClear();
+    shapes.update(createLazyHexProperties([cells[0]!], opts), true);
+    expect(setFeatureState.mock.calls).toEqual([
+      [
+        { source: "areas", sourceLayer: "hexes", id: 1 },
+        { activeMins: null, fits: null, crimeRatePer1k: null },
+      ],
+      [
+        { source: "areas", sourceLayer: "hexes", id: 2 },
+        { activeMins: null, fits: null, crimeRatePer1k: null },
+      ],
+    ]);
+    expect(drawn()[B]).toEqual({
+      activeMins: null,
+      fits: null,
+      crimeRatePer1k: null,
+    });
+    expect(drawn()[C]).toEqual({
+      activeMins: null,
+      fits: null,
+      crimeRatePer1k: null,
+    });
+    expect(shapes.get(B)).toBeUndefined();
+
+    setFeatureState.mockClear();
+    shapes.update(createLazyHexProperties(cells, opts), true);
+    expect(setFeatureState.mock.calls).toEqual([
+      [
+        { source: "areas", sourceLayer: "hexes", id: 1 },
+        {
+          activeMins: expectedAll[1]!.activeMins,
+          fits: expectedAll[1]!.fits,
+          crimeRatePer1k: expectedAll[1]!.crimeRatePer1k,
+        },
+      ],
+      [
+        { source: "areas", sourceLayer: "hexes", id: 2 },
+        {
+          activeMins: expectedAll[2]!.activeMins,
+          fits: expectedAll[2]!.fits,
+          crimeRatePer1k: expectedAll[2]!.crimeRatePer1k,
+        },
+      ],
+    ]);
+    for (const hex of expectedAll) {
+      expect(drawn()[hex.h3Index]).toEqual({
+        activeMins: hex.activeMins,
+        fits: hex.fits,
+        crimeRatePer1k: hex.crimeRatePer1k,
+      });
+    }
+  });
+
+  it("matches buildHexProperties across rent, total, crime, and fragility overlays on lazy sources", () => {
+    const D = gridDisk(A, 1).find((h) => h !== A && h !== B && h !== C)!;
+    const cells: HexCommuteCell[] = [
+      {
+        h3Index: A,
+        scheduledMins: 20,
+        p50Mins: 24,
+        p90Mins: 32,
+        medianRentGbp: 2200,
+        medianRent1BedGbp: 1600,
+        medianRent2BedGbp: 2100,
+        medianRent3BedGbp: 2800,
+        medianPriceKGbp: 480,
+        crimeRatePer1k: 45,
+        nearestStationName: "Station A",
+        nearestStationMins: 4,
+      },
+      {
+        h3Index: B,
+        scheduledMins: 35,
+        p50Mins: 35,
+        p90Mins: 30,
+        medianRentGbp: 1900,
+        medianRent1BedGbp: 1500,
+        medianPriceKGbp: 430,
+        nearestStationName: "Station B",
+        nearestStationMins: 5,
+      },
+      {
+        h3Index: C,
+        scheduledMins: null,
+        p50Mins: 40,
+        p90Mins: 48,
+        medianRentGbp: 0,
+        medianRent1BedGbp: 0,
+        medianPriceKGbp: 390,
+        crimeRatePer1k: 95,
+        nearestStationName: "Station C",
+        nearestStationMins: 6,
+      },
+      {
+        h3Index: D,
+        scheduledMins: 25,
+        p50Mins: 28,
+        p90Mins: null,
+        medianRentGbp: 2500,
+        medianRent1BedGbp: 1800,
+        medianRent2BedGbp: 2400,
+        medianPriceKGbp: 520,
+        crimeRatePer1k: 0,
+        nearestStationName: "Station D",
+        nearestStationMins: 3,
+      },
+    ];
+
+    const expectOverlayParity = (
+      overlay: "rent" | "total" | "crime" | "fragility",
+      opts: BuildHexPropertiesOptions,
+      isOutlined: boolean,
+    ) => {
+      const keys = getHexColourKeys(overlay);
+      shapes.setColourKeys(keys);
+      shapes.update(createLazyHexProperties(cells, opts), isOutlined);
+      const eager = buildHexProperties(cells, opts);
+      for (const hex of eager) {
+        expect(shapes.get(hex.h3Index)).toEqual(hex);
+        const state = drawn()[hex.h3Index]!;
+        const actual = Object.fromEntries(keys.map((key) => [key, state[key]]));
+        const expected = Object.fromEntries(keys.map((key) => [key, hex[key]]));
+        expect(actual).toEqual(expected);
+      }
+    };
+
+    // Rent overlay across bedroom bands, including missing band rent.
+    expectOverlayParity(
+      "rent",
+      {
+        mode: "p90",
+        maxCutoffMins: 45,
+        maxRentGbp: 1700,
+        rentBedrooms: "1bed",
+      },
+      true,
+    );
+    expectOverlayParity(
+      "rent",
+      {
+        mode: "p90",
+        maxCutoffMins: 45,
+        maxRentGbp: 2200,
+        rentBedrooms: "2bed",
+      },
+      false,
+    );
+    expectOverlayParity(
+      "rent",
+      {
+        mode: "p90",
+        maxCutoffMins: 45,
+        maxRentGbp: 4000,
+        rentBedrooms: "all",
+      },
+      false,
+    );
+
+    // Total overlay with absent areaTotals (-1) and present map (value or 0).
+    expectOverlayParity(
+      "total",
+      {
+        mode: "p90",
+        maxCutoffMins: 45,
+        maxRentGbp: 4000,
+        areaTotals: null,
+      },
+      false,
+    );
+    expectOverlayParity(
+      "total",
+      {
+        mode: "p90",
+        maxCutoffMins: 45,
+        maxRentGbp: 4000,
+        areaTotals: new Map([
+          [A, 2350],
+          [C, 0],
+        ]),
+      },
+      true,
+    );
+
+    // Crime overlay with defined, undefined, and zero crimeRatePer1k.
+    expectOverlayParity(
+      "crime",
+      {
+        mode: "p90",
+        maxCutoffMins: 50,
+        maxRentGbp: 4000,
+        maxCrimePer1k: 80,
+        hasCrime: true,
+      },
+      true,
+    );
+
+    // Fragility overlay covering positive spread, clamped 0, and null inputs.
+    expectOverlayParity(
+      "fragility",
+      {
+        mode: "p90",
+        maxCutoffMins: 50,
+        maxRentGbp: 4000,
+      },
+      false,
+    );
   });
 });

@@ -1,9 +1,21 @@
 import { cellToBoundary } from "h3-js";
 import maplibregl, { type Map as MapLibreMap } from "maplibre-gl";
 import {
+  DEFAULT_RENT_BEDROOM_BAND,
+  getModeMinutes,
+  getRentForBand,
+  type HexCommuteCell,
+  type ReliabilityMode,
+  type RentBedroomBand,
+} from "../worker/types";
+import {
+  buildHexProperty,
   getHexColourKeys,
+  getHexPropertiesSource,
+  MAX_RENT_UNCAPPED_GBP,
   type HexColourKey,
   type HexFeatureProperties,
+  type HexPropertiesSource,
 } from "./hexLayer";
 import {
   FIT_LINE_PROTOCOL,
@@ -24,6 +36,84 @@ function sameIds(a: Uint32Array, b: Uint32Array): boolean {
   return true;
 }
 
+function sameIdsPrefix(
+  a: Uint32Array,
+  b: Uint32Array,
+  bLength: number,
+): boolean {
+  if (a.length !== bLength) return false;
+  for (let i = 0; i < bLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function growFloat64(prev: Float64Array, nextCap: number) {
+  const next = new Float64Array(nextCap);
+  next.set(prev);
+  next.fill(Number.NaN, prev.length);
+  return next;
+}
+
+function growInt8(prev: Int8Array, nextCap: number) {
+  const next = new Int8Array(nextCap);
+  next.set(prev);
+  return next;
+}
+
+function growUint32(prev: Uint32Array, nextCap: number) {
+  const next = new Uint32Array(nextCap);
+  next.set(prev);
+  return next;
+}
+
+function growInt32(prev: Int32Array, nextCap: number) {
+  const next = new Int32Array(nextCap);
+  next.set(prev);
+  return next;
+}
+
+function computeCellFits(
+  cell: HexCommuteCell,
+  active: number | null,
+  maxCutoffMins: number,
+  maxRentGbp: number,
+  rentBedrooms: RentBedroomBand,
+  uncappedRent: boolean,
+  maxCrime: number | null,
+  allowedAreas: ReadonlySet<string> | null,
+): boolean {
+  if (active === null || active > maxCutoffMins) return false;
+  if (!uncappedRent) {
+    const rent = getRentForBand(cell, rentBedrooms);
+    if (rent <= 0 || rent > maxRentGbp) return false;
+  }
+  if (maxCrime !== null) {
+    const rate = cell.crimeRatePer1k ?? 0;
+    if (!Number.isFinite(rate) || rate <= 0 || rate > maxCrime) return false;
+  }
+  return allowedAreas === null || allowedAreas.has(cell.h3Index);
+}
+
+function resolveFitParams(source: HexPropertiesSource) {
+  const { options } = source;
+  const maxCrime =
+    (options.hasCrime ?? true) &&
+    options.maxCrimePer1k !== null &&
+    options.maxCrimePer1k !== undefined
+      ? options.maxCrimePer1k
+      : null;
+  return {
+    mode: options.mode,
+    maxCutoffMins: options.maxCutoffMins,
+    maxRentGbp: options.maxRentGbp,
+    rentBedrooms: options.rentBedrooms ?? DEFAULT_RENT_BEDROOM_BAND,
+    uncappedRent: options.maxRentGbp >= MAX_RENT_UNCAPPED_GBP,
+    maxCrime,
+    allowedAreas: options.allowedAreas ?? null,
+  };
+}
+
 /**
  * Keep every hexagon's shape on the map, and send only the values that change.
  *
@@ -39,15 +129,36 @@ export class HexShapes {
   private readonly h3ById: string[] = [];
   /** Count the areas whose shapes the map has, as a load can fail. */
   private loaded = 0;
-  private shown: ReadonlyMap<string, HexFeatureProperties> = new Map();
+  /** Latest lazy cell source, or null when update received plain hexes. */
+  private currentSource: HexPropertiesSource | null = null;
+  /** Latest plain hex list, or null when update received a lazy cell source. */
+  private currentHexes: readonly HexFeatureProperties[] | null = null;
+  /** Previous cells array reference, reused to skip ID lookup on slider ticks. */
+  private lastCells: readonly HexCommuteCell[] | null = null;
+  /** Monotonic generation marking which feature IDs are currently shown. */
+  private shownGeneration = 0;
+  private shownGenById = new Uint32Array(0);
+  private shownPosById = new Int32Array(0);
+  /** Feature ID for each index in the current cells/hexes list. */
+  private activeIds = new Uint32Array(0);
+  /** Reusable scratch buffers for fit-line IDs and per-cell fits flags. */
+  private outlineScratch = new Uint32Array(0);
+  private fitsScratch = new Uint8Array(0);
   /**
-   * What the map last received for each area, of the figures its colours
-   * read. The figures no colour reads are left out, which is what 'unchanged'
-   * means below: unchanged among the ones the colours look at.
+   * Last feature-state values sent to MapLibre, stored in flat typed arrays
+   * indexed by integer feature ID. NaN encodes null for numbers; sentFits
+   * encodes 0 = null, 1 = false, 2 = true.
    */
-  private sent = new Map<string, Partial<Record<HexColourKey, unknown>>>();
+  private sentActiveMins = new Float64Array(0);
+  private sentFits = new Int8Array(0);
+  private sentFragilityMins = new Float64Array(0);
+  private sentMedianRentGbp = new Float64Array(0);
+  private sentTotalGbp = new Float64Array(0);
+  private sentCrimeRatePer1k = new Float64Array(0);
+  private sentAspect = new Float64Array(0);
   /** The figures that the colours on the map read. */
   private colourKeys: readonly HexColourKey[] = getHexColourKeys("commute");
+  private isDefaultCommuteKeys = true;
   private readonly worker = new HexTileWorker();
   /** The numbers of the areas to draw a line round. */
   private outlined = new Uint32Array(0);
@@ -72,18 +183,35 @@ export class HexShapes {
 
   /** Return an area's figures, or undefined if the map does not show it. */
   get(h3Index: unknown): HexFeatureProperties | undefined {
-    return this.shown.get(h3Index as string);
+    if (typeof h3Index !== "string") return undefined;
+    const id = this.ids.get(h3Index);
+    return id === undefined ? undefined : this.getById(id);
   }
 
   /** Return an area's figures by its numeric vector tile feature ID. */
   getById(id: number): HexFeatureProperties | undefined {
-    const h3Index = this.h3ById[id];
-    return h3Index === undefined ? undefined : this.shown.get(h3Index);
+    if (
+      id < 0 ||
+      id >= this.h3ById.length ||
+      this.shownGenById[id] !== this.shownGeneration
+    ) {
+      return undefined;
+    }
+    const pos = this.shownPosById[id]!;
+    if (this.currentSource) {
+      return buildHexProperty(
+        this.currentSource.cells[pos]!,
+        this.currentSource.options,
+      );
+    }
+    return this.currentHexes?.[pos];
   }
 
   /** Return the closed [lng, lat] boundary ring for a shown area, if any. */
   getBoundary(h3Index: unknown): [number, number][] | undefined {
-    if (typeof h3Index !== "string" || !this.shown.has(h3Index)) {
+    if (typeof h3Index !== "string") return undefined;
+    const id = this.ids.get(h3Index);
+    if (id === undefined || this.shownGenById[id] !== this.shownGeneration) {
       return undefined;
     }
     return cellToBoundary(h3Index, true) as [number, number][];
@@ -94,34 +222,66 @@ export class HexShapes {
    * line round those that fit the limits if asked to.
    */
   update(hexes: readonly HexFeatureProperties[], isOutlined = false): void {
-    for (const { h3Index } of hexes) {
-      if (!this.ids.has(h3Index)) {
-        this.ids.set(h3Index, this.h3ById.length);
-        this.h3ById.push(h3Index);
+    const source = getHexPropertiesSource(hexes);
+    this.currentSource = source ?? null;
+    this.currentHexes = source ? null : hexes;
+
+    const length = source ? source.cells.length : hexes.length;
+    const reuseCellIds = source !== undefined && source.cells === this.lastCells;
+
+    if (!reuseCellIds) {
+      this.lastCells = source ? source.cells : null;
+      this.shownGeneration = (this.shownGeneration + 1) >>> 0;
+      if (this.shownGeneration === 0) {
+        this.shownGenById.fill(0);
+        this.shownGeneration = 1;
+      }
+      this.ensureActiveCapacity(length);
+      const gen = this.shownGeneration;
+      const items: readonly { readonly h3Index: string }[] = source
+        ? source.cells
+        : hexes;
+      const { h3ById, activeIds } = this;
+      for (let i = 0; i < length; i++) {
+        const h3Index = items[i]!.h3Index;
+        // Reuse the feature ID from the same slot of the previous snapshot so
+        // workplace and day switches avoid 32k Map lookups even after bus hexes
+        // were appended to h3ById out of sorted H3 order.
+        const prevId = activeIds[i]!;
+        const id =
+          prevId < h3ById.length && h3ById[prevId] === h3Index
+            ? prevId
+            : this.assignId(h3Index);
+        activeIds[i] = id;
+        this.shownGenById[id] = gen;
+        this.shownPosById[id] = i;
       }
     }
-    let nextOutlined: Uint32Array<ArrayBuffer>;
-    if (isOutlined) {
-      let fitCount = 0;
-      for (let i = 0; i < hexes.length; i++) {
-        if (hexes[i]!.fits) fitCount++;
+
+    let useFitsScratch = false;
+    let fitCount = 0;
+    if (isOutlined && length > 0) {
+      if (source) {
+        fitCount = this.fillSourceOutline(source);
+        useFitsScratch = true;
+      } else {
+        for (let i = 0; i < length; i++) {
+          if (hexes[i]!.fits) {
+            this.outlineScratch[fitCount++] = this.activeIds[i]!;
+          }
+        }
       }
-      nextOutlined = new Uint32Array(fitCount);
-      let k = 0;
-      for (let i = 0; i < hexes.length; i++) {
-        const hex = hexes[i]!;
-        if (hex.fits) nextOutlined[k++] = this.ids.get(hex.h3Index)!;
-      }
-    } else {
-      nextOutlined = new Uint32Array(0);
     }
-    if (!sameIds(this.outlined, nextOutlined)) {
-      this.outlined = nextOutlined;
+    if (!sameIdsPrefix(this.outlined, this.outlineScratch, fitCount)) {
+      this.outlined =
+        fitCount === 0
+          ? new Uint32Array(0)
+          : this.outlineScratch.slice(0, fitCount);
       this.lineDirty = true;
     }
-    this.shown = new Map(hexes.map((hex) => [hex.h3Index, hex]));
+
     this.loadShapes();
-    this.sendChanges();
+    this.sendChanges(useFitsScratch);
     if (this.lineDirty) this.syncOutline();
   }
 
@@ -138,9 +298,11 @@ export class HexShapes {
       return;
     }
     this.colourKeys = keys;
+    this.isDefaultCommuteKeys =
+      keys.length === 2 && keys[0] === "activeMins" && keys[1] === "fits";
     // The map takes no values before it has the source, which is fine: the
     // next update sends everything it has taken since.
-    if (this.map.getSource(this.sourceId)) this.sendChanges();
+    if (this.map.getSource(this.sourceId)) this.sendChanges(false);
   }
 
   /**
@@ -150,12 +312,96 @@ export class HexShapes {
    */
   restore(): void {
     this.loadShapes();
-    this.sent = new Map();
-    this.sendChanges();
+    this.clearSent();
+    this.sendChanges(false);
     if (this.outlined.length > 0 || this.lineDirty) {
       this.lineDirty = true;
       this.syncOutline();
     }
+  }
+
+  private ensureIdCapacity(minCap: number): void {
+    if (minCap <= this.shownGenById.length) return;
+    let nextCap = Math.max(64, this.shownGenById.length);
+    while (nextCap < minCap) nextCap *= 2;
+    this.shownGenById = growUint32(this.shownGenById, nextCap);
+    this.shownPosById = growInt32(this.shownPosById, nextCap);
+    this.sentActiveMins = growFloat64(this.sentActiveMins, nextCap);
+    this.sentFits = growInt8(this.sentFits, nextCap);
+    this.sentFragilityMins = growFloat64(this.sentFragilityMins, nextCap);
+    this.sentMedianRentGbp = growFloat64(this.sentMedianRentGbp, nextCap);
+    this.sentTotalGbp = growFloat64(this.sentTotalGbp, nextCap);
+    this.sentCrimeRatePer1k = growFloat64(this.sentCrimeRatePer1k, nextCap);
+    this.sentAspect = growFloat64(this.sentAspect, nextCap);
+  }
+
+  private ensureActiveCapacity(minCap: number): void {
+    if (minCap <= this.activeIds.length) return;
+    let nextCap = Math.max(64, this.activeIds.length);
+    while (nextCap < minCap) nextCap *= 2;
+    this.activeIds = growUint32(this.activeIds, nextCap);
+    this.outlineScratch = new Uint32Array(nextCap);
+    this.fitsScratch = new Uint8Array(nextCap);
+  }
+
+  private assignId(h3Index: string): number {
+    let id = this.ids.get(h3Index);
+    if (id === undefined) {
+      id = this.h3ById.length;
+      this.ids.set(h3Index, id);
+      this.h3ById.push(h3Index);
+      this.ensureIdCapacity(id + 1);
+    }
+    return id;
+  }
+
+  private clearSent(): void {
+    const count = this.h3ById.length;
+    this.sentActiveMins.fill(Number.NaN, 0, count);
+    this.sentFits.fill(0, 0, count);
+    this.sentFragilityMins.fill(Number.NaN, 0, count);
+    this.sentMedianRentGbp.fill(Number.NaN, 0, count);
+    this.sentTotalGbp.fill(Number.NaN, 0, count);
+    this.sentCrimeRatePer1k.fill(Number.NaN, 0, count);
+    this.sentAspect.fill(Number.NaN, 0, count);
+  }
+
+  /**
+   * Compute fits for every cell in a lazy source once, populating both the
+   * outline scratch buffer and fitsScratch for sendChanges to reuse.
+   */
+  private fillSourceOutline(source: HexPropertiesSource): number {
+    const { cells } = source;
+    const {
+      mode,
+      maxCutoffMins,
+      maxRentGbp,
+      rentBedrooms,
+      uncappedRent,
+      maxCrime,
+      allowedAreas,
+    } = resolveFitParams(source);
+    let fitCount = 0;
+
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i]!;
+      const active = getModeMinutes(cell, mode);
+      const fits = computeCellFits(
+        cell,
+        active,
+        maxCutoffMins,
+        maxRentGbp,
+        rentBedrooms,
+        uncappedRent,
+        maxCrime,
+        allowedAreas,
+      );
+      this.fitsScratch[i] = fits ? 1 : 0;
+      if (fits) {
+        this.outlineScratch[fitCount++] = this.activeIds[i]!;
+      }
+    }
+    return fitCount;
   }
 
   private loadShapes(): void {
@@ -247,21 +493,173 @@ export class HexShapes {
   }
 
   /** Send the figures the colours read, where the map has not got them yet. */
-  private sendChanges(): void {
-    for (const [h3Index, id] of this.ids) {
-      const is = this.shown.get(h3Index);
-      const was = this.sent.get(h3Index);
+  private sendChanges(useFitsScratch: boolean): void {
+    if (this.h3ById.length === 0) return;
+    if (this.currentSource && this.isDefaultCommuteKeys) {
+      this.sendCommuteSourceChanges(this.currentSource, useFitsScratch);
+      return;
+    }
+    if (this.currentSource) {
+      this.sendGeneralSourceChanges(this.currentSource, useFitsScratch);
+      return;
+    }
+    this.sendPlainHexChanges();
+  }
+
+  /**
+   * Fast path for the default commute overlay on lazy cells: reads only
+   * activeMins and fits against flat typed arrays with zero allocations for
+   * unchanged cells.
+   */
+  private sendCommuteSourceChanges(
+    source: HexPropertiesSource,
+    useFitsScratch: boolean,
+  ): void {
+    const { cells } = source;
+    const {
+      mode,
+      maxCutoffMins,
+      maxRentGbp,
+      rentBedrooms,
+      uncappedRent,
+      maxCrime,
+      allowedAreas,
+    } = resolveFitParams(source);
+    const totalIds = this.h3ById.length;
+    const gen = this.shownGeneration;
+    const {
+      shownGenById,
+      shownPosById,
+      sentActiveMins,
+      sentFits,
+      fitsScratch,
+      sourceId,
+      map,
+    } = this;
+
+    for (let id = 0; id < totalIds; id++) {
+      if (shownGenById[id] !== gen) {
+        const activeChanged = !Number.isNaN(sentActiveMins[id]!);
+        const fitsChanged = sentFits[id] !== 0;
+        if (!activeChanged && !fitsChanged) continue;
+        const update: Partial<Record<HexColourKey, unknown>> = {};
+        if (activeChanged) {
+          sentActiveMins[id] = Number.NaN;
+          update.activeMins = null;
+        }
+        if (fitsChanged) {
+          sentFits[id] = 0;
+          update.fits = null;
+        }
+        map.setFeatureState(
+          { source: sourceId, sourceLayer: HEX_TILE_LAYER, id },
+          update,
+        );
+        continue;
+      }
+
+      const pos = shownPosById[id]!;
+      const cell = cells[pos]!;
+      const active = getModeMinutes(cell, mode);
+      const nextActive = active ?? -1;
+      const nextFits = useFitsScratch
+        ? fitsScratch[pos] === 1
+        : computeCellFits(
+            cell,
+            active,
+            maxCutoffMins,
+            maxRentGbp,
+            rentBedrooms,
+            uncappedRent,
+            maxCrime,
+            allowedAreas,
+          );
+      const nextFitsCode = nextFits ? 2 : 1;
+      const activeChanged = sentActiveMins[id] !== nextActive;
+      const fitsChanged = sentFits[id] !== nextFitsCode;
+      if (!activeChanged && !fitsChanged) continue;
+
+      const update: Partial<Record<HexColourKey, unknown>> = {};
+      if (activeChanged) {
+        sentActiveMins[id] = nextActive;
+        update.activeMins = nextActive;
+      }
+      if (fitsChanged) {
+        sentFits[id] = nextFitsCode;
+        update.fits = nextFits;
+      }
+      map.setFeatureState(
+        { source: sourceId, sourceLayer: HEX_TILE_LAYER, id },
+        update,
+      );
+    }
+  }
+
+  /** Diff arbitrary colour keys directly from a lazy cell source. */
+  private sendGeneralSourceChanges(
+    source: HexPropertiesSource,
+    useFitsScratch: boolean,
+  ): void {
+    const { cells, options } = source;
+    const { areaTotals, readAspect } = options;
+    const {
+      mode,
+      maxCutoffMins,
+      maxRentGbp,
+      rentBedrooms,
+      uncappedRent,
+      maxCrime,
+      allowedAreas,
+    } = resolveFitParams(source);
+    const totalIds = this.h3ById.length;
+    const gen = this.shownGeneration;
+    const keys = this.colourKeys;
+
+    for (let id = 0; id < totalIds; id++) {
+      const shown = this.shownGenById[id] === gen;
+      const pos = shown ? this.shownPosById[id]! : -1;
+      const cell = shown ? cells[pos]! : undefined;
       let update: Partial<Record<HexColourKey, unknown>> | undefined;
-      for (const key of this.colourKeys) {
-        const next = is?.[key];
+
+      for (let k = 0; k < keys.length; k++) {
+        const key = keys[k]!;
+        if (key === "fits") {
+          const next = cell
+            ? useFitsScratch
+              ? this.fitsScratch[pos] === 1
+              : computeCellFits(
+                  cell,
+                  getModeMinutes(cell, mode),
+                  maxCutoffMins,
+                  maxRentGbp,
+                  rentBedrooms,
+                  uncappedRent,
+                  maxCrime,
+                  allowedAreas,
+                )
+            : null;
+          const code = next === null ? 0 : next ? 2 : 1;
+          if (this.sentFits[id] !== code) {
+            this.sentFits[id] = code;
+            (update ??= {}).fits = next;
+          }
+          continue;
+        }
+        const next = cell
+          ? readSourceNumericKey(
+              cell,
+              key,
+              mode,
+              rentBedrooms,
+              areaTotals,
+              readAspect,
+            )
+          : null;
         // Keep a missing figure until the overlay supplies it again.
-        if (is && next === undefined) continue;
-        if ((was?.[key] ?? null) !== (next ?? null))
-          (update ??= {})[key] = next ?? null;
+        if (cell && next === undefined) continue;
+        update = this.diffNumeric(id, key, next ?? null, update);
       }
       if (!update) continue;
-      // Retain inactive keys without mutating earlier MapLibre updates.
-      this.sent.set(h3Index, Object.assign(was ?? {}, update));
       // Blank old values instead of removing them, because MapLibre drops a
       // zero or false that is set soon after a removal.
       this.map.setFeatureState(
@@ -269,5 +667,113 @@ export class HexShapes {
         update,
       );
     }
+  }
+
+  /** Diff colour keys when update received plain HexFeatureProperties objects. */
+  private sendPlainHexChanges(): void {
+    const hexes = this.currentHexes;
+    const totalIds = this.h3ById.length;
+    const gen = this.shownGeneration;
+    const keys = this.colourKeys;
+
+    for (let id = 0; id < totalIds; id++) {
+      const is =
+        hexes && this.shownGenById[id] === gen
+          ? hexes[this.shownPosById[id]!]
+          : undefined;
+      let update: Partial<Record<HexColourKey, unknown>> | undefined;
+
+      for (let k = 0; k < keys.length; k++) {
+        const key = keys[k]!;
+        const next = is?.[key];
+        // Keep a missing figure until the overlay supplies it again.
+        if (is && next === undefined) continue;
+        if (key === "fits") {
+          const val = (next ?? null) as boolean | null;
+          const code = val === null ? 0 : val ? 2 : 1;
+          if (this.sentFits[id] !== code) {
+            this.sentFits[id] = code;
+            (update ??= {}).fits = val;
+          }
+          continue;
+        }
+        update = this.diffNumeric(
+          id,
+          key,
+          (next ?? null) as number | null,
+          update,
+        );
+      }
+      if (!update) continue;
+      // Blank old values instead of removing them, because MapLibre drops a
+      // zero or false that is set soon after a removal.
+      this.map.setFeatureState(
+        { source: this.sourceId, sourceLayer: HEX_TILE_LAYER, id },
+        update,
+      );
+    }
+  }
+
+  private diffNumeric(
+    id: number,
+    key: Exclude<HexColourKey, "fits">,
+    val: number | null,
+    update: Partial<Record<HexColourKey, unknown>> | undefined,
+  ): Partial<Record<HexColourKey, unknown>> | undefined {
+    const sent = this.getNumericSent(key);
+    const was = sent[id]!;
+    if (val === null) {
+      if (!Number.isNaN(was)) {
+        sent[id] = Number.NaN;
+        (update ??= {})[key] = null;
+      }
+    } else if (was !== val) {
+      sent[id] = val;
+      (update ??= {})[key] = val;
+    }
+    return update;
+  }
+
+  private getNumericSent(key: Exclude<HexColourKey, "fits">): Float64Array {
+    switch (key) {
+      case "activeMins":
+        return this.sentActiveMins;
+      case "fragilityMins":
+        return this.sentFragilityMins;
+      case "medianRentGbp":
+        return this.sentMedianRentGbp;
+      case "totalGbp":
+        return this.sentTotalGbp;
+      case "crimeRatePer1k":
+        return this.sentCrimeRatePer1k;
+      case "aspect":
+        return this.sentAspect;
+    }
+  }
+}
+
+function readSourceNumericKey(
+  cell: HexCommuteCell,
+  key: Exclude<HexColourKey, "fits">,
+  mode: ReliabilityMode,
+  rentBedrooms: RentBedroomBand,
+  areaTotals: ReadonlyMap<string, number> | null | undefined,
+  readAspect: ((h3Index: string) => number) | undefined,
+): number | undefined {
+  switch (key) {
+    case "activeMins":
+      return getModeMinutes(cell, mode) ?? -1;
+    case "medianRentGbp":
+      return getRentForBand(cell, rentBedrooms);
+    case "totalGbp":
+      return areaTotals ? (areaTotals.get(cell.h3Index) ?? 0) : -1;
+    case "crimeRatePer1k":
+      return cell.crimeRatePer1k ?? 0;
+    case "fragilityMins":
+      return cell.scheduledMins !== null && cell.p90Mins !== null
+        ? Math.max(0, cell.p90Mins - cell.scheduledMins)
+        : -1;
+    case "aspect":
+      return readAspect?.(cell.h3Index);
   }
 }
