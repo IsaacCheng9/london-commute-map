@@ -14,7 +14,15 @@ import osmium
 from h3.api import basic_int as h3_int
 
 from commute_etl.roads import NO_PUBLIC_ACCESS
-from commute_etl.walks import is_walkable_way
+from commute_etl.thames import (
+    EAST_BOUND_LON,
+    THAMES_CROSSINGS,
+    WEST_BOUND_LON,
+    is_south_of_thames,
+    south_bank_polygon,
+    thames_lat_bounds,
+)
+from commute_etl.walks import haversine_m, is_walkable_way
 
 # 15 minutes at the speed and detour assumed for every other nearby place.
 GREEN_RADIUS_M = 900.0
@@ -239,6 +247,7 @@ def green_space_shares(osm_path: Path, cells: Iterable[int]) -> list[int | None]
         )
     water.fill_sea(coastlines)
     # Combine whole rows at once, as numbers whose bytes are the points.
+    num_rows, num_cols = size
     green = []
     for rows in zip(
         *(layer.rows for layer in (parks, wild, beside_path, closed, water)),
@@ -246,24 +255,161 @@ def green_space_shares(osm_path: Path, cells: Iterable[int]) -> list[int | None]
     ):
         park, wood, path, shut, wet = (int.from_bytes(row) for row in rows)
         open_land = (park | (wood & path)) & ~(shut | wet)
-        green.append(open_land.to_bytes(len(rows[0])))
+        green.append(open_land.to_bytes(num_cols))
 
-    shares: list[int | None] = []
+    min_t_lat, max_t_lat = thames_lat_bounds()
+    north = south + num_rows * lat_step
+    east = west + num_cols * lon_step
+    overlaps_thames = not (
+        north < min_t_lat
+        or south > max_t_lat
+        or east < WEST_BOUND_LON
+        or west > EAST_BOUND_LON
+    )
+    if not overlaps_thames:
+        shares: list[int | None] = []
+        for lat, lon in centres:
+            middle_row, middle_col = (lat - south) / lat_step, (lon - west) / lon_step
+            # Lines of longitude are closer together further north.
+            squash = middle_cos / math.cos(math.radians(lat))
+            points = green_points = water_points = streets = 0
+            for row in range(
+                math.ceil(middle_row - _RADIUS_STEPS),
+                math.floor(middle_row + _RADIUS_STEPS) + 1,
+            ):
+                half = math.sqrt(_RADIUS_STEPS**2 - (row - middle_row) ** 2) * squash
+                start = math.ceil(middle_col - half)
+                end = math.floor(middle_col + half) + 1
+                points += end - start
+                green_points += green[row].count(1, start, end)
+                water_points += water.rows[row].count(1, start, end)
+                streets += mapped.rows[row].count(1, start, end)
+            land = points - water_points
+            shares.append(
+                round(100 * green_points / land) if streets and land else None
+            )
+        return shares
+
+    # Rasterise the River Thames south bank once so opposite-bank green space
+    # is only counted where reachable within GREEN_RADIUS_M via a crossing.
+    south_bank = _Layer(*size)
+    south_bank.fill(
+        [
+            [
+                ((p_lat - south) / lat_step, (p_lon - west) / lon_step)
+                for p_lat, p_lon in south_bank_polygon()
+            ]
+        ]
+    )
+    one_mask = int.from_bytes(b"\1" * num_cols)
+    north_green: list[bytes] = []
+    north_land: list[bytes] = []
+    north_streets: list[bytes] = []
+    south_green: list[bytes] = []
+    south_land: list[bytes] = []
+    south_streets: list[bytes] = []
+    for g_row, w_row, m_row, sb_row in zip(
+        green, water.rows, mapped.rows, south_bank.rows, strict=True
+    ):
+        g_bits = int.from_bytes(g_row)
+        dry_bits = one_mask & ~int.from_bytes(w_row)
+        m_bits = int.from_bytes(m_row)
+        s_bits = int.from_bytes(sb_row)
+        n_bits = one_mask ^ s_bits
+        north_green.append((g_bits & n_bits).to_bytes(num_cols))
+        north_land.append((dry_bits & n_bits).to_bytes(num_cols))
+        north_streets.append((m_bits & n_bits).to_bytes(num_cols))
+        south_green.append((g_bits & s_bits).to_bytes(num_cols))
+        south_land.append((dry_bits & s_bits).to_bytes(num_cols))
+        south_streets.append((m_bits & s_bits).to_bytes(num_cols))
+
+    crossing_grid = tuple(
+        (
+            c.lat,
+            c.lon,
+            c.overhead_m,
+            (c.lat - south) / lat_step,
+            (c.lon - west) / lon_step,
+        )
+        for c in THAMES_CROSSINGS
+    )
+    crossing_lat_pad = GREEN_RADIUS_M / _METRES_PER_DEGREE + 0.001
+    crossing_lon_pad = crossing_lat_pad / middle_cos + 0.001
+
+    shares = []
     for lat, lon in centres:
         middle_row, middle_col = (lat - south) / lat_step, (lon - west) / lon_step
         # Lines of longitude are closer together further north.
         squash = middle_cos / math.cos(math.radians(lat))
-        points = green_points = water_points = streets = 0
+        if is_south_of_thames(lat, lon):
+            same_green, same_land, same_streets = (
+                south_green,
+                south_land,
+                south_streets,
+            )
+            opp_green, opp_land, opp_streets = north_green, north_land, north_streets
+        else:
+            same_green, same_land, same_streets = (
+                north_green,
+                north_land,
+                north_streets,
+            )
+            opp_green, opp_land, opp_streets = south_green, south_land, south_streets
+
+        green_points = land_points = streets = 0
         for row in range(
             math.ceil(middle_row - _RADIUS_STEPS),
             math.floor(middle_row + _RADIUS_STEPS) + 1,
         ):
             half = math.sqrt(_RADIUS_STEPS**2 - (row - middle_row) ** 2) * squash
-            start, end = math.ceil(middle_col - half), math.floor(middle_col + half) + 1
-            points += end - start
-            green_points += green[row].count(1, start, end)
-            water_points += water.rows[row].count(1, start, end)
-            streets += mapped.rows[row].count(1, start, end)
-        land = points - water_points
-        shares.append(round(100 * green_points / land) if streets and land else None)
+            start = math.ceil(middle_col - half)
+            end = math.floor(middle_col + half) + 1
+            green_points += same_green[row].count(1, start, end)
+            land_points += same_land[row].count(1, start, end)
+            streets += same_streets[row].count(1, start, end)
+
+        nearby_crossings: list[tuple[float, float, float]] = []
+        for c_lat, c_lon, overhead_m, c_row, c_col in crossing_grid:
+            if (
+                abs(c_lat - lat) > crossing_lat_pad
+                or abs(c_lon - lon) > crossing_lon_pad
+            ):
+                continue
+            rem_m = GREEN_RADIUS_M - (haversine_m(lat, lon, c_lat, c_lon) + overhead_m)
+            if rem_m > 0.0:
+                nearby_crossings.append((c_row, c_col, rem_m / _STEP_M))
+
+        if nearby_crossings:
+            row_spans: dict[int, list[tuple[int, int]]] = {}
+            for c_row, c_col, rem_steps in nearby_crossings:
+                for row in range(
+                    max(0, math.ceil(c_row - rem_steps)),
+                    min(num_rows, math.floor(c_row + rem_steps) + 1),
+                ):
+                    half = (
+                        math.sqrt(max(0.0, rem_steps**2 - (row - c_row) ** 2)) * squash
+                    )
+                    start = max(0, math.ceil(c_col - half))
+                    end = min(num_cols, math.floor(c_col + half) + 1)
+                    if start < end:
+                        row_spans.setdefault(row, []).append((start, end))
+            for row, spans in row_spans.items():
+                spans.sort()
+                cur_s, cur_e = spans[0]
+                for s, e in spans[1:]:
+                    if s <= cur_e:
+                        if e > cur_e:
+                            cur_e = e
+                    else:
+                        green_points += opp_green[row].count(1, cur_s, cur_e)
+                        land_points += opp_land[row].count(1, cur_s, cur_e)
+                        streets += opp_streets[row].count(1, cur_s, cur_e)
+                        cur_s, cur_e = s, e
+                green_points += opp_green[row].count(1, cur_s, cur_e)
+                land_points += opp_land[row].count(1, cur_s, cur_e)
+                streets += opp_streets[row].count(1, cur_s, cur_e)
+
+        shares.append(
+            round(100 * green_points / land_points) if streets and land_points else None
+        )
     return shares
