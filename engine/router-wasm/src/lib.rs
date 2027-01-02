@@ -20,7 +20,7 @@ use router_core::monte_carlo::{
 };
 use router_core::raptor::{
     DEFAULT_MAX_ROUNDS, QueryError, QueryMode, RaptorQuery, RaptorResult, UNREACHABLE,
-    list_journeys, run_raptor_first_arrival,
+    list_journeys, run_raptor, run_raptor_first_arrival,
 };
 use router_core::snapshot::{
     DelayTable, MAX_STOP_TIME_MINS, MAX_WALK_MINS, RentTable, Timetable, WalkTable,
@@ -71,7 +71,7 @@ struct Access<'a> {
 
 /// Everything the time from each station depends on. Leave out how people reach
 /// a station, so changing that needs no new search.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SearchKey {
     target_stop_id: u16,
     mode: u8,
@@ -111,6 +111,68 @@ const MAX_DELAYED_SEARCHES: usize = 10;
 
 /// The journeys planned from every station, and how long they take.
 type SearchResult = (RaptorResult, MonteCarloStationResult);
+
+/// Cached output of a station search.
+///
+/// Quick searches (`num_draws == 0`) store only per-station scheduled
+/// durations, since P50 and P90 equal scheduled and quick isochrone queries
+/// never read `RaptorResult`.
+enum CachedSearch {
+    Quick(Vec<u16>),
+    Full(Box<SearchResult>),
+}
+
+/// Build station times for a zero-draw search where P50 and P90 equal
+/// scheduled durations.
+fn quick_station_result(durations: &[u16], seed: u64) -> MonteCarloStationResult {
+    MonteCarloStationResult {
+        scheduled_mins: durations.to_vec(),
+        p50_mins: durations.to_vec(),
+        p90_mins: durations.to_vec(),
+        num_draws: 0,
+        seed,
+    }
+}
+
+/// Project scheduled-only station times onto hexes by the best of `ways`,
+/// matching `project_monte_carlo_by_ways` when P50 and P90 equal scheduled.
+///
+/// Expects ways without a saving threshold (`min_saving_mins == 0`) before
+/// ways with one, matching `ACCESS_MODES`.
+fn project_scheduled_by_ways(
+    scheduled_mins: &[u16],
+    ways: &[AccessWay<'_>],
+    num_hexes: usize,
+) -> MonteCarloHexResult {
+    let split = ways
+        .iter()
+        .position(|way| way.min_saving_mins > 0)
+        .unwrap_or(ways.len());
+    let (base_ways, threshold_ways) = ways.split_at(split);
+    debug_assert!(
+        threshold_ways.iter().all(|way| way.min_saving_mins > 0),
+        "ways with min_saving_mins == 0 must precede threshold ways"
+    );
+    let mut times = if base_ways.is_empty() {
+        vec![UNREACHABLE; num_hexes]
+    } else {
+        project_to_hexes_by_ways(scheduled_mins, base_ways, num_hexes)
+    };
+    for &way in threshold_ways {
+        let projected = project_to_hexes_by_ways(scheduled_mins, &[way], num_hexes);
+        for (slot, mins) in times.iter_mut().zip(projected) {
+            if slot.saturating_sub(mins) >= way.min_saving_mins {
+                *slot = mins;
+            }
+        }
+    }
+    MonteCarloHexResult {
+        p50_mins: times.clone(),
+        p90_mins: times.clone(),
+        scheduled_mins: times,
+        num_hexes,
+    }
+}
 
 /// Convert an optional limit on changes into RAPTOR rounds, one per ride.
 ///
@@ -160,7 +222,7 @@ pub struct WasmRouter {
     /// Areas of searched workplaces, which are numbered after the last stop.
     workplaces: RefCell<Vec<(u64, Targets)>>,
     /// Recent searches, with the latest used last.
-    searches: RefCell<Vec<(SearchKey, Rc<SearchResult>)>>,
+    searches: RefCell<Vec<(SearchKey, Rc<CachedSearch>)>>,
 }
 
 impl WasmRouter {
@@ -203,35 +265,45 @@ impl WasmRouter {
         known.map_or_else(|| (vec![id], Vec::new()), |(_, targets)| targets.clone())
     }
 
+    fn evict_if_full(kept: &mut Vec<(SearchKey, Rc<CachedSearch>)>) {
+        if kept.len() == MAX_KEPT_SEARCHES {
+            let is_delayed = |(key, _): &(SearchKey, _)| key.num_draws > 0;
+            let delayed = kept.iter().filter(|search| is_delayed(search)).count();
+            let drop_delayed = delayed >= MAX_DELAYED_SEARCHES;
+            let oldest = kept
+                .iter()
+                .position(|search| is_delayed(search) == drop_delayed);
+            kept.remove(oldest.unwrap_or(0));
+        }
+    }
+
     /// Find the time from every station, unless a recent search did. To make
     /// room, drop the oldest quick search without delays, as it is soon redone.
     /// Once many have delays, drop the oldest of those, so that trying several
     /// times of day leaves the quick ones ready.
-    fn search(&self, key: SearchKey) -> Result<Rc<SearchResult>, String> {
+    fn search(&self, key: SearchKey) -> Result<Rc<CachedSearch>, String> {
         let mut kept = self.searches.borrow_mut();
         let entry = if let Some(found) = kept.iter().position(|(other, _)| *other == key) {
             kept.remove(found)
         } else {
             let targets = self.targets(key.target_stop_id);
             let query = key.query(&targets)?;
-            let result = plan_and_simulate(
-                &self.timetable,
-                &self.delays,
-                &query,
-                key.num_draws,
-                key.seed,
-            )
-            .map_err(|e| e.to_string())?;
-            if kept.len() == MAX_KEPT_SEARCHES {
-                let is_delayed = |(key, _): &(SearchKey, _)| key.num_draws > 0;
-                let delayed = kept.iter().filter(|search| is_delayed(search)).count();
-                let drop_delayed = delayed >= MAX_DELAYED_SEARCHES;
-                let oldest = kept
-                    .iter()
-                    .position(|search| is_delayed(search) == drop_delayed);
-                kept.remove(oldest.unwrap_or(0));
-            }
-            (key, Rc::new(result))
+            let cached = if key.num_draws == 0 {
+                let plan = run_raptor(&self.timetable, &query).map_err(|e| e.to_string())?;
+                CachedSearch::Quick(plan.durations)
+            } else {
+                let result = plan_and_simulate(
+                    &self.timetable,
+                    &self.delays,
+                    &query,
+                    key.num_draws,
+                    key.seed,
+                )
+                .map_err(|e| e.to_string())?;
+                CachedSearch::Full(Box::new(result))
+            };
+            Self::evict_if_full(&mut kept);
+            (key, Rc::new(cached))
         };
         let result = Rc::clone(&entry.1);
         kept.push(entry);
@@ -360,13 +432,15 @@ impl WasmRouter {
             seed,
             max_changes,
         })?;
-        let (_, times) = search.as_ref();
-
-        Ok(project_monte_carlo_by_ways(
-            times,
-            &access.ways,
-            access.hex_h3_indices.len(),
-        ))
+        let num_hexes = access.hex_h3_indices.len();
+        Ok(match search.as_ref() {
+            CachedSearch::Quick(scheduled_mins) => {
+                project_scheduled_by_ways(scheduled_mins, &access.ways, num_hexes)
+            }
+            CachedSearch::Full(full) => {
+                project_monte_carlo_by_ways(&full.1, &access.ways, num_hexes)
+            }
+        })
     }
 
     /// Run a dual-pin couple overlap query (`max(pin_a, pin_b)` per hex) with
@@ -426,7 +500,7 @@ impl WasmRouter {
         max_access_mins: u8,
         max_changes: Option<u8>,
     ) -> Result<HexExplanation, String> {
-        let search = self.search(SearchKey {
+        let key = SearchKey {
             target_stop_id,
             mode,
             time_mins,
@@ -434,8 +508,43 @@ impl WasmRouter {
             num_draws,
             seed,
             max_changes,
-        })?;
-        self.explain_search(hex_index, access_mode, max_access_mins, &search, None)
+        };
+        self.explain_key(key, hex_index, access_mode, max_access_mins, None)
+    }
+
+    /// Explain a single hex by its quickest journey from a station outside
+    /// `left_out`, choosing by `view` (`0` scheduled, `1` P50, `2` P90).
+    pub fn compute_hex_explanation_by_other_station(
+        &self,
+        hex_index: u32,
+        target_stop_id: u16,
+        mode: u8,
+        time_mins: u16,
+        window_mask: u8,
+        num_draws: u16,
+        seed: u64,
+        access_mode: u8,
+        max_access_mins: u8,
+        max_changes: Option<u8>,
+        left_out: &[u16],
+        view: u8,
+    ) -> Result<HexExplanation, String> {
+        let key = SearchKey {
+            target_stop_id,
+            mode,
+            time_mins,
+            window_mask,
+            num_draws,
+            seed,
+            max_changes,
+        };
+        self.explain_key(
+            key,
+            hex_index,
+            access_mode,
+            max_access_mins,
+            Some((left_out, view)),
+        )
     }
 
     /// Explain a single hex by the timetable, as if no trips ran on
@@ -458,9 +567,57 @@ impl WasmRouter {
             ..build_query(&targets, mode, time_mins, window_mask, max_changes)?
         };
         // Don't keep this search, as the map must never use it.
-        let search = plan_and_simulate(&self.timetable, &self.delays, &query, 0, 0)
-            .map_err(|e| e.to_string())?;
-        self.explain_search(hex_index, access_mode, max_access_mins, &search, None)
+        let plan = run_raptor(&self.timetable, &query).map_err(|e| e.to_string())?;
+        let times = quick_station_result(&plan.durations, 0);
+        self.explain_search(hex_index, access_mode, max_access_mins, &plan, &times, None)
+    }
+
+    /// Explain a single hex for `key`, recomputing the scheduled plan on demand
+    /// when `num_draws == 0` so quick cache entries stay compact.
+    fn explain_key(
+        &self,
+        key: SearchKey,
+        hex_index: u32,
+        access_mode: u8,
+        max_access_mins: u8,
+        other: Option<(&[u16], u8)>,
+    ) -> Result<HexExplanation, String> {
+        if key.num_draws == 0 {
+            let targets = self.targets(key.target_stop_id);
+            let query = key.query(&targets)?;
+            let plan = run_raptor(&self.timetable, &query).map_err(|e| e.to_string())?;
+            {
+                let mut kept = self.searches.borrow_mut();
+                let entry = if let Some(found) = kept.iter().position(|(other, _)| *other == key) {
+                    kept.remove(found)
+                } else {
+                    Self::evict_if_full(&mut kept);
+                    (key, Rc::new(CachedSearch::Quick(plan.durations.clone())))
+                };
+                kept.push(entry);
+            }
+            let times = quick_station_result(&plan.durations, key.seed);
+            return self.explain_search(
+                hex_index,
+                access_mode,
+                max_access_mins,
+                &plan,
+                &times,
+                other,
+            );
+        }
+        let search = self.search(key)?;
+        let CachedSearch::Full(full) = search.as_ref() else {
+            unreachable!("searches with num_draws > 0 always cache full results");
+        };
+        self.explain_search(
+            hex_index,
+            access_mode,
+            max_access_mins,
+            &full.0,
+            &full.1,
+            other,
+        )
     }
 
     /// Explain a single hex from a search. With `other`, leave out some
@@ -470,7 +627,8 @@ impl WasmRouter {
         hex_index: u32,
         access_mode: u8,
         max_access_mins: u8,
-        (plan, times): &SearchResult,
+        plan: &RaptorResult,
+        times: &MonteCarloStationResult,
         other: Option<(&[u16], u8)>,
     ) -> Result<HexExplanation, String> {
         let access = self.resolve_access(access_mode, max_access_mins)?;
@@ -969,21 +1127,21 @@ impl WasmRouter {
         left_out: &[u16],
         view: u8,
     ) -> Result<JsValue, JsValue> {
-        let key = SearchKey {
-            target_stop_id,
-            mode,
-            time_mins,
-            window_mask,
-            num_draws,
-            seed,
-            max_changes,
-        };
-        let other = Some((left_out, view));
         let result = self
-            .search(key)
-            .and_then(|found| {
-                self.explain_search(hex_index, access_mode, max_access_mins, &found, other)
-            })
+            .compute_hex_explanation_by_other_station(
+                hex_index,
+                target_stop_id,
+                mode,
+                time_mins,
+                window_mask,
+                num_draws,
+                seed,
+                access_mode,
+                max_access_mins,
+                max_changes,
+                left_out,
+                view,
+            )
             .map_err(|err| JsValue::from_str(&err))?;
         let serializer =
             serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);
@@ -1157,7 +1315,7 @@ mod tests {
         WINDOW_WEEKDAY_PM, WalkTable,
     };
 
-    use super::{MAX_DELAYED_SEARCHES, MAX_KEPT_SEARCHES, SearchKey, WasmRouter};
+    use super::{CachedSearch, MAX_DELAYED_SEARCHES, MAX_KEPT_SEARCHES, SearchKey, WasmRouter};
 
     #[test]
     fn kept_searches_match_fresh_ones() {
@@ -2479,46 +2637,57 @@ mod tests {
                 .load_drives_slice(&drives.to_bytes().unwrap())
                 .unwrap();
             let (stop, window) = (stops[2], WINDOW_WEEKDAY_AM);
-            let times = router
-                .compute_isochrone_with_access(stop, mode, 540, window, 5, 42, 3, 20, None)
-                .unwrap();
             let routes = router
                 .compute_hex_routes_with_access(stop, mode, 540, window, 3, 20, None)
                 .unwrap();
-            let on_foot = router
-                .compute_isochrone_with_access(stop, mode, 540, window, 5, 42, 0, 30, None)
-                .unwrap();
-            // Drive to save 10 minutes, but not 9, or with no route on foot. Keep
-            // to that on every kind of day, however late the walkers' trains are.
-            for (hex, (way, mins, total, leaves)) in [
-                ("drive", 12, 42, [488, 550]),
-                ("walk", 13, 51, [473, 556]),
-                ("walk", 10, 48, [476, 556]),
-                ("drive", 20, 50, [480, 550]),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let id = hex as u32;
-                let exp = router
-                    .compute_hex_explanation_with_access(
-                        id, stop, mode, 540, window, 5, 42, 3, 20, None,
+            for num_draws in [0, 5] {
+                let times = router
+                    .compute_isochrone_with_access(
+                        stop, mode, 540, window, num_draws, 42, 3, 20, None,
                     )
                     .unwrap();
-                let shown = (exp.access_mode.as_deref(), exp.walk_mins);
-                assert_eq!(shown, (Some(way), Some(mins)), "{mode} {hex}");
-                assert_eq!(exp.departure_mins, Some(leaves[usize::from(mode)]));
-                assert_eq!(routes.hex_ways[hex], u8::from(way == "drive"));
-                assert_eq!(routes.routes[usize::from(routes.hex_routes[hex])], exp.legs);
-                let late = match way {
-                    "walk" => [on_foot.p50_mins[hex], on_foot.p90_mins[hex]],
-                    _ => [total; 2],
-                };
-                assert_eq!(late[1] > total + 10, way == "walk");
-                let expected = [total, late[0], late[1]];
-                let map = [&times.scheduled_mins, &times.p50_mins, &times.p90_mins];
-                assert_eq!(map.map(|mins| mins[hex]), expected, "{mode} {hex}");
-                assert_eq!([exp.scheduled_mins, exp.p50_mins, exp.p90_mins], expected);
+                let on_foot = router
+                    .compute_isochrone_with_access(
+                        stop, mode, 540, window, num_draws, 42, 0, 30, None,
+                    )
+                    .unwrap();
+                // Drive to save 10 minutes, but not 9, or with no route on foot. Keep
+                // to that on every kind of day, however late the walkers' trains are.
+                for (hex, (way, mins, total, leaves)) in [
+                    ("drive", 12, 42, [488, 550]),
+                    ("walk", 13, 51, [473, 556]),
+                    ("walk", 10, 48, [476, 556]),
+                    ("drive", 20, 50, [480, 550]),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let id = hex as u32;
+                    let exp = router
+                        .compute_hex_explanation_with_access(
+                            id, stop, mode, 540, window, num_draws, 42, 3, 20, None,
+                        )
+                        .unwrap();
+                    let shown = (exp.access_mode.as_deref(), exp.walk_mins);
+                    assert_eq!(shown, (Some(way), Some(mins)), "{mode} {num_draws} {hex}");
+                    assert_eq!(exp.departure_mins, Some(leaves[usize::from(mode)]));
+                    assert_eq!(routes.hex_ways[hex], u8::from(way == "drive"));
+                    assert_eq!(routes.routes[usize::from(routes.hex_routes[hex])], exp.legs);
+                    let late = match (num_draws, way) {
+                        (0, _) => [total; 2],
+                        (_, "walk") => [on_foot.p50_mins[hex], on_foot.p90_mins[hex]],
+                        _ => [total; 2],
+                    };
+                    assert_eq!(late[1] > total + 10, num_draws > 0 && way == "walk");
+                    let expected = [total, late[0], late[1]];
+                    let map = [&times.scheduled_mins, &times.p50_mins, &times.p90_mins];
+                    assert_eq!(
+                        map.map(|mins| mins[hex]),
+                        expected,
+                        "{mode} {num_draws} {hex}"
+                    );
+                    assert_eq!([exp.scheduled_mins, exp.p50_mins, exp.p90_mins], expected);
+                }
             }
 
             // Any mix is the best of its ways alone, by the same rule.
@@ -2526,10 +2695,10 @@ mod tests {
             router
                 .load_cycles_slice(&cycles.to_bytes().unwrap())
                 .unwrap();
-            let map = |access, limit| {
+            let map = |access, limit, num_draws| {
                 let times = router
                     .compute_isochrone_with_access(
-                        stop, mode, 540, window, 5, 42, access, limit, None,
+                        stop, mode, 540, window, num_draws, 42, access, limit, None,
                     )
                     .unwrap();
                 let hexes = router.compute_hex_h3_indices_for_access(access).unwrap();
@@ -2537,55 +2706,60 @@ mod tests {
                 let entry = |(hex, id)| (id, [0, 1, 2].map(|day: usize| times[day][hex]));
                 hexes.into_iter().enumerate().map(entry).collect::<Vec<_>>()
             };
-            for (access, singles) in [
-                (2, vec![(0, "walk"), (1, "cycle")]),
-                (3, vec![(0, "walk"), (4, "drive")]),
-                (4, vec![(4, "drive")]),
-                (5, vec![(1, "cycle"), (4, "drive")]),
-                (6, vec![(0, "walk"), (1, "cycle"), (4, "drive")]),
-            ] {
-                for limit in [5, 12, 20] {
-                    let alone = singles.iter().map(|&(way, _)| map(way, limit));
-                    let alone: Vec<_> = alone.collect();
-                    let routes = router
-                        .compute_hex_routes_with_access(
-                            stop, mode, 540, window, access, limit, None,
-                        )
-                        .unwrap();
-                    for (hex, (id, times)) in map(access, limit).into_iter().enumerate() {
-                        let mut best = [UNREACHABLE; 3];
-                        let mut best_way = None;
-                        for (&(_, name), found) in singles.iter().zip(&alone) {
-                            let Some((_, new)) = found.iter().find(|(other, _)| *other == id)
-                            else {
-                                continue;
-                            };
-                            let saves = best[0].saturating_sub(new[0]);
-                            if saves >= if name == "drive" { 10 } else { 1 } {
-                                best_way = Some(name);
-                                if name == "drive" {
-                                    best = *new;
-                                }
-                            }
-                            if name != "drive" {
-                                best = [0, 1, 2].map(|day| best[day].min(new[day]));
-                            }
-                        }
-                        let context = format!("{mode} {access} {limit} {id}");
-                        assert_eq!(times, best, "{context}");
-                        let exp = router
-                            .compute_hex_explanation_with_access(
-                                hex as u32, stop, mode, 540, window, 5, 42, access, limit, None,
+            for num_draws in [0, 5] {
+                for (access, singles) in [
+                    (2, vec![(0, "walk"), (1, "cycle")]),
+                    (3, vec![(0, "walk"), (4, "drive")]),
+                    (4, vec![(4, "drive")]),
+                    (5, vec![(1, "cycle"), (4, "drive")]),
+                    (6, vec![(0, "walk"), (1, "cycle"), (4, "drive")]),
+                ] {
+                    for limit in [5, 12, 20] {
+                        let alone = singles.iter().map(|&(way, _)| map(way, limit, num_draws));
+                        let alone: Vec<_> = alone.collect();
+                        let routes = router
+                            .compute_hex_routes_with_access(
+                                stop, mode, 540, window, access, limit, None,
                             )
                             .unwrap();
-                        let shown = [exp.scheduled_mins, exp.p50_mins, exp.p90_mins];
-                        assert_eq!(shown, best, "{context}");
-                        assert_eq!(exp.access_mode.as_deref(), best_way, "{context}");
-                        let route = routes.hex_routes[hex];
-                        assert_eq!(route == NO_ROUTE, best_way.is_none(), "{context}");
-                        if best_way.is_some() {
-                            let way = usize::from(routes.hex_ways[hex]);
-                            assert_eq!(Some(singles[way].1), best_way, "{context}");
+                        for (hex, (id, times)) in
+                            map(access, limit, num_draws).into_iter().enumerate()
+                        {
+                            let mut best = [UNREACHABLE; 3];
+                            let mut best_way = None;
+                            for (&(_, name), found) in singles.iter().zip(&alone) {
+                                let Some((_, new)) = found.iter().find(|(other, _)| *other == id)
+                                else {
+                                    continue;
+                                };
+                                let saves = best[0].saturating_sub(new[0]);
+                                if saves >= if name == "drive" { 10 } else { 1 } {
+                                    best_way = Some(name);
+                                    if name == "drive" {
+                                        best = *new;
+                                    }
+                                }
+                                if name != "drive" {
+                                    best = [0, 1, 2].map(|day| best[day].min(new[day]));
+                                }
+                            }
+                            let context = format!("{mode} {num_draws} {access} {limit} {id}");
+                            assert_eq!(times, best, "{context}");
+                            let exp = router
+                                .compute_hex_explanation_with_access(
+                                    hex as u32, stop, mode, 540, window, num_draws, 42, access,
+                                    limit, None,
+                                )
+                                .unwrap();
+                            let shown = [exp.scheduled_mins, exp.p50_mins, exp.p90_mins];
+                            assert_eq!(shown, best, "{context}");
+                            assert_eq!(exp.access_mode.as_deref(), best_way, "{context}");
+                            let route = routes.hex_routes[hex];
+                            assert_eq!(route == NO_ROUTE, best_way.is_none(), "{context}");
+                            if best_way.is_some() {
+                                let way = usize::from(routes.hex_ways[hex]);
+                                assert_eq!(Some(singles[way].1), best_way, "{context}");
+                            }
                         }
                     }
                 }
@@ -2862,5 +3036,547 @@ mod tests {
             river_exp.dominant_risk.as_ref().map(|r| r.mode),
             Some(TransitMode::RiverBus)
         );
+    }
+
+    #[test]
+    fn compact_quick_cache_matches_fresh_across_endpoints() {
+        let fx = build_london_validation_fixture();
+        let timetable_bytes = fx.timetable.to_bytes().unwrap();
+        let delays_bytes = fx.delays.to_bytes().unwrap();
+        let walks_bytes = fx.walks.to_bytes().unwrap();
+        let rents_bytes = fx.rents.to_bytes().unwrap();
+
+        let hat_stop = usize::from(fx.journeys[0].origin_stop);
+        let hat_hex = fx.walks.hex_h3_indices[fx.journeys[0].origin_hex_index];
+        let alt_stop = usize::from(fx.journeys[1].origin_stop);
+        let alt_hex = fx.walks.hex_h3_indices[fx.journeys[1].origin_hex_index];
+        let outer_hex = fx.walks.hex_h3_indices.iter().copied().max().unwrap() + 1;
+
+        let build_table = |edges_by_stop: &[(usize, &[(u16, u8)])], hexes: Vec<u64>| {
+            let num_stops = fx.timetable.num_stops();
+            let mut offsets = Vec::with_capacity(num_stops + 1);
+            let mut edge_hex_ids = Vec::new();
+            let mut edge_walk_mins = Vec::new();
+            offsets.push(0u32);
+            for stop in 0..num_stops {
+                if let Some((_, edges)) = edges_by_stop.iter().find(|&&(s, _)| s == stop) {
+                    let mut sorted = edges.to_vec();
+                    sorted.sort_unstable_by_key(|&(id, _)| id);
+                    for (id, mins) in sorted {
+                        edge_hex_ids.push(id);
+                        edge_walk_mins.push(mins);
+                    }
+                }
+                offsets.push(edge_hex_ids.len() as u32);
+            }
+            WalkTable {
+                flags: 0,
+                hex_h3_indices: hexes,
+                station_edge_offsets: offsets,
+                edge_hex_ids,
+                edge_walk_mins,
+            }
+            .to_bytes()
+            .unwrap()
+        };
+
+        let mut extra_hexes = vec![hat_hex, alt_hex, outer_hex];
+        extra_hexes.sort_unstable();
+        let hat_id = extra_hexes.binary_search(&hat_hex).unwrap() as u16;
+        let alt_id = extra_hexes.binary_search(&alt_hex).unwrap() as u16;
+        let outer_id = extra_hexes.binary_search(&outer_hex).unwrap() as u16;
+        let cycles_bytes = build_table(
+            &[
+                (hat_stop, &[(hat_id, 2), (outer_id, 8)]),
+                (alt_stop, &[(alt_id, 3)]),
+            ],
+            extra_hexes.clone(),
+        );
+        let drives_bytes = build_table(
+            &[
+                (hat_stop, &[(hat_id, 1), (outer_id, 4)]),
+                (alt_stop, &[(alt_id, 2)]),
+            ],
+            extra_hexes,
+        );
+
+        let load = || {
+            let mut router = WasmRouter::from_snapshot_slices(
+                &timetable_bytes,
+                &delays_bytes,
+                &walks_bytes,
+                &rents_bytes,
+            )
+            .unwrap();
+            router.load_cycles_slice(&cycles_bytes).unwrap();
+            router.load_drives_slice(&drives_bytes).unwrap();
+            router
+        };
+
+        let router = load();
+        let [kgx, pad] = [0, 8].map(|i| fx.journeys[i].destination_stop);
+
+        // Verify all access modes (including Drive saving threshold), directions,
+        // max_changes, and both num_draws == 0 and num_draws > 0.
+        for num_draws in [0u16, 20u16] {
+            for (mode, time) in [(0u8, 540u16), (1u8, 480u16)] {
+                for max_changes in [None, Some(0)] {
+                    let oracle_router = load();
+                    let oracle_targets = oracle_router.targets(kgx);
+                    let oracle_query = super::build_query(
+                        &oracle_targets,
+                        mode,
+                        time,
+                        WINDOW_WEEKDAY_AM,
+                        max_changes,
+                    )
+                    .unwrap();
+                    let (oracle_plan, oracle_mc) = router_core::monte_carlo::plan_and_simulate(
+                        &oracle_router.timetable,
+                        &oracle_router.delays,
+                        &oracle_query,
+                        num_draws,
+                        42,
+                    )
+                    .unwrap();
+
+                    for access_mode in 0u8..=6u8 {
+                        for max_access in [4u8, 20u8] {
+                            let oracle_access = oracle_router
+                                .resolve_access(access_mode, max_access)
+                                .unwrap();
+                            let cached_iso = router
+                                .compute_isochrone_with_access(
+                                    kgx,
+                                    mode,
+                                    time,
+                                    WINDOW_WEEKDAY_AM,
+                                    num_draws,
+                                    42,
+                                    access_mode,
+                                    max_access,
+                                    max_changes,
+                                )
+                                .unwrap();
+                            // Compare against both a fresh router and the direct MC oracle.
+                            let fresh = load();
+                            let fresh_iso = fresh
+                                .compute_isochrone_with_access(
+                                    kgx,
+                                    mode,
+                                    time,
+                                    WINDOW_WEEKDAY_AM,
+                                    num_draws,
+                                    42,
+                                    access_mode,
+                                    max_access,
+                                    max_changes,
+                                )
+                                .unwrap();
+                            assert_eq!(cached_iso, fresh_iso);
+                            let ref_iso = router_core::monte_carlo::project_monte_carlo_by_ways(
+                                &oracle_mc,
+                                &oracle_access.ways,
+                                oracle_access.hex_h3_indices.len(),
+                            );
+                            assert_eq!(cached_iso, ref_iso);
+
+                            let cached_dual = router
+                                .compute_dual_isochrone_with_access(
+                                    kgx,
+                                    pad,
+                                    mode,
+                                    time,
+                                    WINDOW_WEEKDAY_AM,
+                                    num_draws,
+                                    42,
+                                    access_mode,
+                                    max_access,
+                                    max_changes,
+                                )
+                                .unwrap();
+                            let fresh_dual = load()
+                                .compute_dual_isochrone_with_access(
+                                    kgx,
+                                    pad,
+                                    mode,
+                                    time,
+                                    WINDOW_WEEKDAY_AM,
+                                    num_draws,
+                                    42,
+                                    access_mode,
+                                    max_access,
+                                    max_changes,
+                                )
+                                .unwrap();
+                            assert_eq!(cached_dual, fresh_dual);
+
+                            let hex_count =
+                                router.compute_num_hexes_for_access(access_mode).unwrap();
+                            for hex in [0u32, (hex_count - 1) as u32] {
+                                let hex_idx = hex as usize;
+                                // Explain after quick/full cache entry is already present.
+                                let cached_exp = router
+                                    .compute_hex_explanation_with_access(
+                                        hex,
+                                        kgx,
+                                        mode,
+                                        time,
+                                        WINDOW_WEEKDAY_AM,
+                                        num_draws,
+                                        42,
+                                        access_mode,
+                                        max_access,
+                                        max_changes,
+                                    )
+                                    .unwrap();
+                                let fresh_exp = load()
+                                    .compute_hex_explanation_with_access(
+                                        hex,
+                                        kgx,
+                                        mode,
+                                        time,
+                                        WINDOW_WEEKDAY_AM,
+                                        num_draws,
+                                        42,
+                                        access_mode,
+                                        max_access,
+                                        max_changes,
+                                    )
+                                    .unwrap();
+                                assert_eq!(cached_exp, fresh_exp);
+                                let ref_exp = router_core::monte_carlo::explain_hex_by_ways(
+                                    hex_idx,
+                                    oracle_access.hex_h3_indices[hex_idx],
+                                    &oracle_router.timetable,
+                                    &oracle_router.delays,
+                                    &oracle_access.ways,
+                                    Some(&oracle_router.rents),
+                                    &oracle_plan,
+                                    &oracle_mc,
+                                    None,
+                                );
+                                assert_eq!(cached_exp, ref_exp);
+
+                                for view in 0u8..=2u8 {
+                                    let left_out = [fx.journeys[0].origin_stop];
+                                    let cached_other = router
+                                        .compute_hex_explanation_by_other_station(
+                                            hex,
+                                            kgx,
+                                            mode,
+                                            time,
+                                            WINDOW_WEEKDAY_AM,
+                                            num_draws,
+                                            42,
+                                            access_mode,
+                                            max_access,
+                                            max_changes,
+                                            &left_out,
+                                            view,
+                                        )
+                                        .unwrap();
+                                    let fresh_other = load()
+                                        .compute_hex_explanation_by_other_station(
+                                            hex,
+                                            kgx,
+                                            mode,
+                                            time,
+                                            WINDOW_WEEKDAY_AM,
+                                            num_draws,
+                                            42,
+                                            access_mode,
+                                            max_access,
+                                            max_changes,
+                                            &left_out,
+                                            view,
+                                        )
+                                        .unwrap();
+                                    assert_eq!(cached_other, fresh_other);
+                                    let ref_other = router_core::monte_carlo::explain_hex_by_ways(
+                                        hex_idx,
+                                        oracle_access.hex_h3_indices[hex_idx],
+                                        &oracle_router.timetable,
+                                        &oracle_router.delays,
+                                        &oracle_access.ways,
+                                        Some(&oracle_router.rents),
+                                        &oracle_plan,
+                                        &oracle_mc,
+                                        Some((&left_out, view)),
+                                    );
+                                    assert_eq!(cached_other, ref_other);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Verify cache representation invariants: every num_draws == 0 entry is
+        // stored as CachedSearch::Quick with exact num_stops length, and every
+        // num_draws > 0 entry is stored as CachedSearch::Full.
+        {
+            let kept = router.searches.borrow();
+            assert!(!kept.is_empty());
+            for (key, entry) in kept.iter() {
+                match (key.num_draws == 0, entry.as_ref()) {
+                    (true, CachedSearch::Quick(scheduled)) => {
+                        assert_eq!(scheduled.len(), router.num_stops());
+                        assert_eq!(scheduled.capacity(), router.num_stops());
+                    }
+                    (false, CachedSearch::Full(_)) => {}
+                    _ => panic!("mismatched cache variant for num_draws={}", key.num_draws),
+                }
+            }
+        }
+
+        // Verify uncached endpoints (without_routes, hex_routes, ride_timing)
+        // match fresh runs and leave the cache untouched.
+        let before_len = router.searches.borrow().len();
+        let no_routes = router
+            .compute_hex_explanation_without_routes(
+                0,
+                kgx,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                0,
+                20,
+                None,
+                &[0],
+            )
+            .unwrap();
+        let fresh_nr = load();
+        let fresh_no_routes = fresh_nr
+            .compute_hex_explanation_without_routes(
+                0,
+                kgx,
+                0,
+                540,
+                WINDOW_WEEKDAY_AM,
+                0,
+                20,
+                None,
+                &[0],
+            )
+            .unwrap();
+        assert_eq!(no_routes, fresh_no_routes);
+        let nr_access = fresh_nr.resolve_access(0, 20).unwrap();
+        let nr_targets = fresh_nr.targets(kgx);
+        let nr_query = router_core::raptor::RaptorQuery {
+            closed_routes: &[0],
+            ..super::build_query(&nr_targets, 0, 540, WINDOW_WEEKDAY_AM, None).unwrap()
+        };
+        let (nr_plan, nr_mc) = router_core::monte_carlo::plan_and_simulate(
+            &fresh_nr.timetable,
+            &fresh_nr.delays,
+            &nr_query,
+            0,
+            0,
+        )
+        .unwrap();
+        let ref_no_routes = router_core::monte_carlo::explain_hex_by_ways(
+            0,
+            nr_access.hex_h3_indices[0],
+            &fresh_nr.timetable,
+            &fresh_nr.delays,
+            &nr_access.ways,
+            Some(&fresh_nr.rents),
+            &nr_plan,
+            &nr_mc,
+            None,
+        );
+        assert_eq!(no_routes, ref_no_routes);
+
+        let routes = router
+            .compute_hex_routes_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 2, 20, None)
+            .unwrap();
+        let fresh_routes = load()
+            .compute_hex_routes_with_access(kgx, 0, 540, WINDOW_WEEKDAY_AM, 2, 20, None)
+            .unwrap();
+        assert_eq!(routes, fresh_routes);
+
+        let timing = router
+            .ride_timing(
+                fx.journeys[0].origin_stop,
+                kgx,
+                480,
+                530,
+                WINDOW_WEEKDAY_AM,
+                3,
+                &[kgx],
+                &[0],
+                None,
+                0,
+                20,
+            )
+            .unwrap();
+        let fresh_timing = load()
+            .ride_timing(
+                fx.journeys[0].origin_stop,
+                kgx,
+                480,
+                530,
+                WINDOW_WEEKDAY_AM,
+                3,
+                &[kgx],
+                &[0],
+                None,
+                0,
+                20,
+            )
+            .unwrap();
+        assert_eq!(timing, fresh_timing);
+        assert_eq!(router.searches.borrow().len(), before_len);
+    }
+
+    #[test]
+    fn compact_quick_cache_preserves_lru_and_eviction_on_explain() {
+        let fx = build_london_validation_fixture();
+        let router = WasmRouter::from_snapshot_slices(
+            &fx.timetable.to_bytes().unwrap(),
+            &fx.delays.to_bytes().unwrap(),
+            &fx.walks.to_bytes().unwrap(),
+            &fx.rents.to_bytes().unwrap(),
+        )
+        .unwrap();
+        let kgx = fx.journeys[0].destination_stop;
+        let delayed_count = 4usize;
+        let quick_count = MAX_KEPT_SEARCHES - delayed_count;
+
+        // Fill cache with 4 delayed entries (< MAX_DELAYED_SEARCHES) and quick_count quick entries.
+        for i in 0..delayed_count as u16 {
+            router
+                .compute_isochrone_with_access(
+                    kgx,
+                    0,
+                    500 + i,
+                    WINDOW_WEEKDAY_AM,
+                    10,
+                    42,
+                    0,
+                    20,
+                    None,
+                )
+                .unwrap();
+        }
+        for i in 0..quick_count as u16 {
+            router
+                .compute_isochrone_with_access(
+                    kgx,
+                    0,
+                    600 + i,
+                    WINDOW_WEEKDAY_AM,
+                    0,
+                    42,
+                    0,
+                    20,
+                    None,
+                )
+                .unwrap();
+        }
+        assert_eq!(router.searches.borrow().len(), MAX_KEPT_SEARCHES);
+
+        // Explaining the oldest quick entry (600) must promote it to MRU and keep it compact.
+        router
+            .compute_hex_explanation_with_access(
+                0,
+                kgx,
+                0,
+                600,
+                WINDOW_WEEKDAY_AM,
+                0,
+                42,
+                0,
+                20,
+                None,
+            )
+            .unwrap();
+        {
+            let kept = router.searches.borrow();
+            assert_eq!(kept.len(), MAX_KEPT_SEARCHES);
+            let (last_key, last_val) = kept.last().unwrap();
+            assert_eq!(last_key.time_mins, 600);
+            assert_eq!(last_key.num_draws, 0);
+            assert!(matches!(last_val.as_ref(), CachedSearch::Quick(_)));
+        }
+
+        // Explaining a brand-new quick key (700) via other_station must evict the next-oldest
+        // quick entry (601), keeping promoted 600 and all delayed entries.
+        router
+            .compute_hex_explanation_by_other_station(
+                0,
+                kgx,
+                0,
+                700,
+                WINDOW_WEEKDAY_AM,
+                0,
+                42,
+                0,
+                20,
+                None,
+                &[],
+                0,
+            )
+            .unwrap();
+        {
+            let kept = router.searches.borrow();
+            assert_eq!(kept.len(), MAX_KEPT_SEARCHES);
+            let times: Vec<(u16, u16)> = kept
+                .iter()
+                .map(|(k, _)| (k.num_draws, k.time_mins))
+                .collect();
+            assert!(times.contains(&(0, 600)));
+            assert!(!times.contains(&(0, 601)));
+            assert_eq!(times.last(), Some(&(0, 700)));
+            assert_eq!(
+                times.iter().filter(|&&(draws, _)| draws > 0).count(),
+                delayed_count
+            );
+            assert!(matches!(
+                kept.last().unwrap().1.as_ref(),
+                CachedSearch::Quick(_)
+            ));
+        }
+
+        // Invalid quick explain queries must fail without modifying the cache.
+        let snapshot: Vec<SearchKey> = router.searches.borrow().iter().map(|(k, _)| *k).collect();
+        assert!(
+            router
+                .compute_hex_explanation_with_access(
+                    0,
+                    9999,
+                    0,
+                    701,
+                    WINDOW_WEEKDAY_AM,
+                    0,
+                    42,
+                    0,
+                    20,
+                    None
+                )
+                .is_err()
+        );
+        assert!(
+            router
+                .compute_hex_explanation_by_other_station(
+                    0,
+                    kgx,
+                    9,
+                    702,
+                    WINDOW_WEEKDAY_AM,
+                    0,
+                    42,
+                    0,
+                    20,
+                    None,
+                    &[],
+                    0,
+                )
+                .is_err()
+        );
+        let after: Vec<SearchKey> = router.searches.borrow().iter().map(|(k, _)| *k).collect();
+        assert_eq!(after, snapshot);
     }
 }
