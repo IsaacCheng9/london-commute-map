@@ -126,12 +126,32 @@ describe("WelcomeGuide", () => {
     expect(parts.map((part) => part.querySelector("h3")!.textContent)).toEqual([
       "How to use it",
       "Try an example",
+      "Limitations",
       "How to read it",
       "Where the numbers come from",
     ]);
     expect(parts[0]!.textContent).toContain(
       "Compare areas. Put a few side by side with Compare, or open Top areas for a ranked list.",
     );
+  });
+
+  it("spells out the model's main limitations candidly without bare tildes", () => {
+    mount();
+    const limitations = [...guide().querySelectorAll("section")].find(
+      (part) => part.querySelector("h3")?.textContent === "Limitations",
+    )!;
+    const text = limitations.textContent!;
+    expect(limitations.querySelectorAll("li")).toHaveLength(6);
+    expect(text).toContain("Timetables, not live conditions:");
+    expect(text).toContain("road traffic");
+    expect(text).toContain("assume each line or operator fails independently");
+    expect(text).toContain("Typical streets, not doorsteps:");
+    expect(text).toContain("about 350 m across");
+    expect(text).toContain("hills or step-free access");
+    expect(text).toContain("exclude utility bills");
+    expect(text).toContain("Secondary checks use the timetable:");
+    expect(text).toContain("March 2021 Census");
+    expect(guide().textContent).not.toContain("~");
   });
 
   it("shows the map's colours in a bar", () => {
