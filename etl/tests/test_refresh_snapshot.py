@@ -122,6 +122,7 @@ class FakeS3Client:
 
     def __init__(self, initial: Mapping[str, bytes] | None = None) -> None:
         self.objects: dict[tuple[str, str], bytes] = {}
+        self.extra_args_by_key: dict[tuple[str, str], dict[str, Any] | None] = {}
         self.upload_log: list[tuple[str, dict[str, Any] | None]] = []
         self.list_prefixes: list[str] = []
         if initial:
@@ -137,9 +138,9 @@ class FakeS3Client:
     ) -> None:
         """Record uploaded object bytes and metadata."""
         self.objects[(Bucket, Key)] = Path(Filename).read_bytes()
-        self.upload_log.append(
-            (Key, dict(ExtraArgs) if ExtraArgs is not None else None)
-        )
+        extra = dict(ExtraArgs) if ExtraArgs is not None else None
+        self.extra_args_by_key[(Bucket, Key)] = extra
+        self.upload_log.append((Key, extra))
 
     def download_file(self, Bucket: str, Key: str, Filename: str) -> None:
         """Write stored bytes to Filename."""
@@ -161,8 +162,12 @@ class FakeS3Client:
         }
 
     def head_object(self, *, Bucket: str, Key: str) -> Mapping[str, Any]:
-        """Return stored object byte length."""
-        return {"ContentLength": len(self.objects[(Bucket, Key)])}
+        """Return stored object byte length and ContentEncoding."""
+        response: dict[str, Any] = {"ContentLength": len(self.objects[(Bucket, Key)])}
+        extra = self.extra_args_by_key.get((Bucket, Key))
+        if extra and "ContentEncoding" in extra:
+            response["ContentEncoding"] = extra["ContentEncoding"]
+        return response
 
     def delete_objects(
         self, *, Bucket: str, Delete: Mapping[str, Any]

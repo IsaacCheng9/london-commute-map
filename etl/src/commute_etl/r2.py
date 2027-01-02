@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 import boto3
+import brotli
 from botocore.config import Config
 
 _REQUIRED_ENV_VARS: tuple[str, ...] = (
@@ -215,8 +216,9 @@ class R2Store:
         """Download an object from R2 to a local file path.
 
         Creates parent directories for local_path if they do not exist, and
-        unpacks snapshot files, which publish_snapshot compresses. boto3 does
-        not do that itself, unlike a browser.
+        unpacks snapshot files, which publish_snapshot compresses (gzip for
+        the originals, brotli for the compact copies). boto3 does not do that
+        itself, unlike a browser.
 
         Args:
             key: Source object key within the bucket.
@@ -226,9 +228,15 @@ class R2Store:
         self._client.download_file(self._config.bucket, key, str(local_path))
         # Leave places.bin alone, because it is a gzip file itself.
         if key.endswith(".bin") and Path(key).name != "places.bin":
-            # Older snapshots are not compressed, so check for gzip's marker.
+            encoding = self.head_content_encoding(key)
             data = local_path.read_bytes()
-            if data.startswith(b"\x1f\x8b"):
+            if encoding == "br":
+                # Brotli has no magic bytes, so the header is the only signal.
+                local_path.write_bytes(brotli.decompress(data))
+            elif encoding == "gzip" or (
+                encoding is None and data.startswith(b"\x1f\x8b")
+            ):
+                # Older snapshots are not compressed, so check for gzip's marker.
                 local_path.write_bytes(gzip.decompress(data))
 
     def list_keys(self, prefix: str) -> list[str]:
@@ -290,6 +298,23 @@ class R2Store:
         if isinstance(content_length, bool) or not isinstance(content_length, int):
             raise ValueError(f"Missing ContentLength for R2 key: {key}")
         return content_length
+
+    def head_content_encoding(self, key: str) -> str | None:
+        """Return the normalised HTTP Content-Encoding for an R2 object.
+
+        Args:
+            key: Object key within the bucket.
+
+        Returns:
+            Lowercase ContentEncoding string (e.g. 'br', 'gzip'), or None if
+            the object has no ContentEncoding metadata.
+        """
+        raw = self._client.head_object(Bucket=self._config.bucket, Key=key).get(
+            "ContentEncoding"
+        )
+        if isinstance(raw, str):
+            return raw.strip().lower() or None
+        return None
 
     def delete_keys(self, keys: Sequence[str]) -> None:
         """Delete objects in batches of up to 1000 keys per API request.
