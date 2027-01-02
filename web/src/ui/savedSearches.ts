@@ -1,10 +1,19 @@
-import type { AppState } from "../state/appState";
+import { MAX_RENT_UNCAPPED_GBP } from "../map/hexLayer";
+import { createInitialAppState, type AppState } from "../state/appState";
 import { describeSpot } from "../state/quickTripPlaces";
-import { formatRentBedroomShortLabel, type PinInput } from "../worker/types";
+import { parseUrlState, serializeUrlState } from "../state/urlState";
+import {
+  formatRentBedroomShortLabel,
+  hasWay,
+  type AccessMode,
+  type PinInput,
+} from "../worker/types";
 
 export const SAVED_SEARCHES_STORAGE_KEY = "lcm.savedSearches.v1";
 export const MAX_SAVED_SEARCHES = 10;
 export const MAX_SAVED_SEARCH_NAME_LENGTH = 60;
+const MAX_PREVIEW_TAGS = 5;
+const DEFAULT_APP_STATE = createInitialAppState();
 // Fit the longest valid search, about 3,400 characters. Most of that is two
 // 80-character workplace names and, in older searches, three 30-character
 // quick trip names, where each character can take 12 once encoded.
@@ -92,19 +101,135 @@ export function sanitizeSavedSearchQuery(raw: string): string {
   return `?${limited}`;
 }
 
-/** Generate a readable default name for the current map filters and workplace. */
-export function formatDefaultSavedSearchName(state: AppState): string {
+function formatSavedWorkplace(state: AppState): string {
   const labelA = state.pinA.label.trim() || "Workplace";
   const labelB = state.pinB.label.trim() || "Workplace B";
-  const workplace = state.coupleMode
-    ? `${labelA} + ${labelB}`.length <= 32
-      ? `${labelA} + ${labelB}`
-      : "2 workplaces"
-    : labelA;
+  if (!state.coupleMode) {
+    return labelA;
+  }
+  const combined = `${labelA} + ${labelB}`;
+  return combined.length <= 32 ? combined : "2 workplaces";
+}
+
+/** Generate a readable default name for the current map filters and workplace. */
+export function formatDefaultSavedSearchName(state: AppState): string {
+  const workplace = formatSavedWorkplace(state);
   const beds = formatRentBedroomShortLabel(state.rentBedrooms);
   return sanitizeSavedSearchName(
     `${workplace} \u00b7 \u2264${state.maxCutoffMins}m \u00b7 ${beds}`,
   );
+}
+
+function formatCompactGbp(gbp: number): string {
+  if (gbp % 1000 === 0) {
+    return `\u00a3${gbp / 1000}k`;
+  }
+  if (gbp % 100 === 0) {
+    return `\u00a3${(gbp / 1000).toFixed(1)}k`;
+  }
+  return `\u00a3${gbp.toLocaleString("en-GB")}`;
+}
+
+function formatAccessTag(accessMode: AccessMode): string | null {
+  const hasCycle = hasWay(accessMode, "cycle");
+  const hasDrive = hasWay(accessMode, "drive");
+  if (hasCycle && hasDrive) {
+    return "Cycle + drive";
+  }
+  if (hasDrive) {
+    return "Drive";
+  }
+  if (hasCycle) {
+    return "Cycle";
+  }
+  return null;
+}
+
+function parseSavedSearchState(query: string): AppState {
+  return parseUrlState(sanitizeSavedSearchQuery(query), DEFAULT_APP_STATE);
+}
+
+/**
+ * Extract concise filter preview tags from a saved search query so each item
+ * in the Saved searches popover summarizes its workplace, budget, and limits.
+ */
+export function summarizeSavedSearchTags(
+  search: SavedSearch,
+): readonly string[] {
+  const parsed = parseSavedSearchState(search.query);
+  const workplace = formatSavedWorkplace(parsed);
+
+  const beds = formatRentBedroomShortLabel(parsed.rentBedrooms);
+  const { maxTotal } = parsed.areaLimits;
+  let budgetTag: string;
+  if (maxTotal !== undefined) {
+    budgetTag = `${beds} \u2264${formatCompactGbp(maxTotal)} total`;
+  } else if (parsed.maxRentGbp < MAX_RENT_UNCAPPED_GBP) {
+    budgetTag = `${beds} \u2264${formatCompactGbp(parsed.maxRentGbp)}`;
+  } else {
+    budgetTag = beds;
+  }
+
+  const tags: string[] = [
+    workplace,
+    `\u2264${parsed.maxCutoffMins}m`,
+    budgetTag,
+  ];
+
+  const constraints: string[] = [];
+  if (parsed.maxChanges === 0) {
+    constraints.push("Direct");
+  } else if (parsed.maxChanges !== null) {
+    constraints.push(
+      `\u2264${parsed.maxChanges} change${parsed.maxChanges === 1 ? "" : "s"}`,
+    );
+  }
+  if (!parsed.includeBuses) {
+    constraints.push("No buses");
+  }
+  if (parsed.trip === "evening") {
+    constraints.push("Evening");
+  }
+  const accessTag = formatAccessTag(parsed.accessMode);
+  if (accessTag !== null) {
+    constraints.push(accessTag);
+  }
+  if (parsed.isTotalBudget && maxTotal === undefined) {
+    constraints.push("Total");
+  }
+  if (parsed.mode === "scheduled") {
+    constraints.push("Scheduled");
+  } else if (parsed.mode === "p50") {
+    constraints.push("Typical day");
+  }
+  if (!parsed.includeHighSpeed) {
+    constraints.push("No HS1");
+  }
+  if (parsed.maxCrimePer1k !== null) {
+    constraints.push(`Crime \u2264${parsed.maxCrimePer1k}`);
+  }
+
+  for (const tag of constraints) {
+    if (tags.length >= MAX_PREVIEW_TAGS) {
+      break;
+    }
+    tags.push(tag);
+  }
+  return tags;
+}
+
+/**
+ * Return whether a saved search matches the live map state after normalizing
+ * both through URL state parsing and serialization.
+ */
+export function isSavedSearchActive(
+  search: SavedSearch,
+  currentState: AppState,
+): boolean {
+  const normalizedSearch = serializeUrlState(
+    parseSavedSearchState(search.query),
+  );
+  return normalizedSearch === serializeUrlState(currentState);
 }
 
 function isValidSavedSearchCandidate(value: unknown): value is SavedSearch {

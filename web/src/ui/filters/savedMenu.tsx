@@ -1,11 +1,15 @@
 /** Save the current settings under a name, to come back to later. */
 import { useRef } from "react";
+import type { AppState } from "../../state/appState";
 import { classNames } from "../classNames";
 import {
   MAX_SAVED_SEARCHES,
   MAX_SAVED_SEARCH_NAME_LENGTH,
+  isSavedSearchActive,
+  summarizeSavedSearchTags,
   type SavedSearch,
 } from "../savedSearches";
+import "./savedMenu.css";
 import type { ControlPanelHandlers } from "./view";
 
 const MENU_ID = "saved-searches-popover";
@@ -50,12 +54,15 @@ export function SavedSearches({
   menu,
   defaultName,
   isExample,
+  currentState,
 }: {
   readonly menu: SavedMenu;
   /** The name that a search gets if none is typed. */
   readonly defaultName: string;
   /** Whether the map is made up, which drops settings such as driving. */
   readonly isExample: boolean;
+  /** Live map state used to mark whichever saved search is currently active. */
+  readonly currentState?: AppState;
 }) {
   const { searches } = menu;
   const nameRef = useRef<HTMLInputElement>(null);
@@ -110,38 +117,71 @@ export function SavedSearches({
         className="saved-searches-list"
         hidden={searches.length === 0}
       >
-        {searches.map((search) => (
-          <li key={search.id} className="saved-searches-item">
-            <button
-              type="button"
-              className="saved-searches-item__apply"
-              title={search.name}
-              onClick={() => menu.apply(search)}
+        {searches.map((search) => {
+          const isCurrent =
+            currentState !== undefined &&
+            isSavedSearchActive(search, currentState);
+          const tags = summarizeSavedSearchTags(search);
+          return (
+            <li
+              key={search.id}
+              className={classNames(
+                "saved-searches-item",
+                isCurrent && "is-current",
+              )}
             >
-              {search.name}
-            </button>
-            <button
-              type="button"
-              className="saved-searches-item__delete"
-              aria-label={`Delete ${search.name}`}
-              onClick={(event) => {
-                // A press outside closes the menu, and this button will have
-                // gone from it by the time that is checked.
-                event.stopPropagation();
-                const hadFocus =
-                  document.activeElement === event.currentTarget;
-                menu.remove(search.id);
-                if (hadFocus) {
-                  (
-                    listRef.current!.querySelector("button") ?? nameRef.current!
-                  ).focus();
-                }
-              }}
-            >
-              {"\u00d7"}
-            </button>
-          </li>
-        ))}
+              <button
+                type="button"
+                className="saved-searches-item__apply"
+                title={search.name}
+                aria-current={isCurrent ? "true" : undefined}
+                onClick={() => menu.apply(search)}
+              >
+                <span className="saved-searches-item__head">
+                  <span className="saved-searches-item__name">
+                    {search.name}
+                  </span>
+                  {isCurrent && (
+                    <span className="saved-searches-item__badge">Active</span>
+                  )}
+                </span>
+                {tags.length > 0 && (
+                  <span className="saved-searches-item__tags">
+                    {tags.map((tag, index) => (
+                      <span
+                        key={`${index}:${tag}`}
+                        className="saved-searches-item__tag"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                className="saved-searches-item__delete"
+                aria-label={`Delete ${search.name}`}
+                onClick={(event) => {
+                  // A press outside closes the menu, and this button will have
+                  // gone from it by the time that is checked.
+                  event.stopPropagation();
+                  const hadFocus =
+                    document.activeElement === event.currentTarget;
+                  menu.remove(search.id);
+                  if (hadFocus) {
+                    (
+                      listRef.current!.querySelector("button") ??
+                      nameRef.current!
+                    ).focus();
+                  }
+                }}
+              >
+                {"\u00d7"}
+              </button>
+            </li>
+          );
+        })}
       </ul>
       <p
         className="saved-searches-empty"
