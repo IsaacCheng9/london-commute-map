@@ -90,6 +90,23 @@ function makeShortlistView(
   });
 }
 
+function hasRuleDeclaration(
+  css: string,
+  targetSelector: string,
+  declaration: RegExp,
+): boolean {
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const match of withoutComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = match[1]!
+      .split(",")
+      .map((part) => part.trim().replace(/\s+/g, " "));
+    if (selectors.includes(targetSelector) && declaration.test(match[2]!)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 let dispose = () => {};
 
 afterEach(() => {
@@ -206,7 +223,20 @@ describe("Compare What stands out semantic win/warn pills", () => {
     expect(css).toContain("#a73326");
     expect(css).toContain("rgba(196, 69, 54, 0.20)");
     expect(css).toContain("gap: 4px");
-    expect(css).toContain("content: none");
+    expect(
+      hasRuleDeclaration(
+        css,
+        ".stands-out li.stands-out__pill::before",
+        /(?:^|;)\s*content\s*:\s*none(?:\s*;|\s*$)/,
+      ),
+    ).toBe(true);
+    expect(
+      hasRuleDeclaration(
+        css,
+        ".stands-out li.stands-out__pill.is-bad::before",
+        /(?:^|;)\s*content\s*:\s*none(?:\s*;|\s*$)/,
+      ),
+    ).toBe(true);
   });
 });
 
@@ -372,6 +402,20 @@ describe("Top Areas Tune live stacked share bar and colour-keyed sliders", () =>
     expect(css).toMatch(
       /\.shortlist-weights__share-segment\s*\{[^}]*forced-color-adjust:\s*none/,
     );
+    expect(
+      hasRuleDeclaration(
+        css,
+        ".shortlist-weights__share-segment--rent",
+        /(?:^|;)\s*background\s*:\s*#d98a12(?:\s*;|\s*$)/i,
+      ),
+    ).toBe(true);
+    expect(
+      hasRuleDeclaration(
+        css,
+        '.shortlist-weight-row[data-weight-key="rent"] .shortlist-weight-row__slider',
+        /(?:^|;)\s*accent-color\s*:\s*#9a5f04(?:\s*;|\s*$)/i,
+      ),
+    ).toBe(true);
     expect(css).toContain("#0b6e6e");
     expect(css).toContain("#d98a12");
     expect(css).toContain("#7b4b94");
