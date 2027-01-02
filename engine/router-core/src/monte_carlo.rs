@@ -242,14 +242,14 @@ impl SpreadDelays {
         }
     }
 
-    /// Pack up to [`DAYS`] days from `first` on, as [`Search::time_days`] takes
-    /// them. A trip doesn't run on any spare days.
-    fn pack_days(&self, first: usize) -> Vec<EachDay> {
-        let pack = |trip: &[u16]| {
+    /// Yield up to [`DAYS`] days from `first` on, one trip at a time, as
+    /// [`Search::time_days`] takes them. A trip doesn't run on any spare days.
+    fn pack_days(&self, first: usize) -> impl ExactSizeIterator<Item = EachDay> + '_ {
+        let num_days = self.num_days.max(1);
+        self.delays.chunks(num_days).map(move |trip| {
             let day = |i| trip.get(first + i).copied().unwrap_or(TRIP_CANCELLED);
             std::array::from_fn(|i| pack_delay(day(i)))
-        };
-        self.delays.chunks(self.num_days).map(pack).collect()
+        })
     }
 }
 
@@ -462,7 +462,7 @@ pub fn plan_and_simulate(
     let spread = SpreadDelays::new(timetable, delays, &search.used_trips(), num_draws, seed);
     let draws: Vec<_> = (0..num_draws.into())
         .step_by(DAYS)
-        .map(|first| search.time_days(&spread.pack_days(first)))
+        .map(|first| search.time_days(spread.pack_days(first)))
         .collect();
     let times = aggregate_draws(plan.durations.clone(), &draws, num_draws, seed);
     Ok((plan, times))
@@ -486,7 +486,7 @@ pub fn run_monte_carlo_parallel(
     let passes = usize::from(num_draws).div_ceil(DAYS);
     let draws: Vec<_> = (0..passes)
         .into_par_iter()
-        .map(|pass| search.time_days(&spread.pack_days(pass * DAYS)))
+        .map(|pass| search.time_days(spread.pack_days(pass * DAYS)))
         .collect();
     Ok(aggregate_draws(plan.durations, &draws, num_draws, seed))
 }
@@ -1160,7 +1160,9 @@ mod tests {
         let (timetable, delays) = (&fixture.timetable, &fixture.delays);
         let sample = |is_used: fn(usize) -> bool| {
             let used: Vec<bool> = (0..timetable.num_trips()).map(is_used).collect();
-            SpreadDelays::new(timetable, delays, &used, 20, 3).pack_days(0)
+            SpreadDelays::new(timetable, delays, &used, 20, 3)
+                .pack_days(0)
+                .collect::<Vec<_>>()
         };
         let (every, some) = (sample(|_| true), sample(|trip| trip % 3 == 0));
         assert!(every.iter().step_by(3).any(|days| days[7] > 0));

@@ -1565,10 +1565,10 @@ pub fn time_day(
         });
     }
     let (search, _) = Search::plan(timetable, query, Some(CHOICE_MINS), true);
-    let runs = search.runs.iter();
-    let delays: Vec<EachDay> = runs
-        .map(|run| [pack_delay(trip_delays[run.trip as usize]); DAYS])
-        .collect();
-    let mins = search.time_days(&delays);
+    let delays = search
+        .runs
+        .iter()
+        .map(|run| [pack_delay(trip_delays[run.trip as usize]); DAYS]);
+    let mins = search.time_days(delays);
     Ok(mins.into_iter().map(|days| days[0]).collect())
 }
