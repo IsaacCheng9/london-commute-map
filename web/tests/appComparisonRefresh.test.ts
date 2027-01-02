@@ -305,10 +305,10 @@ describe("comparison BUSES_READY refresh and focus intent", () => {
 
     // Comparison tray and inspector show consistent refreshed bus-enabled values.
     const p90Cells = Array.from(
-      document.querySelectorAll<HTMLTableCellElement>(
-        'tr[data-metric="p90"] td',
+      document.querySelectorAll<HTMLElement>(
+        'tr[data-metric="p90"] td .comparison-cell__value',
       ),
-    ).map((td) => td.textContent);
+    ).map((el) => el.textContent);
     expect(p90Cells).toEqual(["43 min", "38 min"]);
   });
 
@@ -1039,7 +1039,9 @@ describe("comparison BUSES_READY refresh and focus intent", () => {
     expect(busExp2.h3Index).toBe(secondH3Index);
 
     const p90Cells = [...document.querySelectorAll('tr[data-metric="p90"] td')];
-    expect(p90Cells.map((td) => td.textContent)).toEqual(["43 min", "38 min"]);
+    expect(
+      p90Cells.map((td) => td.querySelector(".comparison-cell__value")?.textContent),
+    ).toEqual(["43 min", "38 min"]);
     expect(p90Cells[0]?.classList.contains("is-best")).toBe(false);
     expect(p90Cells[1]?.classList.contains("is-best")).toBe(true);
   });
@@ -1238,9 +1240,9 @@ describe("comparison BUSES_READY refresh and focus intent", () => {
 
     // The tray changes first, a moment before the open details.
     const trayP90Cells = [
-      ...document.querySelectorAll('tr[data-metric="p90"] td'),
+      ...document.querySelectorAll('tr[data-metric="p90"] td .comparison-cell__value'),
     ];
-    expect(trayP90Cells.map((td) => td.textContent)).toEqual([
+    expect(trayP90Cells.map((el) => el.textContent)).toEqual([
       "43 min",
       "38 min",
     ]);
@@ -1286,8 +1288,8 @@ describe("comparison BUSES_READY refresh and focus intent", () => {
     });
     expect(requests).toHaveLength(0);
     expect(
-      [...document.querySelectorAll('tr[data-metric="p90"] td')].map(
-        (td) => td.textContent,
+      [...document.querySelectorAll('tr[data-metric="p90"] td .comparison-cell__value')].map(
+        (el) => el.textContent,
       ),
     ).toEqual(["43 min", "38 min"]);
   });
@@ -1424,7 +1426,9 @@ describe("comparison BUSES_READY refresh and focus intent", () => {
     expect(el("#inspector-card").hidden).toBe(false);
     expect(el("#inspector-card").textContent).toContain("31 min");
     const p90Cells = [...document.querySelectorAll('tr[data-metric="p90"] td')];
-    expect(p90Cells.map((td) => td.textContent)).toEqual(["31 min", "38 min"]);
+    expect(
+      p90Cells.map((td) => td.querySelector(".comparison-cell__value")?.textContent),
+    ).toEqual(["31 min", "38 min"]);
     expect(p90Cells[0]?.classList.contains("is-best")).toBe(true);
     expect(p90Cells[1]?.classList.contains("is-best")).toBe(false);
   });

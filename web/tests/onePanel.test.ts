@@ -1603,9 +1603,9 @@ it("sets the best areas side by side in the expanded Top areas", async () => {
   );
   expect(el(`${TOP} .is-closed`)).toBeNull();
   const minutes = row("p90").map((text) => parseInt(text, 10));
-  expect(texts(`${TOP} [data-metric="p90"] > .is-best`)).toContain(
-    `${Math.min(...minutes)} min`,
-  );
+  expect(
+    texts(`${TOP} [data-metric="p90"] > .is-best .comparison-cell__value`),
+  ).toContain(`${Math.min(...minutes)} min`);
   // Closing a group is only for now, and never changes the comparison.
   el(`${TOP} .comparison-group__toggle`).click();
   await settle();

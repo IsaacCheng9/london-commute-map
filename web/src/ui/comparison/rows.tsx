@@ -3,9 +3,67 @@ import { useReducer, useState, type ReactNode } from "react";
 import { Explain } from "../explain";
 import type { Figure } from "../figure";
 import { readOpenFolds, saveFold } from "../fold";
+import { formatMonthlyGbp } from "../monthlyCost";
 import { classNames } from "../classNames";
 import { findBestMin, type Column } from "./columns";
 import { getCloseGap } from "./standsOut";
+
+interface DeltaRule {
+  readonly winnerLabel: string;
+  readonly largeGap: number;
+  readonly formatDelta: (gap: number) => string;
+}
+
+interface CellDelta {
+  readonly kind: "winner" | "gap" | "large";
+  readonly text: string;
+}
+
+const formatMinuteDelta = (gap: number): string => `+${Math.round(gap)} min`;
+const formatMoneyDelta = (gap: number): string =>
+  `+${formatMonthlyGbp(Math.round(gap * 100) / 100).replace("/mo", "")}`;
+
+const COMMUTE_DELTA: DeltaRule = {
+  winnerLabel: "Fastest",
+  largeGap: 10,
+  formatDelta: formatMinuteDelta,
+};
+
+const COST_DELTA: DeltaRule = {
+  winnerLabel: "Cheapest",
+  largeGap: 200,
+  formatDelta: formatMoneyDelta,
+};
+
+/** Only clear lower-is-better numeric rows show relative deltas and cues. */
+const DELTA_RULES: Readonly<Record<string, DeltaRule>> = {
+  scheduled: COMMUTE_DELTA,
+  p50: COMMUTE_DELTA,
+  p90: COMMUTE_DELTA,
+  rent: COST_DELTA,
+  "est-total": COST_DELTA,
+};
+
+function resolveCellDelta(
+  rule: DeltaRule | undefined,
+  best: number | null,
+  rank: number | null,
+  isBest: boolean,
+  bestCount: number,
+): CellDelta | null {
+  if (!rule || best === null || rank === null) return null;
+  if (isBest) {
+    return bestCount === 1
+      ? { kind: "winner", text: rule.winnerLabel }
+      : null;
+  }
+  const gap = rank - best;
+  if (!Number.isFinite(gap) || gap <= 0) return null;
+  return {
+    kind: gap >= rule.largeGap ? "large" : "gap",
+    text: rule.formatDelta(gap),
+  };
+}
 
 /** To add a row to the table, add one of these to its group. */
 export interface Row {
@@ -30,8 +88,14 @@ export interface Row {
   readonly cellClassName?: string;
 }
 
-/** A value with smaller text under it, in the usual style. */
-export function FigureText({ value, sub, title, isMuted }: Figure) {
+/** A value with an optional relative delta and smaller text under it. */
+export function FigureText({
+  value,
+  sub,
+  title,
+  isMuted,
+  delta,
+}: Figure & { readonly delta?: CellDelta | null }) {
   return (
     <>
       {typeof value === "string" ? (
@@ -43,6 +107,17 @@ export function FigureText({ value, sub, title, isMuted }: Figure) {
         </span>
       ) : (
         value
+      )}
+      {delta && (
+        <span
+          className={classNames(
+            "comparison-cell__delta",
+            delta.kind === "winner" && "comparison-cell__delta--winner",
+            delta.kind === "large" && "comparison-cell__delta--large",
+          )}
+        >
+          {delta.text}
+        </span>
       )}
       {typeof sub === "string" && sub ? (
         <span className="comparison-cell__sub">{sub}</span>
@@ -81,12 +156,29 @@ export function TableRow({
   const close = getCloseGap(row.metric);
   const ranks = row.figures.map((figure) => figure?.rank ?? null);
   const best = findBestMin(ranks, close);
+  // Mark any that are about as good too.
+  const isBestFlags = ranks.map(
+    (rank) => best !== null && rank !== null && rank - best <= close,
+  );
+  const bestCount = isBestFlags.filter(Boolean).length;
+  // Unsure figures (such as "Up to" outer fares or incomplete totals) cannot
+  // support exact deltas or a definitive winner cue.
+  const deltaRule = row.figures.some((figure) => figure?.isUnsure)
+    ? undefined
+    : DELTA_RULES[row.metric];
+  const deltas = ranks.map((rank, index) =>
+    resolveCellDelta(deltaRule, best, rank, isBestFlags[index]!, bestCount),
+  );
+  const hasDeltas = deltas.some((delta) => delta !== null);
   return (
     <tr
       data-metric={row.metric}
       className={
-        classNames(row.className, isExtra && "comparison-row--extra") ||
-        undefined
+        classNames(
+          row.className,
+          isExtra && "comparison-row--extra",
+          hasDeltas && "comparison-row--with-deltas",
+        ) || undefined
       }
     >
       <RowLabel {...row} />
@@ -95,9 +187,7 @@ export function TableRow({
           value: exp ? (row.empty ?? "\u2014") : pending,
           isMuted: true,
         };
-        const rank = ranks[index]!;
-        // Mark any that are about as good too.
-        const isBest = best !== null && rank !== null && rank - best <= close;
+        const isBest = isBestFlags[index]!;
         return (
           <td
             key={key}
@@ -107,7 +197,7 @@ export function TableRow({
               isBest && "is-best",
             )}
           >
-            <FigureText {...figure} />
+            <FigureText {...figure} delta={deltas[index]} />
           </td>
         );
       })}

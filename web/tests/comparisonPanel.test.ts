@@ -299,18 +299,22 @@ describe("ComparisonPanel", () => {
     expect(p90Row.classList.contains("is-active-horizon")).toBe(true);
     expect(p90Row.classList.contains("comparison-row--p90")).toBe(true);
     const p90Cells = [...p90Row.querySelectorAll("td")];
-    expect(p90Cells[0]?.textContent).toBe("44 min");
+    expect(p90Cells[0]?.querySelector(".comparison-cell__value")?.textContent).toBe("44 min");
+    expect(p90Cells[0]?.querySelector(".comparison-cell__delta")?.textContent).toBe("+18 min");
     expect(p90Cells[0]?.classList.contains("is-best")).toBe(false);
-    expect(p90Cells[1]?.textContent).toBe("26 min");
+    expect(p90Cells[1]?.querySelector(".comparison-cell__value")?.textContent).toBe("26 min");
+    expect(p90Cells[1]?.querySelector(".comparison-cell__delta")?.textContent).toBe("Fastest");
     expect(p90Cells[1]?.classList.contains("is-best")).toBe(true);
 
     // 1-Bed Rent highlights Hatfield (cheaper: GBP 1,450/mo vs GBP 1,900/mo).
     const rentRow = tray.querySelector('tr[data-metric="rent"]')!;
     expect(rentRow.querySelector("th")?.textContent).toBe("1-Bed Rent");
     const rentCells = [...rentRow.querySelectorAll("td")];
-    expect(rentCells[0]?.textContent).toBe("\u00a31,450/mo");
+    expect(rentCells[0]?.querySelector(".comparison-cell__value")?.textContent).toBe("\u00a31,450/mo");
+    expect(rentCells[0]?.querySelector(".comparison-cell__delta")?.textContent).toBe("Cheapest");
     expect(rentCells[0]?.classList.contains("is-best")).toBe(true);
-    expect(rentCells[1]?.textContent).toBe("\u00a31,900/mo");
+    expect(rentCells[1]?.querySelector(".comparison-cell__value")?.textContent).toBe("\u00a31,900/mo");
+    expect(rentCells[1]?.querySelector(".comparison-cell__delta")?.textContent).toBe("+\u00a3450");
     expect(rentCells[1]?.classList.contains("is-best")).toBe(false);
 
     // Sold price formats millions, shows compact sales count, and highlights the lowest price.

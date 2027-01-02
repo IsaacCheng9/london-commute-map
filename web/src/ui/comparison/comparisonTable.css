@@ -1,0 +1,138 @@
+/* Colocated comparison table styles: header transit dots + postcode context,
+   soft warm-teal winner tint, and quiet relative deltas on directional rows. */
+
+.comparison-table {
+  --compare-winner-bg: rgba(11, 110, 110, 0.08);
+  --compare-winner-bg-active: rgba(11, 110, 110, 0.11);
+  --compare-winner-cue: #0b6e6e;
+  --compare-delta-muted: var(--ink-subtle);
+  --compare-delta-large: #a43829;
+}
+
+.comparison-table .comparison-col {
+  vertical-align: top;
+}
+
+/* Header transit line colour dots + postcode/context sub-row */
+.comparison-col__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  margin-top: 3px;
+  min-width: 0;
+}
+
+.comparison-col__dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+/* Specificity (0, 2, 0) overrides .mode-tag--* soft tints while reusing each
+   line's accessible WCAG-tuned foreground colour. */
+.comparison-col__dots > .comparison-col__dot {
+  width: 7px;
+  height: 7px;
+  /* Printing resets heights. */
+  min-height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: inset 0 0 0 0.5px rgba(26, 34, 43, 0.18);
+  flex-shrink: 0;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.comparison-col__context {
+  min-width: 0;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Soft winner highlight tint + bold teal primary value */
+.comparison-table .comparison-cell.is-best {
+  background: var(--compare-winner-bg);
+}
+
+.comparison-table tr.is-active-horizon > .comparison-cell.is-best {
+  background: var(--compare-winner-bg-active);
+}
+
+.comparison-table .comparison-cell.is-best .comparison-cell__value {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+/* Keep primary numbers aligned on one baseline on rows that show deltas */
+.comparison-row--with-deltas > .comparison-cell {
+  vertical-align: top;
+}
+
+/* Quiet relative delta sub-line and subtle unique-winner cue */
+.comparison-cell__delta {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.005em;
+  color: var(--compare-delta-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.comparison-cell__delta--winner {
+  color: var(--compare-winner-cue);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.comparison-cell__delta--large {
+  color: var(--compare-delta-large);
+  font-weight: 600;
+}
+
+@media screen and (min-width: 769px) {
+  .comparison-panel--full .comparison-col__context,
+  .comparison-panel--full .comparison-cell__delta {
+    font-size: var(--text-note);
+  }
+}
+
+@media (max-width: 768px) {
+  .comparison-col__meta {
+    gap: 2px 5px;
+    margin-top: 2px;
+  }
+
+  .comparison-col__dots > .comparison-col__dot {
+    width: 6px;
+    height: 6px;
+    /* Printing resets heights. */
+    min-height: 6px;
+  }
+}
+
+/* Under 480px with 3+ columns, the remove button sits beneath the name with its
+   own 32px tap target, so tuck the dots + postcode strip right beneath it. */
+@media (max-width: 480px) {
+  tr:has(.comparison-col ~ .comparison-col ~ .comparison-col)
+    .comparison-col__meta {
+    margin-top: 0;
+  }
+}
+
+@media print {
+  .comparison-table .comparison-cell.is-best {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
