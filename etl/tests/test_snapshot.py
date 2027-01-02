@@ -6,6 +6,7 @@ import io
 import json
 import os
 import struct
+import threading
 import zipfile
 from collections.abc import Collection, Mapping
 from dataclasses import replace
@@ -906,10 +907,11 @@ def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
     # Verify headers for immutable versioned objects.
     for key, extra in uploads[:4]:
         assert key.endswith(".bin")
+        expected_encoding = "br" if key.endswith("/rents.bin") else "gzip"
         assert extra == {
             "ContentType": BINARY_CONTENT_TYPE,
             "CacheControl": IMMUTABLE_CACHE_CONTROL,
-            "ContentEncoding": "gzip",
+            "ContentEncoding": expected_encoding,
         }
     assert uploads[4][1] == {
         "ContentType": MANIFEST_CONTENT_TYPE,
@@ -919,10 +921,11 @@ def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
     # Verify headers for mutable latest/ objects.
     for key, extra in uploads[5:9]:
         assert key.endswith(".bin")
+        expected_encoding = "br" if key.endswith("/rents.bin") else "gzip"
         assert extra == {
             "ContentType": BINARY_CONTENT_TYPE,
             "CacheControl": LATEST_CACHE_CONTROL,
-            "ContentEncoding": "gzip",
+            "ContentEncoding": expected_encoding,
         }
     assert uploads[9][1] == {
         "ContentType": MANIFEST_CONTENT_TYPE,
@@ -936,6 +939,8 @@ def test_publish_snapshot_uploads_binaries_before_manifest_and_updates_latest(
         assert copy.read_bytes() == (snap_dir / name).read_bytes()
     stored = client.objects[("commute-bucket", "snapshots/latest/timetable.bin")]
     assert gzip.decompress(stored) == (snap_dir / "timetable.bin").read_bytes()
+    stored_rents = client.objects[("commute-bucket", "snapshots/latest/rents.bin")]
+    assert brotli.decompress(stored_rents) == (snap_dir / "rents.bin").read_bytes()
 
 
 def test_publish_snapshot_keeps_every_file_readable_while_latest_is_replaced(
@@ -1097,13 +1102,15 @@ def test_publish_snapshot_compresses_each_compact_copy_once_across_targets(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Compress each compact copy once and reuse across dated and latest/."""
+    """Compress each brotli file once and reuse across dated and latest/."""
     real_compress = brotli.compress
     compress_calls = 0
+    lock = threading.Lock()
 
     def counting_compress(data: bytes, **kwargs: Any) -> bytes:
         nonlocal compress_calls
-        compress_calls += 1
+        with lock:
+            compress_calls += 1
         return real_compress(data, **kwargs)
 
     monkeypatch.setattr(snapshot.brotli, "compress", counting_compress)
@@ -1112,13 +1119,141 @@ def test_publish_snapshot_compresses_each_compact_copy_once_across_targets(
     listed = json.loads(
         client.objects[("commute-bucket", "snapshots/latest/manifest.json")]
     )["compactFiles"]
-    assert compress_calls == len(listed)
+    # Compact copies plus rents.bin each compress once across both targets.
+    assert compress_calls == len(listed) + 1
     for name in listed:
         compact_name = name.replace(".bin", ".compact.bin")
         assert (
             client.objects[("commute-bucket", f"snapshots/2026-12-28/{compact_name}")]
             == client.objects[("commute-bucket", f"snapshots/latest/{compact_name}")]
         )
+    assert (
+        client.objects[("commute-bucket", "snapshots/2026-12-28/rents.bin")]
+        == client.objects[("commute-bucket", "snapshots/latest/rents.bin")]
+    )
+
+
+def test_publish_snapshot_uploads_direct_binaries_as_brotli_and_rolls_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upload rents, crime and neighbourhood as brotli, or gzip if toggled off."""
+    base_dir = tmp_path / "base"
+    build_snapshot(
+        out_dir=base_dir,
+        stop_times_path=_write_sample_stop_times(tmp_path / "stop_times.parquet"),
+        ejt_path=_write_sample_ejt(tmp_path / "ejt.csv"),
+        osm_path=_write_sample_osm(tmp_path / "mini.osm"),
+        snapshot_id="2026-12-28",
+    )
+    walk_hex = read_walks_bin(base_dir / "h3_walks.bin").hex_h3_indices[0]
+    crime_bin = tmp_path / "crime.bin"
+    crime_bin.write_bytes(
+        serialize_crime_binary(
+            CrimeTable(
+                months_covered=12,
+                latest_year_month=encode_year_month(2026, 10),
+                hex_h3_indices=(walk_hex,),
+                residential_rate_x10=(120,),
+                total_rate_x10=(150,),
+                violence_rate_x10=(40,),
+                asb_order_rate_x10=(30,),
+                burglary_robbery_rate_x10=(20,),
+                vehicle_rate_x10=(10,),
+                percentile_rank=(55,),
+                hex_flags=(1,),
+            )
+        )
+    )
+    neighbourhood_bin = tmp_path / "neighbourhood.bin"
+    neighbourhood_bin.write_bytes(
+        serialize_neighbourhood_binary(
+            NeighbourhoodTable(
+                hex_h3_indices=(walk_hex,),
+                borough_name_idx=(1,),
+                outcode_idx=(2,),
+                council_tax_band_d_gbp=(1975,),
+                park_walk_mins=(5,),
+                supermarket_walk_mins=(4,),
+                gym_walk_mins=(6,),
+                gigabit_pct=(95,),
+                median_download_mbps=(140,),
+                no2_ugm3_x10=(245,),
+                pm25_ugm3_x10=(94,),
+                string_table=("", "Camden", "N1C"),
+            )
+        )
+    )
+    snap_dir = tmp_path / "snap_full"
+    build_snapshot(
+        out_dir=snap_dir,
+        stop_times_path=tmp_path / "stop_times.parquet",
+        ejt_path=tmp_path / "ejt.csv",
+        osm_path=tmp_path / "mini.osm",
+        crime_bin_path=crime_bin,
+        neighbourhood_bin_path=neighbourhood_bin,
+        snapshot_id="2026-12-28",
+    )
+
+    direct_br_files = ("rents.bin", SNAPSHOT_CRIME_FILE, SNAPSHOT_NEIGHBOURHOOD_FILE)
+    client = RecordingS3Client()
+    store = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=client,
+    )
+    publish_snapshot(snapshot_dir=snap_dir, update_latest=True, store=store)
+
+    # Dated prefix (with inline verification) completes before latest/ starts.
+    dated_indices = [
+        i
+        for i, (key, _) in enumerate(client.upload_log)
+        if key.startswith("snapshots/2026-12-28/")
+    ]
+    latest_indices = [
+        i
+        for i, (key, _) in enumerate(client.upload_log)
+        if key.startswith("snapshots/latest/")
+    ]
+    assert max(dated_indices) < min(latest_indices)
+
+    for prefix_key, expected_cache_control in (
+        ("snapshots/2026-12-28", IMMUTABLE_CACHE_CONTROL),
+        ("snapshots/latest", LATEST_CACHE_CONTROL),
+    ):
+        for name in direct_br_files:
+            key = f"{prefix_key}/{name}"
+            assert client.extra_args_by_key[("commute-bucket", key)] == {
+                "ContentType": BINARY_CONTENT_TYPE,
+                "CacheControl": expected_cache_control,
+                "ContentEncoding": "br",
+            }
+            stored = client.objects[("commute-bucket", key)]
+            assert brotli.decompress(stored) == (snap_dir / name).read_bytes()
+            copied = tmp_path / "roundtrip" / prefix_key.replace("/", "_") / name
+            store.download_file(key, copied)
+            assert copied.read_bytes() == (snap_dir / name).read_bytes()
+
+    # Toggling COMPACT_BROTLI off rolls direct binaries back to gzip cleanly.
+    monkeypatch.setattr(snapshot, "COMPACT_BROTLI", False)
+    gz_client = RecordingS3Client()
+    gz_store = R2Store(
+        R2Config("https://example.r2.test", "commute-bucket", "id", "secret"),
+        client=gz_client,
+    )
+    publish_snapshot(snapshot_dir=snap_dir, update_latest=True, store=gz_store)
+    for prefix_key, expected_cache_control in (
+        ("snapshots/2026-12-28", IMMUTABLE_CACHE_CONTROL),
+        ("snapshots/latest", LATEST_CACHE_CONTROL),
+    ):
+        for name in direct_br_files:
+            key = f"{prefix_key}/{name}"
+            assert gz_client.extra_args_by_key[("commute-bucket", key)] == {
+                "ContentType": BINARY_CONTENT_TYPE,
+                "CacheControl": expected_cache_control,
+                "ContentEncoding": "gzip",
+            }
+            stored = gz_client.objects[("commute-bucket", key)]
+            assert gzip.decompress(stored) == (snap_dir / name).read_bytes()
 
 
 def test_publish_snapshot_brotli_round_trip_check_rejects_bad_storage(

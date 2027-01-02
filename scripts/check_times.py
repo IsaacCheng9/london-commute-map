@@ -10,6 +10,7 @@ Set TFL_APP_KEY to ask TfL faster. docs/hosting.md says what to do on failure.
 """
 
 import argparse
+import gzip
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from http.client import HTTPException
@@ -56,14 +58,52 @@ class CannotCheckError(Exception):
         self.advice = advice
 
 
+def _decompress_brotli(data: bytes) -> bytes:
+    """Decompress brotli bytes using Node's built-in zlib module.
+
+    The monthly check workflow runs on system python3 without the brotli
+    package installed, while Node.js is already required to run map_times.mjs.
+    """
+    result = subprocess.run(
+        [
+            "node",
+            "-e",
+            (
+                "const fs=require('node:fs'),zlib=require('node:zlib');"
+                "process.stdout.write(zlib.brotliDecompressSync(fs.readFileSync(0)));"
+            ),
+        ],
+        input=data,
+        capture_output=True,
+    )
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise OSError(f"brotli decompression failed: {detail or 'node error'}")
+    return result.stdout
+
+
 def _get(url: str) -> bytes:
     # Some hosts refuse Python's own name.
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return response.read()
+            data = response.read()
+            headers = getattr(response, "headers", None)
+            encoding = (
+                (headers.get("Content-Encoding") or "").strip().lower()
+                if headers is not None
+                else ""
+            )
     except HTTPException as exc:
         raise OSError("the answer was cut off") from exc
+    if encoding == "br":
+        return _decompress_brotli(data)
+    if encoding == "gzip":
+        try:
+            return gzip.decompress(data)
+        except (OSError, zlib.error) as exc:
+            raise OSError(f"gzip decompression failed: {exc}") from exc
+    return data
 
 
 def _collect(source: str, names: Sequence[str], into: Path) -> None:
