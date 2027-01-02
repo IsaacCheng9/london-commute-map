@@ -329,6 +329,7 @@ span:has(+ .school-options-btn) {
   position: relative;
   /* Move to a new line as one piece, and wrap only if it still doesn't fit. */
   display: inline-block;
+  border-radius: 4px;
   white-space: normal;
   color: var(--accent-primary);
   text-decoration: underline dotted;
@@ -393,7 +394,6 @@ span:has(+ .school-options-btn) {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
-  border-radius: 4px;
 }
 
 :is(.inline-control-row, .map-key__row) > .label-menu select {

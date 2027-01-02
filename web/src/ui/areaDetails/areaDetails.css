@@ -26,8 +26,9 @@
 
 /* Soften fold borders and clarify title vs preview contrast. */
 .inspector-card .fold {
+  --fold-radius: 10px;
   border-color: rgba(26, 34, 43, 0.09);
-  border-radius: 10px;
+  border-radius: var(--fold-radius);
 }
 
 .inspector-card .fold__summary > .inspector-section__title {
@@ -52,7 +53,6 @@
 
 .inspector-card .fold--group > .fold__body > .fold {
   border-top-color: rgba(26, 34, 43, 0.08);
-  border-radius: 0;
 }
 
 /* Give the primary journey breathing room and tuck secondary commute toggles underneath. */
@@ -100,18 +100,6 @@
   > .inspector-section__title {
   color: var(--ink-secondary);
   font-weight: 600;
-}
-
-.inspector-card .fold--group > .fold__body > .fold--secondary:last-child {
-  border-radius: 0 0 9px 9px;
-}
-
-.inspector-card
-  .fold--group
-  > .fold__body
-  > .fold--secondary:last-child[open]
-  > .fold__summary {
-  border-radius: 0;
 }
 
 @media screen {
