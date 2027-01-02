@@ -80,3 +80,30 @@ describe("rankWhatMatters", () => {
     expect(rank("parks").explain("elsewhere")).toBe("park unknown");
   });
 });
+
+describe("rankWhatMatters cache", () => {
+  it("keeps the same answer while the inputs are the same objects", () => {
+    const matters: AspectKey[] = ["quiet", "parks"];
+    const first = rankWhatMatters(figures, matters, "good_any")!;
+    // The panels ask again on every redraw with the same state.
+    expect(rankWhatMatters(figures, matters, "good_any")).toBe(first);
+
+    // Prime the cache with the baseline before each single-input change so
+    // dropping any field from the key fails this test.
+    const beforeMatters = rankWhatMatters(figures, matters, "good_any")!;
+    expect(rankWhatMatters(figures, ["quiet", "parks"], "good_any")).not.toBe(
+      beforeMatters,
+    );
+
+    const beforeFigures = rankWhatMatters(figures, matters, "good_any")!;
+    const other = { ...figures, h3Indexes: [...figures.h3Indexes] };
+    expect(rankWhatMatters(other, matters, "good_any")).not.toBe(
+      beforeFigures,
+    );
+
+    const beforeSchool = rankWhatMatters(figures, matters, "good_any")!;
+    expect(rankWhatMatters(figures, matters, "expected_any")).not.toBe(
+      beforeSchool,
+    );
+  });
+});
