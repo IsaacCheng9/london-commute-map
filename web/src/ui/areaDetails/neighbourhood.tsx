@@ -273,9 +273,6 @@ function listRows(
 const listParts = ({ parts }: AreaRow): Part[] =>
   parts.flatMap((part) => part || []);
 
-const readRow = (row: AreaRow): string =>
-  (row.lead ?? "") + join(...listParts(row).map(({ text }) => text));
-
 function Figures({
   row,
   places,
@@ -342,11 +339,14 @@ export function getNeighbourhoodSection(
     const line = crimeLine || people?.line;
     return line === undefined ? null : { key, title, line, sections };
   }
-  const first = rows.find((row) => row.key !== "schools-health");
+  const first = rows[0]!;
   return {
     key,
     title,
-    line: join(first ? readRow(first) : rows[0]!.label, crimeLine),
+    line:
+      first.key === "amenities"
+        ? join(...listParts(first).slice(0, 2).map(({ text }) => text))
+        : first.label,
     value: engineSource === "demo" ? "Illustrative" : "",
     note: area?.compared ? notes.compared : "",
     content: (

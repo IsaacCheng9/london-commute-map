@@ -114,7 +114,7 @@ it("tells supermarkets from convenience stores only where the data does", () => 
   const area = { ...OLD, supermarketWalkMins: 9, convenienceWalkMins: 2 };
   const now = card(area);
   expect(now.row("amenities")).toBe(text);
-  expect(now.line).toBe(text);
+  expect(now.line).toBe("Park 3m \u00b7 Supermarket 9m");
   expect(now.note("Amenities")).toBe(notes.amenities + notes.shops);
 });
 
