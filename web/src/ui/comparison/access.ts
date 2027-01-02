@@ -19,6 +19,12 @@ export interface ComparisonModePill {
   readonly mode: TransitMode;
 }
 
+export interface ComparisonTransitDot {
+  readonly label: string;
+  /** Mode and line colour classes (mode-tag--*) reused from areaDetails.css. */
+  readonly colorClassName: string;
+}
+
 const TUBE_SHORT_LABELS: Readonly<Record<TubeLineSlug, string>> = {
   bakerloo: "Bakerloo",
   central: "Central",
@@ -74,6 +80,41 @@ export function getComparisonModePills(
   }
 
   return pills;
+}
+
+/** Extract ordered unique transit line colour dots for a column heading. */
+export function getColumnTransitDots(
+  exp: HexExplanation | undefined,
+  coupleMode: boolean,
+): readonly ComparisonTransitDot[] {
+  if (!exp) return [];
+  let pills: readonly ComparisonModePill[];
+  if (coupleMode && hasCouplePinBData(exp)) {
+    const pinADirectWalk = isDirectWalkOnly(
+      exp.legs,
+      exp.pinAWalkMins,
+      exp.directWalkMins,
+    );
+    const pinBDirectWalk =
+      exp.pinBLegs !== undefined &&
+      isDirectWalkOnly(exp.pinBLegs, exp.pinBWalkMins, exp.pinBDirectWalkMins);
+    pills = getComparisonModePills(
+      pinADirectWalk ? [] : exp.legs,
+      pinBDirectWalk ? [] : exp.pinBLegs,
+    );
+  } else {
+    if (isDirectWalkOnly(exp.legs, exp.walkMins, exp.directWalkMins)) {
+      return [];
+    }
+    pills = getComparisonModePills(exp.legs);
+  }
+  return pills.map(({ label, className }) => ({
+    label,
+    colorClassName: className
+      .split(" ")
+      .filter((token) => token.startsWith("mode-tag--"))
+      .join(" "),
+  }));
 }
 
 interface ColumnAccessDisplay {

@@ -1283,8 +1283,8 @@ describe("monthly cost display", () => {
     expect(row("fare-zone").cells).toEqual(["Zone 2", "Zone 2/3"]);
     expect(row("travel").best).toEqual([false, true]);
     expect(row("est-total").cells).toEqual([
-      "\u00a32,256/mo",
-      "\u00a32,200/mo",
+      "\u00a32,256/mo+\u00a356",
+      "\u00a32,200/moCheapest",
     ]);
     expect(row("est-total").best).toEqual([false, true]);
   });

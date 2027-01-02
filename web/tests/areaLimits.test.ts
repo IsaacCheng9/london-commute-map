@@ -1169,8 +1169,8 @@ describe("area limits in the app", () => {
         (name) => name.textContent,
       );
     const totals = () =>
-      [...wrap.querySelectorAll('[data-metric="est-total"] > td')].map((total) =>
-        Number(total.textContent!.replace(/\D/g, "")),
+      [...wrap.querySelectorAll('[data-metric="est-total"] > td .comparison-cell__value')].map(
+        (total) => Number(total.textContent!.replace(/\D/g, "")),
       );
     const before = { names: names(), totals: totals() };
     expect(before.names).toHaveLength(5);

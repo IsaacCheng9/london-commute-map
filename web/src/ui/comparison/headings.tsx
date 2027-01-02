@@ -5,7 +5,25 @@ import { formatLabel } from "../areaName";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
 import { classNames } from "../classNames";
+import { normalizeOutcode } from "../propertyLinks";
+import { getColumnTransitDots } from "./access";
 import type { Column } from "./columns";
+
+/** Keep header dot strips compact even on multi-leg dual-workplace journeys. */
+const MAX_HEADER_DOTS = 5;
+
+function getColumnContext(column: Column): string | undefined {
+  const neighbourhood = column.exp?.neighbourhood;
+  if (!neighbourhood) return undefined;
+  const outcode =
+    normalizeOutcode(neighbourhood.outcode) ?? neighbourhood.outcode?.trim();
+  if (outcode) return outcode;
+  const borough = neighbourhood.boroughName?.trim();
+  if (borough && borough.toLowerCase() !== column.name.toLowerCase()) {
+    return borough;
+  }
+  return undefined;
+}
 
 export interface HeadingActions {
   readonly onSelect: (column: Column) => void;
@@ -53,15 +71,20 @@ function Heading({
   column,
   isSelected,
   isLoading,
+  coupleMode,
   actions,
 }: {
   readonly column: Column;
   readonly isSelected: boolean;
   readonly isLoading: boolean;
+  readonly coupleMode: boolean;
   readonly actions: HeadingActions;
 }) {
   const { name, near, label, flat } = column;
   const { onRemove } = actions;
+  const dots = getColumnTransitDots(column.exp, coupleMode);
+  const context = getColumnContext(column);
+  const dotsTitle = dots.map(({ label: line }) => line).join(", ");
   return (
     <th
       scope="col"
@@ -103,6 +126,28 @@ function Heading({
           </button>
         )}
       </div>
+      {(dots.length > 0 || context) && (
+        <div className="comparison-col__meta">
+          {dots.length > 0 && (
+            <span
+              className="comparison-col__dots"
+              aria-hidden="true"
+              title={dotsTitle}
+            >
+              {dots
+                .slice(0, MAX_HEADER_DOTS)
+                .map(({ label: line, colorClassName }) => (
+                  <span
+                    key={line}
+                    className={classNames("comparison-col__dot", colorClassName)}
+                    title={line}
+                  />
+                ))}
+            </span>
+          )}
+          {context && <span className="comparison-col__context">{context}</span>}
+        </div>
+      )}
       {actions.renderMore?.(column)}
       {flat && (
         <div className="comparison-col__flat">
@@ -125,12 +170,14 @@ export function Headings({
   columns,
   selectedHexId,
   isLoading,
+  coupleMode = false,
   actions,
   hasCorner,
 }: {
   readonly columns: readonly Column[];
   readonly selectedHexId: string | null;
   readonly isLoading: boolean;
+  readonly coupleMode?: boolean;
   readonly actions: HeadingActions;
   /** Whether the corner names the first rows, which follow at once. */
   readonly hasCorner: boolean;
@@ -156,6 +203,7 @@ export function Headings({
             column={column}
             isSelected={column.hexId === selectedHexId}
             isLoading={isLoading}
+            coupleMode={coupleMode}
             actions={actions}
           />
         ))}

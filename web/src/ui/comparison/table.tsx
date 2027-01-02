@@ -2,6 +2,7 @@
 import type { CSSProperties } from "react";
 import { classNames } from "../classNames";
 import { notes } from "../figureInfo";
+import "./comparisonTable.css";
 import { listCommuteRows } from "./commuteRows";
 import type { Column } from "./columns";
 import { getCostNote, listCostRows } from "./costRows";
@@ -59,6 +60,7 @@ export function Table({
         columns={columns}
         selectedHexId={view.selectedHexId}
         isLoading={view.loading}
+        coupleMode={view.coupleMode}
         actions={headingActions}
         hasCorner={!hasSummary}
       />

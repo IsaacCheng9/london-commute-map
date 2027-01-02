@@ -673,8 +673,12 @@ describe("flats in the app", () => {
     expect(row("est-total")[0]).toContain("council tax (Band\u00a0H)");
     expect(pounds(row("home")[0]!)).toBe(gap + extra);
     // The area itself keeps its typical bill, with no band to name.
+    const areaCell = document.querySelectorAll('[data-metric="est-total"] td')[2]!;
     expect(row("est-total")[2]).toBe(area);
-    expect(area).toMatch(/^\u00a3[\d,]+\/mo$/);
+    expect(areaCell.querySelector(".comparison-cell__value")!.textContent).toMatch(
+      /^\u00a3[\d,]+\/mo$/,
+    );
+    expect(areaCell.querySelector(".comparison-cell__sub")).toBeNull();
 
     editButton().click();
     expect(field("band").value).toBe("H");
@@ -757,7 +761,16 @@ describe("flats in the app", () => {
       "\u00a396.8892.9 m\u00b2 \u00b7 1,000 sq ft",
       "\u2014",
     ]);
-    expect(row("rent")[1]).toBe("\u00a39,000/moStudio");
+    const highRent = document.querySelectorAll('[data-metric="rent"] td')[1]!;
+    expect(highRent.querySelector(".comparison-cell__value")!.textContent).toBe(
+      "\u00a39,000/mo",
+    );
+    expect(highRent.querySelector(".comparison-cell__delta")!.textContent).toBe(
+      "+\u00a38,500",
+    );
+    expect(highRent.querySelector(".comparison-cell__sub")!.textContent).toBe(
+      "Studio",
+    );
     expect(row("flat-notes")).toEqual(["", "Top floor\nNo lift", ""]);
     // Show a flat's notes even in a closed group.
     const flatNotes = el('[data-metric="flat-notes"]');
@@ -800,7 +813,11 @@ describe("flats in the app", () => {
     await start(`?hex=${hexB}&cmp=${hexB}`);
     el(".comparison-toggle").click();
     await answerAll();
-    const before = row("est-total")[0];
+    const totalCell = () => {
+      const cell = el('[data-metric="est-total"] td');
+      return `${cell.querySelector(".comparison-cell__value")!.textContent}${cell.querySelector(".comparison-cell__sub")?.textContent ?? ""}`;
+    };
+    const before = totalCell();
     expect(before).toContain("travel");
     el(".comparison-toggle").click();
     // Unpin it from its details, while the comparison is closed.
