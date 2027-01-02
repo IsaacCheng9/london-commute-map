@@ -89,10 +89,25 @@ jobs:
         working-directory: web
         run: npm ci
 
-      # Two pull requests can each pass and still not work together.
+      - name: Cache Vitest transforms and test timings
+        uses: actions/cache@v4
+        with:
+          path: |
+            web/node_modules/.vitest-cache
+            web/node_modules/.vite/vitest
+          key: vitest-${{ runner.os }}-${{ hashFiles('web/package-lock.json', 'web/vite.config.ts') }}-${{ hashFiles('web/src/**', 'web/tests/**') }}
+          restore-keys: |
+            vitest-${{ runner.os }}-${{ hashFiles('web/package-lock.json', 'web/vite.config.ts') }}-
+
+      # Two pull requests can each pass and still break together on main, so
+      # run both typecheck and tests before building and deploying.
       - name: Run type checker
         working-directory: web
         run: npm run typecheck
+
+      - name: Run tests
+        working-directory: web
+        run: npm test
 
       - name: Build production bundle
         working-directory: web
