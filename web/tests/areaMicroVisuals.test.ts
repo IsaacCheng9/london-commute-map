@@ -82,6 +82,24 @@ const TRANSFER_LEG: RouteLeg = {
   p90DelayMins: 0,
 };
 
+const STATION_ENTRY_LEG: RouteLeg = {
+  routeName: "Station entry",
+  fromStop: "Leyton",
+  toStop: "Leyton (Central)",
+  durationMins: 2,
+  cancelRatePct: 0,
+  p90DelayMins: 0,
+};
+
+const STATION_EXIT_LEG: RouteLeg = {
+  routeName: "Station exit",
+  fromStop: "Canary Wharf (Jubilee)",
+  toStop: "Canary Wharf",
+  durationMins: 2,
+  cancelRatePct: 0,
+  p90DelayMins: 0,
+};
+
 const PICCADILLY_LEG: RouteLeg = {
   routeName: "Piccadilly line to Uxbridge",
   mode: "tube",
@@ -324,15 +342,21 @@ describe("Collapsed Journey compact route strip and line pills", () => {
     card.dispose();
   });
 
-  it("renders multi-leg coloured pills and merges transfer walks cleanly", () => {
+  it("renders multi-leg coloured pills and merges adjacent walks cleanly", () => {
     const root = document.createElement("aside");
     const card = new TestCard(root, () => {});
     card.render(
       makeExplanation({
         bestStationName: "Leyton",
         walkMins: 6,
-        scheduledMins: 27,
-        legs: [CENTRAL_LEG, TRANSFER_LEG, JUBILEE_LEG],
+        scheduledMins: 31,
+        legs: [
+          STATION_ENTRY_LEG,
+          CENTRAL_LEG,
+          TRANSFER_LEG,
+          JUBILEE_LEG,
+          STATION_EXIT_LEG,
+        ],
       }),
       "p90",
       "morning",
@@ -347,8 +371,23 @@ describe("Collapsed Journey compact route strip and line pills", () => {
     expect(pills[0]!.style.backgroundColor).toBe("rgb(184, 24, 17)");
     expect(pills[1]!.style.backgroundColor).toBe("rgb(75, 82, 88)");
 
+    // Adjacent walk steps merge in the meta row: 6m + 2m entry -> 8m walk,
+    // 3m transfer stays separate, and 2m exit + 3m office walk -> 5m walk.
+    const walks = [...summary.querySelectorAll(".mv-journey-meta__walk")].map(
+      (w) => w.textContent,
+    );
+    expect(walks).toEqual(["8m walk", "3m walk", "5m walk"]);
+
     const segs = [...summary.querySelectorAll<HTMLElement>(".mv-route-strip__seg")];
-    expect(segs.map((s) => s.style.flexGrow)).toEqual(["6", "5", "3", "10", "3"]);
+    expect(segs.map((s) => s.style.flexGrow)).toEqual([
+      "6",
+      "2",
+      "5",
+      "3",
+      "10",
+      "2",
+      "3",
+    ]);
 
     card.dispose();
   });
