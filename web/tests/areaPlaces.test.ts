@@ -1,4 +1,4 @@
-import { cellToLatLng, latLngToCell } from "h3-js";
+import { cellToLatLng, gridDisk, latLngToCell } from "h3-js";
 import { describe, expect, it } from "vitest";
 import listed from "../src/worker/areaPlaces.json";
 import {
@@ -43,34 +43,129 @@ const name = (areas: readonly PlacedArea[], rows = ROWS) =>
     .slice(0, areas.length)
     .map((place) => rows[place]![0]);
 
+type PlaceCase = readonly [string, string, string, string, string?, number?];
+
+const PLACE_CASES: readonly PlaceCase[] = [
+  ["Walthamstow", "", "89194e69ccbffff", "Waltham Forest", "Walthamstow Central", 7],
+  ["Walthamstow", "Higham Hill", "89194e6917bffff", "Waltham Forest", "Blackhorse Road", 2],
+  ["Battersea Park", "Nine Elms", "89194ad1053ffff", "Wandsworth", "Battersea Park", 4],
+  ["Enfield", "", "89195db4863ffff", "Enfield", "Enfield Chase", 3],
+  ["Enfield", "Grange Park", "89195db4bd3ffff", "Enfield", "Enfield Chase", 8],
+  ["Bexley", "Coldblow", "89194e6dd8bffff", "Bexley", "Bexley", 14],
+  ["New Barnet", "", "89195db5b23ffff", "Barnet", "New Barnet", 4],
+  ["New Barnet", "East Barnet", "89195da66c3ffff", "Barnet", "New Barnet", 14],
+  ["Hertford", "", "89194e4d9cbffff", "East Hertfordshire", "Hertford East", 2],
+  ["Hertford", "Foxholes", "89194e4d9d3ffff", "East Hertfordshire", "Hertford East", 7],
+  ["Greenwich Peninsula", "", "89194ad201bffff", "Greenwich", "North Greenwich", 4],
+  ["Blackheath", "Lee", "89194ad2e47ffff", "Lewisham", "Blackheath", 8],
+  ["Surbiton", "Berrylands", "89194ad8a4bffff", "Kingston upon Thames", "Surbiton", 12],
+  ["Clapham", "Stockwell", "89194ad1023ffff", "Lambeth", "Clapham North", 2],
+  ["Clapham", "Balham", "89194ad130fffff", "Wandsworth", "Clapham South", 3],
+  ["Hackney", "Shacklewell", "89194e69a73ffff", "Hackney", "Hackney Downs", 3],
+  ["Muswell Hill", "", "89195da6327ffff", "Haringey"],
+  ["Neasden", "Willesden", "89195da5c6bffff", "Brent", "Neasden", 3],
+  ["Brixton", "Stockwell", "89194ad11dbffff", "Lambeth", "Brixton", 8],
+  ["Hampstead", "Belsize Park", "89195da4127ffff", "Camden", "Hampstead Heath", 2],
+  ["Ealing", "West Ealing", "89194adb07bffff", "Ealing", "Northfields", 2],
+  ["Croydon", "Broad Green", "89194ac267bffff", "Croydon", "West Croydon", 5],
+  ["Mill Hill", "The Hale", "89195da54b3ffff", "Barnet", "Mill Hill Broadway", 7],
+];
+
+/**
+ * Group non-interacting cases into disjoint `findAreaPlaces` calls so ROWS is
+ * indexed only once per batch instead of once per case, while preserving the
+ * exact per-case borough resolution of calling `findAreaPlaces` solo.
+ */
+function resolvePlaceCases(cases: readonly PlaceCase[]): readonly string[] {
+  const SQUARE_METRES = 2000;
+  const METRES_PER_DEGREE = 111_195;
+  const METRES_PER_DEGREE_EAST =
+    METRES_PER_DEGREE * Math.cos((51.5 * Math.PI) / 180);
+  const toSquare = (x: number, y: number) =>
+    Math.floor(x / SQUARE_METRES) * 10_000 + Math.floor(y / SQUARE_METRES);
+
+  const labelBoroughs = new Map(LABELS.map((l) => [l.h3Index, l.borough]));
+  const caseSquares = cases.map(([, , h3Index]) => {
+    const [lat, lng] = cellToLatLng(h3Index);
+    return toSquare(lng * METRES_PER_DEGREE_EAST, lat * METRES_PER_DEGREE);
+  });
+  const cellTouchers = new Map<string, number[]>();
+  const conflicts = cases.map(() => new Set<number>());
+
+  for (const [i, [, , h3A, borough]] of cases.entries()) {
+    for (let j = i + 1; j < cases.length; j++) {
+      if (h3A === cases[j]![2]) {
+        conflicts[i]!.add(j);
+        conflicts[j]!.add(i);
+      }
+    }
+    if (labelBoroughs.get(h3A) === borough) continue;
+    for (const cell of gridDisk(h3A, 3)) {
+      const list = cellTouchers.get(cell);
+      if (list) list.push(i);
+      else cellTouchers.set(cell, [i]);
+    }
+  }
+
+  for (const [, lat, lng] of ROWS) {
+    const touchers = cellTouchers.get(latLngToCell(lat, lng, 9));
+    if (!touchers) continue;
+    const x = lng * METRES_PER_DEGREE_EAST;
+    const y = lat * METRES_PER_DEGREE;
+    const rowSquares = new Set<number>();
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dy = -2; dy <= 2; dy++) {
+        rowSquares.add(toSquare(x + dx * SQUARE_METRES, y + dy * SQUARE_METRES));
+      }
+    }
+    for (const j of touchers) {
+      for (let i = 0; i < cases.length; i++) {
+        if (i !== j && rowSquares.has(caseSquares[i]!)) {
+          conflicts[i]!.add(j);
+          conflicts[j]!.add(i);
+        }
+      }
+    }
+  }
+
+  const batches: number[][] = [];
+  for (let i = 0; i < cases.length; i++) {
+    let batch = batches.find((b) => b.every((j) => !conflicts[i]!.has(j)));
+    if (!batch) {
+      batch = [];
+      batches.push(batch);
+    }
+    batch.push(i);
+  }
+
+  const resolved = new Array<string>(cases.length);
+  for (const batch of batches) {
+    const areas: PlacedArea[] = batch.map((idx) => {
+      const [, , h3Index, borough, station, mins] = cases[idx]!;
+      return {
+        h3Index,
+        borough,
+        station: station ? { name: station, mins: mins! } : undefined,
+      };
+    });
+    const named = name(areas);
+    batch.forEach((idx, pos) => {
+      resolved[idx] = named[pos]!;
+    });
+  }
+  return resolved;
+}
+
 describe("the places that areas are named after", () => {
-  it.each<[string, string, string, string, string?, number?]>([
-    ["Walthamstow", "", "89194e69ccbffff", "Waltham Forest", "Walthamstow Central", 7],
-    ["Walthamstow", "Higham Hill", "89194e6917bffff", "Waltham Forest", "Blackhorse Road", 2],
-    ["Battersea Park", "Nine Elms", "89194ad1053ffff", "Wandsworth", "Battersea Park", 4],
-    ["Enfield", "", "89195db4863ffff", "Enfield", "Enfield Chase", 3],
-    ["Enfield", "Grange Park", "89195db4bd3ffff", "Enfield", "Enfield Chase", 8],
-    ["Bexley", "Coldblow", "89194e6dd8bffff", "Bexley", "Bexley", 14],
-    ["New Barnet", "", "89195db5b23ffff", "Barnet", "New Barnet", 4],
-    ["New Barnet", "East Barnet", "89195da66c3ffff", "Barnet", "New Barnet", 14],
-    ["Hertford", "", "89194e4d9cbffff", "East Hertfordshire", "Hertford East", 2],
-    ["Hertford", "Foxholes", "89194e4d9d3ffff", "East Hertfordshire", "Hertford East", 7],
-    ["Greenwich Peninsula", "", "89194ad201bffff", "Greenwich", "North Greenwich", 4],
-    ["Blackheath", "Lee", "89194ad2e47ffff", "Lewisham", "Blackheath", 8],
-    ["Surbiton", "Berrylands", "89194ad8a4bffff", "Kingston upon Thames", "Surbiton", 12],
-    ["Clapham", "Stockwell", "89194ad1023ffff", "Lambeth", "Clapham North", 2],
-    ["Clapham", "Balham", "89194ad130fffff", "Wandsworth", "Clapham South", 3],
-    ["Hackney", "Shacklewell", "89194e69a73ffff", "Hackney", "Hackney Downs", 3],
-    ["Muswell Hill", "", "89195da6327ffff", "Haringey"],
-    ["Neasden", "Willesden", "89195da5c6bffff", "Brent", "Neasden", 3],
-    ["Brixton", "Stockwell", "89194ad11dbffff", "Lambeth", "Brixton", 8],
-    ["Hampstead", "Belsize Park", "89195da4127ffff", "Camden", "Hampstead Heath", 2],
-    ["Ealing", "West Ealing", "89194adb07bffff", "Ealing", "Northfields", 2],
-    ["Croydon", "Broad Green", "89194ac267bffff", "Croydon", "West Croydon", 5],
-    ["Mill Hill", "The Hale", "89195da54b3ffff", "Barnet", "Mill Hill Broadway", 7],
-  ])("names %s, though %s may be closer", (place, _, h3Index, borough, station, mins) => {
-    const near = station ? { name: station, mins: mins! } : undefined;
-    expect(name([{ h3Index, borough, station: near }])).toEqual([place]);
+  let resolvedPlaces: readonly string[] | undefined;
+
+  it.each(
+    PLACE_CASES.map(
+      ([place, closer], idx) => [place, closer, idx] as const,
+    ),
+  )("names %s, though %s may be closer", (place, _closer, idx) => {
+    resolvedPlaces ??= resolvePlaceCases(PLACE_CASES);
+    expect([resolvedPlaces[idx]!]).toEqual([place]);
   });
 
   /** An area with a label for Here 400 m away and one for There at 800 m. */

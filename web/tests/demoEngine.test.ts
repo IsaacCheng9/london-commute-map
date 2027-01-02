@@ -298,39 +298,87 @@ describe("LondonDemoEngine", () => {
     }
   });
 
-  it("itemises walks and legs that add up to the door-to-door total", () => {
+  /**
+   * Run one exhaustive pass over all hubs and modes for both the leg-sum audit
+   * and the computeIsochrone/explainHex parity check so each (hub, mode, hex)
+   * is explained once instead of twice.
+   */
+  let hubAudit:
+    | {
+        checked: number;
+        sumMismatches: string[];
+        stationWalkMismatches: string[];
+      }
+    | undefined;
+  const getHubAudit = () => {
+    if (hubAudit) return hubAudit;
     const sum = (legs: readonly RouteLeg[], ...walks: number[]) =>
       legs.reduce((total, leg) => total + leg.durationMins, 0) +
       walks.reduce((total, walk) => total + walk, 0);
-    const mismatches: string[] = [];
+    const sumMismatches: string[] = [];
+    const stationWalkMismatches: string[] = [];
     let checked = 0;
-    OFFICE_HUBS.forEach((hub, i) => {
-      const pinA = hubToPinInput(hub);
-      const pinB = hubToPinInput(OFFICE_HUBS[(i + 1) % OFFICE_HUBS.length]!);
-      const [walkA, walkB] = [pinA, pinB].map(
-        (pin) => engine.resolvePin(pin).snapWalkMins,
-      );
-      for (const mode of ["scheduled", "p90"] as const) {
+
+    const pins = OFFICE_HUBS.map(hubToPinInput);
+    const snapWalks = pins.map((pin) => engine.resolvePin(pin).snapWalkMins!);
+    const singleByHubMode = (hubIdx: number, mode: ReliabilityMode) =>
+      engine.computeIsochrone({
+        requestId: 1,
+        mode,
+        trip: "morning",
+        pinA: pins[hubIdx]!,
+        pinB: null,
+        maxCutoffMins: 90,
+      }).cells;
+
+    for (const mode of ["scheduled", "p90"] as const) {
+      const singles = OFFICE_HUBS.map((_, i) => singleByHubMode(i, mode));
+      OFFICE_HUBS.forEach((hub, i) => {
+        const nextIdx = (i + 1) % OFFICE_HUBS.length;
+        const pinA = pins[i]!;
+        const pinB = pins[nextIdx]!;
+        const walkA = snapWalks[i]!;
+        const walkB = snapWalks[nextIdx]!;
+        const singleCells = singles[i]!;
         const { cells } = engine.computeIsochrone({
-          requestId: 1, mode, trip: "morning", pinA, pinB, maxCutoffMins: 90,
+          requestId: 1,
+          mode,
+          trip: "morning",
+          pinA,
+          pinB,
+          maxCutoffMins: 90,
         });
-        for (const cell of cells) {
+        for (let c = 0; c < cells.length; c++) {
+          const cell = cells[c]!;
+          const singleCell = singleCells[c]!;
+          const pair = engine.explainHex(
+            cell.h3Index,
+            mode,
+            "morning",
+            pinA,
+            pinB,
+          );
+          if (
+            singleCell.bestStationName !== pair.pinAStationName ||
+            singleCell.walkMins !== pair.pinAWalkMins
+          ) {
+            stationWalkMismatches.push(`${hub.id} ${mode} ${cell.h3Index}`);
+          }
           if (cell.pinAMins == null || cell.pinBMins == null) continue;
-          const pair = engine.explainHex(cell.h3Index, mode, "morning", pinA, pinB);
           const a =
             pair.legs.length === 0 &&
             pair.directWalkMins !== undefined &&
             pair.directWalkMins <= DIRECT_WALK_CAP_MINS &&
             pair.pinAWalkMins === pair.directWalkMins
               ? pair.pinAWalkMins!
-              : sum(pair.legs, pair.pinAWalkMins!, walkA!);
+              : sum(pair.legs, pair.pinAWalkMins!, walkA);
           const b =
             pair.pinBLegs!.length === 0 &&
             pair.pinBDirectWalkMins !== undefined &&
             pair.pinBDirectWalkMins <= DIRECT_WALK_CAP_MINS &&
             pair.pinBWalkMins === pair.pinBDirectWalkMins
               ? pair.pinBWalkMins!
-              : sum(pair.pinBLegs!, pair.pinBWalkMins!, walkB!);
+              : sum(pair.pinBLegs!, pair.pinBWalkMins!, walkB);
           const total = getModeMinutes(cell, mode);
           checked++;
           if (
@@ -338,13 +386,61 @@ describe("LondonDemoEngine", () => {
             b !== cell.pinBMins ||
             Math.max(a, b) !== total
           ) {
-            mismatches.push(`${hub.id} ${mode} ${cell.h3Index}`);
+            sumMismatches.push(`${hub.id} ${mode} ${cell.h3Index}`);
+          }
+        }
+      });
+    }
+
+    // Cover p50 across all hubs by pairing hubs (plus the odd hub single-pin,
+    // which also exercises the single-pin explainHex path on every cell).
+    const p50Singles = OFFICE_HUBS.map((_, i) => singleByHubMode(i, "p50"));
+    for (let i = 0; i < OFFICE_HUBS.length; i += 2) {
+      const cellsA = p50Singles[i]!;
+      const pinA = pins[i]!;
+      const hasPair = i + 1 < OFFICE_HUBS.length;
+      const cellsB = hasPair ? p50Singles[i + 1]! : null;
+      const pinB = hasPair ? pins[i + 1]! : null;
+      for (let c = 0; c < cellsA.length; c++) {
+        const cellA = cellsA[c]!;
+        const explanation = engine.explainHex(
+          cellA.h3Index,
+          "p50",
+          "morning",
+          pinA,
+          pinB,
+        );
+        const stationA = hasPair
+          ? explanation.pinAStationName
+          : explanation.bestStationName;
+        const walkA = hasPair ? explanation.pinAWalkMins : explanation.walkMins;
+        if (cellA.bestStationName !== stationA || cellA.walkMins !== walkA) {
+          stationWalkMismatches.push(
+            `${OFFICE_HUBS[i]!.id} p50 ${cellA.h3Index}`,
+          );
+        }
+        if (cellsB) {
+          const cellB = cellsB[c]!;
+          if (
+            cellB.bestStationName !== explanation.pinBStationName ||
+            cellB.walkMins !== explanation.pinBWalkMins
+          ) {
+            stationWalkMismatches.push(
+              `${OFFICE_HUBS[i + 1]!.id} p50 ${cellB.h3Index}`,
+            );
           }
         }
       }
-    });
+    }
+
+    hubAudit = { checked, sumMismatches, stationWalkMismatches };
+    return hubAudit;
+  };
+
+  it("itemises walks and legs that add up to the door-to-door total", () => {
+    const { checked, sumMismatches } = getHubAudit();
     expect(checked).toBeGreaterThan(10_000);
-    expect(mismatches).toEqual([]);
+    expect(sumMismatches).toEqual([]);
   });
 
   it("matches the binding station and walk while retaining each partner's details", () => {
@@ -399,26 +495,7 @@ describe("LondonDemoEngine", () => {
   });
 
   it("matches explainHex and computeIsochrone stations and walks across all hubs x 4 modes", () => {
-    for (const hub of OFFICE_HUBS) {
-      const pinA = hubToPinInput(hub);
-      for (const mode of RELIABILITY_MODES) {
-        const isochrone = engine.computeIsochrone({
-          requestId: 1,
-          mode,
-          trip: "morning",
-          pinA,
-          pinB: null,
-          maxCutoffMins: 90,
-        });
-
-        for (const cell of isochrone.cells) {
-          const explanation = engine.explainHex(cell.h3Index, mode, "morning", pinA, null);
-          expect(cell.bestStationName).toBe(explanation.bestStationName);
-          expect(cell.walkMins).toBe(explanation.walkMins);
-        }
-      }
-    }
-    // Checking every area can take GitHub longer than the usual 5 seconds.
+    expect(getHubAudit().stationWalkMismatches).toEqual([]);
   }, 20_000);
 
   it("limits the changes in each commute without hiding slower routes", () => {

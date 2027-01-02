@@ -100,35 +100,43 @@ function priceAreas(
   });
 }
 
+const demoEngine = new LondonDemoEngine();
+const demoAreaFigures = demoEngine.getAreaFigures();
+
 describe("travel for every area", () => {
   it.each(REQUESTS)("matches area details in demo mode (%#)", (request) => {
-    const engine = new LondonDemoEngine();
-    const travel = priceAreas(engine, request);
-    const { cells } = engine.computeIsochrone({
+    const travel = priceAreas(demoEngine, request);
+    const { cells } = demoEngine.computeIsochrone({
       ...request,
       requestId: 1,
       maxCutoffMins: 60,
     });
-    const totals = getAreaTotals(cells, travel, engine.getAreaFigures(), "2bed");
+    const totals = getAreaTotals(cells, travel, demoAreaFigures, "2bed");
+    const mismatches: string[] = [];
     let known = 0;
     for (const [i, cell] of cells.entries()) {
       const { explanation, travelGbp } = priceDetails(
-        engine,
+        demoEngine,
         cell.h3Index,
         request,
       );
-      expect(travel.h3Indexes[i]).toBe(cell.h3Index);
-      expect(travel.travelGbp[i]).toBe(travelGbp ?? NaN);
+      const expectedTravel = travelGbp ?? NaN;
       const shown = getMonthlyTotal(
         getRentForBand(explanation, "2bed"),
         explanation.neighbourhood?.councilTaxBandDGbp,
         travelGbp,
       );
-      expect(totals.get(cell.h3Index)).toBe(
-        shown?.complete ? shown.gbp : undefined,
-      );
+      const expectedTotal = shown?.complete ? shown.gbp : undefined;
+      if (
+        travel.h3Indexes[i] !== cell.h3Index ||
+        !Object.is(travel.travelGbp[i], expectedTravel) ||
+        totals.get(cell.h3Index) !== expectedTotal
+      ) {
+        mismatches.push(cell.h3Index);
+      }
       known += shown?.complete ? 1 : 0;
     }
+    expect(mismatches).toEqual([]);
     expect(known).toBeGreaterThan(20);
   });
 
@@ -636,39 +644,42 @@ describe("high-speed trains", () => {
 
 describe("AREA_TRAVEL", () => {
   it("prices new office days and railcards without routing again", async () => {
-    const engine = new LondonDemoEngine();
-    const areaRoutes = vi.spyOn(engine, "areaRoutes");
-    const messages: WorkerResponse[] = [];
-    const handle = createRouterWorkerHandler({
-      postMessage: (message) => messages.push(message),
-      demoEngine: engine,
-    });
-    const request = REQUESTS[0]!;
-    const ask = async (
-      requestId: number,
-      officeDays: number,
-      asked = request,
-    ) => {
-      await handle({
-        type: "AREA_TRAVEL",
-        requestId,
-        request: asked,
-        options: { ...options, officeDays, parkingGbp: 8 },
+    const areaRoutes = vi.spyOn(demoEngine, "areaRoutes");
+    try {
+      const messages: WorkerResponse[] = [];
+      const handle = createRouterWorkerHandler({
+        postMessage: (message) => messages.push(message),
+        demoEngine,
       });
-      const reply = messages.at(-1)!;
-      if (reply.type !== "AREA_TRAVEL_RESULT") throw new Error(reply.type);
-      expect(reply.requestId).toBe(requestId);
-      return Math.max(
-        ...reply.areaTravel.travelGbp.filter((gbp) => !Number.isNaN(gbp)),
-      );
-    };
-    const five = await ask(1, 5);
-    expect(await ask(2, 1)).toBeLessThan(five);
-    expect(areaRoutes).toHaveBeenCalledTimes(1);
-    await ask(3, 1, { ...request, trip: "evening" });
-    expect(areaRoutes).toHaveBeenCalledTimes(2);
-    await ask(4, 1, { ...request, trip: "evening", maxChanges: 0 });
-    expect(areaRoutes).toHaveBeenCalledTimes(3);
+      const request = REQUESTS[0]!;
+      const ask = async (
+        requestId: number,
+        officeDays: number,
+        asked = request,
+      ) => {
+        await handle({
+          type: "AREA_TRAVEL",
+          requestId,
+          request: asked,
+          options: { ...options, officeDays, parkingGbp: 8 },
+        });
+        const reply = messages.at(-1)!;
+        if (reply.type !== "AREA_TRAVEL_RESULT") throw new Error(reply.type);
+        expect(reply.requestId).toBe(requestId);
+        return Math.max(
+          ...reply.areaTravel.travelGbp.filter((gbp) => !Number.isNaN(gbp)),
+        );
+      };
+      const five = await ask(1, 5);
+      expect(await ask(2, 1)).toBeLessThan(five);
+      expect(areaRoutes).toHaveBeenCalledTimes(1);
+      await ask(3, 1, { ...request, trip: "evening" });
+      expect(areaRoutes).toHaveBeenCalledTimes(2);
+      await ask(4, 1, { ...request, trip: "evening", maxChanges: 0 });
+      expect(areaRoutes).toHaveBeenCalledTimes(3);
+    } finally {
+      areaRoutes.mockRestore();
+    }
   });
 
   it("routes again once buses load, instead of keeping rail-only routes", async () => {
@@ -744,7 +755,7 @@ describe("AREA_TRAVEL", () => {
     const messages: WorkerResponse[] = [];
     const handle = createRouterWorkerHandler({
       postMessage: (message) => messages.push(message),
-      demoEngine: Object.assign(new LondonDemoEngine(), {
+      demoEngine: Object.assign(Object.create(demoEngine) as LondonDemoEngine, {
         areaRoutes: undefined,
       }),
     });
