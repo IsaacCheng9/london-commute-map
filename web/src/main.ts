@@ -1,7 +1,7 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./styles.css";
 
-import { cellToLatLng } from "h3-js";
+import { tryGetHexCenter } from "./shared/h3";
 import { createAreaDetails } from "./app/areaDetails";
 import { createAreaFacts } from "./app/areaFacts";
 import { createBackSteps } from "./app/backSteps";
@@ -195,6 +195,7 @@ function bootstrap(): void {
 
   const savedFlats = createSavedFlats({
     setState,
+    workerClient,
     searchForPlace: (...place) => placeSearch.searchForPlace(...place),
     getSearchedPlace: () => placeSearch.getSearchedPlace(),
     countCompared: () => comparedAreas.countCompared(),
@@ -520,10 +521,10 @@ function bootstrap(): void {
     isAboutOpen: () => about.isOpen(),
     isTopAreasOpen: shortlistPanel.isExpanded,
     openArea(h3Index) {
-      const [lat, lng] = cellToLatLng(h3Index);
+      const center = tryGetHexCenter(h3Index);
       // Beside the open list, only move the map if the area is hidden.
       if (shortlistPanel.isExpanded()) mapView.checkAgain();
-      else flyTo(lng, lat);
+      else if (center) flyTo(center[1], center[0]);
       areaDetails.openAgain(h3Index);
     },
     closeArea: closeInspector,
@@ -615,6 +616,7 @@ function bootstrap(): void {
     clearUnmatchedSelectedHex: areaDetails.clearUnmatchedSelectedHex,
     pruneUnmatchedComparedHexes,
     refreshHome,
+    migratePendingOldRents: () => savedFlats.migratePendingOldRents(),
     refreshControlPanel,
     refreshVisualLayers,
     refreshTotals,

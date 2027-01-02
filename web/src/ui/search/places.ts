@@ -3,7 +3,7 @@
  * match what was typed, and how to join them with those found online. These are
  * plain functions, so nothing here draws or asks another site for anything.
  */
-import { cellToLatLng } from "h3-js";
+import { getHexCenter } from "../../shared/h3";
 import { OFFICE_HUBS, type HexCommuteCell } from "../../worker/types";
 import { FIT, normalizeQuery, readTypedName, scoreName } from "./stationNames";
 
@@ -300,7 +300,7 @@ export function buildLocalPlaces(
     const normalized = normalizeQuery(name);
     if (seenNames.has(normalized)) continue;
     seenNames.add(normalized);
-    const [lat, lng] = cellToLatLng(entry.cell.h3Index);
+    const [lat, lng] = getHexCenter(entry.cell.h3Index);
     places.push({
       id: `station:${key}`,
       label: name,

@@ -1,7 +1,9 @@
+import { cellToLatLng, isValidCell } from "h3-js";
 import type { PlaceRow } from "./areaPlaces";
 import areaPlacesUrl from "./areaPlaces.json?url";
 import { sha256 } from "./compactFiles";
 import { LondonDemoEngine } from "./demoEngine";
+import { buildHexGeometryBatch } from "./hexGeometry";
 import { packIsochrone } from "./isochroneReply";
 import { loadLastTrains, type LastTrainFinder } from "./lastTrains";
 import { loadNearestPlaces, type PlaceLookup } from "./nearestPlaces";
@@ -17,11 +19,13 @@ import {
 } from "./snapshotClient";
 import { getAreaTravel } from "../ui/monthlyCost";
 import {
+  DEFAULT_ACCESS_MODE,
   getOfficeHub,
   hasWay,
   hubToPinInput,
   isHomebound,
   resolveCommuteTimes,
+  type AccessMode,
   type AreaRoutes,
   type AreaRoutesRequest,
   type EngineSource,
@@ -173,6 +177,128 @@ export function createRouterWorkerHandler(
   let latestByTime = 0;
   let latestTravel = 0;
   let latestBackups = 0;
+  /** Sorted H3 batches already sent to the page (avoids a 32k string Set). */
+  const sentSorted: (readonly string[])[] = [];
+  const sentTables = new WeakSet<readonly string[]>();
+  /** Fallback Set for unsorted batches (only used outside sorted WASM tables). */
+  const sentFallback = new Set<string>();
+
+  function isStrictlySorted(ids: readonly string[]): boolean {
+    for (let i = 1; i < ids.length; i++) {
+      if (ids[i]! <= ids[i - 1]!) return false;
+    }
+    return true;
+  }
+
+  function isStrictlySortedCells(
+    cells: readonly { readonly h3Index: string }[],
+  ): boolean {
+    for (let i = 1; i < cells.length; i++) {
+      if (cells[i]!.h3Index <= cells[i - 1]!.h3Index) return false;
+    }
+    return true;
+  }
+
+  function hasInSorted(target: string): boolean {
+    for (let b = 0; b < sentSorted.length; b++) {
+      const list = sentSorted[b]!;
+      let lo = 0;
+      let hi = list.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const val = list[mid]!;
+        if (val === target) return true;
+        if (val < target) lo = mid + 1;
+        else hi = mid - 1;
+      }
+    }
+    return false;
+  }
+
+  function collectHexGeometry(
+    cells: readonly { readonly h3Index: string }[],
+    engine: unknown,
+    accessMode: AccessMode = DEFAULT_ACCESS_MODE,
+  ) {
+    const count = cells.length;
+    if (count === 0) return undefined;
+    if (engine instanceof WasmEngine) {
+      const walkIndices = engine.getWalkIndices();
+      const matchesWalk =
+        accessMode === "walk" &&
+        engine.isWalkTableSorted() &&
+        count === walkIndices.length &&
+        cells[0]!.h3Index === walkIndices[0] &&
+        cells[count - 1]!.h3Index === walkIndices[count - 1];
+      if (matchesWalk && sentTables.has(walkIndices)) {
+        return undefined;
+      }
+      if (sentSorted.length === 0 && sentFallback.size === 0) {
+        if (matchesWalk) {
+          sentTables.add(walkIndices);
+          sentSorted.push(walkIndices);
+          return buildHexGeometryBatch(walkIndices, {
+            omitIndexes: true,
+            sorted: true,
+            precomputedCenters: engine.getWalkLatLngs(),
+          });
+        }
+        const ids = cells.map((cell) => cell.h3Index);
+        const sorted = isStrictlySorted(ids);
+        if (sorted) sentSorted.push(ids);
+        else for (const id of ids) sentFallback.add(id);
+        return buildHexGeometryBatch(ids, {
+          omitIndexes: true,
+          sorted,
+          getCenter: sorted ? engine.buildCenterLookup() : undefined,
+        });
+      }
+      if (sentFallback.size === 0 && isStrictlySortedCells(cells)) {
+        // Two-pointer scan against each previously sent sorted batch.
+        const cursors = new Int32Array(sentSorted.length);
+        const unseen: string[] = [];
+        for (let i = 0; i < count; i++) {
+          const id = cells[i]!.h3Index;
+          let seen = false;
+          for (let b = 0; b < sentSorted.length; b++) {
+            const list = sentSorted[b]!;
+            let c = cursors[b]!;
+            while (c < list.length && list[c]! < id) c += 1;
+            cursors[b] = c;
+            if (c < list.length && list[c] === id) {
+              seen = true;
+              break;
+            }
+          }
+          if (!seen) unseen.push(id);
+        }
+        if (matchesWalk) sentTables.add(walkIndices);
+        if (unseen.length === 0) return undefined;
+        sentSorted.push(unseen);
+        return buildHexGeometryBatch(unseen, {
+          omitIndexes: unseen.length === count,
+          sorted: true,
+          getCenter: engine.buildCenterLookup(),
+        });
+      }
+    }
+
+    const unseen: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const id = cells[i]!.h3Index;
+      if (!sentFallback.has(id) && !hasInSorted(id)) {
+        unseen.push(id);
+      }
+    }
+    if (unseen.length === 0) return undefined;
+    const sorted = isStrictlySorted(unseen);
+    if (sorted) sentSorted.push(unseen);
+    else for (const id of unseen) sentFallback.add(id);
+    return buildHexGeometryBatch(unseen, {
+      omitIndexes: unseen.length === count,
+      sorted,
+    });
+  }
   /** Requests under way, apart from any for backups. */
   let othersActive = 0;
   let othersIdleWaiters: (() => void)[] = [];
@@ -436,6 +562,33 @@ export function createRouterWorkerHandler(
       clearBackupsQuiet();
       return;
     }
+    if (message.type === "CELLS_TO_LAT_LNG") {
+      try {
+        const centers = new Float64Array(message.h3Indexes.length * 2);
+        for (let i = 0; i < message.h3Indexes.length; i++) {
+          const h3Index = message.h3Indexes[i]!;
+          if (!isValidCell(h3Index)) {
+            throw new Error(`Invalid H3 cell: ${h3Index}`);
+          }
+          const [lat, lng] = cellToLatLng(h3Index);
+          centers[i * 2] = lat;
+          centers[i * 2 + 1] = lng;
+        }
+        deps.postMessage({
+          type: "CELLS_TO_LAT_LNG_RESULT",
+          requestId: message.requestId,
+          h3Indexes: [...message.h3Indexes],
+          centers,
+        });
+      } catch (error) {
+        deps.postMessage({
+          type: "ERROR",
+          requestId: message.requestId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return;
+    }
     if (message.type === "BACKUPS") {
       latestBackups = message.requestId;
       wakeOthersIdle();
@@ -623,11 +776,18 @@ export function createRouterWorkerHandler(
 
         case "COMPUTE_ISOCHRONE": {
           const { payload } = message;
-          const result = selectEngine(payload).computeIsochrone(payload);
+          const engine = selectEngine(payload);
+          const result = engine.computeIsochrone(payload);
+          const hexGeometry = collectHexGeometry(
+            result.cells,
+            engine,
+            payload.accessMode,
+          );
           deps.postMessage({
             type: "ISOCHRONE_RESULT",
             payload: {
               ...result,
+              ...(hexGeometry ? { hexGeometry } : {}),
               requestId: message.payload.requestId,
               snapshotNotice,
               ...(snapshotModes ? { snapshotModes } : {}),
@@ -973,12 +1133,23 @@ if (
   typeof self.postMessage === "function"
 ) {
   const handleMessage = createRouterWorkerHandler({
-    postMessage: (message) =>
-      self.postMessage(
-        message.type === "ISOCHRONE_RESULT"
-          ? packIsochrone(message.payload)
-          : message,
-      ),
+    postMessage: (message) => {
+      if (message.type === "ISOCHRONE_RESULT") {
+        const packed = packIsochrone(message.payload);
+        const geo = packed.payload.hexGeometry;
+        if (geo) {
+          self.postMessage(packed, [geo.centers.buffer, geo.corners.buffer]);
+        } else {
+          self.postMessage(packed);
+        }
+        return;
+      }
+      if (message.type === "CELLS_TO_LAT_LNG_RESULT") {
+        self.postMessage(message, [message.centers.buffer]);
+        return;
+      }
+      self.postMessage(message);
+    },
   });
   self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
     void handleMessage(event.data);

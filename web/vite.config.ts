@@ -12,7 +12,7 @@ export default defineConfig({
           if (id.includes("maplibre-gl")) {
             return "maplibre";
           }
-          if (id.includes("h3-js") || id.includes("pmtiles")) {
+          if (id.includes("pmtiles")) {
             return "geo";
           }
           return undefined;

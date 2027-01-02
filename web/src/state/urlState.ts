@@ -1,4 +1,4 @@
-import { getResolution, isValidCell } from "h3-js";
+import { getResolution, isValidCell } from "../shared/h3";
 import { ASPECT_KEYS, type AspectKey } from "../map/areaAspects";
 import {
   AREA_LIMIT_CHOICES,

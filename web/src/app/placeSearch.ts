@@ -1,5 +1,5 @@
 /** Search for places, to open their areas or to use them as something else. */
-import { latLngToCell } from "h3-js";
+import { findRegisteredHexAt } from "../shared/h3";
 import type { CommuteMapController } from "../map/mapController";
 import { MAX_QUICK_TRIP_PLACES, cleanQuickTripName } from "../state/appState";
 import type { Flat } from "../state/flats";
@@ -94,10 +94,10 @@ export function createPlaceSearch({
         refreshControlPanel();
         return;
       }
-      const h3Index = latLngToCell(place.lat, place.lng, 9);
-      const cell = state.cells.find(
-        (candidate) => candidate.h3Index === h3Index,
-      );
+      const h3Index = findRegisteredHexAt(place.lat, place.lng);
+      const cell = h3Index
+        ? state.cells.find((candidate) => candidate.h3Index === h3Index)
+        : undefined;
       const excludedByAccessLimit =
         cell !== undefined &&
         cell.scheduledMins === null &&
@@ -127,7 +127,7 @@ export function createPlaceSearch({
       shortlistPanel.collapse();
       // Set this again, as collapsing refreshes the old area's details.
       setDestination(place.lat, place.lng);
-      void selectHex(h3Index);
+      void selectHex(h3Index!);
     },
     onAddPlace: ({ lng, lat, label }: SearchPlace) => {
       if (state.quickTripPlaces.length >= MAX_QUICK_TRIP_PLACES) {
@@ -150,7 +150,14 @@ export function createPlaceSearch({
         return;
       }
       showFilters();
-      setHome({ lng, lat, label: cleanQuickTripName(label), housingGbp: null });
+      const h3Index = findRegisteredHexAt(lat, lng) ?? undefined;
+      setHome({
+        lng,
+        lat,
+        label: cleanQuickTripName(label),
+        housingGbp: null,
+        ...(h3Index ? { h3Index } : {}),
+      });
       controlPanel.focusHomeCost();
     },
     onAddFlat: (place: SearchPlace) => {
@@ -159,8 +166,9 @@ export function createPlaceSearch({
         locationSearch.setFeedback(`${label} is too far from London to compare.`);
         return;
       }
-      if (movingFlat) savedFlats.openFlat(movingFlat, { lat, lng });
-      else savedFlats.openNewFlat(place);
+      const h3Index = findRegisteredHexAt(lat, lng) ?? undefined;
+      if (movingFlat) savedFlats.openFlat(movingFlat, { lat, lng, h3Index });
+      else savedFlats.openNewFlat({ ...place, ...(h3Index ? { h3Index } : {}) });
     },
   });
 

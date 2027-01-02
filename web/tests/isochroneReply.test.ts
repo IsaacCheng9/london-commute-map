@@ -1,9 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  hasHexGeometry,
+  resetHexRegistryForTests,
+  setH3TestFallbackForTests,
+} from "../src/shared/h3";
+import {
+  extractPackedH3Indexes,
   packIsochrone,
   unpackIsochrone,
   type PackedIsochrone,
 } from "../src/worker/isochroneReply";
+import { restoreH3TestFallbackForTests } from "./setup";
 import {
   getOfficeHub,
   hubToPinInput,
@@ -84,14 +91,19 @@ describe("isochrone replies", () => {
     };
     const packed = structuredClone(packIsochrone(response));
     expect(packed.fields[0]).toBe(packed.fields[4]);
+    expect(extractPackedH3Indexes(packed)).toEqual(
+      response.cells.map((cell) => cell.h3Index),
+    );
     expect(unpackIsochrone(packed)).toStrictEqual(response);
     const empty = { ...response, cells: [], pinB: null };
-    expect(unpackIsochrone(structuredClone(packIsochrone(empty)))).toStrictEqual(
-      empty,
-    );
+    const packedEmpty = structuredClone(packIsochrone(empty));
+    expect(extractPackedH3Indexes(packedEmpty)).toEqual([]);
+    expect(unpackIsochrone(packedEmpty)).toStrictEqual(empty);
   });
 
   it("posts packed maps and resolves only the latest request with ordinary cells", async () => {
+    setH3TestFallbackForTests(null);
+    resetHexRegistryForTests();
     const { port1, port2 } = new MessageChannel();
     const client = new RouterWorkerClient(
       Object.assign(port1, { terminate: () => port1.close() }),
@@ -118,6 +130,10 @@ describe("isochrone replies", () => {
       expect(replies).toHaveLength(2);
       // Don't spend time unpacking a map that nobody will see.
       expect(unpackIsochrone).toHaveBeenCalledTimes(1);
+      // Superseded packed reply still registered its unseen hex geometry.
+      const supersededHexes = extractPackedH3Indexes(replies[0]!);
+      expect(supersededHexes.length).toBeGreaterThan(0);
+      expect(supersededHexes.every((h3) => hasHexGeometry(h3))).toBe(true);
       expect(replies[1]!.fields.length).toBeGreaterThan(0);
       expect(result).toStrictEqual(unpackIsochrone(replies[1]!));
       expect(result.pinB?.snappedStationName).toBe("Canary Wharf");
@@ -128,6 +144,8 @@ describe("isochrone replies", () => {
       vi.unstubAllGlobals();
       client.dispose();
       port2.close();
+      resetHexRegistryForTests();
+      restoreH3TestFallbackForTests();
     }
   });
 });

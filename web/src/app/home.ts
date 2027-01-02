@@ -45,8 +45,14 @@ export function createHome({
 
   /** Switch home, keeping its details when only the cost changes. */
   function useHome(home: CurrentHome | null): void {
+    const nextHex = home ? getHomeHex(home) : "";
+    const prevHex = state.home ? getHomeHex(state.home) : "";
     const moved =
-      !home || !state.home || getHomeHex(home) !== getHomeHex(state.home);
+      !home ||
+      !state.home ||
+      (nextHex && prevHex
+        ? nextHex !== prevHex
+        : home.lat !== state.home.lat || home.lng !== state.home.lng);
     if (moved) homeRequest = "";
     setState({ home, ...(moved ? { homeDetails: undefined } : {}) });
     showHome();

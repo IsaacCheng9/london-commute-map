@@ -1,6 +1,23 @@
+import { cellToBoundary, cellToLatLng, latLngToCell } from "h3-js";
 import { afterAll, beforeEach, vi } from "vitest";
+import { setH3TestFallbackForTests } from "../src/shared/h3";
 import { LAST_SEARCH_STORAGE_KEY } from "../src/state/lastSearch";
 import { QUICK_TRIPS_STORAGE_KEY } from "../src/state/quickTripPlaces";
+
+/**
+ * Restore the test-only h3-js fallback for pure unit tests that bypass
+ * routerWorker without importing h3-js into main-thread production code.
+ */
+export function restoreH3TestFallbackForTests(): void {
+  setH3TestFallbackForTests({
+    cellToLatLng,
+    cellToBoundary: (h3Index) =>
+      cellToBoundary(h3Index, true) as [number, number][],
+    latLngToCell,
+  });
+}
+
+restoreH3TestFallbackForTests();
 
 const wait = setTimeout; // Tests may fake it.
 

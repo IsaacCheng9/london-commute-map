@@ -49,3 +49,22 @@ export function unpackIsochrone({
   });
   return { ...payload, cells };
 }
+
+/**
+ * Extract only the h3Index column from a packed reply without allocating cell
+ * objects, used when registering geometry from a superseded isochrone.
+ */
+export function extractPackedH3Indexes({
+  fields,
+  values,
+}: PackedIsochrone): string[] {
+  const out = new Array<string>(fields.length);
+  let offset = 0;
+  for (let i = 0; i < fields.length; i++) {
+    const keys = fields[i]!;
+    const h3Pos = keys.indexOf("h3Index");
+    out[i] = h3Pos >= 0 ? (values[offset + h3Pos] as string) : "";
+    offset += keys.length;
+  }
+  return out;
+}

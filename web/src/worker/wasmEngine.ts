@@ -542,6 +542,13 @@ function withoutHexStrings<
   return stripped;
 }
 
+function isStrictlySortedStrings(indices: readonly string[]): boolean {
+  for (let i = 1; i < indices.length; i++) {
+    if (indices[i]! <= indices[i - 1]!) return false;
+  }
+  return true;
+}
+
 /** Find a u64 H3 cell's dense row index, or -1 if absent. */
 function findH3Index(list: H3IndexList, target: bigint): number {
   const { u64, sorted } = list;
@@ -1090,6 +1097,7 @@ export class WasmEngine {
   /** Dense normal-speed walk minutes per walk hex for queried hub stops. */
   private readonly stopWalkTables = new Map<number, Uint8Array>();
   private readonly walkTable: AccessCellTable;
+  private readonly walkTableSorted: boolean;
   private readonly walkRentIdx?: Int32Array;
   private cached?: {
     key: string;
@@ -1169,12 +1177,17 @@ export class WasmEngine {
     this.neighbourhoodH3 = getH3List(areas);
     if (sameWalksAsPrevious) {
       this.walkTable = previous.walkTable;
+      this.walkTableSorted = previous.walkTableSorted;
     } else {
       this.walkTable = buildAccessCellTable(
         getH3List(walks),
         walks.hexH3Indices,
         sharedFrom?.walkTable,
       );
+      this.walkTableSorted =
+        this.walkTable.h3.sorted &&
+        (getSnapshotH3U64(walks) !== undefined ||
+          isStrictlySortedStrings(this.walkTable.indices));
     }
     // Share deduplicated H3 strings in snapshots.walks when built against a
     // known walkTable (e.g. busEngine reusing railEngine strings).
@@ -4013,6 +4026,46 @@ export class WasmEngine {
                 : "another route, but the station and legs don't follow it, as it saves"
             } no time in this view.`
           : RELIABILITY_DATA_NOTICE,
+    };
+  }
+
+  /** Return the walk-table H3 indices. */
+  public getWalkIndices(): readonly string[] {
+    return this.walkTable.indices;
+  }
+
+  /** Return whether the walk-table H3 indices are strictly ascending lexicographically. */
+  public isWalkTableSorted(): boolean {
+    return this.walkTableSorted;
+  }
+
+  /** Return the precomputed [lat, lng] buffer aligned with getWalkIndices(). */
+  public getWalkLatLngs(): Float64Array {
+    return this.walkTable.hexLatLngs;
+  }
+
+  /**
+   * Build a linear-scan centre lookup over the sorted walk table so the worker
+   * can reuse precomputed cellToLatLng coordinates when packing hex geometry.
+   */
+  public buildCenterLookup(): (
+    h3Index: string,
+  ) => readonly [number, number] | undefined {
+    if (!this.walkTableSorted) {
+      return () => undefined;
+    }
+    const { indices, hexLatLngs } = this.walkTable;
+    let cursor = 0;
+    return (h3Index: string) => {
+      while (cursor < indices.length && indices[cursor]! < h3Index) {
+        cursor += 1;
+      }
+      if (cursor < indices.length && indices[cursor] === h3Index) {
+        const off = cursor * 2;
+        cursor += 1;
+        return [hexLatLngs[off]!, hexLatLngs[off + 1]!];
+      }
+      return undefined;
     };
   }
 }

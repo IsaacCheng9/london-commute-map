@@ -2,6 +2,10 @@
 import { cellToLatLng } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  resetHexRegistryForTests,
+  setH3TestFallbackForTests,
+} from "../src/shared/h3";
+import {
   CURRENT_HOME_STORAGE_KEY,
   getHomeHex,
   parseHousingGbp,
@@ -16,6 +20,7 @@ import {
 } from "../src/ui/homeComparison";
 import { getMonthlyTotal, getTravelCost } from "../src/ui/monthlyCost";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
+import { buildHexGeometryBatch } from "../src/worker/hexGeometry";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
   getOfficeHub,
@@ -24,7 +29,7 @@ import {
   type WorkerRequest,
   type WorkerResponse,
 } from "../src/worker/types";
-import { matchWidth } from "./setup";
+import { matchWidth, restoreH3TestFallbackForTests } from "./setup";
 import { moveSlider } from "./moveSlider";
 import { chooseOffice } from "./workplaceBoxes";
 
@@ -485,6 +490,8 @@ describe("current home in the app", () => {
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    setH3TestFallbackForTests(null);
+    resetHexRegistryForTests();
     vi.resetModules();
     requests.length = 0;
     editReply = (data) => data;
@@ -523,6 +530,8 @@ describe("current home in the app", () => {
     }
     localStorage.clear();
     window.history.replaceState(null, "", "/");
+    resetHexRegistryForTests();
+    restoreH3TestFallbackForTests();
   });
 
   it("sets home from an area's details, then compares other areas", async () => {
@@ -900,7 +909,14 @@ describe("current home in the app", () => {
       if (data.type === "INIT_READY") return { ...data, hasBuses: true };
       if (data.type !== "ISOCHRONE_RESULT" || ready) return data;
       const cells = data.payload.cells.filter((c) => c.h3Index !== hexB);
-      return { ...data, payload: { ...data.payload, cells } };
+      return {
+        ...data,
+        payload: {
+          ...data.payload,
+          cells,
+          hexGeometry: buildHexGeometryBatch(cells.map((c) => c.h3Index)),
+        },
+      };
     };
     const seen = await start(`?hex=${hexA}`);
     const note = () => el(".current-home .snap-caption").textContent;

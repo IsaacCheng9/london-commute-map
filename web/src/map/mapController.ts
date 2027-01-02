@@ -1,10 +1,10 @@
-import { cellToLatLng } from "h3-js";
 import maplibregl, {
   type AddLayerObject,
   type ExpressionSpecification,
   type GeoJSONSource,
   type MapLayerMouseEvent,
 } from "maplibre-gl";
+import { getHexCenter } from "../shared/h3";
 import { isBusStop, namePlace, nameStop } from "../ui/areaName";
 import { formatHousing } from "../ui/housing";
 import { MADE_BY_HTML } from "../ui/madeBy";
@@ -946,7 +946,7 @@ export class CommuteMapController {
             event.stopPropagation();
             onPick(h3Index);
           });
-          const [lat, lng] = cellToLatLng(h3Index);
+          const [lat, lng] = getHexCenter(h3Index);
           const marker = new maplibregl.Marker({ element });
           return [h3Index, marker.setLngLat([lng, lat]).addTo(this.map)];
         }),
@@ -960,7 +960,7 @@ export class CommuteMapController {
   }
 
   public getNumbered(): (readonly [lat: number, lng: number])[] {
-    return [...this.numbers.keys()].map((h3Index) => cellToLatLng(h3Index));
+    return [...this.numbers.keys()].map((h3Index) => getHexCenter(h3Index));
   }
 
   public flyTo(lng: number, lat: number, zoom?: number): void {

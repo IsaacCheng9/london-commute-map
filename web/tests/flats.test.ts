@@ -308,6 +308,41 @@ describe("flat storage", () => {
     expect(stored()).toMatchObject([{ lat: 51.6, lng: opened.lng }]);
   });
 
+  it("overwrites another tab's h3Index when moving within the original hex", () => {
+    const [latA, lngA] = cellToLatLng(hexA);
+    const [latB, lngB] = cellToLatLng(hexB);
+    const opened = flatIn(hexA, { id: "a", h3Index: hexA });
+    const tab1 = new FlatStore();
+    tab1.put(opened);
+    const tab2 = new FlatStore();
+
+    // Tab 2 moves the flat to hexB.
+    tab2.put({ ...opened, lat: latB, lng: lngB, h3Index: hexB }, opened);
+    expect(stored()).toMatchObject([{ lat: latB, lng: lngB, h3Index: hexB }]);
+
+    // Tab 1 moves to a different point still inside hexA; h3Index must not stay hexB.
+    tab1.put(
+      { ...opened, lat: latA + 0.0001, lng: lngA + 0.0001, h3Index: hexA },
+      opened,
+    );
+    expect(stored()).toMatchObject([
+      { lat: latA + 0.0001, lng: lngA + 0.0001, h3Index: hexA },
+    ]);
+
+    // Moving without a resolved h3Index clears any h3Index saved by another tab.
+    const { h3Index: _, ...withoutHex } = opened;
+    tab2.put({ ...opened, lat: latB, lng: lngB, h3Index: hexB }, opened);
+    tab1.put({ ...withoutHex, lat: latA + 0.0002, lng: lngA }, opened);
+    expect(stored()[0]!.h3Index).toBeUndefined();
+
+    // Editing non-location fields preserves another tab's move and h3Index.
+    tab2.put({ ...opened, lat: latB, lng: lngB, h3Index: hexB }, opened);
+    tab1.put({ ...opened, notes: "Updated notes" }, opened);
+    expect(stored()).toMatchObject([
+      { lat: latB, lng: lngB, h3Index: hexB, notes: "Updated notes" },
+    ]);
+  });
+
   it("keeps the latest edit when the clock goes back", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(10_000);
     const flats = new FlatStore();

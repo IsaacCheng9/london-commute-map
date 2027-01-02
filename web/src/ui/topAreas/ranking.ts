@@ -1,5 +1,5 @@
 /** Pick the best area around each station, and rank those. */
-import { cellToLatLng } from "h3-js";
+import { getHexCenter } from "../../shared/h3";
 import { isWithinCrimeLimit } from "../../map/hexLayer";
 import {
   sameCacheKey,
@@ -437,7 +437,7 @@ function computeTopAreasShortlist(
   );
 
   return groupPlaces(ranked, options.nearStations, limit).map((item) => {
-    const [lat, lon] = cellToLatLng(item.hexId);
+    const [lat, lon] = getHexCenter(item.hexId);
     return {
       hexId: item.hexId,
       stationId: item.stationId,

@@ -1,5 +1,5 @@
 /** Open an area, load its details, and say what they show. */
-import { cellToLatLng } from "h3-js";
+import { getHexCenter } from "../shared/h3";
 import { lacksAspect } from "../map/areaAspects";
 import { findAllowedAreas, lacksTotals } from "../map/areaLimits";
 import { meetsOtherLimits } from "../map/hexLayer";
@@ -279,10 +279,11 @@ export function createAreaDetails({
     onShare: () => share("area"),
     onModeChange: changeMode,
     onSetHome: (h3Index, name) => {
-      const [lat, lng] = cellToLatLng(h3Index);
+      const [lat, lng] = getHexCenter(h3Index);
       setHome({
         lat,
         lng,
+        h3Index,
         label: cleanQuickTripName(name),
         housingGbp: null,
       });
@@ -293,7 +294,7 @@ export function createAreaDetails({
     onAddFlat: savedFlats.addFlatIn,
     onEditFlat: savedFlats.openFlat,
     onOpenArea: (h3Index) => {
-      const [lat, lng] = cellToLatLng(h3Index);
+      const [lat, lng] = getHexCenter(h3Index);
       flyTo(lng, lat, 12);
       void selectHex(h3Index, { focusInspectorClose: true });
     },

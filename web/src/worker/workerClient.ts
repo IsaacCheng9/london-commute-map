@@ -1,5 +1,13 @@
+import {
+  registerHexCenters,
+  registerHexGeometry,
+} from "../shared/h3";
 import type { TravelOptions } from "../ui/travelMenus";
-import { unpackIsochrone, type PackedIsochrone } from "./isochroneReply";
+import {
+  extractPackedH3Indexes,
+  unpackIsochrone,
+  type PackedIsochrone,
+} from "./isochroneReply";
 import type { RideFigures, RideTimingArgs } from "./rideTiming";
 import type {
   AccessMode,
@@ -167,6 +175,13 @@ export class RouterWorkerClient {
   private readonly ridePending = new Map<
     number,
     (figures: RideFigures) => void
+  >();
+  private readonly cellsToLatLngPending = new Map<
+    number,
+    {
+      readonly resolve: (centers: Float64Array) => void;
+      readonly reject: (err: Error) => void;
+    }
   >();
   private readonly byTimeSeq = new LatestWinsSequencer<CommuteByTime>();
   private readonly backupsSeq = new LatestWinsSequencer<Backups>();
@@ -364,6 +379,20 @@ export class RouterWorkerClient {
     this.worker.postMessage({ type: "DROP_BACKUPS" });
   }
 
+  /** Resolve H3 cell indices to packed [lat, lng] centres via the router worker. */
+  public cellsToLatLng(h3Indexes: readonly string[]): Promise<Float64Array> {
+    if (h3Indexes.length === 0) return Promise.resolve(new Float64Array(0));
+    const requestId = this.allocateId();
+    return new Promise<Float64Array>((resolve, reject) => {
+      this.cellsToLatLngPending.set(requestId, { resolve, reject });
+      this.worker.postMessage({
+        type: "CELLS_TO_LAT_LNG",
+        requestId,
+        h3Indexes,
+      });
+    });
+  }
+
   /** Set what to do once the files left out of the first map are ready. */
   public onExtrasReady(listener: ExtrasReadyListener): void {
     this.extrasReadyListener = listener;
@@ -395,6 +424,10 @@ export class RouterWorkerClient {
     this.placesSeq.clear(err);
     this.lastTrainsSeq.clear(err);
     for (const id of [...this.ridePending.keys()]) this.finishRide(id);
+    for (const pending of this.cellsToLatLngPending.values()) {
+      pending.reject(err);
+    }
+    this.cellsToLatLngPending.clear();
     this.byTimeSeq.clear(err);
     this.backupsSeq.clear(err);
   }
@@ -453,12 +486,29 @@ export class RouterWorkerClient {
       }
 
       case "ISOCHRONE_RESULT": {
+        const hexGeometry = message.payload.hexGeometry;
         const { requestId } = message.payload;
-        if (requestId !== this.isochroneSeq.getLatestId()) return;
-        this.isochroneSeq.resolve(
-          requestId,
-          "fields" in message ? unpackIsochrone(message) : message.payload,
-        );
+        if (requestId !== this.isochroneSeq.getLatestId()) {
+          if (hexGeometry) {
+            const ids =
+              hexGeometry.h3Indexes ??
+              ("fields" in message
+                ? extractPackedH3Indexes(message)
+                : message.payload.cells.map((cell) => cell.h3Index));
+            registerHexGeometry(hexGeometry, ids);
+          }
+          return;
+        }
+        const unpacked =
+          "fields" in message ? unpackIsochrone(message) : message.payload;
+        if (hexGeometry) {
+          registerHexGeometry(
+            hexGeometry,
+            hexGeometry.h3Indexes ??
+              unpacked.cells.map((cell) => cell.h3Index),
+          );
+        }
+        this.isochroneSeq.resolve(requestId, unpacked);
         return;
       }
 
@@ -503,12 +553,28 @@ export class RouterWorkerClient {
         return;
       }
 
+      case "CELLS_TO_LAT_LNG_RESULT": {
+        registerHexCenters(message.h3Indexes, message.centers);
+        const pending = this.cellsToLatLngPending.get(message.requestId);
+        if (pending) {
+          this.cellsToLatLngPending.delete(message.requestId);
+          pending.resolve(message.centers);
+        }
+        return;
+      }
+
       case "ERROR": {
         const err = new Error(message.message);
         const initEntry = this.initPending.get(message.requestId);
         if (initEntry) {
           this.initPending.delete(message.requestId);
           initEntry.reject(err);
+          return;
+        }
+        const cellsEntry = this.cellsToLatLngPending.get(message.requestId);
+        if (cellsEntry) {
+          this.cellsToLatLngPending.delete(message.requestId);
+          cellsEntry.reject(err);
           return;
         }
         if (this.isochroneSeq.reject(message.requestId, err)) {
