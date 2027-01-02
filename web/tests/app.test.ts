@@ -4684,7 +4684,7 @@ describe("station access mode and max access time app wiring", () => {
         payload: engine.computeIsochrone(payload),
       });
       expect(features().length).toBeGreaterThan(1);
-      expect(exportButtons()).toEqual([true, true]);
+      expect(exportButtons()).toEqual([]);
       expect(document.body.textContent).toContain("Running the demo.");
     });
 
@@ -11149,7 +11149,7 @@ describe("what the map lacks or makes up", () => {
     await route();
     const exports = () =>
       [...document.querySelectorAll<HTMLButtonElement>("[data-shortlist-export]")];
-    expect(exports().map(({ disabled }) => disabled)).toEqual([true, true]);
+    expect(exports()).toEqual([]);
     expect(el(".shortlist-drawer__footer").textContent).toContain(
       "Made-up figures can't be exported",
     );

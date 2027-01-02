@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NAME_LOADING } from "../src/ui/areaName";
 import type { HexExplanation, ResolvedPin, RouteLeg } from "../src/worker/types";
 import { TestCard } from "./areaCard";
+import { createPanel, makeViewState } from "./topAreasPanel";
 
 const PIN_A: ResolvedPin = {
   lat: 51.53,
@@ -193,5 +194,105 @@ describe("Area Details calm layout", () => {
     expect(css).toMatch(
       /@media screen and \(min-width: 1600px\)\s*\{[\s\S]*?\.expanded-panel[\s\S]*?\.inspector-card__column:last-child[\s\S]*?> \.inspector-card__footer-actions\s*\{[^}]*grid-column:\s*1;/,
     );
+  });
+});
+
+describe("Top Areas calm drawer", () => {
+  it("omits disabled export buttons in demo mode and keeps only the subtle caption", () => {
+    const host = document.createElement("aside");
+    document.body.append(host);
+    const panel = createPanel(host);
+
+    panel.update(makeViewState({ engineSource: "demo" }));
+    panel.expand();
+
+    const footer = host.querySelector(".shortlist-drawer__footer")!;
+    expect(footer.classList.contains("shortlist-drawer__footer--note")).toBe(true);
+    expect(footer.textContent).toBe("Made-up figures can't be exported");
+    expect(footer.querySelectorAll("[data-shortlist-export]")).toHaveLength(0);
+
+    // Real data keeps both export buttons intact.
+    panel.update(makeViewState({ engineSource: "wasm" }));
+    const realFooter = host.querySelector(".shortlist-drawer__footer")!;
+    expect(realFooter.classList.contains("shortlist-drawer__footer--note")).toBe(false);
+    expect(realFooter.querySelectorAll("[data-shortlist-export]")).toHaveLength(2);
+
+    panel.dispose();
+  });
+
+  it("removes shortlist-panel--expanded before restoring focus to the toggle on close and Escape", async () => {
+    const host = document.createElement("aside");
+    document.body.append(host);
+    const panel = createPanel(host);
+    panel.update(makeViewState({ engineSource: "wasm" }));
+
+    const toggle = host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
+    panel.expand();
+    expect(host.classList.contains("shortlist-panel--expanded")).toBe(true);
+
+    // Closing via the close button clears the expanded class before focusing the toggle.
+    const closeBtn = host.querySelector<HTMLButtonElement>(
+      ".shortlist-drawer__close",
+    )!;
+    let expandedWhenFocused: boolean | undefined;
+    toggle.addEventListener("focus", () => {
+      expandedWhenFocused = host.classList.contains("shortlist-panel--expanded");
+    });
+    closeBtn.focus();
+    closeBtn.click();
+    expect(expandedWhenFocused).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+
+    // Closing via Escape does the same.
+    panel.expand();
+    expandedWhenFocused = undefined;
+    closeBtn.focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(expandedWhenFocused).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+
+    const css = await readComponentCss("../src/ui/topAreas/topAreas.css");
+    expect(css).toMatch(/\.shortlist-panel--expanded \.shortlist-toggle\s*\{\s*display:\s*none;/);
+    expect(css).toMatch(
+      /\.app-shell--has-comparison[\s\S]*?\.shortlist-panel--expanded:not\(\.expanded-panel\)[\s\S]*?> \.shortlist-drawer\s*\{[^}]*margin-bottom:\s*42px;/,
+    );
+    expect(css).toMatch(/\.shortlist-drawer \.shortlist-list\s*\{/);
+    expect(css).toMatch(/\.shortlist-drawer \.shortlist-row\s*\{/);
+    expect(css).not.toMatch(/^\s*\.shortlist-(?:list|row|item)\b/m);
+    // Touch tablets keep the floating Compare pill, so never drop the clearance
+    // for pointer type alone.
+    expect(css).not.toMatch(/@media \(hover: none\) and \(pointer: coarse\)/);
+
+    panel.dispose();
+  });
+
+  it("moves focus from the toggle to the drawer close button on open and restores it on Escape", () => {
+    const host = document.createElement("aside");
+    document.body.append(host);
+    const panel = createPanel(host);
+    panel.update(makeViewState({ engineSource: "wasm" }));
+
+    const toggle = host.querySelector<HTMLButtonElement>(".shortlist-toggle")!;
+    const closeBtn = host.querySelector<HTMLButtonElement>(
+      ".shortlist-drawer__close",
+    )!;
+
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+    toggle.click();
+    expect(document.activeElement).toBe(closeBtn);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(panel.isExpanded()).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+
+    // Programmatic expand when another control holds focus does not hijack it.
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    panel.expand();
+    expect(document.activeElement).toBe(outside);
+
+    panel.dispose();
   });
 });

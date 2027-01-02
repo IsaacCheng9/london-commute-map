@@ -272,8 +272,14 @@ export function createShortlistPanel(
 
   function expand(): void {
     if (isExpanded) return;
+    const hadToggleFocus = document.activeElement === toggleRef.current;
     isExpanded = true;
     draw();
+    if (hadToggleFocus) {
+      container
+        .querySelector<HTMLElement>(".shortlist-drawer__close")
+        ?.focus({ preventScroll: true });
+    }
     handlers.onExpandChange(true);
     if (isChart) drawChosen();
     handlers.onNeedTotals();

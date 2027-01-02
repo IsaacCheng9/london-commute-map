@@ -1,4 +1,5 @@
 /** Draw the button that opens Top areas, and the drawer around its parts. */
+import "./topAreas.css";
 import type { RefObject } from "react";
 import type { ComparisonPanelViewState } from "../comparison/panel";
 import { ExpandButton } from "../expandButton";

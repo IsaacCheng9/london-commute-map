@@ -60,10 +60,16 @@ export function ExportButtons({
   }
 
   const isExample = view.engineSource === "demo";
-  const isDisabled = isExample || areas.length === 0;
+  if (isExample) {
+    return (
+      <div className="shortlist-drawer__footer shortlist-drawer__footer--note">
+        <span>{"Made-up figures can't be exported"}</span>
+      </div>
+    );
+  }
+  const isDisabled = areas.length === 0;
   return (
     <div className="shortlist-drawer__footer">
-      {isExample && <span>{"Made-up figures can't be exported"}</span>}
       <button
         type="button"
         className="shortlist-export-btn"

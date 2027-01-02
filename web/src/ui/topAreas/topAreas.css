@@ -1,0 +1,140 @@
+/* Hide redundant desktop toggle while open and calm Top Areas drawer chrome. */
+
+.shortlist-panel--expanded .shortlist-toggle {
+  display: none;
+}
+
+/* Keep clearance above the Compare pill while the drawer is bottom-stacked. */
+@media screen and (min-width: 769px) {
+  .app-shell--has-comparison
+    .shortlist-panel--expanded:not(.expanded-panel)
+    > .shortlist-drawer {
+    margin-bottom: 42px;
+  }
+}
+
+@media screen and (min-width: 1221px) and (min-height: 641px) {
+  .app-shell--has-comparison
+    .shortlist-panel--expanded.shortlist-panel--inspector-open:not(.expanded-panel)
+    > .shortlist-drawer {
+    margin-bottom: 0;
+  }
+}
+
+.shortlist-drawer__header {
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.shortlist-drawer__subtitle {
+  color: var(--ink-subtle);
+}
+
+.shortlist-drawer__header :is(.shortlist-drawer__close, .expand-button) {
+  border-color: rgba(26, 34, 43, 0.11);
+  color: var(--ink-secondary);
+}
+
+.shortlist-drawer__header :is(.shortlist-drawer__close, .expand-button):hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.shortlist-drawer__header .cost-chart-toggle {
+  border-color: rgba(26, 34, 43, 0.14);
+  color: var(--ink-secondary);
+}
+
+/* Match Area Details' quiet info badge treatment. */
+.shortlist-drawer .figure-info:not([hidden]) {
+  color: var(--ink-subtle);
+  opacity: 0.7;
+  transition:
+    opacity 140ms ease,
+    color 140ms ease,
+    background 140ms ease;
+}
+
+.shortlist-drawer .figure-info::before {
+  border-color: var(--ink-subtle);
+  font-weight: 600;
+}
+
+.shortlist-drawer .figure-info:hover,
+.shortlist-drawer .figure-info:focus-visible,
+.shortlist-drawer .figure-info[aria-expanded="true"] {
+  opacity: 1;
+  color: var(--accent-primary);
+}
+
+.shortlist-drawer .figure-info:hover::before,
+.shortlist-drawer .figure-info:focus-visible::before,
+.shortlist-drawer .figure-info[aria-expanded="true"]::before {
+  border-color: currentColor;
+}
+
+.shortlist-sort {
+  border-color: rgba(26, 34, 43, 0.08);
+}
+
+.shortlist-drawer .shortlist-row {
+  border-color: rgba(26, 34, 43, 0.08);
+  border-radius: 9px;
+}
+
+.shortlist-drawer .shortlist-row__rank {
+  border-width: 1.5px;
+  border-color: rgba(26, 34, 43, 0.5);
+  font-weight: 700;
+}
+
+.shortlist-drawer .shortlist-row.is-selected .shortlist-row__rank {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+.shortlist-drawer__footer {
+  border-top-color: rgba(26, 34, 43, 0.08);
+}
+
+.shortlist-drawer__footer--note {
+  justify-content: flex-start;
+  padding-top: 8px;
+  color: var(--ink-subtle);
+}
+
+@media screen and (min-width: 769px) and (min-height: 501px) {
+  .shortlist-panel:not(.expanded-panel) .shortlist-drawer {
+    padding: 14px 15px 12px;
+    gap: 10px;
+  }
+
+  /* Use space freed by hiding the floating toggle above the scale bar. */
+  .shortlist-panel:not(.shortlist-panel--inspector-open, .expanded-panel)
+    .shortlist-drawer {
+    max-height: min(596px, calc(100dvh - 156px));
+  }
+
+  /* Keep the base cap while bottom-stacked above the Compare pill. */
+  .app-shell--has-comparison
+    .shortlist-panel--expanded:not(
+      .shortlist-panel--inspector-open,
+      .expanded-panel
+    )
+    > .shortlist-drawer {
+    max-height: min(544px, calc(100dvh - 204px));
+  }
+
+  .shortlist-drawer .shortlist-list {
+    gap: 6px;
+  }
+
+  .shortlist-drawer .shortlist-row {
+    padding: 8px 10px;
+    gap: 2px 10px;
+  }
+
+  .shortlist-drawer .shortlist-item:has(.shortlist-nearby) .shortlist-row {
+    padding-block: 9px 5px;
+  }
+}
