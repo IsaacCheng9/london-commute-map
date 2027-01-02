@@ -2,7 +2,7 @@ import { cellToLatLng } from "h3-js";
 import { sha256, sha256Hex } from "./compactFiles";
 import { haversineKm } from "./directWalk";
 import {
-  fetchBinaryAssetWithTimeout,
+  fetchPinnedBinary,
   LCMN_V3_SCHOOL_COLUMNS,
   type RemoteSnapshotBundle,
 } from "./snapshotClient";
@@ -224,11 +224,14 @@ export async function loadNearestPlaces(
   if (!manifest?.placesSha256 || !neighbourhood || !neighbourhoodBytes) {
     return noPlaces;
   }
-  const url = `${baseUrl.replace(/\/+$/, "")}/places.bin`;
-  const packed = await fetchBinaryAssetWithTimeout(
-    url,
+  // Fetch from the manifest's immutable directory when available, falling back
+  // to the base URL if that directory was pruned.
+  const packed = await fetchPinnedBinary(
+    baseUrl,
+    "places.bin",
+    manifest,
     fetchImpl,
-    PLACES_TIMEOUT_MS,
+    performance.now() + PLACES_TIMEOUT_MS,
   );
   try {
     // Two builds can have the same neighbourhood.bin but different names.

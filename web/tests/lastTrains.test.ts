@@ -3,12 +3,13 @@ import { cellToLatLng } from "h3-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { notes } from "../src/ui/figureInfo";
 import { formatLastTrain } from "../src/ui/lastTrainLine";
-import { chooseLastTrain } from "../src/worker/lastTrains";
+import { chooseLastTrain, loadLastTrains } from "../src/worker/lastTrains";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import type {
   AccessTable,
   RemoteBusSnapshotBundle,
   RemoteSnapshotBundle,
+  SnapshotManifest,
 } from "../src/worker/snapshotClient";
 import type {
   IsochroneRequest,
@@ -453,4 +454,64 @@ describe("finding last trains in the worker", () => {
       expect(ready).not.toHaveProperty("hasLateTrains");
     },
   );
+
+  it("loads timetable_late.bin from the manifest's immutable directory and falls back to latest", async () => {
+    const bytes = await readGoldenTimetable();
+    const manifest = {
+      schemaVersion: 1,
+      snapshotId: "2026-12-31-v8",
+      builtAtUtc: "2026-12-31T06:15:00Z",
+      modes: ["tube"],
+      coverageNote: "Tube",
+      stations: 4,
+      hexes: 5,
+      delayProfiles: 1,
+    } as SnapshotManifest;
+    const bindings = {
+      LateTrains: class {
+        public readonly journeys_home = () => Uint16Array.of();
+      },
+    } as unknown as WasmRouterBindings;
+
+    const pinnedUrls: string[] = [];
+    await loadLastTrains(
+      "https://r2.example.test/snapshots/latest",
+      manifest,
+      bindings,
+      async (input) => {
+        const url = String(input);
+        pinnedUrls.push(url);
+        return url ===
+          "https://r2.example.test/snapshots/2026-12-31-v8/timetable_late.bin"
+          ? new Response(bytes.slice())
+          : new Response(null, { status: 404 });
+      },
+    );
+    expect(
+      pinnedUrls.filter((url) => !url.endsWith(".compact.bin")),
+    ).toEqual([
+      "https://r2.example.test/snapshots/2026-12-31-v8/timetable_late.bin",
+    ]);
+
+    const fallbackUrls: string[] = [];
+    await loadLastTrains(
+      "https://r2.example.test/snapshots/latest",
+      manifest,
+      bindings,
+      async (input) => {
+        const url = String(input);
+        fallbackUrls.push(url);
+        return url ===
+          "https://r2.example.test/snapshots/latest/timetable_late.bin"
+          ? new Response(bytes.slice())
+          : new Response(null, { status: 404 });
+      },
+    );
+    expect(
+      fallbackUrls.filter((url) => !url.endsWith(".compact.bin")),
+    ).toEqual([
+      "https://r2.example.test/snapshots/2026-12-31-v8/timetable_late.bin",
+      "https://r2.example.test/snapshots/latest/timetable_late.bin",
+    ]);
+  });
 });

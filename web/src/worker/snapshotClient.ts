@@ -1190,6 +1190,83 @@ export async function fetchCompactAsset(
   return original;
 }
 
+/** Matches `SNAPSHOT_ID_RE` in etl/src/commute_etl/snapshot.py. */
+const SNAPSHOT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * Point a snapshots/latest base URL at the immutable snapshots/<snapshotId>/
+ * directory the ETL publishes beside it, whose files never change, so the
+ * browser can keep them across revisits without revalidating. The ETL fills
+ * that directory in before it refreshes `latest`, so any manifest read from
+ * `latest` names a directory that is already complete. Other base URLs have
+ * no such sibling to switch to and come back unchanged.
+ */
+export function pinnedBaseUrl(
+  baseUrl: string,
+  snapshotId: string | undefined,
+): string {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  if (!snapshotId || !SNAPSHOT_ID_RE.test(snapshotId)) return trimmed;
+  const lastSlash = trimmed.lastIndexOf("/");
+  if (trimmed.slice(lastSlash + 1) !== "latest") return trimmed;
+  return `${trimmed.slice(0, lastSlash + 1)}${snapshotId}`;
+}
+
+/** Try `load` against the manifest's immutable directory first, then `baseUrl`. */
+async function fetchWithPinnedFallback<T>(
+  baseUrl: string,
+  snapshotId: string | undefined,
+  load: (dir: string) => Promise<T>,
+): Promise<T> {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  const base = pinnedBaseUrl(trimmed, snapshotId);
+  if (base === trimmed) return load(trimmed);
+  try {
+    return await load(base);
+  } catch (error) {
+    if (error instanceof SnapshotTimeoutError) throw error;
+    return load(trimmed);
+  }
+}
+
+/**
+ * Fetch a file from the manifest's own immutable directory when the manifest
+ * names one, falling back to the short-cached baseUrl directory. Pruned ids
+ * leave their immutable directories behind, and `latest` still holds the same
+ * files until the next publish replaces them.
+ */
+export function fetchPinnedAsset(
+  baseUrl: string,
+  file: string,
+  manifest: SnapshotManifest | undefined,
+  fetchImpl: typeof fetch,
+  fetchFile?: (url: string) => Promise<Uint8Array>,
+): Promise<Uint8Array> {
+  return fetchWithPinnedFallback(baseUrl, manifest?.snapshotId, (dir) =>
+    fetchCompactAsset(`${dir}/${file}`, manifest, fetchImpl, fetchFile),
+  );
+}
+
+/**
+ * Fetch a file's bytes, pinned or not, without the compact copy, for files
+ * the manifest never lists among them. `end` bounds both attempts together.
+ */
+export function fetchPinnedBinary(
+  baseUrl: string,
+  file: string,
+  manifest: SnapshotManifest | undefined,
+  fetchImpl: typeof fetch,
+  end: number,
+): Promise<Uint8Array> {
+  return fetchWithPinnedFallback(baseUrl, manifest?.snapshotId, (dir) =>
+    fetchBinaryAssetWithTimeout(
+      `${dir}/${file}`,
+      fetchImpl,
+      end - performance.now(),
+    ),
+  );
+}
+
 async function fetchOptionalManifest(
   url: string,
   fetchImpl: typeof fetch,
@@ -1214,15 +1291,20 @@ export interface AccessTable {
 }
 
 async function fetchAccessTable(
-  url: string,
+  baseUrl: string,
+  file: string,
   manifest: SnapshotManifest | undefined,
   fetchImpl: typeof fetch,
   timeoutMs: number,
 ): Promise<AccessTable> {
   // Both copies share one time limit, as people and other files wait for them.
   const end = performance.now() + timeoutMs;
-  const bytes = await fetchCompactAsset(url, manifest, fetchImpl, (file) =>
-    fetchBinaryAssetWithTimeout(file, fetchImpl, end - performance.now()),
+  const bytes = await fetchPinnedAsset(
+    baseUrl,
+    file,
+    manifest,
+    fetchImpl,
+    (url) => fetchBinaryAssetWithTimeout(url, fetchImpl, end - performance.now()),
   );
   return { bytes, snapshot: parseH3WalksBinary(bytes) };
 }
@@ -1234,26 +1316,38 @@ export function loadRemoteDrives(
   fetchImpl: typeof fetch = fetch,
   timeoutMs = DRIVES_TIMEOUT_MS,
 ): Promise<AccessTable> {
-  const url = `${baseUrl.replace(/\/+$/, "")}/h3_drives.bin`;
-  return fetchAccessTable(url, manifest, fetchImpl, timeoutMs);
+  return fetchAccessTable(
+    baseUrl,
+    "h3_drives.bin",
+    manifest,
+    fetchImpl,
+    timeoutMs,
+  );
 }
+
+class SnapshotTimeoutError extends Error {}
 
 export async function fetchBinaryAssetWithTimeout(
   url: string,
   fetchImpl: typeof fetch,
   timeoutMs: number,
 ): Promise<Uint8Array> {
+  if (timeoutMs <= 0) {
+    throw new SnapshotTimeoutError(
+      `Timed out fetching snapshot asset ${url}.`,
+    );
+  }
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
       reject(
-        new Error(
+        new SnapshotTimeoutError(
           `Timed out fetching snapshot asset ${url} after ${timeoutMs} ms.`,
         ),
       );
-    }, Math.max(0, timeoutMs));
+    }, timeoutMs);
   });
 
   try {
@@ -1269,13 +1363,20 @@ export async function fetchBinaryAssetWithTimeout(
 }
 
 async function fetchOptionalCrime(
-  url: string,
+  baseUrl: string,
+  manifest: SnapshotManifest | undefined,
   fetchImpl: typeof fetch,
   timeoutMs: number = DEFAULT_OPTIONAL_CRIME_TIMEOUT_MS,
 ): Promise<CrimeSnapshot | undefined> {
   // Missing, malformed, or stalled crime tables must never block core snapshots.
   try {
-    const bytes = await fetchBinaryAssetWithTimeout(url, fetchImpl, timeoutMs);
+    const bytes = await fetchPinnedBinary(
+      baseUrl,
+      "crime.bin",
+      manifest,
+      fetchImpl,
+      performance.now() + timeoutMs,
+    );
     return parseCrimeBinary(bytes);
   } catch {
     return undefined;
@@ -1283,13 +1384,20 @@ async function fetchOptionalCrime(
 }
 
 async function fetchOptionalNeighbourhood(
-  url: string,
+  baseUrl: string,
+  manifest: SnapshotManifest | undefined,
   fetchImpl: typeof fetch,
   timeoutMs: number = DEFAULT_OPTIONAL_NEIGHBOURHOOD_TIMEOUT_MS,
 ): Promise<{ bytes: Uint8Array; snapshot: NeighbourhoodSnapshot } | undefined> {
   // Missing, malformed, or stalled neighbourhood tables must never block core snapshots.
   try {
-    const bytes = await fetchBinaryAssetWithTimeout(url, fetchImpl, timeoutMs);
+    const bytes = await fetchPinnedBinary(
+      baseUrl,
+      "neighbourhood.bin",
+      manifest,
+      fetchImpl,
+      performance.now() + timeoutMs,
+    );
     return { bytes, snapshot: parseNeighbourhoodBinary(bytes) };
   } catch {
     return undefined;
@@ -1317,15 +1425,45 @@ export async function loadRemoteSnapshots(
     `${trimmed}/manifest.json`,
     fetchImpl,
   );
-  const [timetableBytes, delaysBytes, walksBytes, rentsBytes, manifest] =
-    await Promise.all([
-      fetchCompactAsset(`${trimmed}/timetable.bin`, manifestPromise, fetchImpl),
+  const fetchFiles = (
+    base: string,
+    manifestForHash:
+      | SnapshotManifest
+      | undefined
+      | Promise<SnapshotManifest | undefined>,
+  ) =>
+    Promise.all([
+      fetchCompactAsset(`${base}/timetable.bin`, manifestForHash, fetchImpl),
       // Trips refer to delay profiles by position, so check these together.
-      fetchCompactAsset(`${trimmed}/delays.bin`, manifestPromise, fetchImpl),
-      fetchCompactAsset(`${trimmed}/h3_walks.bin`, manifestPromise, fetchImpl),
-      fetchBinaryAsset(`${trimmed}/rents.bin`, fetchImpl),
+      fetchCompactAsset(`${base}/delays.bin`, manifestForHash, fetchImpl),
+      fetchCompactAsset(`${base}/h3_walks.bin`, manifestForHash, fetchImpl),
+      // The manifest never lists rents.bin among its compact copies.
+      fetchBinaryAsset(`${base}/rents.bin`, fetchImpl),
+    ]);
+  // R2 serves each publish's own snapshots/<snapshotId>/ directory with
+  // immutable cache headers, so on a revisit the browser reloads those copies
+  // from its cache without revalidating them, and one visit can never mix
+  // files from either side of a publish.
+  const isLatestAlias =
+    trimmed.slice(trimmed.lastIndexOf("/") + 1) === "latest";
+  let manifest: SnapshotManifest | undefined;
+  let files: [Uint8Array, Uint8Array, Uint8Array, Uint8Array];
+  if (!isLatestAlias) {
+    // Base URLs that are not the `latest` alias have no immutable sibling
+    // directory, so fetch all four alongside the manifest as before.
+    [files, manifest] = await Promise.all([
+      fetchFiles(trimmed, manifestPromise),
       manifestPromise,
     ]);
+  } else {
+    manifest = await manifestPromise;
+    files = await fetchWithPinnedFallback(
+      trimmed,
+      manifest?.snapshotId,
+      (dir) => fetchFiles(dir, manifest),
+    );
+  }
+  const [timetableBytes, delaysBytes, walksBytes, rentsBytes] = files;
 
   const timetable = parseTimetableHeader(timetableBytes);
   const delays = parseDelaysHeader(delaysBytes);
@@ -1354,7 +1492,8 @@ export async function loadRemoteSnapshots(
       manifest?.hasCycles
         ? // Without usable cycling times, carry on with walking only.
           fetchAccessTable(
-            `${trimmed}/h3_cycles.bin`,
+            trimmed,
+            "h3_cycles.bin",
             manifest,
             fetchImpl,
             OPTIONAL_CYCLES_TIMEOUT_MS,
@@ -1362,14 +1501,16 @@ export async function loadRemoteSnapshots(
         : undefined,
       manifest?.hasCrime
         ? fetchOptionalCrime(
-            `${trimmed}/crime.bin`,
+            trimmed,
+            manifest,
             fetchImpl,
             optionalCrimeTimeoutMs,
           )
         : undefined,
       manifest?.hasNeighbourhood
         ? fetchOptionalNeighbourhood(
-            `${trimmed}/neighbourhood.bin`,
+            trimmed,
+            manifest,
             fetchImpl,
             optionalNeighbourhoodTimeoutMs,
           )
@@ -1406,10 +1547,10 @@ export async function loadRemoteBusSnapshots(
   fetchImpl: typeof fetch = fetch,
   manifest?: SnapshotManifest,
 ): Promise<RemoteBusSnapshotBundle> {
-  const trimmed = baseUrl.replace(/\/+$/, "");
+  // Load from the manifest's own immutable copies when it names them.
   const [timetableBytes, walksBytes] = await Promise.all([
-    fetchCompactAsset(`${trimmed}/timetable_buses.bin`, manifest, fetchImpl),
-    fetchCompactAsset(`${trimmed}/h3_walks_buses.bin`, manifest, fetchImpl),
+    fetchPinnedAsset(baseUrl, "timetable_buses.bin", manifest, fetchImpl),
+    fetchPinnedAsset(baseUrl, "h3_walks_buses.bin", manifest, fetchImpl),
   ]);
 
   const timetable = parseTimetableHeader(timetableBytes);

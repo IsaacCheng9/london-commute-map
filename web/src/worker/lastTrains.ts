@@ -2,7 +2,7 @@ import { HIGH_SPEED_SHIFT } from "./highSpeed";
 import { SATURDAY_LATE_MASK, hasTripsInWindow } from "./routeStops";
 import {
   fetchBinaryAssetWithTimeout,
-  fetchCompactAsset,
+  fetchPinnedAsset,
   type SnapshotManifest,
 } from "./snapshotClient";
 import type { LastTrain, LastTrainSearch, LastTrains } from "./types";
@@ -70,11 +70,15 @@ export async function loadLastTrains(
   { LateTrains }: WasmRouterBindings,
   fetchImpl: typeof fetch = fetch,
 ): Promise<LastTrainFinder> {
-  const timetable = await fetchCompactAsset(
-    `${baseUrl.replace(/\/+$/, "")}/timetable_late.bin`,
+  // The manifest's own immutable copy when it names one. Both attempts share
+  // one time limit.
+  const end = performance.now() + TIMEOUT_MS;
+  const timetable = await fetchPinnedAsset(
+    baseUrl,
+    "timetable_late.bin",
     manifest,
     fetchImpl,
-    (url) => fetchBinaryAssetWithTimeout(url, fetchImpl, TIMEOUT_MS),
+    (url) => fetchBinaryAssetWithTimeout(url, fetchImpl, end - performance.now()),
   );
   let router: LateTrainsRouter;
   try {

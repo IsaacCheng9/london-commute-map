@@ -204,6 +204,52 @@ describe("loadNearestPlaces", async () => {
       vi.useRealTimers();
     }
   });
+
+  it("loads places.bin from the manifest's immutable directory and falls back to latest", async () => {
+    const { snapshots, fetchImpl: baseFetch } = await publish(bytes);
+    const withId = {
+      ...snapshots,
+      manifest: { ...snapshots.manifest, snapshotId: "2026-12-31-v8" },
+    } as unknown as RemoteSnapshotBundle;
+    const pinnedUrls: string[] = [];
+    const pinnedFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      pinnedUrls.push(url);
+      if (url === "https://x.test/snapshots/2026-12-31-v8/places.bin") {
+        return baseFetch(url);
+      }
+      return new Response(null, { status: 404 });
+    };
+    const pinnedLookup = await loadNearestPlaces(
+      "https://x.test/snapshots/latest",
+      withId,
+      pinnedFetch,
+    );
+    expect(pinnedLookup(AREAS[0]!)?.park?.name).toBe("Hyde Park");
+    expect(pinnedUrls).toEqual([
+      "https://x.test/snapshots/2026-12-31-v8/places.bin",
+    ]);
+
+    const fallbackUrls: string[] = [];
+    const fallbackFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      fallbackUrls.push(url);
+      if (url === "https://x.test/snapshots/latest/places.bin") {
+        return baseFetch(url);
+      }
+      return new Response(null, { status: 404 });
+    };
+    const fallbackLookup = await loadNearestPlaces(
+      "https://x.test/snapshots/latest",
+      withId,
+      fallbackFetch,
+    );
+    expect(fallbackLookup(AREAS[0]!)?.park?.name).toBe("Hyde Park");
+    expect(fallbackUrls).toEqual([
+      "https://x.test/snapshots/2026-12-31-v8/places.bin",
+      "https://x.test/snapshots/latest/places.bin",
+    ]);
+  });
 });
 
 describe("the three nearest places", () => {

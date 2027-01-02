@@ -1,5 +1,6 @@
 import { latLngToCell } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
+import publicHeaders from "../public/_headers?raw";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
   CRIME_FLAG_HIGH_FOOTFALL,
@@ -28,7 +29,9 @@ import {
   NEIGHBOURHOOD_NO_DATA_U16,
   NEIGHBOURHOOD_NO_DATA_U8,
   loadRemoteBusSnapshots,
+  loadRemoteDrives,
   loadRemoteSnapshots,
+  pinnedBaseUrl,
   parseCrimeBinary,
   parseDelaysHeader,
   parseH3WalksBinary,
@@ -2274,7 +2277,8 @@ describe("snapshotClient manifest parsing and optional loading", () => {
       await vi.advanceTimersByTimeAsync(1_010);
       expect(done).toHaveBeenCalledOnce();
       expect(done.mock.calls[0]![0].cycles).toBeUndefined();
-      expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
+      // The stalled compact copy is aborted and the expired deadline skips the fallback fetch.
+      expect(signals.map((signal) => signal.aborted)).toEqual([true]);
     } finally {
       vi.useRealTimers();
     }
@@ -3138,5 +3142,337 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(fromTimeout.walks.header.numHexes).toBe(2);
     expect(fromTimeout.neighbourhood).toBeUndefined();
     expect(stalledSignal?.aborted).toBe(true);
+  });
+});
+
+describe("snapshotClient immutable snapshot directories", () => {
+  const latest = "https://r2.example.test/snapshots/latest";
+  const idDir = (id: string) => `https://r2.example.test/snapshots/${id}`;
+  const sortedBigInts = [
+    latLngToCell(51.5308, -0.1238, 9),
+    latLngToCell(51.5035, -0.0195, 9),
+  ]
+    .sort((a, b) => (BigInt(`0x${a}`) < BigInt(`0x${b}`) ? -1 : 1))
+    .map((hex) => BigInt(`0x${hex}`));
+
+  function manifestBody(snapshotId: string, extra: object = {}) {
+    return JSON.stringify({
+      schemaVersion: 1,
+      snapshotId,
+      builtAtUtc: "2026-12-31T06:15:00Z",
+      modes: ["tube"],
+      coverageNote: "Tube timetables",
+      stations: 2,
+      hexes: 2,
+      delayProfiles: 3,
+      ...extra,
+    });
+  }
+
+  /** The four core data files, distinguished by the first rent cell. */
+  function dirAssets(dir: string, firstRentGbp: number) {
+    return {
+      [`${dir}/timetable.bin`]: buildRawLcmt({
+        numStops: 2,
+        numRoutes: 2,
+        numTrips: 20,
+        numRouteStops: 8,
+        numStopTimes: 200,
+        numTransfers: 2,
+        numStopRoutes: 4,
+      }),
+      [`${dir}/delays.bin`]: buildRawLcmd(3),
+      [`${dir}/h3_walks.bin`]: buildRawLcmw({
+        h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+        stationEdgeOffsets: [0, 1, 2],
+        edgeHexIds: [0, 1],
+        edgeWalkMins: [4, 7],
+      }),
+      [`${dir}/rents.bin`]: buildRawLcmr({
+        h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+        medianRentGbp: [firstRentGbp, 2450],
+        medianPriceKGbp: [480, 620],
+      }),
+    };
+  }
+
+  function pendingUntilAborted(signal: AbortSignal | undefined) {
+    return new Promise<Response>((_, reject) => {
+      const abort = () => reject(new DOMException("Aborted", "AbortError"));
+      if (signal?.aborted) {
+        abort();
+        return;
+      }
+      signal?.addEventListener("abort", abort, { once: true });
+    });
+  }
+
+  function makeRecorder(
+    assets: Record<string, ArrayBuffer | string>,
+    onRequest?: (
+      url: string,
+      init: RequestInit | undefined,
+    ) => Promise<Response> | undefined,
+  ) {
+    const requestedUrls: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      const custom = onRequest?.(url, init);
+      if (custom) return custom;
+      const data = assets[url];
+      if (data === undefined) return new Response(null, { status: 404 });
+      return new Response(typeof data === "string" ? data : data.slice(0), {
+        status: 200,
+      });
+    };
+    return { requestedUrls, fetchImpl };
+  }
+
+  it("rewrites only the latest alias for valid snapshot ids", () => {
+    expect(pinnedBaseUrl(latest, "2026-12-31-v8")).toBe(idDir("2026-12-31-v8"));
+    expect(pinnedBaseUrl(`${latest}/`, "2026-12-31-v8")).toBe(
+      idDir("2026-12-31-v8"),
+    );
+    expect(pinnedBaseUrl("https://r2.example.test/v1", "2026-12-31-v8")).toBe(
+      "https://r2.example.test/v1",
+    );
+    expect(pinnedBaseUrl(latest, undefined)).toBe(latest);
+    expect(pinnedBaseUrl(latest, "../escape")).toBe(latest);
+    expect(pinnedBaseUrl(latest, "2026/12/31")).toBe(latest);
+  });
+
+  it("reads manifest.json from latest and loads core and optional files from snapshots/<snapshotId>/", async () => {
+    const pinnedDir = idDir("2026-12-31-v8");
+    const { requestedUrls, fetchImpl } = makeRecorder({
+      ...dirAssets(pinnedDir, 1110),
+      ...dirAssets(latest, 1950),
+      [`${pinnedDir}/h3_cycles.bin`]: buildRawLcmw({
+        h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+        stationEdgeOffsets: [0, 1, 2],
+        edgeHexIds: [0, 1],
+        edgeWalkMins: [2, 3],
+      }),
+      [`${latest}/manifest.json`]: manifestBody("2026-12-31-v8", {
+        hasCycles: true,
+      }),
+    });
+
+    const bundle = await loadRemoteSnapshots(latest, fetchImpl);
+
+    expect(bundle.rents.medianRentGbp[0]).toBe(1110);
+    expect(bundle.cycles?.header.numHexes).toBe(2);
+    expect(requestedUrls[0]).toBe(`${latest}/manifest.json`);
+    expect(
+      requestedUrls.filter((url) => !url.endsWith(".compact.bin")).sort(),
+    ).toEqual(
+      [
+        `${latest}/manifest.json`,
+        `${pinnedDir}/timetable.bin`,
+        `${pinnedDir}/delays.bin`,
+        `${pinnedDir}/h3_walks.bin`,
+        `${pinnedDir}/rents.bin`,
+        `${pinnedDir}/h3_cycles.bin`,
+      ].sort(),
+    );
+  });
+
+  it("falls back to latest when the manifest's immutable directory has been pruned", async () => {
+    const pinnedDir = idDir("2026-12-31-v8");
+    const { requestedUrls, fetchImpl } = makeRecorder({
+      ...dirAssets(latest, 1950),
+      [`${latest}/manifest.json`]: manifestBody("2026-12-31-v8"),
+    });
+
+    const bundle = await loadRemoteSnapshots(latest, fetchImpl);
+
+    expect(bundle.rents.medianRentGbp[0]).toBe(1950);
+    expect(requestedUrls).toContain(`${pinnedDir}/rents.bin`);
+    expect(requestedUrls).toContain(`${latest}/timetable.bin`);
+  });
+
+  it("falls back to latest when manifest.json cannot be read", async () => {
+    const { requestedUrls, fetchImpl } = makeRecorder(dirAssets(latest, 1950));
+    const bundle = await loadRemoteSnapshots(latest, fetchImpl);
+
+    expect(bundle.rents.medianRentGbp[0]).toBe(1950);
+    expect(bundle.manifest).toBeUndefined();
+    expect(requestedUrls).toContain(`${latest}/timetable.bin`);
+  });
+
+  it("skips the fallback fetch once a pinned asset's shared deadline expires", async () => {
+    const pinnedDir = idDir("2026-12-31-v8");
+    const manifest = parseSnapshotManifest(
+      JSON.parse(manifestBody("2026-12-31-v8", { hasNeighbourhood: true })),
+    );
+
+    const driveRecorder = makeRecorder(
+      {
+        [`${latest}/h3_drives.bin`]: buildRawLcmw({
+          h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+          stationEdgeOffsets: [0, 1, 2],
+          edgeHexIds: [0, 1],
+          edgeWalkMins: [4, 7],
+        }),
+      },
+      (url, init) =>
+        url.startsWith(`${pinnedDir}/`)
+          ? pendingUntilAborted(init?.signal ?? undefined)
+          : undefined,
+    );
+    await expect(
+      loadRemoteDrives(latest, manifest, driveRecorder.fetchImpl, 20),
+    ).rejects.toThrow(/Timed out fetching snapshot asset/);
+    expect(
+      driveRecorder.requestedUrls.some((url) => url.startsWith(`${latest}/`)),
+    ).toBe(false);
+
+    const nbRecorder = makeRecorder(
+      {
+        ...dirAssets(pinnedDir, 1110),
+        ...dirAssets(latest, 1950),
+        [`${latest}/manifest.json`]: manifestBody("2026-12-31-v8", {
+          hasNeighbourhood: true,
+        }),
+      },
+      (url, init) =>
+        url === `${pinnedDir}/neighbourhood.bin`
+          ? pendingUntilAborted(init?.signal ?? undefined)
+          : undefined,
+    );
+    const bundle = await loadRemoteSnapshots(latest, nbRecorder.fetchImpl, {
+      optionalNeighbourhoodTimeoutMs: 20,
+    });
+    expect(bundle.neighbourhood).toBeUndefined();
+    expect(nbRecorder.requestedUrls).toContain(`${pinnedDir}/neighbourhood.bin`);
+    expect(nbRecorder.requestedUrls).not.toContain(`${latest}/neighbourhood.bin`);
+  });
+
+  it("leaves non-latest base URLs untouched and fails fast without unhandled rejections", async () => {
+    const v1 = "https://r2.example.test/v1";
+    const { requestedUrls, fetchImpl } = makeRecorder({
+      ...dirAssets(v1, 1950),
+      [`${v1}/manifest.json`]: manifestBody("2026-12-31-v8"),
+    });
+    const bundle = await loadRemoteSnapshots(v1, fetchImpl);
+    expect(bundle.rents.medianRentGbp[0]).toBe(1950);
+    expect(requestedUrls.every((url) => url.startsWith(`${v1}/`))).toBe(true);
+
+    let resolveManifest!: (response: Response) => void;
+    const manifestGate = new Promise<Response>((resolve) => {
+      resolveManifest = resolve;
+    });
+    const missingRent = dirAssets(v1, 1950);
+    delete missingRent[`${v1}/rents.bin`];
+    const failRecorder = makeRecorder(missingRent, (url) =>
+      url === `${v1}/manifest.json` ? manifestGate : undefined,
+    );
+    const nodeProcess = (
+      globalThis as {
+        process?: {
+          on(event: "unhandledRejection", fn: (reason: unknown) => void): void;
+          off(event: "unhandledRejection", fn: (reason: unknown) => void): void;
+        };
+      }
+    ).process;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    nodeProcess?.on("unhandledRejection", onUnhandled);
+    try {
+      await expect(
+        loadRemoteSnapshots(v1, failRecorder.fetchImpl),
+      ).rejects.toThrow(/rents\.bin.*HTTP 404/);
+      resolveManifest(
+        new Response(manifestBody("2026-12-31-v8"), { status: 200 }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      nodeProcess?.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("still rejects files that do not match the manifest from an immutable directory", async () => {
+    const { fetchImpl } = makeRecorder({
+      ...dirAssets(idDir("2026-12-31-v8"), 1110),
+      ...dirAssets(latest, 1950),
+      [`${latest}/manifest.json`]: manifestBody("2026-12-31-v8", {
+        compactFiles: {
+          "timetable.bin": { sha256: "0".repeat(64), steps: [] },
+        },
+      }),
+    });
+    await expect(loadRemoteSnapshots(latest, fetchImpl)).rejects.toThrow(
+      /timetable\.bin doesn't match its manifest/,
+    );
+  });
+
+  it("loads bus snapshots and drives from the manifest's immutable directory and falls back when pruned", async () => {
+    const busTimetable = buildRawLcmt({
+      numStops: 5,
+      numRoutes: 40,
+      numTrips: 1200,
+      numRouteStops: 600,
+      numStopTimes: 24000,
+      numTransfers: 90,
+      numStopRoutes: 400,
+    });
+    const busWalks = buildRawLcmw({
+      h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+      stationEdgeOffsets: [0, 1, 2, 2],
+      edgeHexIds: [0, 1],
+      edgeWalkMins: [3, 5],
+    });
+    const drivesRaw = buildRawLcmw({
+      h3Values: [sortedBigInts[0]!, sortedBigInts[1]!],
+      stationEdgeOffsets: [0, 1, 2],
+      edgeHexIds: [0, 1],
+      edgeWalkMins: [4, 7],
+    });
+    const manifest = parseSnapshotManifest(
+      JSON.parse(manifestBody("2026-12-31-v8")),
+    );
+    const pinnedDir = idDir("2026-12-31-v8");
+
+    const pinned = makeRecorder({
+      [`${pinnedDir}/timetable_buses.bin`]: busTimetable,
+      [`${pinnedDir}/h3_walks_buses.bin`]: busWalks,
+      [`${pinnedDir}/h3_drives.bin`]: drivesRaw,
+    });
+    const bus = await loadRemoteBusSnapshots(latest, pinned.fetchImpl, manifest);
+    const drives = await loadRemoteDrives(latest, manifest, pinned.fetchImpl);
+    expect(bus.walks.header.numEdges).toBe(2);
+    expect(drives.snapshot.header.numHexes).toBe(2);
+    expect(
+      pinned.requestedUrls.filter((url) => !url.endsWith(".compact.bin")).sort(),
+    ).toEqual([
+      `${pinnedDir}/h3_drives.bin`,
+      `${pinnedDir}/h3_walks_buses.bin`,
+      `${pinnedDir}/timetable_buses.bin`,
+    ]);
+
+    const pruned = makeRecorder({
+      [`${latest}/timetable_buses.bin`]: busTimetable,
+      [`${latest}/h3_walks_buses.bin`]: busWalks,
+    });
+    const fallbackBus = await loadRemoteBusSnapshots(
+      latest,
+      pruned.fetchImpl,
+      manifest,
+    );
+    expect(fallbackBus.walks.header.numEdges).toBe(2);
+    expect(pruned.requestedUrls).toContain(`${pinnedDir}/timetable_buses.bin`);
+    expect(pruned.requestedUrls).toContain(`${latest}/timetable_buses.bin`);
+  });
+
+  it("configures must-revalidate on entry HTML routes in public/_headers", () => {
+    expect(publicHeaders).toMatch(
+      /^\/\n\s+Cache-Control: public, max-age=300, must-revalidate$/m,
+    );
+    expect(publicHeaders).toMatch(
+      /^\/index\.html\n\s+Cache-Control: public, max-age=300, must-revalidate$/m,
+    );
   });
 });
