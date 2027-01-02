@@ -36,7 +36,12 @@ import {
   type MapOverlayMode,
 } from "./hexLayer";
 import { HexShapes } from "./hexShapes";
-import { HEX_TILE_LAYER, HEX_TILES_URL } from "./hexTiles";
+import {
+  FIT_LINE_TILE_LAYER,
+  FIT_LINE_TILES_URL,
+  HEX_TILE_LAYER,
+  HEX_TILES_URL,
+} from "./hexTiles";
 import {
   PLACE_NAMES_LAYER_ID,
   registerPmtilesProtocol,
@@ -78,6 +83,7 @@ const IS_NATIONAL_RAIL: ExpressionSpecification = [
   ["get", "mode"],
   "national_rail",
 ];
+const HEX_SELECTED_SOURCE_ID = "commute-hexes-selected";
 const HEX_SELECTED_LAYER_ID = "commute-hexes-selected";
 const ROUTE_LINES_SOURCE_ID = "route-overlay-lines";
 const ROUTE_STOPS_SOURCE_ID = "route-overlay-stops";
@@ -569,12 +575,18 @@ export class CommuteMapController {
   private baseTransitNetwork: TransitNetworkOverlay | null = null;
   private liveStatuses: ReadonlyMap<string, LineLiveStatus> | null = null;
   private selectedHexId: string | null = null;
+  private lastSelectedHexId: string | null = null;
   private hexInteractionDisabled = false;
   private hoveredHex = false;
   private hoveredTransitLine = false;
   private lastTooltipText = "";
   private tooltipWidth = 0;
   private tooltipHeight = 0;
+  private cachedClearWidth: number | null = null;
+  private cachedClearDetailsHidden: boolean | null = null;
+  private clearWidthResizeObserver: ResizeObserver | null = null;
+  private clearWidthDetailsObserver: MutationObserver | null = null;
+  private observedDetailsEl: HTMLElement | null = null;
   private numbers = new Map<string, maplibregl.Marker>();
   private pinAMarker: maplibregl.Marker | null = null;
   private pinBMarker: maplibregl.Marker | null = null;
@@ -662,14 +674,24 @@ export class CommuteMapController {
         this.setTransitNetwork(this.pendingTransitNetwork);
         this.pendingTransitNetwork = undefined;
       }
-      this.applySelectedFilter();
+      this.updateSelectedHex();
     });
 
     this.map.on("webglcontextrestored", () =>
       this.map.once("style.load", () => this.hexShapes.restore()),
     );
 
-    this.map.on("resize", () => this.callbacks.onResize?.());
+    if (typeof ResizeObserver !== "undefined") {
+      this.clearWidthResizeObserver = new ResizeObserver(() => {
+        this.invalidateClearWidth();
+      });
+      this.clearWidthResizeObserver.observe(this.container);
+    }
+
+    this.map.on("resize", () => {
+      this.invalidateClearWidth();
+      this.callbacks.onResize?.();
+    });
     this.map.on("moveend", () => (this.targetZoom = null));
     this.map.on("movestart", ({ originalEvent }) => {
       if (originalEvent) this.callbacks.onUserMove?.();
@@ -755,15 +777,17 @@ export class CommuteMapController {
       this.map.getCanvas().style.cursor = "";
     }
     this.hexShapes.update(hexes, isOutlined);
-    this.applySelectedFilter();
+    this.updateSelectedHex();
   }
 
   public setSelectedHex(h3Index: string | null): void {
     this.selectedHexId = h3Index;
-    this.applySelectedFilter();
+    this.invalidateClearWidth();
+    this.updateSelectedHex();
   }
 
   public setRouteOverlay(explanation: HexExplanation | null): void {
+    this.invalidateClearWidth();
     if (!this.mapReady) {
       this.pendingRouteOverlay = explanation;
       return;
@@ -1087,6 +1111,11 @@ export class CommuteMapController {
       this.handleCompactQueryChange,
     );
     this.disconnectAttributionObserver();
+    this.clearWidthResizeObserver?.disconnect();
+    this.clearWidthResizeObserver = null;
+    this.clearWidthDetailsObserver?.disconnect();
+    this.clearWidthDetailsObserver = null;
+    this.observedDetailsEl = null;
     this.pinAMarker?.remove();
     this.pinBMarker?.remove();
     this.tooltipEl.remove();
@@ -1203,16 +1232,15 @@ export class CommuteMapController {
     });
 
     this.map.addSource(FIT_LINE_ID, {
-      type: "geojson",
-      data: { type: "FeatureCollection", features: [] },
-      // Keep every side when zoomed out, as MapLibre drops short lines.
-      tolerance: 0,
+      type: "vector",
+      tiles: [FIT_LINE_TILES_URL],
     });
     addUnderNames({
       id: FIT_LINE_ID,
       type: "line",
       source: FIT_LINE_ID,
-      layout: { "line-cap": "round" },
+      "source-layer": FIT_LINE_TILE_LAYER,
+      layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": FIT_LINE_COLOUR,
         "line-width": [
@@ -1333,12 +1361,15 @@ export class CommuteMapController {
       },
     });
 
+    this.map.addSource(HEX_SELECTED_SOURCE_ID, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+
     this.map.addLayer({
       id: HEX_SELECTED_LAYER_ID,
       type: "line",
-      source: HEX_SOURCE_ID,
-      "source-layer": HEX_TILE_LAYER,
-      filter: ["==", ["get", "h3Index"], ""],
+      source: HEX_SELECTED_SOURCE_ID,
       paint: {
         "line-color": "#111827",
         "line-width": 2.8,
@@ -1559,7 +1590,11 @@ export class CommuteMapController {
       return undefined;
     }
     return features
-      ?.map((feature) => this.hexShapes.get(feature.properties.h3Index))
+      ?.map((feature) =>
+        typeof feature.id === "number"
+          ? this.hexShapes.getById(feature.id)
+          : this.hexShapes.get(feature.properties?.h3Index),
+      )
       .find((hex) => hex !== undefined);
   }
 
@@ -1570,15 +1605,34 @@ export class CommuteMapController {
     this.lastTooltipText = "";
   }
 
-  private applySelectedFilter(): void {
+  private updateSelectedHex(): void {
     if (!this.mapReady) {
       return;
     }
-    this.map.setFilter(HEX_SELECTED_LAYER_ID, [
-      "==",
-      ["get", "h3Index"],
-      this.hexShapes.get(this.selectedHexId)?.h3Index ?? "",
-    ]);
+    const activeId = this.hexShapes.get(this.selectedHexId)?.h3Index ?? null;
+    if (activeId === this.lastSelectedHexId) {
+      return;
+    }
+    this.lastSelectedHexId = activeId;
+    const source = this.map.getSource(HEX_SELECTED_SOURCE_ID) as
+      | GeoJSONSource
+      | undefined;
+    if (!source) {
+      return;
+    }
+    const ring = activeId ? this.hexShapes.getBoundary(activeId) : undefined;
+    source.setData({
+      type: "FeatureCollection",
+      features: ring
+        ? [
+            {
+              type: "Feature",
+              properties: { h3Index: activeId },
+              geometry: { type: "Polygon", coordinates: [ring] },
+            },
+          ]
+        : [],
+    });
   }
 
   private buildTransitLinesData(
@@ -1694,15 +1748,58 @@ export class CommuteMapController {
     this.tooltipEl.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0)`;
   }
 
+  private invalidateClearWidth(): void {
+    this.cachedClearWidth = null;
+  }
+
+  private observeDetailsForClearWidth(details: HTMLElement | null): void {
+    if (this.observedDetailsEl) {
+      this.clearWidthResizeObserver?.unobserve?.(this.observedDetailsEl);
+    }
+    this.clearWidthDetailsObserver?.disconnect();
+    this.clearWidthDetailsObserver = null;
+    this.observedDetailsEl = details;
+    this.cachedClearWidth = null;
+    if (!details) return;
+    this.clearWidthResizeObserver?.observe(details);
+    if (typeof MutationObserver !== "undefined") {
+      this.clearWidthDetailsObserver = new MutationObserver(() => {
+        this.invalidateClearWidth();
+      });
+      this.clearWidthDetailsObserver.observe(details, {
+        attributes: true,
+        attributeFilter: ["hidden", "class", "style"],
+      });
+    }
+  }
+
   /** Measure the map up to an area's details, if they are at its right. */
   private getClearWidth(): number {
+    const details = this.observedDetailsEl?.isConnected
+      ? this.observedDetailsEl
+      : document.getElementById("inspector-card");
+    if (details !== this.observedDetailsEl) {
+      this.observeDetailsForClearWidth(details);
+    }
+    const hidden = !details || Boolean(details.hidden);
+    if (hidden !== this.cachedClearDetailsHidden) {
+      this.cachedClearDetailsHidden = hidden;
+      this.cachedClearWidth = null;
+    }
+    if (this.cachedClearWidth !== null) {
+      return this.cachedClearWidth;
+    }
     const width = this.container.clientWidth;
-    const details = document.getElementById("inspector-card");
-    if (!details || details.hidden) return width;
+    if (hidden) {
+      this.cachedClearWidth = width;
+      return width;
+    }
     const left =
       details.getBoundingClientRect().left -
       this.container.getBoundingClientRect().left;
-    return left > width / 2 ? left : width;
+    const clear = left > width / 2 ? left : width;
+    this.cachedClearWidth = clear;
+    return clear;
   }
 
   private renderTooltip(

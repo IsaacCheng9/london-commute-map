@@ -11,8 +11,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@maplibre/geojson-vt": "^6.3.3",
-    "@maplibre/vt-pbf": "^4.3.5",
     "h3-js": "^4.3.0",
     "maplibre-gl": "^5.5.0",
     "pmtiles": "^4.3.0",
