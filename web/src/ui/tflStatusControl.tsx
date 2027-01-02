@@ -1,4 +1,5 @@
-/** Show live TfL status on a pill, whose box lists each line. */
+/** Show live TfL status on a pill, whose box groups disrupted and good lines. */
+import "./tflStatusControl.css";
 import {
   formatStatusTime,
   summarizeDisruptionReason,
@@ -7,25 +8,21 @@ import {
 } from "./tflStatus";
 
 const POPOVER_ID = "tfl-status-popover";
+const GOOD_HEADING_ID = "tfl-status-good-heading";
 
-function Line({
+function DisruptedCard({
   line: { lineName, color, severity, statusDescription, reason },
 }: {
   readonly line: LineLiveStatus;
 }) {
-  const summary =
-    severity !== "good" && reason && summarizeDisruptionReason(reason, lineName);
+  const summary = reason ? summarizeDisruptionReason(reason, lineName) : "";
   return (
-    <li className={`tfl-status__row tfl-status__row--${severity}`}>
-      <div className="tfl-status__row-main">
-        <span className="tfl-status__line">
-          <span
-            className="tfl-status__swatch"
-            style={{ backgroundColor: color }}
-            aria-hidden="true"
-          />
-          <span className="tfl-status__line-name">{lineName}</span>
-        </span>
+    <li
+      className={`tfl-status__disrupted-card tfl-status__disrupted-card--${severity}`}
+      style={{ borderLeftColor: color }}
+    >
+      <div className="tfl-status__disrupted-head">
+        <span className="tfl-status__line-name">{lineName}</span>
         <span className={`tfl-status__badge tfl-status__badge--${severity}`}>
           {statusDescription}
         </span>
@@ -35,6 +32,26 @@ function Line({
           {summary}
         </p>
       )}
+    </li>
+  );
+}
+
+function GoodChip({
+  line: { lineName, color, statusDescription },
+}: {
+  readonly line: LineLiveStatus;
+}) {
+  return (
+    <li
+      className="tfl-status__good-chip"
+      title={`${lineName}: ${statusDescription}`}
+    >
+      <span
+        className="tfl-status__good-dot"
+        style={{ backgroundColor: color }}
+        aria-hidden="true"
+      />
+      <span className="tfl-status__good-name">{lineName}</span>
     </li>
   );
 }
@@ -59,6 +76,22 @@ export function TflStatusControl({
   readonly onRefresh: () => void;
 }) {
   const isRefreshOff = isLoading || isCoolingDown;
+  const disrupted: LineLiveStatus[] = [];
+  const good: LineLiveStatus[] = [];
+  if (status) {
+    for (const line of status.lines) {
+      if (line.severity === "good") {
+        good.push(line);
+      } else {
+        disrupted.push(line);
+      }
+    }
+  }
+  const allGood = disrupted.length === 0;
+  const goodHeading = allGood
+    ? `All lines running well (${good.length})`
+    : `Running well (${good.length})`;
+
   return (
     <div className="tfl-status" hidden={isHidden}>
       <button
@@ -102,9 +135,33 @@ export function TflStatusControl({
             </button>
           </div>
         </div>
-        <ul className="tfl-status__list">
-          {status?.lines.map((line) => <Line key={line.lineName} line={line} />)}
-        </ul>
+        {disrupted.length > 0 && (
+          <ul
+            className="tfl-status__disrupted-list"
+            aria-label="Disrupted lines"
+          >
+            {disrupted.map((line) => (
+              <DisruptedCard key={line.lineName} line={line} />
+            ))}
+          </ul>
+        )}
+        {good.length > 0 && (
+          <div
+            className={`tfl-status__good-section${allGood ? " tfl-status__good-section--all-good" : ""}`}
+          >
+            <p className="tfl-status__good-heading" id={GOOD_HEADING_ID}>
+              {goodHeading}
+            </p>
+            <ul
+              className="tfl-status__good-chips"
+              aria-labelledby={GOOD_HEADING_ID}
+            >
+              {good.map((line) => (
+                <GoodChip key={line.lineName} line={line} />
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     </div>
   );
