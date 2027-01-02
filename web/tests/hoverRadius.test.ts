@@ -59,10 +59,6 @@ describe("hover and focus corner radii inside rounded panels", () => {
       baseCss,
       ".fold--group > .fold__body > .fold:last-child:not([open]) > .fold__summary",
     ).join(" ");
-    const lastOpenSummary = findRuleBodies(
-      baseCss,
-      ".fold--group > .fold__body > .fold:last-child[open] > .fold__summary",
-    ).join(" ");
 
     expect(nestedSummary).toContain("border-radius: 0;");
     expect(lastFold).toContain(
@@ -71,7 +67,6 @@ describe("hover and focus corner radii inside rounded panels", () => {
     expect(lastClosedSummary).toContain(
       "border-radius: 0 0 calc(var(--fold-radius) - 1px) calc(var(--fold-radius) - 1px);",
     );
-    expect(lastOpenSummary).toContain("border-radius: 0;");
 
     // Area details sets the 10px card radius via --fold-radius and must not
     // re-zero border-radius on nested folds, which would clobber :last-child.
@@ -117,7 +112,8 @@ describe("hover and focus corner radii inside rounded panels", () => {
   it("does not clip tooltips or focus rings with overflow: hidden on fold containers", async () => {
     const baseCss = await readStylesCss();
     const areaCss = await readComponentCss("../src/ui/areaDetails/areaDetails.css");
-    const combined = `${baseCss}\n${areaCss}`;
+    const openingCss = await readComponentCss("../src/ui/openingScreen.css");
+    const combined = `${baseCss}\n${areaCss}\n${openingCss}`;
 
     const containers = [
       ".fold",

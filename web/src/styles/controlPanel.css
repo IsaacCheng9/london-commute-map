@@ -1019,10 +1019,6 @@ details[open] > .fold__summary::after {
     calc(var(--fold-radius) - 1px);
 }
 
-.fold--group > .fold__body > .fold:last-child[open] > .fold__summary {
-  border-radius: 0;
-}
-
 .fold--group > .fold__body > :not(.fold, .fold__info) {
   margin: 4px 10px 8px;
 }
