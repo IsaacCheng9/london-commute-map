@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 import zlib
 from collections.abc import Collection, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -158,10 +159,19 @@ _COMPACT_NAMES: dict[str, str] = {
         SNAPSHOT_LATE_FILE,
     )
 }
-# Upload the compact copies brotli-compressed, which the browser unpacks for
-# free and which Cloudflare never offers on its own (measured 26% smaller
-# than gzip). Set False to roll back to pre-compressed gzip uploads, matching
-# how R2 stored the compact copies before.
+# Non-compact binaries fetched directly by the browser (no `.compact.bin`
+# copy), so uploading them with Brotli-11 shrinks first-visit downloads with
+# no client changes.
+_BROTLI_BINARY_FILES: frozenset[str] = frozenset(
+    {
+        "rents.bin",
+        SNAPSHOT_CRIME_FILE,
+        SNAPSHOT_NEIGHBOURHOOD_FILE,
+    }
+)
+# Upload the compact copies and direct-fetched non-compact binaries
+# brotli-compressed, which browsers unpack for free and Cloudflare never offers
+# on its own. Set False to roll back to pre-compressed gzip uploads.
 COMPACT_BROTLI = True
 BROTLI_QUALITY = 11
 
@@ -2642,6 +2652,50 @@ def _content_type_for_file(filename: str) -> str:
     return BINARY_CONTENT_TYPE
 
 
+def _upload_encoding(filename: str) -> str | None:
+    """Return the HTTP Content-Encoding applied when uploading `filename`."""
+    if filename.endswith(_COMPACT_SUFFIX) or filename in _BROTLI_BINARY_FILES:
+        return "br" if COMPACT_BROTLI else "gzip"
+    if filename not in (SNAPSHOT_PLACES_FILE, SNAPSHOT_MANIFEST_FILE):
+        return "gzip"
+    return None
+
+
+def _compress_upload_payload(
+    *,
+    local_path: Path,
+    expected_size: int,
+    encoding: str,
+    dest_path: Path,
+) -> Path:
+    """Compress one upload payload to `dest_path` after checking its size.
+
+    Args:
+        local_path: Source snapshot or staged compact file.
+        expected_size: Validated byte length of `local_path`.
+        encoding: Compression encoding ('br' or 'gzip').
+        dest_path: Destination file path inside the publish temp directory.
+
+    Returns:
+        `dest_path` containing the compressed bytes.
+
+    Raises:
+        RuntimeError: If `local_path` changed size since validation.
+    """
+    data = local_path.read_bytes()
+    if len(data) != expected_size:
+        raise RuntimeError(
+            f"Local file changed during publish for {local_path}: "
+            f"validated {expected_size} bytes, now {len(data)} bytes"
+        )
+    if encoding == "br":
+        compressed = brotli.compress(data, quality=BROTLI_QUALITY)
+    else:
+        compressed = gzip.compress(data, mtime=0)
+    dest_path.write_bytes(compressed)
+    return dest_path
+
+
 def _target_prefixes(
     *,
     prefix: str,
@@ -2752,13 +2806,15 @@ def publish_snapshot(
 ) -> SnapshotPublishResult:
     """Validate and upload a snapshot directory to Cloudflare R2.
 
-    Uploads the binary assets, compressed with gzip (brotli for the compact
-    copies), before `manifest.json` and verifies each object's remote byte
-    length immediately via `head_content_length` so readers never observe a
-    manifest pointing at missing or truncated binaries. When `COMPACT_BROTLI`
-    is enabled, verifies each published compact copy via `head_content_encoding`
-    and a `download_file` round-trip check. When publishing a snapshot without
-    an optional file, deletes any stale `h3_cycles.bin`, `h3_drives.bin`,
+    Uploads the binary assets, compressed with gzip (or brotli for the compact
+    copies plus `rents.bin`, `crime.bin`, and `neighbourhood.bin` when
+    `COMPACT_BROTLI` is enabled), before `manifest.json` and verifies each
+    object's remote byte length immediately via `head_content_length` so
+    readers never observe a manifest pointing at missing or truncated binaries.
+    Every brotli-encoded object is also verified inline via
+    `head_content_encoding` and a `download_file` round-trip SHA-256 check
+    before moving to the next target. When publishing a snapshot without an
+    optional file, deletes any stale `h3_cycles.bin`, `h3_drives.bin`,
     `timetable_buses.bin`, `h3_walks_buses.bin`, `timetable_late.bin`,
     `crime.bin`, `neighbourhood.bin`, and `places.bin` objects under the target
     prefix(es) after all uploads and size checks complete. Compact copies go
@@ -2798,10 +2854,55 @@ def publish_snapshot(
             )
 
         active_store = store if store is not None else R2Store.from_env()
-        # Compress each file once, even though it is uploaded to every target.
-        # Brotli at quality 11 is slow enough to notice when done twice.
+        # R2 does not compress binary files, and browsers unpack gzip or brotli
+        # as they download, so compress each distinct file once here across all
+        # targets. C brotli.compress and zlib/gzip both release the GIL, so
+        # compressing in threads hides the slow Brotli-11 work behind the
+        # largest file. places.bin is a gzip file already.
+        compression_jobs: dict[str, tuple[Path, int, str, Path]] = {}
+        for item in plan:
+            encoding = _upload_encoding(item.filename)
+            if encoding is None:
+                continue
+            suffix = "br" if encoding == "br" else "gz"
+            cache_key = f"{item.filename}.{suffix}"
+            if cache_key not in compression_jobs:
+                compression_jobs[cache_key] = (
+                    item.local_path,
+                    item.size_bytes,
+                    encoding,
+                    Path(temp_dir) / cache_key,
+                )
+
         compressed_uploads: dict[str, Path] = {}
-        verify_path = Path(temp_dir) / "verify.compact.bin"
+        if compression_jobs:
+            # Start largest files first so long Brotli-11 jobs do not tail-wait.
+            ordered_jobs = sorted(
+                compression_jobs.items(),
+                key=lambda entry: entry[1][1],
+                reverse=True,
+            )
+            max_workers = min(len(ordered_jobs), os.cpu_count() or 4)
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futures = {
+                    cache_key: pool.submit(
+                        _compress_upload_payload,
+                        local_path=local_path,
+                        expected_size=expected_size,
+                        encoding=encoding,
+                        dest_path=dest_path,
+                    )
+                    for cache_key, (
+                        local_path,
+                        expected_size,
+                        encoding,
+                        dest_path,
+                    ) in ordered_jobs
+                }
+                for cache_key, future in futures.items():
+                    compressed_uploads[cache_key] = future.result()
+
+        verify_path = Path(temp_dir) / "verify.bin"
         for item in plan:
             expected_size = item.local_path.stat().st_size
             if expected_size != item.size_bytes:
@@ -2809,35 +2910,11 @@ def publish_snapshot(
                     f"Local file changed during publish for {item.local_path}: "
                     f"validated {item.size_bytes} bytes, now {expected_size} bytes"
                 )
-            # R2 does not compress binary files, and browsers unpack gzip or
-            # brotli as they download, so compress here to cut the wait for the
-            # first map. places.bin is a gzip file already. The compact copies
-            # get brotli when COMPACT_BROTLI is True, or pre-compressed gzip
-            # when False (matching the prior upload behaviour).
-            if item.filename.endswith(_COMPACT_SUFFIX):
-                encoding = "br" if COMPACT_BROTLI else "gzip"
-            elif item.filename not in (
-                SNAPSHOT_PLACES_FILE,
-                SNAPSHOT_MANIFEST_FILE,
-            ):
-                encoding = "gzip"
-            else:
-                encoding = None
+            encoding = _upload_encoding(item.filename)
             upload_path = item.local_path
             if encoding is not None:
                 suffix = "br" if encoding == "br" else "gz"
-                cache_key = f"{item.filename}.{suffix}"
-                upload_path = compressed_uploads.get(cache_key)
-                if upload_path is None:
-                    upload_path = Path(temp_dir) / cache_key
-                    data = item.local_path.read_bytes()
-                    if encoding == "br":
-                        upload_path.write_bytes(
-                            brotli.compress(data, quality=BROTLI_QUALITY)
-                        )
-                    else:
-                        upload_path.write_bytes(gzip.compress(data, mtime=0))
-                    compressed_uploads[cache_key] = upload_path
+                upload_path = compressed_uploads[f"{item.filename}.{suffix}"]
                 expected_size = upload_path.stat().st_size
             active_store.upload_file(
                 upload_path,
@@ -2852,10 +2929,10 @@ def publish_snapshot(
                     f"Uploaded size mismatch for {item.key}: "
                     f"expected {expected_size} bytes, got {remote_size} bytes"
                 )
-            if COMPACT_BROTLI and item.filename.endswith(_COMPACT_SUFFIX):
-                # Verify each published compact copy keeps its brotli header in
-                # R2 and unpacks back through R2Store.download_file to the
-                # exact staged compact bytes before moving to the next target.
+            if encoding == "br":
+                # Verify each published brotli object keeps its brotli header
+                # in R2 and unpacks back through R2Store.download_file to the
+                # exact local bytes before moving to the next target.
                 remote_encoding = active_store.head_content_encoding(item.key)
                 if remote_encoding != "br":
                     raise RuntimeError(

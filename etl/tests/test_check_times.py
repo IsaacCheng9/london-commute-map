@@ -1,5 +1,6 @@
 """Tests for the monthly check of the map's times against TfL's."""
 
+import gzip
 import http.client
 import importlib.util
 import io
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError
 
+import brotli
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -221,6 +223,70 @@ def test_a_cut_off_answer_counts_as_missing(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(check_times.urllib.request, "urlopen", cut_off)
     with pytest.raises(OSError, match="cut off"):
         check_times._get("https://example.com")
+
+
+class _FakeHttpResponse:
+    """Minimal context-managed urlopen response with Content-Encoding."""
+
+    def __init__(self, body: bytes, content_encoding: str | None = None) -> None:
+        self._body = body
+        self.headers = (
+            {"Content-Encoding": content_encoding}
+            if content_encoding is not None
+            else {}
+        )
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> _FakeHttpResponse:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        return None
+
+
+@pytest.mark.parametrize("header", ["br", " BR "])
+def test_get_and_collect_decompress_brotli_responses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header: str
+) -> None:
+    """Unpack Brotli-encoded R2 responses (such as rents.bin) via Node zlib."""
+    payload = b"LCMR\x03\x00\x00\x00" + bytes(range(64))
+    compressed = brotli.compress(payload, quality=11)
+
+    def fake_urlopen(*_: Any, **__: Any) -> _FakeHttpResponse:
+        return _FakeHttpResponse(compressed, content_encoding=header)
+
+    monkeypatch.setattr(check_times.urllib.request, "urlopen", fake_urlopen)
+    assert check_times._get("https://r2.example.test/latest/rents.bin") == payload
+
+    out_dir = tmp_path / "collected"
+    out_dir.mkdir()
+    check_times._collect("https://r2.example.test/latest", ("rents.bin",), out_dir)
+    assert (out_dir / "rents.bin").read_bytes() == payload
+
+
+def test_get_decompresses_gzip_and_rejects_corrupt_brotli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Handle gzip Content-Encoding and turn corrupt brotli into CannotCheckError."""
+    payload = b"LCMT\x01\x00\x00\x00sample"
+    gz_body = gzip.compress(payload, mtime=0)
+
+    monkeypatch.setattr(
+        check_times.urllib.request,
+        "urlopen",
+        lambda *_, **__: _FakeHttpResponse(gz_body, content_encoding="gzip"),
+    )
+    assert check_times._get("https://r2.example.test/latest/timetable.bin") == payload
+
+    monkeypatch.setattr(
+        check_times.urllib.request,
+        "urlopen",
+        lambda *_, **__: _FakeHttpResponse(b"not-valid-brotli", content_encoding="br"),
+    )
+    with pytest.raises(check_times.CannotCheckError, match="brotli decompression"):
+        check_times._collect("https://r2.example.test/latest", ("rents.bin",), tmp_path)
 
 
 @pytest.mark.parametrize(
