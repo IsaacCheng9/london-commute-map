@@ -8,7 +8,7 @@
 
 use super::{
     ALIGHT, BOARD, FINISH, FIRST_WALK, MAX_JOURNEY_MINS, MAX_LATE_HOME_MINS, MINUTE, Open,
-    QueryMode, Run, SAME_STOP_BUS_TRANSFER_MINS, Search, UNREACHABLE,
+    QueryMode, Run, SAME_STOP_BUS_TRANSFER_MINS, Search, UNREACHABLE, sub_mod,
 };
 
 /// Most days to time in one pass, as smaller passes were slower.
@@ -76,12 +76,89 @@ struct Rest {
 }
 
 /// A walk or wait to follow labels from stop `to`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Walk {
     to: u16,
     /// The list that keeps the labels, and their position in it.
     slot: u16,
     labels: u32,
+}
+
+/// Entries per 16 KiB chunk in [`WalkBuckets`] (`2048 * 8 B = 16 KiB`).
+const WALK_CHUNK_LEN: usize = 2048;
+/// Cap recycled chunks in [`WalkBuckets`] at 128 KiB so post-peak capacity
+/// returns to the allocator without causing per-minute doubling churn.
+const MAX_POOLED_WALK_CHUNKS: usize = 8;
+
+const _: () = assert!(std::mem::size_of::<Walk>() * WALK_CHUNK_LEN == 16 * 1024);
+
+/// Chunked minute wheel for queued walks that frees each bucket with `mem::take`
+/// and recycles a small pool of fixed 16 KiB chunks.
+#[derive(Debug)]
+struct WalkBuckets {
+    active: Vec<Vec<Walk>>,
+    full: Vec<Vec<Vec<Walk>>>,
+    pool: Vec<Vec<Walk>>,
+    chunk_len: usize,
+}
+
+impl WalkBuckets {
+    fn new(minutes: usize, chunk_len: usize) -> Self {
+        Self {
+            active: (0..minutes).map(|_| Vec::new()).collect(),
+            full: (0..minutes).map(|_| Vec::new()).collect(),
+            pool: Vec::new(),
+            chunk_len,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, bucket: usize, walk: Walk) {
+        let chunk = &mut self.active[bucket];
+        if chunk.len() < chunk.capacity() {
+            chunk.push(walk);
+        } else {
+            self.push_cold(bucket, walk);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_cold(&mut self, bucket: usize, walk: Walk) {
+        let mut fresh = self
+            .pool
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(self.chunk_len));
+        fresh.push(walk);
+        let prev = std::mem::replace(&mut self.active[bucket], fresh);
+        if !prev.is_empty() {
+            self.full[bucket].push(prev);
+        }
+    }
+
+    #[inline]
+    fn drain_bucket(&mut self, bucket: usize, mut f: impl FnMut(Walk)) {
+        for mut chunk in std::mem::take(&mut self.full[bucket]) {
+            for &walk in &chunk {
+                f(walk);
+            }
+            chunk.clear();
+            self.recycle(chunk);
+        }
+        let mut last = std::mem::take(&mut self.active[bucket]);
+        for &walk in &last {
+            f(walk);
+        }
+        last.clear();
+        self.recycle(last);
+    }
+
+    #[inline]
+    fn recycle(&mut self, chunk: Vec<Walk>) {
+        if chunk.capacity() > 0 && self.pool.len() < MAX_POOLED_WALK_CHUNKS {
+            self.pool.push(chunk);
+        }
+    }
 }
 
 impl Search<'_> {
@@ -249,20 +326,10 @@ impl Search<'_> {
             let (start, end) = (self.walk_starts[stop], self.walk_starts[stop + 1]);
             &self.walks[start as usize..end as usize]
         };
-        // The longest walk or wait to each stop.
-        let longest: Vec<u16> = (0..num_stops)
-            .map(|stop| {
-                let mins = walks_to(stop).iter().map(|&(_, _, mins)| mins.into());
-                mins.fold(SAME_STOP_BUS_TRANSFER_MINS, u16::max)
-            })
-            .collect();
         // Walks by the minute when they start, and the labels they lead to by
         // the last minute that needs them, which saves memory. Both wrap round.
-        let minutes = longest
-            .iter()
-            .max()
-            .map_or(1, |&mins| usize::from(mins) + 1);
-        let mut walks: Vec<Vec<Walk>> = vec![Vec::new(); minutes];
+        let minutes = usize::from(self.max_walk) + 1;
+        let mut walks = WalkBuckets::new(minutes, WALK_CHUNK_LEN);
         let mut kept: Vec<Vec<EachDay>> = vec![Vec::new(); minutes];
         // Stops with a sooner arrival this minute, then 1 for each of those, or
         // 3 if people could change there to reach it.
@@ -271,13 +338,13 @@ impl Search<'_> {
         let mut changes = vec![0u8; num_stops];
         for now in (last..=self.limit).rev() {
             let this_minute = usize::from(now) % minutes;
-            for Walk { to, slot, labels } in walks[this_minute].drain(..) {
+            walks.drain_bucket(this_minute, |Walk { to, slot, labels }| {
                 let labels = &kept[usize::from(slot)][labels as usize..];
                 let onward = &mut stops[usize::from(to)].onward;
                 for (onward, labels) in onward[onward_rides.clone()].iter_mut().zip(labels) {
                     lower(onward, labels);
                 }
-            }
+            });
             kept[this_minute] = Vec::new();
             for mut rest in std::mem::take(&mut queue[usize::from(now)]) {
                 let run = rest.run as usize;
@@ -348,7 +415,7 @@ impl Search<'_> {
                 stop.onward_rail = stop.board_rail;
                 let arrivals = &stop.board[R - 1];
                 reached(id, now, arrivals);
-                let slot = (usize::from(now) + minutes - usize::from(longest[id])) % minutes;
+                let slot = sub_mod(this_minute, usize::from(self.longest[id]), minutes);
                 let kept = &mut kept[slot];
                 let (slot, labels) = (slot as u16, kept.len() as u32);
                 if can_change {
@@ -356,7 +423,10 @@ impl Search<'_> {
                 }
                 let mut offer = |to: u16, mins: u16| {
                     if can_change && now >= last + mins {
-                        walks[usize::from(now - mins) % minutes].push(Walk { to, slot, labels });
+                        walks.push(
+                            sub_mod(this_minute, usize::from(mins), minutes),
+                            Walk { to, slot, labels },
+                        );
                     }
                 };
                 for &(from, kind, mins) in walks_to(id) {
@@ -374,6 +444,15 @@ impl Search<'_> {
                 }
             }
         }
+        drop(queue);
+        drop(riding);
+        drop(stops);
+        drop(walks);
+        drop(kept);
+        drop(open);
+        drop(ends);
+        drop(changed);
+        drop(changes);
         let count =
             |(stop, found): (usize, EachDay)| found.map(|at| self.count_mins(stop, at, zero));
         found.into_iter().enumerate().map(count).collect()
@@ -412,10 +491,32 @@ impl Search<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DAYS, EachDay, NEVER};
+    use super::{DAYS, EachDay, MAX_POOLED_WALK_CHUNKS, NEVER, WALK_CHUNK_LEN, Walk, WalkBuckets};
     use crate::fixtures::build_london_validation_fixture;
     use crate::monte_carlo::Xoshiro256StarStar;
     use crate::raptor::{CHOICE_MINS, QueryMode, RaptorQuery, Search, UNREACHABLE};
+
+    #[test]
+    fn walk_buckets_preserve_order_and_free_excess_chunks() {
+        assert_eq!(std::mem::size_of::<Walk>() * WALK_CHUNK_LEN, 16 * 1024);
+        let mut buckets = WalkBuckets::new(4, 8);
+        for i in 0..100u32 {
+            buckets.push(
+                2,
+                Walk {
+                    to: i as u16,
+                    slot: (i % 4) as u16,
+                    labels: i * 5,
+                },
+            );
+        }
+        let mut seen = Vec::new();
+        buckets.drain_bucket(2, |walk| seen.push(walk.labels));
+        assert_eq!(seen, (0..100u32).map(|i| i * 5).collect::<Vec<_>>());
+        assert_eq!(buckets.active[2].capacity(), 0);
+        assert_eq!(buckets.full[2].len(), 0);
+        assert_eq!(buckets.pool.len(), MAX_POOLED_WALK_CHUNKS);
+    }
 
     #[test]
     fn each_day_gets_the_times_it_would_have_on_its_own() {
