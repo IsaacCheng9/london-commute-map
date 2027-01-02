@@ -21,7 +21,7 @@ import httpx
 import polars as pl
 import pytest
 
-from commute_etl import cli, hsp, r2, snapshot, walks
+from commute_etl import buses, cli, hsp, r2, snapshot, walks
 from commute_etl.cif import DEFAULT_BBOX as DEFAULT_CIF_BBOX
 from commute_etl.compact import restore_bytes
 from commute_etl.crime import (
@@ -5426,3 +5426,74 @@ def test_build_snapshot_warns_when_neighbourhood_onspd_omitted(
     assert result.neighbourhood_council_tax_hexes == 0
     assert result.neighbourhood_broadband_hexes == 0
     assert result.neighbourhood_air_quality_hexes > 0
+
+
+def test_build_snapshot_reuses_single_walk_graph_across_timetable_walks_and_buses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Parse the pedestrian OSM graph once and share it across all three stages."""
+    tfl_archive = _write_sample_tfl_archive_with_buses(tmp_path / "tfl_all.zip")
+    osm = _write_sample_osm(tmp_path / "mini.osm")
+    ejt = _write_sample_ejt(tmp_path / "ejt.csv")
+
+    extract_calls: list[str] = []
+    stage_order: list[str] = []
+    seen_graphs: dict[str, Any] = {}
+    real_extract = walks.extract_walk_graph
+    real_build_timetable = snapshot.build_timetable
+    real_build_walks = snapshot.build_walks
+    real_build_buses = snapshot.build_buses_snapshot
+
+    def counting_extract(*args: Any, **kwargs: Any) -> Any:
+        mode = kwargs.get("access_mode", walks.DEFAULT_ACCESS_MODE)
+        extract_calls.append(mode)
+        return real_extract(*args, **kwargs)
+
+    def spy_timetable(*args: Any, **kwargs: Any) -> Any:
+        stage_order.append("timetable")
+        seen_graphs["timetable"] = kwargs.get("walk_graph")
+        return real_build_timetable(*args, **kwargs)
+
+    def spy_walks(*args: Any, **kwargs: Any) -> Any:
+        mode = kwargs.get("access_mode", walks.DEFAULT_ACCESS_MODE)
+        stage_order.append(f"walks:{mode}")
+        seen_graphs[f"walks:{mode}"] = kwargs.get("walk_graph")
+        return real_build_walks(*args, **kwargs)
+
+    def spy_buses(*args: Any, **kwargs: Any) -> Any:
+        stage_order.append("buses")
+        seen_graphs["buses"] = kwargs.get("walk_graph")
+        return real_build_buses(*args, **kwargs)
+
+    monkeypatch.setattr(walks, "extract_walk_graph", counting_extract)
+    monkeypatch.setattr(snapshot, "extract_walk_graph", counting_extract)
+    monkeypatch.setattr(buses, "extract_walk_graph", counting_extract)
+    monkeypatch.setattr(snapshot, "build_timetable", spy_timetable)
+    monkeypatch.setattr(snapshot, "build_walks", spy_walks)
+    monkeypatch.setattr(snapshot, "build_buses_snapshot", spy_buses)
+
+    result = build_snapshot(
+        out_dir=tmp_path / "snap_shared_graph",
+        tfl_archive_path=tfl_archive,
+        weekday=date(2027, 1, 19),
+        saturday=date(2027, 1, 23),
+        ejt_path=ejt,
+        osm_path=osm,
+        build_buses=True,
+        build_cycles=True,
+        snapshot_id="shared-graph-v1",
+        built_at_utc=datetime(2027, 1, 19, 8, 0, tzinfo=UTC),
+    )
+
+    assert result.manifest.has_buses is True
+    assert result.manifest.has_cycles is True
+    # Only one pedestrian OSM parse runs across timetable, walks, and buses;
+    # cycles performs its own separate cycle-mode parse afterwards.
+    assert extract_calls == ["walk", "cycle"]
+    assert stage_order == ["timetable", "walks:walk", "buses", "walks:cycle"]
+    shared = seen_graphs["timetable"]
+    assert shared is not None
+    assert seen_graphs["walks:walk"] is shared
+    assert seen_graphs["buses"] is shared
+    assert seen_graphs["walks:cycle"] is None
