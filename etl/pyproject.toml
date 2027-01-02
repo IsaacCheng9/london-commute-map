@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "commute-etl"
-version = "0.186.3"
+version = "0.187.0"
 description = "ETL pipeline for london-commute-map"
 requires-python = ">=3.15"
 dependencies = [
