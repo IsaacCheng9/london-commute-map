@@ -1,5 +1,5 @@
 """ETL package for london-commute-map."""
 
-__version__ = "0.186.1"
+__version__ = "0.186.2"
 
 __all__ = ["__version__"]
