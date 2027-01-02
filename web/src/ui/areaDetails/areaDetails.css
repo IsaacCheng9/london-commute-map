@@ -1,0 +1,152 @@
+/* Calm visual hierarchy, monthly cost grid, and quiet info badges for Area Details. */
+
+.inspector-card__header {
+  border-bottom-color: rgba(26, 34, 43, 0.08);
+}
+
+.inspector-card__actions :is(.inspector-card__close, .expand-button, .share-button--icon) {
+  border-color: rgba(26, 34, 43, 0.11);
+  color: var(--ink-secondary);
+}
+
+.inspector-card__actions
+  :is(.inspector-card__close, .expand-button, .share-button--icon):hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.inspector-card .area-answer__commute,
+.inspector-card .area-answer__cost {
+  color: var(--ink-primary);
+}
+
+.inspector-card .area-answer__stands-out {
+  color: var(--ink-subtle);
+}
+
+/* Soften fold borders and clarify title vs preview contrast. */
+.inspector-card .fold {
+  border-color: rgba(26, 34, 43, 0.09);
+  border-radius: 10px;
+}
+
+.inspector-card .fold__summary > .inspector-section__title {
+  color: var(--ink-primary);
+  letter-spacing: 0.05em;
+}
+
+.inspector-card .fold__line,
+.inspector-card .fold__frequency {
+  color: var(--ink-subtle);
+}
+
+.inspector-card .fold:not(.fold--warning) > .fold__summary > .fold__value {
+  color: var(--ink-subtle);
+  font-weight: 500;
+}
+
+.inspector-card .fold__summary::after {
+  color: var(--ink-subtle);
+  opacity: 0.65;
+}
+
+.inspector-card .fold--group > .fold__body > .fold {
+  border-top-color: rgba(26, 34, 43, 0.08);
+  border-radius: 0;
+}
+
+/*
+ * Keep info icons quieter than the figures at rest, but at about 3:1 against
+ * the card so they still read as buttons on touch screens without hover.
+ */
+.inspector-card .figure-info:not([hidden]) {
+  color: var(--ink-subtle);
+  opacity: 0.7;
+  transition:
+    opacity 140ms ease,
+    color 140ms ease,
+    background 140ms ease;
+}
+
+.inspector-card .figure-info::before {
+  border-color: var(--ink-subtle);
+  font-weight: 600;
+}
+
+.inspector-card .figure-info:hover,
+.inspector-card .figure-info:focus-visible,
+.inspector-card .figure-info[aria-expanded="true"] {
+  opacity: 1;
+  color: var(--accent-primary);
+}
+
+.inspector-card .figure-info:hover::before,
+.inspector-card .figure-info:focus-visible::before,
+.inspector-card .figure-info[aria-expanded="true"]::before {
+  border-color: currentColor;
+}
+
+/* Keep the 2x2 Monthly Cost tiles aligned and unobstructed by inline menus or badges. */
+.inspector-card .inspector-tax {
+  row-gap: 0;
+}
+
+.inspector-card :is(.housing-metric, .tax-metric) {
+  position: relative;
+  border-color: rgba(26, 34, 43, 0.09);
+}
+
+.inspector-card .tax-metric {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 3;
+  gap: 0;
+}
+
+.inspector-card .tax-metric__row {
+  margin-top: 2px;
+}
+
+.inspector-card .tax-metric__meta {
+  margin-top: 4px;
+}
+
+.inspector-card :is(.housing-metric__label, .tax-metric__label) {
+  padding-right: 16px;
+  line-height: 1.3;
+}
+
+.inspector-card :is(.housing-metric__value, .tax-metric__row) > .figure-info {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  margin: 0;
+}
+
+.inspector-card .cost-assumptions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 6px;
+  padding: 7px 10px;
+  background: var(--bg-muted);
+  border: 1px solid rgba(26, 34, 43, 0.08);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-note);
+  color: var(--ink-secondary);
+  line-height: 1.35;
+}
+
+.inspector-card .cost-assumptions__label {
+  color: var(--ink-subtle);
+}
+
+.inspector-card .cost-assumptions__menus {
+  color: var(--ink-primary);
+}
+
+/* Keep menu tap targets within the assumptions row so they never overlap the tiles above. */
+.inspector-card .cost-assumptions .label-menu select {
+  inset: -5px 0;
+  height: calc(100% + 10px);
+}

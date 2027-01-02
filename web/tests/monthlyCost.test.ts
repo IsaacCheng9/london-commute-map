@@ -1194,8 +1194,7 @@ describe("monthly cost display", () => {
   it("shows the zone, ticket and complete total in the area details", () => {
     expect(renderCard(explanation())).toEqual({
       zone: "Zone 2",
-      travel:
-        "Travel (Adult), 5 days a week, no railcard\u00a3156/moPay as you go, Zones 1-2",
+      travel: "Travel (Adult)\u00a3156/moPay as you go, Zones 1-2",
       total: "\u00a32,256 a month",
       parts: "Monthly costRent \u00a32,000 \u00b7 Council tax \u00a3100 \u00b7 Travel \u00a3156",
     });

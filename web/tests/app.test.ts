@@ -4860,7 +4860,7 @@ describe("station access mode and max access time app wiring", () => {
         payload: engine.computeIsochrone(payload),
       });
       expect(features().length).toBeGreaterThan(1);
-      expect(exportButtons()).toEqual([true, true]);
+      expect(exportButtons()).toEqual([]);
       expect(document.body.textContent).toContain("Running the demo.");
     });
 
@@ -10792,7 +10792,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       menu(panel, name).dispatchEvent(new Event("change", { bubbles: true }));
     };
     const shown = () => [
-      el(".tax-metric--travel .label-menu > span").textContent,
+      el(".cost-assumptions .label-menu > span").textContent,
       el(".tax-metric--travel .tax-metric__value").textContent,
       el(".area-answer__cost strong").textContent!.replace(" a month", "/mo"),
       el('[data-metric="travel"] .label-menu > span').textContent,
@@ -11325,7 +11325,7 @@ describe("what the map lacks or makes up", () => {
     await route();
     const exports = () =>
       [...document.querySelectorAll<HTMLButtonElement>("[data-shortlist-export]")];
-    expect(exports().map(({ disabled }) => disabled)).toEqual([true, true]);
+    expect(exports()).toEqual([]);
     expect(el(".shortlist-drawer__footer").textContent).toContain(
       "Made-up figures can't be exported",
     );

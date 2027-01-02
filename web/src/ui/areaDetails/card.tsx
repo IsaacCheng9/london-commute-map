@@ -1,4 +1,5 @@
 /** Lay out the area details: the header, the answer, then the sections. */
+import "./areaDetails.css";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { ExpandButton } from "../expandButton";
 import { describeHome } from "../homeComparison";
