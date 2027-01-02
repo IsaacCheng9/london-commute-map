@@ -327,27 +327,51 @@ export function ActiveChips({
   const chips = collectActiveChips(state, handlers);
   if (chips.length === 0) return null;
 
-  function removeChip(
+  function restoreFocus(
     button: HTMLButtonElement,
-    index: number,
-    onRemove: () => void,
+    host: Element | null,
+    index: number | null,
+  ): void {
+    if (button.isConnected) return;
+    if (index !== null && host) {
+      const remaining = [
+        ...host.querySelectorAll<HTMLButtonElement>(
+          ".active-chips .active-chip",
+        ),
+      ];
+      if (remaining.length > 0) {
+        remaining[Math.min(index, remaining.length - 1)]!.focus();
+        return;
+      }
+    }
+    if (!window.matchMedia("(pointer: coarse)").matches) {
+      host?.querySelector<HTMLElement>(".work-field input")?.focus();
+    }
+  }
+
+  function runWithFocusRecovery(
+    button: HTMLButtonElement,
+    index: number | null,
+    action: () => void,
   ): void {
     const wasFocused = document.activeElement === button;
-    const strip = button.parentElement;
-    const body = button.closest(".control-panel__body");
-    const siblings = strip
-      ? [...strip.querySelectorAll<HTMLButtonElement>(".active-chip")]
-      : [];
-    const nextFocus = siblings[index + 1] ?? siblings[index - 1] ?? null;
+    const host =
+      button.closest(".control-panel__body") ??
+      button.parentElement?.parentElement ??
+      null;
 
-    onRemove();
+    action();
 
-    // Keep keyboard focus inside the panel once the clicked chip unmounts.
-    if (!wasFocused || button.isConnected) return;
-    if (nextFocus?.isConnected) {
-      nextFocus.focus();
-    } else if (!window.matchMedia("(pointer: coarse)").matches) {
-      body?.querySelector<HTMLElement>(".work-field input")?.focus();
+    // Keep keyboard focus inside the panel once the activated button unmounts.
+    if (!wasFocused) return;
+    if (!button.isConnected) {
+      restoreFocus(button, host, index);
+    } else {
+      queueMicrotask(() => {
+        if (!button.isConnected && document.activeElement === document.body) {
+          restoreFocus(button, host, index);
+        }
+      });
     }
   }
 
@@ -360,7 +384,7 @@ export function ActiveChips({
           className="active-chip"
           aria-label={removeLabel}
           onClick={({ currentTarget }) =>
-            removeChip(currentTarget, index, onRemove)
+            runWithFocusRecovery(currentTarget, index, onRemove)
           }
         >
           <span className="active-chip__label">{label}</span>
@@ -374,7 +398,9 @@ export function ActiveChips({
           type="button"
           className="active-chips__reset"
           aria-label="Reset all filters"
-          onClick={handlers.onReset}
+          onClick={({ currentTarget }) =>
+            runWithFocusRecovery(currentTarget, null, handlers.onResetFilters)
+          }
         >
           Reset all
         </button>

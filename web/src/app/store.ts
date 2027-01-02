@@ -144,6 +144,17 @@ export function withoutRemembering(replace: () => void): void {
   isReplacing = false;
 }
 
+/** Apply filter resets without adopting a shared link as the saved search. */
+export function withoutAdopting(update: () => void): void {
+  const previous = isReplacing;
+  isReplacing = true;
+  try {
+    update();
+  } finally {
+    isReplacing = previous;
+  }
+}
+
 /**
  * A setState that can change only these, to show what each part may change.
  * Name the rest as never, as a spread or variable could otherwise bring them.

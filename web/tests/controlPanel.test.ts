@@ -45,6 +45,7 @@ function makeHandlers(): ControlPanelHandlers & {
     onToggleMobileSheet: vi.fn(),
     onShare: vi.fn(async () => "copied" as const),
     onReset: vi.fn(),
+    onResetFilters: vi.fn(),
   };
 }
 

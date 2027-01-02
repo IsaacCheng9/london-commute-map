@@ -15,6 +15,7 @@ import {
   resetAppHarness,
   route,
   secondH3Index,
+  selectedHexOnMap,
   setClickedH3Index,
   setLoadPeople,
 } from "./appTestHarness";
@@ -28,6 +29,7 @@ import {
   vi,
 } from "vitest";
 import type { PeopleLookup } from "../src/app/people";
+import { LAST_SEARCH_STORAGE_KEY, readLastSearch } from "../src/state/lastSearch";
 import type { WorkerRequest } from "../src/worker/types";
 import { moveSlider } from "./moveSlider";
 import { installPopovers, removePopovers } from "./popovers";
@@ -148,8 +150,8 @@ describe("Best match weights, export, and saved searches integration", () => {
     window.history.replaceState(null, "", "/?matters=quiet,parks");
     await import("../src/main");
     const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
-    await route("demo", [h3Index, secondH3Index]);
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
+    await route("wasm", [h3Index, secondH3Index]);
     expect(window.location.search).toBe("?matters=quiet,parks");
 
     el(".header-action-btn--saved").click();
@@ -979,8 +981,8 @@ describe("Best match weights, export, and saved searches integration", () => {
     storeSearch(`?cmp=${h3Index},${secondH3Index}`);
     await import("../src/main");
     const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
-    await route("demo", [h3Index, secondH3Index]);
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
+    await route("wasm", [h3Index, secondH3Index]);
     el(".shortlist-toggle").click();
     expect(el("#shortlist-drawer").hidden).toBe(false);
 
@@ -1051,5 +1053,160 @@ describe("Best match weights, export, and saved searches integration", () => {
     expect(window.location.search).toBe("?cutoff=45");
     expect(filtersChip.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(filtersChip);
+  });
+
+  it("resets only active filter chips on Reset all while preserving Workplace A, selection, overlay, and lastSearch", async () => {
+    const storedBefore = "?a=kings_cross";
+    window.localStorage.setItem(
+      LAST_SEARCH_STORAGE_KEY,
+      JSON.stringify({ query: storedBefore }),
+    );
+    const fullQuery =
+      `?mode=p50&trip=evening&pm=1800&cutoff=45&access=walk,drive&walk=25&speed=faster` +
+      `&changes=0&buses=0&highspeed=0&beds=2&rent=1800&maxCrime=60&maxTotal=2200` +
+      `&maxPark=10&maxNo2=18&school=good_primary&days=4&railcard=anytime&parking=5` +
+      `&sort=rent&w=budget&matters=quiet,parks&overlay=rent&lines=1` +
+      `&aw=6&a=canary_wharf&couple=1&bw=4&b=bank_monument` +
+      `&hex=${h3Index}&cmp=${h3Index},${secondH3Index}`;
+    window.history.replaceState(null, "", `/${fullQuery}`);
+
+    await import("../src/main");
+    listeners.get("style.load")?.({});
+    const { requestId } = next("INIT");
+    await reply({
+      type: "INIT_READY",
+      requestId,
+      engineSource: "wasm",
+      hasBuses: true,
+      hasHighSpeed: true,
+      hasCrime: true,
+      hasCycles: true,
+      hasDrives: true,
+    });
+    await reply({ type: "BUSES_READY", available: true });
+    expect(next("SET_WALK_SPEED").walkSpeed).toBe("faster");
+    await route("wasm", [h3Index, secondH3Index]);
+
+    expect(workplaceBox("A")!.value).toBe("Canary Wharf");
+    expect(workplaceBox("B")!.value).toBe("Bank");
+    expect(document.querySelectorAll(".active-chip").length).toBeGreaterThan(5);
+    expect(selectedHexOnMap()).toBe(h3Index);
+
+    // Clear any background area-explanation requests queued on startup.
+    requests.length = 0;
+
+    const resetAllBtn = el(".active-chips__reset") as HTMLButtonElement;
+    resetAllBtn.focus();
+    resetAllBtn.click();
+
+    // Every active filter chip disappears in one batched recompute.
+    expect(document.querySelector(".active-chips")).toBeNull();
+    expect(document.activeElement).toBe(workplaceBox("A"));
+
+    expect(next("SET_WALK_SPEED").walkSpeed).toBe("normal");
+    const recompute = next("COMPUTE_ISOCHRONE");
+    expect(recompute.payload).toMatchObject({
+      mode: "p90",
+      trip: "morning",
+      morningArriveMins: 9 * 60,
+      eveningDepartMins: 17 * 60 + 30,
+      maxCutoffMins: 60,
+      accessMode: "walk",
+      maxAccessMins: 30,
+      maxChanges: null,
+      includeBuses: true,
+      includeHighSpeed: true,
+      pinA: { hubId: "canary_wharf" },
+      pinB: null,
+    });
+    expect(recompute.payload.pinA.officeWalkMins).toBeUndefined();
+
+    const result = engine.computeIsochrone(recompute.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: {
+        ...result,
+        engineSource: "wasm",
+        cells: result.cells.filter(
+          (cell) => cell.h3Index === h3Index || cell.h3Index === secondH3Index,
+        ),
+      },
+    });
+
+    // Workplace A, selection, comparison, overlay, non-chip settings, and lastSearch survive.
+    expect(workplaceBox("A")!.value).toBe("Canary Wharf");
+    expect(workplaceBox("B")).toBeNull();
+    expect(selectedHexOnMap()).toBe(h3Index);
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("a")).toBe("canary_wharf");
+    expect(params.get("aw")).toBeNull();
+    expect(params.get("couple")).toBeNull();
+    expect(params.get("b")).toBeNull();
+    expect(params.get("cutoff")).toBeNull();
+    expect(params.get("rent")).toBeNull();
+    expect(params.get("beds")).toBeNull();
+    expect(params.get("maxTotal")).toBeNull();
+    expect(params.get("maxPark")).toBeNull();
+    expect(params.get("maxNo2")).toBeNull();
+    expect(params.get("changes")).toBeNull();
+    expect(params.get("buses")).toBeNull();
+    expect(params.get("highspeed")).toBeNull();
+    expect(params.get("lines")).toBeNull();
+    expect(params.get("access")).toBeNull();
+    expect(params.get("walk")).toBeNull();
+    expect(params.get("speed")).toBeNull();
+    expect(params.get("parking")).toBeNull();
+    expect(params.get("matters")).toBeNull();
+    expect(params.get("mode")).toBeNull();
+    expect(params.get("trip")).toBeNull();
+    expect(params.get("pm")).toBeNull();
+    // Preserved non-chip state:
+    expect(params.get("overlay")).toBe("rent");
+    expect(params.get("school")).toBe("good_primary");
+    expect(params.get("days")).toBe("4");
+    expect(params.get("railcard")).toBe("anytime");
+    expect(params.get("sort")).toBe("rent");
+    expect(params.get("w")).toBe("budget");
+    expect(params.get("maxCrime")).toBe("60");
+    expect(params.get("hex")).toBe(h3Index);
+    expect(params.get("cmp")).toBe(`${h3Index},${secondH3Index}`);
+    expect(readLastSearch()).toBe(storedBefore);
+    expect(window.history.state?.isOwn).not.toBe(true);
+
+    // Header Reset still performs the full reset and clears lastSearch.
+    requests.length = 0;
+    const headerResetBtn = el(".header-action-btn--reset") as HTMLButtonElement;
+    expect(headerResetBtn.disabled).toBe(false);
+    headerResetBtn.click();
+    const fullResetReq = next("COMPUTE_ISOCHRONE");
+    expect(fullResetReq.payload.pinA.hubId).toBe("kings_cross");
+    expect(window.location.search).toBe("");
+    expect(selectedHexOnMap()).toBe("");
+    expect(readLastSearch()).toBeNull();
+  });
+
+  it("keeps restored lastSearch populated on Reset all while header Reset clears it", async () => {
+    window.localStorage.setItem(
+      LAST_SEARCH_STORAGE_KEY,
+      JSON.stringify({
+        query: "?cutoff=45&rent=1800&overlay=rent&a=canary_wharf",
+      }),
+    );
+    await import("../src/main");
+    const { requestId } = next("INIT");
+    await reply({ type: "INIT_READY", requestId, engineSource: "wasm" });
+    await route("wasm", [h3Index, secondH3Index]);
+
+    expect(workplaceBox("A")!.value).toBe("Canary Wharf");
+    expect(document.querySelectorAll(".active-chip")).toHaveLength(2);
+
+    el(".active-chips__reset").click();
+    expect(document.querySelector(".active-chips")).toBeNull();
+    expect(workplaceBox("A")!.value).toBe("Canary Wharf");
+    expect(readLastSearch()).toBe("?overlay=rent&a=canary_wharf");
+
+    el(".header-action-btn--reset").click();
+    expect(readLastSearch()).toBeNull();
+    expect(workplaceBox("A")!.value).toBe("King's Cross");
   });
 });

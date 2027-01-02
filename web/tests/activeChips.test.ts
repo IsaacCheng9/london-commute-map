@@ -4,6 +4,7 @@ import type { ReachabilitySummary } from "../src/map/hexLayer";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import { createControlPanel, type ControlPanel } from "../src/ui/controlPanel";
 import type { ControlPanelHandlers } from "../src/ui/filters/view";
+import { getOfficeHub, hubToPinInput } from "../src/worker/types";
 import { readStylesCss } from "./readStylesCss";
 import { matchWidth } from "./setup";
 
@@ -38,6 +39,7 @@ function makeHandlers() {
     onToggleMobileSheet: vi.fn(),
     onShare: vi.fn(async () => "copied" as const),
     onReset: vi.fn(),
+    onResetFilters: vi.fn(),
     onAreaLimitsChange: vi.fn(),
     onWhatMattersChange: vi.fn(),
   } satisfies ControlPanelHandlers;
@@ -117,7 +119,8 @@ describe("ActiveChips and compact filter sidebar", () => {
     expect(resetBtn.textContent).toBe("Reset all");
     expect(resetBtn.getAttribute("aria-label")).toBe("Reset all filters");
     resetBtn.click();
-    expect(handlers.onReset).toHaveBeenCalledOnce();
+    expect(handlers.onResetFilters).toHaveBeenCalledOnce();
+    expect(handlers.onReset).not.toHaveBeenCalled();
   });
 
   it("renders accessible chips for active filters and resets each control on click", () => {
@@ -340,6 +343,103 @@ describe("ActiveChips and compact filter sidebar", () => {
     );
   });
 
+  it("moves keyboard focus to workplace input when Reset all unmounts on fine pointers only", () => {
+    const { container, handlers, panel, state } = mount({
+      maxCutoffMins: 45,
+      maxRentGbp: 1800,
+    });
+    handlers.onResetFilters.mockImplementation(() => {
+      panel.update(createInitialAppState(), SUMMARY);
+    });
+
+    const resetBtn = container.querySelector<HTMLButtonElement>(
+      ".active-chips__reset",
+    )!;
+    resetBtn.focus();
+    resetBtn.click();
+    expect(container.querySelector(".active-chips")).toBeNull();
+    expect(document.activeElement).toBe(
+      container.querySelector(".work-field input"),
+    );
+
+    // Coarse pointers should not steal focus into the text input.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      ...matchWidth(query, 390),
+      matches: query === "(pointer: coarse)" || matchWidth(query, 390).matches,
+    }));
+    panel.update({ ...state, maxCutoffMins: 45, maxRentGbp: 1800 }, SUMMARY);
+    const mobileResetBtn = container.querySelector<HTMLButtonElement>(
+      ".active-chips__reset",
+    )!;
+    mobileResetBtn.focus();
+    mobileResetBtn.click();
+    expect(container.querySelector(".active-chips")).toBeNull();
+    expect(document.activeElement).not.toBe(
+      container.querySelector(".work-field input"),
+    );
+  });
+
+  it("keeps keyboard focus inside active chips across cascading chip removals", () => {
+    // Case 1: removing 2nd workplace also removes its walk chip; focus lands on <=45 min.
+    const bankWithWalk = {
+      ...hubToPinInput(getOfficeHub("bank_monument")),
+      officeWalkMins: 6,
+    };
+    const { container, handlers, panel, state, chipButtons, chipLabels } = mount({
+      coupleMode: true,
+      pinB: bankWithWalk,
+      maxCutoffMins: 45,
+    });
+    let current = state;
+    handlers.onRemoveWorkplace.mockImplementation((slot: "A" | "B") => {
+      if (slot === "B") {
+        current = { ...current, coupleMode: false };
+        panel.update(current, SUMMARY);
+      }
+    });
+
+    expect(chipLabels()).toEqual([
+      "2nd: Bank",
+      "+6m walk (B)",
+      "\u226445 min",
+    ]);
+    const coupleChip = chipButtons()[0]!;
+    coupleChip.focus();
+    coupleChip.click();
+
+    expect(chipLabels()).toEqual(["\u226445 min"]);
+    expect(document.activeElement).toBe(chipButtons()[0]);
+    expect(document.activeElement).not.toBe(
+      container.querySelector(".work-field input"),
+    );
+
+    // Case 2: removing Incl. tax & travel replaces the total chip with a rent chip.
+    current = {
+      ...createInitialAppState(),
+      isTotalBudget: true,
+      areaLimits: { maxTotal: 2200 },
+    };
+    panel.update(current, SUMMARY);
+    handlers.onBudgetChange.mockImplementation((budget) => {
+      current = { ...current, ...budget };
+      panel.update(current, SUMMARY);
+    });
+
+    expect(chipLabels()).toEqual([
+      "\u2264\u00a32,200 total",
+      "Incl. tax & travel",
+    ]);
+    const taxTravelChip = chipButtons()[1]!;
+    taxTravelChip.focus();
+    taxTravelChip.click();
+
+    expect(chipLabels()).toEqual(["\u2264\u00a32,200"]);
+    expect(document.activeElement).toBe(chipButtons()[0]);
+    expect(document.activeElement).not.toBe(
+      container.querySelector(".work-field input"),
+    );
+  });
+
   it("keeps compact inline controls, print hiding, and coarse-pointer touch targets intact", async () => {
     const { container } = mount({});
     const row = container
@@ -364,6 +464,15 @@ describe("ActiveChips and compact filter sidebar", () => {
     );
     expect(panelCss).toMatch(
       /@media\s*\(max-width:\s*768px\),\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)[\s\S]*?\.work-add--inline\s*\{[^}]*min-height:\s*44px/,
+    );
+    expect(panelCss).toMatch(
+      /\.work-row\s*\{[^}]*position:\s*relative/,
+    );
+    expect(panelCss).toMatch(
+      /\.work-row\s*>\s*\.work-field\s*\{[^}]*position:\s*static/,
+    );
+    expect(panelCss).toMatch(
+      /@media\s*\(max-width:\s*768px\),\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)[\s\S]*?\.control-panel\s+\.panel-section__row\s*>\s*\.home-link\.office-walk-add\s*\{[^}]*margin:\s*0/,
     );
     expect(panelCss).toMatch(
       /\.control-panel\s+\.slider-row--budget\s*\{[^}]*flex-wrap:\s*wrap/,

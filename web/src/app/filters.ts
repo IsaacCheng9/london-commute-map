@@ -67,6 +67,7 @@ export interface FiltersNeeds {
     | "changeMode"
     | "onSchoolChange"
     | "onTravelChange"
+    | "resetFilters"
     | "resetSettings"
   >;
   readonly mapController: Pick<
@@ -282,6 +283,7 @@ export function createFilters({
       if (!state.loadFailure) saveLastSearch(null);
       withoutRemembering(settings.resetSettings);
     },
+    onResetFilters: settings.resetFilters,
     onSaveSearch: (name: string) => {
       const result = saveSavedSearch(
         {
