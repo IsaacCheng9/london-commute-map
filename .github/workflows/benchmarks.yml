@@ -58,10 +58,28 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
       - name: Install the pinned toolchain from rust-toolchain.toml
         if: steps.choose.outputs.before
         run: rustup toolchain install --no-self-update
+
+      - name: Cache Cargo artifacts for benchmarks
+        if: steps.choose.outputs.before
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: bench
+          workspaces: ". -> target/bench/cargo"
+
+      - name: Cache wasm-bindgen binary
+        if: steps.choose.outputs.before
+        uses: actions/cache@v4
+        with:
+          path: target/bench/wasm-bindgen-*/wasm-bindgen
+          key: bench-wasm-bindgen-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'web/bench/starting-commit.txt') }}
+          restore-keys: |
+            bench-wasm-bindgen-${{ runner.os }}-
 
       - name: Install dependencies
         if: steps.choose.outputs.before
