@@ -1,5 +1,6 @@
 import { cellToLatLng, latLngToCell } from "h3-js";
 import {
+  WALK_DETOUR_FACTOR,
   capWithDirectWalk,
   directWalkCapMins,
   estimateDirectWalkMins,
@@ -43,6 +44,8 @@ import {
   NEIGHBOURHOOD_NO_DATA_U16,
   NEIGHBOURHOOD_NO_DATA_U8,
   formatH3Index,
+  getSnapshotH3U64,
+  setSnapshotH3U64,
   type AccessTable,
   type CrimeSnapshot,
   type H3WalkSnapshot,
@@ -110,7 +113,12 @@ import {
   type WeekdayTrip,
   type WorkplaceBackups,
 } from "./types";
-import { WALK_SPEEDS_KMH, scaleWalkMins, scaleWalksBytes } from "./walkSpeed";
+import {
+  WALK_SPEEDS_KMH,
+  scaleWalkMins,
+  scaleWalksBytes,
+  trimWalksBytes,
+} from "./walkSpeed";
 
 // Match the wasm-bindgen exports and serde field names in router-wasm.
 type QueryArgs = [
@@ -170,6 +178,8 @@ export interface WasmEngineOptions {
   readonly numDraws?: number;
   readonly expectedCycleStopNames?: readonly (string | undefined)[];
   readonly walkSpeed?: WalkSpeed;
+  /** Existing rail engine whose route stops and walk coordinates can be shared. */
+  readonly sharedFrom?: WasmEngine;
 }
 
 const modes = {
@@ -454,45 +464,193 @@ function parseResolvedAccessMode(
     : undefined;
 }
 
-type NearestStations = ReadonlyMap<string, { stop: number; mins: number }>;
+const NO_STOP = 65535;
+const NO_MINS = 255;
+
+interface H3IndexList {
+  readonly u64: BigUint64Array;
+  readonly sorted: boolean;
+}
+
+const EMPTY_H3_LIST: H3IndexList = {
+  u64: new BigUint64Array(0),
+  sorted: true,
+};
+
+function parseH3U64(h3: string): bigint | undefined {
+  if (h3.length === 0 || h3.length > 16) return undefined;
+  try {
+    return BigInt("0x" + h3);
+  } catch {
+    return undefined;
+  }
+}
+
+function isStrictlyAscending(arr: BigUint64Array): boolean {
+  for (let i = 1; i < arr.length; i++) {
+    if (arr[i]! <= arr[i - 1]!) return false;
+  }
+  return true;
+}
+
+const cachedH3Lists = new WeakMap<object, H3IndexList>();
+const strippedSnapshots = new WeakMap<object, object>();
 
 /**
- * Find the nearest station to each area by cycling or driving. Those tables
- * hold rail stations only, so this never gives a " (Bus)" stop.
+ * Return the u64 H3 cells for a snapshot, reusing the parser's sorted array
+ * when available or parsing hand-crafted test fixtures once.
  */
-function findNearestStations(table: H3WalkSnapshot): NearestStations {
-  const nearest = new Map<string, { stop: number; mins: number }>();
-  for (let stop = 0; stop < table.header.numStations; stop++) {
-    for (
-      let i = table.stationEdgeOffsets[stop]!;
-      i < table.stationEdgeOffsets[stop + 1]!;
-      i++
-    ) {
-      const mins = table.edgeWalkMins[i]!;
-      const h3 = table.hexH3Indices[table.edgeHexIds[i]!];
-      if (h3 && mins < (nearest.get(h3)?.mins ?? Infinity)) {
-        nearest.set(h3, { stop, mins });
+function getH3List(
+  snapshot: { readonly hexH3Indices: readonly string[] } | undefined,
+): H3IndexList {
+  if (!snapshot) return EMPTY_H3_LIST;
+  const existing = cachedH3Lists.get(snapshot);
+  if (existing) return existing;
+  const parsed = getSnapshotH3U64(snapshot);
+  if (parsed) {
+    const list: H3IndexList = { u64: parsed, sorted: true };
+    cachedH3Lists.set(snapshot, list);
+    return list;
+  }
+  const indices = snapshot.hexH3Indices;
+  const u64 = new BigUint64Array(indices.length);
+  let sorted = true;
+  for (let i = 0; i < indices.length; i++) {
+    const value = parseH3U64(indices[i]!) ?? 0n;
+    u64[i] = value;
+    if (i > 0 && value <= u64[i - 1]!) sorted = false;
+  }
+  const list: H3IndexList = { u64, sorted };
+  cachedH3Lists.set(snapshot, list);
+  return list;
+}
+
+/** Drop a snapshot's H3 string array while preserving its compact u64 list. */
+function withoutHexStrings<
+  T extends { readonly hexH3Indices: readonly string[] },
+>(snapshot: T): T {
+  if (snapshot.hexH3Indices.length === 0) return snapshot;
+  const cached = strippedSnapshots.get(snapshot) as T | undefined;
+  if (cached) return cached;
+  const list = getH3List(snapshot);
+  const stripped = { ...snapshot, hexH3Indices: [] as readonly string[] };
+  cachedH3Lists.set(stripped, list);
+  if (list.sorted) setSnapshotH3U64(stripped, list.u64);
+  strippedSnapshots.set(snapshot, stripped);
+  return stripped;
+}
+
+/** Find a u64 H3 cell's dense row index, or -1 if absent. */
+function findH3Index(list: H3IndexList, target: bigint): number {
+  const { u64, sorted } = list;
+  if (!sorted) {
+    for (let i = 0; i < u64.length; i++) {
+      if (u64[i] === target) return i;
+    }
+    return -1;
+  }
+  let lo = 0;
+  let hi = u64.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const value = u64[mid]!;
+    if (value === target) return mid;
+    if (value < target) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return -1;
+}
+
+/** Find a hex string's dense row index in an H3IndexList, or -1 if absent. */
+function findH3String(list: H3IndexList, h3Index: string): number {
+  const parsed = parseH3U64(h3Index);
+  return parsed === undefined ? -1 : findH3Index(list, parsed);
+}
+
+/**
+ * Map each entry in `target` to its row index in `source` (-1 if absent).
+ * Uses an O(N + M) sorted merge-join on real snapshots, falling back to a
+ * temporary map only for unsorted test fixtures.
+ */
+function buildIndexMap(target: H3IndexList, source: H3IndexList): Int32Array {
+  const n = target.u64.length;
+  const out = new Int32Array(n);
+  out.fill(-1);
+  const m = source.u64.length;
+  if (n === 0 || m === 0) return out;
+  if (target.sorted && source.sorted) {
+    const t = target.u64;
+    const s = source.u64;
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      const tv = t[i]!;
+      const sv = s[j]!;
+      if (tv === sv) {
+        out[i] = j;
+        i++;
+        j++;
+      } else if (tv < sv) {
+        i++;
+      } else {
+        j++;
+      }
+    }
+    return out;
+  }
+  const sourceMap = new Map<bigint, number>();
+  for (let j = 0; j < m; j++) sourceMap.set(source.u64[j]!, j);
+  for (let i = 0; i < n; i++) {
+    const found = sourceMap.get(target.u64[i]!);
+    if (found !== undefined) out[i] = found;
+  }
+  return out;
+}
+
+interface NearestStationTable {
+  readonly h3: H3IndexList;
+  readonly stop: Uint16Array;
+  readonly mins: Uint8Array;
+}
+
+/**
+ * Find the nearest station to each area by cycling or driving using flat typed
+ * arrays. Those tables hold rail stations only, so this never gives a " (Bus)"
+ * stop.
+ */
+function findNearestStations(table: H3WalkSnapshot): NearestStationTable {
+  const h3 = getH3List(table);
+  const numHexes = h3.u64.length;
+  const stop = new Uint16Array(numHexes);
+  stop.fill(NO_STOP);
+  const mins = new Uint8Array(numHexes);
+  mins.fill(NO_MINS);
+  for (let s = 0; s < table.header.numStations; s++) {
+    const start = table.stationEdgeOffsets[s]!;
+    const end = table.stationEdgeOffsets[s + 1]!;
+    for (let i = start; i < end; i++) {
+      const hexId = table.edgeHexIds[i]!;
+      const walkMins = table.edgeWalkMins[i]!;
+      if (walkMins < mins[hexId]!) {
+        mins[hexId] = walkMins;
+        stop[hexId] = s;
       }
     }
   }
-  return nearest;
+  return { h3, stop, mins };
 }
 
-/** Share what one file gives between the engines, as both of them need it. */
-function sharePerFile<K extends object, V>(read: (file: K) => V) {
-  const known = new WeakMap<K, V>();
-  return (file: K): V => {
-    const value = known.get(file) ?? read(file);
-    known.set(file, value);
+/** Share per-file nearest-station tables across engines via their edge buffer. */
+const shareNearestStations = (() => {
+  const known = new WeakMap<Uint8Array, NearestStationTable>();
+  return (file: H3WalkSnapshot): NearestStationTable => {
+    const existing = known.get(file.edgeWalkMins);
+    if (existing) return existing;
+    const value = findNearestStations(file);
+    known.set(file.edgeWalkMins, value);
     return value;
   };
-}
-
-const shareNearestStations = sharePerFile(findNearestStations);
-const shareAreaIds = sharePerFile(
-  (h3Indices: readonly string[]): ReadonlyMap<string, number> =>
-    new Map(h3Indices.map((h3, id) => [h3, id])),
-);
+})();
 
 /** The data without the files that only the router reads. */
 export type KeptSnapshots = Omit<
@@ -509,11 +667,17 @@ export function dropRouterFiles({
   complete,
   ...kept
 }: RemoteSnapshotBundle): KeptSnapshots {
-  return kept;
+  return {
+    ...kept,
+    walksBytes: trimWalksBytes(kept.walks, kept.walksBytes),
+    rents: withoutHexStrings(kept.rents),
+    ...(kept.crime ? { crime: withoutHexStrings(kept.crime) } : {}),
+    ...(kept.cycles ? { cycles: withoutHexStrings(kept.cycles) } : {}),
+  };
 }
 
 /** Read what the page needs from a timetable, without keeping the file. */
-function readTimetable(bytes: Uint8Array) {
+function readTimetable(bytes: Uint8Array, sharedRouteStops?: RouteStops) {
   /** Check for trips in a time window, with none if the file is unreadable. */
   const runsIn = (window: number): boolean => {
     try {
@@ -522,12 +686,14 @@ function readTimetable(bytes: Uint8Array) {
       return false;
     }
   };
-  let routeStops: RouteStops = new Map();
-  try {
-    routeStops = readRouteStops(bytes);
-  } catch {
-    // Only the travel price and crowding need these stops, so keep the route
-    // working.
+  let routeStops: RouteStops = sharedRouteStops ?? new Map();
+  if (!sharedRouteStops) {
+    try {
+      routeStops = readRouteStops(bytes);
+    } catch {
+      // Only the travel price and crowding need these stops, so keep the route
+      // working.
+    }
   }
   return {
     routeStops,
@@ -546,22 +712,158 @@ const MAX_KEPT_CELL_TABLES = 3;
 
 interface AccessCellTable {
   readonly indices: readonly string[];
-  readonly hexIds: ReadonlyMap<string, number>;
-  readonly hexLatLngs: readonly (readonly [number, number])[];
+  readonly h3: H3IndexList;
+  /** Interleaved [lat0, lng0, lat1, lng1, ...]. */
+  readonly hexLatLngs: Float64Array;
 }
 
-/** List the areas of a mix of ways, sharing the places that `known` has. */
+interface IsochroneTableIndex {
+  /** Maps table row -> walkTable row, or null when table === walkTable. */
+  readonly walkIdx: Int32Array | null;
+  readonly rentIdx: Int32Array;
+  readonly crimeIdx: Int32Array | null;
+  readonly cycleIdx: Int32Array | null;
+  readonly driveIdx: Int32Array | null;
+}
+
+interface CanonicalRailStation {
+  readonly id: string;
+  readonly name: string;
+  readonly mins: number;
+}
+
+interface CanonicalRailEntry {
+  readonly walkHexId: number;
+  readonly stop: number;
+  readonly name: string;
+  readonly normalMins: number;
+}
+
+/** Build per-hex canonical rail lists at a walking speed from raw entries. */
+function buildCanonicalRailByWalkId(
+  entries: readonly CanonicalRailEntry[],
+  walkCount: number,
+  stopIdStrings: readonly string[],
+  walkSpeed: WalkSpeed,
+): (CanonicalRailStation[] | undefined)[] {
+  const byWalkId: (CanonicalRailStation[] | undefined)[] = new Array(walkCount);
+  for (let i = 0; i < entries.length; i++) {
+    const { walkHexId, stop, name, normalMins } = entries[i]!;
+    const station: CanonicalRailStation = {
+      id: stopIdStrings[stop]!,
+      name,
+      mins: scaleWalkMins(normalMins, walkSpeed),
+    };
+    const list = byWalkId[walkHexId];
+    if (list) list.push(station);
+    else byWalkId[walkHexId] = [station];
+  }
+  return byWalkId;
+}
+
+/** Scale nearest-station walk minutes from normal-speed minutes. */
+function scaleNearestWalkMins(
+  stops: Uint16Array,
+  normalMins: Uint8Array,
+  walkSpeed: WalkSpeed,
+): Uint8Array {
+  if (walkSpeed === "normal") return normalMins;
+  const scaled = new Uint8Array(normalMins.length);
+  scaled.fill(NO_MINS);
+  for (let id = 0; id < normalMins.length; id++) {
+    if (stops[id] !== NO_STOP) {
+      scaled[id] = scaleWalkMins(normalMins[id]!, walkSpeed);
+    }
+  }
+  return scaled;
+}
+
+/**
+ * Verify that `stopNames` matches a rail engine's stops with bus entrance stops
+ * inserted between rail entrances (`0..cutoff-1`) and rail platforms.
+ */
+function matchSharedRouteStopShift(
+  stopNames: readonly (string | undefined)[],
+  railStopNames: readonly (string | undefined)[],
+  railStationCutoff: number,
+): { readonly cutoff: number; readonly shift: number } | undefined {
+  const shift = stopNames.length - railStopNames.length;
+  if (shift < 0) return undefined;
+  for (let s = 0; s < railStopNames.length; s++) {
+    const mapped = s < railStationCutoff ? s : s + shift;
+    if (stopNames[mapped] !== railStopNames[s]) return undefined;
+  }
+  return { cutoff: railStationCutoff, shift };
+}
+
+/** List the areas of a mix of ways, sharing coordinates and strings from `known`. */
 function buildAccessCellTable(
-  indices: readonly string[],
+  h3: H3IndexList,
+  rawIndices?: readonly string[],
   known?: AccessCellTable,
 ): AccessCellTable {
-  const hexIds = new Map<string, number>();
-  const hexLatLngs = indices.map((h3, id) => {
-    hexIds.set(h3, id);
-    const knownId = known?.hexIds.get(h3);
-    return knownId === undefined ? cellToLatLng(h3) : known!.hexLatLngs[knownId]!;
-  });
-  return { indices, hexIds, hexLatLngs };
+  const n = h3.u64.length;
+  const hexLatLngs = new Float64Array(2 * n);
+  if (!known && rawIndices) {
+    for (let id = 0; id < n; id++) {
+      const [lat, lng] = cellToLatLng(rawIndices[id]!);
+      hexLatLngs[2 * id] = lat;
+      hexLatLngs[2 * id + 1] = lng;
+    }
+    return { indices: rawIndices, h3, hexLatLngs };
+  }
+  const knownMap = known ? buildIndexMap(h3, known.h3) : null;
+  const indices: string[] = new Array(n);
+  for (let id = 0; id < n; id++) {
+    const knownId = knownMap ? knownMap[id]! : -1;
+    if (knownId >= 0) {
+      indices[id] = known!.indices[knownId]!;
+      hexLatLngs[2 * id] = known!.hexLatLngs[2 * knownId]!;
+      hexLatLngs[2 * id + 1] = known!.hexLatLngs[2 * knownId + 1]!;
+    } else {
+      const str = rawIndices ? rawIndices[id]! : formatH3Index(h3.u64[id]!);
+      indices[id] = str;
+      const [lat, lng] = cellToLatLng(str);
+      hexLatLngs[2 * id] = lat;
+      hexLatLngs[2 * id + 1] = lng;
+    }
+  }
+  return { indices, h3, hexLatLngs };
+}
+
+/**
+ * Compute conservative latitude/longitude degrees beyond which a direct walk
+ * cannot fit inside `walkCap`, so distant cells skip haversine trig calls.
+ */
+function directWalkMaxLatDiff(
+  pin: PinInput,
+  walkCap: number,
+  speedKmh: number,
+): number {
+  const budget = walkCap - (pin.officeWalkMins ?? 0);
+  if (budget < 0) return -1;
+  // 1 degree of latitude is ~111.195 km; 111 km/deg is a strict lower bound.
+  return ((budget * speedKmh) / (60 * WALK_DETOUR_FACTOR)) / 111;
+}
+
+function boundedDirectWalkMins(
+  lat: number,
+  lng: number,
+  pin: PinInput,
+  speedKmh: number,
+  maxLatDiff: number,
+  maxLngDiff: number,
+  checkLng: boolean,
+): number {
+  if (Math.abs(lat - pin.lat) > maxLatDiff) return Infinity;
+  if (checkLng && Math.abs(lat) < 60) {
+    const dLng = Math.abs(lng - pin.lng);
+    if (dLng > maxLngDiff && dLng < 360 - maxLngDiff) return Infinity;
+  }
+  return (
+    estimateDirectWalkMins(lat, lng, pin.lat, pin.lng, speedKmh) +
+    (pin.officeWalkMins ?? 0)
+  );
 }
 
 type TripLookup = (id: number) => QuickTripTimes;
@@ -583,6 +885,26 @@ function buildTripLookup(
   directWalkFor: (id: number) => number,
   walkCap: number,
 ): TripLookup {
+  const sharedZeroDraw = results.every(
+    ({ result }) =>
+      result.p50_mins === result.scheduled_mins &&
+      result.p90_mins === result.scheduled_mins,
+  );
+  if (sharedZeroDraw) {
+    const entries = results.map(({ target, result }) => ({
+      snapWalkMins: target.snapWalkMins,
+      scheduled: result.scheduled_mins,
+    }));
+    return (id) => {
+      const directWalk = directWalkFor(id);
+      let scheduled: number | null = null;
+      for (const { snapWalkMins, scheduled: s } of entries) {
+        scheduled = minNullable(scheduled, minutes(s[id]!, snapWalkMins));
+      }
+      const capped = capWithDirectWalk(scheduled, directWalk, walkCap);
+      return { scheduledMins: capped, p50Mins: capped, p90Mins: capped };
+    };
+  }
   const entries = results.map(({ target, result }) => ({
     snapWalkMins: target.snapWalkMins,
     scheduled: result.scheduled_mins,
@@ -719,51 +1041,47 @@ function resolveTripPin(place: PinInput): { pin: PinInput; pinKey: string } {
   return { pin, pinKey: `${pin.hubId ?? ""}/${pin.lat}/${pin.lng}` };
 }
 
-type NearestStation = Pick<
-  HexCommuteCell,
-  | "nearestStationId"
-  | "nearestStationName"
-  | "nearestStationMins"
-  | "accessMode"
->;
-
 export class WasmEngine {
   public readonly hasCycles: boolean;
   public readonly hasCrime: boolean;
   public readonly hasHighSpeed: boolean;
 
   private readonly router: Router;
-  private readonly stops = new Map<string, number>();
-  private readonly stopNames = new Map<number, string>();
-  private readonly stopCoords = new Map<number, readonly [number, number]>();
-  private readonly stopCoordsByName = new Map<
-    string,
-    readonly [number, number]
-  >();
-  private readonly rentIds: ReadonlyMap<string, number>;
-  private readonly crimeIds: ReadonlyMap<string, number>;
-  private readonly neighbourhoodIds: ReadonlyMap<string, number>;
+  private readonly stops: Map<string, number>;
+  private readonly stopNames: (string | undefined)[];
+  private readonly stopTrimmedNames: (string | undefined)[];
+  private readonly stopIdStrings: string[];
+  private readonly stopCoords: (readonly [number, number] | undefined)[];
+  private readonly stopCoordsByName: Map<string, readonly [number, number]>;
+  private readonly rentsH3: H3IndexList;
+  private readonly crimeH3: H3IndexList;
+  private readonly neighbourhoodH3: H3IndexList;
   private quickTripCache?: {
     readonly key: string;
     readonly lookups: ReadonlyMap<string, TripLookup | null>;
   };
-  private readonly nearestWalk = new Map<
-    string,
-    { stop: number; mins: number }
-  >();
-  private readonly nearestRailWalk = new Map<
-    string,
-    { stop: number; mins: number; readonly normalMins: number }
-  >();
-  private nearestCycle?: NearestStations;
-  private nearestDrive?: NearestStations;
-  private readonly canonicalRailStationsByHex = new Map<
-    string,
-    { readonly id: string; readonly name: string; readonly mins: number }[]
-  >();
+  private readonly nearestWalkStop: Uint16Array;
+  private readonly nearestWalkMins: Uint8Array;
+  private readonly nearestWalkNormalMins: Uint8Array;
+  private readonly nearestRailWalkStop: Uint16Array;
+  private readonly nearestRailWalkMins: Uint8Array;
+  private readonly nearestRailWalkNormalMins: Uint8Array;
+  private nearestCycle?: NearestStationTable;
+  private nearestDrive?: NearestStationTable;
+  private readonly canonicalRailEntries: readonly CanonicalRailEntry[];
+  private readonly hasTiedCanonicalRailStations: boolean;
+  private readonly canonicalRailByWalkId: (
+    | CanonicalRailStation[]
+    | undefined
+  )[];
   /** Tables besides the walking one, with the latest used last. */
   private readonly cellTables: Map<AccessMode, AccessCellTable>;
+  private readonly isochroneIndices = new Map<
+    AccessMode,
+    IsochroneTableIndex
+  >();
   private readonly walkTable: AccessCellTable;
+  private readonly walkRentIdx?: Int32Array;
   private cached?: {
     key: string;
     trips: Partial<Record<WeekdayTrip, TripResult>>;
@@ -781,9 +1099,14 @@ export class WasmEngine {
   private readonly numDraws: number;
   private readonly walkSpeed: WalkSpeed;
   private readonly timetable: ReturnType<typeof readTimetable>;
+  private readonly routeStopsStationCutoff: number;
+  private readonly routeStopsPlatformShift: number;
   private readonly snapshots: KeptSnapshots;
   /** Time quick trips on a weekday if the data has no Saturday afternoon. */
   private readonly weekdayQuickTrips: boolean;
+
+  private readonly bindings: WasmRouterBindings;
+  private readonly options?: Omit<WasmEngineOptions, "sharedFrom">;
 
   constructor(
     bindings: WasmRouterBindings,
@@ -798,25 +1121,21 @@ export class WasmEngine {
     previous: WasmEngine,
   );
   constructor(
-    private readonly bindings: WasmRouterBindings,
+    bindings: WasmRouterBindings,
     snapshots: KeptSnapshots & Partial<RemoteSnapshotBundle>,
-    private readonly options?: WasmEngineOptions,
+    options?: WasmEngineOptions,
     previous?: WasmEngine,
   ) {
+    this.bindings = bindings;
+    const { sharedFrom, ...keptOptions } = options ?? {};
+    this.options = options ? keptOptions : undefined;
     // Only the check on the place names needs the raw neighbourhood file.
-    this.snapshots = {
-      ...dropRouterFiles(snapshots as RemoteSnapshotBundle),
-      neighbourhoodBytes: undefined,
-    };
+    const dropped = dropRouterFiles(snapshots as RemoteSnapshotBundle);
     this.walkSpeed = options?.walkSpeed ?? "normal";
     this.numDraws = options?.numDraws ?? DEFAULT_WASM_NUM_DRAWS;
-    this.timetable =
-      previous?.timetable ?? readTimetable(snapshots.timetableBytes!);
-    this.hasHighSpeed = this.timetable.hasHighSpeed;
-    this.weekdayQuickTrips = !this.timetable.hasSaturdayAfternoon;
-    this.rents = snapshots.rents;
-    this.crime = snapshots.crime;
-    this.neighbourhood = snapshots.neighbourhood;
+    this.rents = dropped.rents;
+    this.crime = dropped.crime;
+    this.neighbourhood = dropped.neighbourhood;
     // Without borough names every area would read "Not available", so skip it.
     const areas = snapshots.neighbourhood;
     if (areas?.boroughNameIdx.some((idx) => areas.stringTable[idx])) {
@@ -833,12 +1152,39 @@ export class WasmEngine {
     this.hasCrime = Boolean(
       snapshots.crime && snapshots.crime.header.numHexes > 0,
     );
-    const { walks, rents, crime } = snapshots;
-    this.rentIds = shareAreaIds(rents.hexH3Indices);
-    this.crimeIds = shareAreaIds(crime?.hexH3Indices ?? []);
-    this.neighbourhoodIds = shareAreaIds(areas?.hexH3Indices ?? []);
-    this.walkTable =
-      previous?.walkTable ?? buildAccessCellTable(walks.hexH3Indices);
+    const { walks } = snapshots;
+    const sameWalksAsPrevious =
+      previous !== undefined && walks === previous.snapshots.walks;
+    this.rentsH3 = getH3List(this.rents);
+    this.crimeH3 = getH3List(this.crime);
+    this.neighbourhoodH3 = getH3List(areas);
+    if (sameWalksAsPrevious) {
+      this.walkTable = previous.walkTable;
+    } else {
+      this.walkTable = buildAccessCellTable(
+        getH3List(walks),
+        walks.hexH3Indices,
+        sharedFrom?.walkTable,
+      );
+    }
+    // Share deduplicated H3 strings in snapshots.walks when built against a
+    // known walkTable (e.g. busEngine reusing railEngine strings).
+    const keptWalks =
+      this.walkTable.indices === walks.hexH3Indices
+        ? walks
+        : (() => {
+            const shared = { ...walks, hexH3Indices: this.walkTable.indices };
+            cachedH3Lists.set(shared, this.walkTable.h3);
+            if (this.walkTable.h3.sorted) {
+              setSnapshotH3U64(shared, this.walkTable.h3.u64);
+            }
+            return shared;
+          })();
+    this.snapshots = {
+      ...dropped,
+      walks: keptWalks,
+      neighbourhoodBytes: undefined,
+    };
     this.cellTables = previous?.cellTables ?? new Map();
     this.nearestDrive = previous?.nearestDrive;
     if (previous) {
@@ -862,16 +1208,63 @@ export class WasmEngine {
               scaledWalks,
             );
     }
-    if (this.router.num_hexes() !== this.walkTable.hexIds.size)
+    const walkCount = this.walkTable.indices.length;
+    if (this.router.num_hexes() !== walkCount)
       throw new Error("Walk table size mismatch.");
 
     const count = this.router.num_stops();
-    for (let stop = 0; stop < count; stop++) {
-      const name = this.router.stop_name(stop);
-      if (name) {
-        this.stops.set(name, stop);
-        this.stopNames.set(stop, name);
+    if (sameWalksAsPrevious) {
+      this.stops = previous.stops;
+      this.stopNames = previous.stopNames;
+      this.stopTrimmedNames = previous.stopTrimmedNames;
+      this.stopIdStrings = previous.stopIdStrings;
+    } else {
+      this.stops = new Map();
+      this.stopNames = new Array(count);
+      this.stopTrimmedNames = new Array(count);
+      this.stopIdStrings = new Array(count);
+      for (let stop = 0; stop < count; stop++) {
+        const name = this.router.stop_name(stop);
+        if (name) {
+          this.stops.set(name, stop);
+          this.stopNames[stop] = name;
+          this.stopTrimmedNames[stop] = name.trim();
+          this.stopIdStrings[stop] = String(stop);
+        }
       }
+    }
+
+    if (previous) {
+      this.timetable = previous.timetable;
+      this.routeStopsStationCutoff = previous.routeStopsStationCutoff;
+      this.routeStopsPlatformShift = previous.routeStopsPlatformShift;
+    } else {
+      const sharedShift = sharedFrom
+        ? matchSharedRouteStopShift(
+            this.stopNames,
+            sharedFrom.stopNames,
+            sharedFrom.snapshots.walks.header.numStations,
+          )
+        : undefined;
+      if (sharedFrom && sharedShift) {
+        this.routeStopsStationCutoff = sharedShift.cutoff;
+        this.routeStopsPlatformShift = sharedShift.shift;
+        this.timetable = readTimetable(
+          snapshots.timetableBytes!,
+          sharedFrom.timetable.routeStops,
+        );
+      } else {
+        this.routeStopsStationCutoff = 0;
+        this.routeStopsPlatformShift = 0;
+        this.timetable = readTimetable(snapshots.timetableBytes!);
+      }
+    }
+    this.hasHighSpeed = this.timetable.hasHighSpeed;
+    this.weekdayQuickTrips = !this.timetable.hasSaturdayAfternoon;
+
+    if (sameWalksAsPrevious && this.rents === previous.rents) {
+      this.walkRentIdx =
+        previous.walkRentIdx ?? previous.isochroneIndices.get("walk")?.rentIdx;
     }
 
     const expectedCycleStopNames = options?.expectedCycleStopNames;
@@ -880,7 +1273,7 @@ export class WasmEngine {
       expectedCycleStopNames.every(
         (expectedName, stop) =>
           expectedName !== undefined &&
-          this.stopNames.get(stop) === expectedName,
+          this.stopNames[stop] === expectedName,
       );
     if (snapshots.cyclesBytes && cyclesAligned) {
       try {
@@ -890,136 +1283,228 @@ export class WasmEngine {
       }
     }
     this.hasCycles = cyclesAligned && this.router.has_cycles();
-    // Invert the station CSR once so a dropped pin needs one H3 lookup.
-    // Derive each bus entrance stop's approximate coordinate from its closest
-    // mapped hex; rail stops use their canonical entrance hex below.
-    for (let stop = 0; stop < walks.header.numStations; stop++) {
-      const stopName = this.stopNames.get(stop)?.trim();
-      const isBusStop = isBusStopName(stopName);
-      let bestH3: string | undefined;
-      let bestWalk = Infinity;
-      for (
-        let i = walks.stationEdgeOffsets[stop]!;
-        i < walks.stationEdgeOffsets[stop + 1]!;
-        i++
-      ) {
-        const id = walks.edgeHexIds[i]!;
-        const walk = walks.edgeWalkMins[i]!;
-        const h3 = walks.hexH3Indices[id];
-        if (h3 && walk < (this.nearestWalk.get(h3)?.mins ?? Infinity)) {
-          this.nearestWalk.set(h3, { stop, mins: walk });
-        }
-        if (
-          h3 &&
-          !isBusStop &&
-          walk < (this.nearestRailWalk.get(h3)?.mins ?? Infinity)
-        ) {
-          this.nearestRailWalk.set(h3, { stop, mins: walk, normalMins: walk });
-        }
-        if (
-          isBusStop &&
-          (walk < bestWalk ||
-            (walk === bestWalk &&
-              h3 !== undefined &&
-              (bestH3 === undefined || h3 < bestH3)))
-        ) {
-          bestWalk = walk;
-          bestH3 = h3;
-        }
-      }
-      if (isBusStop && bestH3) {
-        const [lat, lng] = cellToLatLng(bestH3);
-        const coords: readonly [number, number] = [lng, lat];
-        this.stopCoords.set(stop, coords);
-        const name = this.router.stop_name(stop);
-        if (name) this.stopCoordsByName.set(name, coords);
-      }
-    }
-    // Change the speed only after choosing stations. Rounding makes some walks
-    // equal, so choosing afterwards could move a workplace to a farther one.
-    for (const nearest of [this.nearestWalk, this.nearestRailWalk]) {
-      for (const walk of nearest.values()) {
-        walk.mins = scaleWalkMins(walk.mins, this.walkSpeed);
-      }
-    }
-    const cyclesSnapshot =
-      this.hasCycles && snapshots.cycles ? snapshots.cycles : undefined;
-    this.nearestCycle = cyclesSnapshot && shareNearestStations(cyclesSnapshot);
-    // Place each rail station in the hex that the snapshot gives, if there is a
-    // walk to it. Older snapshots give none, but made that hex the closest, so
-    // choose one by minimising (walkMins, cycleMins, h3Index), using cycle times
-    // solely to break ties between walk hexes.
-    for (let stop = 0; stop < walks.header.numStations; stop++) {
-      const rawName = this.stopNames.get(stop);
-      const stopName = rawName?.trim();
-      if (!stopName || isBusStopName(stopName)) continue;
-      let minWalk = Infinity;
-      const tiedH3: string[] = [];
-      for (
-        let i = walks.stationEdgeOffsets[stop]!;
-        i < walks.stationEdgeOffsets[stop + 1]!;
-        i++
-      ) {
-        const h3 = walks.hexH3Indices[walks.edgeHexIds[i]!];
-        if (!h3) continue;
-        const walk = walks.edgeWalkMins[i]!;
-        const isOwn = h3 === snapshots.manifest?.stationAreas?.[stop];
-        if (isOwn || walk < minWalk) {
-          minWalk = walk;
-          tiedH3.length = 0;
-          tiedH3.push(h3);
-          if (isOwn) break;
-        } else if (walk === minWalk) {
-          tiedH3.push(h3);
-        }
-      }
-      if (tiedH3.length === 0) continue;
 
-      // Edges arrive in ascending H3 order, so < keeps the lowest H3 index.
-      let bestH3 = tiedH3[0]!;
-      if (
-        tiedH3.length > 1 &&
-        cyclesSnapshot &&
-        stop < cyclesSnapshot.header.numStations
-      ) {
-        const tiedSet = new Set(tiedH3);
-        let bestCycle = Infinity;
-        for (
-          let i = cyclesSnapshot.stationEdgeOffsets[stop]!;
-          i < cyclesSnapshot.stationEdgeOffsets[stop + 1]!;
-          i++
-        ) {
-          const h3 =
-            cyclesSnapshot.hexH3Indices[cyclesSnapshot.edgeHexIds[i]!];
-          if (!h3 || !tiedSet.has(h3)) continue;
-          const cycle = cyclesSnapshot.edgeWalkMins[i]!;
-          if (cycle < bestCycle) {
-            bestCycle = cycle;
-            bestH3 = h3;
+    const cyclesSnapshot =
+      this.hasCycles && this.snapshots.cycles
+        ? this.snapshots.cycles
+        : undefined;
+    this.nearestCycle = cyclesSnapshot && shareNearestStations(cyclesSnapshot);
+
+    const needsCanonicalRecompute =
+      !sameWalksAsPrevious ||
+      (previous.hasTiedCanonicalRailStations &&
+        cyclesSnapshot !== undefined &&
+        !previous.hasCycles);
+
+    const walkLatLngs = this.walkTable.hexLatLngs;
+    const walkU64 = this.walkTable.h3.u64;
+
+    if (!needsCanonicalRecompute && sameWalksAsPrevious) {
+      this.stopCoords = previous.stopCoords;
+      this.stopCoordsByName = previous.stopCoordsByName;
+    } else if (sameWalksAsPrevious) {
+      // Clone bus coords from previous before overwriting rail and platform coords.
+      this.stopCoords = previous.stopCoords.slice();
+      this.stopCoordsByName = new Map(previous.stopCoordsByName);
+    } else {
+      this.stopCoords = new Array(count);
+      this.stopCoordsByName = new Map();
+    }
+
+    if (sameWalksAsPrevious) {
+      this.nearestWalkStop = previous.nearestWalkStop;
+      this.nearestWalkNormalMins = previous.nearestWalkNormalMins;
+      this.nearestRailWalkStop = previous.nearestRailWalkStop;
+      this.nearestRailWalkNormalMins = previous.nearestRailWalkNormalMins;
+      if (this.walkSpeed === previous.walkSpeed) {
+        this.nearestWalkMins = previous.nearestWalkMins;
+        this.nearestRailWalkMins = previous.nearestRailWalkMins;
+      } else {
+        this.nearestWalkMins = scaleNearestWalkMins(
+          this.nearestWalkStop,
+          this.nearestWalkNormalMins,
+          this.walkSpeed,
+        );
+        this.nearestRailWalkMins = scaleNearestWalkMins(
+          this.nearestRailWalkStop,
+          this.nearestRailWalkNormalMins,
+          this.walkSpeed,
+        );
+      }
+    } else {
+      this.nearestWalkStop = new Uint16Array(walkCount);
+      this.nearestWalkStop.fill(NO_STOP);
+      this.nearestWalkNormalMins = new Uint8Array(walkCount);
+      this.nearestWalkNormalMins.fill(NO_MINS);
+      this.nearestRailWalkStop = new Uint16Array(walkCount);
+      this.nearestRailWalkStop.fill(NO_STOP);
+      this.nearestRailWalkNormalMins = new Uint8Array(walkCount);
+      this.nearestRailWalkNormalMins.fill(NO_MINS);
+
+      // Invert the station CSR once into flat typed arrays.
+      // Derive each bus entrance stop's approximate coordinate from its closest
+      // mapped hex; rail stops use their canonical entrance hex below.
+      for (let stop = 0; stop < walks.header.numStations; stop++) {
+        const stopName = this.stopTrimmedNames[stop];
+        const isBusStop = isBusStopName(stopName);
+        let bestHexId = -1;
+        let bestWalk = Infinity;
+        const startEdge = walks.stationEdgeOffsets[stop]!;
+        const endEdge = walks.stationEdgeOffsets[stop + 1]!;
+        for (let i = startEdge; i < endEdge; i++) {
+          const id = walks.edgeHexIds[i]!;
+          if (id >= walkCount) continue;
+          const walk = walks.edgeWalkMins[i]!;
+          if (walk < this.nearestWalkNormalMins[id]!) {
+            this.nearestWalkNormalMins[id] = walk;
+            this.nearestWalkStop[id] = stop;
+          }
+          if (!isBusStop && walk < this.nearestRailWalkNormalMins[id]!) {
+            this.nearestRailWalkNormalMins[id] = walk;
+            this.nearestRailWalkStop[id] = stop;
+          }
+          if (
+            isBusStop &&
+            (walk < bestWalk ||
+              (walk === bestWalk &&
+                (bestHexId < 0 || walkU64[id]! < walkU64[bestHexId]!)))
+          ) {
+            bestWalk = walk;
+            bestHexId = id;
           }
         }
+        if (isBusStop && bestHexId >= 0) {
+          const coords: readonly [number, number] = [
+            walkLatLngs[2 * bestHexId + 1]!,
+            walkLatLngs[2 * bestHexId]!,
+          ];
+          this.stopCoords[stop] = coords;
+          const name = this.stopNames[stop];
+          if (name) this.stopCoordsByName.set(name, coords);
+        }
       }
-      const [lat, lng] = cellToLatLng(bestH3);
-      const coords: readonly [number, number] = [lng, lat];
-      this.stopCoords.set(stop, coords);
-      if (rawName) this.stopCoordsByName.set(rawName, coords);
-      const mins = scaleWalkMins(minWalk, this.walkSpeed);
-      const entry = { id: String(stop), name: stopName, mins };
-      const list = this.canonicalRailStationsByHex.get(bestH3);
-      if (list) {
-        list.push(entry);
-      } else {
-        this.canonicalRailStationsByHex.set(bestH3, [entry]);
-      }
+      // Change the speed only after choosing stations. Rounding makes some walks
+      // equal, so choosing afterwards could move a workplace to a farther one.
+      this.nearestWalkMins = scaleNearestWalkMins(
+        this.nearestWalkStop,
+        this.nearestWalkNormalMins,
+        this.walkSpeed,
+      );
+      this.nearestRailWalkMins = scaleNearestWalkMins(
+        this.nearestRailWalkStop,
+        this.nearestRailWalkNormalMins,
+        this.walkSpeed,
+      );
     }
-    // Map platform stops (e.g. "Bank (Northern)") back to their entrance coords.
-    for (let stop = walks.header.numStations; stop < count; stop++) {
-      const name = this.router.stop_name(stop);
-      if (!name) continue;
-      const coords = this.lookupBaseStopCoords(name);
-      if (coords) {
-        this.stopCoords.set(stop, coords);
-        this.stopCoordsByName.set(name, coords);
+
+    if (!needsCanonicalRecompute && sameWalksAsPrevious) {
+      this.canonicalRailEntries = previous.canonicalRailEntries;
+      this.hasTiedCanonicalRailStations = previous.hasTiedCanonicalRailStations;
+      this.canonicalRailByWalkId =
+        this.walkSpeed === previous.walkSpeed
+          ? previous.canonicalRailByWalkId
+          : buildCanonicalRailByWalkId(
+              this.canonicalRailEntries,
+              walkCount,
+              this.stopIdStrings,
+              this.walkSpeed,
+            );
+    } else {
+      const cyclesU64 = cyclesSnapshot ? getH3List(cyclesSnapshot).u64 : null;
+      const stationAreas = snapshots.manifest?.stationAreas;
+      const entries: CanonicalRailEntry[] = [];
+      let hadTies = false;
+      // Place each rail station in the hex that the snapshot gives, if there is a
+      // walk to it. Older snapshots give none, but made that hex the closest, so
+      // choose one by minimising (walkMins, cycleMins, h3Index), using cycle times
+      // solely to break ties between walk hexes.
+      const tiedHexIds: number[] = [];
+      for (let stop = 0; stop < walks.header.numStations; stop++) {
+        const rawName = this.stopNames[stop];
+        const stopName = this.stopTrimmedNames[stop];
+        if (!stopName || isBusStopName(stopName)) continue;
+        let minWalk = Infinity;
+        tiedHexIds.length = 0;
+        const ownArea = stationAreas?.[stop];
+        const ownU64 = ownArea ? parseH3U64(ownArea) : undefined;
+        for (
+          let i = walks.stationEdgeOffsets[stop]!;
+          i < walks.stationEdgeOffsets[stop + 1]!;
+          i++
+        ) {
+          const hexId = walks.edgeHexIds[i]!;
+          if (hexId >= walkCount) continue;
+          const walk = walks.edgeWalkMins[i]!;
+          const isOwn = ownU64 !== undefined && walkU64[hexId] === ownU64;
+          if (isOwn || walk < minWalk) {
+            minWalk = walk;
+            tiedHexIds.length = 0;
+            tiedHexIds.push(hexId);
+            if (isOwn) break;
+          } else if (walk === minWalk) {
+            tiedHexIds.push(hexId);
+          }
+        }
+        if (tiedHexIds.length === 0) continue;
+        if (tiedHexIds.length > 1) hadTies = true;
+
+        // Edges arrive in ascending H3 order, so < keeps the lowest H3 index.
+        let bestHexId = tiedHexIds[0]!;
+        if (
+          tiedHexIds.length > 1 &&
+          cyclesSnapshot &&
+          cyclesU64 &&
+          stop < cyclesSnapshot.header.numStations
+        ) {
+          const tiedU64ToWalkId = new Map<bigint, number>();
+          for (const id of tiedHexIds) tiedU64ToWalkId.set(walkU64[id]!, id);
+          let bestCycle = Infinity;
+          for (
+            let i = cyclesSnapshot.stationEdgeOffsets[stop]!;
+            i < cyclesSnapshot.stationEdgeOffsets[stop + 1]!;
+            i++
+          ) {
+            const cycleHexId = cyclesSnapshot.edgeHexIds[i]!;
+            if (cycleHexId >= cyclesU64.length) continue;
+            const matchedWalkId = tiedU64ToWalkId.get(cyclesU64[cycleHexId]!);
+            if (matchedWalkId === undefined) continue;
+            const cycle = cyclesSnapshot.edgeWalkMins[i]!;
+            if (cycle < bestCycle) {
+              bestCycle = cycle;
+              bestHexId = matchedWalkId;
+            }
+          }
+        }
+        const coords: readonly [number, number] = [
+          walkLatLngs[2 * bestHexId + 1]!,
+          walkLatLngs[2 * bestHexId]!,
+        ];
+        this.stopCoords[stop] = coords;
+        if (rawName) this.stopCoordsByName.set(rawName, coords);
+        entries.push({
+          walkHexId: bestHexId,
+          stop,
+          name: stopName,
+          normalMins: minWalk,
+        });
+      }
+      this.canonicalRailEntries = entries;
+      this.hasTiedCanonicalRailStations = hadTies;
+      this.canonicalRailByWalkId = buildCanonicalRailByWalkId(
+        entries,
+        walkCount,
+        this.stopIdStrings,
+        this.walkSpeed,
+      );
+      // Map platform stops (e.g. "Bank (Northern)") back to their entrance coords.
+      for (let stop = walks.header.numStations; stop < count; stop++) {
+        const name = this.stopNames[stop];
+        if (!name) continue;
+        const coords = this.lookupBaseStopCoords(name);
+        if (coords) {
+          this.stopCoords[stop] = coords;
+          this.stopCoordsByName.set(name, coords);
+        }
       }
     }
   }
@@ -1047,10 +1532,11 @@ export class WasmEngine {
     }
     this.router.load_drives!(drives.bytes);
     this.nearestDrive = shareNearestStations(drives.snapshot);
+    this.isochroneIndices.clear();
   }
 
   public stopName(stop: number): string | undefined {
-    return this.stopNames.get(stop);
+    return this.stopNames[stop];
   }
 
   public extractTransitNetwork(
@@ -1069,7 +1555,7 @@ export class WasmEngine {
     if (!baseName) return undefined;
     const baseStop = this.stops.get(baseName);
     if (baseStop !== undefined) {
-      const coords = this.stopCoords.get(baseStop);
+      const coords = this.stopCoords[baseStop];
       if (coords) return coords;
     }
     return this.stopCoordsByName.get(baseName);
@@ -1080,7 +1566,7 @@ export class WasmEngine {
     stopName: string,
   ): readonly [number, number] | undefined {
     if (stopId !== undefined) {
-      const byId = this.stopCoords.get(stopId);
+      const byId = this.stopCoords[stopId];
       if (byId) return byId;
     }
     return (
@@ -1139,6 +1625,20 @@ export class WasmEngine {
       return {};
     }
     const { routeStops } = this.timetable;
+    const cutoff = this.routeStopsStationCutoff;
+    const shift = this.routeStopsPlatformShift;
+    let queryFrom = from;
+    let queryTo = to;
+    if (shift > 0) {
+      if (
+        (from >= cutoff && from < cutoff + shift) ||
+        (to >= cutoff && to < cutoff + shift)
+      ) {
+        return {};
+      }
+      if (from >= cutoff + shift) queryFrom = from - shift;
+      if (to >= cutoff + shift) queryTo = to - shift;
+    }
     const departure = leg.departure_mins;
     const trip =
       departure === undefined
@@ -1146,21 +1646,27 @@ export class WasmEngine {
         : findTripStops(
             routeStops,
             route,
-            from,
-            to,
+            queryFrom,
+            queryTo,
             departure,
             departure + leg.duration_mins,
             windowMask,
           );
     const passed: readonly PassedStop[] | undefined =
       trip ??
-      findViaStops(routeStops, route, from, to)?.map((stop) => ({ stop }));
+      findViaStops(routeStops, route, queryFrom, queryTo)?.map((stop) => ({
+        stop,
+      }));
     if (!passed) return {};
     const named = passed
-      .map(({ stop, departureMins }) => ({
-        name: this.stopNames.get(stop) ?? "",
-        departureMins,
-      }))
+      .map(({ stop, departureMins }) => {
+        const mappedStop =
+          shift > 0 && stop >= cutoff ? stop + shift : stop;
+        return {
+          name: this.stopNames[mappedStop] ?? "",
+          departureMins,
+        };
+      })
       // National Rail trains call at an arrival and a departure stop in turn,
       // so keep the second for its departure time.
       .filter(({ name }, index, stops) => name !== stops[index + 1]?.name);
@@ -1186,12 +1692,6 @@ export class WasmEngine {
     return filterWays(mode ?? DEFAULT_ACCESS_MODE, (way) => isReady[way]);
   }
 
-  /** Return an area's nearest station by a way that people may use. */
-  private nearestBy(way: "cycle" | "drive", mode: AccessMode, h3Index: string) {
-    const nearest = way === "cycle" ? this.nearestCycle : this.nearestDrive;
-    return hasWay(mode, way) ? nearest?.get(h3Index) : undefined;
-  }
-
   private getCellTable(accessMode: AccessMode): AccessCellTable {
     if (accessMode === "walk") return this.walkTable;
     const existing = this.cellTables.get(accessMode);
@@ -1204,20 +1704,54 @@ export class WasmEngine {
     const raw = this.router.hex_h3_indices_for_access(
       accessModeCode(accessMode),
     );
-    const indices = Array.from(raw, (value) => formatH3Index(BigInt(value)));
-    const table = buildAccessCellTable(indices, this.walkTable);
+    const u64 =
+      raw instanceof BigUint64Array
+        ? raw
+        : BigUint64Array.from(raw, (value) => BigInt(value));
+    const table = buildAccessCellTable(
+      { u64, sorted: isStrictlyAscending(u64) },
+      undefined,
+      this.walkTable,
+    );
     this.cellTables.set(accessMode, table);
     if (this.cellTables.size > MAX_KEPT_CELL_TABLES) {
-      this.cellTables.delete(this.cellTables.keys().next().value!);
+      const evicted = this.cellTables.keys().next().value!;
+      this.cellTables.delete(evicted);
+      this.isochroneIndices.delete(evicted);
     }
     return table;
+  }
+
+  private getIsochroneIndex(
+    accessMode: AccessMode,
+    table: AccessCellTable,
+  ): IsochroneTableIndex {
+    const cached = this.isochroneIndices.get(accessMode);
+    if (cached) return cached;
+    const isWalk = table === this.walkTable;
+    const index: IsochroneTableIndex = {
+      walkIdx: isWalk ? null : buildIndexMap(table.h3, this.walkTable.h3),
+      rentIdx:
+        isWalk && this.walkRentIdx
+          ? this.walkRentIdx
+          : buildIndexMap(table.h3, this.rentsH3),
+      crimeIdx: this.crime ? buildIndexMap(table.h3, this.crimeH3) : null,
+      cycleIdx: this.nearestCycle
+        ? buildIndexMap(table.h3, this.nearestCycle.h3)
+        : null,
+      driveIdx: this.nearestDrive
+        ? buildIndexMap(table.h3, this.nearestDrive.h3)
+        : null,
+    };
+    this.isochroneIndices.set(accessMode, index);
+    return index;
   }
 
   private resolveTargets(pin: PinInput): readonly Target[] {
     const hub = OFFICE_HUBS.find((h) => h.id === pin.hubId);
     if (hub) {
       const stop = this.stops.get(hub.timetableStation);
-      const name = stop === undefined ? undefined : this.router.stop_name(stop);
+      const name = stop === undefined ? undefined : this.stopNames[stop];
       if (stop === undefined || !name) {
         throw new Error(
           `No station in the snapshot for ${pin.label}. Choose a supported hub or drop a pin inside a mapped cell.`,
@@ -1227,7 +1761,7 @@ export class WasmEngine {
         {
           ...pin,
           stop,
-          snappedStationId: String(stop),
+          snappedStationId: this.stopIdStrings[stop]!,
           snappedStationName: name,
           snapWalkMins: pin.officeWalkMins ?? 0,
         },
@@ -1235,18 +1769,32 @@ export class WasmEngine {
     }
 
     const cell = latLngToCell(pin.lat, pin.lng, 9);
-    const walkEdge = this.nearestWalk.get(cell);
-    const railEdge = this.nearestRailWalk.get(cell);
+    const cellU64 = BigInt("0x" + cell);
+    const walkHexId = findH3Index(this.walkTable.h3, cellU64);
+    const walkEdge =
+      walkHexId >= 0 && this.nearestWalkStop[walkHexId] !== NO_STOP
+        ? {
+            stop: this.nearestWalkStop[walkHexId]!,
+            mins: this.nearestWalkMins[walkHexId]!,
+          }
+        : undefined;
+    const railEdge =
+      walkHexId >= 0 && this.nearestRailWalkStop[walkHexId] !== NO_STOP
+        ? {
+            stop: this.nearestRailWalkStop[walkHexId]!,
+            mins: this.nearestRailWalkMins[walkHexId]!,
+          }
+        : undefined;
     const targets: Target[] = [];
     const pushTarget = (edge: { stop: number; mins: number } | undefined) => {
       // Max Time to Station is for home. Keep dropped workplaces within 30 minutes.
       if (!edge || edge.mins > DEFAULT_MAX_ACCESS_MINS) return;
-      const name = this.router.stop_name(edge.stop);
+      const name = this.stopNames[edge.stop];
       if (!name) return;
       targets.push({
         ...pin,
         stop: edge.stop,
-        snappedStationId: String(edge.stop),
+        snappedStationId: this.stopIdStrings[edge.stop]!,
         snappedStationName: name,
         snapWalkMins: edge.mins,
       });
@@ -1257,7 +1805,9 @@ export class WasmEngine {
     pushTarget(railEdge);
     // Try every station in the pin's own area too, because a quiet neighbour,
     // such as a river pier, can have the shortest walk.
-    for (const { id, mins } of this.canonicalRailStationsByHex.get(cell) ?? []) {
+    const canonical =
+      walkHexId >= 0 ? this.canonicalRailByWalkId[walkHexId] : undefined;
+    for (const { id, mins } of canonical ?? []) {
       const stop = Number(id);
       if (stop !== railEdge?.stop) pushTarget({ stop, mins });
     }
@@ -1277,7 +1827,7 @@ export class WasmEngine {
       );
     }
     // Let the engine choose between every stop nearby and count the walk.
-    const stop = this.router.workplace_stop?.(BigInt("0x" + cell));
+    const stop = this.router.workplace_stop?.(cellU64);
     return stop === undefined
       ? targets
       : [
@@ -1326,22 +1876,22 @@ export class WasmEngine {
   }
 
   private housing(h3: string) {
-    const id = this.rentIds.get(h3);
+    const id = findH3String(this.rentsH3, h3);
     const { rents } = this;
     return {
-      medianRentGbp: id === undefined ? 0 : rents.medianRentGbp[id]!,
-      medianRent1BedGbp: id === undefined ? 0 : rents.medianRent1BedGbp[id]!,
-      medianRent2BedGbp: id === undefined ? 0 : rents.medianRent2BedGbp[id]!,
-      medianRent3BedGbp: id === undefined ? 0 : rents.medianRent3BedGbp[id]!,
-      medianPriceKGbp: id === undefined ? 0 : rents.medianPriceKGbp[id]!,
+      medianRentGbp: id < 0 ? 0 : rents.medianRentGbp[id]!,
+      medianRent1BedGbp: id < 0 ? 0 : rents.medianRent1BedGbp[id]!,
+      medianRent2BedGbp: id < 0 ? 0 : rents.medianRent2BedGbp[id]!,
+      medianRent3BedGbp: id < 0 ? 0 : rents.medianRent3BedGbp[id]!,
+      medianPriceKGbp: id < 0 ? 0 : rents.medianPriceKGbp[id]!,
     };
   }
 
   private priceSample(
     h3: string,
   ): Pick<HexExplanation, "priceSalesCount" | "lastSoldDays"> {
-    const id = this.rentIds.get(h3);
-    if (id === undefined) return {};
+    const id = findH3String(this.rentsH3, h3);
+    if (id < 0) return {};
     const { rents } = this;
     if (rents.medianPriceKGbp[id]! === 0) return {};
     const priceSalesCount = rents.priceSalesCount[id]!;
@@ -1352,27 +1902,23 @@ export class WasmEngine {
     };
   }
 
-  private crimeCell(h3: string): Pick<HexCommuteCell, "crimeRatePer1k"> {
-    if (!this.crime) return {};
-    const id = this.crimeIds.get(h3);
-    if (id === undefined) return {};
-    const residentialRateX10 = this.crime.residentialRateX10[id]!;
-    if (residentialRateX10 === 0) return {};
-    return {
-      crimeRatePer1k: residentialRateX10 / 10,
-    };
-  }
-
   /** Collect the crime rates that cells show, for a map drawn without them. */
   public getCrimeRates(): ReadonlyMap<string, number> {
-    return new Map(
-      [...this.crimeIds.keys()].flatMap((h3) => {
-        const { crimeRatePer1k } = this.crimeCell(h3);
-        return crimeRatePer1k === undefined
-          ? []
-          : [[h3, crimeRatePer1k] as const];
-      }),
-    );
+    const rates = new Map<string, number>();
+    if (!this.crime) return rates;
+    const { residentialRateX10 } = this.crime;
+    const crimeToWalk = buildIndexMap(this.crimeH3, this.walkTable.h3);
+    const walkIndices = this.walkTable.indices;
+    const crimeU64 = this.crimeH3.u64;
+    for (let i = 0; i < crimeU64.length; i++) {
+      const rateX10 = residentialRateX10[i]!;
+      if (rateX10 === 0) continue;
+      const walkId = crimeToWalk[i]!;
+      const h3 =
+        walkId >= 0 ? walkIndices[walkId]! : formatH3Index(crimeU64[i]!);
+      rates.set(h3, rateX10 / 10);
+    }
+    return rates;
   }
 
   /** Find the stations near each other, to list them as one place. */
@@ -1384,9 +1930,14 @@ export class WasmEngine {
         nb.stringTable[nb.boroughNameIdx[id]!]!,
       ),
     );
+    const stationsByArea = new Map<string, readonly CanonicalRailStation[]>();
+    for (let walkId = 0; walkId < this.canonicalRailByWalkId.length; walkId++) {
+      const list = this.canonicalRailByWalkId[walkId];
+      if (list) stationsByArea.set(this.walkTable.indices[walkId]!, list);
+    }
     return findNearStations(
       this.snapshots.walks,
-      this.canonicalRailStationsByHex,
+      stationsByArea,
       new Set(southBank),
     );
   }
@@ -1400,17 +1951,32 @@ export class WasmEngine {
       const coords = this.stopCoordsByName.get(name);
       if (coords) rows.push([name, coords[1], coords[0], 0]);
     }
+    const nbToWalk = buildIndexMap(this.neighbourhoodH3, this.walkTable.h3);
+    const walkLatLngs = this.walkTable.hexLatLngs;
     const places = findAreaPlaces(
       rows,
       nb.hexH3Indices.map((h3Index, id) => {
         const borough = nb.stringTable[nb.boroughNameIdx[id]!];
-        const walk = this.nearestRailWalk.get(h3Index);
-        const station = walk && {
-          name: this.stopNames.get(walk.stop)!,
-          // Choosing another walking speed must not rename an area.
-          mins: walk.normalMins,
-        };
-        return { h3Index, borough, station };
+        const walkId = nbToWalk[id]!;
+        const railStop =
+          walkId >= 0 ? this.nearestRailWalkStop[walkId]! : NO_STOP;
+        const station =
+          railStop !== NO_STOP
+            ? {
+                name: this.stopNames[railStop]!,
+                // Choosing another walking speed must not rename an area.
+                mins: this.nearestRailWalkNormalMins[walkId]!,
+              }
+            : undefined;
+        return walkId >= 0
+          ? {
+              h3Index,
+              borough,
+              station,
+              lat: walkLatLngs[2 * walkId]!,
+              lng: walkLatLngs[2 * walkId + 1]!,
+            }
+          : { h3Index, borough, station };
       }),
     );
     return { names: rows.map(([name]) => name), places };
@@ -1418,8 +1984,8 @@ export class WasmEngine {
 
   private crimeSummary(h3: string): CrimeSummary | undefined {
     if (!this.crime) return undefined;
-    const id = this.crimeIds.get(h3);
-    if (id === undefined) return undefined;
+    const id = findH3String(this.crimeH3, h3);
+    if (id < 0) return undefined;
     const residentialRateX10 = this.crime.residentialRateX10[id]!;
     if (residentialRateX10 === 0) return undefined;
     return {
@@ -1439,8 +2005,8 @@ export class WasmEngine {
 
   private neighbourhoodSummary(h3: string): NeighbourhoodSummary | undefined {
     if (!this.neighbourhood) return undefined;
-    const id = this.neighbourhoodIds.get(h3);
-    if (id === undefined) return undefined;
+    const id = findH3String(this.neighbourhoodH3, h3);
+    if (id < 0) return undefined;
     const nb = this.neighbourhood;
     const boroughRaw = nb.stringTable[nb.boroughNameIdx[id]!];
     const outcodeRaw = nb.stringTable[nb.outcodeIdx[id]!];
@@ -1659,13 +2225,13 @@ export class WasmEngine {
     }
     // The router weighs up driving for one station near the place. With several,
     // compare the best drive with the best of the other ways over all of them.
-    const { indices } = this.getCellTable(accessMode);
+    const { h3 } = this.getCellTable(accessMode);
     const [timeOthers, timeDrive] = [withoutDriving(accessMode), "drive" as const].map((mode) => {
       const lookup = timeBy(mode);
-      const { hexIds } = this.getCellTable(mode);
+      const modeTable = this.getCellTable(mode);
       return (id: number) => {
-        const own = hexIds.get(indices[id]!);
-        return own === undefined
+        const own = findH3Index(modeTable.h3, h3.u64[id]!);
+        return own < 0
           ? { scheduledMins: null, p50Mins: null, p90Mins: null }
           : lookup(own);
       };
@@ -1685,8 +2251,8 @@ export class WasmEngine {
   ): QuickCheckTrips {
     accessMode = this.resolveEffectiveAccessMode(accessMode);
     const table = this.getCellTable(accessMode);
-    const hexId = table.hexIds.get(h3Index);
-    if (hexId === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);
+    const hexId = findH3String(table.h3, h3Index);
+    if (hexId < 0) throw new Error(`Unknown H3 cell: ${h3Index}`);
     const key = `${accessMode}/${maxAccessMins}`;
     const cached =
       this.quickTripCache?.key === key ? this.quickTripCache.lookups : undefined;
@@ -1740,13 +2306,15 @@ export class WasmEngine {
     // driving count only the stations that people can reach without it.
     const mode = withoutDriving(this.resolveEffectiveAccessMode(accessMode));
     const table = this.getCellTable(mode);
-    const hexId = table.hexIds.get(h3Index);
+    const h3U64 = parseH3U64(h3Index);
+    const hexId = h3U64 === undefined ? -1 : findH3Index(table.h3, h3U64);
     const homeStops = new Set<number>();
     const addNear = (way: "walk" | "cycle", speed: WalkSpeed) => {
       const access = this.snapshots[`${way}s`];
-      if (!access || !hasWay(mode, way)) return;
+      if (!access || !hasWay(mode, way) || h3U64 === undefined) return;
       const maxMins = capAccessMins(way, maxAccessMins);
-      const id = access.hexH3Indices.indexOf(h3Index);
+      const id = findH3Index(getH3List(access), h3U64);
+      if (id < 0) return;
       for (let stop = 0; stop < access.header.numStations; stop++) {
         const end = access.stationEdgeOffsets[stop + 1]!;
         for (let i = access.stationEdgeOffsets[stop]!; i < end; i++) {
@@ -1761,7 +2329,7 @@ export class WasmEngine {
     const targets = this.listStops(this.resolveTargets(pin));
     const nearest = Math.min(...targets.map((target) => target.snapWalkMins));
     const needsNoTrain =
-      hexId === undefined ||
+      hexId < 0 ||
       homeStops.size === 0 ||
       this.directWalkMinsFor(hexId, pin, table) <= directWalkCapMins(maxAccessMins) ||
       targets.some(
@@ -1775,61 +2343,13 @@ export class WasmEngine {
     };
   }
 
-  private formatNearestStation(
-    edge: { stop: number; mins: number } | undefined,
-    accessMode: ResolvedAccessMode = "walk",
-  ): NearestStation {
-    if (!edge) return {};
-    const stationName = this.stopNames.get(edge.stop)?.trim();
-    if (!stationName) return {};
-    return {
-      nearestStationId: String(edge.stop),
-      nearestStationName: stationName,
-      nearestStationMins: edge.mins,
-      ...(accessMode !== "walk" && { accessMode }),
-    };
-  }
-
-  private nearestStation(
-    h3Index: string,
-    accessMode: AccessMode,
-    maxAccessMins: number,
-  ): NearestStation {
-    const maxWalkMins = hasWay(accessMode, "walk")
-      ? capAccessMins("walk", maxAccessMins)
-      : -1;
-    const railWalk = this.nearestRailWalk.get(h3Index);
-    const cycle = this.nearestBy("cycle", accessMode, h3Index);
-    const drive = this.nearestBy("drive", accessMode, h3Index);
-    // Prefer rail stations over ubiquitous bus clusters, and walking there to
-    // a ride that takes as long, as router-core does.
-    const near = [
-      ...(railWalk && railWalk.mins <= maxWalkMins ? [railWalk] : []),
-      ...(cycle && cycle.mins <= capAccessMins("cycle", maxAccessMins)
-        ? [cycle]
-        : []),
-    ].sort((a, b) => a.mins - b.mins)[0];
-    // Most people near a station go there without the car, even if they have one.
-    if (near) {
-      return this.formatNearestStation(near, near === cycle ? "cycle" : "walk");
-    }
-    if (drive && drive.mins <= capAccessMins("drive", maxAccessMins)) {
-      return this.formatNearestStation(drive, "drive");
-    }
-
-    // Fall back to bus-inclusive walk edges only when no rail station is within
-    // reach, so genuine bus-only hexes still display their bus stop.
-    const walk = this.nearestWalk.get(h3Index);
-    const validWalk = walk && walk.mins <= maxWalkMins ? walk : undefined;
-    return this.formatNearestStation(validWalk);
-  }
-
   private directWalkMinsFor(
     hexId: number,
     pin: PinInput,
     table: AccessCellTable,
   ): number {
-    const [lat, lng] = table.hexLatLngs[hexId]!;
+    const lat = table.hexLatLngs[2 * hexId]!;
+    const lng = table.hexLatLngs[2 * hexId + 1]!;
     // The office could be on any side of its preset, so go there first.
     return (
       estimateDirectWalkMins(
@@ -1877,7 +2397,18 @@ export class WasmEngine {
       ) {
         throw new Error("Router result does not match the walk table.");
       }
-      return { target, result };
+      // Zero-draw queries have no simulated delays, so p50 and p90 equal
+      // scheduled; share the single scheduled array to avoid keeping 3 copies.
+      const compact: Times =
+        args[3] === 0
+          ? {
+              num_hexes: result.num_hexes,
+              scheduled_mins: result.scheduled_mins,
+              p50_mins: result.scheduled_mins,
+              p90_mins: result.scheduled_mins,
+            }
+          : result;
+      return { target, result: compact };
     });
     const primary = targets[0]!;
     const walkCap = directWalkCapMins(maxAccessMins);
@@ -1983,7 +2514,7 @@ export class WasmEngine {
       accessMode,
     );
     const table = this.getCellTable(accessMode);
-    const lookup = this.horizons(
+    this.horizons(
       targetsA,
       targetsB,
       request.trip,
@@ -1993,48 +2524,276 @@ export class WasmEngine {
       request.maxChanges ?? null,
       this.maskShift(request.includeHighSpeed),
     );
+    const [resultsA, resultsB] = this.cached!.trips[request.trip]!.pins;
+    const idx = this.getIsochroneIndex(accessMode, table);
+    const { walkIdx, rentIdx, crimeIdx, cycleIdx, driveIdx } = idx;
     const walkCap = directWalkCapMins(maxAccessMins);
-    const cells = table.indices.flatMap((h3Index, id) => {
+    const speedKmh = WALK_SPEEDS_KMH[this.walkSpeed];
+    const maxLatDiffA = directWalkMaxLatDiff(pinA, walkCap, speedKmh);
+    const maxLngDiffA = maxLatDiffA * 2.22;
+    const checkLngA = Math.abs(pinA.lat) < 60;
+    const maxLatDiffB = pinB ? directWalkMaxLatDiff(pinB, walkCap, speedKmh) : -1;
+    const maxLngDiffB = maxLatDiffB * 2.22;
+    const checkLngB = pinB !== null && Math.abs(pinB.lat) < 60;
+
+    const useWalk = hasWay(accessMode, "walk");
+    const useCycle =
+      hasWay(accessMode, "cycle") && this.nearestCycle !== undefined;
+    const useDrive =
+      hasWay(accessMode, "drive") && this.nearestDrive !== undefined;
+    const maxWalkMins = useWalk ? capAccessMins("walk", maxAccessMins) : -1;
+    const maxCycleMins = useCycle ? capAccessMins("cycle", maxAccessMins) : -1;
+    const maxDriveMins = useDrive ? capAccessMins("drive", maxAccessMins) : -1;
+
+    const { indices, hexLatLngs } = table;
+    const n = indices.length;
+    const {
+      nearestWalkStop,
+      nearestWalkMins,
+      nearestRailWalkStop,
+      nearestRailWalkMins,
+      stopTrimmedNames,
+      stopIdStrings,
+      canonicalRailByWalkId,
+    } = this;
+    const cycleStop = this.nearestCycle?.stop;
+    const cycleMinsArr = this.nearestCycle?.mins;
+    const driveStop = this.nearestDrive?.stop;
+    const driveMinsArr = this.nearestDrive?.mins;
+    const {
+      medianRentGbp: rentMedian,
+      medianRent1BedGbp: rent1Bed,
+      medianRent2BedGbp: rent2Bed,
+      medianRent3BedGbp: rent3Bed,
+      medianPriceKGbp: rentPrice,
+    } = this.rents;
+    const crimeResRate = this.crime?.residentialRateX10;
+
+    const singleA = resultsA!.length === 1;
+    const a0Snap = resultsA![0]!.target.snapWalkMins;
+    const a0S = resultsA![0]!.result.scheduled_mins;
+    const a0M = resultsA![0]!.result.p50_mins;
+    const a0B = resultsA![0]!.result.p90_mins;
+
+    const singleB = resultsB !== undefined && resultsB.length === 1;
+    const b0Snap = resultsB ? resultsB[0]!.target.snapWalkMins : 0;
+    const b0S = resultsB ? resultsB[0]!.result.scheduled_mins : null;
+    const b0M = resultsB ? resultsB[0]!.result.p50_mins : null;
+    const b0B = resultsB ? resultsB[0]!.result.p90_mins : null;
+
+    const minMulti = (
+      results: readonly TargetTimes[],
+      id: number,
+      field: "scheduled_mins" | "p50_mins" | "p90_mins",
+    ): number | null => {
+      let best: number | null = null;
+      for (let k = 0; k < results.length; k++) {
+        const { target, result } = results[k]!;
+        const v = result[field][id]!;
+        if (v !== 65535) {
+          const total = v + target.snapWalkMins;
+          if (best === null || total < best) best = total;
+        }
+      }
+      return best;
+    };
+
+    const cells: HexCommuteCell[] = [];
+    for (let id = 0; id < n; id++) {
+      const walkId = walkIdx ? walkIdx[id]! : id;
+      const walkStop = walkId >= 0 ? nearestWalkStop[walkId]! : NO_STOP;
+      const walkMinsVal = walkStop !== NO_STOP ? nearestWalkMins[walkId]! : 0;
+      const cId = cycleIdx ? cycleIdx[id]! : -1;
+      const hasCycleEdge = cId >= 0 && cycleStop![cId] !== NO_STOP;
+      const dId = driveIdx ? driveIdx[id]! : -1;
+      const hasDriveEdge = dId >= 0 && driveStop![dId] !== NO_STOP;
+
       // Leave out cells whose only station is a walk beyond both 30 minutes
       // and the chosen limit, so longer walk data never alters the default map.
       if (
-        (this.nearestWalk.get(h3Index)?.mins ?? 0) > walkCap &&
-        !this.nearestBy("cycle", accessMode, h3Index) &&
-        !this.nearestBy("drive", accessMode, h3Index)
+        walkMinsVal > walkCap &&
+        !(useCycle && hasCycleEdge) &&
+        !(useDrive && hasDriveEdge)
       ) {
-        return [];
+        continue;
       }
-      const horizons = lookup(id);
-      let station = this.nearestStation(h3Index, accessMode, maxAccessMins);
+
+      const lat = hexLatLngs[2 * id]!;
+      const lng = hexLatLngs[2 * id + 1]!;
+      const directWalkA = boundedDirectWalkMins(
+        lat,
+        lng,
+        pinA,
+        speedKmh,
+        maxLatDiffA,
+        maxLngDiffA,
+        checkLngA,
+      );
+
+      let schedA: number | null;
+      let p50A: number | null;
+      let p90A: number | null;
+      if (singleA) {
+        const s = a0S[id]!;
+        const m = a0M[id]!;
+        const b = a0B[id]!;
+        schedA = s === 65535 ? null : s + a0Snap;
+        p50A = m === 65535 ? null : m + a0Snap;
+        p90A = b === 65535 ? null : b + a0Snap;
+      } else {
+        schedA = minMulti(resultsA!, id, "scheduled_mins");
+        p50A = minMulti(resultsA!, id, "p50_mins");
+        p90A = minMulti(resultsA!, id, "p90_mins");
+      }
+      if (directWalkA <= walkCap) {
+        schedA = schedA === null ? directWalkA : Math.min(schedA, directWalkA);
+        p50A = p50A === null ? directWalkA : Math.min(p50A, directWalkA);
+        p90A = p90A === null ? directWalkA : Math.min(p90A, directWalkA);
+      }
+
+      let scheduledMins = schedA;
+      let p50Mins = p50A;
+      let p90Mins = p90A;
+      let directWalkB = 0;
+      if (pinB !== null && resultsB) {
+        directWalkB = boundedDirectWalkMins(
+          lat,
+          lng,
+          pinB,
+          speedKmh,
+          maxLatDiffB,
+          maxLngDiffB,
+          checkLngB,
+        );
+        let schedB: number | null;
+        let p50B: number | null;
+        let p90B: number | null;
+        if (singleB) {
+          const s = b0S![id]!;
+          const m = b0M![id]!;
+          const b = b0B![id]!;
+          schedB = s === 65535 ? null : s + b0Snap;
+          p50B = m === 65535 ? null : m + b0Snap;
+          p90B = b === 65535 ? null : b + b0Snap;
+        } else {
+          schedB = minMulti(resultsB, id, "scheduled_mins");
+          p50B = minMulti(resultsB, id, "p50_mins");
+          p90B = minMulti(resultsB, id, "p90_mins");
+        }
+        if (directWalkB <= walkCap) {
+          schedB =
+            schedB === null ? directWalkB : Math.min(schedB, directWalkB);
+          p50B = p50B === null ? directWalkB : Math.min(p50B, directWalkB);
+          p90B = p90B === null ? directWalkB : Math.min(p90B, directWalkB);
+        }
+        scheduledMins =
+          schedA === null || schedB === null ? null : Math.max(schedA, schedB);
+        p50Mins =
+          p50A === null || p50B === null ? null : Math.max(p50A, p50B);
+        p90Mins =
+          p90A === null || p90B === null ? null : Math.max(p90A, p90B);
+      }
+
+      // Select nearest station using the exact priority order of nearestStation:
+      // 1) fastest of (railWalk <= maxWalkMins, cycle <= maxCycleMins), tie -> railWalk
+      // 2) drive <= maxDriveMins
+      // 3) walk (bus-inclusive) <= maxWalkMins
+      const railStop = walkId >= 0 ? nearestRailWalkStop[walkId]! : NO_STOP;
+      const railMins = railStop !== NO_STOP ? nearestRailWalkMins[walkId]! : NO_MINS;
+      const railOk = railStop !== NO_STOP && railMins <= maxWalkMins;
+      const cMins = hasCycleEdge ? cycleMinsArr![cId]! : NO_MINS;
+      const cycleOk = useCycle && hasCycleEdge && cMins <= maxCycleMins;
+
+      let stationStop = NO_STOP;
+      let stationMins = 0;
+      let stationMode: ResolvedAccessMode = "walk";
+      if (railOk || cycleOk) {
+        if (railOk && (!cycleOk || railMins <= cMins)) {
+          stationStop = railStop;
+          stationMins = railMins;
+          stationMode = "walk";
+        } else {
+          stationStop = cycleStop![cId]!;
+          stationMins = cMins;
+          stationMode = "cycle";
+        }
+      } else if (useDrive && hasDriveEdge && driveMinsArr![dId]! <= maxDriveMins) {
+        stationStop = driveStop![dId]!;
+        stationMins = driveMinsArr![dId]!;
+        stationMode = "drive";
+      } else if (walkStop !== NO_STOP && walkMinsVal <= maxWalkMins) {
+        stationStop = walkStop;
+        stationMins = walkMinsVal;
+        stationMode = "walk";
+      }
+
+      let stationName =
+        stationStop !== NO_STOP ? stopTrimmedNames[stationStop] : undefined;
       if (
-        !station.nearestStationId &&
-        this.directWalkMinsFor(id, pinA, table) <= walkCap &&
-        (pinB === null ||
-          this.directWalkMinsFor(id, pinB, table) <= walkCap)
+        !stationName &&
+        directWalkA <= walkCap &&
+        (pinB === null || directWalkB <= walkCap)
       ) {
         // Prefer a rail station (walk or cycle) over a closer bus stop when
         // rescuing direct-walk hexes beyond maxAccessMins.
-        const rail = this.nearestRailWalk.get(h3Index);
-        const drive = this.nearestBy("drive", accessMode, h3Index);
-        const cycle = this.nearestCycle?.get(h3Index);
-        if (rail && rail.mins <= walkCap) {
-          station = this.formatNearestStation(rail);
-        } else if (drive) station = this.formatNearestStation(drive, "drive");
-        else if (cycle) station = this.formatNearestStation(cycle, "cycle");
-        else {
-          station = this.formatNearestStation(this.nearestWalk.get(h3Index));
+        if (railStop !== NO_STOP && railMins <= walkCap) {
+          stationStop = railStop;
+          stationMins = railMins;
+          stationMode = "walk";
+        } else if (useDrive && hasDriveEdge) {
+          stationStop = driveStop![dId]!;
+          stationMins = driveMinsArr![dId]!;
+          stationMode = "drive";
+        } else if (hasCycleEdge) {
+          stationStop = cycleStop![cId]!;
+          stationMins = cMins;
+          stationMode = "cycle";
+        } else if (walkStop !== NO_STOP) {
+          stationStop = walkStop;
+          stationMins = walkMinsVal;
+          stationMode = "walk";
+        } else {
+          stationStop = NO_STOP;
+        }
+        stationName =
+          stationStop !== NO_STOP ? stopTrimmedNames[stationStop] : undefined;
+      }
+
+      const rId = rentIdx[id]!;
+      const crId = crimeIdx ? crimeIdx[id]! : -1;
+      const crimeRateX10 = crId >= 0 ? crimeResRate![crId]! : 0;
+      const canonicalStations =
+        walkId >= 0 ? canonicalRailByWalkId[walkId] : undefined;
+
+      const cell: {
+        -readonly [K in keyof HexCommuteCell]: HexCommuteCell[K];
+      } = {
+        h3Index: indices[id]!,
+        scheduledMins,
+        p50Mins,
+        p90Mins,
+        medianRentGbp: rId >= 0 ? rentMedian[rId]! : 0,
+        medianRent1BedGbp: rId >= 0 ? rent1Bed[rId]! : 0,
+        medianRent2BedGbp: rId >= 0 ? rent2Bed[rId]! : 0,
+        medianRent3BedGbp: rId >= 0 ? rent3Bed[rId]! : 0,
+        medianPriceKGbp: rId >= 0 ? rentPrice[rId]! : 0,
+      };
+      if (crimeRateX10 !== 0) {
+        cell.crimeRatePer1k = crimeRateX10 / 10;
+      }
+      if (stationName) {
+        cell.nearestStationId = stopIdStrings[stationStop]!;
+        cell.nearestStationName = stationName;
+        cell.nearestStationMins = stationMins;
+        if (stationMode !== "walk") {
+          cell.accessMode = stationMode;
         }
       }
-      const canonicalStations = this.canonicalRailStationsByHex.get(h3Index);
-      return {
-        h3Index,
-        ...horizons,
-        ...this.housing(h3Index),
-        ...this.crimeCell(h3Index),
-        ...station,
-        ...(canonicalStations ? { coLocatedStations: canonicalStations } : {}),
-      };
-    });
+      if (canonicalStations) {
+        cell.coLocatedStations = canonicalStations;
+      }
+      cells.push(cell);
+    }
     return {
       requestId: request.requestId,
       mode: request.mode,
@@ -2235,8 +2994,11 @@ export class WasmEngine {
         }
         yield;
         const normal = findRoutes(normalResults, 0, allowed);
-        const { hexIds } = this.getCellTable(allowed);
-        normals.push((id) => normal[hexIds.get(table.indices[id]!)!]);
+        const allowedTable = this.getCellTable(allowed);
+        normals.push((id) => {
+          const own = findH3Index(allowedTable.h3, table.h3.u64[id]!);
+          return own >= 0 ? normal[own] : undefined;
+        });
       }
       const [byCar, others] = normals;
       yield;
@@ -2279,7 +3041,7 @@ export class WasmEngine {
     const { trip, pinA, pinB, maxChanges = null } = request;
     const accessMode = this.resolveEffectiveAccessMode(request.accessMode);
     const maxAccessMins = clampMaxAccessMins(request.maxAccessMins, accessMode);
-    const id = this.getCellTable(accessMode).hexIds.get(h3Index)!;
+    const id = findH3String(this.getCellTable(accessMode).h3, h3Index);
     const shift = this.maskShift(request.includeHighSpeed);
     // Leave out delays, as they take over ten times as long.
     const args = [accessMode, maxAccessMins, maxChanges, shift, 0] as const;
@@ -2355,8 +3117,9 @@ export class WasmEngine {
       const mainPlaces = [namePlace(main.stationName!), findTrain(main)];
       const leftOut = new Set<number>();
       const leaveOut = (isUnwanted: (name: string) => boolean) => {
-        for (const [stop, name] of this.stopNames) {
-          if (isUnwanted(name)) leftOut.add(stop);
+        for (let stop = 0; stop < this.stopNames.length; stop++) {
+          const name = this.stopNames[stop];
+          if (name && isUnwanted(name)) leftOut.add(stop);
         }
       };
       leaveOut((name) => isBusStopName(name) || mainPlaces.includes(namePlace(name)));
@@ -2434,8 +3197,8 @@ export class WasmEngine {
     );
     const walkCap = directWalkCapMins(resolvedMaxAccessMins);
     const table = this.getCellTable(effectiveAccessMode);
-    const id = table.hexIds.get(h3Index);
-    if (id === undefined) throw new Error(`Unknown H3 cell: ${h3Index}`);
+    const id = findH3String(table.h3, h3Index);
+    if (id < 0) throw new Error(`Unknown H3 cell: ${h3Index}`);
     const resolvedTimes = resolveCommuteTimes(times);
     const homebound = isHomebound(trip);
     const maskShift = this.maskShift(includeHighSpeed);
@@ -2445,7 +3208,7 @@ export class WasmEngine {
       shift: number,
       allowed: AccessMode,
     ) => {
-      const ownId = this.getCellTable(allowed).hexIds.get(h3Index)!;
+      const ownId = findH3String(this.getCellTable(allowed).h3, h3Index);
       const args = queryArgs(
         trip,
         target.snapWalkMins,
@@ -2542,7 +3305,13 @@ export class WasmEngine {
                 Uint16Array.from(stops, ({ stop }) => stop),
                 Uint8Array.from(stops, ({ snapWalkMins }) => snapWalkMins),
                 homebound
-                  ? this.getCellTable(rideAccessMode).hexIds.get(h3Index)
+                  ? (() => {
+                      const rideId = findH3String(
+                        this.getCellTable(rideAccessMode).h3,
+                        h3Index,
+                      );
+                      return rideId >= 0 ? rideId : undefined;
+                    })()
                   : undefined,
                 accessModeCode(rideAccessMode),
                 resolvedMaxAccessMins,
@@ -2605,7 +3374,7 @@ export class WasmEngine {
     };
     return {
       id,
-      home: table.hexLatLngs[id]!,
+      home: [table.hexLatLngs[2 * id]!, table.hexLatLngs[2 * id + 1]!] as const,
       effectiveAccessMode,
       resolvedMaxAccessMins,
       resolvedTimes,
