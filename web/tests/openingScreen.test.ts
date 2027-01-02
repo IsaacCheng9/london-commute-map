@@ -396,7 +396,7 @@ describe("opening screen", () => {
     expect(asked()).toEqual(["King's Cross", "Bank", "King's Cross"]);
   });
 
-  it("takes a searched place, then moves on to the station", async () => {
+  it("takes a searched place, then focuses Show the map when options are collapsed", async () => {
     const fetchMock = answer({
       result: { postcode: "SE1 9SG", longitude: -0.0865, latitude: 51.5045 },
     });
@@ -409,9 +409,46 @@ describe("opening screen", () => {
     expect(workplace()).toBe("SE1 9SG");
     // Keep the whole map in view behind the screen.
     expect(flyTo).toHaveBeenCalledExactlyOnceWith(-0.0865, 51.5045, undefined);
-    expect(document.activeElement).toBe(part(".access-ways input"));
+    expect(document.activeElement).toBe(button("Show the map"));
     expect(asked()).toEqual(["King's Cross", "SE1 9SG"]);
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("folds station access and limits behind an optional disclosure", async () => {
+    await startApp();
+    await finishLoading(allFiles);
+    const more = part<HTMLDetailsElement>(".opening-screen__more");
+    expect(more.open).toBe(false);
+    expect(part(".opening-screen__more-summary").textContent).toBe(
+      "Walk \u00b7 up to 60 min \u00b7 1-bed",
+    );
+
+    // Opening the disclosure exposes station access and limit controls live.
+    more.open = true;
+    const ways = [...screen().querySelectorAll<HTMLInputElement>(".access-way input")];
+    expect(ways.map((input) => input.closest(".access-way")!.textContent)).toEqual([
+      "Walk",
+      "Cycle",
+      "Drive",
+    ]);
+    ways[1]!.click();
+    slide("#cutoff-slider", 45);
+    button("2-bed").click();
+    slide("#rent-slider", 1800);
+    expect(part(".opening-screen__more-summary").textContent).toBe(
+      "Walk or cycle \u00b7 up to 45 min \u00b7 2-bed \u00b7 up to \u00a31,800/mo",
+    );
+    expect(more.open).toBe(true);
+
+    // With the disclosure open, choosing a searched place moves focus into it.
+    const fetchMock = answer({
+      result: { postcode: "SE1 9SG", longitude: -0.0865, latitude: 51.5045 },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    type("SE1 9SG");
+    await vi.waitFor(() => expect(part(".search-result__main")).not.toBeNull());
+    part(".search-result__main").click();
+    expect(document.activeElement).toBe(part(".access-ways input"));
   });
 
   it("refuses a place that is off the map", async () => {
