@@ -28,6 +28,7 @@ import { isAspect } from "./areaAspects";
 import { ASPECT_SCALES } from "./aspectScales";
 import {
   FIT_LINE_COLOUR,
+  getHexColourKeys,
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   getHexOutlineColorExpression,
@@ -710,6 +711,9 @@ export class CommuteMapController {
 
   public setOverlayMode(mode: MapOverlayMode): void {
     this.overlayMode = mode;
+    // Tell the areas which figures the colours will read, so that only the
+    // values that change since are sent, before the new colours are set.
+    this.hexShapes.setColourKeys(getHexColourKeys(mode));
     if (!this.mapReady) {
       return;
     }

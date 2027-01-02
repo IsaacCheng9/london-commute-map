@@ -3,7 +3,11 @@ import maplibregl, {
   type GeoJSONSource,
   type Map as MapLibreMap,
 } from "maplibre-gl";
-import { HEX_COLOUR_KEYS, type HexFeatureProperties } from "./hexLayer";
+import {
+  getHexColourKeys,
+  type HexColourKey,
+  type HexFeatureProperties,
+} from "./hexLayer";
 import { HEX_TILE_LAYER, HEX_TILES_PROTOCOL, RING_LENGTH } from "./hexTiles";
 import type { HexTileRequest } from "./hexTileWorker";
 // Build this small worker into the page's own script, to save a download that
@@ -23,6 +27,14 @@ export class HexShapes {
   /** Count the areas whose shapes the map has, as a load can fail. */
   private loaded = 0;
   private shown: ReadonlyMap<string, HexFeatureProperties> = new Map();
+  /**
+   * What the map last received for each area, of the figures its colours
+   * read. The figures no colour reads are left out, which is what 'unchanged'
+   * means below: unchanged among the ones the colours look at.
+   */
+  private sent = new Map<string, Partial<Record<HexColourKey, unknown>>>();
+  /** The figures that the colours on the map read. */
+  private colourKeys: readonly HexColourKey[] = getHexColourKeys("commute");
   private readonly worker = new HexTileWorker();
   /** The numbers of the areas to draw a line round. */
   private outlined: readonly number[] = [];
@@ -56,11 +68,28 @@ export class HexShapes {
           fits ? this.ids.get(h3Index)! : [],
         )
       : [];
-    const before = this.shown;
     this.shown = new Map(hexes.map((hex) => [hex.h3Index, hex]));
     this.loadShapes();
-    this.sendChanges(before);
+    this.sendChanges();
     if (isOutlined || hadLine) void this.drawLine();
+  }
+
+  /**
+   * Say which figures the colours on the map now read. The others are left
+   * out of what is sent, until a colour starts reading one, which sends it
+   * then if the map does not already have the value it should show.
+   */
+  setColourKeys(keys: readonly HexColourKey[]): void {
+    if (
+      keys.length === this.colourKeys.length &&
+      keys.every((key, i) => key === this.colourKeys[i])
+    ) {
+      return;
+    }
+    this.colourKeys = keys;
+    // The map takes no values before it has the source, which is fine: the
+    // next update sends everything it has taken since.
+    if (this.map.getSource(this.sourceId)) this.sendChanges();
   }
 
   /**
@@ -70,7 +99,8 @@ export class HexShapes {
    */
   restore(): void {
     this.loadShapes();
-    this.sendChanges(new Map());
+    this.sent = new Map();
+    this.sendChanges();
     void this.drawLine();
   }
 
@@ -136,21 +166,22 @@ export class HexShapes {
     this.worker.postMessage(request, transfer);
   }
 
-  private sendChanges(before: ReadonlyMap<string, HexFeatureProperties>): void {
+  /** Send the figures the colours read, where the map has not got them yet. */
+  private sendChanges(): void {
     for (const [h3Index, id] of this.ids) {
-      const was = before.get(h3Index);
       const is = this.shown.get(h3Index);
-      // Read each figure once and fill the update in place, as making an array
-      // and then Object.fromEntries per area cost more than the setting did.
-      let update: Record<string, unknown> | undefined;
-      for (const key of HEX_COLOUR_KEYS) {
+      const was = this.sent.get(h3Index);
+      let update: Partial<Record<HexColourKey, unknown>> | undefined;
+      for (const key of this.colourKeys) {
         const next = is?.[key];
-        // Leave a figure that no colour reads any more, as blanking them all
-        // would slow the next change. It is sent again before it is next read.
-        if (was?.[key] !== next && !(is && next === undefined))
+        // Keep a missing figure until the overlay supplies it again.
+        if (is && next === undefined) continue;
+        if ((was?.[key] ?? null) !== (next ?? null))
           (update ??= {})[key] = next ?? null;
       }
       if (!update) continue;
+      // Retain inactive keys without mutating earlier MapLibre updates.
+      this.sent.set(h3Index, Object.assign(was ?? {}, update));
       // Blank old values instead of removing them, because MapLibre drops a
       // zero or false that is set soon after a removal.
       this.map.setFeatureState(

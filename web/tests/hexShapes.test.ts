@@ -7,7 +7,11 @@ import {
 } from "h3-js";
 import maplibregl, { type Map as MapLibreMap } from "maplibre-gl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { HEX_COLOUR_KEYS, type HexFeatureProperties } from "../src/map/hexLayer";
+import {
+  getHexColourKeys,
+  HEX_COLOUR_KEYS,
+  type HexFeatureProperties,
+} from "../src/map/hexLayer";
 import { HexShapes } from "../src/map/hexShapes";
 import type { HexTileRequest } from "../src/map/hexTileWorker";
 
@@ -60,6 +64,7 @@ describe("HexShapes", () => {
   const setFeatureState = vi.fn();
   let values: Map<number, Record<string, unknown>>;
   let shapes: HexShapes;
+  let hasSource: boolean;
   let lost: boolean;
   let tilesLoaded: boolean;
   let onRender: (() => void)[];
@@ -74,9 +79,11 @@ describe("HexShapes", () => {
     );
   const render = () => onRender.splice(0).forEach((listener) => listener());
   const triggerRepaint = vi.fn(render);
+  // The commute colours, which the map starts on, read only these figures.
+  const COLOUR_KEYS = getHexColourKeys("commute");
   const colours = (hex: HexFeatureProperties) =>
-    Object.fromEntries(HEX_COLOUR_KEYS.map((key) => [key, hex[key] ?? null]));
-  const NOTHING = Object.fromEntries(HEX_COLOUR_KEYS.map((key) => [key, null]));
+    Object.fromEntries(COLOUR_KEYS.map((key) => [key, hex[key] ?? null]));
+  const NOTHING = Object.fromEntries(COLOUR_KEYS.map((key) => [key, null]));
 
   beforeEach(async () => {
     // Load the worker afresh, as it keeps every area that it was sent.
@@ -92,12 +99,13 @@ describe("HexShapes", () => {
     setFeatureState.mockImplementation(({ id }, state) => {
       values.set(id, { ...values.get(id), ...state });
     });
+    hasSource = true;
     lost = false;
     tilesLoaded = true;
     onRender = [];
     const getSource = () => {
       if (lost) throw new Error("no style");
-      return { setData };
+      return hasSource ? { setData } : undefined;
     };
     const map = {
       getSource,
@@ -183,31 +191,33 @@ describe("HexShapes", () => {
       crimeRatePer1k: pick([0, 3, 7]),
       aspect: rand() < 0.25 ? undefined : pick([-1, 0, 1]),
     });
-    // The diff as it was written first, kept here to compare the fast one with.
+    // Exercise every key and compare against the original array-based diff.
+    shapes.setColourKeys(HEX_COLOUR_KEYS);
+    const sent = new Map<string, Record<string, unknown>>();
     const oldCalls = (
-      before: ReadonlyMap<string, HexFeatureProperties>,
       now: ReadonlyMap<string, HexFeatureProperties>,
       ids: ReadonlyMap<string, number>,
     ) => {
       const calls: [unknown, unknown][] = [];
       for (const [h3Index, id] of ids) {
-        const was = before.get(h3Index);
+        const was = sent.get(h3Index);
         const is = now.get(h3Index);
         const changed = HEX_COLOUR_KEYS.filter(
           (key) =>
-            was?.[key] !== is?.[key] && !(is && is[key] === undefined),
+            (was?.[key] ?? null) !== (is?.[key] ?? null) &&
+            !(is && is[key] === undefined),
         );
         if (changed.length === 0) continue;
-        calls.push([
-          { source: "areas", sourceLayer: "hexes", id },
-          Object.fromEntries(changed.map((key) => [key, is?.[key] ?? null])),
-        ]);
+        const update = Object.fromEntries(
+          changed.map((key) => [key, is?.[key] ?? null]),
+        );
+        sent.set(h3Index, { ...was, ...update });
+        calls.push([{ source: "areas", sourceLayer: "hexes", id }, update]);
       }
       return calls;
     };
     const pool = gridDisk(A, 4);
     const ids = new Map<string, number>();
-    let before = new Map<string, HexFeatureProperties>();
     const expected: [unknown, unknown][] = [];
     for (let round = 0; round < 40; round++) {
       const hexes = pool
@@ -216,8 +226,7 @@ describe("HexShapes", () => {
       for (const { h3Index } of hexes)
         if (!ids.has(h3Index)) ids.set(h3Index, ids.size);
       const shown = new Map(hexes.map((hex) => [hex.h3Index, hex]));
-      expected.push(...oldCalls(before, shown, ids));
-      before = shown;
+      expected.push(...oldCalls(shown, ids));
       shapes.update(hexes);
     }
     expect(setFeatureState.mock.calls.length).toBeGreaterThan(100); // that the random data moved.
@@ -252,15 +261,171 @@ describe("HexShapes", () => {
     expect(refreshTiles).toHaveBeenCalledTimes(1);
   });
 
+  it("sends late figures only when a colour reads them, and only once", () => {
+    shapes.update([area(A), area(B)]);
+    setFeatureState.mockClear();
+    // The extras that arrive late fill in crime for every area at once.
+    shapes.update([
+      area(A, { crimeRatePer1k: 24 }),
+      area(B, { crimeRatePer1k: 5, fits: false }),
+    ]);
+    // Only the limit goes, not the crime of all the areas, as no colour has it.
+    expect(setFeatureState.mock.calls).toEqual([
+      [{ source: "areas", sourceLayer: "hexes", id: 1 }, { fits: false }],
+    ]);
+    // The crime goes when the colours start reading it, and not again after.
+    setFeatureState.mockClear();
+    shapes.setColourKeys(getHexColourKeys("crime"));
+    expect(setFeatureState.mock.calls.map(([, state]) => state)).toEqual([
+      { crimeRatePer1k: 24 },
+      { crimeRatePer1k: 5 },
+    ]);
+    setFeatureState.mockClear();
+    shapes.setColourKeys(getHexColourKeys("commute"));
+    shapes.setColourKeys(getHexColourKeys("crime"));
+    expect(setFeatureState).not.toHaveBeenCalled();
+  });
+
   it("leaves the last aspect alone once no colour reads it", () => {
+    const aspectKeys = getHexColourKeys("air");
+    shapes.setColourKeys(aspectKeys);
     shapes.update([area(A, { aspect: 12 })]);
     setFeatureState.mockClear();
+    shapes.setColourKeys(getHexColourKeys("commute"));
     shapes.update([area(A, { aspect: undefined })]);
     expect(setFeatureState).not.toHaveBeenCalled();
-    // Send it again, as the map cannot say which figure it still has.
-    shapes.update([area(A, { aspect: 12 })]);
-    expect(setFeatureState).toHaveBeenCalledTimes(1);
-    expect(drawn()).toEqual({ [A]: colours(area(A, { aspect: 12 })) });
+    // The map still has 12, so reading the aspect again sends nothing.
+    shapes.setColourKeys(aspectKeys);
+    expect(setFeatureState).not.toHaveBeenCalled();
+    // A figure the map has not got goes as soon as a colour reads it.
+    shapes.update([area(A, { aspect: 20 })]);
+    expect(setFeatureState.mock.calls).toEqual([
+      [{ source: "areas", sourceLayer: "hexes", id: 0 }, { aspect: 20 }],
+    ]);
+  });
+
+  it("defers setColourKeys while the source is absent and sends once it exists", () => {
+    shapes.update([area(A, { crimeRatePer1k: 24 })]);
+    setFeatureState.mockClear();
+    hasSource = false;
+    expect(() =>
+      shapes.setColourKeys(getHexColourKeys("crime")),
+    ).not.toThrow();
+    expect(setFeatureState).not.toHaveBeenCalled();
+
+    hasSource = true;
+    shapes.update([area(A, { crimeRatePer1k: 24 })]);
+    expect(setFeatureState.mock.calls).toEqual([
+      [{ source: "areas", sourceLayer: "hexes", id: 0 }, { crimeRatePer1k: 24 }],
+    ]);
+    expect(drawn()[A]).toEqual({
+      ...colours(area(A)),
+      crimeRatePer1k: 24,
+    });
+  });
+
+  it("sends falsy and sentinel overlay figures (0 and -1) when colours start reading them", () => {
+    shapes.update([
+      area(A, { crimeRatePer1k: 0, totalGbp: -1 }),
+      area(B, { crimeRatePer1k: 0, totalGbp: 0 }),
+    ]);
+    setFeatureState.mockClear();
+
+    shapes.setColourKeys(getHexColourKeys("crime"));
+    expect(setFeatureState.mock.calls.map(([, state]) => state)).toEqual([
+      { crimeRatePer1k: 0 },
+      { crimeRatePer1k: 0 },
+    ]);
+
+    setFeatureState.mockClear();
+    shapes.setColourKeys(getHexColourKeys("total"));
+    expect(setFeatureState.mock.calls.map(([, state]) => state)).toEqual([
+      { totalGbp: -1 },
+      { totalGbp: 0 },
+    ]);
+
+    setFeatureState.mockClear();
+    shapes.setColourKeys(getHexColourKeys("crime"));
+    shapes.setColourKeys(getHexColourKeys("total"));
+    expect(setFeatureState).not.toHaveBeenCalled();
+  });
+
+  it("re-sends a previously visited overlay figure after context restore", () => {
+    shapes.setColourKeys(getHexColourKeys("crime"));
+    shapes.update([area(A, { crimeRatePer1k: 24 })]);
+    shapes.setColourKeys(getHexColourKeys("commute"));
+
+    values.clear();
+    setFeatureState.mockClear();
+    shapes.restore();
+    expect(setFeatureState.mock.calls).toEqual([
+      [
+        { source: "areas", sourceLayer: "hexes", id: 0 },
+        { activeMins: 40, fits: true },
+      ],
+    ]);
+
+    setFeatureState.mockClear();
+    shapes.setColourKeys(getHexColourKeys("crime"));
+    expect(setFeatureState.mock.calls).toEqual([
+      [
+        { source: "areas", sourceLayer: "hexes", id: 0 },
+        { crimeRatePer1k: 24 },
+      ],
+    ]);
+    expect(drawn()[A]).toEqual({
+      activeMins: 40,
+      fits: true,
+      crimeRatePer1k: 24,
+    });
+  });
+
+  it("handles removing an area in commute after crime was sent, then re-adding and switching back", () => {
+    shapes.setColourKeys(getHexColourKeys("crime"));
+    shapes.update([
+      area(A, { crimeRatePer1k: 24 }),
+      area(B, { crimeRatePer1k: 12 }),
+    ]);
+    shapes.setColourKeys(getHexColourKeys("commute"));
+
+    // Remove both areas while in commute mode.
+    shapes.update([]);
+    // Re-add A with a new crime figure while in commute; B stays removed.
+    setFeatureState.mockClear();
+    shapes.update([area(A, { crimeRatePer1k: 31 })]);
+    expect(setFeatureState.mock.calls).toEqual([
+      [
+        { source: "areas", sourceLayer: "hexes", id: 0 },
+        { activeMins: 40, fits: true },
+      ],
+    ]);
+
+    // Switching back to crime updates A and blanks the stale crime on removed B.
+    setFeatureState.mockClear();
+    shapes.setColourKeys(getHexColourKeys("crime"));
+    expect(setFeatureState.mock.calls).toEqual([
+      [
+        { source: "areas", sourceLayer: "hexes", id: 0 },
+        { crimeRatePer1k: 31 },
+      ],
+      [
+        { source: "areas", sourceLayer: "hexes", id: 1 },
+        { crimeRatePer1k: null },
+      ],
+    ]);
+
+    // Re-adding B while in crime sends all three keys, including its crime figure.
+    setFeatureState.mockClear();
+    shapes.update([
+      area(A, { crimeRatePer1k: 31 }),
+      area(B, { crimeRatePer1k: 12 }),
+    ]);
+    expect(setFeatureState.mock.calls).toEqual([
+      [
+        { source: "areas", sourceLayer: "hexes", id: 1 },
+        { activeMins: 40, fits: true, crimeRatePer1k: 12 },
+      ],
+    ]);
   });
 
   it("loads only the areas that are new, after those already there", () => {
