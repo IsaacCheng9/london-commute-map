@@ -140,18 +140,22 @@ export class HexShapes {
     for (const [h3Index, id] of this.ids) {
       const was = before.get(h3Index);
       const is = this.shown.get(h3Index);
-      // Leave a figure that no colour reads any more, as blanking them all
-      // would slow the next change. It is sent again before it is next read.
-      const changed = HEX_COLOUR_KEYS.filter(
-        (key) =>
-          was?.[key] !== is?.[key] && !(is && is[key] === undefined),
-      );
-      if (changed.length === 0) continue;
+      // Read each figure once and fill the update in place, as making an array
+      // and then Object.fromEntries per area cost more than the setting did.
+      let update: Record<string, unknown> | undefined;
+      for (const key of HEX_COLOUR_KEYS) {
+        const next = is?.[key];
+        // Leave a figure that no colour reads any more, as blanking them all
+        // would slow the next change. It is sent again before it is next read.
+        if (was?.[key] !== next && !(is && next === undefined))
+          (update ??= {})[key] = next ?? null;
+      }
+      if (!update) continue;
       // Blank old values instead of removing them, because MapLibre drops a
       // zero or false that is set soon after a removal.
       this.map.setFeatureState(
         { source: this.sourceId, sourceLayer: HEX_TILE_LAYER, id },
-        Object.fromEntries(changed.map((key) => [key, is?.[key] ?? null])),
+        update,
       );
     }
   }

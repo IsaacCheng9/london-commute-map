@@ -164,6 +164,66 @@ describe("HexShapes", () => {
     expect(drawn()[C]).toEqual(colours(area(C)));
   });
 
+  it("sends the same calls as the old per-area diff would, on random figures", () => {
+    // A fixed seed, so a failure here is reproducible.
+    let seed = 0x9e3779b9;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)]!;
+    const figures = () => ({
+      activeMins: pick([-1, 0, 1, 40]),
+      fits: rand() < 0.5,
+      fragilityMins: pick([0, 1, 10]),
+      medianRentGbp: pick([0, 1500, 1501]),
+      totalGbp: pick([-1, 0, 5]),
+      crimeRatePer1k: pick([0, 3, 7]),
+      aspect: rand() < 0.25 ? undefined : pick([-1, 0, 1]),
+    });
+    // The diff as it was written first, kept here to compare the fast one with.
+    const oldCalls = (
+      before: ReadonlyMap<string, HexFeatureProperties>,
+      now: ReadonlyMap<string, HexFeatureProperties>,
+      ids: ReadonlyMap<string, number>,
+    ) => {
+      const calls: [unknown, unknown][] = [];
+      for (const [h3Index, id] of ids) {
+        const was = before.get(h3Index);
+        const is = now.get(h3Index);
+        const changed = HEX_COLOUR_KEYS.filter(
+          (key) =>
+            was?.[key] !== is?.[key] && !(is && is[key] === undefined),
+        );
+        if (changed.length === 0) continue;
+        calls.push([
+          { source: "areas", sourceLayer: "hexes", id },
+          Object.fromEntries(changed.map((key) => [key, is?.[key] ?? null])),
+        ]);
+      }
+      return calls;
+    };
+    const pool = gridDisk(A, 4);
+    const ids = new Map<string, number>();
+    let before = new Map<string, HexFeatureProperties>();
+    const expected: [unknown, unknown][] = [];
+    for (let round = 0; round < 40; round++) {
+      const hexes = pool
+        .filter(() => rand() < 0.7)
+        .map((h3Index) => area(h3Index, figures()));
+      for (const { h3Index } of hexes)
+        if (!ids.has(h3Index)) ids.set(h3Index, ids.size);
+      const shown = new Map(hexes.map((hex) => [hex.h3Index, hex]));
+      expected.push(...oldCalls(before, shown, ids));
+      before = shown;
+      shapes.update(hexes);
+    }
+    expect(setFeatureState.mock.calls.length).toBeGreaterThan(100); // that the random data moved.
+    expect(setFeatureState.mock.calls).toEqual(expected);
+  });
+
   it("sends only the values that changed, and no shapes", () => {
     shapes.update([area(A), area(B)]);
     refreshTiles.mockClear();
