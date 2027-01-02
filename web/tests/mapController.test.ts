@@ -19,12 +19,22 @@ const mockState = vi.hoisted(() => {
   const onceListeners = new Map<string, Array<(event: unknown) => void>>();
   const onListeners = new Map<string, (event: unknown) => void>();
   const layerListeners = new Map<string, (event: unknown) => void>();
+  const addedSources = new Set<string>();
   const addedLayers: Array<Record<string, unknown>> = [];
   const layersAbove = new Map<unknown, string>();
   const sourceData = new Map<string, unknown[]>();
   const featureStates: unknown[] = [];
+  const paintProps: Array<readonly [string, string, unknown]> = [];
   const filters = new Map<string, unknown>();
   const layoutProps: Array<readonly [string, string, unknown]> = [];
+  const setFeatureState = vi.fn((_target: unknown, state: unknown) => {
+    featureStates.push(state);
+  });
+  const setPaintProperty = vi.fn(
+    (layerId: string, name: string, value: unknown) => {
+      paintProps.push([layerId, name, value]);
+    },
+  );
   let renderedFeaturesByLayer = new Map<string, Array<Record<string, unknown>>>();
   let mountAttributionMode: "immediate" | "deferred" = "immediate";
   const resize = vi.fn();
@@ -56,11 +66,15 @@ const mockState = vi.hoisted(() => {
     onceListeners,
     onListeners,
     layerListeners,
+    addedSources,
     addedLayers,
     layersAbove,
     sourceData,
     layoutProps,
     featureStates,
+    paintProps,
+    setFeatureState,
+    setPaintProperty,
     filters,
     getRenderedFeatures: (layers?: readonly string[]) => {
       if (!layers) return [];
@@ -147,12 +161,15 @@ vi.mock("maplibre-gl", () => ({
         }
       }
 
-      addSource() {}
+      addSource(id: string) {
+        mockState.addedSources.add(id);
+      }
       addLayer(layer: Record<string, unknown>, beforeId?: string) {
         mockState.addedLayers.push(layer);
         if (beforeId) mockState.layersAbove.set(layer.id, beforeId);
       }
       getSource(id: string) {
+        if (!mockState.addedSources.has(id)) return undefined;
         return {
           setData: (data: unknown) => {
             const list = mockState.sourceData.get(id) ?? [];
@@ -164,13 +181,11 @@ vi.mock("maplibre-gl", () => ({
       isSourceLoaded = () => true;
       refreshTiles() {}
       triggerRepaint() {}
-      setFeatureState(_target: unknown, state: unknown) {
-        mockState.featureStates.push(state);
-      }
+      setFeatureState = mockState.setFeatureState;
       setFilter(layerId: string, filter: unknown) {
         mockState.filters.set(layerId, filter);
       }
-      setPaintProperty() {}
+      setPaintProperty = mockState.setPaintProperty;
       setLayoutProperty(layerId: string, name: string, value: unknown) {
         mockState.layoutProps.push([layerId, name, value]);
       }
@@ -252,9 +267,14 @@ describe("CommuteMapController attribution and scale controls", () => {
     mockState.onListeners.clear();
     mockState.layerListeners.clear();
     mockState.clearRenderedFeatures();
+    mockState.addedSources.clear();
     mockState.addedLayers.length = 0;
     mockState.layersAbove.clear();
     mockState.sourceData.clear();
+    mockState.featureStates.length = 0;
+    mockState.paintProps.length = 0;
+    mockState.setFeatureState.mockClear();
+    mockState.setPaintProperty.mockClear();
     mockState.layoutProps.length = 0;
     mockState.setMountAttributionMode("immediate");
     container = document.createElement("div");
@@ -806,6 +826,51 @@ describe("CommuteMapController attribution and scale controls", () => {
     fireOnce("style.load");
     expect(mockState.featureStates).toEqual([
       expect.objectContaining({ activeMins: 42 }),
+    ]);
+    controller.dispose();
+  });
+
+  it("sends the new overlay figure before changing the layer paint properties", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    fireOnce("style.load");
+    showHex(controller, { crimeRatePer1k: 42 });
+    mockState.featureStates.length = 0;
+    mockState.paintProps.length = 0;
+    mockState.setFeatureState.mockClear();
+    mockState.setPaintProperty.mockClear();
+
+    controller.setOverlayMode("crime");
+
+    expect(mockState.featureStates).toEqual([{ crimeRatePer1k: 42 }]);
+    expect(mockState.paintProps.map(([layer, prop]) => [layer, prop])).toEqual([
+      ["commute-hexes-fill", "fill-color"],
+      ["commute-hexes-fill", "fill-opacity"],
+    ]);
+    expect(
+      mockState.setFeatureState.mock.invocationCallOrder[0],
+    ).toBeLessThan(mockState.setPaintProperty.mock.invocationCallOrder[0]!);
+    controller.dispose();
+  });
+
+  it("defers sending overlay figures set before style.load until setHexData after style.load", () => {
+    const controller = new CommuteMapController(container, undefined, {
+      onHexClick: vi.fn(),
+      onPinDropped: vi.fn(),
+    });
+    controller.setOverlayMode("crime");
+    expect(mockState.featureStates).toEqual([]);
+    expect(mockState.setPaintProperty).not.toHaveBeenCalled();
+
+    fireOnce("style.load");
+    expect(mockState.featureStates).toEqual([]);
+    expect(mockState.setPaintProperty).not.toHaveBeenCalled();
+
+    showHex(controller, { crimeRatePer1k: 42 });
+    expect(mockState.featureStates).toEqual([
+      { activeMins: 42, fits: true, crimeRatePer1k: 42 },
     ]);
     controller.dispose();
   });

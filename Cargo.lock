@@ -144,6 +144,7 @@ dependencies = [
 name = "router-wasm"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "router-core",
  "serde",
  "serde-wasm-bindgen",

@@ -324,10 +324,12 @@ describe("application routing and map interactions", () => {
   it("says what the colours mean, and which kind of day they allow for", async () => {
     const day = el('select[aria-label="Kind of day"]') as HTMLSelectElement;
     const keys = el(".map-key .legend-keys");
+    const info = () => el(".map-key .figure-info").getAttribute("aria-description");
     const count = el(".reach-stat__value");
     expect(el(".map-key__title").textContent).toBe("Time to King's Cross");
     expect(day.selectedOptions[0]!.textContent).toBe("on a bad day");
-    expect(keys.textContent).toContain("9 in 10 journeys are quicker.");
+    expect(info()).toContain("9 in 10 journeys are quicker.");
+    expect(keys.textContent).not.toContain("9 in 10 journeys are quicker.");
     // The area takes 34 minutes with no delays, and 55 on a bad day.
     const cutoff = el("#cutoff-slider") as HTMLInputElement;
     moveSlider(cutoff, 45);
@@ -341,23 +343,23 @@ describe("application routing and map interactions", () => {
     expect(day.selectedOptions[0]!.textContent).toBe("with no delays");
     // The map keeps its old colours until the new times arrive.
     expect(keys.textContent).toMatch(/Updating\u2026$/);
-    expect(keys.textContent).not.toContain("timetable");
+    expect(info()).not.toContain("timetable");
     await route();
     expect(count.textContent).toBe("1");
-    expect(keys.textContent).toContain("Times come from the timetable.");
+    expect(info()).toContain("Times come from the timetable.");
     expect(keys.textContent).not.toContain("Updating");
     day.value = "p50";
     day.dispatchEvent(new Event("change", { bubbles: true }));
     expect(window.location.search).toBe("?mode=p50&cutoff=45");
     await route();
-    expect(keys.textContent).toContain("Half of journeys are quicker.");
+    expect(info()).toContain("Half of journeys are quicker.");
     chooseTrip("evening");
     expect(keys.textContent).toMatch(/Updating\u2026$/);
     await route();
     // The day is about times, so leave it out when the colours are not.
     el('[data-overlay-mode="rent"]').click();
     expect(day.hidden).toBe(true);
-    expect(keys.textContent).not.toContain("journeys");
+    expect(info()).not.toContain("journeys");
   });
 
   it("says how to see an area's details until someone has", async () => {
@@ -530,14 +532,11 @@ describe("application routing and map interactions", () => {
       }),
     );
     expect(features()[0]?.h3Index).toBe(h3Index);
-    expect(el(".control-panel__subtitle").textContent).toContain(
-      "Door-to-door commute times",
-    );
+    expect(document.querySelector(".control-panel__subtitle")).toBeNull();
+    expect(el(".header-meta-row").hidden).toBe(true);
     expect(el(".map-pin__label").textContent).toBe("King's Cross");
     expect(workplaceBox("B")).toBeNull();
-    expect(el(".legend-keys").textContent).toBe(
-      "No route in time9 in 10 journeys are quicker.",
-    );
+    expect(el(".legend-keys").textContent).toBe("No route in time");
     const expected = document.createElement("span");
     expected.style.backgroundColor = UNREACHABLE_FILL.color;
     expected.style.opacity = String(UNREACHABLE_FILL.opacity);
@@ -546,11 +545,8 @@ describe("application routing and map interactions", () => {
     expect(swatch.opacity).toBe(expected.style.opacity);
     const rent = el("#rent-slider") as HTMLInputElement;
     for (const [value, legend] of [
-      [
-        1900,
-        "No route in timeFits9 in 10 journeys are quicker.",
-      ],
-      [4000, "No route in time9 in 10 journeys are quicker."],
+      [1900, "No route in timeFits"],
+      [4000, "No route in time"],
     ] as const) {
       moveSlider(rent, value);
       expect(el(".legend-keys").textContent).toBe(legend);
@@ -609,7 +605,8 @@ describe("application routing and map interactions", () => {
     clickMap();
     const { payload } = next("COMPUTE_ISOCHRONE");
     expect(payload.pinA).toMatchObject({ lat: 51.47, lng: -0.454 });
-    expect(features()).toHaveLength(0);
+    // Keep old areas drawn while loading rather than blanking in an extra pass.
+    expect(features()).toHaveLength(1);
     expect(workplaceBox()!.value).toBe("Pinned location (51.470, -0.454)");
     // The old details wait, marked as out of date, and go if it fails.
     expect(el("#inspector-card").hidden).toBe(false);
@@ -619,6 +616,7 @@ describe("application routing and map interactions", () => {
       requestId: payload.requestId,
       message: "Outside coverage",
     });
+    expect(features()).toHaveLength(0);
     expect(el("#inspector-card").hidden).toBe(true);
     expect(el('[role="alert"]').textContent).toBe("Outside coverage");
     expect(el(".reach-stat__value").textContent).toBe("\u2014");
@@ -641,6 +639,131 @@ describe("application routing and map interactions", () => {
     expect(el(".pill--status").hidden).toBe(true);
     expect(el(".pill--status").textContent).toBe("");
     expect(workplaceBox()!.value).toBe("Liverpool Street");
+  });
+
+  it("updates areas once on workplace change without a blanking pass", async () => {
+    expect(features()).toHaveLength(1);
+    drawn.length = 0;
+
+    chooseOffice("Bank");
+    // Keep old areas drawn while the new isochrone computes, but ignore clicks.
+    expect(drawn).toHaveLength(0);
+    clickMap();
+    expect(requests.filter(({ type }) => type === "EXPLAIN_HEX")).toHaveLength(
+      0,
+    );
+
+    await route();
+    expect(drawn).toHaveLength(1);
+    expect(features()).toHaveLength(1);
+  });
+
+  it("ignores stale hex clicks while loading without collapsing Top areas or sheets", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => matchWidth(query, 1100));
+    const shortlistToggle = el(".shortlist-toggle");
+    const shortlistDrawer = el("#shortlist-drawer");
+
+    shortlistToggle.click();
+    expect(shortlistDrawer.hidden).toBe(false);
+    expect(shortlistToggle.getAttribute("aria-expanded")).toBe("true");
+
+    chooseOffice("Bank");
+    expect(features()).toHaveLength(1);
+
+    // Clicking a stale hex while loading must not trigger makeWayForDetails.
+    clickMap();
+    expect(shortlistDrawer.hidden).toBe(false);
+    expect(shortlistToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(requests.filter(({ type }) => type === "EXPLAIN_HEX")).toHaveLength(
+      0,
+    );
+
+    // Open the mobile filter sheet while loading and verify stale clicks leave it open.
+    const mobileToggle = el(".control-panel__mobile-toggle");
+    mobileToggle.click();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+    clickMap();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(true);
+
+    // Once the search finishes, clicking a hex closes the sheet and explains the area.
+    await route();
+    clickMap();
+    expect(
+      el("#control-panel").classList.contains("control-panel--expanded"),
+    ).toBe(false);
+    expect(requests.filter(({ type }) => type === "EXPLAIN_HEX")).toHaveLength(
+      1,
+    );
+  });
+
+  it("hides hover tooltips on new search and ignores stale hex hover while loading", async () => {
+    const tooltip = el(".map-tooltip");
+    const props = {
+      h3Index,
+      bestStationName: "Barking",
+      walkMins: 6,
+      accessMode: "walk" as const,
+      activeMins: 28,
+      medianRentGbp: 1850,
+      medianPriceKGbp: 450,
+    };
+
+    hover({ x: 100, y: 200 }, props);
+    expect(tooltip.hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("pointer");
+
+    // Starting a new search hides the open tooltip and resets the cursor.
+    chooseOffice("Bank");
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    // Moving over stale hexes while loading must not show a stale tooltip or pointer.
+    hover({ x: 120, y: 220 }, props);
+    expect(tooltip.hidden).toBe(true);
+    expect(document.body.style.cursor).toBe("");
+
+    // Hover resumes once the new areas finish loading.
+    await route();
+    hover({ x: 120, y: 220 }, props);
+    expect(tooltip.hidden).toBe(false);
+    expect(document.body.style.cursor).toBe("pointer");
+  });
+
+  it("clears stale areas when a workplace search fails or finds no areas", async () => {
+    expect(features()).toHaveLength(1);
+    drawn.length = 0;
+
+    chooseOffice("Bank");
+    const failed = next("COMPUTE_ISOCHRONE");
+    expect(drawn).toHaveLength(0);
+    await reply({
+      type: "ERROR",
+      requestId: failed.payload.requestId,
+      message: "Worker error",
+    });
+    expect(drawn).toHaveLength(1);
+    expect(features()).toHaveLength(0);
+
+    // Recover with valid areas, then clear when a search returns empty cells.
+    chooseOffice("Liverpool Street");
+    await route();
+    expect(features()).toHaveLength(1);
+    drawn.length = 0;
+
+    chooseOffice("Victoria");
+    const empty = next("COMPUTE_ISOCHRONE");
+    expect(drawn).toHaveLength(0);
+    const result = engine.computeIsochrone(empty.payload);
+    await reply({
+      type: "ISOCHRONE_RESULT",
+      payload: { ...result, cells: [] },
+    });
+    expect(drawn).toHaveLength(1);
+    expect(features()).toHaveLength(0);
   });
 
   it("shows weekday trips home and offers no Saturday trip", async () => {
@@ -1022,7 +1145,7 @@ describe("application routing and map interactions", () => {
     expect(computeReq.payload.pinB?.hubId).toBeUndefined();
 
     // The second workplace is in view, so More options does not count it.
-    const more = el("#control-panel .fold");
+    const more = el("#control-panel .fold--group");
     expect(more.hasAttribute("open")).toBe(false);
     expect(more.contains(workplaceBox("B"))).toBe(false);
     expect(more.querySelector(".fold__value")!.textContent).toBe("");
@@ -1119,10 +1242,18 @@ describe("application routing and map interactions", () => {
     expect(scheduledMins).not.toBe(p90Mins);
     expect(activeMins).toBe(scheduledMins);
 
-    // Those areas are out of date, so the next change starts with none.
+    // Those areas are out of date, so the next change is not silent and clears
+    // the map if it fails too.
     el(".horizon-pill:nth-child(2)").click();
-    expect(features()).toHaveLength(0);
+    const retry = next("COMPUTE_ISOCHRONE");
     expect(el("#control-panel").textContent).toContain("Updating");
+    expect(el(".reach-stat__value").textContent).toBe("\u2014");
+    await reply({
+      type: "ERROR",
+      requestId: retry.payload.requestId,
+      message: "Routing failed",
+    });
+    expect(features()).toHaveLength(0);
   });
 
   it("clears an unmapped URL hex after routing so it is not re-serialized", async () => {
@@ -1153,13 +1284,13 @@ describe("application routing and map interactions", () => {
     const sectionTitles = [
       ...document.querySelectorAll(".panel-section__title"),
     ].map((node) => node.textContent);
-    expect(sectionTitles.slice(0, 5)).toEqual([
+    expect(sectionTitles.slice(0, 4)).toEqual([
       "Where you work",
       "When you travel",
       "Your limits",
-      "What matters to you?",
       "Current Home",
     ]);
+    expect(el(".what-matters h2").textContent).toBe("What matters to you?");
     expect(sectionTitles).not.toContain("Office Hub & Pins");
     expect(workplaceBox()!.value).toBe("King's Cross");
     // Ways to change it wait until the box is in use.
@@ -2071,9 +2202,8 @@ describe("application routing and map interactions", () => {
       pinA: { hubId: "kings_cross" },
       pinB: null,
     });
-    expect(el(".control-panel__subtitle").textContent).toBe(
-      "Door-to-door commute times, including bad days",
-    );
+    expect(document.querySelector(".control-panel__subtitle")).toBeNull();
+    expect(el(".header-meta-row").hidden).toBe(false);
     expect(el(".map-notice")).toBeNull();
     expect(el(".pill--status").hidden).toBe(false);
     expect(el(".pill--status").textContent).toBe("Updating...");
@@ -2100,9 +2230,7 @@ describe("application routing and map interactions", () => {
         )[0]!
         .getAttribute("aria-pressed"),
     ).toBe("true");
-    expect(el(".control-panel__subtitle").textContent).toBe(
-      "Door-to-door commute times, including bad days",
-    );
+    expect(el(".header-meta-row").hidden).toBe(true);
     expect(el(".status-pills").hidden).toBe(true);
     expect(el(".map-notice")).toBeNull();
     expect(el(".pill--status").hidden).toBe(true);
@@ -2180,7 +2308,7 @@ describe("application routing and map interactions", () => {
 
   it("sets the walking speed before each search that needs it", async () => {
     const menu = el("#walk-speed-select") as HTMLSelectElement;
-    const changed = () => el(".fold__value").textContent;
+    const changed = () => el(".fold--group .fold__value").textContent;
     expect(menu.disabled).toBe(true);
     chooseOffice("Bank");
     await route("wasm");
@@ -2221,11 +2349,18 @@ describe("application routing and map interactions", () => {
     const walks = () => [
       ...document.querySelectorAll<HTMLSelectElement>('[id^="office-walk-"]'),
     ];
+    const walkLinks = () => [
+      ...document.querySelectorAll<HTMLButtonElement>(".office-walk-add"),
+    ];
     const choose = (index: number, mins: string) => {
       walks()[index]!.value = mins;
       walks()[index]!.dispatchEvent(new Event("change", { bubbles: true }));
     };
+    expect(walks()).toHaveLength(0);
+    expect(walkLinks()).toHaveLength(1);
+    walkLinks()[0]!.click();
     expect(walks()).toHaveLength(1);
+    expect(document.activeElement).toBe(walks()[0]);
     // Start each choice with its number, so typing one finds it.
     expect([...walks()[0]!.options].slice(0, 3).map(({ text }) => text)).toEqual([
       "Not added",
@@ -2252,6 +2387,8 @@ describe("application routing and map interactions", () => {
 
     chooseOffice("Canary Wharf", "B");
     await route();
+    expect(walkLinks()).toHaveLength(1);
+    walkLinks()[0]!.click();
     choose(1, "12");
     await route();
     expect(window.location.search).toBe("?aw=6&couple=1&bw=12");
@@ -2264,9 +2401,13 @@ describe("application routing and map interactions", () => {
     chooseOffice("Bank");
     await route();
     expect(window.location.search).toBe("?a=bank_monument&couple=1&bw=12");
-    expect(walks().map(({ value }) => value)).toEqual(["0", "12"]);
+    expect(walks().map(({ id, value }) => [id, value])).toEqual([
+      ["office-walk-B", "12"],
+    ]);
+    expect(walkLinks()).toHaveLength(1);
 
-    // A place on the map has its own walk, so it needs no menu.
+    // A place on the map has its own walk, so it needs no menu or link.
+    walkLinks()[0]!.click();
     choose(0, "6");
     await route();
     pickOnMap();
@@ -2275,12 +2416,47 @@ describe("application routing and map interactions", () => {
       "officeWalkMins",
     );
     expect(walks().map(({ id }) => id)).toEqual(["office-walk-B"]);
+    expect(walkLinks()).toHaveLength(0);
     expect(window.location.search).not.toContain("aw=");
 
     el(".header-action-btn--reset").click();
     await route();
     expect(window.location.search).toBe("");
-    expect(walks().map(({ value }) => value)).toEqual(["0"]);
+    expect(walks()).toHaveLength(0);
+    expect(walkLinks()).toHaveLength(1);
+
+    // Returning a non-zero walk back to 0 collapses cleanly.
+    walkLinks()[0]!.click();
+    choose(0, "6");
+    await route();
+    expect(walks()).toHaveLength(1);
+    choose(0, "0");
+    await route();
+    expect(walks()).toHaveLength(0);
+    expect(walkLinks()).toHaveLength(1);
+
+    // Opening at 0 then clicking Reset collapses the walk menu back behind the link.
+    chooseOffice("Canary Wharf", "B");
+    await route();
+    walkLinks()[0]!.click();
+    expect(walks().map(({ id, value }) => [id, value])).toEqual([
+      ["office-walk-A", "0"],
+    ]);
+    el(".header-action-btn--reset").click();
+    await route();
+    expect(walks()).toHaveLength(0);
+    expect(walkLinks()).toHaveLength(1);
+
+    // Switching Workplace A from King's Cross to Bank and back keeps walk tucked away.
+    walkLinks()[0]!.click();
+    expect(walks()).toHaveLength(1);
+    chooseOffice("Bank");
+    await route();
+    expect(walks()).toHaveLength(0);
+    chooseOffice("King's Cross");
+    await route();
+    expect(walks()).toHaveLength(0);
+    expect(walkLinks()).toHaveLength(1);
   });
 
   it("re-disables Reset when couple mode is toggled off after picking a non-default Workplace B", async () => {
@@ -11011,7 +11187,7 @@ describe("what the map lacks or makes up", () => {
   it("says nothing about buses that no one asked for", async () => {
     await start("?buses=0", { hasBuses: true });
     await route("wasm");
-    expect([news(), key()]).toEqual([[], "9 in 10 journeys are quicker."]);
+    expect([news(), key()]).toEqual([[], "No homes or station nearby"]);
     await reply({ type: "BUSES_READY", available: false });
     expect(notices()).toEqual([]);
   });
@@ -11040,7 +11216,7 @@ describe("what the map lacks or makes up", () => {
     expect(notices()).toEqual(["Buses didn't loadTry again"]);
     expect([news(), key()]).toEqual([
       ["Buses didn't load"],
-      "9 in 10 journeys are quicker.",
+      "No homes or station nearby",
     ]);
   });
 

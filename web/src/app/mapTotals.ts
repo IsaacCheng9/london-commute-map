@@ -30,7 +30,7 @@ export interface MapTotalsNeeds {
   readonly workerClient: Pick<RouterWorkerClient, "areaTravel">;
   readonly mapController: Pick<
     CommuteMapController,
-    "setHexData" | "setOverlayMode"
+    "setHexData" | "setHexInteractionDisabled" | "setOverlayMode"
   >;
   readonly areExtrasLoading: () => boolean;
   readonly isListOpen: () => boolean;
@@ -63,6 +63,7 @@ export function createMapTotals({
   let areaTotals: ReadonlyMap<string, number> | null = null;
   let totalsDrawn = false;
   let drawnMode = state.mode;
+  let drawnAspect: string | undefined;
   let lacksFigures = false;
   let hasOutside = false;
   let isOutlined = false;
@@ -223,6 +224,10 @@ export function createMapTotals({
     window.clearTimeout(oldTotalsTimer);
     oldTotalsTimer = undefined;
     const { areaFigures, overlayMode, schoolKey } = state;
+    const resolvedSchoolKey = findSchoolKey(
+      areaFigures?.schoolWalkMins,
+      schoolKey,
+    );
     const hexes = buildHexProperties(awaitsExtras() ? [] : state.cells, {
       mode: state.mode,
       maxCutoffMins: state.maxCutoffMins,
@@ -238,17 +243,44 @@ export function createMapTotals({
           ? readAspect(areaFigures, overlayMode, schoolKey)
           : undefined,
       // Name the kind that the figures are for, which can be the closest one.
-      schoolKey: findSchoolKey(areaFigures?.schoolWalkMins, schoolKey),
+      schoolKey: resolvedSchoolKey,
     });
-    lacksFigures = hexes.some(
-      ({ aspect, activeMins }) => aspect === -1 && activeMins >= 0,
-    );
-    hasOutside = hexes.some(({ fits, activeMins }) => !fits && activeMins >= 0);
-    // The line is busy round the many areas that fit the usual limits.
-    isOutlined = hasChangedLimits(state) && hexes.some(({ fits }) => fits);
-    totalsDrawn = areaTotals !== null;
-    drawnMode = state.mode;
-    mapController.setHexData(hexes, isOutlined);
+    const activeAspect = isAspect(overlayMode)
+      ? overlayMode === "schools"
+        ? `${overlayMode}:${resolvedSchoolKey ?? schoolKey}`
+        : overlayMode
+      : undefined;
+    const aspectChanged =
+      activeAspect !== undefined && activeAspect !== drawnAspect;
+    // Keep the previous areas on the map while a new search is in flight
+    // instead of blanking every area only to repaint it a moment later.
+    // Safe because every in-flight search ends by setting loading to false
+    // and calling refreshVisualLayers again, which replaces the areas or
+    // clears them on failure and empty results; awaitsExtras and switching
+    // to a different aspect overlay still clear immediately so stale figures
+    // are not painted under a new scale.
+    if (
+      hexes.length > 0 ||
+      !state.loading ||
+      awaitsExtras() ||
+      aspectChanged
+    ) {
+      lacksFigures = hexes.some(
+        ({ aspect, activeMins }) => aspect === -1 && activeMins >= 0,
+      );
+      hasOutside = hexes.some(
+        ({ fits, activeMins }) => !fits && activeMins >= 0,
+      );
+      // The line is busy round the many areas that fit the usual limits.
+      isOutlined = hasChangedLimits(state) && hexes.some(({ fits }) => fits);
+      totalsDrawn = areaTotals !== null;
+      drawnMode = state.mode;
+      drawnAspect = hexes.length > 0 ? activeAspect : undefined;
+      mapController.setHexInteractionDisabled(false);
+      mapController.setHexData(hexes, isOutlined);
+    } else {
+      mapController.setHexInteractionDisabled(true);
+    }
     updateChart({ ...state, hexes });
     refreshLimits();
     refreshControlPanel();

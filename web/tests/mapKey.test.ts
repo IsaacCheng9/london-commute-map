@@ -187,14 +187,16 @@ it("offers the kinds of school that the data has", () => {
   expect(root.querySelector('[aria-label="Minimum rating"]')).toBeNull();
 });
 
+const COMMUTE_NOTE_P90 = `${notes.commute} 9 in 10 journeys are quicker.`;
+
 it.each([
-  [{}, "Time to King's Cross", notes.commute],
-  [{ trip: "evening" }, "Time home from King's Cross", notes.commute],
-  [{ coupleMode: true }, "Longer of your two commutes", notes.commute],
+  [{}, "Time to King's Cross", COMMUTE_NOTE_P90],
+  [{ trip: "evening" }, "Time home from King's Cross", COMMUTE_NOTE_P90],
+  [{ coupleMode: true }, "Longer of your two commutes", COMMUTE_NOTE_P90],
   [
     { coupleMode: true, trip: "evening" },
     "Longer of your two commutes home",
-    notes.commute,
+    COMMUTE_NOTE_P90,
   ],
   [{ overlayMode: "rent" }, "1-bed rent a month", notes.rent],
   [
@@ -239,7 +241,7 @@ it.each([
     expect(info.getAttribute("aria-label")).toBe(`Explain ${title}`);
     expect(info.getAttribute("aria-description")).toBe(note);
     // The day is about times, so leave it out when the colours are not.
-    expect(el(DAY).hidden).toBe(note !== notes.commute);
+    expect(el(DAY).hidden).toBe(note !== COMMUTE_NOTE_P90);
   },
 );
 
@@ -364,7 +366,10 @@ it("says it is updating until the map shows the new one", () => {
   expect(day.value).toBe("scheduled");
   expect(text(".legend-keys")).toMatch(/Updating\u2026$/);
   show({ mode: "scheduled" });
-  expect(text(".legend-keys")).toMatch(/Times come from the timetable\.$/);
+  expect(text(".legend-keys")).not.toContain("Updating");
+  expect(el(".figure-info").getAttribute("aria-description")).toContain(
+    "Times come from the timetable.",
+  );
 });
 
 it("changes the kind of day from the menu", () => {
@@ -441,7 +446,7 @@ it("keeps an open explanation, and focus, through a refresh", async () => {
   await new Promise((resolve) => setTimeout(resolve));
   expect(document.activeElement).toBe(button);
   expect(document.querySelector('[role="tooltip"]')!.textContent).toBe(
-    notes.commute,
+    COMMUTE_NOTE_P90,
   );
 });
 
@@ -546,10 +551,10 @@ it("says that times may change until the buses are in them", () => {
   show({ ...adding, loading: true });
   expect(words()).toBe("Updating\u2026");
   show({ ...adding, includeBuses: false });
-  expect(words()).toBe("9 in 10 journeys are quicker.");
+  expect(words()).toBe("No homes or station nearby");
   // An open area says so itself, so don't repeat it.
   show({ ...adding, selectedHexId: "a" });
   expect(words()).toBe("Updating\u2026");
   show({ busTimes: "failed" });
-  expect(words()).toBe("9 in 10 journeys are quicker.");
+  expect(words()).toBe("No homes or station nearby");
 });

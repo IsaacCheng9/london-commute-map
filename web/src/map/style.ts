@@ -85,18 +85,8 @@ export function buildProtomapsStyle(pmtilesUrl: string): StyleSpecification {
         id: "background",
         type: "background",
         paint: {
+          // The archive leaves the earth layer out, so this paints its colour.
           "background-color": "#f4f2ec",
-        },
-      },
-      {
-        id: "earth",
-        type: "fill",
-        source: "protomaps",
-        "source-layer": "earth",
-        // Skip the cliff lines and island label points in this layer.
-        filter: ["==", "$type", "Polygon"],
-        paint: {
-          "fill-color": "#f4f2ec",
         },
       },
       {
