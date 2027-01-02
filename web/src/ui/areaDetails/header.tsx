@@ -1,4 +1,4 @@
-/** Name the area, with buttons to compare it, close it or call it home. */
+/** Name the area, with its fit badge and buttons to compare, close or set home. */
 import type { ReactNode } from "react";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { isHomebound } from "../../worker/types";
@@ -6,7 +6,8 @@ import { isBusStop, NAME_LOADING, nameStop } from "../areaName";
 import { classNames } from "../classNames";
 import { formatHomeZone } from "../monthlyCost";
 import { ShareButton, useShare } from "../shareButton";
-import { getAreaNames, isShownWalkOnly } from "./figures";
+import { describeLimits, type LimitSummary } from "./answerText";
+import { getAreaNames, isShownWalkOnly, type AreaCosts } from "./figures";
 import { LOADING } from "./fold";
 import type { AreaActions } from "./panel";
 
@@ -17,7 +18,39 @@ export interface CompareState {
   readonly max: number;
 }
 
-function Heading({ view }: { readonly view: AreaDetailsView }) {
+function FitBadge({ limits }: { readonly limits: LimitSummary | null }) {
+  if (!limits?.badge) return null;
+  const mark =
+    limits.isMissed === false
+      ? "\u2713 "
+      : limits.isMissed === true
+        ? "\u2717 "
+        : "";
+  const isShownInBody =
+    limits.isMissed === true || limits.isAddingBuses === true;
+  return (
+    <span
+      className={classNames(
+        "verdict-badge",
+        limits.isMissed === false && "is-met",
+        limits.isMissed === true && "is-missed",
+        limits.isAddingBuses && "is-pending",
+      )}
+      title={limits.text}
+    >
+      <span aria-hidden="true">{`${mark}${limits.badge}`}</span>
+      {!isShownInBody && <span className="sr-only">{limits.text}</span>}
+    </span>
+  );
+}
+
+function Heading({
+  view,
+  limits,
+}: {
+  readonly view: AreaDetailsView;
+  readonly limits: LimitSummary | null;
+}) {
   const { areaName, details, trip } = view;
   const { bestStationName, walkMins, accessMode = "walk" } = details;
   if (details.loading) {
@@ -45,7 +78,10 @@ function Heading({ view }: { readonly view: AreaDetailsView }) {
     : `${accessMode} ${homebound ? `home${from}` : `to ${to}`}`;
   return (
     <div className="inspector-card__heading">
-      <h2 className="inspector-card__title">{title}</h2>
+      <div className="inspector-card__title-row">
+        <h2 className="inspector-card__title">{title}</h2>
+        <FitBadge limits={limits} />
+      </div>
       <div className="inspector-card__meta">
         {names.length > 0 && (
           <span className="inspector-card__area">{names.join(" \u00b7 ")}</span>
@@ -94,10 +130,12 @@ export function CompareButton({
 
 export function Header({
   view,
+  costs,
   actions,
   children,
 }: {
   readonly view: AreaDetailsView;
+  readonly costs: AreaCosts;
   readonly actions: AreaActions;
   /** Another button, beside the one that closes the details. */
   readonly children: ReactNode;
@@ -106,9 +144,10 @@ export function Header({
   // An area that is only walked from can be far from any station.
   const name = view.areaName ?? getAreaNames(view)[0] ?? "This area";
   const sharing = useShare(actions.onShare);
+  const limits = describeLimits(view, costs);
   return (
     <header className="inspector-card__header">
-      <Heading view={view} />
+      <Heading view={view} limits={limits} />
       <div className="inspector-card__actions">
         <CompareButton
           compare={view.compare}

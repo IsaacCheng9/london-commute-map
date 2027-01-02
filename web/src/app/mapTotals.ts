@@ -186,12 +186,14 @@ export function createMapTotals({
   }
 
   /**
-   * Price travel for every area, but only while a limit, the map colours, Top
-   * areas or its ranking needs it. Return undefined if it does not, or if the
-   * settings change before the answer arrives.
+   * Price travel for every area, but only while a limit, open area details in
+   * total-budget mode, the map colours, Top areas or its ranking needs it.
+   * Return undefined if it does not, or if the settings change before the
+   * answer arrives.
    */
   async function loadAreaTravel(): Promise<AreaTravel | undefined> {
     const needed =
+      (state.isTotalBudget && state.selectedHexId !== null) ||
       state.areaLimits.maxTotal !== undefined ||
       state.overlayMode === "total" ||
       isListOpen() ||

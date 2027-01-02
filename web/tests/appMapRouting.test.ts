@@ -133,7 +133,8 @@ describe("application routing and map interactions", () => {
       requestId: q.requestId,
       explanation: engine.explainHex(q.h3Index, q.mode, q.trip, q.pinA, q.pinB),
     });
-    expect(el(".area-answer__commute").textContent).toContain("min to");
+    expect(el(".area-answer__commute").textContent).toContain("min");
+    expect(el(".verdict-badge")).toBeNull();
     expect(el(".area-answer__limits")).toBeNull();
     expect(el(".inspector-listings")).toBeNull();
     el(".inspector-card__compare").click();

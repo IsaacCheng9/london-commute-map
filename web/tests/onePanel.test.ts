@@ -1245,7 +1245,8 @@ it.each([
 const card = () => el("#inspector-card");
 const isOld = () => card().classList.contains("inspector-card--old");
 const isBusy = () => card().getAttribute("aria-busy") === "true";
-const answer = () => el(".area-answer").textContent;
+const answer = () =>
+  `${el(".area-answer").textContent} ${el(".area-answer__commute .verdict-tile__value").getAttribute("title") ?? ""}`;
 /** Send the answers that were held back, from the last to the first. */
 async function sendAnswers(): Promise<void> {
   for (const send of held.splice(0).reverse()) send();

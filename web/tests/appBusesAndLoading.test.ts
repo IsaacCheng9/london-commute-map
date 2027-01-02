@@ -1008,7 +1008,11 @@ describe("progressive loading and BUSES_READY refresh", () => {
 describe("what the map lacks or makes up", () => {
   const ADDING = "Adding buses\u2026 times may change";
   const key = () => el(".legend-keys").lastChild!.textContent;
-  const limits = () => el(".area-answer__limits").textContent;
+  const limits = () =>
+    (
+      document.querySelector(".area-answer__limits") ??
+      document.querySelector(".verdict-badge .sr-only")
+    )?.textContent;
   const notices = () =>
     [...document.querySelectorAll(".map-notice")].map((e) => e.textContent);
   /** Read what a screen reader hears, apart from live TfL status. */

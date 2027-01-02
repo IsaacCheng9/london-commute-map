@@ -876,8 +876,8 @@ describe("area limits in the app", () => {
       drawn.at(-1)!.find((f) => f.h3Index === hex)!.totalGbp;
     const shownTotal = () =>
       Number(
-        el(".area-answer__cost")
-          .textContent!.match(/\u00a3([\d,]+) a month/)![1]!
+        el(".verdict-tile__total")
+          .textContent!.match(/\u00a3([\d,]+) total/)![1]!
           .replace(",", ""),
       );
     expect(drawnTotal()).toBe(totalsFor(5, "1bed").get(hex));
@@ -1406,13 +1406,17 @@ describe("area limits in the app", () => {
   it("checks an open area against a total cost limit once it is priced", async () => {
     const hex = engine.getStationHex("clapham_junction")!;
     await start(`?hex=${hex}`);
-    const limits = () => el(".area-answer__limits").textContent;
+    const limits = () =>
+      (
+        document.querySelector(".area-answer__limits") ??
+        document.querySelector(".verdict-badge .sr-only")
+      )?.textContent;
     expect(limits()).toMatch(/^Within your /);
     const late: WorkerResponse[] = [];
     held = late;
     limitTotal(1750);
     await settle();
-    expect(limits()).toBe("\u00a0");
+    expect(limits()).toBeUndefined();
     held = null;
     late.forEach(receive);
     await settle();
@@ -1430,6 +1434,11 @@ describe("area limits in the app", () => {
   ])("still checks an area's other limits when %s", async (_, served, canPrice) => {
     const hex = engine.getStationHex("clapham_junction")!;
     await start(`?maxTotal=2000&sort=total&hex=${hex}`, served, canPrice);
-    expect(el(".area-answer__limits").textContent).toMatch(/^Within your /);
+    expect(
+      (
+        document.querySelector(".area-answer__limits") ??
+        document.querySelector(".verdict-badge .sr-only")
+      )?.textContent,
+    ).toMatch(/^Within your /);
   });
 });

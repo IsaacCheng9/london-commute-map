@@ -81,7 +81,7 @@ export function Card({
   return (
     <>
       {view.steps && <StepButtons steps={view.steps} onStep={actions.onStep} />}
-      <Header view={view} actions={actions}>
+      <Header view={view} costs={costs} actions={actions}>
         <ExpandButton isExpanded={isExpanded} onToggle={onToggleExpanded} />
       </Header>
       <div className="inspector-card__body">

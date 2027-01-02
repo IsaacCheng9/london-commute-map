@@ -58,6 +58,8 @@ beforeEach(() => {
     maxCutoffMins: 90,
     loading: false,
     overlayMode: "commute",
+    isTotalBudget: false,
+    selectedHexId: null,
     areaTravel: undefined,
     areaFigures: engine.getAreaFigures(),
     areaLimits: {},
@@ -246,4 +248,16 @@ it("clears stale areas when switching to a different aspect overlay while loadin
   totals.refreshVisualLayers();
   expect(setHexData).toHaveBeenCalledTimes(1);
   expect(setHexData).toHaveBeenLastCalledWith([], false);
+});
+
+it("prices area travel for uncapped total-budget mode only while an area is selected", async () => {
+  change({ isTotalBudget: true, areaLimits: {}, selectedHexId: null });
+  await totals.refreshTotals();
+  expect(areaTravel).not.toHaveBeenCalled();
+  expect(totals.areaTotals).toBeNull();
+
+  change({ selectedHexId: cells[0]!.h3Index });
+  await totals.refreshTotals();
+  expect(areaTravel).toHaveBeenCalledTimes(1);
+  expect(totals.areaTotals?.size).toBeGreaterThan(0);
 });
