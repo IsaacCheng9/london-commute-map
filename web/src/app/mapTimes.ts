@@ -3,7 +3,7 @@ import type { CommuteMapController } from "../map/mapController";
 import type { LocationSearch } from "../ui/search/locationSearch";
 import { areBusesComing } from "../state/appState";
 import { buildLocalPlaces } from "../ui/search/places";
-import { chooseAccess, hasWay } from "../worker/types";
+import { chooseAccess, hasWay, type HexCommuteCell } from "../worker/types";
 import {
   SupersededRequestError,
   type RouterWorkerClient,
@@ -74,6 +74,43 @@ export type MapTimes = Omit<
   "recomputeIsochrone"
 >;
 
+/** Return whether two cell lists carry identical station metadata for search. */
+function hasSameStationCells(
+  prev: readonly HexCommuteCell[],
+  next: readonly HexCommuteCell[],
+): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < next.length; i++) {
+    const a = prev[i]!;
+    const b = next[i]!;
+    if (
+      a.h3Index !== b.h3Index ||
+      a.nearestStationId !== b.nearestStationId ||
+      a.nearestStationName !== b.nearestStationName ||
+      a.nearestStationMins !== b.nearestStationMins ||
+      a.bestStationId !== b.bestStationId ||
+      a.bestStationName !== b.bestStationName ||
+      a.walkMins !== b.walkMins
+    ) {
+      return false;
+    }
+    const aCo = a.coLocatedStations;
+    const bCo = b.coLocatedStations;
+    if (aCo !== bCo) {
+      if (!aCo || !bCo || aCo.length !== bCo.length) return false;
+      for (let j = 0; j < aCo.length; j++) {
+        const sA = aCo[j]!;
+        const sB = bCo[j]!;
+        if (sA.id !== sB.id || sA.name !== sB.name || sA.mins !== sB.mins) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 export function createMapTimes({
   setState,
   isRoutingReady,
@@ -91,6 +128,8 @@ export function createMapTimes({
   let isochroneRevision = 0;
   let isochroneInFlight = false;
   let hasValidIsochrone = false;
+  let hasLocalPlaces = false;
+  let lastLocalPlacesCells: readonly HexCommuteCell[] = [];
 
   async function recomputeIsochrone(options?: RecomputeOptions): Promise<void> {
     if (!isRoutingReady()) {
@@ -161,9 +200,19 @@ export function createMapTimes({
       if (explanationStale) {
         areaDetails.hideOldDetails();
       }
-      updateSearchContext({
-        localPlaces: buildLocalPlaces(result.cells),
-      });
+      if (
+        !hasLocalPlaces ||
+        !hasSameStationCells(lastLocalPlacesCells, result.cells)
+      ) {
+        hasLocalPlaces = true;
+        lastLocalPlacesCells = result.cells;
+        updateSearchContext({
+          localPlaces: buildLocalPlaces(result.cells),
+        });
+      } else {
+        // Point to the latest cells array so the previous snapshot can be GC'd.
+        lastLocalPlacesCells = result.cells;
+      }
 
       if (!areBusesComing(state)) {
         comparedAreas.pruneUnmatchedComparedHexes();
