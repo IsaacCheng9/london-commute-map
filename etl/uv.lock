@@ -140,7 +140,7 @@ wheels = [
 
 [[package]]
 name = "commute-etl"
-version = "0.186.2"
+version = "0.186.3"
 source = { editable = "." }
 dependencies = [
     { name = "boto3" },
