@@ -36,9 +36,9 @@ export const HUB_LINES: Readonly<Record<string, readonly HubLineDot[]>> = {
     hubLine("Central", "mode-tag--tube-central"),
   ],
   mayfair: [
-    hubLine("Jubilee", "mode-tag--tube-jubilee"),
+    hubLine("Central", "mode-tag--tube-central"),
     hubLine("Victoria", "mode-tag--tube-victoria"),
-    hubLine("Elizabeth", "mode-tag--elizabeth"),
+    hubLine("Bakerloo", "mode-tag--tube-bakerloo"),
   ],
   canary_wharf: [
     hubLine("Jubilee", "mode-tag--tube-jubilee"),
@@ -59,7 +59,7 @@ export const HUB_LINES: Readonly<Record<string, readonly HubLineDot[]>> = {
 
 /** Return the signature serving transit lines for a preset office hub ID. */
 export function getHubLines(hubId: string): readonly HubLineDot[] {
-  return HUB_LINES[hubId] ?? [];
+  return Object.hasOwn(HUB_LINES, hubId) ? HUB_LINES[hubId]! : [];
 }
 
 /** Format a readable hover tooltip listing a hub and its serving lines. */

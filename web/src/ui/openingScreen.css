@@ -142,13 +142,14 @@ body:has(.opening-screen[open]) .maplibregl-ctrl-bottom-right {
     border-color 140ms ease;
 }
 
-.opening-screen__more-toggle:hover .opening-screen__more-cue {
-  border-color: var(--accent-primary);
+.opening-screen__more[open] .opening-screen__more-cue {
+  background: #e2eeee;
+  border-color: rgba(11, 110, 110, 0.3);
 }
 
-.opening-screen__more[open] .opening-screen__more-cue {
-  background: var(--accent-primary-soft);
-  border-color: rgba(11, 110, 110, 0.3);
+.opening-screen__more-toggle:hover .opening-screen__more-cue {
+  background: var(--bg-card);
+  border-color: var(--accent-primary);
 }
 
 .opening-screen__more-cue-done,

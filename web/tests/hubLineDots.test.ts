@@ -40,7 +40,14 @@ describe("hubLines data", () => {
       );
     }
 
+    expect(getHubLines("mayfair").map((dot) => dot.name)).toEqual([
+      "Central",
+      "Victoria",
+      "Bakerloo",
+    ]);
     expect(getHubLines("unknown_hub")).toEqual([]);
+    expect(getHubLines("toString")).toEqual([]);
+    expect(getHubLines("constructor")).toEqual([]);
     expect(formatHubLinesTitle("Unknown", [])).toBeUndefined();
   });
 
@@ -168,5 +175,21 @@ describe("opening screen hub dots and limits summary", () => {
     expect(
       dialog.querySelector(".opening-screen__more-cue-done")?.textContent,
     ).toBe("Done");
+
+    const openingScreenCss = await readStylesCss("src/ui/openingScreen.css");
+    expect(openingScreenCss).toMatch(
+      /\.opening-screen__more-cue-done,\s*\.opening-screen__more\[open\]\s+\.opening-screen__more-cue-edit\s*\{[^}]*display:\s*none;/,
+    );
+    expect(openingScreenCss).toMatch(
+      /\.opening-screen__more\[open\]\s+\.opening-screen__more-cue-done\s*\{[^}]*display:\s*inline;/,
+    );
+    const openCueIdx = openingScreenCss.indexOf(
+      ".opening-screen__more[open] .opening-screen__more-cue",
+    );
+    const hoverCueIdx = openingScreenCss.indexOf(
+      ".opening-screen__more-toggle:hover .opening-screen__more-cue",
+    );
+    expect(openCueIdx).toBeGreaterThan(-1);
+    expect(hoverCueIdx).toBeGreaterThan(openCueIdx);
   });
 });
