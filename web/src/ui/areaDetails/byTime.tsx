@@ -9,10 +9,8 @@ const TALLEST_BAR_PX = 56;
 
 export function TimeChart({
   bars,
-  note,
 }: {
   readonly bars: readonly TimeBar[];
-  readonly note: string;
 }) {
   return (
     <div className="inspector-section inspector-disclosure__text">
@@ -32,7 +30,6 @@ export function TimeChart({
           </li>
         ))}
       </ol>
-      <span>{note}</span>
     </div>
   );
 }
@@ -47,7 +44,9 @@ export function getByTimeSection(view: AreaDetailsView): Section | null {
   ) {
     return null;
   }
-  if (details.loading || !commuteByTime) return loadingSection(key, title);
+  if (details.loading || !commuteByTime) {
+    return loadingSection(key, title, { isSecondary: true });
+  }
   const { line, bars, note } = describeByTime(
     commuteByTime,
     trip,
@@ -57,8 +56,9 @@ export function getByTimeSection(view: AreaDetailsView): Section | null {
   return {
     key,
     title,
+    isSecondary: true,
     line,
-    value: "Scheduled",
-    content: <TimeChart bars={bars} note={note} />,
+    note: `Timetable times, without delays. ${note}`,
+    content: <TimeChart bars={bars} />,
   };
 }

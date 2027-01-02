@@ -977,9 +977,10 @@ describe("HexInspectorCard Residential Crime summary", () => {
       "All crime, including theft: 64.8 per 1,000",
     );
     expect(crimeEl.querySelector(".inspector-crime__caveat")).toBeNull();
+    expect(crimeEl.querySelector(".inspector-crime__busy")).toBeNull();
   });
 
-  it("shows Illustrative period in demo mode, renders highFootfall caveat, and words every rank correctly", () => {
+  it("shows Illustrative period in demo mode, renders a compact Busy area marker, and words every rank correctly", () => {
     const container = document.createElement("aside");
     const card = new HexInspectorCard(container, () => {});
 
@@ -1018,11 +1019,15 @@ describe("HexInspectorCard Residential Crime summary", () => {
         container.querySelector(".inspector-crime__pct")?.textContent,
       ).toBe(expected);
       expect(container.querySelector(".inspector-crime__total")).toBeNull();
+      expect(container.querySelector(".inspector-crime__caveat")).toBeNull();
       expect(
-        container.querySelector(".inspector-crime__caveat")?.textContent,
-      ).toBe(
-        "Busy area: visitors can make this rate look higher",
-      );
+        container.querySelector(".inspector-crime__busy")?.textContent,
+      ).toBe("Busy area");
+      expect(
+        container
+          .querySelector('[data-section="crime"] .fold__info')
+          ?.getAttribute("aria-description"),
+      ).toBe(notes.crime);
     }
   });
 
@@ -1254,7 +1259,12 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       null,
       "wasm",
     );
-    expect(container.querySelector(".inspector-driver__note")?.textContent).toBe(
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+    expect(
+      container
+        .querySelector('[data-section="reliability"] .fold__info')
+        ?.getAttribute("aria-description"),
+    ).toContain(
       "A bad day adds less to the whole journey (7 min) when other departures or routes can absorb one line's delays.",
     );
 
@@ -1284,6 +1294,11 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "wasm",
     );
     expect(container.querySelector(".inspector-driver__note")).toBeNull();
+    expect(
+      container
+        .querySelector('[data-section="reliability"] .fold__info')
+        ?.getAttribute("aria-description"),
+    ).not.toContain("A bad day adds less");
 
     // Direct walk only or null horizons -> suppressed.
     card.render(
@@ -1303,6 +1318,11 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "wasm",
     );
     expect(container.querySelector(".inspector-driver__note")).toBeNull();
+    expect(
+      container
+        .querySelector('[data-section="reliability"] .fold__info')
+        ?.getAttribute("aria-description"),
+    ).not.toContain("A bad day adds less");
 
     card.render(
       makeExplanation({
@@ -1316,6 +1336,11 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "wasm",
     );
     expect(container.querySelector(".inspector-driver__note")).toBeNull();
+    expect(
+      container
+        .querySelector('[data-section="reliability"] .fold__info')
+        ?.getAttribute("aria-description"),
+    ).not.toContain("A bad day adds less");
   });
 
   it("says why a journey has no P90, wherever the P90 would be", () => {
@@ -1410,7 +1435,12 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       null,
       "wasm",
     );
-    expect(container.querySelector(".inspector-driver__note")?.textContent).toBe(
+    expect(container.querySelector(".inspector-driver__note")).toBeNull();
+    expect(
+      container
+        .querySelector('[data-section="reliability"] .fold__info')
+        ?.getAttribute("aria-description"),
+    ).toContain(
       "A bad day adds less to the whole journey (7 min) when other departures or routes can absorb one line's delays.",
     );
 
@@ -1448,6 +1478,11 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "wasm",
     );
     expect(container.querySelector(".inspector-driver__note")).toBeNull();
+    expect(
+      container
+        .querySelector('[data-section="reliability"] .fold__info')
+        ?.getAttribute("aria-description"),
+    ).not.toContain("A bad day adds less");
   });
 
   it("suppresses the cushioned-delay note in dual-workplace mode even when governing line P90 exceeds spread", () => {
@@ -1491,6 +1526,11 @@ describe("HexInspectorCard leg profile and Reliability Driver clarity", () => {
       "wasm",
     );
     expect(container.querySelector(".inspector-driver__note")).toBeNull();
+    expect(
+      container
+        .querySelector('[data-section="reliability"] .fold__info')
+        ?.getAttribute("aria-description"),
+    ).not.toContain("A bad day adds less");
   });
 
   it("restores keyboard focus to the Compare button across inspector re-renders", () => {
@@ -2981,7 +3021,7 @@ describe("HexInspectorCard sections", () => {
       ["Commute", "", "Great Northern"],
       ["Journey to King's Cross", "", "Great Northern"],
       ["If a line stops", "", "Loading\u2026"],
-      ["Delays", "", "A bad day (P90) adds 12 min"],
+      ["Delays", "", "Great Northern \u00b7 8.2% cancelled \u00b7 +12 min bad day"],
       [
         "Partial monthly cost",
         "",

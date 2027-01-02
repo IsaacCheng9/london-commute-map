@@ -1,5 +1,6 @@
 /** The Commute group: the times, with the journey and what can change them. */
 import type { AreaDetailsView } from "../../app/areaDetails";
+import { nameService } from "../../worker/services";
 import {
   DEFAULT_COMMUTE_TIMES,
   RELIABILITY_MODES,
@@ -10,6 +11,8 @@ import {
   isHomebound,
   type HexExplanation,
   type ReliabilityMode,
+  type ResolvedPin,
+  type RouteLeg,
 } from "../../worker/types";
 import { classNames } from "../classNames";
 import { Explain } from "../explain";
@@ -20,7 +23,7 @@ import { describeFrequency } from "../trainFrequency";
 import { StoppedLine, getBackupsSection } from "./backups";
 import { getByTimeSection } from "./byTime";
 import { getTravelOptions, getTripMins } from "./figures";
-import { loadingSection, type Section } from "./fold";
+import { LOADING, loadingSection, type Section } from "./fold";
 import { getJourneySection } from "./journey";
 import { describeCushion } from "./journeyText";
 import type { AreaActions } from "./panel";
@@ -99,9 +102,146 @@ function Times({
   );
 }
 
+interface HeadlineRisk {
+  readonly service: string;
+  readonly cancelPct: number;
+  readonly p90DelayMins: number;
+}
+
+const WASM_RISK_RE =
+  /Biggest risk \u2013 ([^:]+): .+?, (\d+(?:\.\d+)?)% cancelled, (\d+(?:\.\d+)?) min late/;
+const DEMO_RISK_RE =
+  /(\d+(?:\.\d+)?)% cancellation rate and a (\d+(?:\.\d+)?) min delay on (.+?) on a bad day/;
+
+/** Identify which workplace owns the longer commute from the driver text. */
+function findBindingWorkplace(
+  driver: string,
+  pinA: ResolvedPin,
+  pinB: ResolvedPin,
+): "A" | "B" | null {
+  if (pinA.label === pinB.label) return null;
+  for (const [tag, label] of [
+    ["B", pinB.label],
+    ["A", pinA.label],
+  ] as const) {
+    if (
+      driver.startsWith(`The longer commute is for ${label}.`) ||
+      driver.startsWith(`The longer commute is for ${label}:`)
+    ) {
+      return tag;
+    }
+  }
+  return null;
+}
+
+/** Pick the headline delay risk from the driver text or the route's transit legs. */
+function findHeadlineRisk(
+  driver: string,
+  legs: readonly RouteLeg[],
+): HeadlineRisk | null {
+  const wasmMatch = WASM_RISK_RE.exec(driver);
+  if (wasmMatch) {
+    return {
+      service: wasmMatch[1]!.trim(),
+      cancelPct: Number(wasmMatch[2]),
+      p90DelayMins: Number(wasmMatch[3]),
+    };
+  }
+  const demoMatch = DEMO_RISK_RE.exec(driver);
+  if (demoMatch) {
+    return {
+      service: nameService(demoMatch[3]!.trim()),
+      cancelPct: Number(demoMatch[1]),
+      p90DelayMins: Number(demoMatch[2]),
+    };
+  }
+  let worst: RouteLeg | null = null;
+  for (const leg of legs) {
+    if (leg.mode === undefined) continue;
+    if (
+      !worst ||
+      leg.p90DelayMins > worst.p90DelayMins ||
+      (leg.p90DelayMins === worst.p90DelayMins &&
+        leg.cancelRatePct > worst.cancelRatePct)
+    ) {
+      worst = leg;
+    }
+  }
+  if (!worst || (worst.p90DelayMins <= 0 && worst.cancelRatePct <= 0)) {
+    return null;
+  }
+  return {
+    service: nameService(worst.routeName),
+    cancelPct: worst.cancelRatePct,
+    p90DelayMins: worst.p90DelayMins,
+  };
+}
+
+/** Summarise delay risk in one scannable line for the collapsed Delays row. */
+export function describeDelaysSummary(
+  details: HexExplanation,
+  pinA: ResolvedPin,
+  pinB: ResolvedPin | null,
+): string {
+  const { scheduledMins, p90Mins, loading } = details;
+  const isTooLate = p90Mins === null && scheduledMins !== null;
+  if (isTooLate) return "A bad day (P90) is too late to time";
+  const extra =
+    scheduledMins !== null && p90Mins !== null
+      ? Math.max(0, p90Mins - scheduledMins)
+      : null;
+  if (loading) {
+    return extra !== null && extra > 0
+      ? `+${extra} min bad day \u00b7 ${LOADING}`
+      : LOADING;
+  }
+  if (extra === null) return "No delay estimate";
+
+  const driver = details.degradationDriver;
+  const walkOnlySwitchover =
+    pinB !== null &&
+    extra > 0 &&
+    driver.includes("No rail reliability penalty");
+  const binding =
+    pinB && !walkOnlySwitchover
+      ? findBindingWorkplace(driver, pinA, pinB)
+      : null;
+  const candidateLegs =
+    binding === "B"
+      ? (details.pinBLegs ?? [])
+      : binding === "A"
+        ? details.legs
+        : [...details.legs, ...(details.pinBLegs ?? [])];
+  const risk = findHeadlineRisk(driver, candidateLegs);
+  const hasTransitLeg = candidateLegs.some((leg) => leg.mode !== undefined);
+
+  if (!risk && extra === 0) {
+    const isNoRail =
+      !hasTransitLeg &&
+      (driver.includes("No rail reliability penalty") ||
+        details.walkMins !== undefined);
+    return isNoRail ? "No rail delay risk" : "No major delay risks";
+  }
+
+  const prefix = binding ? `${binding}: ` : "";
+  if (risk) {
+    const cancelText = risk.cancelPct.toFixed(1);
+    if (extra === 0) {
+      return risk.cancelPct >= 1
+        ? `${prefix}${risk.service} \u00b7 ${cancelText}% cancelled`
+        : "No major delay risks";
+    }
+    return risk.cancelPct > 0 && cancelText !== "0.0"
+      ? `${prefix}${risk.service} \u00b7 ${cancelText}% cancelled \u00b7 +${extra} min bad day`
+      : `${prefix}${risk.service} \u00b7 +${extra} min bad day`;
+  }
+  return `+${extra} min bad day`;
+}
+
 function getDelaysSection({
   details,
   trip,
+  pinA,
   pinB,
   engineSource,
 }: AreaDetailsView): Section {
@@ -109,18 +249,19 @@ function getDelaysSection({
   const isTooLate = p90Mins === null && scheduledMins !== null;
   const key = "reliability";
   const title = "Delays";
-  const line = isTooLate
-    ? "A bad day (P90) is too late to time"
-    : p90Mins === null || scheduledMins === null
-      ? "No delay estimate"
-      : `A bad day (P90) adds ${Math.max(0, p90Mins - scheduledMins)} min`;
-  if (details.loading) return loadingSection(key, title, { line });
+  const line = describeDelaysSummary(details, pinA, pinB);
+  if (details.loading) {
+    return loadingSection(key, title, { line, isSecondary: true });
+  }
   const cushion = describeCushion(details, pinB);
+  const note = [cushion, details.reliabilityNotice].filter(Boolean).join("\n\n");
   return {
     key,
     title,
+    isSecondary: true,
     line,
     value: engineSource === "demo" ? "Illustrative" : "",
+    note: note || undefined,
     content: (
       <section className="inspector-driver">
         {isTooLate && (
@@ -129,8 +270,6 @@ function getDelaysSection({
           </p>
         )}
         <p className="inspector-driver__text">{details.degradationDriver}</p>
-        {cushion && <p className="inspector-driver__note">{cushion}</p>}
-        <p className="inspector-disclosure__text">{details.reliabilityNotice}</p>
       </section>
     ),
   };

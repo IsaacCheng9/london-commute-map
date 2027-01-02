@@ -26,6 +26,8 @@ export interface Section {
   readonly sections?: readonly (Section | null)[];
   /** Show it as soon as the group around it opens, until someone closes it. */
   readonly startsOpen?: boolean;
+  /** Show with calmer styling below the primary section of a group. */
+  readonly isSecondary?: boolean;
   /** Name it now, though what else it holds is still on its way. */
   readonly isLoading?: boolean;
 }
@@ -73,7 +75,7 @@ export function Fold({
   readonly headingTag?: "h3" | "h4";
 }) {
   const { key, title, line, value, frequency, note, content } = section;
-  const { sections, startsOpen = false, isLoading } = section;
+  const { sections, startsOpen = false, isSecondary = false, isLoading } = section;
   // Only what differs from how a section starts is worth remembering.
   const savedKey = startsOpen ? closedKey(key) : key;
   const [isChosenOpen, setChosenOpen] = useState(
@@ -90,6 +92,7 @@ export function Fold({
       className={classNames(
         "fold",
         sections && "fold--group",
+        isSecondary && "fold--secondary",
         section.isWarning && "fold--warning",
       )}
       data-section={key}

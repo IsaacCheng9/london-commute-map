@@ -67,7 +67,10 @@ export function getQuickTripsSection({
   ].join(separator);
   return {
     key,
-    title: formatQuickTripLabel("Quick Trips", mode),
+    title:
+      mode === "scheduled"
+        ? "Quick Trips"
+        : formatQuickTripLabel("Quick Trips", mode),
     // Save the short closed line for the places, unless there are none.
     line: line || `${SATURDAY_HOME_LABEL} ${homeTime}`,
     value: trips.hint,

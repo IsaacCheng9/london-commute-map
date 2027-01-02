@@ -575,7 +575,11 @@ describe("application routing and map interactions", () => {
       "Illustrative Sold Price (all types)",
     );
     const card = el("#inspector-card").textContent!;
-    expect(el(".inspector-driver .inspector-disclosure__text").textContent).toContain(
+    expect(
+      el('[data-section="reliability"] .fold__info').getAttribute(
+        "aria-description",
+      ),
+    ).toContain(
       "Delay, housing and crime figures are made up for this example.",
     );
     expect(card).not.toMatch(
