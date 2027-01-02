@@ -1,0 +1,102 @@
+:root {
+  --bg-surface: #fbf9f4;
+  --bg-card: #ffffff;
+  --bg-muted: #f1eee7;
+  --ink-primary: #1a222b;
+  --ink-secondary: #4c5765;
+  --ink-subtle: #6b7684;
+  --border-hairline: rgba(26, 34, 43, 0.12);
+  --border-strong: rgba(26, 34, 43, 0.24);
+  --accent-primary: #0b6e6e;
+  --accent-primary-soft: rgba(11, 110, 110, 0.12);
+  --accent-secondary: #8c2f4b;
+  --accent-secondary-soft: rgba(140, 47, 75, 0.12);
+  --accent-warn: #c44536;
+  --accent-warn-soft: rgba(196, 69, 54, 0.12);
+  --shadow-panel: 0 12px 32px rgba(20, 29, 38, 0.14);
+  --radius-panel: 14px;
+  --radius-sm: 8px;
+  --font-display: "Iowan Old Style", "Charter", Georgia, serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas,
+    monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  color: var(--ink-primary);
+  background: #f4f2ec;
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.map-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.map-canvas .maplibregl-ctrl-top-right,
+.map-canvas .maplibregl-ctrl-bottom-right {
+  right: calc(0px + env(safe-area-inset-right, 0px));
+}
+
+/* Every size of text in the panels: for notes and headings, for most words and
+   figures, and for titles. Styles shared with anything else keep their own
+   sizes there. */
+.control-panel,
+.map-key,
+.opening-screen,
+.inspector-card,
+.shortlist-drawer,
+.comparison-tray,
+.last-search {
+  --text-note: 0.75rem;
+  --text-body: 0.8125rem;
+  --text-title: 1rem;
+  /* How much smaller to draw a 16px box, so its text matches the body. */
+  --typed-scale: 0.8125;
+  /* Dark enough to read over the map. */
+  --ink-subtle: #56616e;
+  font-size: var(--text-body);
+}
+
+@media (max-width: 768px) {
+  .control-panel,
+  .map-key,
+  .opening-screen,
+  .inspector-card,
+  .shortlist-drawer,
+  .last-search {
+    --text-note: 0.8125rem;
+    --text-body: 0.875rem;
+    --text-title: 1.0625rem;
+    --typed-scale: 0.875;
+  }
+}
+
+/* Browsers give these a font of their own. */
+:where(.control-panel, .map-key, .opening-screen) :is(button, input, select) {
+  font: inherit;
+}

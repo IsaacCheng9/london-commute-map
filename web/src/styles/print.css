@@ -1,0 +1,150 @@
+/* Print every section in full, even those that are closed on screen. */
+@media print {
+  html,
+  body,
+  .app-shell,
+  .app-shell > aside,
+  .app-shell > aside * {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  /* Follow one another down the page, in front of the map. */
+  .app-shell > aside {
+    position: relative !important;
+    inset: auto !important;
+  }
+
+  /* Print both when details and the comparison are open, whichever is in
+     front, with the comparison on a page of its own. */
+  .app-shell > .inspector-card {
+    visibility: visible;
+  }
+
+  /* Paper can't say that new figures are on their way. */
+  .inspector-card--old {
+    display: none;
+  }
+
+  .app-shell--mobile-sheet-active .map-key {
+    display: none;
+  }
+
+  /* Paper can't cut the filters' summary short, so give it a second line. */
+  .mobile-toggle-line {
+    flex-wrap: wrap;
+  }
+
+  .inspector-card:not([hidden]) ~ .comparison-panel--expanded {
+    break-before: page;
+  }
+
+  .comparison-panel .comparison-tray {
+    position: static;
+    min-width: min-content;
+    box-shadow: none;
+    transform: none;
+  }
+
+  /* Let the panel grow to fit a table that is wider than the page. */
+  .comparison-table-wrap {
+    container-type: normal;
+
+    .comparison-group__head {
+      width: auto;
+    }
+
+    /* Use a phone's column widths, or Chrome cuts the tenth column off. */
+    .comparison-table--wide {
+      min-width: calc(98px + var(--comparison-cols) * 92px);
+    }
+  }
+
+  .shortlist-drawer[data-view="table"] {
+    width: 100%;
+  }
+
+  .figure-info,
+  .figure-tip,
+  .home-link,
+  .tfl-check,
+  .inspector-card__actions,
+  .area-steps,
+  .school-options-btn,
+  .flats-here,
+  .flats-section,
+  .comparison-toggle,
+  .comparison-tray__actions,
+  .comparison-col__select,
+  .comparison-col__remove,
+  .comparison-col > .inspector-card__compare,
+  .current-home {
+    display: none !important;
+  }
+
+  /* Chrome repeats the names on each page only if they aren't buttons. */
+  .comparison-col__head::before {
+    content: attr(data-name);
+    color: var(--ink-primary);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  /* Print a menu's choice as plain words, and close the gap its button left. */
+  .label-menu {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .comparison-group__toggle::before,
+  .label-menu::after,
+  .fold__summary::after {
+    content: none !important;
+  }
+
+  span:has(+ .school-options-btn) {
+    padding-right: 0 !important;
+  }
+
+  /* Safari stretches grid boxes down the printed page. */
+  .horizon-grid {
+    display: flex;
+  }
+
+  .horizon-stat {
+    flex: 1;
+  }
+
+  /* iPhones and portrait paper print the phone layout, where these float over
+     the details. */
+  @media (max-width: 768px) {
+    .mobile-top-chrome,
+    .map-top-pills,
+    .about-btn {
+      display: none !important;
+    }
+  }
+
+  .place-figure {
+    min-height: 0;
+  }
+
+  :is(.neighbourhood-row__value, .comparison-cell__value):has(.place-figure) {
+    margin-block: 0;
+    line-height: 1.32;
+  }
+
+  .place-figure::after {
+    content: " (" attr(data-name) ")";
+  }
+
+  :is(.fold, .backup)::details-content {
+    content-visibility: visible;
+  }
+
+  /* Overflow shows in print, so a cut-off line would cover the next one. */
+  [data-section="quick-trips"] > .fold__summary > .fold__line {
+    -webkit-line-clamp: none;
+  }
+}

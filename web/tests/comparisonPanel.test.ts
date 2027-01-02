@@ -22,6 +22,7 @@ import {
 } from "../src/worker/types";
 import { installPopovers, removePopovers } from "./popovers";
 import { presetTimes } from "./quickTripTimes";
+import { readStylesCss } from "./readStylesCss";
 
 const HEX_A = "89194ad1683ffff";
 const HEX_B = "89194e699d7ffff";
@@ -749,24 +750,7 @@ describe("ComparisonPanel", () => {
   });
 
   it("wraps comparison metric labels on mobile, allows couple sub-lines to wrap, sets table min-width, and docks Top areas beside Compare below 1640px", async () => {
-    const nodeFsModule = "node:fs";
-    const nodePathModule = "node:path";
-    const nodeUrlModule = "node:url";
-    const { readFileSync } = (await import(nodeFsModule)) as {
-      readFileSync(path: string, encoding: "utf8"): string;
-    };
-    const { dirname, resolve } = (await import(nodePathModule)) as {
-      dirname(path: string): string;
-      resolve(...segments: string[]): string;
-    };
-    const { fileURLToPath } = (await import(nodeUrlModule)) as {
-      fileURLToPath(url: string): string;
-    };
-    const stylesPath = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      "../src/styles.css",
-    );
-    const stylesCss = readFileSync(stylesPath, "utf8");
+    const stylesCss = await readStylesCss();
 
     expect(stylesCss).toMatch(
       /@media\s*\(min-width:\s*769px\)\s*and\s*\(max-width:\s*1639px\)\s*and\s*\(min-height:\s*501px\),\s*\(min-width:\s*769px\)\s*and\s*\(max-width:\s*1280px\)\s*\{\s*\.app-shell--has-comparison\s+\.shortlist-panel:not\(\.shortlist-panel--inspector-open\)\s*\{[^}]*bottom:\s*16px/,

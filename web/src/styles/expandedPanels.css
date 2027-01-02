@@ -1,0 +1,386 @@
+/* Fill the window with the comparison. Printing keeps its normal layout. */
+@media screen {
+  .comparison-panel.comparison-panel--full {
+    z-index: 30;
+
+    .comparison-toggle,
+    .comparison-tray__handle {
+      display: none;
+    }
+
+    /* Cap the table's width, so the eye can follow a row across it. */
+    .comparison-tray {
+      position: fixed;
+      inset: 0;
+      --half: 620px;
+      width: auto;
+      max-height: none;
+      padding: calc(12px + env(safe-area-inset-top, 0px))
+        max(14px + env(safe-area-inset-right, 0px), 50vw - var(--half))
+        calc(12px + env(safe-area-inset-bottom, 0px))
+        max(14px + env(safe-area-inset-left, 0px), 50vw - var(--half));
+      border: none;
+      border-radius: 0;
+      background: #fbf9f4;
+      transform: none;
+    }
+
+    .comparison-tray:has(.comparison-table--wide) {
+      --half: 800px;
+    }
+  }
+
+  /* Keep the names in view down a table that fills most of the window. */
+  :is(.comparison-panel--full, .expanded-panel) {
+    .comparison-table-wrap {
+      /* Keep a focused control clear of the headings. */
+      scroll-padding-top: 76px;
+    }
+
+    .comparison-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background-color: var(--bg-muted);
+      box-shadow: inset 0 -1px var(--border-strong);
+    }
+
+    .comparison-table--wide .comparison-table__corner {
+      z-index: 3;
+    }
+
+    .comparison-col.is-selected {
+      background-image: linear-gradient(var(--accent-primary-soft) 0 0);
+    }
+  }
+}
+
+/* Use the room for larger text, except on phones, which have none spare. */
+@media screen and (min-width: 769px) {
+  .comparison-panel--full {
+    .comparison-table,
+    .comparison-col__select {
+      font-size: 0.875rem;
+    }
+
+    .comparison-table__corner {
+      width: 23%;
+    }
+
+    .comparison-table--wide .comparison-table__corner {
+      width: max(124px, 14%);
+    }
+
+    .comparison-table__label {
+      font-size: var(--text-body);
+    }
+  }
+}
+
+/* Let bottom sheets grow from their usual height to just below the top. */
+@media screen and (max-width: 768px) {
+  .inspector-card {
+    min-height: var(--sheet-low);
+    /* Hide the names and route on the map behind, which cross the text. */
+    background: #fbf9f4;
+  }
+
+  :is(.inspector-card, .shortlist-drawer, .comparison-tray).sheet--tall {
+    max-height: max(var(--sheet-low), 100dvh - var(--sheet-top, 100dvh));
+    /* Hide the chosen area's label on the map, which this now covers. */
+    background: #fbf9f4;
+  }
+
+  :is(.inspector-card, .shortlist-drawer, .comparison-tray):not(.is-dragging) {
+    transition-property: transform, max-height;
+  }
+}
+
+@media screen and (max-width: 768px) and (prefers-reduced-motion: reduce) {
+  :is(.inspector-card, .shortlist-drawer, .comparison-tray):not(.is-dragging) {
+    transition: none;
+  }
+}
+
+/* Dim figures from before the latest change, but not for a quick one. The
+   body and its columns can have no box of their own to dim. */
+.inspector-card--old
+  :is(
+    .inspector-card__heading,
+    .inspector-card__compare,
+    .home-link--set,
+    .inspector-card__body > :not(.inspector-card__column),
+    .inspector-card__column > *
+  ) {
+  opacity: 0.5;
+  transition: opacity 150ms 150ms;
+}
+
+/* Expanded Panels */
+.expand-button {
+  display: none;
+}
+
+.expand-button svg,
+.share-button svg {
+  width: 13px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Matches EXPAND_QUERY in ui/expandButton.tsx. */
+@media screen and (min-width: 1280px) {
+  .expand-button {
+    display: inline-flex;
+  }
+
+  .inspector-card__actions > .home-link--set {
+    grid-column-end: span 4;
+  }
+
+  /* Leave the filters, which end 388px across, and a strip of map beside them.
+     Stop where lines would get too long to follow. */
+  .expanded-panel {
+    right: calc(54px + env(safe-area-inset-right, 0px));
+    width: min(
+      1400px,
+      100vw - 442px - clamp(120px, 8vw, 200px) -
+        env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+    );
+    max-height: calc(100dvh - 80px - var(--notice-room, 0px));
+    margin-top: var(--notice-room, 0px);
+    background: #fbf9f4;
+  }
+
+  /* The panel makes room for these above it, apart from live TfL status, which
+     would sit behind it, out of sight but still in the tab order. */
+  .app-shell:has(> .expanded-panel) .map-top-pills {
+    right: calc(54px + env(safe-area-inset-right, 0px));
+    left: auto;
+    max-width: none;
+    transform: none;
+
+    > :is(.coverage-badge, .tfl-status) {
+      display: none;
+    }
+  }
+
+  .app-shell:has(.map-notice) > .expanded-panel {
+    --notice-room: 48px;
+  }
+
+  .expanded-panel .inspector-card__body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto 1fr;
+    align-items: start;
+    gap: 10px 12px;
+
+    .area-answer:not(:has(+ .home-line)) {
+      grid-column: 1 / -1;
+    }
+
+    .inspector-card__column {
+      display: grid;
+      gap: 10px;
+    }
+
+    /* Wrap large text, rather than let it widen the column. */
+    .inspector-card__column,
+    .fold--group > .fold__body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .home-line {
+      grid-template-columns: fit-content(80%) max-content;
+    }
+
+    /* Stack the shorter columns beside the commute. */
+    .inspector-card__column:nth-last-child(3) {
+      grid-area: 2 / 1 / span 2;
+    }
+
+    .inspector-card__column:nth-last-child(2) {
+      grid-area: 2 / -2;
+    }
+
+    .inspector-card__column:last-child {
+      grid-area: 3 / -2;
+    }
+  }
+}
+
+.shortlist-drawer[data-view="table"] > :is(.shortlist-list, .shortlist-empty) {
+  display: none;
+}
+
+/* Fade areas that may no longer be the best, unless the wait is short. */
+.shortlist-drawer > .comparison-table-wrap[aria-busy="true"] {
+  opacity: 0.5;
+  transition: opacity 0s 0.25s;
+}
+
+/* Top areas floats above its button, so make its drawer the panel instead. */
+@media screen and (min-width: 1280px) {
+  .app-shell > .shortlist-panel--expanded.expanded-panel {
+    top: 16px;
+    bottom: auto;
+    left: auto;
+    right: calc(54px + env(safe-area-inset-right, 0px));
+    z-index: 12;
+    background: none;
+    transform: none;
+
+    .shortlist-toggle {
+      display: none;
+    }
+
+    .shortlist-drawer {
+      display: grid;
+      grid-template-columns: repeat(2, auto);
+      grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+      justify-content: space-between;
+      align-items: start;
+      width: 100%;
+      height: calc(100dvh - 80px - var(--notice-room, 0px));
+      max-height: none;
+      background: #fbf9f4;
+      transform: none;
+    }
+
+    .shortlist-drawer
+      > :not(.shortlist-sort, .shortlist-caption) {
+      grid-column: 1 / -1;
+    }
+
+    .shortlist-caption {
+      grid-area: 2 / 2;
+    }
+
+    .shortlist-tuning {
+      flex-flow: row wrap;
+      gap: 6px 24px;
+    }
+
+    .shortlist-drawer > :is(.comparison-table-wrap, .shortlist-empty, .cost-chart) {
+      grid-row: 4;
+      max-height: 100%;
+    }
+
+    .shortlist-drawer__footer {
+      grid-row: 5;
+    }
+
+    /* Five columns fit in the narrowest window, with names on two lines. */
+    .comparison-table {
+      min-width: 0;
+    }
+
+    .comparison-col {
+      vertical-align: top;
+    }
+
+    .comparison-col__select {
+      white-space: normal;
+    }
+
+    /* Leave the explanation beside the name of an open group. */
+    :not(.is-closed) > tr > th > .comparison-group__head > button:first-child {
+      flex: none;
+    }
+
+    .inspector-card__compare {
+      margin-top: 4px;
+    }
+
+    .cost-chart canvas {
+      height: clamp(190px, 100dvh - 500px, 600px);
+    }
+  }
+
+  /* They would sit behind it, out of sight but still in the tab order. */
+  .app-shell:has(> .shortlist-panel.expanded-panel) > .inspector-card {
+    visibility: hidden;
+  }
+}
+
+/* Give the commute, which is the longest, two of three columns. */
+@media screen and (min-width: 1600px) {
+  .expanded-panel .inspector-card__body {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+
+    .inspector-card__column:nth-last-child(3) {
+      grid-area: 2 / 1 / auto / span 2;
+    }
+
+    .inspector-card__column:nth-last-child(2) {
+      grid-row-end: span 2;
+    }
+
+    /* Put the short sections side by side below the commute. */
+    .inspector-card__column:last-child {
+      grid-area: 3 / 1 / auto / span 2;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto auto 1fr;
+      gap: 8px 12px;
+      align-items: start;
+    }
+
+    [data-section="similar"] {
+      grid-area: 1 / 2 / span 3;
+    }
+
+    /* Keep the journey in one column, and what can change it in the next. */
+    [data-section="backups"] {
+      break-before: column;
+      border-top: 0;
+    }
+
+    [data-section="commute"] > .fold__body {
+      display: block;
+      columns: 2;
+      column-gap: 0;
+      column-rule: 1px solid var(--border-hairline);
+    }
+
+    /* Keep each section whole, but let two journeys part between them. */
+    [data-section="commute"]
+      :is(.fold:not(:has(section + section)), .inspector-section) {
+      break-inside: avoid;
+    }
+
+    /* Safari splits the second journey from its heading inside a grid. */
+    [data-section="commute"] .fold:has(section + section) > .fold__body {
+      display: block;
+
+      > :not(.fold__info) + * {
+        margin-top: 8px;
+      }
+
+      > .inspector-section + .inspector-section {
+        margin-top: 16px;
+      }
+    }
+  }
+}
+
+/* Uncover the panel from its right edge. Its size changes at once, so that
+   the map can keep clear of it and the text doesn't wrap again on the way. */
+@media (prefers-reduced-motion: no-preference) {
+  .expanded-panel {
+    animation: expand-panel 180ms ease-out;
+  }
+
+  @keyframes expand-panel {
+    from {
+      clip-path: inset(-40px -40px -40px calc(100% - 392px));
+    }
+
+    to {
+      clip-path: inset(-40px);
+    }
+  }
+}

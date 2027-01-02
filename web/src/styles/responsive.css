@@ -1,0 +1,1279 @@
+/* Hide centred shortlist when viewport is too narrow for all three overlays. */
+@media (max-width: 1220px) {
+  .shortlist-panel--inspector-open {
+    display: none;
+  }
+
+  .comparison-panel--inspector-open .comparison-toggle {
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
+
+/* Move the open list under the folded filters, beside an area's details.
+   Matches canDockList in app/viewport.ts. */
+@media screen and (min-width: 1221px) and (min-height: 641px) {
+  .app-shell
+    > .shortlist-panel--inspector-open:not(.expanded-panel)
+    .shortlist-drawer {
+    --top: calc(28px + var(--filters, 0px));
+    position: fixed;
+    top: var(--top);
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    width: 372px;
+    max-height: calc(100dvh - var(--top) - 28px - var(--map-key, 0px));
+    transform: none;
+  }
+
+  /* The list is on screen, so these would repeat it. */
+  .app-shell:has(> .shortlist-panel--expanded) .area-steps {
+    display: none;
+  }
+}
+
+/* The filters stay open here, so use the space beside them. */
+@media screen and (min-width: 1640px) and (min-height: 641px) {
+  .app-shell
+    > .shortlist-panel--inspector-open:not(.expanded-panel)
+    .shortlist-drawer {
+    --top: 16px;
+    left: calc(404px + env(safe-area-inset-left, 0px));
+    width: 344px;
+    max-height: min(640px, calc(100dvh - 32px));
+  }
+
+  /* Centre notices between the list and the details. */
+  .app-shell--inspector-open:has(> .shortlist-panel--expanded) .map-top-pills {
+    left: calc(50% + 151px);
+    max-width: calc(100vw - 1210px);
+  }
+
+  /* Expanded details cover the list until they shrink again. */
+  .app-shell:has(> .inspector-card.expanded-panel) .shortlist-drawer {
+    visibility: hidden;
+  }
+}
+
+/* Show one panel at a time, so the map keeps at least half of the window. From
+   1640px, the filters and area details fit beside it in the other half. Matches
+   COMPACT_QUERY in app/viewport.ts. */
+@media (min-width: 769px) and (max-width: 1639px) {
+  .app-shell--panel-open .control-panel__mobile-toggle {
+    display: block;
+    flex-shrink: 0;
+    width: 100%;
+    padding: 8px 14px;
+    border: none;
+    border-bottom: 1px solid var(--border-hairline);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .app-shell--panel-open .control-panel__mobile-toggle:hover {
+    background: var(--accent-primary-soft);
+  }
+
+  /* Keep the ring inside the panel, which clips it. */
+  .app-shell--panel-open .control-panel__mobile-toggle:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -3px;
+  }
+
+  .app-shell--panel-open .control-panel--expanded .mobile-toggle-line,
+  .app-shell--panel-open .control-panel--expanded .mobile-toggle-limits,
+  .mobile-toggle-count:not(.is-loading) {
+    display: none;
+  }
+
+  .app-shell--panel-open .control-panel--expanded .mobile-toggle-label {
+    color: var(--accent-primary);
+  }
+
+  /* Point the way the panel unfolds, which is down here but up on phones. */
+  .app-shell--panel-open .mobile-toggle-chevron {
+    transform: rotate(180deg);
+  }
+
+  .app-shell--panel-open .control-panel--expanded .mobile-toggle-chevron {
+    transform: none;
+  }
+
+  /* Use a second line rather than lose the workplace or the budget. */
+  .app-shell--panel-open .mobile-toggle-line {
+    flex-wrap: wrap;
+  }
+
+  .app-shell--panel-open .mobile-toggle-summary > :first-child {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  .app-shell--panel-open .mobile-toggle-summary > :last-child {
+    flex-shrink: 1;
+  }
+
+  /* Use the space beside the site's name, as the summary fills its own line. */
+  .mobile-toggle-limits {
+    position: absolute;
+    top: 13px;
+    right: 14px;
+  }
+
+  /* Stay clear of the area details on the narrowest windows. */
+  .app-shell--panel-open .control-panel:not(.control-panel--expanded),
+  .app-shell--panel-open .control-panel:not(.control-panel--expanded) ~ .map-key {
+    width: min(
+      372px,
+      100vw - 462px - env(safe-area-inset-left, 0px) -
+        env(safe-area-inset-right, 0px)
+    );
+  }
+
+  .app-shell--panel-open .control-panel:not(.control-panel--expanded) {
+    /* Keep the site's name in view, with the filters on one line below it. */
+    .control-panel__header {
+      order: -1;
+      padding: 10px 14px 0;
+      border: none;
+    }
+
+    .control-panel__header > :not(.header-title-row, .routing-error),
+    .header-actions {
+      display: none;
+    }
+
+    .mobile-toggle-copy {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .control-panel__search {
+      border: none;
+    }
+
+    /* Hide without display: none, which can forget the scroll position. */
+    .control-panel__body {
+      height: 0;
+      padding-block: 0;
+      visibility: hidden;
+    }
+  }
+
+  .control-panel--expanded ~ .inspector-card,
+  .inspector-card:has(~ .comparison-panel--expanded) {
+    visibility: hidden;
+  }
+
+  .comparison-panel .comparison-tray {
+    left: 50%;
+    width: min(max(var(--widest), 720px), 100vw - 32px);
+    max-height: min(max(50dvh - 74px, 320px), 100dvh - 190px);
+    transform: translateX(-50%);
+  }
+
+  .comparison-tray__close--back {
+    width: auto;
+    padding: 0 10px;
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+    font-size: var(--text-note);
+    font-weight: 700;
+  }
+}
+
+/* Below 1040px, a comparison needs the whole width, so the map key makes way. */
+@media (min-width: 769px) and (max-width: 1039px) {
+  .comparison-panel--expanded ~ .map-key {
+    visibility: hidden;
+  }
+}
+
+@media (min-width: 1040px) and (max-width: 1639px) and (min-height: 501px) {
+  .comparison-panel .comparison-tray {
+    left: calc(50% + 194px);
+    width: min(max(var(--widest), 720px), 100vw - 420px);
+  }
+}
+
+/* Keep the Compare button between the map key, which narrows with the window,
+   and the map's credits when details are open. */
+@media (min-width: 769px) and (max-width: 1220px) and (min-height: 501px) {
+  .comparison-panel--inspector-open .comparison-toggle {
+    left: max(50%, min(100vw - 423px, 411px) + 3.25rem);
+  }
+}
+
+/* Dock Top areas and Compare pills side-by-side on narrow desktop so the open tray stays clear. */
+@media (min-width: 769px) and (max-width: 1639px) and (min-height: 501px),
+  (min-width: 769px) and (max-width: 1280px) {
+  .app-shell--has-comparison
+    .shortlist-panel:not(.shortlist-panel--inspector-open) {
+    bottom: 16px;
+    left: auto;
+    right: calc(50% - 180px);
+    transform: none;
+    align-items: flex-end;
+  }
+
+  .app-shell--has-comparison
+    .shortlist-panel:not(.shortlist-panel--inspector-open)
+    .shortlist-drawer {
+    transform: translateX(170px);
+  }
+
+  .comparison-panel:not(.comparison-panel--inspector-open) .comparison-toggle {
+    left: calc(50% + 192px);
+    transform: none;
+  }
+}
+
+@media (max-width: 768px), (hover: none) and (pointer: coarse) {
+  .school-options .segmented-control__btn {
+    min-height: 32px;
+  }
+
+  /* Reach 44px without growing the row. */
+  .school-options-btn::after {
+    position: absolute;
+    inset: -9px;
+    content: "";
+  }
+
+  /* Hide +/- zoom buttons where pinch-to-zoom is standard. */
+  .map-canvas .maplibregl-ctrl-top-right .maplibregl-ctrl-group {
+    display: none;
+  }
+
+  .work-field .search-input,
+  .home-link.work-add,
+  .work-field__choices .home-link {
+    min-height: 44px;
+  }
+
+  .work-field .search-clear {
+    width: 28px;
+    height: 28px;
+  }
+
+  /* Fit above the keyboard. */
+  .work-field .search-results {
+    max-height: 160px;
+  }
+
+  .work-field .search-result {
+    padding: 6px 7px;
+  }
+
+  .work-field__choices .hub-chip {
+    min-height: 36px;
+    padding-inline: 12px;
+  }
+
+  /* Keep at 16px or more: iOS zooms the page when a smaller field is focused,
+     and the map swallows the pinch that would zoom back out. */
+  .search-input,
+  .typed-box > input {
+    font-size: 1rem;
+  }
+
+  /* iOS goes by the size of the font, not by how large it looks. Draw these
+     boxes smaller, to match the words beside them. */
+  .typed-box {
+    height: 32px;
+  }
+
+  .work-field .typed-box {
+    height: 44px;
+  }
+
+  .typed-box > input {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: calc(100% / var(--typed-scale));
+    height: calc(100% / var(--typed-scale));
+    transform: scale(var(--typed-scale));
+    transform-origin: 0 0;
+  }
+
+  .work-field__badge + .search-input {
+    padding-left: 38px;
+  }
+
+  .range-input {
+    height: 32px;
+    margin: -8px 0;
+  }
+
+  :is(.control-panel, .map-key) .figure-info {
+    width: 32px;
+    height: 32px;
+    margin: -7px -3px -7px 0;
+  }
+
+  .inline-control-row,
+  .map-key__row,
+  :is(.inline-control-row, .map-key__row) > .label-menu:not([hidden]),
+  .budget__tick,
+  .bus-toggle,
+  .access-way,
+  .what-matters__box,
+  .transit-lines-toggle,
+  .pin-drop-btn,
+  .hub-chip,
+  .saved-searches-form__submit,
+  .saved-searches-item__apply,
+  :is(.control-panel, .map-key) .segmented-control__btn,
+  :is(.control-panel, .opening-screen) .home-link {
+    min-height: 32px;
+  }
+
+  .saved-searches-item__delete,
+  .flats-section label {
+    width: 32px;
+    height: 32px;
+  }
+
+  .budget .label-menu select {
+    inset: -8px 0;
+    height: calc(100% + 16px);
+  }
+}
+
+/* Responsive Google Maps-Style Mobile Layout & Bottom Sheets */
+@media (max-width: 768px) {
+  /* Keep compact attribution and scale cleanly above About and the map key. */
+  .map-canvas .maplibregl-ctrl-bottom-right {
+    inset: auto calc(10px + env(safe-area-inset-right, 0px))
+      calc(66px + var(--map-key, 0px) + env(safe-area-inset-bottom, 0px)) auto;
+    max-width: calc(
+      100vw - 20px - env(safe-area-inset-left, 0px) -
+        env(safe-area-inset-right, 0px)
+    );
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+    z-index: 5;
+  }
+
+  .map-canvas .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+    margin: 0;
+  }
+
+  .app-shell:not(.app-shell--mobile-sheet-active):has(
+      .control-panel:not(.control-panel--expanded) .routing-error:not([hidden])
+    )
+    .map-canvas
+    .maplibregl-ctrl-bottom-right {
+    bottom: calc(124px + var(--map-key, 0px) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .map-canvas .maplibregl-ctrl-scale {
+    font-size: 10px;
+    line-height: 1.2;
+    padding: 1px 4px;
+    background: rgba(251, 249, 244, 0.86);
+    border-color: rgba(26, 34, 43, 0.35);
+    color: var(--ink-primary);
+  }
+
+  /* Floating Google Maps-Style Top Search Bar & Quick-Chip Row */
+  .mobile-top-chrome {
+    position: absolute;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: env(safe-area-inset-left, 0px);
+    right: env(safe-area-inset-right, 0px);
+    z-index: 16;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+
+  .mobile-top-chrome[hidden] {
+    display: none;
+  }
+
+  .mobile-search-slot {
+    position: relative;
+    padding: 0 10px;
+    pointer-events: auto;
+  }
+
+  .mobile-search-slot .control-panel__search {
+    padding: 0;
+    border-bottom: none;
+  }
+
+  .mobile-search-slot .search-box {
+    position: relative;
+    gap: 6px;
+  }
+
+  .mobile-search-slot .search-input-wrap {
+    border-radius: 999px;
+    background: var(--bg-card);
+    border: 1px solid rgba(26, 34, 43, 0.14);
+    box-shadow: 0 3px 14px rgba(20, 29, 38, 0.16);
+  }
+
+  .mobile-search-slot .search-input {
+    min-height: 44px;
+    padding: 10px 40px 10px 38px;
+    border: none;
+    border-radius: 999px;
+    background-color: transparent;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%234c5765' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: 13px center;
+    background-size: 16px 16px;
+    text-overflow: ellipsis;
+    line-height: 1.25;
+  }
+
+  .mobile-search-slot .search-input:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -1px;
+  }
+
+  .mobile-search-slot .search-clear {
+    right: 8px;
+    width: 28px;
+    height: 28px;
+    font-size: 1.05rem;
+  }
+
+  .mobile-search-slot .search-results {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 25;
+    max-height: min(300px, 46dvh);
+    padding: 6px;
+    border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(20, 29, 38, 0.22);
+  }
+
+  .mobile-search-slot .search-result {
+    padding: 6px 7px;
+  }
+
+  .mobile-search-slot .search-result__label {
+    font-size: 0.86rem;
+  }
+
+  .mobile-search-slot .search-result__meta {
+    font-size: 0.74rem;
+  }
+
+  .mobile-search-slot .search-feedback {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 24;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: #fff5f3;
+    border: 1px solid rgba(196, 69, 54, 0.28);
+    box-shadow: 0 4px 12px rgba(20, 29, 38, 0.12);
+    font-size: 0.76rem;
+  }
+
+  .mobile-quick-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 2px 10px 4px;
+    margin: -2px 0 -4px;
+    pointer-events: auto;
+  }
+
+  .mobile-quick-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-chip {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 36px;
+    padding: 0 13px;
+    border-radius: 999px;
+    border: 1px solid rgba(26, 34, 43, 0.14);
+    background: var(--bg-card);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    font-size: 0.8rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(20, 29, 38, 0.13);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background 140ms ease,
+      color 140ms ease,
+      border-color 140ms ease,
+      opacity 140ms ease;
+  }
+
+  .mobile-chip[hidden] {
+    display: none;
+  }
+
+  .mobile-chip:disabled {
+    opacity: 0.48;
+    cursor: default;
+  }
+
+  .mobile-chip.is-active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: #ffffff;
+  }
+
+  .mobile-chip--compare:not(.is-active) {
+    border-color: rgba(11, 110, 110, 0.42);
+    color: var(--accent-primary);
+  }
+
+  .mobile-chip__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .mobile-chip__dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--accent-primary);
+    flex-shrink: 0;
+  }
+
+  .mobile-chip__dot[hidden] {
+    display: none;
+  }
+
+  .mobile-chip.is-active .mobile-chip__dot {
+    background: #ffffff;
+  }
+
+  /* Routing Error Above the Map Key & Full-Width Filters Bottom Sheet */
+  .control-panel {
+    top: auto;
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    right: auto;
+    bottom: calc(18px + var(--map-key, 0px) + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-height: 76vh;
+    max-height: 76dvh;
+    border-radius: 16px;
+    box-shadow: 0 4px 16px rgba(20, 29, 38, 0.16);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .control-panel:not(.control-panel--expanded):has(
+      .routing-error:not([hidden])
+    ) {
+    right: calc(10px + env(safe-area-inset-right, 0px));
+  }
+
+  .app-shell--mobile-sheet-active .control-panel:not(.control-panel--expanded),
+  .control-panel:not(
+      .control-panel--expanded,
+      :has(.routing-error:not([hidden]))
+    ) {
+    display: none;
+  }
+
+  .map-key {
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    width: auto;
+    max-height: 50dvh;
+    padding: 8px 10px;
+  }
+
+  .map-key__colours .segmented-control__btn {
+    min-height: 36px;
+  }
+
+  .app-shell--mobile-sheet-active .map-key,
+  .control-panel--expanded ~ .map-key {
+    visibility: hidden;
+  }
+
+  .control-panel.control-panel--expanded {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    /* Hold the height, here and below, so opening a section moves nothing. */
+    height: 100%;
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    border-radius: 18px 18px 0 0;
+    border-bottom: none;
+    z-index: 14;
+    box-shadow: 0 -8px 28px rgba(20, 29, 38, 0.18);
+  }
+
+  .control-panel.is-dragging {
+    transition: none;
+    will-change: transform;
+  }
+
+  .control-panel:not(.control-panel--expanded) {
+    touch-action: none;
+  }
+
+  .control-panel__mobile-toggle {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    width: 100%;
+    padding: 7px 10px 7px 13px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    flex-shrink: 0;
+  }
+
+  .control-panel__mobile-toggle:active {
+    background: rgba(26, 34, 43, 0.04);
+  }
+
+  .control-panel:not(.control-panel--expanded) .mobile-handle,
+  .control-panel:not(.control-panel--expanded) .mobile-toggle-label {
+    display: none;
+  }
+
+  .control-panel--expanded .control-panel__mobile-toggle {
+    padding: 8px 0 4px;
+    border-bottom: none;
+  }
+
+  .control-panel--expanded .mobile-toggle-row,
+  .mobile-toggle-home {
+    display: none;
+  }
+
+  .mobile-handle {
+    width: 40px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--border-strong);
+  }
+}
+
+@media (max-width: 1639px) {
+
+  .mobile-toggle-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .mobile-toggle-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .mobile-toggle-line {
+    max-width: 100%;
+    display: inline-flex;
+    align-items: baseline;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-toggle-count {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent-primary);
+    margin-right: 4px;
+    flex-shrink: 0;
+  }
+
+  .mobile-toggle-count[hidden] {
+    display: none;
+  }
+
+  .mobile-toggle-label {
+    font-size: var(--text-note);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    line-height: 1.2;
+    color: var(--ink-secondary);
+  }
+
+  .mobile-toggle-summary,
+  .mobile-toggle-home {
+    max-width: 100%;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--ink-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Shorten the workplace before the settings, and both before the budget,
+     keeping the space between. */
+  .mobile-toggle-summary {
+    display: flex;
+  }
+
+  .mobile-toggle-summary > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+
+  .mobile-toggle-summary > :last-child {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  .mobile-toggle-home {
+    flex-shrink: 0;
+  }
+
+  .mobile-toggle-limits:not(:empty) {
+    background: var(--accent-warn-soft);
+    color: var(--accent-warn);
+  }
+
+  .mobile-toggle-limits:empty {
+    display: none;
+  }
+
+  .mobile-toggle-chevron {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: var(--bg-muted);
+    color: var(--ink-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition:
+      transform 180ms ease,
+      background 140ms ease,
+      color 140ms ease;
+  }
+
+  .control-panel--expanded .mobile-toggle-chevron {
+    transform: rotate(180deg);
+    background: var(--accent-primary-soft);
+    color: var(--accent-primary);
+  }
+}
+
+@media (max-width: 768px) {
+  .control-panel--expanded .control-panel__header {
+    padding: 4px 14px 10px;
+    gap: 5px;
+    touch-action: none;
+  }
+
+  .control-panel--expanded .control-panel__title,
+  .control-panel--expanded .control-panel__subtitle {
+    display: none;
+  }
+
+  .control-panel--expanded .control-panel__mobile-title {
+    display: inline;
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: var(--text-title);
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--ink-primary);
+  }
+
+  .control-panel--expanded .header-actions .header-action-btn--close {
+    display: inline-flex;
+    width: 32px;
+    padding: 0;
+    font-size: var(--text-title);
+    line-height: 1;
+    border-color: var(--border-hairline);
+  }
+
+  .control-panel--expanded .header-meta-row {
+    min-height: 0;
+  }
+
+  .control-panel--expanded
+    .header-meta-row:not(:has(.status-pills:not([hidden]))) {
+    display: none;
+  }
+
+  .control-panel--expanded .status-pills {
+    margin-left: 0;
+  }
+
+  .fold__summary {
+    align-content: center;
+    min-height: 44px;
+  }
+
+  /* Fill the line kept for it and no more, so that nothing moves unless a
+     long name wraps. */
+  .other-station,
+  .other-station summary {
+    min-height: 28px;
+  }
+
+  .fold__info.figure-info {
+    top: 9px;
+  }
+
+  .control-panel__body {
+    overscroll-behavior-y: contain;
+  }
+
+  .control-panel:not(.control-panel--expanded) .control-panel__header {
+    padding: 0;
+    border-bottom: none;
+  }
+
+  .control-panel:not(.control-panel--expanded)
+    .control-panel__header
+    > :not(.routing-error) {
+    display: none;
+  }
+
+  .control-panel:not(.control-panel--expanded) .routing-error:not([hidden]) {
+    padding: 0 14px 10px;
+    line-height: 1.35;
+    max-height: 58px;
+    overflow-y: auto;
+  }
+
+  .control-panel:not(.control-panel--expanded) .control-panel__body {
+    display: none;
+  }
+
+  /* Bottom-Anchored Swipeable Hex Inspector Sheet */
+  .inspector-card {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    --sheet-low: 60dvh;
+    max-height: var(--sheet-low);
+    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+    gap: 0;
+    z-index: 14;
+    border-radius: 18px 18px 0 0;
+    border-bottom: none;
+    overflow: hidden;
+    box-shadow: 0 -8px 28px rgba(20, 29, 38, 0.18);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Keep an open area behind the filters, ready for when they close. */
+  .control-panel--expanded ~ .inspector-card {
+    visibility: hidden;
+  }
+
+  .inspector-card.is-dragging {
+    transition: none;
+    will-change: transform;
+  }
+
+  .inspector-card__handle,
+  .sheet-handle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 0 4px;
+    position: relative;
+    width: 100%;
+    border: none;
+    background: none;
+    -webkit-tap-highlight-color: transparent;
+    flex-shrink: 0;
+    touch-action: none;
+    cursor: grab;
+  }
+
+  /* Give a finger more to tap than the thin bar, without a taller header. */
+  .inspector-card__handle::after,
+  .sheet-handle::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    width: 56px;
+    height: 28px;
+  }
+
+  .inspector-card__handle:focus-visible,
+  .sheet-handle:focus-visible {
+    outline-offset: -3px;
+  }
+
+  .area-steps {
+    padding-inline: 14px;
+  }
+
+  .inspector-card__header {
+    padding: 4px 14px 10px;
+    flex-shrink: 0;
+    touch-action: none;
+  }
+
+  .inspector-card__close {
+    width: 32px;
+    height: 32px;
+    font-size: 1.2rem;
+  }
+
+  .inspector-card .share-button {
+    min-width: 32px;
+    height: 32px;
+  }
+
+  .inspector-card__compare {
+    height: 32px;
+    padding: 0 11px;
+    font-size: var(--text-note);
+  }
+
+  .inspector-card__body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    min-height: 0;
+    flex: 1;
+    padding: 10px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Bottom-Anchored Top Areas Shortlist Sheet */
+  .shortlist-panel,
+  .shortlist-panel--inspector-open {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    transform: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    z-index: 14;
+    display: flex;
+  }
+
+  .shortlist-panel[hidden] {
+    display: none;
+  }
+
+  .shortlist-toggle {
+    display: none;
+  }
+
+  .shortlist-drawer {
+    width: 100%;
+    --sheet-low: 62dvh;
+    max-height: var(--sheet-low);
+    border-radius: 18px 18px 0 0;
+    border-bottom: none;
+    padding: 0 calc(14px + env(safe-area-inset-right, 0px))
+      calc(16px + env(safe-area-inset-bottom, 0px))
+      calc(14px + env(safe-area-inset-left, 0px));
+    gap: 8px;
+    box-shadow: 0 -8px 28px rgba(20, 29, 38, 0.18);
+    /* Large text or a short screen can leave the list no height. */
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .shortlist-drawer.is-dragging {
+    transition: none;
+    will-change: transform;
+  }
+
+  .shortlist-drawer__header {
+    touch-action: none;
+  }
+
+  .shortlist-drawer__close {
+    width: 32px;
+    height: 32px;
+    font-size: 1.2rem;
+  }
+
+  .shortlist-list {
+    gap: 5px;
+    min-height: 6rem;
+  }
+
+  .looser-limits > .hub-chip {
+    min-height: 32px;
+  }
+
+  .shortlist-sort__btn {
+    min-height: 32px;
+  }
+
+  .shortlist-crime-filter__btn {
+    min-height: 28px;
+  }
+
+  .shortlist-row {
+    padding: 8px 10px;
+  }
+
+  .shortlist-item:has(.shortlist-nearby) .shortlist-row {
+    padding-block: 11px 5px;
+  }
+
+  /* Bottom-Anchored Area Comparison Sheet */
+  .comparison-panel {
+    left: 0;
+    right: 0;
+    z-index: 14;
+  }
+
+  .comparison-panel--expanded {
+    z-index: 14;
+  }
+
+  .comparison-toggle,
+  .comparison-panel--inspector-open .comparison-toggle {
+    display: none;
+  }
+
+  .comparison-tray,
+  .comparison-panel--inspector-open .comparison-tray {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    transform: none;
+    width: auto;
+    --sheet-low: 62dvh;
+    max-height: var(--sheet-low);
+    border-radius: 18px 18px 0 0;
+    border-bottom: none;
+    padding: 0 calc(14px + env(safe-area-inset-right, 0px))
+      calc(16px + env(safe-area-inset-bottom, 0px))
+      calc(14px + env(safe-area-inset-left, 0px));
+    box-shadow: 0 -8px 28px rgba(20, 29, 38, 0.18);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .comparison-tray.is-dragging {
+    transition: none;
+    will-change: transform;
+  }
+
+  /* Put the buttons under the title if they would squeeze it. */
+  .comparison-tray__header {
+    flex-wrap: wrap;
+    touch-action: none;
+  }
+
+  .comparison-tray__heading {
+    flex: 1 1 110px;
+  }
+
+  .comparison-tray__actions {
+    margin-left: auto;
+  }
+
+  .comparison-tray__close {
+    width: 32px;
+    height: 32px;
+    font-size: 1.2rem;
+  }
+
+  .comparison-tray__clear,
+  .comparison-tray__full,
+  .comparison-tray .share-button {
+    height: 30px;
+    padding: 0 10px;
+  }
+
+  .comparison-table {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .comparison-table--wide {
+    min-width: calc(98px + var(--comparison-cols) * 92px);
+  }
+
+  .comparison-table th, .comparison-table td {
+    padding: 5px 3px;
+  }
+
+  /* Leave the sizes of the gaps to the rows below, as columns are narrow. */
+  .stands-out__gap {
+    display: none;
+  }
+
+  .stands-out li {
+    font-size: var(--text-note);
+  }
+
+  /* Wrap names, even mid-word, as phones have no tooltip for a clipped one. */
+  .comparison-col__select {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    margin: 0;
+    padding: 0;
+  }
+
+  .comparison-col__remove {
+    width: 24px;
+    height: 32px;
+    margin-right: -3px;
+  }
+
+  /* The buttons beside it leave too little room for one line. */
+  .comparison-tray__subtitle {
+    white-space: normal;
+  }
+
+  /* Fit "(Outstanding)" and its school options button on one line. */
+  .comparison-table__corner {
+    width: 98px;
+  }
+
+  .comparison-col {
+    min-width: 0;
+  }
+
+  .map-pick-banner {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    border-radius: 14px;
+    font-size: 0.74rem;
+    padding: 7px 9px 7px 12px;
+  }
+
+  .segmented-control--bedrooms .segmented-control__btn {
+    min-height: 32px;
+    font-size: var(--text-body, 0.74rem);
+  }
+
+  .header-action-btn {
+    padding: 4px 9px;
+    min-height: 32px;
+  }
+}
+
+@media (max-width: 375px) {
+  .map-key__colours .segmented-control__btn {
+    padding-inline: 2px;
+  }
+}
+
+/* Keep the longest name in the menu on the same row. */
+@media (max-width: 350px) {
+  .map-key__colours {
+    gap: 0;
+  }
+
+  .map-key__colours .segmented-control__btn {
+    padding-inline: 1px;
+  }
+}
+
+/* Put each cross under its name, so three long names rarely break. */
+@media (max-width: 480px) {
+  tr:has(.comparison-col ~ .comparison-col ~ .comparison-col) {
+    .comparison-col__head {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+    }
+
+    .comparison-col__select {
+      font-size: var(--text-note);
+    }
+
+    .comparison-col__remove {
+      margin-left: -7px;
+    }
+  }
+}
+
+/* Keep the header title row, status meta row, and reachability strip compact without overflow on 360px phones. */
+@media (max-width: 380px) {
+  .comparison-tray__clear,
+  .comparison-tray__full,
+  .comparison-tray .share-button {
+    padding: 0 7px;
+  }
+
+  /* Wrap at Safari's larger text sizes, which would push Close off screen. */
+  .header-title-row {
+    flex-wrap: wrap;
+  }
+
+  .header-meta-row {
+    flex-wrap: nowrap;
+    gap: 6px 4px;
+    min-height: 20px;
+  }
+
+  .control-panel__subtitle {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .status-pills,
+  .header-actions {
+    gap: 4px;
+  }
+
+  .pill {
+    padding: 2px 6px;
+  }
+
+  .header-action-btn {
+    padding: 4px 7px;
+  }
+}

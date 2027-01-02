@@ -1,0 +1,415 @@
+/* Map Markers & Hover Tooltip */
+.map-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 999px;
+  background: #1a222b;
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(17, 24, 39, 0.3);
+  border: 2px solid #ffffff;
+  white-space: nowrap;
+}
+
+.map-pin--b {
+  background: var(--accent-secondary);
+}
+
+.map-pin__badge {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  color: #1a222b;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.map-pin--b .map-pin__badge {
+  color: var(--accent-secondary);
+}
+
+/* These look like the numbers in the list. */
+.map-number {
+  box-shadow: 0 2px 6px rgba(17, 24, 39, 0.35);
+  cursor: pointer;
+}
+
+.map-number.is-selected {
+  /* Cover the others, whose order is set on each, but not the panels. */
+  z-index: 9 !important;
+  width: 30px;
+  height: 30px;
+  border-color: #ffffff;
+  background: var(--accent-primary);
+  color: #ffffff;
+  font-size: 0.85rem;
+}
+
+.map-tooltip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 9;
+  pointer-events: none;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--ink-primary);
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+  max-width: calc(100% - 28px);
+  width: max-content;
+  white-space: pre-line;
+  will-change: transform;
+}
+
+.map-tooltip strong {
+  font-weight: 700;
+}
+
+/* A tap opens the details, which say more and would cover this label. */
+@media (hover: none) {
+  .map-tooltip {
+    display: none;
+  }
+}
+
+/* School options pop-out */
+/* Hold the button's space on the last word before it, so they wrap together. */
+span:has(+ .school-options-btn) {
+  padding-right: 16px;
+}
+
+.school-options-btn {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  width: 26px;
+  height: 26px;
+  margin: -4px -6px -4px -20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--accent-primary);
+  cursor: pointer;
+}
+
+/* Keep the first row clear of the section's explanation button. */
+.neighbourhood-list:has(.place-figure) {
+  margin-top: 2px;
+}
+
+/* Keep this clear of the walking times that can be tapped around it. */
+.neighbourhood-row__value:has(.place-figure) {
+  .school-figure {
+    padding-right: 20px;
+  }
+
+  .school-options-btn {
+    height: 24px;
+    margin-block: 0;
+    vertical-align: top;
+  }
+
+  .school-options-btn::after {
+    inset: 0;
+  }
+}
+
+/* A mouse needs less room than a finger, so space these like other rows. */
+@media (hover: hover) and (pointer: fine) {
+  .neighbourhood-row__value:has(.place-figure) {
+    margin-block: 0;
+    line-height: 1.6;
+
+    .place-figure {
+      min-height: 0;
+    }
+
+    /* Match the height of a line, which grows with large text. */
+    .school-options-btn {
+      height: 1.12rem;
+    }
+  }
+}
+
+.comparison-table [data-hint]::after {
+  display: inline;
+  margin-left: 4px;
+}
+
+/* Keep the day and time together on phones. */
+.comparison-table [data-metric^="quick-trip"] [data-hint]::after {
+  display: block;
+  margin-left: 0;
+}
+
+.comparison-group th {
+  padding-block: 0;
+  background: var(--bg-muted);
+}
+
+.comparison-group__head {
+  display: flex;
+  align-items: center;
+}
+
+/* Keep the heading and its explanation in view while more columns scroll past
+   them. This is as wide as the part of the table on screen. */
+.comparison-table--wide .comparison-group__head {
+  position: sticky;
+  left: 8px;
+  width: calc(100cqi - 16px);
+}
+
+.comparison-group__toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.comparison-group__toggle::before {
+  content: "\25b4";
+  content: "\25b4" / "";
+}
+
+.is-closed .comparison-group__toggle::before {
+  content: "\25be";
+  content: "\25be" / "";
+}
+
+.comparison-group__toggle:disabled {
+  cursor: auto;
+}
+
+.comparison-group__toggle:disabled::before {
+  content: none;
+}
+
+.comparison-group__toggle:enabled:hover .inspector-section__title {
+  color: var(--accent-primary);
+}
+
+.comparison-group__line {
+  display: none;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+/* Paper shows every row, as nothing can be opened there. */
+@media screen {
+  .is-closed .comparison-group__line {
+    display: block;
+  }
+
+  .is-closed > .comparison-row--extra {
+    display: none;
+  }
+}
+
+/* Drop a group's heading when the data has no rows for it. */
+.comparison-table tbody:has(> .comparison-group:only-child) {
+  display: none;
+}
+
+.stands-out {
+  background: #fffdf8;
+
+  :is(th, td) {
+    padding-block: 8px;
+    vertical-align: top;
+  }
+
+  ul {
+    display: grid;
+    gap: 3px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    position: relative;
+    padding-left: 1.2em;
+    color: var(--accent-primary);
+    font-size: var(--text-body);
+    font-weight: 600;
+  }
+
+  li.is-bad {
+    color: #92400e;
+  }
+
+  /* Each has hidden words for screen readers as well. */
+  li::before {
+    content: "+";
+    content: "+" / "";
+    position: absolute;
+    left: 0;
+    font-weight: 800;
+  }
+
+  li.is-bad::before {
+    content: "\2212";
+    content: "\2212" / "";
+  }
+}
+
+/* Keep the whole explanation button clickable when it wraps below this one. */
+.comparison-table__label .figure-info {
+  position: relative;
+  z-index: 1;
+}
+
+.school-options-btn:hover {
+  background: var(--accent-primary-soft);
+}
+
+.school-options-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.school-options {
+  inset: auto;
+  box-sizing: border-box;
+  width: min(270px, 100vw - 16px);
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  outline: none;
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-panel);
+  font: 0.75rem/1.3 var(--font-sans);
+}
+
+.school-options__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.school-options .segmented-control {
+  grid-auto-flow: column;
+  grid-template-columns: none;
+  margin: 3px 0 8px;
+}
+
+/* Stack the ratings, whose names are too long to share a row. */
+.school-options [aria-label="Minimum rating"] .segmented-control {
+  grid-auto-flow: row;
+}
+
+/* Days in the office, chosen from the travel cost label */
+.label-menu {
+  position: relative;
+  /* Move to a new line as one piece, and wrap only if it still doesn't fit. */
+  display: inline-block;
+  white-space: normal;
+  color: var(--accent-primary);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.label-menu::after {
+  content: "\25be";
+  content: "\25be" / "";
+  display: inline-block;
+  padding-left: 2px;
+  font-size: 1.2em;
+  line-height: 0.8;
+}
+
+/*
+ * Lay the menu over the words, and make it taller for fingers. Stretch the
+ * first one up and the second one down, so they don't overlap when stacked.
+ */
+.label-menu select {
+  position: absolute;
+  inset: -10px 0 0;
+  width: 100%;
+  height: calc(100% + 10px);
+  font-size: 1rem;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.label-menu-start + .label-menu select {
+  top: 0;
+}
+
+/* Keep the comma at the end of its line, not the start of the next. */
+.label-menu-start {
+  white-space: nowrap;
+}
+
+.label-menu:hover {
+  background: var(--accent-primary-soft);
+}
+
+/* Look like the sliders' values in the filters and the key. */
+:is(.control-panel, .map-key) .label-menu {
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+:is(.inline-control-row, .map-key__row) > .label-menu::after {
+  font-size: 1.6em;
+  line-height: 0;
+}
+
+.label-menu:has(:disabled) {
+  opacity: 0.68;
+}
+
+/* Fill the height of a row that a menu has to itself. */
+:is(.inline-control-row, .map-key__row) > .label-menu:not([hidden]) {
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  border-radius: 4px;
+}
+
+:is(.inline-control-row, .map-key__row) > .label-menu select {
+  inset: 0;
+  height: 100%;
+}
+
+.label-menu:has(:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+/* Focus Accessibility */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}

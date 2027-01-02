@@ -1,0 +1,1153 @@
+/* Floating Hex Inspector Card */
+.inspector-card {
+  position: absolute;
+  top: 16px;
+  right: calc(54px + env(safe-area-inset-right, 0px));
+  z-index: 12;
+  width: 392px;
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
+  /* Redrawing would move the content, as Chrome follows a pressed button. */
+  overflow-anchor: none;
+  /* Leave room for the focus ring when a control scrolls into view. */
+  scroll-padding-block: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.inspector-card[hidden] {
+  display: none;
+}
+
+.inspector-card__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.inspector-card__heading {
+  min-width: 0;
+  flex: 1;
+}
+
+.inspector-card__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-title);
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.inspector-card__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: var(--text-note);
+  color: var(--ink-secondary);
+}
+
+.inspector-card__meta > .is-line {
+  flex-basis: 100%;
+}
+
+.inspector-card__area {
+  flex-basis: 100%;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.inspector-card__actions {
+  display: inline-grid;
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.inspector-card__compare {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-primary);
+  background: var(--bg-card);
+  color: var(--accent-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-note);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.inspector-card__compare:hover:not(:disabled) {
+  background: var(--accent-primary-soft);
+}
+
+.inspector-card__compare.is-pinned {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+
+.inspector-card__compare.is-pinned:hover:not(:disabled) {
+  background: #095959;
+  border-color: #095959;
+}
+
+.inspector-card__compare:disabled {
+  border-color: var(--border-hairline);
+  background: var(--bg-muted);
+  color: var(--ink-subtle);
+  cursor: default;
+}
+
+.expand-button,
+.inspector-card__close {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.inspector-section__title {
+  margin: 0;
+  font-size: var(--text-note);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+}
+
+.horizon-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.horizon-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 5px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.horizon-stat:hover {
+  border-color: var(--border-strong);
+}
+
+.horizon-stat.is-active {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+}
+
+.horizon-stat__label {
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.horizon-stat__value {
+  font-size: var(--text-title);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.horizon-stat__delta {
+  font-size: var(--text-note);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-subtle);
+}
+
+/* The Answer Above an Area's Groups */
+.area-answer {
+  display: grid;
+  gap: 3px;
+  padding: 0 2px;
+  font-size: var(--text-body);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.area-answer p {
+  margin: 0;
+}
+
+/* Keep each time and its unit on one line. */
+.area-answer__commute strong {
+  white-space: nowrap;
+}
+
+.area-answer__limits {
+  color: var(--ink-secondary);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.area-answer__stands-out {
+  color: var(--ink-secondary);
+  font-size: var(--text-body);
+}
+
+.area-answer__stands-out.is-loading {
+  min-height: 2lh;
+}
+
+.area-answer__limits.is-met {
+  color: var(--accent-primary);
+}
+
+/* The words say the same, so keep the marks from screen readers. */
+.area-answer__limits.is-met::before {
+  content: "\2713\00a0";
+  content: "\2713\00a0" / "";
+}
+
+.area-answer__limits.is-missed {
+  color: var(--accent-warn);
+}
+
+.area-answer__limits.is-missed::before {
+  content: "\2717\00a0";
+  content: "\2717\00a0" / "";
+}
+
+.normal-route,
+.last-train {
+  /* Let an 'i' use its own empty edge, to stay on the line on small phones. */
+  margin: 6px -4px 0 2px;
+  font-size: var(--text-body);
+  line-height: 1.3;
+}
+
+.home-line:not([hidden]) {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 1px 8px;
+  align-items: baseline;
+  padding: 0 2px;
+  font-size: var(--text-body);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.home-line > strong {
+  font-weight: 600;
+}
+
+.home-line > span {
+  grid-column: 1 / -1;
+  font-size: var(--text-note);
+  color: var(--ink-subtle);
+}
+
+/* Make the words easier to press without moving what is around them. */
+.home-link {
+  margin: -5px 0;
+  padding: 5px 0;
+  border: none;
+  background: none;
+  color: var(--accent-primary);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.home-link:disabled {
+  color: var(--ink-subtle);
+  cursor: not-allowed;
+}
+
+.flats-here {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 0 2px;
+  font-size: var(--text-body);
+}
+
+.flats-section ul {
+  max-height: 200px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.flats-section li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+
+.flats-section .home-link {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.flat-dialog {
+  width: min(420px, 100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  background: #fbf9f4;
+  box-shadow: var(--shadow-panel);
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+}
+
+.flat-dialog::backdrop {
+  background: rgba(26, 34, 43, 0.42);
+}
+
+.flat-dialog form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.flat-dialog :is(h2, p) {
+  margin: 0;
+}
+
+.flat-dialog :is(h2, .flat-dialog__wide) {
+  grid-column: 1 / -1;
+}
+
+.flat-dialog label {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  font-weight: 600;
+}
+
+.flat-dialog :is(input, select, textarea) {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: inherit;
+  /* Anything smaller makes iPhones zoom in on the field. */
+  font: 1rem var(--font-sans);
+  resize: vertical;
+}
+
+/* Line the link up with the menu beside it. */
+.flat-dialog a {
+  place-self: end start;
+  margin-bottom: 6px;
+}
+
+.flat-dialog p {
+  color: var(--ink-secondary);
+}
+
+.flat-dialog__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.flat-dialog__save {
+  min-height: 34px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  color: #ffffff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.inspector-card .share-button,
+.comparison-tray .share-button {
+  min-width: 26px;
+  height: 26px;
+}
+
+.share-button--icon {
+  padding: 0;
+  border-color: var(--border-hairline);
+}
+
+/* Take Compare's place for a moment, as more width would wrap the name. */
+.inspector-card .share-button:not(.share-button--icon) {
+  margin-left: -46px;
+}
+
+.inspector-card__compare:has(+ .share-button:not(.share-button--icon)) {
+  visibility: hidden;
+}
+
+.comparison-tray__subtitle strong {
+  color: var(--accent-primary);
+}
+
+/* Sit under the other buttons, beside the area's own lines. */
+.home-link--set {
+  grid-area: 2 / 1 / auto / span 3;
+  justify-self: end;
+  font-size: var(--text-note);
+}
+
+.inspector-housing {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 8px;
+  row-gap: 0;
+}
+
+.housing-metric {
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 3;
+}
+
+.housing-metric__label {
+  font-size: var(--text-note);
+  color: var(--ink-subtle);
+}
+
+.housing-metric__value {
+  font-size: var(--text-title);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+
+.housing-metric__meta {
+  font-size: var(--text-note);
+  color: var(--ink-subtle);
+  line-height: 1.25;
+  margin-top: 4px;
+}
+
+.inspector-tax {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* Let a box left alone on its row, such as the total, fill the width. */
+.inspector-tax .tax-metric:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.tax-metric {
+  min-width: 0;
+  padding: 7px 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tax-metric__label {
+  font-size: var(--text-note);
+  color: var(--ink-subtle);
+}
+
+.tax-metric__row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 1px;
+}
+
+.tax-metric__value {
+  font-size: var(--text-title);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.tax-metric__sub,
+.tax-metric__meta {
+  font-size: var(--text-note);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-subtle);
+  line-height: 1.25;
+}
+
+.inspector-neighbourhood {
+  gap: 4px;
+}
+
+.neighbourhood-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.neighbourhood-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 8px;
+  font-size: var(--text-body);
+  line-height: 1.32;
+}
+
+.neighbourhood-row__label {
+  position: relative;
+  color: var(--ink-subtle);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.neighbourhood-row__value {
+  /* Go below the label only if large text leaves no room for a word. */
+  flex: 1 0 0;
+  margin: 0;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.neighbourhood-row__sub,
+.neighbourhood-row__note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-subtle);
+  font-size: var(--text-note);
+  line-height: 1.35;
+}
+
+.neighbourhood-row__note {
+  margin: 2px 0 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--accent-primary);
+  color: var(--ink-secondary);
+}
+
+/* Keep these quieter than the figures, and no taller than their lines. */
+:is(.neighbourhood-row__label, .housing-metric__value, .tax-metric__row)
+  > .figure-info {
+  width: 24px;
+  height: 24px;
+  margin: -5px -4px -5px 0;
+  color: var(--ink-subtle);
+}
+
+:is(.neighbourhood-row__label, .housing-metric__value, .tax-metric__row)
+  > .figure-info::before {
+  width: 12px;
+  font-size: 10px;
+  line-height: 12px;
+}
+
+.figure-info[aria-expanded="true"] {
+  background: var(--accent-primary-soft);
+}
+
+/* Open the explanation from the label too, which is easier to tap. */
+.neighbourhood-row__label > .figure-info::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+/* What the Trains on a Journey Are Like */
+.train-facts .neighbourhood-row {
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.train-facts .neighbourhood-row__value {
+  font-size: var(--text-title);
+  font-weight: 700;
+}
+
+/* Move a figure to the next line with its dot, and only then let it wrap. */
+.compared-figure:has(> .compared-dot) {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  padding-left: 17px;
+  /* Line up the label with the first line, not the last. */
+  vertical-align: top;
+}
+
+.compared-figure > .compared-dot {
+  position: absolute;
+  top: 0.3em;
+  top: calc(0.5lh - 3.5px);
+  left: 6px;
+}
+
+.compared-dot {
+  display: inline-block;
+  width: 7px;
+  /* Printing resets heights. */
+  min-height: 7px;
+  border-radius: 50%;
+  /* Keep yellow clear on a pale panel, inside the dot to leave the gap. */
+  box-shadow: inset 0 0 0 1px rgba(26, 34, 43, 0.55);
+  vertical-align: 1px;
+  forced-color-adjust: none;
+  print-color-adjust: exact;
+}
+
+/* Give the worse ones another shape, for people who can't tell the colours. */
+.compared-dot:is([data-level="4"], [data-level="5"]) {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+.inspector-quick-trips {
+  flex-flow: row wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspector-quick-trips__value {
+  font-size: var(--text-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.inspector-quick-trips__last,
+.inspector-quick-trips__place,
+.inspector-quick-trips__saturday {
+  display: flex;
+  flex-basis: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-body);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.inspector-quick-trips__place strong,
+.inspector-quick-trips__saturday strong {
+  flex-shrink: 0;
+}
+
+.inspector-listings {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 10px;
+  background: var(--bg-muted);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.inspector-listings__label {
+  font-size: var(--text-note);
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.inspector-listings__pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.listing-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--accent-primary);
+  font-size: var(--text-note);
+  font-weight: 700;
+  line-height: 1.35;
+  text-decoration: none;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.listing-pill:hover {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+
+.listing-pill:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.inspector-crime {
+  gap: 4px;
+}
+
+.inspector-crime__period {
+  font-size: var(--text-note);
+  color: var(--ink-subtle);
+  white-space: nowrap;
+}
+
+.inspector-crime__headline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.inspector-crime__rate {
+  font-size: var(--text-title);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.inspector-crime__pct {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-muted);
+  border: 1px solid var(--border-hairline);
+  font-size: var(--text-note);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.inspector-crime__breakdown {
+  margin: 0;
+  font-size: var(--text-note);
+  line-height: 1.32;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.inspector-crime__total {
+  margin: 0;
+  font-size: var(--text-note);
+  line-height: 1.28;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-subtle);
+}
+
+.inspector-crime__caveat {
+  margin: 2px 0 0;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(217, 119, 6, 0.11);
+  color: #92400e;
+  font-size: var(--text-note);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.inspector-driver {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.inspector-driver__text {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.38;
+  color: var(--ink-primary);
+}
+
+.inspector-driver__note {
+  margin: 2px 0 0;
+  font-size: var(--text-note);
+  line-height: 1.34;
+  color: var(--ink-secondary);
+}
+
+.leg-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.leg-item {
+  padding: 5px 0;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* Let the rides stand out from what is between them. */
+.inspector-section
+  > .leg-list
+  > .leg-item:not(:has(.mode-tag))
+  :is(.leg-item__route, .leg-item__mins) {
+  font-weight: 500;
+}
+
+/* Other ways to go have theirs further in. */
+.inspector-section > .leave-arrive {
+  color: var(--ink-secondary);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.leg-item__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.leg-item__left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.leg-item__route {
+  font-size: var(--text-body);
+}
+
+/* The label is the line's name here, so make it as easy to read as the rest. */
+.leg-item .mode-tag {
+  font-size: var(--text-body);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.leg-item__mins {
+  white-space: nowrap;
+  font-size: var(--text-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.leg-item__stops {
+  font-size: var(--text-note);
+  color: var(--ink-secondary);
+}
+
+.leg-item__metrics {
+  font-size: var(--text-note);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-subtle);
+}
+
+.mode-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.mode-icon {
+  width: 1em;
+  height: 1em;
+  margin-right: 0.35em;
+  vertical-align: -0.12em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.mode-tag--national_rail {
+  background: rgba(196, 69, 54, 0.14);
+  color: #9e2f23;
+}
+
+/*
+ * Train companies' own colours, darkened to >= 4.5:1 for WCAG AA contrast. They
+ * come from the companies' websites and logos, or Wikipedia's route diagrams.
+ */
+.mode-tag--national_rail-c2c {
+  background: rgba(183, 28, 140, 0.14);
+  color: #9f187a;
+  text-transform: none;
+}
+
+.mode-tag--national_rail-chiltern {
+  background: rgba(0, 103, 178, 0.14);
+  color: #005a9b;
+}
+
+.mode-tag--national_rail-crosscountry {
+  background: rgba(102, 15, 33, 0.14);
+  color: #660f21;
+}
+
+.mode-tag--national_rail-emr {
+  background: rgba(112, 62, 105, 0.14);
+  color: #703e69;
+}
+
+.mode-tag--national_rail-gatwick-express {
+  background: rgba(220, 13, 29, 0.14);
+  color: #ae0a17;
+}
+
+.mode-tag--national_rail-great-northern {
+  background: rgba(67, 22, 92, 0.14);
+  color: #43165c;
+}
+
+.mode-tag--national_rail-great-western-railway {
+  background: rgba(10, 73, 62, 0.14);
+  color: #0a493e;
+}
+
+.mode-tag--national_rail-greater-anglia {
+  background: rgba(215, 4, 40, 0.14);
+  color: #ac0320;
+}
+
+.mode-tag--national_rail-heathrow-express {
+  background: rgba(93, 34, 108, 0.14);
+  color: #5d226c;
+}
+
+.mode-tag--national_rail-london-northwestern {
+  background: rgba(0, 191, 111, 0.2);
+  color: #00673c;
+}
+
+.mode-tag--national_rail-south-western-railway {
+  background: rgba(36, 57, 140, 0.14);
+  color: #24398c;
+}
+
+.mode-tag--national_rail-southeastern {
+  background: rgba(30, 30, 80, 0.14);
+  color: #1e1e50;
+}
+
+.mode-tag--national_rail-southern {
+  background: rgba(140, 198, 62, 0.2);
+  color: #476520;
+}
+
+.mode-tag--national_rail-thameslink {
+  background: rgba(255, 90, 164, 0.24);
+  color: #b40553;
+}
+
+.mode-tag--tube {
+  background: rgba(17, 56, 128, 0.12);
+  color: #113880;
+}
+
+/* Official TfL Underground line tints tuned for >= 4.5:1 WCAG AA contrast. */
+.mode-tag--tube-bakerloo {
+  background: rgba(179, 99, 5, 0.16);
+  color: #7d4503;
+}
+
+.mode-tag--tube-central {
+  background: rgba(227, 32, 23, 0.14);
+  color: #b81811;
+}
+
+.mode-tag--tube-circle {
+  background: rgba(255, 211, 0, 0.3);
+  color: #6e5600;
+}
+
+.mode-tag--tube-district {
+  background: rgba(0, 120, 42, 0.14);
+  color: #006422;
+}
+
+.mode-tag--tube-hammersmith-city {
+  background: rgba(243, 169, 187, 0.36);
+  color: #942b4c;
+}
+
+.mode-tag--tube-jubilee {
+  background: rgba(160, 165, 169, 0.24);
+  color: #4b5258;
+}
+
+.mode-tag--tube-metropolitan {
+  background: rgba(155, 0, 86, 0.14);
+  color: #7c0045;
+}
+
+.mode-tag--tube-northern {
+  background: rgba(0, 0, 0, 0.14);
+  color: #14171a;
+}
+
+.mode-tag--tube-piccadilly {
+  background: rgba(0, 54, 136, 0.14);
+  color: #003688;
+}
+
+.mode-tag--tube-victoria {
+  background: rgba(0, 152, 212, 0.18);
+  color: #006791;
+}
+
+.mode-tag--tube-waterloo-city {
+  background: rgba(149, 205, 186, 0.32);
+  color: #195f4b;
+}
+
+.mode-tag--elizabeth {
+  background: rgba(105, 80, 161, 0.15);
+  color: #533a8a;
+}
+
+.mode-tag--overground {
+  background: rgba(217, 119, 6, 0.15);
+  color: #a15204;
+}
+
+/* The map's colours for the Overground's lines, darkened to >= 4.5:1. */
+.mode-tag--overground-liberty {
+  background: rgba(97, 104, 107, 0.16);
+  color: #555c5e;
+}
+
+.mode-tag--overground-lioness {
+  background: rgba(250, 166, 26, 0.2);
+  color: #82560e;
+}
+
+.mode-tag--overground-mildmay {
+  background: rgba(0, 111, 230, 0.16);
+  color: #0057b3;
+}
+
+.mode-tag--overground-suffragette {
+  background: rgba(24, 169, 93, 0.2);
+  color: #0f6739;
+}
+
+.mode-tag--overground-weaver {
+  background: rgba(130, 58, 98, 0.16);
+  color: #823a62;
+}
+
+.mode-tag--overground-windrush {
+  background: rgba(220, 36, 31, 0.16);
+  color: #ac1c18;
+}
+
+.mode-tag--dlr {
+  background: rgba(11, 110, 110, 0.14);
+  color: #0b6e6e;
+}
+
+.mode-tag--bus {
+  background: rgba(198, 40, 40, 0.13);
+  color: #c62828;
+}
+
+/* TfL Tram (#84B817) and River Bus (#00A0E2) tints tuned for >= 4.5:1 WCAG AA contrast. */
+.mode-tag--tram {
+  background: rgba(132, 184, 23, 0.18);
+  color: #4a6b08;
+}
+
+.mode-tag--river_bus {
+  background: rgba(0, 160, 226, 0.16);
+  color: #006494;
+}
+
+.leg-live-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--text-note);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.leg-live-badge--minor {
+  background: rgba(217, 119, 6, 0.15);
+  border: 1px solid rgba(217, 119, 6, 0.32);
+  color: #92400e;
+}
+
+.leg-live-badge--severe {
+  background: rgba(220, 38, 38, 0.13);
+  border: 1px solid rgba(220, 38, 38, 0.3);
+  color: #b91c1c;
+}
+
+.inspector-disclosure__text {
+  margin: 0;
+  font-size: var(--text-note);
+  line-height: 1.34;
+  color: var(--ink-subtle);
+}

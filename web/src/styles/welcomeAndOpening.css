@@ -1,0 +1,366 @@
+/* Welcome Guide Dialog & About Button */
+.about-btn {
+  position: absolute;
+  top: 78px;
+  right: calc(5px + env(safe-area-inset-right, 0px));
+  z-index: 10;
+  /* Fit beside the open inspector card, which stops 54px from the edge. */
+  width: 44px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+}
+
+.welcome-guide {
+  inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  width: min(
+    940px,
+    100vw - 24px - env(safe-area-inset-left, 0px) -
+      env(safe-area-inset-right, 0px)
+  );
+  max-width: none;
+  max-height: calc(
+    100dvh - 24px - env(safe-area-inset-top, 0px) -
+      env(safe-area-inset-bottom, 0px)
+  );
+  padding: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  background: #fbf9f4;
+  box-shadow: var(--shadow-panel);
+  color: var(--ink-primary);
+  font-size: var(--text-body, 0.84rem);
+  line-height: 1.45;
+}
+
+.welcome-guide[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.welcome-guide::backdrop {
+  background: rgba(26, 34, 43, 0.42);
+}
+
+:where(.welcome-guide) :is(h2, h3, p, ol, ul, dl, dd) {
+  margin: 0;
+}
+
+.welcome-guide__scroll {
+  padding: 22px 28px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.welcome-guide__name {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.welcome-guide h2 {
+  margin: 2px 0 6px;
+  font-family: var(--font-display);
+  font-size: var(--text-title, 1.75rem);
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+  outline: none;
+}
+
+#welcome-guide-lead {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: 1rem;
+}
+
+.welcome-guide__columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 0 36px;
+}
+
+.welcome-guide section {
+  padding-top: 16px;
+}
+
+.welcome-guide section h3 {
+  margin-bottom: 7px;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+}
+
+.welcome-guide :is(ol, ul) {
+  display: grid;
+  gap: 7px;
+  padding-left: 19px;
+}
+
+.welcome-guide li::marker {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.welcome-guide__example {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin-bottom: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--ink-secondary);
+  font: inherit;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.welcome-guide__example:hover {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+}
+
+.welcome-guide__example strong {
+  display: block;
+  color: var(--accent-primary);
+}
+
+.welcome-guide .legend-bar {
+  margin: 8px 0 3px;
+}
+
+.welcome-guide dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 12px;
+  margin: 10px 0;
+}
+
+.welcome-guide dt {
+  font-weight: 700;
+}
+
+.welcome-guide dt small {
+  display: block;
+  font-weight: 400;
+}
+
+.welcome-guide__dots {
+  display: block;
+  color: var(--accent-primary);
+  letter-spacing: 0.2em;
+}
+
+.welcome-guide__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 28px;
+  border-top: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+}
+
+.welcome-guide__footer a {
+  color: inherit;
+}
+
+/* The developer's credit, here and on the map. The logos are from
+   https://github.com/twbs/icons (MIT licence). */
+.credit__logo {
+  display: inline-block;
+  width: 1.1em;
+  height: 1.1em;
+  vertical-align: -0.15em;
+  background: currentColor;
+  mask: var(--logo) center / contain no-repeat;
+}
+
+/* Keep the name and its logo on one line. */
+.credit__name {
+  white-space: nowrap;
+}
+
+.credit__logo--linkedin {
+  margin-left: 0.3em;
+  background: #0a66c2;
+  --logo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M0 1.146C0 .513.526 0 1.175 0h13.65C15.474 0 16 .513 16 1.146v13.708c0 .633-.526 1.146-1.175 1.146H1.175C.526 16 0 15.487 0 14.854zm4.943 12.248V6.169H2.542v7.225zm-1.2-8.212c.837 0 1.358-.554 1.358-1.248-.015-.709-.52-1.248-1.342-1.248S2.4 3.226 2.4 3.934c0 .694.521 1.248 1.327 1.248zm4.908 8.212V9.359c0-.216.016-.432.08-.586.173-.431.568-.878 1.232-.878.869 0 1.216.662 1.216 1.634v3.865h2.401V9.25c0-2.22-1.184-3.252-2.764-3.252-1.274 0-1.845.7-2.165 1.193v.025h-.016l.016-.025V6.169h-2.4c.03.678 0 7.225 0 7.225z'/%3E%3C/svg%3E");
+}
+
+.credit__logo--github {
+  --logo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8'/%3E%3C/svg%3E");
+}
+
+/* Keep the logos in Windows high contrast, which repaints backgrounds. */
+@media (forced-colors: active) {
+  .credit__logo {
+    forced-color-adjust: none;
+    background: LinkText;
+  }
+}
+
+/* Make a logo on its own easier to press, without a taller line. */
+.credit__github {
+  padding: 6px;
+}
+
+.welcome-guide__open {
+  flex: none;
+  margin-left: auto;
+  min-height: 44px;
+  padding: 0 26px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent-primary);
+  color: #ffffff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.welcome-guide__open:hover {
+  background: #095959;
+}
+
+/* Card in Place of the Map */
+.app-shell--load-failed > :not(#map, .load-failed),
+.app-shell--load-failed .maplibregl-marker {
+  display: none !important;
+}
+
+.load-failed {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 15;
+  box-sizing: border-box;
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  width: min(360px, 100vw - 32px);
+  padding: 24px;
+  background: #fbf9f4;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+  text-align: center;
+  outline: none;
+}
+
+.load-failed h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+}
+
+.load-failed p {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 0.9rem;
+}
+
+.load-failed .welcome-guide__open {
+  width: 100%;
+  margin: 4px 0 0;
+}
+
+/* Opening Screen, in the welcome guide's frame */
+.opening-screen {
+  max-width: 480px;
+}
+
+.opening-screen .welcome-guide__scroll {
+  display: grid;
+  gap: 10px;
+}
+
+.opening-screen .search-results {
+  padding: 4px;
+}
+
+.opening-screen
+  :is(button:not([class^="search"], .home-link), .search-input, .access-way, .work-add) {
+  min-height: 44px;
+}
+
+/* Leave room for the longer note about driving, so that ticking Drive moves
+   nothing at the usual text size. Much larger text still moves what is below,
+   as room for it would leave a big gap. */
+.opening-screen .access-ways .snap-caption {
+  min-height: 3lh;
+}
+
+@media (max-width: 350px) {
+  .opening-screen .access-ways .snap-caption {
+    min-height: 4lh;
+  }
+}
+
+.opening-screen .access-ways__details {
+  display: none;
+}
+
+.opening-screen #opening-name {
+  color: var(--accent-primary);
+  font-size: var(--text-note);
+  font-weight: 700;
+}
+
+.app-shell:has(~ .opening-screen)
+  :is(.control-panel, .map-key, .mobile-top-chrome) {
+  visibility: hidden;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  /* Move into the space left by the zoom buttons, which touch screens hide. */
+  .about-btn {
+    top: 10px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 768px) {
+  .about-btn {
+    inset: auto calc(10px + env(safe-area-inset-right, 0px))
+      calc(16px + var(--map-key, 0px) + env(safe-area-inset-bottom, 0px)) auto;
+    width: 68px;
+    height: 44px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+  }
+
+  /* Clear the routing error. */
+  .app-shell:has(
+      .control-panel:not(.control-panel--expanded) .routing-error:not([hidden])
+    )
+    .about-btn {
+    right: auto;
+    bottom: calc(124px + var(--map-key, 0px) + env(safe-area-inset-bottom, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+  }
+
+  .welcome-guide {
+    font-size: var(--text-body, 0.9rem);
+  }
+
+  .welcome-guide__scroll,
+  .welcome-guide__footer {
+    padding-inline: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .welcome-guide[open] {
+    animation: welcome-guide-in 200ms ease-out;
+  }
+
+  @keyframes welcome-guide-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+}
