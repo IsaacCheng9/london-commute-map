@@ -1,4 +1,3 @@
-import { getResolution, isValidCell } from "h3-js";
 import {
   restoreCompactBytes,
   sha256Hex,
@@ -272,6 +271,54 @@ export function formatH3Index(value: bigint): string {
   return value.toString(16).padStart(15, "0");
 }
 
+// H3 pentagon base cells (12 of the 122 base cells).
+const H3_PENTAGON_BASE_CELLS = new Uint8Array(122);
+for (const cell of [4, 14, 24, 38, 49, 58, 63, 72, 83, 97, 107, 117]) {
+  H3_PENTAGON_BASE_CELLS[cell] = 1;
+}
+
+/**
+ * Validate an H3 resolution-9 cell from its little-endian 32-bit halves
+ * without allocating strings or calling into h3-js.
+ */
+export function isValidRes9H3(lo: number, hi: number): boolean {
+  // Bit 63: reserved (0), bits 62..59: mode (1), bits 58..56: reserved (0),
+  // bits 55..52: resolution (9) -> top 12 bits must equal 0x089.
+  if (hi >>> 20 !== 0x089) return false;
+  // Unused digits 10..15 (bits 17..0) must all be 7 (0x3ffff).
+  if ((lo & 0x3ffff) !== 0x3ffff) return false;
+  const baseCell = (hi >>> 13) & 0x7f;
+  if (baseCell > 121) return false;
+  // Active digits 1..9 occupy bits 44..18 (27 bits); none may be 7 (0b111).
+  const digits = ((hi & 0x1fff) << 14) | (lo >>> 18);
+  if ((digits & (digits >>> 1) & (digits >>> 2) & 0x1249249) !== 0) {
+    return false;
+  }
+  if (H3_PENTAGON_BASE_CELLS[baseCell]) {
+    // Pentagon cells omit the K-axis (digit 1) at the first non-zero digit.
+    for (let shift = 24; shift >= 0; shift -= 3) {
+      const digit = (digits >>> shift) & 7;
+      if (digit !== 0) return digit !== 1;
+    }
+  }
+  return true;
+}
+
+const snapshotH3U64 = new WeakMap<object, BigUint64Array>();
+
+/** Return the strictly ascending u64 H3 cells parsed from a binary snapshot. */
+export function getSnapshotH3U64(snapshot: object): BigUint64Array | undefined {
+  return snapshotH3U64.get(snapshot);
+}
+
+/** Associate a strictly ascending u64 H3 array with a snapshot view. */
+export function setSnapshotH3U64(
+  snapshot: object,
+  h3U64: BigUint64Array,
+): void {
+  snapshotH3U64.set(snapshot, h3U64);
+}
+
 function parseCommonPrefix(
   bytes: Uint8Array,
   expectedMagic: SnapshotMagic,
@@ -413,6 +460,7 @@ export function parseH3WalksBinary(
   }
 
   const hexH3Indices: string[] = [];
+  const hexH3U64 = new BigUint64Array(numHexes);
   let prevH3 = 0n;
   for (let i = 0; i < numHexes; i += 1) {
     const h3Value = view.getBigUint64(LCMW_HEADER_BYTES + i * 8, true);
@@ -422,6 +470,7 @@ export function parseH3WalksBinary(
       );
     }
     prevH3 = h3Value;
+    hexH3U64[i] = h3Value;
     hexH3Indices.push(formatH3Index(h3Value));
   }
 
@@ -472,7 +521,7 @@ export function parseH3WalksBinary(
     edgeWalkMins[i] = walkMins;
   }
 
-  return {
+  const snapshot: H3WalkSnapshot = {
     header: {
       magic: "LCMW",
       version,
@@ -486,6 +535,8 @@ export function parseH3WalksBinary(
     edgeHexIds,
     edgeWalkMins,
   };
+  snapshotH3U64.set(snapshot, hexH3U64);
+  return snapshot;
 }
 
 /**
@@ -517,6 +568,7 @@ export function parseRentsBinary(
   }
 
   const hexH3Indices: string[] = [];
+  const hexH3U64 = new BigUint64Array(numHexes);
   let prevH3 = 0n;
   for (let i = 0; i < numHexes; i += 1) {
     const h3Value = view.getBigUint64(LCMR_HEADER_BYTES + i * 8, true);
@@ -526,6 +578,7 @@ export function parseRentsBinary(
       );
     }
     prevH3 = h3Value;
+    hexH3U64[i] = h3Value;
     hexH3Indices.push(formatH3Index(h3Value));
   }
 
@@ -563,7 +616,7 @@ export function parseRentsBinary(
     lastSoldDays = new Uint16Array(numHexes);
   }
 
-  return {
+  const snapshot: RentSnapshot = {
     header: {
       magic: "LCMR",
       version,
@@ -579,6 +632,8 @@ export function parseRentsBinary(
     priceSalesCount,
     lastSoldDays,
   };
+  snapshotH3U64.set(snapshot, hexH3U64);
+  return snapshot;
 }
 
 /**
@@ -628,22 +683,29 @@ export function parseCrimeBinary(
   }
 
   const hexH3Indices: string[] = [];
+  const hexH3U64 = new BigUint64Array(numHexes);
   let prevH3 = 0n;
   for (let i = 0; i < numHexes; i += 1) {
-    const h3Value = view.getBigUint64(LCMC_HEADER_BYTES + i * 8, true);
+    const cellOffset = LCMC_HEADER_BYTES + i * 8;
+    const h3Value = view.getBigUint64(cellOffset, true);
     if (i > 0 && h3Value <= prevH3) {
       throw new Error(
         `LCMC hex_h3_indices must be strictly ascending at index ${i}.`,
       );
     }
-    const h3Index = formatH3Index(h3Value);
-    if (!isValidCell(h3Index) || getResolution(h3Index) !== 9) {
+    if (
+      !isValidRes9H3(
+        view.getUint32(cellOffset, true),
+        view.getUint32(cellOffset + 4, true),
+      )
+    ) {
       throw new Error(
-        `LCMC hex_h3_indices[${i}] (${h3Index}) is not a valid H3 resolution-9 cell.`,
+        `LCMC hex_h3_indices[${i}] (${formatH3Index(h3Value)}) is not a valid H3 resolution-9 cell.`,
       );
     }
     prevH3 = h3Value;
-    hexH3Indices.push(h3Index);
+    hexH3U64[i] = h3Value;
+    hexH3Indices.push(formatH3Index(h3Value));
   }
 
   let offset = LCMC_HEADER_BYTES + 8 * numHexes;
@@ -683,7 +745,7 @@ export function parseCrimeBinary(
     hexFlags[i] = flag;
   }
 
-  return {
+  const snapshot: CrimeSnapshot = {
     header: {
       magic: "LCMC",
       version,
@@ -702,6 +764,8 @@ export function parseCrimeBinary(
     percentileRank,
     hexFlags,
   };
+  snapshotH3U64.set(snapshot, hexH3U64);
+  return snapshot;
 }
 
 function compareBytes(a: Uint8Array, b: Uint8Array): number {
@@ -753,22 +817,29 @@ export function parseNeighbourhoodBinary(
   }
 
   const hexH3Indices: string[] = [];
+  const hexH3U64 = new BigUint64Array(numHexes);
   let prevH3 = 0n;
   for (let i = 0; i < numHexes; i += 1) {
-    const h3Value = view.getBigUint64(LCMN_HEADER_BYTES + i * 8, true);
+    const cellOffset = LCMN_HEADER_BYTES + i * 8;
+    const h3Value = view.getBigUint64(cellOffset, true);
     if (i > 0 && h3Value <= prevH3) {
       throw new Error(
         `LCMN hex_h3_indices must be strictly ascending at index ${i}.`,
       );
     }
-    const h3Index = formatH3Index(h3Value);
-    if (!isValidCell(h3Index) || getResolution(h3Index) !== 9) {
+    if (
+      !isValidRes9H3(
+        view.getUint32(cellOffset, true),
+        view.getUint32(cellOffset + 4, true),
+      )
+    ) {
       throw new Error(
-        `LCMN hex_h3_indices[${i}] (${h3Index}) is not a valid H3 resolution-9 cell.`,
+        `LCMN hex_h3_indices[${i}] (${formatH3Index(h3Value)}) is not a valid H3 resolution-9 cell.`,
       );
     }
     prevH3 = h3Value;
-    hexH3Indices.push(h3Index);
+    hexH3U64[i] = h3Value;
+    hexH3Indices.push(formatH3Index(h3Value));
   }
 
   let offset = LCMN_HEADER_BYTES + 8 * numHexes;
@@ -947,7 +1018,7 @@ export function parseNeighbourhoodBinary(
     }
   }
 
-  return {
+  const snapshot: NeighbourhoodSnapshot = {
     header: {
       magic: "LCMN",
       version,
@@ -979,6 +1050,8 @@ export function parseNeighbourhoodBinary(
     ...(greenSpacePct ? { greenSpacePct } : {}),
     stringTable,
   };
+  snapshotH3U64.set(snapshot, hexH3U64);
+  return snapshot;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

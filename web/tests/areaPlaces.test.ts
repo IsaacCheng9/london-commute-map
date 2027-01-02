@@ -114,4 +114,25 @@ describe("the places that areas are named after", () => {
     const names = new Set(LISTED.map(([place]) => place));
     expect(MISSING_PLACES.filter((place) => names.has(place))).toEqual([]);
   });
+
+  it("produces identical places when precomputed coordinates are supplied", () => {
+    const areas: PlacedArea[] = [
+      {
+        h3Index: "89194e69ccbffff",
+        borough: "Waltham Forest",
+        station: { name: "Walthamstow Central", mins: 7 },
+      },
+      {
+        h3Index: "89194ad1053ffff",
+        borough: "Wandsworth",
+        station: { name: "Battersea Park", mins: 4 },
+      },
+      ...LABELS,
+    ];
+    const withCoords = areas.map((area) => {
+      const [areaLat, areaLng] = cellToLatLng(area.h3Index);
+      return { ...area, lat: areaLat, lng: areaLng };
+    });
+    expect(findAreaPlaces(ROWS, withCoords)).toEqual(findAreaPlaces(ROWS, areas));
+  });
 });
