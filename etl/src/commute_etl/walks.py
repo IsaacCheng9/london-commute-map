@@ -149,7 +149,9 @@ _MIN_STREET_NODES = 3
 _HOME_HIGHWAYS: frozenset[str] = frozenset({"living_street", "residential"})
 _MIN_HOME_CELLS = 3
 
-_FORBIDDEN_ACCESS_VALUES: frozenset[str] = frozenset({"no", "private"})
+# Exclude 'discouraged' so walkers and cyclists are not routed along unsafe or
+# unpleasant links such as Rotherhithe Tunnel's narrow, fume-filled walkways.
+_FORBIDDEN_ACCESS_VALUES: frozenset[str] = frozenset({"no", "private", "discouraged"})
 _PERMITTED_FOOT_VALUES: frozenset[str] = frozenset({"yes", "designated", "permissive"})
 _RESTRICTED_FOOT_ALLOW_VALUES: frozenset[str] = frozenset(
     {"yes", "designated", "sidewalk"}
@@ -169,7 +171,7 @@ _SLOW_SPEED_LIMITS: frozenset[str] = frozenset({"20 mph", "30 mph"})
 # Most trunk roads this slow have a pavement. Of those in and around London that
 # said either way in December 2026, 75% at 40 mph did, but only 10% at 60 mph.
 _PAVED_SPEED_LIMITS: frozenset[str] = _SLOW_SPEED_LIMITS | {"40 mph"}
-_FORBIDDEN_BICYCLE_VALUES: frozenset[str] = frozenset({"no", "private", "dismount"})
+_FORBIDDEN_BICYCLE_VALUES: frozenset[str] = _FORBIDDEN_ACCESS_VALUES | {"dismount"}
 _PERMITTED_BICYCLE_VALUES: frozenset[str] = frozenset(
     {"yes", "designated", "permissive"}
 )
@@ -449,12 +451,12 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 def is_walkable_way(tags: Mapping[str, str] | Any) -> bool:
     """Return True if OSM way tags describe a pedestrian-accessible way.
 
-    Exclude ways with foot=no/private, and ways with access=no/private unless
-    foot=yes/designated/permissive. Motorways need foot=yes/designated/sidewalk
-    or a pavement tag. So do trunk roads, but assume that one of 40 mph or less
-    has a pavement when no tag says either way. Any other foot value keeps
-    walkers off these roads. Pedestrians are banned from motorroad=yes unless
-    foot says otherwise.
+    Exclude ways with foot=no/private/discouraged, and ways with
+    access=no/private/discouraged unless foot=yes/designated/permissive.
+    Motorways need foot=yes/designated/sidewalk or a pavement tag. So do trunk
+    roads, but assume that one of 40 mph or less has a pavement when no tag
+    says either way. Any other foot value keeps walkers off these roads.
+    Pedestrians are banned from motorroad=yes unless foot says otherwise.
 
     Args:
         tags: Mapping or osmium TagList supporting .get(key).
@@ -490,11 +492,11 @@ def is_walkable_way(tags: Mapping[str, str] | Any) -> bool:
 def is_cyclable_way(tags: Mapping[str, str] | Any) -> bool:
     """Return True if OSM way tags describe a bicycle-routable way.
 
-    Excludes motorways, steps, bus_guideway, raceway, proposed, construction,
-    ways with bicycle=no/private/dismount, and ways with access=no/private
-    unless bicycle=yes/designated/permissive. Includes path, footway, and
-    pedestrian ways only when bicycle is explicitly permitted or
-    segregated=yes.
+    Exclude motorways, steps, bus_guideway, raceway, proposed, construction,
+    ways with bicycle=no/private/discouraged/dismount, and ways with
+    access=no/private/discouraged unless bicycle=yes/designated/permissive.
+    Include path, footway, and pedestrian ways only when bicycle is explicitly
+    permitted or segregated=yes.
 
     Args:
         tags: Mapping or osmium TagList supporting .get(key).
