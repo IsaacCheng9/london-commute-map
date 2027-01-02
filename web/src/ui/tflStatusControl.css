@@ -31,7 +31,6 @@
   background: var(--bg-card);
   print-color-adjust: exact;
   -webkit-print-color-adjust: exact;
-  forced-color-adjust: none;
 }
 
 .tfl-status__disrupted-card--minor {

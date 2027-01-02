@@ -820,6 +820,10 @@ describe("TflStatusControl", () => {
     expect(cards[1]?.textContent).toContain("Minor Delays");
     expect(cards[1]?.style.borderLeftColor).toBe("rgb(0, 164, 167)");
 
+    const goodSection = popover.querySelector(".tfl-status__good-section");
+    expect(
+      goodSection?.classList.contains("tfl-status__good-section--all-good"),
+    ).toBe(false);
     const goodHeading = popover.querySelector(".tfl-status__good-heading");
     expect(goodHeading?.textContent).toBe("Running well (1)");
     const goodChipsList = popover.querySelector<HTMLUListElement>(
@@ -1061,6 +1065,11 @@ describe("TflStatusControl", () => {
 
     expect(popover.querySelector(".tfl-status__disrupted-list")).toBeNull();
     expect(popover.querySelector(".tfl-status__disrupted-card")).toBeNull();
+    expect(
+      popover
+        .querySelector(".tfl-status__good-section")
+        ?.classList.contains("tfl-status__good-section--all-good"),
+    ).toBe(true);
     expect(popover.querySelector(".tfl-status__good-heading")?.textContent).toBe(
       "All lines running well (3)",
     );
