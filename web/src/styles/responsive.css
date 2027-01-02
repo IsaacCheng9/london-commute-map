@@ -207,22 +207,19 @@
   }
 }
 
-/* Dock Top areas and Compare pills side-by-side on narrow desktop so the open tray stays clear. */
+/* Dock collapsed Top areas and Compare pills side-by-side on narrow desktop so the open tray stays clear. */
 @media (min-width: 769px) and (max-width: 1639px) and (min-height: 501px),
   (min-width: 769px) and (max-width: 1280px) {
   .app-shell--has-comparison
-    .shortlist-panel:not(.shortlist-panel--inspector-open) {
+    .shortlist-panel:not(
+      .shortlist-panel--inspector-open,
+      .shortlist-panel--expanded
+    ) {
     bottom: 16px;
     left: auto;
     right: calc(50% - 180px);
     transform: none;
     align-items: flex-end;
-  }
-
-  .app-shell--has-comparison
-    .shortlist-panel:not(.shortlist-panel--inspector-open)
-    .shortlist-drawer {
-    transform: translateX(170px);
   }
 
   .comparison-panel:not(.comparison-panel--inspector-open) .comparison-toggle {
@@ -335,6 +332,10 @@
   .flats-section label {
     width: 32px;
     height: 32px;
+  }
+
+  .shortlist-drawer {
+    --shortlist-compare-size: 32px;
   }
 
   .budget .label-menu select {

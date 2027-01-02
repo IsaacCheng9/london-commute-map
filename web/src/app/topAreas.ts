@@ -26,6 +26,7 @@ import type { PhoneBar } from "./phoneBar";
 import { state, type SetState } from "./store";
 import {
   canDockList,
+  getMaxCompared,
   isCompactViewport,
   isMobileViewport,
 } from "./viewport";
@@ -197,6 +198,7 @@ export function createTopAreas({
       hasCrime: state.hasCrime,
       allowedAreas: totals.allowedAreas,
       areaTotals: totals.areaTotals,
+      areaTravel: state.areaTravel,
       upTo: state.areaTravel?.upTo,
       nearStations: state.nearStations,
       looser: looserLimits.latest,
@@ -229,6 +231,7 @@ export function createTopAreas({
       onlyTotalsPending: pending && !extrasLoading && !state.loading,
       selectedHexId: state.selectedHexId,
       pinnedHexIds: state.comparedHexIds,
+      maxCompared: getMaxCompared(),
       inspectorOpen: isDetailsOpen(),
       mapPickActive: state.interactionMode !== "inspect",
     });

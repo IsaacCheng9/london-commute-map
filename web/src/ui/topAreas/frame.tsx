@@ -149,6 +149,7 @@ export function Frame({
           areas={areas}
           onPick={actions.onPickArea}
           onLoosen={handlers.onLoosen}
+          onToggleCompare={handlers.onToggleCompare}
         />
         {table && (
           <AreaTable

@@ -814,6 +814,21 @@ export interface AreaRoutes {
   readonly drives: ReadonlySet<string>;
 }
 
+/** One transit service shown as a dot, with its name and mode-tag classes. */
+export interface RouteLine {
+  readonly label: string;
+  readonly className: string;
+}
+
+/** Transit lines ridden from each area, deduplicated per unique route. */
+export interface AreaRouteLines {
+  /** Distinct ordered transit-line lists, indexed by `pinA` and `pinB`. */
+  readonly lines: readonly (readonly RouteLine[])[];
+  /** Position in `lines` for each area, in the order of `h3Indexes`. */
+  readonly pinA: Uint32Array;
+  readonly pinB: Uint32Array | null;
+}
+
 /** Monthly travel for every area, matching what area details show. */
 export interface AreaTravel {
   readonly h3Indexes: readonly string[];
@@ -821,6 +836,8 @@ export interface AreaTravel {
   readonly travelGbp: Float64Array;
   /** Areas where a season ticket or weekly cap may make travel cost less. */
   readonly upTo: ReadonlySet<string>;
+  /** Ordered unique transit lines for each area's route, when known. */
+  readonly routeLines?: AreaRouteLines;
 }
 
 export interface IsochroneResponse {

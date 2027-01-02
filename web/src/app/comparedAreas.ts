@@ -265,7 +265,10 @@ export function createComparedAreas({
     refreshControlPanel();
   }
 
-  function toggleComparedHex(h3Index: string): void {
+  function toggleComparedHex(
+    h3Index: string,
+    { autoOpen = true }: { readonly autoOpen?: boolean } = {},
+  ): void {
     if (state.comparedHexIds.includes(h3Index)) {
       removeComparedHex(h3Index);
       return;
@@ -283,8 +286,9 @@ export function createComparedAreas({
       nextExplanations[h3Index] = state.explanation;
       comparedExplanationRevisions.set(h3Index, times.revision);
     }
-    // Let the reader go on choosing from the areas side by side in Top areas.
+    // Let the reader go on choosing from Top areas without closing the drawer.
     const shouldAutoOpen =
+      autoOpen &&
       prevCount === 1 &&
       nextIds.length === 2 &&
       !isMobileViewport() &&
