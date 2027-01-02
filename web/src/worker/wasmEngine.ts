@@ -29,6 +29,7 @@ import type { RentTrend } from "./rentTrends";
 import { nameOffice } from "../ui/officeWalk";
 import type { RideFigures, RidesRequest, RideTimingArgs } from "./rideTiming";
 import {
+  findTripStopIds,
   findTripStops,
   findViaStops,
   findWindowEnd,
@@ -997,12 +998,17 @@ function pickTarget<T extends TargetTiming & { readonly legMins: number }>(
 /** Take out the walk to a searched workplace, which has no name there. */
 function splitOfficeWalk(target: Target, legs: readonly JourneyLeg[]) {
   const walk = legs.find((leg) => !leg.from_stop_name || !leg.to_stop_name);
+  if (!walk) {
+    return {
+      legs,
+      officeStationName: target.snappedStationName,
+      officeWalkMins: target.snapWalkMins,
+    };
+  }
   return {
     legs: legs.filter((leg) => leg !== walk),
-    officeStationName: walk
-      ? walk.from_stop_name || walk.to_stop_name
-      : target.snappedStationName,
-    officeWalkMins: walk?.duration_mins ?? target.snapWalkMins,
+    officeStationName: walk.from_stop_name || walk.to_stop_name,
+    officeWalkMins: walk.duration_mins,
   };
 }
 
@@ -1617,10 +1623,14 @@ export class WasmEngine {
   private describePassedStops(
     leg: JourneyLeg,
     windowMask: number,
+    cache?: Map<string, PassedStopFields>,
+    viaStopsCache?: Map<string, readonly string[]>,
+    includeDepartures = true,
   ): PassedStopFields {
     const { route_name: route, from_stop_id: from, to_stop_id: to } = leg;
     if (
       leg.kind !== "Transit" ||
+      leg.mode === "Bus" ||
       route === undefined ||
       from === undefined ||
       to === undefined
@@ -1643,6 +1653,51 @@ export class WasmEngine {
       if (to >= cutoff + shift) queryTo = to - shift;
     }
     const departure = leg.departure_mins;
+    const cacheKey = cache
+      ? `${route}\0${queryFrom}\0${queryTo}\0${departure ?? -1}\0${leg.duration_mins}\0${windowMask}\0${includeDepartures ? 1 : 0}`
+      : undefined;
+    if (cache && cacheKey !== undefined) {
+      const hit = cache.get(cacheKey);
+      if (hit !== undefined) return hit;
+    }
+    if (!includeDepartures) {
+      const stopIds =
+        (departure === undefined
+          ? undefined
+          : findTripStopIds(
+              routeStops,
+              route,
+              queryFrom,
+              queryTo,
+              departure,
+              departure + leg.duration_mins,
+              windowMask,
+            )) ?? findViaStops(routeStops, route, queryFrom, queryTo);
+      if (!stopIds) {
+        const empty: PassedStopFields = {};
+        if (cache && cacheKey !== undefined) cache.set(cacheKey, empty);
+        return empty;
+      }
+      const names: string[] = [];
+      for (let i = 0; i < stopIds.length; i++) {
+        const stop = stopIds[i]!;
+        const mappedStop = shift > 0 && stop >= cutoff ? stop + shift : stop;
+        const name = this.stopNames[mappedStop] ?? "";
+        if (names.length === 0 || names[names.length - 1] !== name) {
+          names.push(name);
+        }
+      }
+      let viaStops: readonly string[] = names;
+      if (viaStopsCache) {
+        const viaKey = names.length === 0 ? "" : `\x01${names.join("\0")}`;
+        const shared = viaStopsCache.get(viaKey);
+        if (shared) viaStops = shared;
+        else viaStopsCache.set(viaKey, viaStops);
+      }
+      const result: PassedStopFields = { viaStops };
+      if (cache && cacheKey !== undefined) cache.set(cacheKey, result);
+      return result;
+    }
     const trip =
       departure === undefined
         ? undefined
@@ -1660,7 +1715,11 @@ export class WasmEngine {
       findViaStops(routeStops, route, queryFrom, queryTo)?.map((stop) => ({
         stop,
       }));
-    if (!passed) return {};
+    if (!passed) {
+      const empty: PassedStopFields = {};
+      if (cache && cacheKey !== undefined) cache.set(cacheKey, empty);
+      return empty;
+    }
     const named = passed
       .map(({ stop, departureMins }) => {
         const mappedStop =
@@ -1673,12 +1732,14 @@ export class WasmEngine {
       // National Rail trains call at an arrival and a departure stop in turn,
       // so keep the second for its departure time.
       .filter(({ name }, index, stops) => name !== stops[index + 1]?.name);
-    return {
+    const result: PassedStopFields = {
       viaStops: named.map(({ name }) => name),
       ...(trip
         ? { viaDepartureMins: named.map((stop) => stop.departureMins!) }
         : {}),
     };
+    if (cache && cacheKey !== undefined) cache.set(cacheKey, result);
+    return result;
   }
 
   /** Pick the kind of search: timetables without high-speed trains have one. */
@@ -2199,6 +2260,18 @@ export class WasmEngine {
         this.queryQuickTrip([target], accessMode, maxAccessMins);
         yield;
       }
+    }
+    const key = `${accessMode}/${maxAccessMins}`;
+    const existing =
+      this.quickTripCache?.key === key ? this.quickTripCache.lookups : undefined;
+    if (this.timetable.hasSaturdayLate && !existing?.has("saturday")) {
+      const saturdayHome = this.searchSaturdayHome(accessMode, maxAccessMins);
+      if (saturdayHome) {
+        const lookups = new Map(existing);
+        lookups.set("saturday", saturdayHome);
+        this.quickTripCache = { key, lookups };
+      }
+      yield;
     }
   }
 
@@ -2944,6 +3017,7 @@ export class WasmEngine {
     const maxChanges = request.maxChanges ?? null;
     const maskShift = this.maskShift(request.includeHighSpeed);
     const walkCap = directWalkCapMins(maxAccessMins);
+    const speedKmh = WALK_SPEEDS_KMH[this.walkSpeed];
     const table = this.getCellTable(accessMode);
     // Reuse the map's times, which decide between stations and walking.
     this.horizons(
@@ -2961,111 +3035,329 @@ export class WasmEngine {
     if (!this.router.hex_routes_with_access) {
       throw new Error("This version of the engine cannot list routes.");
     }
-    const findRoutes = (
+
+    const activeField =
+      mode === "p90"
+        ? "p90_mins"
+        : mode === "p50"
+          ? "p50_mins"
+          : "scheduled_mins";
+
+    const makeDirectWalkReader = (
+      target: Target,
+      own: AccessCellTable,
+    ): ((id: number) => number) => {
+      const hubStop = this.hubWalkStop(target);
+      const officeWalk = target.officeWalkMins ?? 0;
+      if (hubStop !== undefined) {
+        const stopWalks = this.getStopWalkTable(hubStop);
+        const walkIdx =
+          own === this.walkTable
+            ? null
+            : buildIndexMap(own.h3, this.walkTable.h3);
+        const { hexLatLngs } = own;
+        return (id: number) => {
+          const walkId = walkIdx ? walkIdx[id]! : id;
+          if (walkId >= 0) {
+            const raw = stopWalks[walkId]!;
+            return raw === NO_MINS
+              ? Infinity
+              : scaleWalkMins(raw, this.walkSpeed) + officeWalk;
+          }
+          return (
+            estimateDirectWalkMins(
+              hexLatLngs[2 * id]!,
+              hexLatLngs[2 * id + 1]!,
+              target.lat,
+              target.lng,
+              speedKmh,
+            ) + officeWalk
+          );
+        };
+      }
+      const maxLatDiff = directWalkMaxLatDiff(target, walkCap, speedKmh);
+      const maxLngDiff = maxLatDiff * 2.22;
+      const checkLng = Math.abs(target.lat) < 60;
+      const { hexLatLngs } = own;
+      return (id: number) =>
+        boundedDirectWalkMins(
+          hexLatLngs[2 * id]!,
+          hexLatLngs[2 * id + 1]!,
+          target,
+          speedKmh,
+          maxLatDiff,
+          maxLngDiff,
+          checkLng,
+        );
+    };
+
+    interface RouteOption {
+      readonly target: Target;
+      readonly activeMins: HexMinutes;
+      readonly scheduledMins: HexMinutes;
+      readonly hexRoutes: readonly number[];
+      readonly legLists: readonly (readonly JourneyLeg[])[];
+      readonly legMins: readonly number[] | null;
+      readonly walkLegs: readonly JourneyLeg[];
+      readonly mask: number;
+      readonly hexWays: readonly number[] | undefined;
+      readonly readDirectWalk: (id: number) => number;
+    }
+
+    const loadRouteOptions = (
       results: readonly TargetTimes[],
       shift: number,
-      allowed = accessMode,
-    ) => {
-      const ways = waysIn(allowed);
-      const own = this.getCellTable(allowed);
-      const options = results.map(({ target, result }) => {
-        const args = queryArgs(
+      allowed: AccessMode,
+      own: AccessCellTable,
+      readers?: readonly ((id: number) => number)[],
+    ): RouteOption[] => {
+      const needLegMins = results.length > 1;
+      const targetTime = timeForTrip(trip, times);
+      const access = accessArgs(allowed, maxAccessMins, maxChanges);
+      return results.map(({ target, result }, k) => {
+        const [direction, time, mask] = queryArgs(
           trip,
           target.snapWalkMins,
-          timeForTrip(trip, times),
+          targetTime,
           this.numDraws,
           shift,
         );
-        const [direction, time, mask] = args;
         const { hex_routes: hexRoutes, routes: legLists, hex_ways: hexWays } =
           this.router.hex_routes_with_access!(
             target.stop,
             direction,
             time,
             mask,
-            ...accessArgs(allowed, maxAccessMins, maxChanges),
+            ...access,
           );
         if (hexRoutes.length !== own.indices.length) {
           throw new Error("Router routes do not match the walk table.");
         }
-        const legMins = legLists.map(sumLegMins);
-        const walkLegs: readonly JourneyLeg[] = [];
-        return { target, result, hexRoutes, legLists, legMins, walkLegs, mask, hexWays };
-      });
-      return own.indices.map((_, id) => {
-        const { walkOnly, option, total } = pickTarget(
-          options.map((option) => ({
-            option,
-            legMins: option.legMins[option.hexRoutes[id]!] ?? 0,
-            ...timeTarget(
-              option.target,
-              mode,
-              {
-                scheduled_mins: option.result.scheduled_mins[id]!,
-                p50_mins: option.result.p50_mins[id]!,
-                p90_mins: option.result.p90_mins[id]!,
-              },
-              this.directWalkMinsFor(id, option.target, own),
-              walkCap,
-            ),
-          })),
-        );
-        const { target, mask, walkLegs, legLists, hexRoutes } = option;
-        const route = hexRoutes[id]!;
-        const legs = walkOnly
-          ? walkLegs
-          : route === NO_ROUTE
-            ? null
-            : legLists[route]!;
         return {
-          legs,
-          total,
-          mask,
           target,
-          isDriven:
-            !walkOnly && ways[option.hexWays?.[id] ?? -1] === "drive",
+          activeMins: result[activeField],
+          scheduledMins: result.scheduled_mins,
+          hexRoutes,
+          legLists,
+          legMins: needLegMins ? legLists.map(sumLegMins) : null,
+          walkLegs: [],
+          mask,
+          hexWays,
+          readDirectWalk: readers?.[k] ?? makeDirectWalkReader(target, own),
         };
       });
     };
+
+    /** Pick the winning option at one hex without allocating intermediate arrays. */
+    const pickOptionAt = (options: readonly RouteOption[], id: number) => {
+      let bestOpt = options[0]!;
+      let bestTotal = Infinity;
+      let bestSched = Infinity;
+      let bestTravel = Infinity;
+      let bestSnap = Infinity;
+      let bestWalkOnly = false;
+      for (let k = 0; k < options.length; k++) {
+        const opt = options[k]!;
+        const snap = opt.target.snapWalkMins;
+        const directWalk = opt.readDirectWalk(id);
+        const rawActive = opt.activeMins[id]!;
+        const transit = rawActive === 65535 ? null : rawActive + snap;
+        const walkOnly = isDirectWalkBetterOrEqual(transit, directWalk, walkCap);
+        const total = walkOnly ? directWalk : (transit ?? Infinity);
+        const rawSched = opt.scheduledMins[id]!;
+        const schedTransit = rawSched === 65535 ? null : rawSched + snap;
+        const sched =
+          directWalk <= walkCap
+            ? schedTransit === null
+              ? directWalk
+              : Math.min(schedTransit, directWalk)
+            : (schedTransit ?? Infinity);
+        const legM = opt.legMins![opt.hexRoutes[id]!] ?? 0;
+        const travel = legM + snap;
+        if (
+          k === 0 ||
+          total < bestTotal ||
+          (total === bestTotal &&
+            (sched < bestSched ||
+              (sched === bestSched &&
+                (travel < bestTravel ||
+                  (travel === bestTravel && snap < bestSnap)))))
+        ) {
+          bestOpt = opt;
+          bestTotal = total;
+          bestSched = sched;
+          bestTravel = travel;
+          bestSnap = snap;
+          bestWalkOnly = walkOnly;
+        }
+      }
+      return { opt: bestOpt, walkOnly: bestWalkOnly, total: bestTotal };
+    };
+
+    interface ResolvedRoute {
+      readonly legs: readonly JourneyLeg[] | null;
+      readonly total: number;
+      readonly mask: number;
+      readonly target: Target;
+      readonly isDriven: boolean;
+    }
 
     // Start with the route for areas that have none, then describe only the
     // routes that areas use, as each one takes time to describe and price.
     const routes: AreaRoute[] = [{ legs: null, officeWalkMins: 0 }];
     const indexes = new Map<readonly JourneyLeg[], number>();
+    const passedStopsCache = new Map<string, PassedStopFields>();
+    const viaStopsCache = new Map<string, readonly string[]>();
+    const viaIds = new Map<readonly string[], number>();
+    const legCache = new Map<string, RouteLeg>();
+    const routeNameCache = new Map<string, string>();
     const drives = new Set<string>();
+    const reuseStopName = (stopId: number | undefined, name: string): string => {
+      const canonical = stopId !== undefined ? this.stopNames[stopId] : undefined;
+      return canonical === name ? canonical : name;
+    };
+    const internLeg = (leg: JourneyLeg, mask: number): RouteLeg => {
+      const passed = this.describePassedStops(
+        leg,
+        mask,
+        passedStopsCache,
+        viaStopsCache,
+        false,
+      );
+      let viaId = -1;
+      if (passed.viaStops) {
+        const existing = viaIds.get(passed.viaStops);
+        if (existing !== undefined) viaId = existing;
+        else {
+          viaId = viaIds.size;
+          viaIds.set(passed.viaStops, viaId);
+        }
+      }
+      const key = `${leg.kind}|${leg.route_name ?? ""}|${leg.mode ?? ""}|${leg.from_stop_name}|${leg.to_stop_name}|${leg.departure_mins ?? ""}|${leg.duration_mins}|${leg.p_cancel_bps}|${leg.p90_delay_s}|${viaId}`;
+      let cached = legCache.get(key);
+      if (!cached) {
+        const rawRoute =
+          leg.route_name ||
+          (leg.kind === "Transfer" ? transferLabel(leg) : "Transit");
+        let routeName = routeNameCache.get(rawRoute);
+        if (routeName === undefined) {
+          routeName = rawRoute;
+          routeNameCache.set(rawRoute, routeName);
+        }
+        cached = {
+          routeName,
+          mode: leg.mode && modes[leg.mode],
+          fromStop: reuseStopName(leg.from_stop_id, leg.from_stop_name),
+          toStop: reuseStopName(leg.to_stop_id, leg.to_stop_name),
+          ...passed,
+          departureMins: leg.departure_mins,
+          durationMins: leg.duration_mins,
+          cancelRatePct: leg.p_cancel_bps / 100,
+          p90DelayMins: leg.p90_delay_s / 60,
+        };
+        legCache.set(key, cached);
+      }
+      return cached;
+    };
     const addRoute = (
-      route: ReturnType<typeof findRoutes>[number],
+      legs: readonly JourneyLeg[] | null,
+      mask: number,
+      target: Target,
+      isDriven: boolean,
       id: number,
     ): number => {
-      const { legs, mask, target } = route;
       if (!legs) return 0;
-      if (route.isDriven) drives.add(table.indices[id]!);
+      if (isDriven) drives.add(table.indices[id]!);
       const known = indexes.get(legs);
       if (known !== undefined) return known;
       const { officeWalkMins, legs: rides } = splitOfficeWalk(target, legs);
-      const described = rides.map((leg) =>
-        routeLeg(leg, undefined, undefined, this.describePassedStops(leg, mask)),
-      );
+      const described = rides.map((leg) => internLeg(leg, mask));
       const index = routes.push({ legs: described, officeWalkMins }) - 1;
       indexes.set(legs, index);
       return index;
     };
+
+    const n = table.indices.length;
+    const driveWayInAccess = waysIn(accessMode).indexOf("drive");
     const pinRoutes: Uint32Array[] = [];
     for (const results of pins) {
       yield;
-      const best = findRoutes(results, maskShift);
-      const isFast = best.map(
-        ({ legs }) =>
-          maskShift > 0 &&
-          (legs ?? []).some((leg) => isHighSpeed(leg.route_name)),
-      );
-      // The engine always searches for every area, so only do it if needed.
-      const normals: ((id: number) => (typeof best)[number] | undefined)[] = [];
-      for (const isDriven of [true, false]) {
-        if (!best.some((route, id) => isFast[id] && route.isDriven === isDriven)) {
-          normals.push(() => undefined);
-          continue;
+      const bestOptions = loadRouteOptions(results, maskShift, accessMode, table);
+      const singleOption = bestOptions.length === 1;
+      const optionRouteIsFast = bestOptions.map(({ legLists }) => {
+        const flags = new Uint8Array(legLists.length);
+        if (maskShift > 0) {
+          for (let r = 0; r < legLists.length; r++) {
+            const legs = legLists[r]!;
+            for (let j = 0; j < legs.length; j++) {
+              if (isHighSpeed(legs[j]!.route_name)) {
+                flags[r] = 1;
+                break;
+              }
+            }
+          }
         }
+        return flags;
+      });
+      // Encode route choice per hex in flat typed arrays (-2 = walkOnly, -1 = none).
+      const bestOptIdx = singleOption ? null : new Uint8Array(n);
+      const bestRouteId = new Int32Array(n);
+      const bestTotals = new Float64Array(n);
+      const bestDriven = new Uint8Array(n);
+      const fastDrivenIds: number[] = [];
+      const fastUndrivenIds: number[] = [];
+
+      if (singleOption) {
+        const opt = bestOptions[0]!;
+        const snap = opt.target.snapWalkMins;
+        const { activeMins, hexRoutes, hexWays, readDirectWalk } = opt;
+        const fastFlags = optionRouteIsFast[0]!;
+        for (let id = 0; id < n; id++) {
+          const rawActive = activeMins[id]!;
+          const transit = rawActive === 65535 ? null : rawActive + snap;
+          const directWalk = readDirectWalk(id);
+          const walkOnly = isDirectWalkBetterOrEqual(transit, directWalk, walkCap);
+          bestTotals[id] = walkOnly ? directWalk : (transit ?? Infinity);
+          if (walkOnly) {
+            bestRouteId[id] = -2;
+          } else {
+            const r = hexRoutes[id]!;
+            bestRouteId[id] = r === NO_ROUTE ? -1 : r;
+            const isDriven =
+              driveWayInAccess >= 0 && hexWays?.[id] === driveWayInAccess;
+            if (isDriven) bestDriven[id] = 1;
+            if (r !== NO_ROUTE && fastFlags[r]) {
+              (isDriven ? fastDrivenIds : fastUndrivenIds).push(id);
+            }
+          }
+        }
+      } else {
+        for (let id = 0; id < n; id++) {
+          const { opt, walkOnly, total } = pickOptionAt(bestOptions, id);
+          const k = bestOptions.indexOf(opt);
+          bestOptIdx![id] = k;
+          bestTotals[id] = total;
+          if (walkOnly) {
+            bestRouteId[id] = -2;
+          } else {
+            const r = opt.hexRoutes[id]!;
+            bestRouteId[id] = r === NO_ROUTE ? -1 : r;
+            const isDriven =
+              driveWayInAccess >= 0 && opt.hexWays?.[id] === driveWayInAccess;
+            if (isDriven) bestDriven[id] = 1;
+            if (r !== NO_ROUTE && optionRouteIsFast[k]![r]) {
+              (isDriven ? fastDrivenIds : fastUndrivenIds).push(id);
+            }
+          }
+        }
+      }
+
+      // Evaluate non-high-speed alternatives only for the small subset of hexes
+      // that chose a high-speed train.
+      const normalByHex = new Map<number, ResolvedRoute>();
+      for (const isDriven of [true, false]) {
+        const fastIds = isDriven ? fastDrivenIds : fastUndrivenIds;
+        if (fastIds.length === 0) continue;
         // Leave out drives for areas that don't drive, so that every one of
         // them has a route to compare.
         const allowed = isDriven ? accessMode : withoutDriving(accessMode);
@@ -3086,26 +3378,109 @@ export class WasmEngine {
           );
           normalResults.push(...found);
         }
-        yield;
-        const normal = findRoutes(normalResults, 0, allowed);
         const allowedTable = this.getCellTable(allowed);
-        normals.push((id) => {
-          const own = findH3Index(allowedTable.h3, table.h3.u64[id]!);
-          return own >= 0 ? normal[own] : undefined;
-        });
+        const sameTable = allowed === accessMode;
+        const readers = normalResults.map(({ target }) =>
+          makeDirectWalkReader(target, allowedTable),
+        );
+        // Check if any high-speed hex can actually be matched or beaten without
+        // high-speed trains before fetching full non-HS1 routes from WASM.
+        const candidates: { readonly id: number; readonly ownId: number }[] = [];
+        for (let i = 0; i < fastIds.length; i++) {
+          const id = fastIds[i]!;
+          const ownId = sameTable
+            ? id
+            : findH3Index(allowedTable.h3, table.h3.u64[id]!);
+          if (ownId < 0) continue;
+          let minTotal = Infinity;
+          for (let k = 0; k < normalResults.length; k++) {
+            const { target, result } = normalResults[k]!;
+            const raw = result[activeField][ownId]!;
+            const transit = raw === 65535 ? null : raw + target.snapWalkMins;
+            const dw = readers[k]!(ownId);
+            const t = capWithDirectWalk(transit, dw, walkCap) ?? Infinity;
+            if (t < minTotal) minTotal = t;
+          }
+          if (minTotal <= bestTotals[id]!) {
+            candidates.push({ id, ownId });
+          }
+        }
+        if (candidates.length === 0) continue;
+        yield;
+        const normalOptions = loadRouteOptions(
+          normalResults,
+          0,
+          allowed,
+          allowedTable,
+          readers,
+        );
+        const driveWayAllowed = waysIn(allowed).indexOf("drive");
+        for (let i = 0; i < candidates.length; i++) {
+          const { id, ownId } = candidates[i]!;
+          let opt: RouteOption;
+          let walkOnly: boolean;
+          let total: number;
+          if (normalOptions.length === 1) {
+            opt = normalOptions[0]!;
+            const raw = opt.activeMins[ownId]!;
+            const transit =
+              raw === 65535 ? null : raw + opt.target.snapWalkMins;
+            const dw = opt.readDirectWalk(ownId);
+            walkOnly = isDirectWalkBetterOrEqual(transit, dw, walkCap);
+            total = walkOnly ? dw : (transit ?? Infinity);
+          } else {
+            ({ opt, walkOnly, total } = pickOptionAt(normalOptions, ownId));
+          }
+          const otherDriven =
+            !walkOnly &&
+            driveWayAllowed >= 0 &&
+            opt.hexWays?.[ownId] === driveWayAllowed;
+          if (total <= bestTotals[id]! && otherDriven === isDriven) {
+            const r = opt.hexRoutes[ownId]!;
+            const legs = walkOnly
+              ? opt.walkLegs
+              : r === NO_ROUTE
+                ? null
+                : opt.legLists[r]!;
+            normalByHex.set(id, {
+              legs,
+              total,
+              mask: opt.mask,
+              target: opt.target,
+              isDriven: otherDriven,
+            });
+          }
+        }
       }
-      const [byCar, others] = normals;
+
       yield;
-      pinRoutes.push(
-        Uint32Array.from(best, (route, id) => {
-          const other = isFast[id] && (route.isDriven ? byCar : others)!(id);
-          const avoidsHighSpeed =
-            other &&
-            other.total <= route.total &&
-            other.isDriven === route.isDriven;
-          return addRoute(avoidsHighSpeed ? other : route, id);
-        }),
-      );
+      const out = new Uint32Array(n);
+      for (let id = 0; id < n; id++) {
+        const other = normalByHex.get(id);
+        if (other) {
+          out[id] = addRoute(
+            other.legs,
+            other.mask,
+            other.target,
+            other.isDriven,
+            id,
+          );
+          continue;
+        }
+        const opt = singleOption
+          ? bestOptions[0]!
+          : bestOptions[bestOptIdx![id]!]!;
+        const r = bestRouteId[id]!;
+        const legs = r === -2 ? opt.walkLegs : r === -1 ? null : opt.legLists[r]!;
+        out[id] = addRoute(
+          legs,
+          opt.mask,
+          opt.target,
+          bestDriven[id] === 1,
+          id,
+        );
+      }
+      pinRoutes.push(out);
     }
     const [pinA, pinB] = pinRoutes;
     return {

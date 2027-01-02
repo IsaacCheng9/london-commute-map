@@ -11,6 +11,10 @@ export interface RoutePattern {
     trip: number,
     position: number,
   ) => readonly [number, number];
+  /** Read when a trip arrives at the stop at a position without allocating. */
+  readonly readArrival?: (trip: number, position: number) => number;
+  /** Read when a trip leaves the stop at a position without allocating. */
+  readonly readDeparture?: (trip: number, position: number) => number;
 }
 
 /** Every rail route pattern in a timetable, by route name. */
@@ -40,15 +44,20 @@ function makePattern(
   numTrips: number,
   trips: DataView,
 ): RoutePattern {
-  const timesSize = 2 * numTrips * stops.length;
+  const numStops = stops.length;
+  const timesSize = 2 * numTrips * numStops;
   return {
     stops,
     numTrips,
     readWindows: (trip) => trips.getUint8(2 * timesSize + trip),
     readTimes: (trip, position) => {
-      const at = 2 * (trip * stops.length + position);
+      const at = 2 * (trip * numStops + position);
       return [trips.getUint16(at, true), trips.getUint16(timesSize + at, true)];
     },
+    readArrival: (trip, position) =>
+      trips.getUint16(2 * (trip * numStops + position), true),
+    readDeparture: (trip, position) =>
+      trips.getUint16(timesSize + 2 * (trip * numStops + position), true),
   };
 }
 
@@ -153,6 +162,91 @@ export function findWindowEnd(routes: RouteStops, window: number): number {
   return end;
 }
 
+interface MatchedTrip {
+  readonly pattern: RoutePattern;
+  readonly trip: number;
+  readonly fromPos: number;
+  readonly toPos: number;
+}
+
+function readStopArrival(
+  pattern: RoutePattern,
+  trip: number,
+  position: number,
+): number {
+  return pattern.readArrival
+    ? pattern.readArrival(trip, position)
+    : pattern.readTimes(trip, position)[0];
+}
+
+function readStopDeparture(
+  pattern: RoutePattern,
+  trip: number,
+  position: number,
+): number {
+  return pattern.readDeparture
+    ? pattern.readDeparture(trip, position)
+    : pattern.readTimes(trip, position)[1];
+}
+
+/**
+ * Find the pattern, trip index, and boarding/alighting positions for one
+ * timetabled train matching exact departure and arrival times in a window.
+ */
+function findMatchingTrip(
+  routes: RouteStops,
+  routeName: string,
+  fromStop: number,
+  toStop: number,
+  departureMins: number,
+  arrivalMins: number,
+  windowMask: number,
+): MatchedTrip | undefined {
+  for (const pattern of routes.get(routeName) ?? []) {
+    const { stops, numTrips, readWindows } = pattern;
+    const fromPos = stops.indexOf(fromStop);
+    if (fromPos < 0) continue;
+    const toPos = stops.indexOf(toStop);
+    if (toPos < 0) continue;
+    const isLoop =
+      stops.indexOf(fromStop, fromPos + 1) >= 0 ||
+      stops.indexOf(toStop, toPos + 1) >= 0;
+    if (!isLoop) {
+      if (toPos <= fromPos) continue;
+      for (let trip = 0; trip < numTrips; trip += 1) {
+        if ((readWindows(trip) & windowMask) === 0) continue;
+        if (readStopDeparture(pattern, trip, fromPos) !== departureMins) {
+          continue;
+        }
+        if (readStopArrival(pattern, trip, toPos) !== arrivalMins) continue;
+        return { pattern, trip, fromPos, toPos };
+      }
+      continue;
+    }
+    for (let trip = 0; trip < numTrips; trip += 1) {
+      if ((readWindows(trip) & windowMask) === 0) continue;
+      let startPos = -1;
+      for (let position = 0; position < stops.length; position += 1) {
+        const stop = stops[position]!;
+        if (
+          startPos >= 0 &&
+          stop === toStop &&
+          readStopArrival(pattern, trip, position) === arrivalMins
+        ) {
+          return { pattern, trip, fromPos: startPos, toPos: position };
+        }
+        if (
+          stop === fromStop &&
+          readStopDeparture(pattern, trip, position) === departureMins
+        ) {
+          startPos = position;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
  * Return the stops that one timetabled train calls at between two stops, or
  * undefined when no train on the route runs at exactly those times on that
@@ -168,28 +262,67 @@ export function findTripStops(
   arrivalMins: number,
   windowMask: number,
 ): readonly PassedStop[] | undefined {
-  for (const pattern of routes.get(routeName) ?? []) {
-    const { stops, numTrips, readWindows, readTimes } = pattern;
-    if (!stops.includes(fromStop) || !stops.includes(toStop)) continue;
-    for (let trip = 0; trip < numTrips; trip += 1) {
-      if ((readWindows(trip) & windowMask) === 0) continue;
-      let passed: PassedStop[] | undefined;
-      for (let position = 0; position < stops.length; position += 1) {
-        const stop = stops[position]!;
-        const [arrival, departure] = readTimes(trip, position);
-        if (passed && stop === toStop && arrival === arrivalMins) return passed;
-        if (stop === fromStop && departure === departureMins) {
-          passed = [];
-        } else if (arrival !== NOT_SERVED || departure !== NOT_SERVED) {
-          passed?.push({
-            stop,
-            departureMins: departure === NOT_SERVED ? arrival : departure,
-          });
-        }
-      }
+  const match = findMatchingTrip(
+    routes,
+    routeName,
+    fromStop,
+    toStop,
+    departureMins,
+    arrivalMins,
+    windowMask,
+  );
+  if (!match) return undefined;
+  const { pattern, trip, fromPos, toPos } = match;
+  const { stops } = pattern;
+  const passed: PassedStop[] = [];
+  for (let position = fromPos + 1; position < toPos; position += 1) {
+    const arrival = readStopArrival(pattern, trip, position);
+    const departure = readStopDeparture(pattern, trip, position);
+    if (arrival !== NOT_SERVED || departure !== NOT_SERVED) {
+      passed.push({
+        stop: stops[position]!,
+        departureMins: departure === NOT_SERVED ? arrival : departure,
+      });
     }
   }
-  return undefined;
+  return passed;
+}
+
+/**
+ * Return only the stop IDs that one timetabled train calls at between two
+ * stops, avoiding per-stop object allocation when departure times are unused.
+ */
+export function findTripStopIds(
+  routes: RouteStops,
+  routeName: string,
+  fromStop: number,
+  toStop: number,
+  departureMins: number,
+  arrivalMins: number,
+  windowMask: number,
+): readonly number[] | undefined {
+  const match = findMatchingTrip(
+    routes,
+    routeName,
+    fromStop,
+    toStop,
+    departureMins,
+    arrivalMins,
+    windowMask,
+  );
+  if (!match) return undefined;
+  const { pattern, trip, fromPos, toPos } = match;
+  const { stops } = pattern;
+  const passed: number[] = [];
+  for (let position = fromPos + 1; position < toPos; position += 1) {
+    if (
+      readStopArrival(pattern, trip, position) !== NOT_SERVED ||
+      readStopDeparture(pattern, trip, position) !== NOT_SERVED
+    ) {
+      passed.push(stops[position]!);
+    }
+  }
+  return passed;
 }
 
 /**
