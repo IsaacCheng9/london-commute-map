@@ -1,4 +1,46 @@
 // @vitest-environment jsdom
+import {
+  addLayer,
+  backupRequests,
+  bootstrapDemoApp,
+  byTimeRequests,
+  chooseTrip,
+  cleanupAppHarness,
+  clickMap,
+  drawn,
+  easeTo,
+  el,
+  engine,
+  features,
+  fitBounds,
+  h3Index,
+  hover,
+  kindsOfDay,
+  listeners,
+  next,
+  nextExplainIfAsked,
+  noPeople,
+  onceListeners,
+  rememberNothing,
+  reply,
+  requests,
+  resetAppHarness,
+  resetPort,
+  route,
+  routeLineCalls,
+  routeLines,
+  routeStopCalls,
+  routeStops,
+  secondH3Index,
+  selectedHexOnMap,
+  setClickedH3Index,
+  setFilter,
+  setLayoutProperty,
+  setLoadPeople,
+  setPaintProperty,
+  sourceSetData,
+  stubTestWorker,
+} from "./appTestHarness";
 import { cellToLatLng, latLngToCell } from "h3-js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { PeopleLookup } from "../src/app/people";
@@ -6,20 +48,16 @@ import {
   getHexFillColorExpression,
   getHexFillOpacityExpression,
   UNREACHABLE_FILL,
-  type HexFeatureProperties,
 } from "../src/map/hexLayer";
 import {
   CommuteMapController,
   buildRouteOverlayGeoJson,
-  type RouteLineFeatureCollection,
-  type RouteStopFeatureCollection,
 } from "../src/map/mapController";
 import { describeArea } from "../src/map/areaDescription";
 import { createInitialAppState, type AppState } from "../src/state/appState";
 import { createControlPanel } from "../src/ui/controlPanel";
 import { hasNonDefaultState } from "../src/ui/filters/changed";
 import type { ControlPanelHandlers } from "../src/ui/filters/view";
-import { LondonDemoEngine } from "../src/worker/demoEngine";
 import {
   getOfficeHub,
   hubToPinInput,
@@ -28,7 +66,7 @@ import {
   type SnapshotExtras,
 } from "../src/worker/types";
 import { moveSlider } from "./moveSlider";
-import { matchWidth } from "./setup";
+import { finishGoingBack, matchWidth } from "./setup";
 import { installPopovers, removePopovers } from "./popovers";
 import {
   chooseOffice,
@@ -38,304 +76,10 @@ import {
   workplaceBox,
 } from "./workplaceBoxes";
 import { readStylesCss } from "./readStylesCss";
-import { finishGoingBack } from "./setup";
-
-const engine = new LondonDemoEngine();
-const h3Index = engine.getStationHex("hatfield")!;
-const secondH3Index = engine.getStationHex("stratford")!;
-let clickedH3Index = h3Index;
-const requests: WorkerRequest[] = [];
-const listeners = new Map<string, (event: unknown) => void>();
-const onceListeners = new Map<string, Array<(event: unknown) => void>>();
-const sourceSetData = new Map<
-  string,
-  ReturnType<typeof vi.fn<(data: unknown) => void>>
->();
-const getSourceSetData = (id: string) => {
-  let fn = sourceSetData.get(id);
-  if (!fn) {
-    fn = vi.fn<(data: unknown) => void>();
-    sourceSetData.set(id, fn);
-  }
-  return fn;
-};
-const selectedHexOnMap = (): string => {
-  const data = getSourceSetData("commute-hexes-selected").mock.lastCall?.[0] as
-    | { features?: Array<{ properties?: { h3Index?: string } }> }
-    | undefined;
-  return data?.features?.[0]?.properties?.h3Index ?? "";
-};
-/** Show Reset as if no search is remembered, as it could forget one. */
-const rememberNothing = () =>
-  vi.spyOn(Storage.prototype, "getItem").mockReturnValue(null);
-/** Every set of areas sent to the map, with the newest last. */
-const drawn: (readonly HexFeatureProperties[])[] = [];
-/** Figures for an area that replace its own, for the hover text. */
-const invented = new Map<unknown, HexFeatureProperties>();
-const setFilter = vi.fn();
-const setPaintProperty = vi.fn();
-const setLayoutProperty = vi.fn();
-const addLayer = vi.fn();
-const easeTo = vi.fn();
-const fitBounds = vi.fn();
-
-vi.mock("../src/map/hexShapes", async (load) => {
-  const { HexShapes } =
-    await load<typeof import("../src/map/hexShapes")>();
-  return {
-    HexShapes: class extends HexShapes {
-      override update(
-        hexes: readonly HexFeatureProperties[],
-        isOutlined?: boolean,
-      ) {
-        drawn.push(hexes);
-        super.update(hexes, isOutlined);
-      }
-      override get(h3Index: unknown) {
-        return invented.get(h3Index) ?? super.get(h3Index);
-      }
-    },
-  };
-});
-
-// Leave out who lives where unless a test adds it, as some count downloads.
-const noPeople = async (): Promise<PeopleLookup> => () => ({});
-let loadPeople = noPeople;
-vi.mock("../src/app/people", () => ({ loadPeople: () => loadPeople() }));
-vi.mock("maplibre-gl", () => ({
-  default: {
-    addProtocol: vi.fn(),
-    NavigationControl: class {},
-    AttributionControl: class {},
-    ScaleControl: class {},
-    Map: class {
-      on(name: string, ...args: ((event: unknown) => void)[]) {
-        listeners.set(name, args.at(-1)!);
-      }
-      once(name: string, listener: (event: unknown) => void) {
-        const list = onceListeners.get(name) ?? [];
-        list.push(listener);
-        onceListeners.set(name, list);
-        listeners.set(name, (event: unknown) => {
-          const pending = onceListeners.get(name) ?? [];
-          onceListeners.delete(name);
-          for (const fn of pending) {
-            fn(event);
-          }
-        });
-      }
-      addLayer(layer: unknown) {
-        addLayer(layer);
-      }
-      addControl() {}
-      removeControl() {}
-      addSource() {}
-      getSource(id: string) {
-        return { setData: getSourceSetData(id) };
-      }
-      isSourceLoaded = () => true;
-      refreshTiles() {}
-      triggerRepaint() {}
-      setFeatureState() {}
-      setFilter = setFilter;
-      setPaintProperty = setPaintProperty;
-      setLayoutProperty = setLayoutProperty;
-      queryRenderedFeatures() {
-        return [{ properties: { h3Index: clickedH3Index } }];
-      }
-      getCanvas() {
-        return document.body;
-      }
-      getZoom() {
-        return 10;
-      }
-      easeTo = easeTo;
-      fitBounds = fitBounds;
-      isMoving = () => false;
-      getContainer = () => document.body;
-      project = () => ({ x: -1, y: -1 });
-      remove() {}
-    },
-    Marker: class {
-      constructor(private options: { element: HTMLElement }) {}
-      setLngLat() {
-        return this;
-      }
-      getElement() {
-        return document.createElement("div");
-      }
-      addTo() {
-        document.body.append(this.options.element);
-        return this;
-      }
-      remove() {
-        this.options.element.remove();
-      }
-    },
-  },
-}));
-
-const byTimeRequests: Extract<
-  WorkerRequest,
-  { type: "COMMUTE_BY_TIME" }
->[] = [];
-
-const backupRequests: Extract<
-  WorkerRequest,
-  { type: "BACKUPS" | "DROP_BACKUPS" }
->[] = [];
-
-class TestWorker extends EventTarget {
-  postMessage(message: WorkerRequest) {
-    // An earlier test's page can still have a timer running.
-    if (this !== port) return;
-    // These follow any details on real data, so keep them apart.
-    if (message.type === "COMMUTE_BY_TIME") byTimeRequests.push(message);
-    else if (message.type === "BACKUPS" || message.type === "DROP_BACKUPS")
-      backupRequests.push(message);
-    else requests.push(message);
-  }
-}
-
-let port: TestWorker;
-async function reply(data: WorkerResponse) {
-  port.dispatchEvent(new MessageEvent("message", { data }));
-  await Promise.resolve();
-}
-
-function next<T extends WorkerRequest["type"]>(type: T) {
-  const request = requests.shift();
-  expect(request?.type).toBe(type);
-  return request as Extract<WorkerRequest, { type: T }>;
-}
-
-/**
- * Take the next explanation request, unless reopening the area replayed its
- * details from cache, which asks nothing.
- */
-function nextExplainIfAsked() {
-  return requests[0]?.type === "EXPLAIN_HEX"
-    ? next("EXPLAIN_HEX")
-    : undefined;
-}
-
-async function route(
-  engineSource: "demo" | "wasm" = "demo",
-  hexes: readonly string[] = [h3Index],
-  snapshotModes?: readonly string[],
-) {
-  const { payload } = next("COMPUTE_ISOCHRONE");
-  const result = engine.computeIsochrone(payload);
-  const allowed = new Set(hexes);
-  await reply({
-    type: "ISOCHRONE_RESULT",
-    payload: {
-      ...result,
-      engineSource,
-      ...(snapshotModes ? { snapshotModes } : {}),
-      cells: result.cells.filter((cell) => allowed.has(cell.h3Index)),
-    },
-  });
-}
-
-const el = (selector: string) => document.querySelector<HTMLElement>(selector)!;
-const chooseTrip = (trip: "morning" | "evening") => {
-  const select = el('select[aria-label="Trip"]') as HTMLSelectElement;
-  select.value = trip;
-  select.dispatchEvent(new Event("change", { bubbles: true }));
-};
-/** Read each kind of day as its name, with '*' if selected. */
-const kindsOfDay = () =>
-  [...document.querySelectorAll<HTMLButtonElement>(".horizon-pill")].map(
-    (pill) =>
-      pill.textContent +
-      (pill.getAttribute("aria-pressed") === "true" ? "*" : ""),
-  );
-const clickMap = () =>
-  listeners.get("click")!({
-    point: { x: 10, y: 10 },
-    lngLat: { lat: 51.47, lng: -0.454 },
-  });
-const features = () => drawn.at(-1) ?? [];
-/** Hover at a point over an area that has these figures. */
-const hover = (
-  point: { x: number; y: number },
-  figures: Partial<HexFeatureProperties> & { readonly h3Index: string },
-) => {
-  invented.set(figures.h3Index, {
-    ...features()[0]!,
-    bestStationName: undefined,
-    ...figures,
-  });
-  listeners.get("mousemove")!({
-    point,
-    features: [{ properties: { h3Index: figures.h3Index } }],
-  });
-};
-const routeLineCalls = () =>
-  (sourceSetData.get("route-overlay-lines")?.mock.calls ?? []).map(
-    ([data]) => data as RouteLineFeatureCollection,
-  );
-const routeStopCalls = () =>
-  (sourceSetData.get("route-overlay-stops")?.mock.calls ?? []).map(
-    ([data]) => data as RouteStopFeatureCollection,
-  );
-const routeLines = () => routeLineCalls().at(-1);
-const routeStops = () => routeStopCalls().at(-1);
 
 describe("application routing and map interactions", () => {
-  beforeEach(async () => {
-    vi.resetModules();
-    requests.length = 0;
-    listeners.clear();
-    onceListeners.clear();
-    invented.clear();
-    clickedH3Index = h3Index;
-    addLayer.mockClear();
-    sourceSetData.clear();
-    drawn.length = 0;
-    setFilter.mockClear();
-    setPaintProperty.mockClear();
-    setLayoutProperty.mockClear();
-    easeTo.mockClear();
-    fitBounds.mockClear();
-    port = new TestWorker();
-    vi.spyOn(window, "addEventListener");
-    document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        throw new TypeError("Offline in unit test");
-      }),
-    );
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
-    await import("../src/main");
-    const { requestId } = next("INIT");
-    await reply({ type: "INIT_READY", requestId, engineSource: "demo" });
-    await route();
-    // Leave "load" unfired, as when a basemap tile never responds.
-    listeners.get("style.load")?.({});
-  });
-
-  afterEach(() => {
-    window.dispatchEvent(new Event("pagehide"));
-    const target: EventTarget = window;
-    for (const [type, listener] of vi.mocked(target.addEventListener).mock
-      .calls) {
-      if (type === "keydown") target.removeEventListener(type, listener);
-    }
-    window.history.replaceState(null, "", "/");
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
+  beforeEach(bootstrapDemoApp);
+  afterEach(() => cleanupAppHarness());
 
   it("says what the colours mean, and which kind of day they allow for", async () => {
     const day = el('select[aria-label="Kind of day"]') as HTMLSelectElement;
@@ -1027,7 +771,7 @@ describe("application routing and map interactions", () => {
     // New hex click clears both route sources immediately while EXPLAIN_HEX is in flight.
     lineCount = routeLineCalls().length;
     stopCount = routeStopCalls().length;
-    clickedH3Index = secondH3Index;
+    setClickedH3Index(secondH3Index);
     clickMap();
     expect(routeLineCalls()).toHaveLength(lineCount + 1);
     expect(routeStopCalls()).toHaveLength(stopCount + 1);
@@ -1056,7 +800,7 @@ describe("application routing and map interactions", () => {
     vi.resetModules();
     requests.length = 0;
     addLayer.mockClear();
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(
       null,
       "",
@@ -1132,7 +876,7 @@ describe("application routing and map interactions", () => {
   it("hydrates legacy hub URL slugs into custom pins without activating any of the 7 preset buttons", async () => {
     vi.resetModules();
     requests.length = 0;
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(
       null,
       "",
@@ -1274,7 +1018,7 @@ describe("application routing and map interactions", () => {
   it("clears an unmapped URL hex after routing so it is not re-serialized", async () => {
     vi.resetModules();
     requests.length = 0;
-    port = new TestWorker();
+    resetPort();
     const unmappedHex = latLngToCell(51.5007, -0.1246, 9);
     expect(unmappedHex).not.toBe(h3Index);
     window.history.replaceState(null, "", `/?mode=scheduled&hex=${unmappedHex}`);
@@ -1770,7 +1514,7 @@ describe("application routing and map interactions", () => {
   it("opens old late Saturday links as the default trip and tidies the URL", async () => {
     vi.resetModules();
     requests.length = 0;
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(
       null,
       "",
@@ -1949,7 +1693,7 @@ describe("application routing and map interactions", () => {
   it("hydrates bedroom rent band from URL query parameter on startup", async () => {
     vi.resetModules();
     requests.length = 0;
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(null, "", "/?beds=2bed&overlay=rent");
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
@@ -2304,7 +2048,7 @@ describe("application routing and map interactions", () => {
     await finishGoingBack();
     vi.resetModules();
     requests.length = 0;
-    port = new TestWorker();
+    resetPort();
     const unmappedHex = latLngToCell(51.5007, -0.1246, 9);
     expect(unmappedHex).not.toBe(h3Index);
     window.history.replaceState(null, "", `/?hex=${unmappedHex}`);
@@ -2502,7 +2246,7 @@ describe("application routing and map interactions", () => {
   it("handles Reset clicked on a non-default URL before INIT_READY without throwing or duplicating COMPUTE_ISOCHRONE", async () => {
     vi.resetModules();
     requests.length = 0;
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(
       null,
       "",
@@ -3503,53 +3247,8 @@ describe("hasNonDefaultState", () => {
 });
 
 describe("station access mode and max access time app wiring", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    requests.length = 0;
-    listeners.clear();
-    onceListeners.clear();
-    clickedH3Index = h3Index;
-    addLayer.mockClear();
-    sourceSetData.clear();
-    drawn.length = 0;
-    setFilter.mockClear();
-    setPaintProperty.mockClear();
-    setLayoutProperty.mockClear();
-    easeTo.mockClear();
-    port = new TestWorker();
-    vi.spyOn(window, "addEventListener");
-    document.body.innerHTML =
-      '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        throw new TypeError("Offline in unit test");
-      }),
-    );
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
-  });
-
-  afterEach(() => {
-    window.dispatchEvent(new Event("pagehide"));
-    const target: EventTarget = window;
-    for (const [type, listener] of vi.mocked(target.addEventListener).mock
-      .calls) {
-      if (type === "keydown" || type === "pagehide") {
-        target.removeEventListener(type, listener);
-      }
-    }
-    window.history.replaceState(null, "", "/");
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-  });
+  beforeEach(() => resetAppHarness());
+  afterEach(() => cleanupAppHarness());
 
   it("wires access mode toggle, max access slider, URL sync, EXPLAIN_HEX forwarding, dynamic search feedback, and Reset", async () => {
     vi.useFakeTimers();
@@ -3765,7 +3464,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(byTimeSection()?.textContent).toContain("41 min");
 
     // Never show one area's times for another.
-    clickedH3Index = secondH3Index;
+    setClickedH3Index(secondH3Index);
     clickMap();
     await waitForLoading();
     await answerDetails();
@@ -3774,7 +3473,7 @@ describe("station access mode and max access time app wiring", () => {
       h3Index,
       secondH3Index,
     ]);
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
   });
 
   it("asks for the times again at a new walking speed, and when buses arrive", async () => {
@@ -3881,14 +3580,14 @@ describe("station access mode and max access time app wiring", () => {
       expect(asked()).toEqual([h3Index]);
       expect(line()).toContain("38 min");
 
-      clickedH3Index = secondH3Index;
+      setClickedH3Index(secondH3Index);
       clickMap();
       await answerRides();
       expect(asked()).toEqual([h3Index, secondH3Index]);
       expect(line()).toBe("Loading\u2026");
       el(".inspector-card__close").click();
       expect(asked()).toEqual([h3Index, secondH3Index, "drop"]);
-      clickedH3Index = h3Index;
+      setClickedH3Index(h3Index);
     });
 
     it("drops the question when the settings change, and ignores a late answer", async () => {
@@ -3959,11 +3658,11 @@ describe("station access mode and max access time app wiring", () => {
       await vi.waitFor(() => expect(line()).toBe("Couldn't look for other ways"));
       expect(asked()).toHaveLength(1);
 
-      clickedH3Index = secondH3Index;
+      setClickedH3Index(secondH3Index);
       clickMap();
       await answerDetails();
       expect(asked()).toHaveLength(1);
-      clickedH3Index = h3Index;
+      setClickedH3Index(h3Index);
 
       window.dispatchEvent(new Event("pagehide"));
       vi.resetModules();
@@ -4612,17 +4311,9 @@ describe("station access mode and max access time app wiring", () => {
       requests.length = 0;
       listeners.clear();
       sourceSetData.clear();
-      port = new TestWorker();
       document.body.innerHTML =
         '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-      vi.stubGlobal(
-        "Worker",
-        class {
-          constructor() {
-            return port;
-          }
-        },
-      );
+      stubTestWorker();
       window.history.replaceState(null, "", `/${query}`);
       await import("../src/main");
       const { requestId } = next("INIT");
@@ -4926,17 +4617,9 @@ describe("station access mode and max access time app wiring", () => {
     listeners.clear();
     sourceSetData.clear();
     drawn.length = 0;
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -5125,17 +4808,9 @@ describe("station access mode and max access time app wiring", () => {
     sourceSetData.clear();
     drawn.length = 0;
     window.history.replaceState(null, "", "/?buses=0");
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -5175,17 +4850,9 @@ describe("station access mode and max access time app wiring", () => {
     sourceSetData.clear();
     drawn.length = 0;
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -5251,17 +4918,9 @@ describe("station access mode and max access time app wiring", () => {
     sourceSetData.clear();
     drawn.length = 0;
     window.history.replaceState(null, "", `/?hex=${h3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -5318,17 +4977,9 @@ describe("station access mode and max access time app wiring", () => {
       drawn.length = 0;
       setFilter.mockClear();
       window.history.replaceState(null, "", "/");
-      port = new TestWorker();
       document.body.innerHTML =
         '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-      vi.stubGlobal(
-        "Worker",
-        class {
-          constructor() {
-            return port;
-          }
-        },
-      );
+      stubTestWorker();
 
       await import("../src/main");
       const initReq = next("INIT");
@@ -5417,17 +5068,9 @@ describe("station access mode and max access time app wiring", () => {
     drawn.length = 0;
     setFilter.mockClear();
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -5470,17 +5113,9 @@ describe("station access mode and max access time app wiring", () => {
     drawn.length = 0;
     setFilter.mockClear();
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -5520,17 +5155,9 @@ describe("station access mode and max access time app wiring", () => {
     drawn.length = 0;
     setFilter.mockClear();
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -5613,17 +5240,9 @@ describe("station access mode and max access time app wiring", () => {
     drawn.length = 0;
     setFilter.mockClear();
     window.history.replaceState(null, "", `/?hex=${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -5656,17 +5275,9 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     setPaintProperty.mockClear();
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -5736,17 +5347,9 @@ describe("station access mode and max access time app wiring", () => {
     listeners.clear();
     setPaintProperty.mockClear();
     window.history.replaceState(null, "", "/?overlay=crime");
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -5784,17 +5387,9 @@ describe("station access mode and max access time app wiring", () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -5812,7 +5407,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(comparisonPanel.hidden).toBe(true);
 
     // 1. Inspect and pin 1st hex (Hatfield): pill appears, tray stays collapsed.
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
     clickMap();
     const exp1 = next("EXPLAIN_HEX");
     await reply({
@@ -5839,7 +5434,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(requests).toHaveLength(0);
 
     // 2. Inspect and pin 2nd hex (Stratford): tray auto-opens on desktop.
-    clickedH3Index = secondH3Index;
+    setClickedH3Index(secondH3Index);
     clickMap();
     const exp2 = next("EXPLAIN_HEX");
     await reply({
@@ -5859,7 +5454,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(window.location.search).toContain(`cmp=${h3Index},${secondH3Index}`);
 
     // 3. Pin 3rd hex (Brixton), then inspect 4th (Richmond), which still has room.
-    clickedH3Index = thirdH3Index;
+    setClickedH3Index(thirdH3Index);
     clickMap();
     const exp3 = next("EXPLAIN_HEX");
     await reply({
@@ -5876,7 +5471,7 @@ describe("station access mode and max access time app wiring", () => {
     el(".inspector-card__compare").click();
     expect(el(".comparison-toggle__label").textContent).toBe("Compare (3)");
 
-    clickedH3Index = fourthH3Index;
+    setClickedH3Index(fourthH3Index);
     clickMap();
     const exp4 = next("EXPLAIN_HEX");
     await reply({
@@ -5995,17 +5590,9 @@ describe("station access mode and max access time app wiring", () => {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }));
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -6053,17 +5640,9 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -6123,17 +5702,9 @@ describe("station access mode and max access time app wiring", () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -6147,7 +5718,7 @@ describe("station access mode and max access time app wiring", () => {
     await route("wasm", [h3Index]);
 
     // Select Hatfield on rail-only and resolve rail explanation (P90 = 44 min).
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
     clickMap();
     const railExplainReq = next("EXPLAIN_HEX");
     const railExplanation = {
@@ -6212,7 +5783,7 @@ describe("station access mode and max access time app wiring", () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(
       null,
       "",
@@ -6220,14 +5791,7 @@ describe("station access mode and max access time app wiring", () => {
     );
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -6359,7 +5923,7 @@ describe("station access mode and max access time app wiring", () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(
       null,
       "",
@@ -6367,14 +5931,7 @@ describe("station access mode and max access time app wiring", () => {
     );
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -6454,7 +6011,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     onceListeners.clear();
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(
       null,
       "",
@@ -6462,14 +6019,7 @@ describe("station access mode and max access time app wiring", () => {
     );
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -6562,17 +6112,9 @@ describe("station access mode and max access time app wiring", () => {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }));
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -6641,7 +6183,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     onceListeners.clear();
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(
       null,
       "",
@@ -6649,14 +6191,7 @@ describe("station access mode and max access time app wiring", () => {
     );
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -6739,7 +6274,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     onceListeners.clear();
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(
       null,
       "",
@@ -6747,14 +6282,7 @@ describe("station access mode and max access time app wiring", () => {
     );
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -6842,7 +6370,7 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     onceListeners.clear();
-    port = new TestWorker();
+    resetPort();
     window.history.replaceState(
       null,
       "",
@@ -6850,14 +6378,7 @@ describe("station access mode and max access time app wiring", () => {
     );
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -6951,17 +6472,9 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     window.history.replaceState(null, "", `/?cmp=${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -7024,17 +6537,9 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -7169,17 +6674,9 @@ describe("station access mode and max access time app wiring", () => {
       "",
       `/?cmp=${railHexes.join(",")},${busOnlyHex}`,
     );
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -7210,7 +6707,7 @@ describe("station access mode and max access time app wiring", () => {
     }
 
     // Inspect the 6th hex while 5 pins are held (1 deferred bus-only pin).
-    clickedH3Index = sixthHex;
+    setClickedH3Index(sixthHex);
     clickMap();
     const expSixth = next("EXPLAIN_HEX");
     expect(expSixth.h3Index).toBe(sixthHex);
@@ -7261,17 +6758,9 @@ describe("station access mode and max access time app wiring", () => {
       "",
       `/?cmp=${railHexes.join(",")},${busOnlyHex}`,
     );
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -7302,7 +6791,7 @@ describe("station access mode and max access time app wiring", () => {
     }
 
     // Inspect the 6th hex while 5 pins are held (1 deferred bus-only pin).
-    clickedH3Index = sixthHex;
+    setClickedH3Index(sixthHex);
     clickMap();
     const expSixth = next("EXPLAIN_HEX");
     expect(expSixth.h3Index).toBe(sixthHex);
@@ -7343,17 +6832,9 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -7387,7 +6868,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#comparison-tray").hidden).toBe(true);
 
     // Click third hex C (interrupting pendingCmp2) and press Escape before C's EXPLAIN_HEX resolves.
-    clickedH3Index = thirdH3Index;
+    setClickedH3Index(thirdH3Index);
     clickMap();
     const pendingExplainC = next("EXPLAIN_HEX");
     expect(pendingExplainC.h3Index).toBe(thirdH3Index);
@@ -7441,17 +6922,9 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     window.history.replaceState(null, "", `/?cmp=${h3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -7490,17 +6963,9 @@ describe("station access mode and max access time app wiring", () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -7513,7 +6978,7 @@ describe("station access mode and max access time app wiring", () => {
     await route("wasm", [h3Index, secondH3Index]);
 
     // Pin Hatfield via inspector, then unpin via inspector Pinned button.
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
     clickMap();
     const exp1 = next("EXPLAIN_HEX");
     await reply({
@@ -7539,7 +7004,7 @@ describe("station access mode and max access time app wiring", () => {
 
     // Re-pin Hatfield and pin Stratford so tray opens with 2 columns.
     el(".inspector-card__compare").click();
-    clickedH3Index = secondH3Index;
+    setClickedH3Index(secondH3Index);
     clickMap();
     const exp2 = next("EXPLAIN_HEX");
     await reply({
@@ -7691,17 +7156,9 @@ describe("station access mode and max access time app wiring", () => {
     vi.resetModules();
     requests.length = 0;
     listeners.clear();
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -7714,7 +7171,7 @@ describe("station access mode and max access time app wiring", () => {
     await route("demo", [h3Index, secondH3Index]);
 
     // 1. Inspector Pin/Compare toggle restores focus to .inspector-card__compare.
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
     clickMap();
     const exp1 = next("EXPLAIN_HEX");
     await reply({
@@ -7735,7 +7192,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(document.activeElement).not.toBe(document.body);
 
     // Pin second hex so comparison tray opens with two columns.
-    clickedH3Index = secondH3Index;
+    setClickedH3Index(secondH3Index);
     clickMap();
     const exp2 = next("EXPLAIN_HEX");
     await reply({
@@ -7789,17 +7246,9 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -7865,7 +7314,7 @@ describe("station access mode and max access time app wiring", () => {
     });
 
     // Open Hatfield in the inspector using its cached 55 min rail explanation.
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
     clickMap();
     expect(requests).toHaveLength(0);
     expect(el("#inspector-card").hidden).toBe(false);
@@ -7953,17 +7402,9 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -8029,7 +7470,7 @@ describe("station access mode and max access time app wiring", () => {
     expect(el("#inspector-card").hidden).toBe(true);
 
     // Selecting Hatfield must trigger a fresh COMPUTE_ISOCHRONE, not an orphaned EXPLAIN_HEX against stale 55/49 cells.
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
     clickMap();
     const retryIsoReq = next("COMPUTE_ISOCHRONE");
     const retryIsoRes = engine.computeIsochrone(retryIsoReq.payload);
@@ -8098,17 +7539,9 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     window.history.replaceState(null, "", `/?cmp=${h3Index},${secondH3Index}`);
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -8205,17 +7638,9 @@ describe("station access mode and max access time app wiring", () => {
       },
       removeEventListener: vi.fn(),
     }));
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -8392,17 +7817,9 @@ describe("station access mode and max access time app wiring", () => {
       },
       removeEventListener: vi.fn(),
     }));
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -8415,7 +7832,7 @@ describe("station access mode and max access time app wiring", () => {
     await route("demo", [h3Index, secondH3Index]);
 
     // Open Inspector and pin two hexes on desktop so Inspector + Comparison are both open.
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
     clickMap();
     const exp1 = next("EXPLAIN_HEX");
     await reply({
@@ -8431,7 +7848,7 @@ describe("station access mode and max access time app wiring", () => {
     });
     el(".inspector-card__compare").click();
 
-    clickedH3Index = secondH3Index;
+    setClickedH3Index(secondH3Index);
     clickMap();
     const exp2 = next("EXPLAIN_HEX");
     await reply({
@@ -8469,7 +7886,7 @@ describe("station access mode and max access time app wiring", () => {
     isMobile = false;
     changeListeners.forEach((cb) => cb());
 
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
     clickMap();
     expect(el("#inspector-card").hidden).toBe(false);
     expect(el("#comparison-tray").hidden).toBe(false);
@@ -8507,17 +7924,9 @@ describe("station access mode and max access time app wiring", () => {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }));
-    port = new TestWorker();
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     listeners.get("style.load")?.({});
@@ -8680,15 +8089,7 @@ describe("station access mode and max access time app wiring", () => {
 
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    port = new TestWorker();
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     const demoOverlay = engine.getTransitNetwork();
     await import("../src/main");
@@ -8780,20 +8181,12 @@ describe("station access mode and max access time app wiring", () => {
     requests.length = 0;
     listeners.clear();
     onceListeners.clear();
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
     window.history.replaceState(null, "", "/");
 
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    port = new TestWorker();
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -8875,15 +8268,7 @@ describe("station access mode and max access time app wiring", () => {
 
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    port = new TestWorker();
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -8987,15 +8372,7 @@ describe("station access mode and max access time app wiring", () => {
 
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    port = new TestWorker();
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     const initReq = next("INIT");
@@ -9039,15 +8416,7 @@ describe("station access mode and max access time app wiring", () => {
 
     document.body.innerHTML =
       '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-    port = new TestWorker();
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
+    stubTestWorker();
 
     await import("../src/main");
     rememberNothing();
@@ -9211,48 +8580,10 @@ describe("live TfL disruption status integration", () => {
     }
   }
 
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.resetModules();
-    requests.length = 0;
-    listeners.clear();
-    onceListeners.clear();
-    clickedH3Index = h3Index;
-    addLayer.mockClear();
-    sourceSetData.clear();
-    drawn.length = 0;
-    setFilter.mockClear();
-    setPaintProperty.mockClear();
-    setLayoutProperty.mockClear();
-    easeTo.mockClear();
-    port = new TestWorker();
-    vi.spyOn(window, "addEventListener");
-    document.body.innerHTML =
-      '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
-  });
-
-  afterEach(() => {
-    window.dispatchEvent(new Event("pagehide"));
-    const target: EventTarget = window;
-    for (const [type, listener] of vi.mocked(target.addEventListener).mock
-      .calls) {
-      if (type === "keydown" || type === "pagehide") {
-        target.removeEventListener(type, listener);
-      }
-    }
-    window.history.replaceState(null, "", "/");
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-  });
+  beforeEach(() =>
+    resetAppHarness({ appShell: true, offlineFetch: false, fakeTimers: true }),
+  );
+  afterEach(() => cleanupAppHarness());
 
   it("skips live TfL status fetches completely in demo mode", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(sampleTflPayload)));
@@ -9495,15 +8826,7 @@ describe("live TfL disruption status integration", () => {
       onceListeners.clear();
       document.body.innerHTML =
         '<div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside>';
-      port = new TestWorker();
-      vi.stubGlobal(
-        "Worker",
-        class {
-          constructor() {
-            return port;
-          }
-        },
-      );
+      stubTestWorker();
       const fetchMock = vi.fn(impl);
       vi.stubGlobal("fetch", fetchMock);
 
@@ -10034,53 +9357,10 @@ describe("live TfL disruption status integration", () => {
 });
 
 describe("Best match weights, export, and saved searches integration", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    requests.length = 0;
-    listeners.clear();
-    onceListeners.clear();
-    clickedH3Index = h3Index;
-    addLayer.mockClear();
-    sourceSetData.clear();
-    drawn.length = 0;
-    setFilter.mockClear();
-    setPaintProperty.mockClear();
-    setLayoutProperty.mockClear();
-    easeTo.mockClear();
-    port = new TestWorker();
-    vi.spyOn(window, "addEventListener");
-    window.localStorage.removeItem("lcm.savedSearches.v1");
-    document.body.innerHTML =
-      '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        throw new TypeError("Offline in unit test");
-      }),
-    );
-    vi.stubGlobal(
-      "Worker",
-      class {
-        constructor() {
-          return port;
-        }
-      },
-    );
-  });
-
-  afterEach(() => {
-    window.dispatchEvent(new Event("pagehide"));
-    const target: EventTarget = window;
-    for (const [type, listener] of vi.mocked(target.addEventListener).mock
-      .calls) {
-      if (type === "keydown") target.removeEventListener(type, listener);
-    }
-    window.localStorage.clear();
-    window.history.replaceState(null, "", "/");
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
+  beforeEach(() =>
+    resetAppHarness({ appShell: true, clearSavedSearches: true }),
+  );
+  afterEach(() => cleanupAppHarness({ clearLocalStorage: true }));
 
   it("gives nearby stations one row once the worker says which they are", async () => {
     await import("../src/main");
@@ -10599,8 +9879,8 @@ describe("Best match weights, export, and saved searches integration", () => {
 
   it("adds who lives nearby to open details and an open comparison once it arrives", async () => {
     let arrive!: (lookup: PeopleLookup) => void;
-    loadPeople = () => new Promise((resolve) => (arrive = resolve));
-    onTestFinished(() => void (loadPeople = noPeople));
+    setLoadPeople(() => new Promise((resolve) => (arrive = resolve)));
+    onTestFinished(() => setLoadPeople(noPeople));
     await openWithPlaces();
     const details = () => document.querySelector('#inspector-card [data-section="people"]');
     const row = () => document.querySelector('[data-metric="people-adults"]');
@@ -10620,7 +9900,7 @@ describe("Best match weights, export, and saved searches integration", () => {
 
     // Another area shows its own figures, not the last one's.
     listeners.get("style.load")?.({});
-    clickedH3Index = secondH3Index;
+    setClickedH3Index(secondH3Index);
     clickMap();
     await answerDetails();
     expect(details()!.textContent).toContain("In their 20s9%");
@@ -10656,7 +9936,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     requests.length = 0;
 
     listeners.get("style.load")?.({});
-    clickedH3Index = secondH3Index;
+    setClickedH3Index(secondH3Index);
     clickMap();
     await settle();
     const asked = await answerDetails();
@@ -11118,14 +10398,13 @@ describe("what the map lacks or makes up", () => {
     requests.length = 0;
     listeners.clear();
     drawn.length = 0;
-    clickedH3Index = h3Index;
+    setClickedH3Index(h3Index);
     window.localStorage.clear();
     // The plain address would ask for a workplace first.
     window.history.replaceState(null, "", `/${query || "?a=kings_cross"}`);
     document.body.innerHTML =
       '<main class="app-shell"><div id="map"></div><aside id="control-panel"></aside><aside id="inspector-card"></aside><aside id="shortlist-panel"></aside><aside id="comparison-panel"></aside></main>';
-    port = new TestWorker();
-    vi.stubGlobal("Worker", class { constructor() { return port; } });
+    stubTestWorker();
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Offline"); }));
     await import("../src/main");
     const { requestId } = next("INIT");
@@ -11144,12 +10423,7 @@ describe("what the map lacks or makes up", () => {
       explanation: { ...details, p90Mins },
     });
   }
-  afterEach(() => {
-    window.dispatchEvent(new Event("pagehide"));
-    window.history.replaceState(null, "", "/");
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
+  afterEach(() => cleanupAppHarness());
 
   it("says that times may change until the buses are in them", async () => {
     await start("?cutoff=60", { hasBuses: true });
