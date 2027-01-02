@@ -26,6 +26,7 @@ import {
   type CommuteByTime,
   type CommuteTimes,
   type EngineSource,
+  type HexCommuteCell,
   type HexExplanation,
   type LastTrains,
   type NearestPlaces,
@@ -99,6 +100,12 @@ export interface AreaDetailsView {
   readonly drives: boolean;
   /** Every area's figures, to say what stands out about this one. */
   readonly areaFigures?: AppState["areaFigures"];
+  /** Current map cells for commute/rent percentiles and dual-workplace times. */
+  readonly cells?: readonly HexCommuteCell[];
+  /** Whether the reader budgets by monthly total rather than rent alone. */
+  readonly isTotalBudget?: boolean;
+  /** Every area's known monthly total, for the total-cost percentile dot. */
+  readonly areaTotals?: ReadonlyMap<string, number> | null;
   readonly travel: TravelOptions;
   readonly home: HomeView;
   /** Undefined while it loads, and null if there is nothing to chart. */
@@ -186,7 +193,12 @@ export interface AreaDetailsNeeds {
   >;
   readonly totals: Pick<
     MapTotals,
-    "allowedAreas" | "areasPending" | "awaitsExtras" | "findTotals"
+    | "allowedAreas"
+    | "areaTotals"
+    | "areasPending"
+    | "awaitsExtras"
+    | "findTotals"
+    | "refreshTotals"
   >;
   readonly flyTo: MapView["flyTo"];
   readonly savedFlats: Pick<
@@ -616,6 +628,9 @@ export function createAreaDetails({
       schoolKey: state.schoolKey,
       drives: hasWay(state.accessMode, "drive"),
       areaFigures: state.areaFigures,
+      cells: state.cells,
+      isTotalBudget: state.isTotalBudget && !lacksTotals(state.areaFigures),
+      areaTotals: totals.areaTotals,
       travel: state,
       home: state,
       commuteByTime: getCommuteByTime(),
@@ -646,6 +661,9 @@ export function createAreaDetails({
     const isSameArea = next.details.h3Index === view?.details.h3Index;
     if (oldTimer && isSameArea && next.details.loading) return;
     draw(next);
+    if (!next.details.loading && next.isTotalBudget && !totals.areaTotals) {
+      void totals.refreshTotals();
+    }
     void loadNearestPlaces();
     void loadCommuteByTime();
     void loadTrainFrequency();
@@ -682,9 +700,26 @@ export function createAreaDetails({
     const next = getNextView(isTrips ? undefined : view.details);
     // The map is drawn for more than these, and often while dragging.
     const isSame =
-      (only === "limits" || only === "steps") &&
-      JSON.stringify(next?.[only]) === JSON.stringify(view[only]);
-    if (next && !isSame) draw({ ...view, [PARTS[only]]: next[PARTS[only]] });
+      only === "limits"
+        ? JSON.stringify(next?.limits) === JSON.stringify(view.limits) &&
+          next?.isTotalBudget === view.isTotalBudget &&
+          next?.areaTotals === view.areaTotals
+        : only === "steps" &&
+          JSON.stringify(next?.steps) === JSON.stringify(view.steps);
+    if (next && !isSame) {
+      draw(
+        only === "limits"
+          ? {
+              ...view,
+              limits: next.limits,
+              isTotalBudget: next.isTotalBudget,
+              areaTotals: next.areaTotals,
+            }
+          : only === "travel"
+            ? { ...view, travel: next.travel, areaTotals: next.areaTotals }
+            : { ...view, [PARTS[only]]: next[PARTS[only]] },
+      );
+    }
   }
 
   function isFocusEligible(

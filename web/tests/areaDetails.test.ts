@@ -32,9 +32,11 @@ type Facts = {
 /** What the map says about the limits, which each test can change. */
 type Totals = {
   allowedAreas: ReadonlySet<string> | null;
+  areaTotals: ReadonlyMap<string, number> | null;
   awaitsExtras: () => boolean;
   areasPending: () => boolean;
   findTotals: () => ReturnType<AreaDetailsNeeds["totals"]["findTotals"]>;
+  refreshTotals: () => Promise<void>;
 };
 
 const comparedAreas = {
@@ -161,9 +163,11 @@ async function open(
   const facts: Facts = {};
   const totals: Totals = {
     allowedAreas: null,
+    areaTotals: null,
     awaitsExtras: () => false,
     areasPending: () => false,
     findTotals: async () => null,
+    refreshTotals: async () => {},
   };
   const flyTo = vi.fn();
   // Accept any call to the parts that these tests leave out.
@@ -597,7 +601,11 @@ describe("what the area details say they show", () => {
   it("says an area is outside other limits only while it is", async () => {
     const { card, choose, arrive, details, store, totals } = await open();
     const { setState } = store;
-    const limits = () => card.querySelector(".area-answer__limits")!.textContent;
+    const limits = () =>
+      (
+        card.querySelector(".area-answer__limits") ??
+        card.querySelector(".verdict-badge .sr-only")
+      )?.textContent;
     const check = (patch: Parameters<typeof setState>[0] = {}) => {
       setState(patch);
       details.updateDetails("limits");
@@ -610,7 +618,7 @@ describe("what the area details say they show", () => {
     // Nothing is within a limit before the details arrive.
     await vi.advanceTimersByTimeAsync(60);
     expect(details.getView()!.details.loading).toBe(true);
-    expect(limits()).toBe("\u00a0");
+    expect(limits()).toBeUndefined();
     await arrive();
     expect(limits()).toBe(within);
 
@@ -618,8 +626,8 @@ describe("what the area details say they show", () => {
     expect(crimeRatePer1k).toBeGreaterThan(1);
     // The map is empty until the crime file loads.
     totals.awaitsExtras = () => true;
-    expect(check({ hasCrime: false, maxCrimePer1k: 1 })).toBe("\u00a0");
-    expect(check({ hasCrime: true })).toBe("\u00a0");
+    expect(check({ hasCrime: false, maxCrimePer1k: 1 })).toBeUndefined();
+    expect(check({ hasCrime: true })).toBeUndefined();
     totals.awaitsExtras = () => false;
     expect(check()).toBe(outside);
     // Without crime data, the map leaves this limit out.
@@ -628,7 +636,7 @@ describe("what the area details say they show", () => {
 
     // Every area is allowed until the total costs are worked out.
     totals.areasPending = () => true;
-    expect(check()).toBe("\u00a0");
+    expect(check()).toBeUndefined();
     totals.areasPending = () => false;
     totals.allowedAreas = new Set([hexB]);
     expect(check()).toBe(outside);
@@ -638,7 +646,7 @@ describe("what the area details say they show", () => {
   });
 
   it("leaves the card alone when no limit has changed", async () => {
-    const { choose, arrive, details, store } = await open();
+    const { choose, arrive, details, store, totals } = await open();
     choose(hexA);
     await arrive();
     const before = details.getView();
@@ -647,6 +655,16 @@ describe("what the area details say they show", () => {
     store.setState({ maxCutoffMins: 35 });
     details.updateDetails("limits");
     expect(details.getView()).not.toBe(before);
+
+    // Toggling total-budget mode or arriving areaTotals updates the open card
+    // even when numeric limits stay uncapped.
+    store.setState({ isTotalBudget: true });
+    details.updateDetails("limits");
+    expect(details.getView()!.isTotalBudget).toBe(true);
+    const mapTotals = new Map([[hexA, 2100]]);
+    totals.areaTotals = mapTotals;
+    details.updateDetails("limits");
+    expect(details.getView()!.areaTotals).toBe(mapTotals);
   });
 
   /** Fill in what similar areas need and the demo leaves out. */

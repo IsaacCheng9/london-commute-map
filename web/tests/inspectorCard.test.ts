@@ -1820,8 +1820,8 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
       container.querySelector('[data-section="cost"] summary')?.textContent,
     ).toMatch(/^Partial monthly costRent /);
     expect(
-      container.querySelector(".area-answer__cost")?.textContent,
-    ).toContain("\u00a32,185 a month");
+      container.querySelector(".verdict-tile__total")?.textContent,
+    ).toBe("\u00a32,185 partial");
 
     expect(
       container.querySelector('[data-neighbourhood-row="amenities"]')
@@ -1896,8 +1896,11 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
 
     expect(container.querySelector(".inspector-card__area")).toBeNull();
     expect(
-      container.querySelector(".area-answer__cost")?.textContent,
-    ).toMatch(/^No monthly total, /);
+      container.querySelector(".area-answer__cost .verdict-tile__value")?.textContent,
+    ).toBe("Not known");
+    expect(
+      container.querySelector(".verdict-tile__total")?.textContent,
+    ).toBe("No total");
     expect(container.querySelector(".inspector-tax")?.textContent).toContain(
       "\u00a3168/mo \u00b7 \u00a32,010/yr",
     );

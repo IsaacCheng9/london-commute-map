@@ -475,7 +475,10 @@ describe("Best match weights, export, and saved searches integration", () => {
     const slider = el("#cutoff-slider") as HTMLInputElement;
     const drag = (mins: number) => {
       moveSlider(slider, mins);
-      return el(".area-answer__limits").textContent;
+      return (
+        document.querySelector(".area-answer__limits") ??
+        document.querySelector(".verdict-badge .sr-only")
+      )?.textContent;
     };
     const mins = parseInt(el('.horizon-stat[aria-pressed="true"] strong').textContent!);
     expect(drag(90)).toMatch(/^Within your 90 min limit on a /);
@@ -758,7 +761,7 @@ describe("Best match weights, export, and saved searches integration", () => {
     const shown = () => [
       el(".cost-assumptions .label-menu > span").textContent,
       el(".tax-metric--travel .tax-metric__value").textContent,
-      el(".area-answer__cost strong").textContent!.replace(" a month", "/mo"),
+      el(".verdict-tile__total").textContent!.replace(" total", "/mo"),
       el('[data-metric="travel"] .label-menu > span').textContent,
       el('[data-metric="travel"] .comparison-cell__value').textContent,
       el('[data-metric="est-total"] .comparison-cell__value').textContent,
