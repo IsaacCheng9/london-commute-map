@@ -283,7 +283,6 @@ describe("routerWorker message handler", () => {
       bundle.timetableBytes,
       bundle.delaysBytes,
       bundle.walksBytes,
-      bundle.rentsBytes,
     );
     const query = {
       pinA: kingsCrossPin,
@@ -8669,5 +8668,65 @@ describe("routerWorker message handler", () => {
         pinB: null,
       }),
     ).toThrow("Router result does not match the walk table.");
+  });
+
+  it("omits rents for 3-arg WasmRouter.from_snapshots and keeps 4-arg compatibility", () => {
+    const bundle = makeMockBundle();
+    const router = {
+      num_stops: () => 2,
+      num_hexes: () => 2,
+      stop_name: (id: number) =>
+        ["Canary Wharf", "King's Cross St. Pancras"][id],
+      load_walks: vi.fn(),
+      load_cycles: vi.fn(),
+      has_cycles: () => false,
+      hex_h3_indices_for_access: vi.fn(() =>
+        BigUint64Array.from([BigInt(`0x${first}`), BigInt(`0x${second}`)]),
+      ),
+      query_isochrone_with_access: vi.fn(),
+      explain_hex_with_access: vi.fn(),
+    };
+
+    const calls3: unknown[][] = [];
+    const from3 = function (
+      _t: Uint8Array,
+      _d: Uint8Array,
+      _w: Uint8Array,
+    ) {
+      calls3.push([...arguments]);
+      return router;
+    };
+    expect(from3.length).toBe(3);
+    new WasmEngine(
+      { default: async () => undefined, WasmRouter: { from_snapshots: from3 } },
+      bundle,
+    );
+    expect(calls3).toEqual([
+      [bundle.timetableBytes, bundle.delaysBytes, bundle.walksBytes],
+    ]);
+
+    const calls4: unknown[][] = [];
+    const from4 = function (
+      _t: Uint8Array,
+      _d: Uint8Array,
+      _w: Uint8Array,
+      _r?: Uint8Array,
+    ) {
+      calls4.push([...arguments]);
+      return router;
+    };
+    expect(from4.length).toBe(4);
+    new WasmEngine(
+      { default: async () => undefined, WasmRouter: { from_snapshots: from4 } },
+      bundle,
+    );
+    expect(calls4).toEqual([
+      [
+        bundle.timetableBytes,
+        bundle.delaysBytes,
+        bundle.walksBytes,
+        bundle.rentsBytes,
+      ],
+    ]);
   });
 });

@@ -22,9 +22,7 @@ use router_core::raptor::{
     DEFAULT_MAX_ROUNDS, QueryError, QueryMode, RaptorQuery, RaptorResult, UNREACHABLE,
     list_journeys, run_raptor, run_raptor_first_arrival,
 };
-use router_core::snapshot::{
-    DelayTable, MAX_STOP_TIME_MINS, MAX_WALK_MINS, RentTable, Timetable, WalkTable,
-};
+use router_core::snapshot::{DelayTable, MAX_STOP_TIME_MINS, MAX_WALK_MINS, Timetable, WalkTable};
 use wasm_bindgen::prelude::*;
 
 /// Fewest minutes that driving must save over the other ways allowed, as it
@@ -214,7 +212,6 @@ pub struct WasmRouter {
     timetable: Timetable,
     delays: DelayTable,
     walks: WalkTable,
-    rents: RentTable,
     cycles: Option<WalkTable>,
     drives: Option<WalkTable>,
     /// Hexes that each of `ACCESS_MODES` covers, worked out when first used.
@@ -231,12 +228,10 @@ impl WasmRouter {
         timetable: &[u8],
         delays: &[u8],
         walks: &[u8],
-        rents: &[u8],
     ) -> Result<Self, String> {
         let timetable = Timetable::from_bytes(timetable).map_err(|e| format!("timetable: {e}"))?;
         let delays = DelayTable::from_bytes(delays).map_err(|e| format!("delays: {e}"))?;
         let walks = WalkTable::from_bytes(walks).map_err(|e| format!("walks: {e}"))?;
-        let rents = RentTable::from_bytes(rents).map_err(|e| format!("rents: {e}"))?;
 
         timetable
             .validate_against_delays(&delays)
@@ -249,7 +244,6 @@ impl WasmRouter {
             timetable,
             delays,
             walks,
-            rents,
             cycles: None,
             drives: None,
             shared_hexes: Default::default(),
@@ -647,7 +641,7 @@ impl WasmRouter {
             &self.timetable,
             &self.delays,
             &access.ways,
-            Some(&self.rents),
+            None,
             plan,
             times,
             other,
@@ -734,7 +728,7 @@ impl WasmRouter {
             &self.timetable,
             &self.delays,
             &self.walks,
-            Some(&self.rents),
+            None,
             &query,
             num_draws,
             seed,
@@ -770,16 +764,10 @@ fn isochrone_to_js(result: &MonteCarloHexResult) -> Result<JsValue, JsValue> {
 
 #[wasm_bindgen]
 impl WasmRouter {
-    /// Decodes all four binary snapshot buffers into a reusable `WasmRouter`.
+    /// Decodes timetable, delay, and walk snapshot buffers into a reusable `WasmRouter`.
     #[wasm_bindgen]
-    pub fn from_snapshots(
-        timetable: &[u8],
-        delays: &[u8],
-        walks: &[u8],
-        rents: &[u8],
-    ) -> Result<Self, JsValue> {
-        Self::from_snapshot_slices(timetable, delays, walks, rents)
-            .map_err(|err| JsValue::from_str(&err))
+    pub fn from_snapshots(timetable: &[u8], delays: &[u8], walks: &[u8]) -> Result<Self, JsValue> {
+        Self::from_snapshot_slices(timetable, delays, walks).map_err(|err| JsValue::from_str(&err))
     }
 
     /// Returns the number of transit stops loaded in the timetable.
@@ -1311,8 +1299,8 @@ mod tests {
     use router_core::monte_carlo::NO_ROUTE;
     use router_core::raptor::{JourneyLeg, UNREACHABLE};
     use router_core::snapshot::{
-        DelayTable, RentTable, TransitMode, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM,
-        WINDOW_WEEKDAY_PM, WalkTable,
+        DelayTable, TransitMode, WINDOW_SATURDAY_LATE, WINDOW_WEEKDAY_AM, WINDOW_WEEKDAY_PM,
+        WalkTable,
     };
 
     use super::{CachedSearch, MAX_DELAYED_SEARCHES, MAX_KEPT_SEARCHES, SearchKey, WasmRouter};
@@ -1325,7 +1313,6 @@ mod tests {
                 &fx.timetable.to_bytes().unwrap(),
                 &fx.delays.to_bytes().unwrap(),
                 &fx.walks.to_bytes().unwrap(),
-                &fx.rents.to_bytes().unwrap(),
             )
             .unwrap()
         };
@@ -1432,7 +1419,6 @@ mod tests {
             &fx.timetable.to_bytes().unwrap(),
             &fx.delays.to_bytes().unwrap(),
             &fx.walks.to_bytes().unwrap(),
-            &fx.rents.to_bytes().unwrap(),
         )
         .unwrap();
         let stop = fx.journeys[0].destination_stop;
@@ -1491,7 +1477,6 @@ mod tests {
             &fx.timetable.to_bytes().unwrap(),
             &fx.delays.to_bytes().unwrap(),
             &fx.walks.to_bytes().unwrap(),
-            &fx.rents.to_bytes().unwrap(),
         )
         .expect("construct WasmRouter");
 
@@ -1545,6 +1530,7 @@ mod tests {
             .unwrap();
         assert_eq!(exp.best_station_name.as_deref(), Some("Hatfield"));
         assert_eq!(exp.access_mode, None);
+        assert_eq!(exp.median_rent_gbp, None);
         assert!(exp.dominant_risk.is_some());
     }
 
@@ -1555,7 +1541,6 @@ mod tests {
             &fx.timetable.to_bytes().unwrap(),
             &fx.delays.to_bytes().unwrap(),
             &fx.walks.to_bytes().unwrap(),
-            &fx.rents.to_bytes().unwrap(),
         )
         .expect("construct WasmRouter");
 
@@ -2089,7 +2074,7 @@ mod tests {
         // Serve one hex from home and the other only from the hub itself.
         let walks = WalkTable {
             flags: 0,
-            hex_h3_indices: hexes.clone(),
+            hex_h3_indices: hexes,
             station_edge_offsets: vec![0, 1, 2, 2],
             edge_hex_ids: vec![0, 1],
             edge_walk_mins: vec![5, 5],
@@ -2099,22 +2084,10 @@ mod tests {
             p_cancel_bps: vec![0],
             delay_quantiles_s: vec![0; 9],
         };
-        let rents = RentTable {
-            flags: 0,
-            hex_h3_indices: hexes,
-            median_rent_gbp: vec![0; 2],
-            median_rent_1bed_gbp: vec![0; 2],
-            median_rent_2bed_gbp: vec![0; 2],
-            median_rent_3bed_gbp: vec![0; 2],
-            median_price_k_gbp: vec![0; 2],
-            price_sales_count: vec![0; 2],
-            last_sold_days: vec![0; 2],
-        };
         let router = WasmRouter::from_snapshot_slices(
             &timetable.to_bytes().unwrap(),
             &delays.to_bytes().unwrap(),
             &walks.to_bytes().unwrap(),
-            &rents.to_bytes().unwrap(),
         )
         .unwrap();
 
@@ -2244,7 +2217,7 @@ mod tests {
         let hexes = vec![0x8919_5da0_0000_0001u64, 0x8919_5da0_0000_0002u64];
         let walks = WalkTable {
             flags: 0,
-            hex_h3_indices: hexes.clone(),
+            hex_h3_indices: hexes,
             station_edge_offsets: vec![0, 1, 1, 2, 2],
             edge_hex_ids: vec![0, 1],
             edge_walk_mins: vec![5, 5],
@@ -2254,23 +2227,11 @@ mod tests {
             p_cancel_bps: vec![0],
             delay_quantiles_s: vec![0; 9],
         };
-        let rents = RentTable {
-            flags: 0,
-            hex_h3_indices: hexes,
-            median_rent_gbp: vec![0; 2],
-            median_rent_1bed_gbp: vec![0; 2],
-            median_rent_2bed_gbp: vec![0; 2],
-            median_rent_3bed_gbp: vec![0; 2],
-            median_price_k_gbp: vec![0; 2],
-            price_sales_count: vec![0; 2],
-            last_sold_days: vec![0; 2],
-        };
         let walks = walks.to_bytes().unwrap();
         let mut router = WasmRouter::from_snapshot_slices(
             &timetable.to_bytes().unwrap(),
             &delays.to_bytes().unwrap(),
             &walks,
-            &rents.to_bytes().unwrap(),
         )
         .unwrap();
         router.load_cycles_slice(&walks).unwrap();
@@ -2396,23 +2357,11 @@ mod tests {
             edge_hex_ids: vec![0, 1],
             edge_walk_mins: vec![5, 3],
         };
-        let rents = RentTable {
-            flags: 0,
-            hex_h3_indices: vec![rail_hex, bus_hex],
-            median_rent_gbp: vec![2000, 1800],
-            median_rent_1bed_gbp: vec![1700, 1550],
-            median_rent_2bed_gbp: vec![2300, 2050],
-            median_rent_3bed_gbp: vec![2900, 2600],
-            median_price_k_gbp: vec![550, 500],
-            price_sales_count: vec![10, 8],
-            last_sold_days: vec![20_000, 20_010],
-        };
 
         let mut router = WasmRouter::from_snapshot_slices(
             &timetable.to_bytes().unwrap(),
             &delays.to_bytes().unwrap(),
             &walks.to_bytes().unwrap(),
-            &rents.to_bytes().unwrap(),
         )
         .expect("construct bus-enabled WasmRouter");
 
@@ -2596,17 +2545,6 @@ mod tests {
             p_cancel_bps: vec![0; 2],
             delay_quantiles_s: [[1200; 9], [0; 9]].concat(),
         };
-        let rents = RentTable {
-            flags: 0,
-            hex_h3_indices: vec![],
-            median_rent_gbp: vec![],
-            median_rent_1bed_gbp: vec![],
-            median_rent_2bed_gbp: vec![],
-            median_rent_3bed_gbp: vec![],
-            median_price_k_gbp: vec![],
-            price_sales_count: vec![],
-            last_sold_days: vec![],
-        };
         for mode in [0, 1] {
             let mut b = TimetableBuilder::new();
             let stops = ["Near", "Far", "Office"].map(|name| b.add_stop(name));
@@ -2630,7 +2568,6 @@ mod tests {
                 &b.build().unwrap().to_bytes().unwrap(),
                 &delays.to_bytes().unwrap(),
                 &walks.to_bytes().unwrap(),
-                &rents.to_bytes().unwrap(),
             )
             .unwrap();
             router
@@ -2794,17 +2731,6 @@ mod tests {
             p_cancel_bps: vec![0],
             delay_quantiles_s: vec![0; 9],
         };
-        let rents = RentTable {
-            flags: 0,
-            hex_h3_indices: vec![],
-            median_rent_gbp: vec![],
-            median_rent_1bed_gbp: vec![],
-            median_rent_2bed_gbp: vec![],
-            median_rent_3bed_gbp: vec![],
-            median_price_k_gbp: vec![],
-            price_sales_count: vec![],
-            last_sold_days: vec![],
-        };
         let mut b = TimetableBuilder::new();
         let [home, near, far, express] =
             ["Home", "Near", "Far", "Express"].map(|name| b.add_stop(name));
@@ -2817,13 +2743,9 @@ mod tests {
         }
         let timetable = b.build().unwrap().to_bytes().unwrap();
         let load = |walks: &[u8]| {
-            let mut router = WasmRouter::from_snapshot_slices(
-                &timetable,
-                &delays.to_bytes().unwrap(),
-                walks,
-                &rents.to_bytes().unwrap(),
-            )
-            .unwrap();
+            let mut router =
+                WasmRouter::from_snapshot_slices(&timetable, &delays.to_bytes().unwrap(), walks)
+                    .unwrap();
             router.load_cycles_slice(&quicker).unwrap();
             router.load_drives_slice(&quicker).unwrap();
             router
@@ -2997,23 +2919,11 @@ mod tests {
             edge_hex_ids: vec![0, 1],
             edge_walk_mins: vec![4, 3],
         };
-        let rents = RentTable {
-            flags: 0,
-            hex_h3_indices: vec![tram_hex, river_hex],
-            median_rent_gbp: vec![1900, 2400],
-            median_rent_1bed_gbp: vec![1600, 2000],
-            median_rent_2bed_gbp: vec![2200, 2800],
-            median_rent_3bed_gbp: vec![2800, 3400],
-            median_price_k_gbp: vec![480, 700],
-            price_sales_count: vec![12, 9],
-            last_sold_days: vec![20_000, 20_010],
-        };
 
         let router = WasmRouter::from_snapshot_slices(
             &timetable.to_bytes().unwrap(),
             &delays.to_bytes().unwrap(),
             &walks.to_bytes().unwrap(),
-            &rents.to_bytes().unwrap(),
         )
         .expect("construct WasmRouter with Tram and RiverBus");
 
@@ -3044,7 +2954,6 @@ mod tests {
         let timetable_bytes = fx.timetable.to_bytes().unwrap();
         let delays_bytes = fx.delays.to_bytes().unwrap();
         let walks_bytes = fx.walks.to_bytes().unwrap();
-        let rents_bytes = fx.rents.to_bytes().unwrap();
 
         let hat_stop = usize::from(fx.journeys[0].origin_stop);
         let hat_hex = fx.walks.hex_h3_indices[fx.journeys[0].origin_hex_index];
@@ -3101,13 +3010,9 @@ mod tests {
         );
 
         let load = || {
-            let mut router = WasmRouter::from_snapshot_slices(
-                &timetable_bytes,
-                &delays_bytes,
-                &walks_bytes,
-                &rents_bytes,
-            )
-            .unwrap();
+            let mut router =
+                WasmRouter::from_snapshot_slices(&timetable_bytes, &delays_bytes, &walks_bytes)
+                    .unwrap();
             router.load_cycles_slice(&cycles_bytes).unwrap();
             router.load_drives_slice(&drives_bytes).unwrap();
             router
@@ -3251,7 +3156,7 @@ mod tests {
                                     &oracle_router.timetable,
                                     &oracle_router.delays,
                                     &oracle_access.ways,
-                                    Some(&oracle_router.rents),
+                                    None,
                                     &oracle_plan,
                                     &oracle_mc,
                                     None,
@@ -3299,7 +3204,7 @@ mod tests {
                                         &oracle_router.timetable,
                                         &oracle_router.delays,
                                         &oracle_access.ways,
-                                        Some(&oracle_router.rents),
+                                        None,
                                         &oracle_plan,
                                         &oracle_mc,
                                         Some((&left_out, view)),
@@ -3382,7 +3287,7 @@ mod tests {
             &fresh_nr.timetable,
             &fresh_nr.delays,
             &nr_access.ways,
-            Some(&fresh_nr.rents),
+            None,
             &nr_plan,
             &nr_mc,
             None,
@@ -3438,7 +3343,6 @@ mod tests {
             &fx.timetable.to_bytes().unwrap(),
             &fx.delays.to_bytes().unwrap(),
             &fx.walks.to_bytes().unwrap(),
-            &fx.rents.to_bytes().unwrap(),
         )
         .unwrap();
         let kgx = fx.journeys[0].destination_stop;

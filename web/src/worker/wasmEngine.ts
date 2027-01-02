@@ -324,7 +324,7 @@ export interface WasmRouterBindings {
       timetable: Uint8Array,
       delays: Uint8Array,
       walks: Uint8Array,
-      rents: Uint8Array,
+      rents?: Uint8Array,
     ): Router;
   };
 }
@@ -847,12 +847,20 @@ export class WasmEngine {
         this.router.load_walks(scaleWalksBytes(snapshots, this.walkSpeed));
       }
     } else {
-      this.router = bindings.WasmRouter.from_snapshots(
-        snapshots.timetableBytes!,
-        snapshots.delaysBytes!,
-        scaleWalksBytes(snapshots, this.walkSpeed),
-        snapshots.rentsBytes!,
-      );
+      const scaledWalks = scaleWalksBytes(snapshots, this.walkSpeed);
+      this.router =
+        bindings.WasmRouter.from_snapshots.length >= 4
+          ? bindings.WasmRouter.from_snapshots(
+              snapshots.timetableBytes!,
+              snapshots.delaysBytes!,
+              scaledWalks,
+              snapshots.rentsBytes!,
+            )
+          : bindings.WasmRouter.from_snapshots(
+              snapshots.timetableBytes!,
+              snapshots.delaysBytes!,
+              scaledWalks,
+            );
     }
     if (this.router.num_hexes() !== this.walkTable.hexIds.size)
       throw new Error("Walk table size mismatch.");
