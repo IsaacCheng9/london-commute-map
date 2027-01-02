@@ -109,11 +109,9 @@ function TaxMetric({
 function TaxAndTravel({
   view,
   costs: { monthlyTax, travel },
-  onTravelChange,
 }: {
   readonly view: AreaDetailsView;
   readonly costs: AreaCosts;
-  readonly onTravelChange: AreaActions["onTravelChange"];
 }) {
   const bandD = view.details.neighbourhood?.councilTaxBandDGbp;
   const hasTax = bandD !== undefined && monthlyTax !== null;
@@ -128,12 +126,7 @@ function TaxAndTravel({
       />
       <TaxMetric
         className="tax-metric tax-metric--travel"
-        label={
-          <>
-            {`Travel${view.pinB ? " to Both Workplaces" : ""} (Adult), `}
-            <TravelMenus options={view.travel} onChange={onTravelChange} />
-          </>
-        }
+        label={`Travel${view.pinB ? " to Both Workplaces" : ""} (Adult)`}
         value={
           travel.gbp === null
             ? "No price"
@@ -148,6 +141,24 @@ function TaxAndTravel({
         ].join("\n\n")}
       />
     </section>
+  );
+}
+
+/** Let the reader change office days and railcard below the cost grid. */
+function TravelAssumptions({
+  view,
+  onTravelChange,
+}: {
+  readonly view: AreaDetailsView;
+  readonly onTravelChange: AreaActions["onTravelChange"];
+}) {
+  return (
+    <div className="cost-assumptions">
+      <span className="cost-assumptions__label">Travel assumes</span>
+      <span className="cost-assumptions__menus">
+        <TravelMenus options={view.travel} onChange={onTravelChange} />
+      </span>
+    </div>
   );
 }
 
@@ -193,11 +204,8 @@ export function getCostSection(
     content: (
       <>
         {housing}
-        <TaxAndTravel
-          view={view}
-          costs={costs}
-          onTravelChange={onTravelChange}
-        />
+        <TaxAndTravel view={view} costs={costs} />
+        <TravelAssumptions view={view} onTravelChange={onTravelChange} />
       </>
     ),
   };

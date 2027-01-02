@@ -1,4 +1,5 @@
 /** Lay out the area details: the header, the answer, then the sections. */
+import "./areaDetails.css";
 import type { AreaDetailsView } from "../../app/areaDetails";
 import { ExpandButton } from "../expandButton";
 import { describeHome } from "../homeComparison";
@@ -8,7 +9,7 @@ import { getCostSection } from "./cost";
 import { getCosts, getTravelOptions } from "./figures";
 import { Fold, type LastHeights, type Section } from "./fold";
 import { Header } from "./header";
-import { FlatsHere, Listings } from "./homes";
+import { FlatsHere, Listings, SetHomeButton } from "./homes";
 import { getNeighbourhoodSection } from "./neighbourhood";
 import type { AreaActions } from "./panel";
 import { getQuickTripsSection } from "./quickTrips";
@@ -98,7 +99,10 @@ export function Card({
           {draw(getQuickTripsSection(view))}
           {draw(getSimilarSection(view, actions))}
           <Listings view={view} costs={costs} />
-          <FlatsHere view={view} actions={actions} />
+          <div className="inspector-card__footer-actions">
+            <FlatsHere view={view} actions={actions} />
+            <SetHomeButton view={view} actions={actions} />
+          </div>
         </div>
       </div>
     </>

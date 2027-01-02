@@ -1,9 +1,10 @@
-/** Links to homes to rent in an area, and the flats saved there. */
+/** Links to homes to rent in an area, saved flats there, and setting home. */
 import type { AreaDetailsView } from "../../app/areaDetails";
+import { NAME_LOADING } from "../areaName";
 import { FLATS_FULL, nameFlat } from "../flatsSection";
 import { getRentLeft } from "../monthlyCost";
 import { buildPropertyLinks, normalizeOutcode } from "../propertyLinks";
-import type { AreaCosts } from "./figures";
+import { getAreaNames, type AreaCosts } from "./figures";
 import type { AreaActions } from "./panel";
 
 export function Listings({
@@ -86,5 +87,29 @@ export function FlatsHere({
         </button>
       ))}
     </div>
+  );
+}
+
+/** Mark the open area as the reader's current home to compare others against. */
+export function SetHomeButton({
+  view,
+  actions,
+}: {
+  readonly view: AreaDetailsView;
+  readonly actions: AreaActions;
+}) {
+  const { h3Index, loading } = view.details;
+  if (view.home.home || loading || view.areaName === NAME_LOADING) return null;
+  // An area that is only walked from can be far from any station.
+  const name = view.areaName ?? getAreaNames(view)[0] ?? "This area";
+  return (
+    <button
+      type="button"
+      className="home-link home-link--set"
+      title="Compare other areas with this one. Kept only in this browser."
+      onClick={() => actions.onSetHome(h3Index, name)}
+    >
+      Set as home
+    </button>
   );
 }

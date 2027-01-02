@@ -10616,7 +10616,7 @@ describe("Best match weights, export, and saved searches integration", () => {
       menu(panel, name).dispatchEvent(new Event("change", { bubbles: true }));
     };
     const shown = () => [
-      el(".tax-metric--travel .label-menu > span").textContent,
+      el(".cost-assumptions .label-menu > span").textContent,
       el(".tax-metric--travel .tax-metric__value").textContent,
       el(".area-answer__cost strong").textContent!.replace(" a month", "/mo"),
       el('[data-metric="travel"] .label-menu > span').textContent,
