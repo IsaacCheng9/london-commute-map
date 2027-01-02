@@ -5,6 +5,7 @@ import { Choice } from "../choice";
 import { classNames } from "../classNames";
 import { Explain } from "../explain";
 import { notes } from "../figureInfo";
+import "./tuneBar.css";
 import type { ShortlistPanelViewState } from "./panel";
 import {
   SORT_CHOICES,
@@ -108,6 +109,9 @@ export function WeightChoices({
   const { hasCrime, weights } = view;
   const chosen = getShortlistWeightPresetId(weights);
   const shares = resolveEffectiveShortlistWeights(weights, hasCrime);
+  const activeSegments = WEIGHT_LABELS.filter(
+    ([key]) => (key !== "crime" || hasCrime) && shares[key] > 0,
+  );
   return (
     <div className="shortlist-weights" hidden={view.sortBy !== "best"}>
       <div className="shortlist-weights__bar">
@@ -135,10 +139,23 @@ export function WeightChoices({
         </div>
       </div>
       <div className="shortlist-weights__sliders">
+        {activeSegments.length > 0 && (
+          <div className="shortlist-weights__share-bar" aria-hidden="true">
+            {activeSegments.map(([key]) => (
+              <span
+                key={key}
+                className={`shortlist-weights__share-segment shortlist-weights__share-segment--${key}`}
+                data-weight-segment={key}
+                style={{ flexGrow: shares[key] }}
+              />
+            ))}
+          </div>
+        )}
         {WEIGHT_LABELS.map(([key, label]) => (
           <div
             key={key}
             className="shortlist-weight-row"
+            data-weight-key={key}
             hidden={key === "crime" && !hasCrime}
           >
             <label
