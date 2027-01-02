@@ -106,6 +106,10 @@ class TestTagFiltering:
             {"highway": "service", "access": "private", "foot": "permissive"},
             {"highway": "service", "access": "no", "foot": "yes"},
             {"highway": "path", "access": "private", "foot": "designated"},
+            {"highway": "service", "access": "discouraged", "foot": "yes"},
+            {"highway": "path", "access": "discouraged", "foot": "designated"},
+            {"highway": "service", "access": "discouraged", "foot": "permissive"},
+            {"highway": "footway", "tunnel": "yes", "foot": "yes"},
             {"highway": "trunk", "foot": "yes"},
             {"highway": "trunk_link", "foot": "designated"},
             {"highway": "trunk", "foot": "sidewalk"},
@@ -134,8 +138,20 @@ class TestTagFiltering:
             {"building": "yes"},
             {"highway": "construction"},
             {"highway": "footway", "foot": "no"},
+            {"highway": "footway", "foot": "discouraged"},
+            {"highway": "primary", "sidewalk": "both", "foot": "discouraged"},
+            {"highway": "trunk", "maxspeed": "30 mph", "foot": "discouraged"},
+            {
+                "highway": "primary",
+                "tunnel": "yes",
+                "sidewalk": "both",
+                "foot": "discouraged",
+                "bicycle": "discouraged",
+            },
             {"highway": "residential", "foot": "private"},
             {"highway": "service", "access": "private"},
+            {"highway": "service", "access": "discouraged"},
+            {"highway": "primary", "access": "discouraged"},
             {"highway": "path", "access": "no"},
             {"highway": "motorway"},
             {"highway": "motorway_link"},
@@ -144,6 +160,7 @@ class TestTagFiltering:
             {"highway": "trunk", "sidewalk": "no"},
             {"highway": "trunk", "foot": "no", "sidewalk": "both"},
             {"highway": "trunk", "access": "private", "sidewalk": "yes"},
+            {"highway": "trunk", "access": "discouraged", "sidewalk": "yes"},
             {"highway": "trunk", "motorroad": "yes", "sidewalk": "separate"},
             {"highway": "trunk", "motorroad": "yes", "maxspeed": "40 mph"},
             {"highway": "trunk", "sidewalk:both": "no", "maxspeed": "30 mph"},
@@ -154,8 +171,31 @@ class TestTagFiltering:
         ],
     )
     def test_non_walkable_ways_excluded(self, tags: dict[str, str]) -> None:
-        """Reject private, forbidden, motorway/trunk, and non-highway ways."""
+        """Reject forbidden, discouraged, motorway/trunk, non-highway ways."""
         assert walks.is_walkable_way(tags) is False
+
+    def test_rotherhithe_tunnel_excluded_while_foot_tunnels_stay_walkable(
+        self,
+    ) -> None:
+        """Exclude Rotherhithe Tunnel; keep genuine foot tunnels walkable."""
+        rotherhithe_tunnel = {
+            "highway": "primary",
+            "tunnel": "yes",
+            "ref": "A101",
+            "sidewalk": "both",
+            "foot": "discouraged",
+            "bicycle": "discouraged",
+        }
+        greenwich_foot_tunnel = {
+            "highway": "footway",
+            "tunnel": "yes",
+            "foot": "yes",
+        }
+
+        assert walks.is_walkable_way(rotherhithe_tunnel) is False
+        assert walks.is_cyclable_way(rotherhithe_tunnel) is False
+        assert walks.is_walkable_way(greenwich_foot_tunnel) is True
+        assert walks.is_walkable_way({"highway": "primary"}) is True
 
 
 class TestOsmExtraction:
@@ -1887,6 +1927,9 @@ class TestCycleMode:
             {"highway": "path", "segregated": "yes"},
             {"highway": "service", "access": "private", "bicycle": "permissive"},
             {"highway": "cycleway", "access": "no", "bicycle": "yes"},
+            {"highway": "service", "access": "discouraged", "bicycle": "yes"},
+            {"highway": "cycleway", "access": "discouraged", "bicycle": "designated"},
+            {"highway": "primary", "access": "discouraged", "bicycle": "permissive"},
         ],
     )
     def test_cyclable_ways_included(self, tags: dict[str, str]) -> None:
@@ -1913,15 +1956,28 @@ class TestCycleMode:
             {"highway": "pedestrian"},
             {"highway": "residential", "bicycle": "no"},
             {"highway": "cycleway", "bicycle": "private"},
+            {"highway": "primary", "bicycle": "discouraged"},
+            {"highway": "cycleway", "bicycle": "discouraged"},
+            {
+                "highway": "primary",
+                "tunnel": "yes",
+                "sidewalk": "both",
+                "foot": "discouraged",
+                "bicycle": "discouraged",
+            },
             {"highway": "footway", "bicycle": "dismount"},
             {"highway": "footway", "bicycle": "dismount", "segregated": "yes"},
+            {"highway": "footway", "bicycle": "discouraged", "segregated": "yes"},
             {"highway": "service", "access": "private"},
+            {"highway": "service", "access": "discouraged"},
+            {"highway": "primary", "access": "discouraged"},
             {"highway": "track", "access": "no"},
             {"highway": "footway", "access": "private", "segregated": "yes"},
+            {"highway": "footway", "access": "discouraged", "segregated": "yes"},
         ],
     )
     def test_non_cyclable_ways_excluded(self, tags: dict[str, str]) -> None:
-        """Reject motorways, steps, private, dismount, and bare footways."""
+        """Reject motorways, steps, forbidden, discouraged, bare footways."""
         assert walks.is_cyclable_way(tags) is False
 
     def test_cycle_oneway_reverse_dijkstra_directionality(
