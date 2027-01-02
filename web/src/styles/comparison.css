@@ -1,0 +1,522 @@
+/* Floating Side-by-Side Area Comparison Tray */
+.comparison-panel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(0px + env(safe-area-inset-left, 0px));
+  right: calc(0px + env(safe-area-inset-right, 0px));
+  z-index: 12;
+  pointer-events: none;
+}
+
+.comparison-panel[hidden] {
+  display: none;
+}
+
+.comparison-toggle {
+  position: absolute;
+  bottom: 16px;
+  left: calc(50% + 186px);
+  transform: translateX(-50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-primary);
+  background: var(--bg-surface);
+  color: var(--accent-primary);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  box-shadow: var(--shadow-panel);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.comparison-toggle:hover {
+  background: var(--bg-card);
+  border-color: #095959;
+  color: #095959;
+}
+
+.comparison-panel--expanded .comparison-toggle {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+
+.comparison-panel--expanded .comparison-toggle:hover {
+  background: #095959;
+  border-color: #095959;
+  color: #ffffff;
+}
+
+.comparison-toggle__chevron {
+  font-size: 0.72rem;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+.comparison-tray {
+  position: absolute;
+  /* Clear the button below, which grows with the text. */
+  bottom: calc(42px + 1rem);
+  left: calc(50% + 186px);
+  transform: translateX(-50%);
+  pointer-events: auto;
+  --widest: 620px;
+  width: min(var(--widest), 100vw - 440px);
+  max-height: min(540px, calc(100dvh - 96px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+  overflow: hidden;
+}
+
+.comparison-tray[hidden] {
+  display: none;
+}
+
+/* Dock Top areas and Compare pills side-by-side when Inspector is open. */
+.app-shell--has-comparison .shortlist-panel--inspector-open {
+  left: auto;
+  right: calc(50% + 27px);
+  transform: none;
+  align-items: flex-end;
+}
+
+.app-shell--has-comparison .shortlist-panel--inspector-open .shortlist-drawer {
+  transform: translateX(160px);
+}
+
+.comparison-panel--inspector-open .comparison-toggle {
+  left: calc(50% - 15px);
+  transform: none;
+}
+
+.comparison-panel--inspector-open .comparison-tray {
+  left: calc(50% - 21px);
+  transform: translateX(-50%);
+  width: min(var(--widest), 100vw - 852px);
+}
+
+/* Give more than three columns room for most names. */
+.comparison-tray:has(.comparison-table--wide) {
+  --widest: 860px;
+}
+
+.comparison-tray__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.comparison-tray__heading {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.comparison-tray__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
+}
+
+.comparison-tray__subtitle {
+  margin: 0;
+  font-size: var(--text-note);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.comparison-tray__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.comparison-tray__clear,
+.comparison-tray__full {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-note);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.comparison-tray__clear:hover {
+  border-color: var(--accent-warn);
+  color: var(--accent-warn);
+  background: var(--accent-warn-soft);
+}
+
+.comparison-tray__close {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.comparison-tray__close:hover,
+.comparison-tray__full:hover {
+  border-color: var(--border-strong);
+  color: var(--accent-primary);
+}
+
+.comparison-table-wrap {
+  container-type: inline-size;
+  overflow-x: auto;
+  overflow-y: auto;
+  /* Chrome would come back from printing further down the table. On screen,
+     rows may then move slightly when something above them changes height. */
+  overflow-anchor: none;
+  min-height: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+}
+
+.comparison-table {
+  width: 100%;
+  min-width: calc(124px + var(--comparison-cols, 3) * 116px);
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--text-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.comparison-table th,
+.comparison-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-hairline);
+  vertical-align: middle;
+  text-align: left;
+}
+
+.comparison-table tbody tr:last-child th,
+.comparison-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.comparison-table__corner {
+  width: 124px;
+  font-size: var(--text-note);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-subtle);
+  background: var(--bg-muted);
+}
+
+.comparison-col {
+  min-width: 132px;
+  background: var(--bg-muted);
+  border-left: 1px solid var(--border-hairline);
+}
+
+.comparison-col.is-selected {
+  background: var(--accent-primary-soft);
+}
+
+.comparison-col__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.comparison-col__select {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.comparison-col__select small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--ink-secondary);
+  font-size: var(--text-note);
+  font-weight: 500;
+  white-space: normal;
+}
+
+.comparison-col__select:hover,
+.comparison-col__select.is-selected {
+  color: var(--accent-primary);
+}
+
+.comparison-col__select:disabled {
+  color: inherit;
+  cursor: default;
+}
+
+.comparison-col__flat {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  color: var(--ink-secondary);
+  font-size: var(--text-note);
+  font-weight: 500;
+}
+
+.comparison-col__nearby {
+  display: flex;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-secondary);
+  font: 500 var(--text-note)/24px var(--font-sans);
+  white-space: pre;
+  cursor: help;
+}
+
+/* Some stops have long names, which would push the figures down on phones. */
+.comparison-col__flat > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Keep the row names in view while more columns scroll past them. */
+.comparison-table--wide :is(.comparison-table__corner, .comparison-table__label) {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg-muted);
+}
+
+[data-metric="flat-notes"] .comparison-cell__value {
+  font-weight: 500;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.comparison-col__remove {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-subtle);
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.comparison-col__remove:hover {
+  background: rgba(26, 34, 43, 0.09);
+  color: var(--ink-primary);
+}
+
+.comparison-table__label {
+  font-size: var(--text-note);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink-secondary);
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.comparison-row--p90 .comparison-table__label,
+.comparison-row--p90 .comparison-cell__value {
+  font-weight: 700;
+}
+
+.comparison-table tr.is-active-horizon {
+  background: rgba(11, 110, 110, 0.06);
+}
+
+.comparison-table tr.is-active-horizon .comparison-table__label {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.comparison-cell {
+  border-left: 1px solid var(--border-hairline);
+}
+
+.comparison-cell__value {
+  display: block;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.comparison-cell__value.is-muted {
+  font-weight: 500;
+  color: var(--ink-subtle);
+}
+
+.comparison-cell.is-best {
+  background: rgba(11, 110, 110, 0.09);
+}
+
+.comparison-cell.is-best .comparison-cell__value {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.comparison-cell__sub {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--text-note);
+  line-height: 1.25;
+  color: var(--ink-subtle);
+}
+
+.comparison-cell__couple {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.comparison-crime-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.comparison-footfall-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(217, 119, 6, 0.14);
+  color: #92400e;
+  font-size: var(--text-note);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.comparison-cell--access {
+  vertical-align: top;
+}
+
+.comparison-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 3px;
+}
+
+.comparison-modes .mode-tag {
+  min-width: 0;
+  font-size: var(--text-note);
+  padding: 1px 5px;
+  overflow-wrap: anywhere;
+}
+
+/* Fit "Southeastern" and its icon in a phone's narrow columns. */
+@media (max-width: 768px) {
+  .comparison-modes .mode-tag {
+    padding: 1px 2px;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .comparison-modes .mode-icon {
+    width: 0.9em;
+    margin-right: 0.2em;
+  }
+}
+
+.comparison-modes__more {
+  font-size: var(--text-note);
+  font-weight: 700;
+  color: var(--ink-subtle);
+  align-self: center;
+}
+
+.comparison-listings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  font-size: var(--text-note);
+  line-height: 1.3;
+}
+
+.comparison-listings__sep {
+  color: var(--ink-subtle);
+}
+
+.comparison-listing-link {
+  color: var(--accent-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.comparison-listing-link:hover {
+  text-decoration: underline;
+}
+
+.comparison-listing-link:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+  border-radius: 3px;
+}

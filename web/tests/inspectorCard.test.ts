@@ -26,6 +26,7 @@ import type {
 import { TestCard as HexInspectorCard, readFact, readNote } from "./areaCard";
 import { installPopovers, removePopovers } from "./popovers";
 import { presetTimes, tripLine } from "./quickTripTimes";
+import { readStylesCss } from "./readStylesCss";
 
 const PIN_A: ResolvedPin = {
   lng: -0.1238,
@@ -395,24 +396,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
   });
 
   it("aligns housing metric rows across columns with CSS Grid subgrid", async () => {
-    const nodeFsModule = "node:fs";
-    const nodePathModule = "node:path";
-    const nodeUrlModule = "node:url";
-    const { readFileSync } = (await import(nodeFsModule)) as {
-      readFileSync(path: string, encoding: "utf8"): string;
-    };
-    const { dirname, resolve } = (await import(nodePathModule)) as {
-      dirname(path: string): string;
-      resolve(...segments: string[]): string;
-    };
-    const { fileURLToPath } = (await import(nodeUrlModule)) as {
-      fileURLToPath(url: string): string;
-    };
-    const stylesPath = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      "../src/styles.css",
-    );
-    const stylesCss = readFileSync(stylesPath, "utf8");
+    const stylesCss = await readStylesCss();
 
     const housingBlock = stylesCss.match(
       /(?:^|\n)\.inspector-housing\s*\{([^}]*)\}/,
@@ -486,24 +470,7 @@ describe("HexInspectorCard sold-price sample metadata", () => {
     expect(legRows[1]).toContain("Bus3814 min");
     expect(legRows[1]).toContain("Dalston Junction \u2192 Angel");
 
-    const nodeFsModule = "node:fs";
-    const nodePathModule = "node:path";
-    const nodeUrlModule = "node:url";
-    const { readFileSync } = (await import(nodeFsModule)) as {
-      readFileSync(path: string, encoding: "utf8"): string;
-    };
-    const { dirname, resolve } = (await import(nodePathModule)) as {
-      dirname(path: string): string;
-      resolve(...segments: string[]): string;
-    };
-    const { fileURLToPath } = (await import(nodeUrlModule)) as {
-      fileURLToPath(url: string): string;
-    };
-    const stylesPath = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      "../src/styles.css",
-    );
-    const stylesCss = readFileSync(stylesPath, "utf8");
+    const stylesCss = await readStylesCss();
     expect(stylesCss).toMatch(/\.mode-tag--bus\s*\{[^}]*color\s*:\s*#c62828/i);
   });
 
@@ -820,24 +787,7 @@ describe("HexInspectorCard Tube line mode pill colours", () => {
       return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
     };
 
-    const nodeFsModule = "node:fs";
-    const nodePathModule = "node:path";
-    const nodeUrlModule = "node:url";
-    const { readFileSync } = (await import(nodeFsModule)) as {
-      readFileSync(path: string, encoding: "utf8"): string;
-    };
-    const { dirname, resolve } = (await import(nodePathModule)) as {
-      dirname(path: string): string;
-      resolve(...segments: string[]): string;
-    };
-    const { fileURLToPath } = (await import(nodeUrlModule)) as {
-      fileURLToPath(url: string): string;
-    };
-    const stylesPath = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      "../src/styles.css",
-    );
-    const stylesCss = readFileSync(stylesPath, "utf8");
+    const stylesCss = await readStylesCss();
 
     // Every company in the timetable or the list of trains with air conditioning.
     const companies = [
@@ -2188,24 +2138,7 @@ describe("HexInspectorCard neighbourhood details, quick trips, and property link
         ?.getAttribute("aria-description"),
     ).toContain("whole line or the River Bus service");
 
-    const nodeFsModule = "node:fs";
-    const nodePathModule = "node:path";
-    const nodeUrlModule = "node:url";
-    const { readFileSync } = (await import(nodeFsModule)) as {
-      readFileSync(path: string, encoding: "utf8"): string;
-    };
-    const { dirname, resolve } = (await import(nodePathModule)) as {
-      dirname(path: string): string;
-      resolve(...segments: string[]): string;
-    };
-    const { fileURLToPath } = (await import(nodeUrlModule)) as {
-      fileURLToPath(url: string): string;
-    };
-    const stylesPath = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      "../src/styles.css",
-    );
-    const stylesCss = readFileSync(stylesPath, "utf8");
+    const stylesCss = await readStylesCss();
     expect(stylesCss).toMatch(/\.mode-tag--tram\s*\{[^}]*rgba\(\s*132\s*,\s*184\s*,\s*23/i);
     expect(stylesCss).toMatch(/\.mode-tag--river_bus\s*\{[^}]*rgba\(\s*0\s*,\s*160\s*,\s*226/i);
 

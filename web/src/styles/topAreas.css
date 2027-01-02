@@ -1,0 +1,594 @@
+/* Floating Top Areas Shortlist Drawer */
+.shortlist-panel {
+  position: absolute;
+  bottom: 72px;
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  z-index: 11;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.shortlist-panel[hidden] {
+  display: none;
+}
+
+.shortlist-panel--inspector-open {
+  bottom: 16px;
+  left: 0;
+  right: 0;
+  /* A transform would stop the drawer from being placed on the page. */
+  width: max-content;
+  margin-inline: auto;
+  align-items: center;
+}
+
+.shortlist-toggle {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  box-shadow: var(--shadow-panel);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 140ms ease;
+}
+
+.shortlist-toggle:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+  background: var(--bg-card);
+}
+
+.shortlist-panel--expanded .shortlist-toggle {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+
+.shortlist-panel--expanded .shortlist-toggle:hover {
+  background: #095959;
+  border-color: #095959;
+  color: #ffffff;
+}
+
+.shortlist-toggle__chevron {
+  font-size: 0.72rem;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+.shortlist-drawer {
+  pointer-events: auto;
+  width: 344px;
+  max-height: min(544px, calc(100dvh - 204px));
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 14px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+  overflow: hidden;
+}
+
+.shortlist-drawer[hidden] {
+  display: none;
+}
+
+.shortlist-drawer__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 3px 10px;
+  flex-shrink: 0;
+}
+
+/* Put the sentence under the buttons, where it has the whole width. */
+.shortlist-drawer__heading {
+  display: contents;
+}
+
+.shortlist-drawer__title {
+  flex: 1;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-title);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
+}
+
+.shortlist-drawer__subtitle {
+  order: 1;
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--text-note);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.shortlist-drawer__close {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.shortlist-drawer__close:hover {
+  border-color: var(--border-strong);
+  color: var(--accent-primary);
+}
+
+.shortlist-sort {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, auto));
+  gap: 4px;
+  padding: 3px;
+  background: var(--bg-muted);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+}
+
+.shortlist-sort__btn {
+  padding: 5px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-note);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.shortlist-sort__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.shortlist-sort__btn:hover:not(.is-active):not(:disabled) {
+  color: var(--ink-primary);
+}
+
+.shortlist-sort__btn.is-active {
+  background: var(--accent-primary);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(11, 110, 110, 0.25);
+}
+
+.shortlist-caption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: var(--text-note);
+  color: var(--ink-secondary);
+}
+
+.shortlist-caption__cost {
+  margin-left: auto;
+  padding-right: 10px;
+  font-weight: 600;
+}
+
+.shortlist-tuning {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.shortlist-tuning[hidden] {
+  display: none;
+}
+
+.shortlist-crime-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.shortlist-crime-filter[hidden] {
+  display: none;
+}
+
+.shortlist-crime-filter__label {
+  font-size: var(--text-note);
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.shortlist-crime-filter__group {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 2px;
+  background: var(--bg-muted);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.shortlist-crime-filter__btn {
+  padding: 3px 4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-note);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.shortlist-crime-filter__btn:hover:not(.is-active) {
+  color: var(--ink-primary);
+}
+
+.shortlist-crime-filter__btn.is-active {
+  background: var(--accent-primary);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(11, 110, 110, 0.25);
+}
+
+.shortlist-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.shortlist-list[hidden] {
+  display: none;
+}
+
+.shortlist-item {
+  margin: 0;
+  padding: 0;
+}
+
+.shortlist-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1px 9px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 130ms ease,
+    background 130ms ease,
+    box-shadow 130ms ease;
+}
+
+.shortlist-row:hover {
+  border-color: var(--accent-primary);
+  background: rgba(11, 110, 110, 0.05);
+}
+
+.shortlist-row.is-selected {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+}
+
+.shortlist-row__main,
+.shortlist-row__cost {
+  display: contents;
+}
+
+/* Put the button for the rest of a place on the row, which is a button too. */
+.shortlist-item:has(.shortlist-nearby) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+
+  .shortlist-row {
+    grid-area: 1 / 1 / span 3 / -1;
+    grid-template: subgrid / subgrid;
+    /* Keep the middle of the row above the button, so it opens the area. */
+    padding-block: 8px 4px;
+  }
+}
+
+.shortlist-nearby {
+  position: relative;
+  grid-area: 2 / 2;
+  align-self: center;
+  justify-self: start;
+  display: flex;
+  max-width: calc(100% - 3.4rem);
+  margin-left: 3.4rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-secondary);
+  font: var(--text-note)/1.4 var(--font-sans);
+  white-space: pre;
+  cursor: pointer;
+}
+
+/* Reach 24px without growing the row or covering the middle of it. */
+.shortlist-nearby::after {
+  position: absolute;
+  inset: 0 -8px -9px;
+  content: "";
+}
+
+/* What matters takes a third line, which puts the second in the middle. */
+.shortlist-item:has(.shortlist-row__matters) {
+  .shortlist-row {
+    grid-row-end: span 4;
+  }
+
+  .shortlist-nearby {
+    grid-row: 4;
+    max-width: 100%;
+    margin: 0 0 3px 4.5px;
+  }
+}
+
+.shortlist-nearby__names {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.shortlist-nearby:hover {
+  color: var(--accent-primary);
+}
+
+.shortlist-nearby__all {
+  grid-column: 1 / -1;
+  margin: 4px 10px;
+  font-size: var(--text-note);
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+
+.shortlist-row__meta {
+  grid-area: 2 / 2;
+}
+
+.shortlist-row > .shortlist-row__matters {
+  grid-area: 3 / 2 / auto / -1;
+  font-size: var(--text-note);
+  color: var(--ink-secondary);
+}
+
+.shortlist-row__total,
+.shortlist-row__saving,
+.shortlist-row__rent:only-child {
+  grid-area: 1 / 3;
+}
+
+.shortlist-row__rent,
+.shortlist-row__rent-saving {
+  grid-area: 2 / 3;
+}
+
+.shortlist-row__rank,
+.map-number {
+  grid-row: span 2;
+  width: 24px;
+  height: 24px;
+  border: 2px solid #1a222b;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #1a222b;
+  font-size: var(--text-note, 0.72rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shortlist-row__station {
+  font-size: var(--text-body);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink-primary);
+}
+
+/* The station, which takes a line of its own if it doesn't fit beside. */
+.shortlist-row__station small {
+  display: inline-block;
+  color: var(--ink-secondary);
+  font-size: var(--text-note);
+  font-weight: 500;
+}
+
+.shortlist-row__meta {
+  font-size: var(--text-note);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.shortlist-row__meta > [class] {
+  white-space: nowrap;
+}
+
+.shortlist-row__commute.is-primary,
+.shortlist-row__matters.is-primary {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.fold .shortlist-list {
+  container-type: inline-size;
+}
+
+/* Large text leaves no room for a saving beside a name. */
+@container (max-width: 15rem) {
+  .fold .shortlist-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .fold :is(.shortlist-row__saving, .shortlist-row__rent-saving) {
+    grid-area: auto / 2;
+    justify-self: start;
+  }
+}
+
+/* Several things can matter, which take more than one line. */
+.shortlist-row__meta > :is(.shortlist-row__matters, .shortlist-row__match) {
+  white-space: normal;
+}
+
+.shortlist-row__total,
+.shortlist-row__saving,
+.shortlist-row__rent:only-child {
+  justify-self: end;
+  font-size: var(--text-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.shortlist-row__rent,
+.shortlist-row__rent-saving {
+  justify-self: end;
+  font-size: var(--text-note);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.shortlist-row__rent.is-primary,
+.shortlist-row__total.is-primary {
+  color: var(--accent-primary);
+}
+
+.shortlist-row__rent.is-primary {
+  font-weight: 700;
+}
+
+.shortlist-row__cost > .is-missing {
+  font-weight: 500;
+  font-size: var(--text-note);
+  color: var(--ink-subtle);
+}
+
+.shortlist-empty {
+  margin: 0;
+  padding: 12px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  font-size: var(--text-note);
+  line-height: 1.4;
+  color: var(--ink-secondary);
+  text-align: center;
+}
+
+.shortlist-empty[hidden] {
+  display: none;
+}
+
+.shortlist-empty > p {
+  margin: 0;
+}
+
+.looser-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--text-body);
+  color: var(--ink-secondary);
+}
+
+.looser-limits > p {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--text-note);
+}
+
+.shortlist-empty > .looser-limits {
+  justify-content: center;
+  font-size: inherit;
+}
+
+/* Offer these once, as an open Top areas can be beside the filters. */
+.app-shell:has(.shortlist-drawer[data-view="list"]:not([hidden]))
+  .control-panel
+  .looser-limits {
+  display: none;
+}
+
+/* Go through Top areas from an area's details */
+.area-steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+
+  button {
+    min-height: 32px;
+    padding: 4px 10px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    color: var(--accent-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  button[aria-disabled="true"] {
+    opacity: 0.45;
+    cursor: default;
+  }
+}
