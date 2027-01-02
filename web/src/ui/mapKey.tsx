@@ -36,9 +36,23 @@ import {
 import { Menu } from "./menu";
 import { offerSchools } from "./schoolOptions";
 
+/** Standalone option labels for the kind-of-day selector menu. */
+const DAY_LABELS: Record<ReliabilityMode, string> = {
+  scheduled: "Scheduled (no delays)",
+  p50: "Typical day",
+  p90: "Bad day",
+};
+
 const DAY_CHOICES = RELIABILITY_MODES.map(
-  (day) => [day, dayText[day][0]] as const,
+  (day) => [day, DAY_LABELS[day]] as const,
 );
+
+/** Compact inline label shown beside the overlay switcher on Commute. */
+const DAY_WORDS: Record<ReliabilityMode, string> = {
+  scheduled: "Scheduled",
+  p50: "Typical",
+  p90: "Bad day",
+};
 
 /** The street map's own colour, which shows where there are no areas. */
 const BLANK_FILL: HexFillStyle = {
@@ -222,74 +236,105 @@ function Key({
       : adding && ADDING_BUSES;
   return (
     <>
-      <Colours state={state} onColour={onColour} />
-      <div className="map-key__row">
-        <h2 className="map-key__title">{title}</h2>
-        <Explain name={title} note={explainNote} />
-        <Menu
-          aria-label="Kind of day"
-          hidden={!isCommute}
-          value={mode}
-          choices={DAY_CHOICES}
-          onChoose={(day) => onDay(day as ReliabilityMode)}
-        />
-        {colour === "schools" &&
-          (["rating", "type"] as const).map((part) => (
-            <Menu
-              key={part}
-              aria-label={part === "rating" ? "Minimum rating" : "Type of school"}
-              {...offerSchools(
-                part,
-                state.areaFigures?.schoolWalkMins,
-                state.schoolKey,
-                onSchool,
-              )}
-            />
-          ))}
-      </div>
       <div
-        className="legend-bar"
-        style={{
-          // Fade the times past the limit, as the map does.
-          background: `linear-gradient(90deg, #fff0 ${timeLimit}%, #fffb ${timeLimit}%) border-box, ${drawScale()}`,
-        }}
-      />
-      <div
-        className={classNames("legend-labels", inSteps && "legend-labels--steps")}
+        className={classNames(
+          "map-key__top",
+          colour === "schools" && "map-key__top--schools",
+        )}
       >
-        {stops.map(({ label }, index) => (
-          <span key={index}>{label}</span>
-        ))}
+        <Colours state={state} onColour={onColour} />
+        <div className="map-key__row">
+          <h2 className="map-key__title">{title}</h2>
+          <Menu
+            aria-label="Kind of day"
+            hidden={!isCommute}
+            value={mode}
+            words={DAY_WORDS[mode]}
+            choices={DAY_CHOICES}
+            onChoose={(day) => onDay(day as ReliabilityMode)}
+          />
+          {colour === "schools" &&
+            (["rating", "type"] as const).map((part) => (
+              <Menu
+                key={part}
+                aria-label={
+                  part === "rating" ? "Minimum rating" : "Type of school"
+                }
+                {...offerSchools(
+                  part,
+                  state.areaFigures?.schoolWalkMins,
+                  state.schoolKey,
+                  onSchool,
+                )}
+              />
+            ))}
+          <Explain name={title} note={explainNote} />
+        </div>
       </div>
-      <div className="legend-keys">
-        {/* Grey also means that a bad day gets people there too late to time. */}
-        <Swatch label="No route in time" fill={UNREACHABLE_FILL} />
-        {/* Driving alone leaves most of the map blank, and a notice says so. */}
-        {state.accessMode !== "drive" && state.engineSource !== "demo" && (
-          <Swatch
-            className="legend-key--blank"
-            label="No homes or station nearby"
-            fill={BLANK_FILL}
-          />
-        )}
-        {missing && <Swatch label={missing[0]} fill={missing[1]} />}
-        {isOutlined && (
-          <Swatch
-            label="Fits"
-            isScale
-            fill={{ color: drawScale(), outline: FIT_LINE_COLOUR, opacity: 1 }}
-          />
-        )}
-        {hasOutside && (
-          <Swatch
-            label="Outside your limits"
-            isScale
-            // Match OUTSIDE_OPACITY, but with an edge that shows.
-            fill={{ color: drawScale("33"), outline: "#64748b88", opacity: 1 }}
-          />
-        )}
-        {/* Show active progress inline so a new row does not shift the filters. */}
-        {progress}
+      <div className="map-key__scale">
+        <div
+          className="legend-bar"
+          style={{
+            // Fade the times past the limit, as the map does.
+            background: `linear-gradient(90deg, #fff0 ${timeLimit}%, #fffb ${timeLimit}%) border-box, ${drawScale()}`,
+          }}
+        />
+        <div
+          className={classNames(
+            "legend-labels",
+            inSteps && "legend-labels--steps",
+          )}
+        >
+          {stops.map(({ label }, index) => (
+            <span key={index}>{label}</span>
+          ))}
+        </div>
+        <div className="legend-keys">
+          {/* Grey also means that a bad day gets people there too late to time. */}
+          <Swatch label="No route in time" fill={UNREACHABLE_FILL} />
+          {/* Driving alone leaves most of the map blank, and a notice says so. */}
+          {state.accessMode !== "drive" && state.engineSource !== "demo" && (
+            <Swatch
+              className="legend-key--blank"
+              label="No homes or station nearby"
+              fill={BLANK_FILL}
+            />
+          )}
+          {missing && (
+            <Swatch
+              className="legend-key--context"
+              label={missing[0]}
+              fill={missing[1]}
+            />
+          )}
+          {isOutlined && (
+            <Swatch
+              className="legend-key--context"
+              label="Fits"
+              isScale
+              fill={{
+                color: drawScale(),
+                outline: FIT_LINE_COLOUR,
+                opacity: 1,
+              }}
+            />
+          )}
+          {hasOutside && (
+            <Swatch
+              className="legend-key--context"
+              label="Outside your limits"
+              isScale
+              // Match OUTSIDE_OPACITY, but with an edge that shows.
+              fill={{
+                color: drawScale("33"),
+                outline: "#64748b88",
+                opacity: 1,
+              }}
+            />
+          )}
+          {/* Show active progress inline so a new row does not shift the filters. */}
+          {progress}
+        </div>
       </div>
       <p
         className="map-key__line"

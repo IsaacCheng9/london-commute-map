@@ -62,7 +62,7 @@ describe("application routing and map interactions", () => {
     const info = () => el(".map-key .figure-info").getAttribute("aria-description");
     const count = el(".reach-stat__value");
     expect(el(".map-key__title").textContent).toBe("Time to King's Cross");
-    expect(day.selectedOptions[0]!.textContent).toBe("on a bad day");
+    expect(day.selectedOptions[0]!.textContent).toBe("Bad day");
     expect(info()).toContain("9 in 10 journeys are quicker.");
     expect(keys.textContent).not.toContain("9 in 10 journeys are quicker.");
     // The area takes 34 minutes with no delays, and 55 on a bad day.
@@ -75,7 +75,7 @@ describe("application routing and map interactions", () => {
     ).toEqual(["no delays", "P50", "P90"]);
     days[0]!.click();
     expect(count.textContent).toBe("0");
-    expect(day.selectedOptions[0]!.textContent).toBe("with no delays");
+    expect(day.selectedOptions[0]!.textContent).toBe("Scheduled (no delays)");
     // The map keeps its old colours until the new times arrive.
     expect(keys.textContent).toMatch(/Updating\u2026$/);
     expect(info()).not.toContain("timetable");
