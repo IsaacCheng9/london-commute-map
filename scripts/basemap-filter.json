@@ -1,5 +1,4 @@
 {
-  "earth": ["==", "$type", "Polygon"],
   "water": ["==", "$type", "Polygon"],
   "landuse": [
     "all",

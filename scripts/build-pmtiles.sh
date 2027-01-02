@@ -29,8 +29,8 @@ usage() {
 Usage: scripts/build-pmtiles.sh [OPTIONS]
 
 Extract a Greater London and commuter-belt Protomaps v4 PMTiles basemap using
-the official pmtiles CLI, keep only what the map draws using tile-join, and
-optionally upload it to Cloudflare R2.
+the official pmtiles CLI, keep only what the map draws from zoom 7 up using
+tile-join, and optionally upload it to Cloudflare R2.
 
 Options:
   --source URL_OR_PATH    Protomaps .pmtiles URL or local file path. Defaults
@@ -312,6 +312,9 @@ extract_args=(
   "${SOURCE}"
   "${TMP_OUT}"
   "--bbox=${BBOX}"
+  # The map is clamped to zoom 7.2-15.5 (web/src/map/mapController.ts), so
+  # nothing below zoom 7 is ever fetched.
+  "--minzoom=7"
 )
 if [ -n "${MAXZOOM}" ]; then
   extract_args+=("--maxzoom=${MAXZOOM}")
@@ -322,9 +325,11 @@ pmtiles "${extract_args[@]}"
 
 # Buildings, shops and most land uses take over half of each tile, but the map
 # never draws them. A web test checks that the filter keeps all that it draws.
+# There is no earth layer either: the style's background layer paints the very
+# same #f4f2ec.
 printf 'Keeping only what the map draws...\n'
 tile-join --quiet --force --no-tile-size-limit --output="${SLIM_OUT}" \
-  --layer=earth --layer=water --layer=landuse --layer=roads \
+  --layer=water --layer=landuse --layer=roads \
   --layer=boundaries --layer=places \
   --include=kind --include=kind_detail --include=name --include=population \
   --feature-filter-file="${FILTER_PATH}" "${TMP_OUT}"
