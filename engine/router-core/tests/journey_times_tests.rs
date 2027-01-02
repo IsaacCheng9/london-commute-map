@@ -160,17 +160,18 @@ fn all_arrivals(
                 if delays[trip] == TRIP_CANCELLED {
                     continue;
                 }
-                let (arrivals, departures) = tt.trip_stop_times(trip);
+                let base = tt.trip_stop_time_range(trip).start;
                 let mut on_board = false;
                 for (i, &stop) in stops.iter().enumerate() {
-                    if arrivals[i] == NOT_SERVED {
+                    let (arrival, departure) = tt.stop_time(base + i);
+                    if arrival == NOT_SERVED {
                         continue;
                     }
                     if on_board {
-                        found.extend(reach(stop, arrivals[i] + delays[trip], waits, &mut ready));
+                        found.extend(reach(stop, arrival + delays[trip], waits, &mut ready));
                     }
                     let ready = before[usize::from(is_surface)][usize::from(stop)];
-                    let departure = departures[i] + delays[trip];
+                    let departure = departure + delays[trip];
                     on_board |= ready == departure || ready < departure && (can_wait || ride > 0);
                 }
             }

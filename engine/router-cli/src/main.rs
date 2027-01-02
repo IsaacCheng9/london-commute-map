@@ -243,7 +243,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
         tt.num_stops(),
         tt.num_routes(),
         tt.num_trips(),
-        tt.arrival_mins.len(),
+        tt.num_stop_times(),
         walks.num_hexes(),
         walks.num_edges()
     );

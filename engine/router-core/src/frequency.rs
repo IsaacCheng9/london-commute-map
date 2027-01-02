@@ -77,14 +77,18 @@ pub fn ride_frequency(
                 if timetable.trip_window_mask[trip] & window_mask == 0 {
                     continue;
                 }
-                let (arrivals, departures) = timetable.trip_stop_times(trip);
-                for (pos, &dep) in departures.iter().enumerate() {
-                    if stops[pos] != board || !(first..=last).contains(&dep) {
+                let base = timetable.trip_stop_time_range(trip).start;
+                for (pos, &stop) in stops.iter().enumerate() {
+                    if stop != board {
+                        continue;
+                    }
+                    let dep = timetable.departure_min(base + pos);
+                    if !(first..=last).contains(&dep) {
                         continue;
                     }
                     let arrival = (pos + 1..stops.len())
                         .filter(|&end| alight_stops.contains(&stops[end]))
-                        .map(|end| arrivals[end])
+                        .map(|end| timetable.arrival_min(base + end))
                         .filter(|&arrival| arrival != NOT_SERVED)
                         .min();
                     rides.extend(arrival.map(|arrival| (dep, arrival)));

@@ -1106,13 +1106,14 @@ impl<'a> Search<'a> {
                     continue;
                 }
                 let start = self.calls.len() as u32;
-                let (arrivals, departures) = self.timetable.trip_stop_times(trip);
+                let base = self.timetable.trip_stop_time_range(trip).start;
                 for i in 0..stops.len() {
-                    let (pos, board, alight) = if to_work {
-                        let pos = stops.len() - 1 - i;
-                        (pos, departures[pos], arrivals[pos])
+                    let pos = if to_work { stops.len() - 1 - i } else { i };
+                    let (arrival, departure) = self.timetable.stop_time(base + pos);
+                    let (board, alight) = if to_work {
+                        (departure, arrival)
                     } else {
-                        (i, arrivals[i], departures[i])
+                        (arrival, departure)
                     };
                     let mut push = |flags: u16, time_mins: u16| {
                         if time_mins == NOT_SERVED {
@@ -1707,22 +1708,31 @@ impl RaptorResult {
             .partition_point(|&start| start <= ride.trip)
             - 1;
         let stops = timetable.stops_of_route(route);
-        let (arrivals, departures) = timetable.trip_stop_times(trip);
+        let base = timetable.trip_stop_time_range(trip).start;
         // A looping trip can call at a stop twice, so match the time as well.
         let (from, to) = if self.mode == QueryMode::ArriveBy {
             let from = (0..stops.len())
-                .find(|&i| stops[i] == ride.board && departures[i] == ride.leave)
+                .find(|&i| {
+                    stops[i] == ride.board && timetable.departure_min(base + i) == ride.leave
+                })
                 .expect("a ride starts at one of its trip's calls");
-            let to = (from + 1..stops.len())
-                .find(|&i| stops[i] == ride.alight && arrivals[i] != NOT_SERVED);
+            let to = (from + 1..stops.len()).find(|&i| {
+                stops[i] == ride.alight && timetable.arrival_min(base + i) != NOT_SERVED
+            });
             (from, to.expect("a ride ends at a later call"))
         } else {
             let to = (0..stops.len())
-                .rfind(|&i| stops[i] == ride.board && arrivals[i] == MIRROR - ride.leave)
+                .rfind(|&i| {
+                    stops[i] == ride.board && timetable.arrival_min(base + i) == MIRROR - ride.leave
+                })
                 .expect("a ride ends at one of its trip's calls");
-            let from = (0..to).rfind(|&i| stops[i] == ride.alight && departures[i] != NOT_SERVED);
+            let from = (0..to).rfind(|&i| {
+                stops[i] == ride.alight && timetable.departure_min(base + i) != NOT_SERVED
+            });
             (from.expect("a ride starts at an earlier call"), to)
         };
+        let departure = timetable.departure_min(base + from);
+        let arrival = timetable.arrival_min(base + to);
         let profile = timetable.trip_delay_profile_id[trip];
         let known = (usize::from(profile) < delays.num_profiles()).then_some(usize::from(profile));
         JourneyLeg {
@@ -1733,9 +1743,9 @@ impl RaptorResult {
             from_stop_name: timetable.stop_name(stops[from].into()).to_owned(),
             to_stop_id: stops[to],
             to_stop_name: timetable.stop_name(stops[to].into()).to_owned(),
-            departure_mins: Some(departures[from]),
-            arrival_mins: Some(arrivals[to]),
-            duration_mins: arrivals[to] - departures[from],
+            departure_mins: Some(departure),
+            arrival_mins: Some(arrival),
+            duration_mins: arrival - departure,
             delay_profile_id: known.map(|_| profile),
             p_cancel_bps: known.map_or(0, |id| delays.p_cancel_bps[id]),
             p50_delay_s: known.map_or(0, |id| delays.p50_delay_s(id)),

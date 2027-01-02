@@ -1120,6 +1120,309 @@ impl DelayTable {
     }
 }
 
+/// Bit width of the inline time payload in [`PackedStopTimes`].
+const PACKED_TIME_BITS: u32 = 11;
+/// Mask extracting the low 11-bit time or overflow slot payload (`0..=2047`).
+const PACKED_TIME_MASK: u16 = (1 << PACKED_TIME_BITS) - 1;
+/// Largest minute value that fits directly in the low 11-bit payload (`2047`).
+const MAX_INLINE_TIME: u16 = PACKED_TIME_MASK;
+/// Largest non-negative dwell (`departure - arrival`) encoded inline (`0..=28`).
+const MAX_INLINE_DWELL: u16 = 28;
+/// Tag encoding `arrival == NOT_SERVED`, `departure = low`.
+const TAG_ARRIVAL_NOT_SERVED: u16 = 29;
+/// Tag encoding `arrival = low`, `departure == NOT_SERVED`.
+const TAG_DEPARTURE_NOT_SERVED: u16 = 30;
+/// Tag encoding both `NOT_SERVED` (`low == 0`) or overflow (`low > 0`).
+const TAG_SPECIAL: u16 = 31;
+/// Packed sentinel encoding `(NOT_SERVED, NOT_SERVED)`.
+const PACKED_BOTH_NOT_SERVED: u16 = TAG_SPECIAL << PACKED_TIME_BITS;
+/// Packed sentinel directing lookup to the rare secondary overflow table.
+const PACKED_EXTRA_OVERFLOW: u16 = (TAG_SPECIAL << PACKED_TIME_BITS) | PACKED_TIME_MASK;
+/// Maximum number of entries in the direct `O(1)` overflow table (`low = 1..=2046`).
+const MAX_DIRECT_OVERFLOW: usize = (PACKED_TIME_MASK as usize) - 1;
+
+/// Compact storage for parallel `(arrival_mins, departure_mins)` stop times.
+///
+/// Packs almost every stop time into a single `u16` (low 11 bits for time
+/// `0..=2047`, top 5 bits for tag `0..=31`):
+/// - `0..=28`: dwell = `departure - arrival` (`arrival = low`, `departure = low + tag`)
+/// - `29`: `arrival == NOT_SERVED`, `departure = low`
+/// - `30`: `arrival = low`, `departure == NOT_SERVED`
+/// - `31` with `low == 0`: both `NOT_SERVED`
+/// - `31` with `low in 1..=2046`: `overflow[(low - 1) as usize]`
+/// - `31` with `low == 2047`: binary-searched by index in `extra_overflow`
+#[derive(Debug, Clone)]
+pub struct PackedStopTimes {
+    packed: Vec<u16>,
+    overflow: Vec<(u16, u16)>,
+    extra_overflow: Vec<(u32, (u16, u16))>,
+}
+
+impl PartialEq for PackedStopTimes {
+    fn eq(&self, other: &Self) -> bool {
+        if self.packed.len() != other.packed.len() {
+            return false;
+        }
+        if self.overflow.is_empty()
+            && other.overflow.is_empty()
+            && self.extra_overflow.is_empty()
+            && other.extra_overflow.is_empty()
+        {
+            return self.packed == other.packed;
+        }
+        (0..self.packed.len()).all(|i| self.stop_time(i) == other.stop_time(i))
+    }
+}
+
+impl Eq for PackedStopTimes {}
+
+impl PackedStopTimes {
+    #[inline]
+    const fn encode_inline(arrival: u16, departure: u16) -> Option<u16> {
+        if arrival == NOT_SERVED && departure == NOT_SERVED {
+            Some(PACKED_BOTH_NOT_SERVED)
+        } else if arrival == NOT_SERVED && departure <= MAX_INLINE_TIME {
+            Some((TAG_ARRIVAL_NOT_SERVED << PACKED_TIME_BITS) | departure)
+        } else if departure == NOT_SERVED && arrival <= MAX_INLINE_TIME {
+            Some((TAG_DEPARTURE_NOT_SERVED << PACKED_TIME_BITS) | arrival)
+        } else if arrival <= MAX_INLINE_TIME && departure.wrapping_sub(arrival) <= MAX_INLINE_DWELL
+        {
+            Some((departure.wrapping_sub(arrival) << PACKED_TIME_BITS) | arrival)
+        } else {
+            None
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn encode_overflow_cold(
+        index: usize,
+        overflow: &mut Vec<(u16, u16)>,
+        extra_overflow: &mut Vec<(u32, (u16, u16))>,
+        arrival: u16,
+        departure: u16,
+    ) -> u16 {
+        if overflow.len() < MAX_DIRECT_OVERFLOW {
+            let slot = overflow.len() + 1;
+            overflow.push((arrival, departure));
+            (TAG_SPECIAL << PACKED_TIME_BITS) | (slot as u16)
+        } else {
+            let idx = u32::try_from(index).expect("stop time count fits in u32");
+            extra_overflow.push((idx, (arrival, departure)));
+            PACKED_EXTRA_OVERFLOW
+        }
+    }
+
+    #[inline]
+    fn encode_at(
+        index: usize,
+        overflow: &mut Vec<(u16, u16)>,
+        extra_overflow: &mut Vec<(u32, (u16, u16))>,
+        arrival: u16,
+        departure: u16,
+    ) -> u16 {
+        // Fast path for the overwhelmingly common inline dwell case.
+        if arrival <= MAX_INLINE_TIME && departure.wrapping_sub(arrival) <= MAX_INLINE_DWELL {
+            (departure.wrapping_sub(arrival) << PACKED_TIME_BITS) | arrival
+        } else if let Some(code) = Self::encode_inline(arrival, departure) {
+            code
+        } else {
+            Self::encode_overflow_cold(index, overflow, extra_overflow, arrival, departure)
+        }
+    }
+
+    /// Packs parallel arrival and departure slices into compact storage.
+    pub fn from_stop_times(
+        arrival_mins: &[u16],
+        departure_mins: &[u16],
+    ) -> Result<Self, SnapshotError> {
+        if departure_mins.len() != arrival_mins.len() {
+            return Err(SnapshotError::InvalidArrayLength {
+                field: "departure_mins",
+                expected: arrival_mins.len(),
+                actual: departure_mins.len(),
+            });
+        }
+        let mut packed = vec![0u16; arrival_mins.len()];
+        let mut overflow = Vec::new();
+        let mut extra_overflow = Vec::new();
+        for (index, ((slot, &arrival), &departure)) in packed
+            .iter_mut()
+            .zip(arrival_mins.iter())
+            .zip(departure_mins.iter())
+            .enumerate()
+        {
+            *slot = Self::encode_at(
+                index,
+                &mut overflow,
+                &mut extra_overflow,
+                arrival,
+                departure,
+            );
+        }
+        Ok(Self {
+            packed,
+            overflow,
+            extra_overflow,
+        })
+    }
+
+    /// Encodes directly from raw little-endian `arrival_mins` and `departure_mins`
+    /// byte slices in one pass without allocating intermediate `Vec<u16>` buffers.
+    fn from_le_bytes(raw_arrivals: &[u8], raw_departures: &[u8], count: usize) -> Self {
+        debug_assert_eq!(raw_arrivals.len(), count * 2);
+        debug_assert_eq!(raw_departures.len(), count * 2);
+        let mut packed = vec![0u16; count];
+        let mut overflow = Vec::new();
+        let mut extra_overflow = Vec::new();
+        for (index, ((slot, arr_bytes), dep_bytes)) in packed
+            .iter_mut()
+            .zip(raw_arrivals.as_chunks::<2>().0.iter())
+            .zip(raw_departures.as_chunks::<2>().0.iter())
+            .enumerate()
+        {
+            let arrival = u16::from_le_bytes(*arr_bytes);
+            let departure = u16::from_le_bytes(*dep_bytes);
+            *slot = Self::encode_at(
+                index,
+                &mut overflow,
+                &mut extra_overflow,
+                arrival,
+                departure,
+            );
+        }
+        Self {
+            packed,
+            overflow,
+            extra_overflow,
+        }
+    }
+
+    /// Returns the total number of packed stop-time entries.
+    #[inline]
+    pub const fn len(&self) -> usize {
+        self.packed.len()
+    }
+
+    /// Returns whether this collection has no stop-time entries.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.packed.is_empty()
+    }
+
+    /// Returns the number of entries stored in overflow tables.
+    pub const fn overflow_len(&self) -> usize {
+        self.overflow.len() + self.extra_overflow.len()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn decode_cold(&self, index: usize, tag: u16, low: u16) -> (u16, u16) {
+        match tag {
+            TAG_ARRIVAL_NOT_SERVED => (NOT_SERVED, low),
+            TAG_DEPARTURE_NOT_SERVED => (low, NOT_SERVED),
+            TAG_SPECIAL if low == 0 => (NOT_SERVED, NOT_SERVED),
+            TAG_SPECIAL if low < PACKED_TIME_MASK => {
+                let slot = usize::from(low - 1);
+                self.overflow[slot]
+            }
+            TAG_SPECIAL => {
+                let key = u32::try_from(index).expect("stop time index fits in u32");
+                let pos = self
+                    .extra_overflow
+                    .binary_search_by_key(&key, |&(i, _)| i)
+                    .expect("extra overflow entry must exist for packed stop time");
+                self.extra_overflow[pos].1
+            }
+            _ => unreachable!("inline dwell tags are decoded on the fast path"),
+        }
+    }
+
+    /// Returns the arrival minute at `index`, or [`NOT_SERVED`].
+    #[inline]
+    pub fn arrival_min(&self, index: usize) -> u16 {
+        let code = self.packed[index];
+        let tag = code >> PACKED_TIME_BITS;
+        let low = code & PACKED_TIME_MASK;
+        if tag <= MAX_INLINE_DWELL {
+            low
+        } else {
+            self.decode_cold(index, tag, low).0
+        }
+    }
+
+    /// Returns the departure minute at `index`, or [`NOT_SERVED`].
+    #[inline]
+    pub fn departure_min(&self, index: usize) -> u16 {
+        let code = self.packed[index];
+        let tag = code >> PACKED_TIME_BITS;
+        let low = code & PACKED_TIME_MASK;
+        if tag <= MAX_INLINE_DWELL {
+            low + tag
+        } else {
+            self.decode_cold(index, tag, low).1
+        }
+    }
+
+    /// Returns `(arrival_min, departure_min)` at `index`.
+    #[inline]
+    pub fn stop_time(&self, index: usize) -> (u16, u16) {
+        let code = self.packed[index];
+        let tag = code >> PACKED_TIME_BITS;
+        let low = code & PACKED_TIME_MASK;
+        if tag <= MAX_INLINE_DWELL {
+            (low, low + tag)
+        } else {
+            self.decode_cold(index, tag, low)
+        }
+    }
+
+    /// Updates `(arrival_min, departure_min)` at `index`.
+    pub fn set_stop_time(&mut self, index: usize, arrival: u16, departure: u16) {
+        let old_code = self.packed[index];
+        let old_tag = old_code >> PACKED_TIME_BITS;
+        let old_low = old_code & PACKED_TIME_MASK;
+
+        if let Some(new_code) = Self::encode_inline(arrival, departure) {
+            if old_code == PACKED_EXTRA_OVERFLOW {
+                let key = u32::try_from(index).expect("stop time index fits in u32");
+                if let Ok(pos) = self.extra_overflow.binary_search_by_key(&key, |&(i, _)| i) {
+                    self.extra_overflow.remove(pos);
+                }
+            }
+            self.packed[index] = new_code;
+            return;
+        }
+
+        if old_tag == TAG_SPECIAL && old_low > 0 && old_low < PACKED_TIME_MASK {
+            self.overflow[usize::from(old_low - 1)] = (arrival, departure);
+            return;
+        }
+        if old_code == PACKED_EXTRA_OVERFLOW {
+            let key = u32::try_from(index).expect("stop time index fits in u32");
+            let pos = self
+                .extra_overflow
+                .binary_search_by_key(&key, |&(i, _)| i)
+                .expect("extra overflow entry must exist for packed stop time");
+            self.extra_overflow[pos].1 = (arrival, departure);
+            return;
+        }
+
+        if self.overflow.len() < MAX_DIRECT_OVERFLOW {
+            let slot = self.overflow.len() + 1;
+            self.overflow.push((arrival, departure));
+            self.packed[index] = (TAG_SPECIAL << PACKED_TIME_BITS) | (slot as u16);
+        } else {
+            let key = u32::try_from(index).expect("stop time index fits in u32");
+            match self.extra_overflow.binary_search_by_key(&key, |&(i, _)| i) {
+                Ok(pos) => self.extra_overflow[pos].1 = (arrival, departure),
+                Err(pos) => self.extra_overflow.insert(pos, (key, (arrival, departure))),
+            }
+            self.packed[index] = PACKED_EXTRA_OVERFLOW;
+        }
+    }
+}
+
 /// Decoded `timetable.bin` Structure-of-Arrays RAPTOR timetable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Timetable {
@@ -1134,8 +1437,7 @@ pub struct Timetable {
     pub trip_stop_time_offsets: Vec<u32>,
     pub trip_window_mask: Vec<u8>,
     pub trip_delay_profile_id: Vec<u16>,
-    pub arrival_mins: Vec<u16>,
-    pub departure_mins: Vec<u16>,
+    stop_times: PackedStopTimes,
     pub transfer_offsets: Vec<u32>,
     pub transfer_to_stop: Vec<u16>,
     pub transfer_walk_mins: Vec<u8>,
@@ -1178,6 +1480,8 @@ impl Timetable {
     /// Constructs and validates a `Timetable` from its `SoA` components,
     /// precomputing the reverse transfer CSR for Reverse-RAPTOR.
     pub fn from_parts(parts: TimetableParts) -> Result<Self, SnapshotError> {
+        let stop_times =
+            PackedStopTimes::from_stop_times(&parts.arrival_mins, &parts.departure_mins)?;
         let mut timetable = Self {
             flags: parts.flags,
             stop_route_offsets: parts.stop_route_offsets,
@@ -1190,8 +1494,7 @@ impl Timetable {
             trip_stop_time_offsets: parts.trip_stop_time_offsets,
             trip_window_mask: parts.trip_window_mask,
             trip_delay_profile_id: parts.trip_delay_profile_id,
-            arrival_mins: parts.arrival_mins,
-            departure_mins: parts.departure_mins,
+            stop_times,
             transfer_offsets: parts.transfer_offsets,
             transfer_to_stop: parts.transfer_to_stop,
             transfer_walk_mins: parts.transfer_walk_mins,
@@ -1246,11 +1549,41 @@ impl Timetable {
     /// Checks that times along every trip never decrease and stay within the
     /// service day. Skips `NOT_SERVED` entries.
     fn validate_stop_times(&self) -> Result<(), SnapshotError> {
+        let packed = &self.stop_times.packed;
         for trip_id in 0..self.num_trips() {
-            let (arrivals, departures) = self.trip_stop_times(trip_id);
-            let mut previous = 0;
-            for (stop_index, (&arrival, &departure)) in arrivals.iter().zip(departures).enumerate()
-            {
+            let range = self.trip_stop_time_range(trip_id);
+            let start = range.start;
+            let mut previous = 0u16;
+            for (stop_index, &code) in packed[range].iter().enumerate() {
+                let tag = code >> PACKED_TIME_BITS;
+                let low = code & PACKED_TIME_MASK;
+                if tag <= MAX_INLINE_DWELL {
+                    if low > MAX_STOP_TIME_MINS {
+                        return Err(SnapshotError::StopTimeOutOfRange {
+                            trip_id,
+                            stop_index,
+                            value: low,
+                        });
+                    }
+                    if low < previous {
+                        return Err(SnapshotError::StopTimesDecreasing {
+                            trip_id,
+                            stop_index,
+                        });
+                    }
+                    let departure = low + tag;
+                    if departure > MAX_STOP_TIME_MINS {
+                        return Err(SnapshotError::StopTimeOutOfRange {
+                            trip_id,
+                            stop_index,
+                            value: departure,
+                        });
+                    }
+                    previous = departure;
+                    continue;
+                }
+                let (arrival, departure) =
+                    self.stop_times.decode_cold(start + stop_index, tag, low);
                 for value in [arrival, departure] {
                     if value == NOT_SERVED {
                         continue;
@@ -1332,7 +1665,7 @@ impl Timetable {
         let num_routes = self.route_stop_offsets.len() - 1;
         let num_trips = self.trip_stop_time_offsets.len() - 1;
         let num_route_stops = self.route_stops.len();
-        let num_stop_times = self.arrival_mins.len();
+        let num_stop_times = self.stop_times.len();
         let num_transfers = self.transfer_to_stop.len();
         let num_stop_routes = self.stop_routes.len();
 
@@ -1428,13 +1761,6 @@ impl Timetable {
                 field: "trip_delay_profile_id",
                 expected: num_trips,
                 actual: self.trip_delay_profile_id.len(),
-            });
-        }
-        if self.departure_mins.len() != num_stop_times {
-            return Err(SnapshotError::InvalidArrayLength {
-                field: "departure_mins",
-                expected: num_stop_times,
-                actual: self.departure_mins.len(),
             });
         }
 
@@ -1567,8 +1893,11 @@ impl Timetable {
             reader.read_vec_u32(trip_offsets_len, "trip_stop_time_offsets")?;
         let trip_window_mask = reader.read_vec_u8(num_trips, "trip_window_mask")?;
         let trip_delay_profile_id = reader.read_vec_u16(num_trips, "trip_delay_profile_id")?;
-        let arrival_mins = reader.read_vec_u16(num_stop_times, "arrival_mins")?;
-        let departure_mins = reader.read_vec_u16(num_stop_times, "departure_mins")?;
+        let stop_time_bytes = checked_mul(num_stop_times, 2, "arrival_mins")?;
+        let raw_arrivals = reader.take(stop_time_bytes, "arrival_mins")?;
+        let raw_departures = reader.take(stop_time_bytes, "departure_mins")?;
+        let stop_times =
+            PackedStopTimes::from_le_bytes(raw_arrivals, raw_departures, num_stop_times);
         let transfer_offsets = reader.read_vec_u32(stop_offsets_len, "transfer_offsets")?;
         let transfer_to_stop = reader.read_vec_u16(num_transfers, "transfer_to_stop")?;
         let transfer_walk_mins = reader.read_vec_u8(num_transfers, "transfer_walk_mins")?;
@@ -1588,7 +1917,7 @@ impl Timetable {
             });
         }
 
-        Self::from_parts(TimetableParts {
+        let mut timetable = Self {
             flags,
             stop_route_offsets,
             stop_routes,
@@ -1600,8 +1929,7 @@ impl Timetable {
             trip_stop_time_offsets,
             trip_window_mask,
             trip_delay_profile_id,
-            arrival_mins,
-            departure_mins,
+            stop_times,
             transfer_offsets,
             transfer_to_stop,
             transfer_walk_mins,
@@ -1609,7 +1937,13 @@ impl Timetable {
             stop_names_utf8,
             route_name_offsets,
             route_names_utf8,
-        })
+            rev_transfer_offsets: Vec::new(),
+            rev_transfer_from_stop: Vec::new(),
+            rev_transfer_walk_mins: Vec::new(),
+        };
+        timetable.validate()?;
+        timetable.rebuild_reverse_transfers();
+        Ok(timetable)
     }
 
     /// Encodes this `Timetable` into canonical `timetable.bin` bytes.
@@ -1619,7 +1953,7 @@ impl Timetable {
         let num_routes = self.num_routes();
         let num_trips = self.num_trips();
         let num_route_stops = self.route_stops.len();
-        let num_stop_times = self.arrival_mins.len();
+        let num_stop_times = self.stop_times.len();
         let num_transfers = self.transfer_to_stop.len();
         let num_stop_routes = self.stop_routes.len();
 
@@ -1661,11 +1995,11 @@ impl Timetable {
         for &v in &self.trip_delay_profile_id {
             out.extend_from_slice(&v.to_le_bytes());
         }
-        for &v in &self.arrival_mins {
-            out.extend_from_slice(&v.to_le_bytes());
+        for idx in 0..num_stop_times {
+            out.extend_from_slice(&self.arrival_min(idx).to_le_bytes());
         }
-        for &v in &self.departure_mins {
-            out.extend_from_slice(&v.to_le_bytes());
+        for idx in 0..num_stop_times {
+            out.extend_from_slice(&self.departure_min(idx).to_le_bytes());
         }
         for &v in &self.transfer_offsets {
             out.extend_from_slice(&v.to_le_bytes());
@@ -1742,14 +2076,52 @@ impl Timetable {
         start..end
     }
 
-    /// Returns `(arrival_mins, departure_mins)` slices for `trip_id`.
-    pub fn trip_stop_times(&self, trip_id: usize) -> (&[u16], &[u16]) {
+    /// Returns the total number of stop-time entries across all trips.
+    #[inline]
+    pub const fn num_stop_times(&self) -> usize {
+        self.stop_times.len()
+    }
+
+    /// Returns the stop-time index range for `trip_id`.
+    #[inline]
+    pub fn trip_stop_time_range(&self, trip_id: usize) -> std::ops::Range<usize> {
         let start = self.trip_stop_time_offsets[trip_id] as usize;
         let end = self.trip_stop_time_offsets[trip_id + 1] as usize;
-        (
-            &self.arrival_mins[start..end],
-            &self.departure_mins[start..end],
-        )
+        start..end
+    }
+
+    /// Returns the arrival minute at stop-time `index`, or [`NOT_SERVED`].
+    #[inline]
+    pub fn arrival_min(&self, index: usize) -> u16 {
+        self.stop_times.arrival_min(index)
+    }
+
+    /// Returns the departure minute at stop-time `index`, or [`NOT_SERVED`].
+    #[inline]
+    pub fn departure_min(&self, index: usize) -> u16 {
+        self.stop_times.departure_min(index)
+    }
+
+    /// Returns `(arrival_min, departure_min)` at stop-time `index`.
+    #[inline]
+    pub fn stop_time(&self, index: usize) -> (u16, u16) {
+        self.stop_times.stop_time(index)
+    }
+
+    /// Updates `(arrival_min, departure_min)` at stop-time `index`.
+    pub fn set_stop_time(&mut self, index: usize, arrival_min: u16, departure_min: u16) {
+        self.stop_times
+            .set_stop_time(index, arrival_min, departure_min);
+    }
+
+    /// Replaces all stop times from parallel arrival and departure slices.
+    pub fn set_stop_times(
+        &mut self,
+        arrival_mins: &[u16],
+        departure_mins: &[u16],
+    ) -> Result<(), SnapshotError> {
+        self.stop_times = PackedStopTimes::from_stop_times(arrival_mins, departure_mins)?;
+        Ok(())
     }
 
     /// Returns outgoing transfers `(to_stops, walk_mins)` from `stop_id`.
@@ -1770,5 +2142,245 @@ impl Timetable {
             &self.rev_transfer_from_stop[start..end],
             &self.rev_transfer_walk_mins[start..end],
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::TimetableBuilder;
+
+    fn le_bytes_of(values: &[u16]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(values.len() * 2);
+        for &v in values {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn packed_stop_times_inline_cases_avoid_overflow() {
+        let mut pairs = Vec::new();
+        for arr in [0u16, 1, 480, MAX_STOP_TIME_MINS, MAX_INLINE_TIME] {
+            for dwell in 0..=MAX_INLINE_DWELL {
+                pairs.push((arr, arr + dwell));
+            }
+        }
+        for time in [0u16, 1, 480, MAX_STOP_TIME_MINS, MAX_INLINE_TIME] {
+            pairs.push((NOT_SERVED, time));
+            pairs.push((time, NOT_SERVED));
+        }
+        pairs.push((NOT_SERVED, NOT_SERVED));
+
+        let arrivals: Vec<u16> = pairs.iter().map(|&(a, _)| a).collect();
+        let departures: Vec<u16> = pairs.iter().map(|&(_, d)| d).collect();
+
+        let from_slices = PackedStopTimes::from_stop_times(&arrivals, &departures).unwrap();
+        let raw_arr = le_bytes_of(&arrivals);
+        let raw_dep = le_bytes_of(&departures);
+        let from_bytes = PackedStopTimes::from_le_bytes(&raw_arr, &raw_dep, pairs.len());
+
+        assert_eq!(from_slices.len(), pairs.len());
+        assert_eq!(from_slices.overflow_len(), 0);
+        assert_eq!(from_bytes.overflow_len(), 0);
+        assert_eq!(from_slices, from_bytes);
+        assert_eq!(from_slices.packed, from_bytes.packed);
+
+        for (i, &(exp_arr, exp_dep)) in pairs.iter().enumerate() {
+            assert_eq!(from_slices.arrival_min(i), exp_arr, "arrival at {i}");
+            assert_eq!(from_slices.departure_min(i), exp_dep, "departure at {i}");
+            assert_eq!(
+                from_slices.stop_time(i),
+                (exp_arr, exp_dep),
+                "stop_time at {i}"
+            );
+            assert_eq!(from_bytes.stop_time(i), (exp_arr, exp_dep), "bytes at {i}");
+        }
+    }
+
+    #[test]
+    fn packed_stop_times_overflow_cases_round_trip_losslessly() {
+        let pairs = vec![
+            // Dwell 29 and larger dwells.
+            (0, 29),
+            (100, 129),
+            (1651, 1680),
+            (0, 1680),
+            (MAX_INLINE_TIME, MAX_INLINE_TIME + 29),
+            // Negative dwells (dep < arr).
+            (500, 499),
+            (100, 0),
+            (MAX_INLINE_TIME, MAX_INLINE_TIME - 1),
+            // Times > 2047.
+            (2048, 2048),
+            (2048, 2050),
+            (2048, NOT_SERVED),
+            (NOT_SERVED, 2048),
+            (65_534, 65_534),
+            (65_534, 0),
+            (0, 65_534),
+            (65_534, NOT_SERVED),
+            (NOT_SERVED, 65_534),
+        ];
+
+        let arrivals: Vec<u16> = pairs.iter().map(|&(a, _)| a).collect();
+        let departures: Vec<u16> = pairs.iter().map(|&(_, d)| d).collect();
+
+        let from_slices = PackedStopTimes::from_stop_times(&arrivals, &departures).unwrap();
+        let raw_arr = le_bytes_of(&arrivals);
+        let raw_dep = le_bytes_of(&departures);
+        let from_bytes = PackedStopTimes::from_le_bytes(&raw_arr, &raw_dep, pairs.len());
+
+        assert_eq!(from_slices.overflow_len(), pairs.len());
+        assert_eq!(from_bytes.overflow_len(), pairs.len());
+        assert_eq!(from_slices, from_bytes);
+
+        for (i, &(exp_arr, exp_dep)) in pairs.iter().enumerate() {
+            assert_eq!(from_slices.arrival_min(i), exp_arr, "arrival at {i}");
+            assert_eq!(from_slices.departure_min(i), exp_dep, "departure at {i}");
+            assert_eq!(
+                from_slices.stop_time(i),
+                (exp_arr, exp_dep),
+                "stop_time at {i}"
+            );
+            assert_eq!(from_bytes.stop_time(i), (exp_arr, exp_dep), "bytes at {i}");
+        }
+    }
+
+    #[test]
+    fn packed_stop_times_handles_over_2047_overflow_entries_and_mutations() {
+        let total_overflow = 2_100usize;
+        let mut expected = Vec::with_capacity(total_overflow + 4);
+        // Inline prefix entry.
+        expected.push((480u16, 485u16));
+        for i in 0..total_overflow {
+            // Distinct overflow pairs (dwell >= 29 or time > 2047).
+            let arr = 100 + (i % 1500) as u16;
+            let dep = arr + 29 + (i / 1500) as u16;
+            expected.push((arr, dep));
+        }
+        // Inline suffix entries.
+        expected.push((NOT_SERVED, 600));
+        expected.push((610, NOT_SERVED));
+        expected.push((NOT_SERVED, NOT_SERVED));
+
+        let arrivals: Vec<u16> = expected.iter().map(|&(a, _)| a).collect();
+        let departures: Vec<u16> = expected.iter().map(|&(_, d)| d).collect();
+        let mut packed = PackedStopTimes::from_stop_times(&arrivals, &departures).unwrap();
+
+        assert_eq!(packed.overflow.len(), MAX_DIRECT_OVERFLOW);
+        assert_eq!(
+            packed.extra_overflow.len(),
+            total_overflow - MAX_DIRECT_OVERFLOW
+        );
+        assert_eq!(packed.overflow_len(), total_overflow);
+
+        for (i, &pair) in expected.iter().enumerate() {
+            assert_eq!(packed.stop_time(i), pair, "initial stop_time at {i}");
+            assert_eq!(packed.arrival_min(i), pair.0);
+            assert_eq!(packed.departure_min(i), pair.1);
+        }
+
+        // Direct overflow -> direct overflow reuses its slot in place.
+        let direct_idx = 5;
+        packed.set_stop_time(direct_idx, 3000, 3050);
+        expected[direct_idx] = (3000, 3050);
+        assert_eq!(packed.overflow.len(), MAX_DIRECT_OVERFLOW);
+
+        // Direct overflow -> inline.
+        let direct_to_inline = 10;
+        packed.set_stop_time(direct_to_inline, 500, 528);
+        expected[direct_to_inline] = (500, 528);
+
+        // Inline -> extra overflow (because direct overflow table is full).
+        let extra_before = packed.extra_overflow.len();
+        packed.set_stop_time(0, 700, 699);
+        expected[0] = (700, 699);
+        assert_eq!(packed.extra_overflow.len(), extra_before + 1);
+
+        // Extra overflow -> extra overflow (in-place update).
+        let extra_idx = 1 + MAX_DIRECT_OVERFLOW + 5;
+        packed.set_stop_time(extra_idx, 4000, 4100);
+        expected[extra_idx] = (4000, 4100);
+        assert_eq!(packed.extra_overflow.len(), extra_before + 1);
+
+        // Extra overflow -> inline removes the entry from extra_overflow.
+        let extra_to_inline = 1 + MAX_DIRECT_OVERFLOW + 10;
+        packed.set_stop_time(extra_to_inline, NOT_SERVED, NOT_SERVED);
+        expected[extra_to_inline] = (NOT_SERVED, NOT_SERVED);
+        assert_eq!(packed.extra_overflow.len(), extra_before);
+
+        // Verify logical equality against a freshly packed copy.
+        let exp_arr: Vec<u16> = expected.iter().map(|&(a, _)| a).collect();
+        let exp_dep: Vec<u16> = expected.iter().map(|&(_, d)| d).collect();
+        let rebuilt = PackedStopTimes::from_stop_times(&exp_arr, &exp_dep).unwrap();
+        assert_eq!(packed, rebuilt);
+        for (i, &pair) in expected.iter().enumerate() {
+            assert_eq!(packed.stop_time(i), pair, "mutated stop_time at {i}");
+        }
+    }
+
+    #[test]
+    fn timetable_bytes_round_trip_all_stop_time_encodings_and_large_overflow() {
+        let mut b = TimetableBuilder::new();
+        let s0 = b.add_stop("Origin");
+        let s1 = b.add_stop("Mid");
+        let s2 = b.add_stop("Term");
+        let route = b.add_route("Test Line", TransitMode::NationalRail, 1, vec![s0, s1, s2]);
+
+        // Trip covering NOT_SERVED combinations and dwell 0..=28.
+        for dwell in 0..=MAX_INLINE_DWELL {
+            b.add_trip(
+                route,
+                WINDOW_WEEKDAY_AM,
+                NO_DELAY_PROFILE,
+                vec![NOT_SERVED, 480, 520],
+                vec![470, 480 + dwell, NOT_SERVED],
+            );
+        }
+        // Trip with all three NOT_SERVED patterns including both NOT_SERVED.
+        b.add_trip(
+            route,
+            WINDOW_WEEKDAY_AM,
+            NO_DELAY_PROFILE,
+            vec![NOT_SERVED, NOT_SERVED, 600],
+            vec![500, NOT_SERVED, NOT_SERVED],
+        );
+        // Over 2,047 valid trips with dwell >= 29 to exercise both direct and
+        // secondary overflow tables through Timetable::to_bytes / from_bytes.
+        for i in 0..2_060u16 {
+            let arr = 400 + (i % 800);
+            let dwell = 29 + (i / 800);
+            b.add_trip(
+                route,
+                WINDOW_WEEKDAY_AM,
+                NO_DELAY_PROFILE,
+                vec![arr - 10, arr, arr + dwell + 15],
+                vec![arr - 10, arr + dwell, arr + dwell + 15],
+            );
+        }
+
+        let original = b.build().expect("valid timetable");
+        assert_eq!(original.stop_times.overflow.len(), MAX_DIRECT_OVERFLOW);
+        assert_eq!(
+            original.stop_times.extra_overflow.len(),
+            2_060 - MAX_DIRECT_OVERFLOW
+        );
+
+        let bytes = original.to_bytes().expect("encode timetable");
+        let decoded = Timetable::from_bytes(&bytes).expect("decode timetable");
+        let reencoded = decoded.to_bytes().expect("re-encode timetable");
+
+        assert_eq!(
+            reencoded, bytes,
+            "timetable bytes must round-trip identically"
+        );
+        assert_eq!(decoded, original);
+        assert_eq!(decoded.num_stop_times(), original.num_stop_times());
+        for i in 0..original.num_stop_times() {
+            assert_eq!(decoded.stop_time(i), original.stop_time(i));
+            assert_eq!(decoded.arrival_min(i), original.arrival_min(i));
+            assert_eq!(decoded.departure_min(i), original.departure_min(i));
+        }
     }
 }
