@@ -106,16 +106,16 @@ fn try_everything(
         };
         let stops = timetable.stops_of_route(route);
         for trip in timetable.trips_of_route(route) {
-            let (arrivals, departures) = timetable.trip_stop_times(trip);
+            let base = timetable.trip_stop_time_range(trip).start;
             for from in (0..stops.len()).filter(|&i| stops[i] == stop) {
-                if departures[from] < time + change {
+                if timetable.departure_min(base + from) < time + change {
                     continue;
                 }
-                for to in from + 1..stops.len() {
+                for (to, &dest) in stops.iter().enumerate().skip(from + 1) {
                     best = best.min(try_everything(
                         timetable,
-                        stops[to],
-                        arrivals[to],
+                        dest,
+                        timetable.arrival_min(base + to),
                         Moved::Rode(mode),
                         rides_left - 1,
                         ends,
@@ -168,13 +168,13 @@ fn slow_departures(timetable: &Timetable, board: usize, alight: usize) -> Vec<u1
             .flat_map(|route| {
                 let stops = timetable.stops_of_route(route);
                 timetable.trips_of_route(route).flat_map(move |trip| {
-                    let (arrivals, departures) = timetable.trip_stop_times(trip);
+                    let base = timetable.trip_stop_time_range(trip).start;
                     (0..stops.len()).flat_map(move |from| {
                         (from + 1..stops.len()).filter_map(move |to| {
                             (usize::from(stops[from]) / 2 == board
                                 && usize::from(stops[to]) / 2 == alight
-                                && departures[from] >= time)
-                                .then_some(arrivals[to])
+                                && timetable.departure_min(base + from) >= time)
+                                .then_some(timetable.arrival_min(base + to))
                         })
                     })
                 })

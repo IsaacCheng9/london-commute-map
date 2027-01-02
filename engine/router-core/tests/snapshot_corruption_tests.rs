@@ -673,13 +673,14 @@ fn in_memory_tables_report_exact_length_and_count_errors() {
                 bad_length("trip_delay_profile_id", 2, 1),
             ),
             (
-                |t| t.departure_mins.truncate(3),
-                bad_length("departure_mins", 4, 3),
-            ),
-            (
                 |t| t.transfer_walk_mins.clear(),
                 bad_length("transfer_walk_mins", 1, 0),
             ),
         ],
+    );
+    let mut bad_departures = small_timetable();
+    assert_eq!(
+        bad_departures.set_stop_times(&[480, 490, 500, 510], &[480, 490, 500]),
+        Err(bad_length("departure_mins", 4, 3))
     );
 }

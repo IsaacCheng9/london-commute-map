@@ -1578,9 +1578,15 @@ fn snapshot_validation_rejects_csr_eof_count_length_and_cross_table_errors() {
     ));
 
     let mut bad_tt_len = fx.timetable.clone();
-    bad_tt_len.departure_mins.pop();
+    let arr: Vec<u16> = (0..bad_tt_len.num_stop_times())
+        .map(|i| bad_tt_len.arrival_min(i))
+        .collect();
+    let mut dep: Vec<u16> = (0..bad_tt_len.num_stop_times())
+        .map(|i| bad_tt_len.departure_min(i))
+        .collect();
+    dep.pop();
     assert!(matches!(
-        bad_tt_len.validate(),
+        bad_tt_len.set_stop_times(&arr, &dep),
         Err(SnapshotError::InvalidArrayLength {
             field: "departure_mins",
             ..
