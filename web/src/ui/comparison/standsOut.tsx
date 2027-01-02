@@ -2,7 +2,9 @@
  * Say what sets each column apart from the others, and by how much. Claims use
  * the same amounts that rank the rows, so that the two always agree.
  */
+import { classNames } from "../classNames";
 import { formatMonthlyGbp } from "../monthlyCost";
+import "./standsOut.css";
 import type { Column } from "./columns";
 import type { ComparisonPanelViewState } from "./panel";
 import type { Row } from "./rows";
@@ -132,22 +134,38 @@ export function StandsOut({
         </th>
         {lists.map((points, index) => (
           <td key={columns[index]!.key} className="comparison-cell">
-            {points.length === 0 && (
+            {points.length === 0 ? (
               <span className="comparison-cell__value is-muted">
                 {isWaiting ? "\u2026" : "No clear lead"}
               </span>
+            ) : (
+              <ul>
+                {points.map(({ metric, text, gap, isGood }) => (
+                  <li
+                    key={metric}
+                    className={classNames(
+                      "stands-out__pill",
+                      isGood ? "is-good" : "is-bad",
+                    )}
+                  >
+                    <span className="stands-out__sign" aria-hidden="true">
+                      {isGood ? "+" : "\u2212"}
+                    </span>
+                    <span className="stands-out__text">
+                      <span className="sr-only">
+                        {isGood ? "Good: " : "Bad: "}
+                      </span>
+                      {text}
+                      {/* The row gives the last train from one workplace of two. */}
+                      {metric === "last-train" &&
+                        coupleMode &&
+                        ` from ${pinALabel}`}
+                      <span className="stands-out__gap">{gap}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
             )}
-            <ul>
-              {points.map(({ metric, text, gap, isGood }) => (
-                <li key={metric} className={isGood ? undefined : "is-bad"}>
-                  <span className="sr-only">{isGood ? "Good: " : "Bad: "}</span>
-                  {text}
-                  {/* The row gives the last train from one workplace of two. */}
-                  {metric === "last-train" && coupleMode && ` from ${pinALabel}`}
-                  <span className="stands-out__gap">{gap}</span>
-                </li>
-              ))}
-            </ul>
           </td>
         ))}
       </tr>

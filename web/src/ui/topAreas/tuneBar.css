@@ -1,0 +1,64 @@
+/* Live proportional weight share bar and colour-keyed sliders for Top Areas Tune. */
+
+.shortlist-weights__share-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 6px;
+  /* Printing resets heights. */
+  min-height: 6px;
+  margin-bottom: 3px;
+  border-radius: 999px;
+  overflow: hidden;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+  forced-color-adjust: none;
+}
+
+.shortlist-weights__share-segment {
+  flex: 0 1 0%;
+  min-width: 4px;
+  height: 6px;
+  /* Printing resets heights. */
+  min-height: 6px;
+  border-radius: 999px;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+  forced-color-adjust: none;
+}
+
+.shortlist-weights__share-segment--commute {
+  background: #0b6e6e;
+}
+
+.shortlist-weights__share-segment--rent {
+  background: #d98a12;
+}
+
+.shortlist-weights__share-segment--crime {
+  background: #7b4b94;
+}
+
+.shortlist-weight-row[data-weight-key="commute"] .shortlist-weight-row__label {
+  color: #0b6e6e;
+}
+
+.shortlist-weight-row[data-weight-key="commute"] .shortlist-weight-row__slider {
+  accent-color: #0b6e6e;
+}
+
+.shortlist-weight-row[data-weight-key="rent"] .shortlist-weight-row__label {
+  color: #9a5f04;
+}
+
+.shortlist-weight-row[data-weight-key="rent"] .shortlist-weight-row__slider {
+  accent-color: #d98a12;
+}
+
+.shortlist-weight-row[data-weight-key="crime"] .shortlist-weight-row__label {
+  color: #653b7a;
+}
+
+.shortlist-weight-row[data-weight-key="crime"] .shortlist-weight-row__slider {
+  accent-color: #7b4b94;
+}

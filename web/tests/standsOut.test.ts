@@ -162,7 +162,18 @@ function compare(
   return {
     /** Each column's points, as a screen reader says them. */
     points: cells("stands-out").map((cell) => {
-      const list = [...cell.querySelectorAll("li")].map((li) => li.textContent!);
+      const list = [...cell.querySelectorAll("li")].map((li) =>
+        [...li.childNodes]
+          .filter(
+            (node) =>
+              !(
+                node instanceof Element &&
+                node.getAttribute("aria-hidden") === "true"
+              ),
+          )
+          .map((node) => node.textContent ?? "")
+          .join(""),
+      );
       return list.length > 0 ? list : cell.textContent!;
     }),
     best: (metric: string) => cells(metric).map((cell) => cell.matches(".is-best")),
