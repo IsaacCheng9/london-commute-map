@@ -7,7 +7,7 @@ import {
   type RemoteSnapshotBundle,
 } from "../src/worker/snapshotClient";
 import type { PinInput, WalkSpeed, WorkerResponse } from "../src/worker/types";
-import { scaleWalksBytes } from "../src/worker/walkSpeed";
+import { scaleWalksBytes, trimWalksBytes } from "../src/worker/walkSpeed";
 import { WasmEngine } from "../src/worker/wasmEngine";
 
 const hexes = ["89194ad1683ffff", "89195da6807ffff", "89195da6837ffff"];
@@ -75,6 +75,21 @@ describe("walking speed", () => {
   it("leaves the data alone at the normal speed", () => {
     const bundle = makeBundle();
     expect(scaleWalksBytes(bundle, "normal")).toBe(bundle.walksBytes);
+  });
+
+  it("reconstructs exact walk bytes from a trimmed prefix at every speed", () => {
+    const bundle = makeBundle();
+    const trimmed = trimWalksBytes(bundle.walks, bundle.walksBytes);
+    expect(trimmed.byteLength).toBe(
+      LCMW_HEADER_BYTES + 8 * bundle.walks.header.numHexes,
+    );
+    expect(trimmed.buffer).not.toBe(bundle.walksBytes.buffer);
+    const fromPrefix = { walks: bundle.walks, walksBytes: trimmed };
+    for (const speed of ["normal", "slower", "faster"] as const) {
+      expect(scaleWalksBytes(fromPrefix, speed)).toEqual(
+        scaleWalksBytes(bundle, speed),
+      );
+    }
   });
 
   // Buses and trains keep separate lists of nearest stops.
@@ -175,14 +190,14 @@ describe("walking speed", () => {
       ),
     });
 
-    // Going back uses the original file, so nothing is rounded twice.
+    // Going back uses the original walk data, so nothing is rounded twice.
     await setSpeed("normal");
     expect(await search()).toEqual([
       [28, 0],
       [null, 8],
       [null, 45],
     ]);
-    expect(loadWalks.mock.lastCall![0]).toBe(bundle.walksBytes);
+    expect(loadWalks.mock.lastCall![0]).toEqual(bundle.walksBytes);
     // Reading the timetable again takes seconds on a slow phone.
     expect(load).toHaveBeenCalledTimes(1);
   });

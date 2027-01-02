@@ -99,6 +99,111 @@ function withAlternatives(places: readonly NearbyPlace[]) {
   return nearest && { ...nearest, alternatives };
 }
 
+interface ParsedPlacesColumns {
+  readonly names: readonly string[];
+  readonly lats: Float64Array;
+  readonly lngs: Float64Array;
+  readonly details: Uint8Array;
+  readonly indexCol: Uint16Array;
+}
+
+function buildPlace(
+  { names, lats, lngs, details }: ParsedPlacesColumns,
+  placeIdx: number,
+): NearbyPlace {
+  const detail = details[placeIdx]!;
+  const phase = PHASES[detail >> 2];
+  const rating = RATINGS[detail & 3];
+  return {
+    name: names[placeIdx]!,
+    lat: lats[placeIdx]!,
+    lng: lngs[placeIdx]!,
+    ...(phase ? { phase } : {}),
+    ...(rating ? { rating } : {}),
+  };
+}
+
+/**
+ * Build the v1/v2 lookup outside `parsePlaces` so the returned closure never
+ * captures the raw binary buffer or its DataView.
+ */
+function makeColumnLookup(
+  h3Indexes: readonly string[],
+  numHexes: number,
+  columns: readonly PlaceKey[],
+  data: ParsedPlacesColumns,
+): PlaceLookup {
+  const { indexCol, names } = data;
+  return (h3Index) => {
+    const row = h3Indexes.indexOf(h3Index);
+    if (row < 0) return {};
+    return Object.fromEntries(
+      columns.flatMap((key, column) => {
+        const rawIdx = indexCol[column * numHexes + row]!;
+        return rawIdx > 0 && rawIdx <= names.length
+          ? [[key, buildPlace(data, rawIdx - 1)]]
+          : [];
+      }),
+    );
+  };
+}
+
+/**
+ * Build the v3 lookup outside `parsePlaces` so the returned closure never
+ * captures the raw binary buffer or its DataView, and only materialises
+ * NearbyPlace objects for places within 5 km of the requested area.
+ */
+function makeNearestLookup(
+  h3Indexes: readonly string[],
+  data: ParsedPlacesColumns,
+  parkMinsCol: Uint8Array,
+  placeKinds: Uint16Array,
+): PlaceLookup {
+  const { indexCol, names, lats, lngs } = data;
+  const numPlaces = names.length;
+  return (h3Index) => {
+    const row = h3Indexes.indexOf(h3Index);
+    if (row < 0) return {};
+    const parks: NearbyPlace[] = [];
+    for (let i = row * NUM_NEAREST; i < (row + 1) * NUM_NEAREST; i += 1) {
+      const rawIdx = indexCol[i]!;
+      if (rawIdx > 0 && rawIdx <= numPlaces) {
+        parks.push({ ...buildPlace(data, rawIdx - 1), mins: parkMinsCol[i]! });
+      }
+    }
+
+    const [lat, lng] = cellToLatLng(h3Index);
+    const near: { place: NearbyPlace; kind: number; metres: number }[] = [];
+    for (let i = 0; i < numPlaces; i += 1) {
+      const kind = placeKinds[i]!;
+      if (!kind) continue;
+      const placeLat = lats[i]!;
+      // Leave out most places first, as 5 km is under 0.05 degrees of latitude.
+      if (Math.abs(placeLat - lat) >= 0.05) continue;
+      const metres = haversineKm(lat, lng, placeLat, lngs[i]!) * METRES_PER_KM;
+      if (metres > MAX_METRES) continue;
+      near.push({ place: buildPlace(data, i), kind, metres });
+    }
+    // Sorting keeps the file's order for places at one point.
+    near.sort((a, b) => a.metres - b.metres);
+    const nearest = COLUMNS.map((key, column) => {
+      const chosen: NearbyPlace[] = key === "park" ? parks : [];
+      const ofKind = near.filter(({ kind }) => (kind >> column) & 1);
+      for (const { place, metres } of ofKind) {
+        if (chosen.length === NUM_NEAREST) break;
+        if (chosen.some((other) => isSamePlace(key, place, other))) continue;
+        chosen.push({
+          ...place,
+          name: place.name || borrowName(key, place, ofKind),
+          mins: Math.round(metres * WALK_MINS_PER_METRE),
+        });
+      }
+      return [key, withAlternatives(chosen)] as const;
+    });
+    return Object.fromEntries(nearest.filter(([, place]) => place));
+  };
+}
+
 /**
  * Read an unpacked places.bin (LCMP v1 to v3), whose areas follow the order of
  * the neighbourhood.bin with this SHA-256. Throw if the two don't belong
@@ -129,79 +234,45 @@ export function parsePlaces(
   // Version 3 starts with three parks for each area, and the minutes to each.
   const numIndexes = numHexes * (columns?.length ?? NUM_NEAREST);
   const parkMins = HEADER_BYTES + 2 * numIndexes;
-  const lats = parkMins + (isLatest ? numIndexes : 0);
-  const kinds = lats + 9 * numPlaces;
+  const latsOffset = parkMins + (isLatest ? numIndexes : 0);
+  const kindsOffset = latsOffset + 9 * numPlaces;
   const scale = isLatest ? 10_000_000 : 100_000;
   const decoder = new TextDecoder();
-  const places: NearbyPlace[] = [];
-  let offset = kinds + (isLatest ? 2 * numPlaces : 0);
+  const names: string[] = new Array(numPlaces);
+  const lats = new Float64Array(numPlaces);
+  const lngs = new Float64Array(numPlaces);
+  let offset = kindsOffset + (isLatest ? 2 * numPlaces : 0);
   for (let i = 0; i < numPlaces; i += 1) {
     const end = offset + 1 + view.getUint8(offset);
-    const detail = view.getUint8(lats + 8 * numPlaces + i);
-    const phase = PHASES[detail >> 2];
-    const rating = RATINGS[detail & 3];
-    places.push({
-      name: decoder.decode(bytes.subarray(offset + 1, end)),
-      lat: view.getInt32(lats + 4 * i, true) / scale,
-      lng: view.getInt32(lats + 4 * (numPlaces + i), true) / scale,
-      ...(phase ? { phase } : {}),
-      ...(rating ? { rating } : {}),
-    });
+    names[i] = decoder.decode(bytes.subarray(offset + 1, end));
+    lats[i] = view.getInt32(latsOffset + 4 * i, true) / scale;
+    lngs[i] = view.getInt32(latsOffset + 4 * (numPlaces + i), true) / scale;
     offset = end;
   }
   if (offset !== bytes.byteLength) {
     throw new Error("places.bin has the wrong length.");
   }
-  const placeAt = (index: number) =>
-    places[view.getUint16(HEADER_BYTES + 2 * index, true) - 1];
+
+  // Copy needed typed columns out of `bytes` so the raw buffer can be freed.
+  const details = bytes.slice(
+    latsOffset + 8 * numPlaces,
+    latsOffset + 9 * numPlaces,
+  );
+  const indexCol = new Uint16Array(numIndexes);
+  for (let i = 0; i < numIndexes; i += 1) {
+    indexCol[i] = view.getUint16(HEADER_BYTES + 2 * i, true);
+  }
+  const data: ParsedPlacesColumns = { names, lats, lngs, details, indexCol };
 
   if (columns) {
-    return (h3Index) => {
-      const row = h3Indexes.indexOf(h3Index);
-      if (row < 0) return {};
-      return Object.fromEntries(
-        columns.flatMap((key, column) => {
-          const place = placeAt(column * numHexes + row);
-          return place ? [[key, place]] : [];
-        }),
-      );
-    };
+    return makeColumnLookup(h3Indexes, numHexes, columns, data);
   }
-
-  return (h3Index) => {
-    const row = h3Indexes.indexOf(h3Index);
-    if (row < 0) return {};
-    const parks: NearbyPlace[] = [];
-    for (let i = row * NUM_NEAREST; i < (row + 1) * NUM_NEAREST; i += 1) {
-      const park = placeAt(i);
-      if (park) parks.push({ ...park, mins: view.getUint8(parkMins + i) });
-    }
-
-    const [lat, lng] = cellToLatLng(h3Index);
-    const near = places
-      .map((place, i) => ({ place, kind: view.getUint16(kinds + 2 * i, true) }))
-      // Leave out most places first, as 5 km is under 0.05 degrees of latitude.
-      .filter(({ place, kind }) => kind && Math.abs(place.lat - lat) < 0.05)
-      .map((item) => ({ ...item, metres: metresBetween(lat, lng, item.place) }))
-      .filter(({ metres }) => metres <= MAX_METRES)
-      // Sorting keeps the file's order for places at one point.
-      .sort((a, b) => a.metres - b.metres);
-    const nearest = COLUMNS.map((key, column) => {
-      const chosen: NearbyPlace[] = key === "park" ? parks : [];
-      const ofKind = near.filter(({ kind }) => (kind >> column) & 1);
-      for (const { place, metres } of ofKind) {
-        if (chosen.length === NUM_NEAREST) break;
-        if (chosen.some((other) => isSamePlace(key, place, other))) continue;
-        chosen.push({
-          ...place,
-          name: place.name || borrowName(key, place, ofKind),
-          mins: Math.round(metres * WALK_MINS_PER_METRE),
-        });
-      }
-      return [key, withAlternatives(chosen)] as const;
-    });
-    return Object.fromEntries(nearest.filter(([, place]) => place));
-  };
+  const parkMinsCol = bytes.slice(parkMins, parkMins + numIndexes);
+  const placeKinds = new Uint16Array(numPlaces);
+  for (let i = 0; i < numPlaces; i += 1) {
+    placeKinds[i] = view.getUint16(kindsOffset + 2 * i, true);
+  }
+  return makeNearestLookup(h3Indexes, data, parkMinsCol, placeKinds);
 }
 
 /**
@@ -214,14 +285,19 @@ export async function loadNearestPlaces(
     manifest,
     neighbourhood,
     neighbourhoodBytes,
+    neighbourhoodDigest,
   }: Pick<
     RemoteSnapshotBundle,
     "manifest" | "neighbourhood" | "neighbourhoodBytes"
-  >,
+  > & { readonly neighbourhoodDigest?: Uint8Array | Promise<Uint8Array> },
   fetchImpl: typeof fetch = fetch,
 ): Promise<PlaceLookup> {
   const noPlaces: PlaceLookup = () => ({});
-  if (!manifest?.placesSha256 || !neighbourhood || !neighbourhoodBytes) {
+  if (
+    !manifest?.placesSha256 ||
+    !neighbourhood ||
+    (!neighbourhoodDigest && !neighbourhoodBytes)
+  ) {
     return noPlaces;
   }
   // Fetch from the manifest's immutable directory when available, falling back
@@ -240,10 +316,13 @@ export async function loadNearestPlaces(
     const unpacked = new Blob([packed as BlobPart])
       .stream()
       .pipeThrough(new DecompressionStream("gzip"));
+    const digest = neighbourhoodDigest
+      ? await neighbourhoodDigest
+      : await sha256(neighbourhoodBytes!);
     return parsePlaces(
       new Uint8Array(await new Response(unpacked).arrayBuffer()),
       neighbourhood.hexH3Indices,
-      await sha256(neighbourhoodBytes),
+      digest,
     );
   } catch {
     return noPlaces;

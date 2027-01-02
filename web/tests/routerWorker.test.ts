@@ -2,6 +2,7 @@ import { cellToLatLng, latLngToCell } from "h3-js";
 import { describe, expect, it, vi } from "vitest";
 import { buildLocalPlaces, matchLocalPlaces } from "../src/ui/search/places";
 import { buildTopAreasShortlist } from "../src/ui/topAreas/ranking";
+import { sha256 } from "../src/worker/compactFiles";
 import { LondonDemoEngine } from "../src/worker/demoEngine";
 import { estimateDirectWalkMins } from "../src/worker/directWalk";
 import type { PlaceRow } from "../src/worker/areaPlaces";
@@ -765,8 +766,11 @@ describe("routerWorker message handler", () => {
       });
     }
     expect(loadPlaces).toHaveBeenCalledTimes(2);
-    // Each download is checked against this file, so a failure must keep it.
-    expect(loadPlaces.mock.calls[1]![1].neighbourhoodBytes).toBe(neighbourhoodBytes);
+    // The raw file is dropped immediately, keeping only its 32-byte digest across retries.
+    expect(loadPlaces.mock.calls[1]![1].neighbourhoodBytes).toBeUndefined();
+    expect(loadPlaces.mock.calls[1]![1].neighbourhoodDigest).toEqual(
+      await sha256(neighbourhoodBytes),
+    );
   });
 
   it("falls back gracefully to LondonDemoEngine when R2 snapshot fetch fails", async () => {

@@ -49,6 +49,10 @@ export interface PlacedArea {
   readonly borough: string | undefined;
   /** The nearest rail station, and the walk to it at the normal speed. */
   readonly station: { readonly name: string; readonly mins: number } | undefined;
+  /** Precomputed centre latitude, if the caller already has it. */
+  readonly lat?: number;
+  /** Precomputed centre longitude, if the caller already has it. */
+  readonly lng?: number;
 }
 
 /** A station further than this says little about where an area is. */
@@ -121,8 +125,10 @@ export function findAreaPlaces(
   };
   const namesakes = new Map<string, ReturnType<typeof findNamesakes>>();
 
-  return Uint16Array.from(areas, ({ h3Index, borough, station }) => {
-    const [lat, lng] = cellToLatLng(h3Index);
+  return Uint16Array.from(areas, ({ h3Index, borough, station, lat, lng }) => {
+    if (lat === undefined || lng === undefined) {
+      [lat, lng] = cellToLatLng(h3Index);
+    }
     const x = lng * METRES_PER_DEGREE_EAST;
     const y = lat * METRES_PER_DEGREE;
     const metresTo = (place: Place) =>

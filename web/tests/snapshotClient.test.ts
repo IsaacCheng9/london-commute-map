@@ -5,6 +5,7 @@ import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
   CRIME_FLAG_HIGH_FOOTFALL,
   formatSnapshotManifestNotice,
+  isValidRes9H3,
   LCMC_BYTES_PER_HEX,
   LCMC_HEADER_BYTES,
   LCMC_VERSION_V1,
@@ -3142,6 +3143,75 @@ describe("snapshotClient manifest parsing and optional loading", () => {
     expect(fromTimeout.walks.header.numHexes).toBe(2);
     expect(fromTimeout.neighbourhood).toBeUndefined();
     expect(stalledSignal?.aborted).toBe(true);
+  });
+
+  it("validates H3 resolution-9 bitfields strictly in parseCrimeBinary and parseNeighbourhoodBinary", () => {
+    const valid = BigInt(`0x${latLngToCell(51.5074, -0.1278, 9)}`);
+    const check = (v: bigint) =>
+      isValidRes9H3(
+        Number(v & 0xffff_ffffn),
+        Number((v >> 32n) & 0xffff_ffffn),
+      );
+    expect(check(valid)).toBe(true);
+
+    // Valid pentagon res-9 cell (base cell 4, all zero digits) and valid child (first non-zero digit 2).
+    const validPentagon = (0x089n << 52n) | (4n << 45n) | 0x3ffffn;
+    const validPentagonChild =
+      (0x089n << 52n) | (4n << 45n) | (2n << 42n) | 0x3ffffn;
+    expect(check(validPentagon)).toBe(true);
+    expect(check(validPentagonChild)).toBe(true);
+
+    const invalidCases: readonly [string, bigint][] = [
+      ["zero", 0n],
+      ["reserved bit 63 set", valid | (1n << 63n)],
+      ["wrong mode (2)", (valid & ~(0xfn << 59n)) | (2n << 59n)],
+      ["reserved mode-dep bit set", valid | (1n << 56n)],
+      ["resolution 8", BigInt(`0x${latLngToCell(51.5074, -0.1278, 8)}`)],
+      ["resolution 10", BigInt(`0x${latLngToCell(51.5074, -0.1278, 10)}`)],
+      ["base cell 122 out of range", (0x089n << 52n) | (122n << 45n) | 0x3ffffn],
+      ["active digit 7 invalid", (0x089n << 52n) | (25n << 45n) | (7n << 18n) | 0x3ffffn],
+      ["unused digit not 7", valid & ~1n],
+      [
+        "pentagon deleted K-axis (leading digit 1)",
+        (0x089n << 52n) | (4n << 45n) | (1n << 36n) | 0x3ffffn,
+      ],
+    ];
+    for (const [_label, bad] of invalidCases) {
+      expect(check(bad)).toBe(false);
+      expect(() =>
+        parseCrimeBinary(
+          buildRawLcmc({
+            h3Values: [bad],
+            residentialRateX10: [500],
+            totalRateX10: [600],
+            violenceRateX10: [200],
+            asbOrderRateX10: [150],
+            burglaryRobberyRateX10: [80],
+            vehicleRateX10: [70],
+            percentileRank: [50],
+            hexFlags: [0],
+          }),
+        ),
+      ).toThrow(/resolution-9/);
+      expect(() =>
+        parseNeighbourhoodBinary(
+          buildRawLcmn({
+            h3Values: [bad],
+            boroughNameIdx: [1],
+            outcodeIdx: [1],
+            councilTaxBandDGbp: [1500],
+            parkWalkMins: [5],
+            supermarketWalkMins: [4],
+            gymWalkMins: [6],
+            gigabitPct: [80],
+            medianDownloadMbps: [100],
+            no2Ugm3X10: [200],
+            pm25Ugm3X10: [90],
+            stringTable: ["", "SW1"],
+          }),
+        ),
+      ).toThrow(/resolution-9/);
+    }
   });
 });
 

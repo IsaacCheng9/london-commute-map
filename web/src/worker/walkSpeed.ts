@@ -2,6 +2,7 @@ import { WALK_SPEED_KMH } from "./directWalk";
 import {
   LCMW_HEADER_BYTES,
   LCMW_MAX_WALK_MINS,
+  type H3WalkSnapshot,
   type RemoteSnapshotBundle,
 } from "./snapshotClient";
 import type { WalkSpeed } from "./types";
@@ -19,6 +20,44 @@ export function scaleWalkMins(mins: number, speed: WalkSpeed): number {
 }
 
 /**
+ * Retain only the LCMW header and `hex_h3_indices` prefix that
+ * `scaleWalksBytes` needs, releasing the station and edge columns already
+ * unpacked into `H3WalkSnapshot`.
+ */
+export function trimWalksBytes(
+  walks: H3WalkSnapshot,
+  walksBytes: Uint8Array,
+): Uint8Array {
+  if (!walksBytes) return walksBytes;
+  const areasEnd = LCMW_HEADER_BYTES + 8 * walks.header.numHexes;
+  return walksBytes.byteLength > areasEnd
+    ? walksBytes.slice(0, areasEnd)
+    : walksBytes;
+}
+
+function assembleWalksBytes(
+  prefix: Uint8Array,
+  areasEnd: number,
+  numEdges: number,
+  stationEdgeOffsets: Uint32Array,
+  edgeHexIds: Uint16Array,
+  edgeWalkMins: Uint8Array,
+): Uint8Array {
+  const columns = [stationEdgeOffsets, edgeHexIds, edgeWalkMins];
+  const bytes = new Uint8Array(
+    columns.reduce((size, { byteLength }) => size + byteLength, areasEnd),
+  );
+  bytes.set(prefix.subarray(0, areasEnd));
+  new DataView(bytes.buffer).setUint32(16, numEdges, true);
+  let at = areasEnd;
+  for (const { buffer, byteOffset, byteLength } of columns) {
+    bytes.set(new Uint8Array(buffer, byteOffset, byteLength), at);
+    at += byteLength;
+  }
+  return bytes;
+}
+
+/**
  * Rewrite the walk file for another speed. Leave out any walks that become
  * longer than the engine accepts, which is also the longest anyone can choose.
  */
@@ -26,7 +65,29 @@ export function scaleWalksBytes(
   { walks, walksBytes }: Pick<RemoteSnapshotBundle, "walks" | "walksBytes">,
   speed: WalkSpeed,
 ): Uint8Array {
-  if (speed === "normal") return walksBytes;
+  const areasEnd = LCMW_HEADER_BYTES + 8 * walks.header.numHexes;
+  if (speed === "normal") {
+    if (!walksBytes) return walksBytes;
+    const fullLength =
+      areasEnd +
+      walks.stationEdgeOffsets.byteLength +
+      walks.edgeHexIds.byteLength +
+      walks.edgeWalkMins.byteLength;
+    if (
+      walksBytes.byteLength === fullLength ||
+      walksBytes.byteLength < areasEnd
+    ) {
+      return walksBytes;
+    }
+    return assembleWalksBytes(
+      walksBytes,
+      areasEnd,
+      walks.header.numEdges,
+      walks.stationEdgeOffsets,
+      walks.edgeHexIds,
+      walks.edgeWalkMins,
+    );
+  }
   const hexIds: number[] = [];
   const mins: number[] = [];
   const stationEdgeOffsets = walks.stationEdgeOffsets.map((end, station) => {
@@ -43,17 +104,12 @@ export function scaleWalksBytes(
   const edgeWalkMins = Uint8Array.from(mins);
 
   // Keep the header and areas, and replace the columns after them.
-  const areasEnd = LCMW_HEADER_BYTES + 8 * walks.header.numHexes;
-  const columns = [stationEdgeOffsets, edgeHexIds, edgeWalkMins];
-  const bytes = new Uint8Array(
-    columns.reduce((size, { byteLength }) => size + byteLength, areasEnd),
+  return assembleWalksBytes(
+    walksBytes,
+    areasEnd,
+    mins.length,
+    stationEdgeOffsets,
+    edgeHexIds,
+    edgeWalkMins,
   );
-  bytes.set(walksBytes.subarray(0, areasEnd));
-  new DataView(bytes.buffer).setUint32(16, mins.length, true);
-  let at = areasEnd;
-  for (const { buffer, byteLength } of columns) {
-    bytes.set(new Uint8Array(buffer), at);
-    at += byteLength;
-  }
-  return bytes;
 }

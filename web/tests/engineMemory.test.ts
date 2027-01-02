@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { sha256 } from "../src/worker/compactFiles";
+import { LondonDemoEngine } from "../src/worker/demoEngine";
+import { parsePlaces } from "../src/worker/nearestPlaces";
 import { createRouterWorkerHandler } from "../src/worker/routerWorker";
 import {
   parseH3WalksBinary,
@@ -85,6 +88,7 @@ async function makeBundle(): Promise<RemoteSnapshotBundle> {
 const RAW_FILES = [
   "timetableBytes",
   "delaysBytes",
+  "walksBytes",
   "rentsBytes",
   "cyclesBytes",
   "neighbourhoodBytes",
@@ -119,6 +123,11 @@ describe("the engine's memory", () => {
     await handle({ type: "INIT", requestId: 1, config });
     const ready = { type: "BUSES_READY", available: true };
     await vi.waitFor(() => expect(messages).toContainEqual(ready));
+    // Raw neighbourhoodBytes and full walksBytes are freed even before NEAREST_PLACES.
+    await clearMemory();
+    expect(files.get("rail neighbourhoodBytes")!.deref()).toBeUndefined();
+    expect(files.get("rail walksBytes")!.deref()).toBeUndefined();
+    expect(files.get("bus walksBytes")!.deref()).toBeUndefined();
     await handle({ type: "NEAREST_PLACES", requestId: 2, h3Indexes: [] });
     const request = { mode: "p90", trip: "morning", pinA, pinB: null } as const;
     const drawMap = (requestId: number) =>
@@ -174,17 +183,239 @@ describe("the engine's memory", () => {
 
   it("shares what one file gives between the two engines", async () => {
     const bundle = await makeBundle();
-    const start = (walkSpeed: "normal" | "faster") =>
+    const start = (walkSpeed: "normal" | "faster", sharedFrom?: WasmEngine) =>
       new WasmEngine(
         {
           default: async () => undefined,
           WasmRouter: { from_snapshots: () => makeRouter(bundle.walks.hexH3Indices) },
         },
         bundle,
-        { walkSpeed },
+        { walkSpeed, ...(sharedFrom ? { sharedFrom } : {}) },
       );
-    const [rail, bus] = [start("normal"), start("faster")];
-    expect(bus["rentIds"]).toBe(rail["rentIds"]);
+    const rail = start("normal");
+    const bus = start("faster", rail);
+    expect(bus["rentsH3"]).toBe(rail["rentsH3"]);
     expect(bus["nearestCycle"]).toBe(rail["nearestCycle"]);
+    expect(bus["timetable"].routeStops).toBe(rail["timetable"].routeStops);
+    expect(bus["walkTable"].hexLatLngs).toEqual(rail["walkTable"].hexLatLngs);
+  });
+
+  it("reuses walk tables and stops across atWalkSpeed('normal', loaded)", async () => {
+    const bundle = await makeBundle();
+    const router = makeRouter(bundle.walks.hexH3Indices);
+    const stopNameSpy = vi.spyOn(router, "stop_name");
+    const core = {
+      ...bundle,
+      cycles: undefined,
+      cyclesBytes: undefined,
+      manifest: {
+        ...bundle.manifest!,
+        stationAreas: [bundle.walks.hexH3Indices[0]!, bundle.walks.hexH3Indices[1]!],
+      },
+    } as unknown as RemoteSnapshotBundle;
+    const initial = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      core,
+    );
+    const callsAfterInit = stopNameSpy.mock.calls.length;
+    const loaded: RemoteSnapshotBundle = {
+      ...core,
+      cycles: bundle.cycles,
+      cyclesBytes: bundle.cyclesBytes,
+    };
+    const upgraded = initial.atWalkSpeed("normal", loaded);
+    expect(stopNameSpy.mock.calls.length).toBe(callsAfterInit);
+    expect(upgraded["walkTable"]).toBe(initial["walkTable"]);
+    expect(upgraded["nearestWalkStop"]).toBe(initial["nearestWalkStop"]);
+    expect(upgraded["nearestWalkMins"]).toBe(initial["nearestWalkMins"]);
+    expect(upgraded["stopCoords"]).toBe(initial["stopCoords"]);
+    expect(upgraded["canonicalRailByWalkId"]).toBe(
+      initial["canonicalRailByWalkId"],
+    );
+  });
+
+  it("drops redundant p50/p90 arrays for zero-draw quickTripCache queries", async () => {
+    const bundle = await makeBundle();
+    const hexes = bundle.walks.hexH3Indices;
+    const refs: { sched: WeakRef<Uint16Array>; p50: WeakRef<Uint16Array>; p90: WeakRef<Uint16Array> }[] = [];
+    const router = {
+      ...makeRouter(hexes),
+      query_isochrone_with_access: () => {
+        const scheduled_mins = new Uint16Array(hexes.length).fill(18);
+        const p50_mins = new Uint16Array(hexes.length).fill(18);
+        const p90_mins = new Uint16Array(hexes.length).fill(18);
+        refs.push({
+          sched: new WeakRef(scheduled_mins),
+          p50: new WeakRef(p50_mins),
+          p90: new WeakRef(p90_mins),
+        });
+        return { num_hexes: hexes.length, scheduled_mins, p50_mins, p90_mins };
+      },
+    };
+    const engine = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => router },
+      },
+      bundle,
+    );
+    // Force Saturday (num_draws === 0) quick trips so the router returns 3 copies.
+    (engine as unknown as { weekdayQuickTrips: boolean }).weekdayQuickTrips = false;
+    const trips = engine.quickCheckTrips(hexes[0]!, "walk", 30, [pinA]);
+    expect(trips.places).toHaveLength(1);
+    expect(refs.length).toBeGreaterThan(0);
+    await clearMemory();
+    expect(refs.every((r) => r.sched.deref() !== undefined)).toBe(true);
+    expect(refs.every((r) => r.p50.deref() === undefined)).toBe(true);
+    expect(refs.every((r) => r.p90.deref() === undefined)).toBe(true);
+  });
+
+  it("releases the raw places.bin buffer after parsePlaces", async () => {
+    const areas = ["89194ad14d3ffff", "89194e699c3ffff"];
+    const nbBytes = new TextEncoder().encode("neighbourhood");
+    const digest = await sha256(nbBytes);
+    const buildBuf = () => {
+      const name = new TextEncoder().encode("Hyde Park");
+      const table = 48 + 2 * 9;
+      const bytes = new Uint8Array(table + 11 + 1 + name.length);
+      const view = new DataView(bytes.buffer);
+      bytes.set(new TextEncoder().encode("LCMP"));
+      view.setUint16(4, 3, true);
+      view.setUint32(8, 2, true);
+      view.setUint32(12, 1, true);
+      bytes.set(digest, 16);
+      view.setUint16(48, 1, true);
+      bytes[48 + 12] = 5;
+      view.setInt32(table, 515_000_000, true);
+      view.setInt32(table + 4, -1_600_000, true);
+      view.setUint16(table + 9, 1, true);
+      bytes[table + 11] = name.length;
+      bytes.set(name, table + 12);
+      return bytes;
+    };
+    let rawRef: WeakRef<ArrayBufferLike>;
+    const lookup = (() => {
+      const raw = buildBuf();
+      rawRef = new WeakRef(raw.buffer);
+      return parsePlaces(raw, areas, digest);
+    })();
+    expect(lookup(areas[0]!).park?.name).toBe("Hyde Park");
+    await clearMemory();
+    expect(rawRef!.deref()).toBeUndefined();
+    expect(lookup(areas[0]!).park?.name).toBe("Hyde Park");
+  });
+
+  it("does not instantiate LondonDemoEngine when WASM initialises", async () => {
+    const protoSpy = vi.spyOn(LondonDemoEngine.prototype, "getTransitNetwork");
+    const bundle = await makeBundle();
+    const messages: WorkerResponse[] = [];
+    const handle = createRouterWorkerHandler({
+      postMessage: (message) => messages.push(message),
+      loadSnapshots: async () => bundle,
+      importWasm: async () => ({
+        default: async () => undefined,
+        WasmRouter: {
+          from_snapshots: () => makeRouter(bundle.walks.hexH3Indices),
+        },
+      }),
+    });
+    await handle({
+      type: "INIT",
+      requestId: 1,
+      config: { snapshotBaseUrl: "https://r2.example.test/v1" },
+    });
+    expect(messages[0]).toMatchObject({ type: "INIT_READY", engineSource: "wasm" });
+    expect(protoSpy).not.toHaveBeenCalled();
+    protoSpy.mockRestore();
+  });
+
+  it("maps platform stop IDs when busEngine shares railEngine routeStops", async () => {
+    const bundle = await makeBundle();
+    const hexes = bundle.walks.hexH3Indices;
+    const cutoff = bundle.walks.header.numStations;
+    const railEntrances = Array.from({ length: cutoff }, (_, i) =>
+      i === 0 ? "Victoria" : `Station ${i}`,
+    );
+    const platforms = ["Victoria (Vic)", "Stockwell (Vic)", "Pimlico (Vic)"];
+    const railNames = [...railEntrances, ...platforms];
+    const busNames = [
+      ...railEntrances,
+      "High Street (Bus)",
+      "Market Square (Bus)",
+      ...platforms,
+    ];
+    const makeStopRouter = (names: readonly string[]) => ({
+      ...makeRouter(hexes),
+      num_stops: () => names.length,
+      stop_name: (s: number) => names[s],
+      explain_hex_with_access: (hex: number) => ({
+        hex_index: hex,
+        h3_index: BigInt(`0x${hexes[hex]!}`),
+        best_station_name: "Victoria",
+        walk_mins: 3,
+        access_mode: "walk",
+        scheduled_mins: 1,
+        p50_mins: 1,
+        p90_mins: 1,
+        departure_mins: 500,
+        legs: [
+          {
+            kind: "Transit" as const,
+            route_name: "Victoria line",
+            mode: "Tube" as const,
+            from_stop_id: names.indexOf("Victoria (Vic)"),
+            from_stop_name: "Victoria (Vic)",
+            to_stop_id: names.indexOf("Pimlico (Vic)"),
+            to_stop_name: "Pimlico (Vic)",
+            departure_mins: 503,
+            duration_mins: 5,
+            p_cancel_bps: 0,
+            p90_delay_s: 0,
+          },
+        ],
+      }),
+    });
+    const rail = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => makeStopRouter(railNames) },
+      },
+      bundle,
+    );
+    // Inject a synthetic rail route pattern on railEngine's routeStops using rail platform IDs.
+    const routeStops = rail["timetable"].routeStops as Map<string, unknown[]>;
+    routeStops.set("Victoria line", [
+      {
+        stops: new Uint16Array([cutoff, cutoff + 1, cutoff + 2]),
+        numTrips: 1,
+        readWindows: () => 1,
+        readTimes: (_trip: number, pos: number) =>
+          [
+            [503, 503],
+            [505, 506],
+            [508, 508],
+          ][pos] as [number, number],
+      },
+    ]);
+    const bus = new WasmEngine(
+      {
+        default: async () => undefined,
+        WasmRouter: { from_snapshots: () => makeStopRouter(busNames) },
+      },
+      { ...bundle, timetableBytes: new Uint8Array(36) },
+      { sharedFrom: rail },
+    );
+    expect(bus["timetable"].routeStops).toBe(rail["timetable"].routeStops);
+    const railExp = rail.explainHex(hexes[0]!, "scheduled", "morning", pinA, null);
+    const busExp = bus.explainHex(hexes[0]!, "scheduled", "morning", pinA, null);
+    expect(busExp.legs[0]!.viaStops).toEqual(["Stockwell (Vic)"]);
+    expect(busExp.legs[0]!.viaDepartureMins).toEqual([506]);
+    expect(busExp.legs[0]!.viaStops).toEqual(railExp.legs[0]!.viaStops);
+    expect(busExp.legs[0]!.viaDepartureMins).toEqual(
+      railExp.legs[0]!.viaDepartureMins,
+    );
   });
 });

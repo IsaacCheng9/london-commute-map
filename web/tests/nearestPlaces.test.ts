@@ -184,6 +184,28 @@ describe("loadNearestPlaces", async () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("verifies places.bin with a precomputed neighbourhoodDigest without neighbourhoodBytes", async () => {
+    const { snapshots, fetchImpl } = await publish(bytes);
+    const digest = new Uint8Array(
+      await crypto.subtle.digest("SHA-256", NEIGHBOURHOOD),
+    );
+    const lookup = await loadNearestPlaces(
+      "https://x.test/v1/",
+      {
+        manifest: snapshots.manifest,
+        neighbourhood: snapshots.neighbourhood,
+        neighbourhoodBytes: undefined,
+        neighbourhoodDigest: digest,
+      },
+      fetchImpl,
+    );
+    expect(lookup(AREAS[0]!).park).toEqual({
+      name: "Hyde Park",
+      lat: 51.5,
+      lng: -0.12345,
+    });
+  });
+
   it("reports a failed download, so that it can be tried again", async () => {
     const fetchImpl = async () => new Response(null, { status: 503 });
     await expect(

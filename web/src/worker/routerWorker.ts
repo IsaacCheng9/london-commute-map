@@ -1,5 +1,6 @@
 import type { PlaceRow } from "./areaPlaces";
 import areaPlacesUrl from "./areaPlaces.json?url";
+import { sha256 } from "./compactFiles";
 import { LondonDemoEngine } from "./demoEngine";
 import { packIsochrone } from "./isochroneReply";
 import { loadLastTrains, type LastTrainFinder } from "./lastTrains";
@@ -100,6 +101,14 @@ async function loadAreaPlaces(): Promise<readonly PlaceRow[]> {
   }
 }
 
+/** Hash neighbourhood.bin into its 32-byte digest so the raw buffer can be freed. */
+function digestNeighbourhood(
+  bytes: Uint8Array | undefined,
+): Promise<Uint8Array | undefined> | undefined {
+  if (!bytes || !globalThis.crypto?.subtle) return undefined;
+  return sha256(bytes).catch(() => undefined);
+}
+
 /**
  * Create an isolated, unit-testable worker message handler with injectable
  * snapshot loader and WASM importer dependencies.
@@ -107,7 +116,9 @@ async function loadAreaPlaces(): Promise<readonly PlaceRow[]> {
 export function createRouterWorkerHandler(
   deps: RouterWorkerDeps,
 ): (message: WorkerRequest) => Promise<void> {
-  const demoEngine = deps.demoEngine ?? new LondonDemoEngine();
+  // Instantiate the demo network lazily so WASM sessions never pay its heap cost.
+  let demoEngine = deps.demoEngine;
+  const getDemoEngine = () => (demoEngine ??= new LondonDemoEngine());
   const loadSnapshots =
     deps.loadSnapshots ??
     ((baseUrl: string) =>
@@ -167,7 +178,7 @@ export function createRouterWorkerHandler(
     if (drives && accessMode && hasWay(accessMode, "drive")) {
       engine?.addDrives(drives, railEngine!);
     }
-    return engine ?? demoEngine;
+    return engine ?? getDemoEngine();
   }
 
   async function loadWasm(url: string): Promise<WasmRouterBindings> {
@@ -280,6 +291,7 @@ export function createRouterWorkerHandler(
         },
         {
           numDraws: BUS_WASM_NUM_DRAWS,
+          sharedFrom: sourceRailEngine,
           ...(expectedCycleStopNames ? { expectedCycleStopNames } : {}),
         },
       );
@@ -363,9 +375,16 @@ export function createRouterWorkerHandler(
           snapshotModes = initResult.modes;
           const { baseUrl, bindings } = initResult;
           const complete = initResult.snapshots?.complete;
+          // Hash neighbourhood.bin immediately and drop the raw 2 MB buffer.
+          let neighbourhoodDigest = digestNeighbourhood(
+            initResult.snapshots?.neighbourhoodBytes,
+          );
           // The requests that follow keep these, so leave out the large files.
           let snapshots =
-            initResult.snapshots && dropRouterFiles(initResult.snapshots);
+            initResult.snapshots && {
+              ...dropRouterFiles(initResult.snapshots),
+              neighbourhoodBytes: undefined,
+            };
           drives = undefined;
           // Keep these files off the first load, as not everyone needs them.
           getDrives = loadOnce(async () => {
@@ -378,9 +397,14 @@ export function createRouterWorkerHandler(
           getPlaces = loadOnce(async () => {
             if (!baseUrl || !snapshots) return undefined;
             const load = deps.loadPlaces ?? loadNearestPlaces;
-            const lookup = await load(baseUrl, snapshots);
-            // Only the check on that download needs the raw file.
-            snapshots = { ...snapshots, neighbourhoodBytes: undefined };
+            const digest = await neighbourhoodDigest;
+            const lookup = await load(baseUrl, {
+              ...snapshots,
+              neighbourhoodBytes: undefined,
+              ...(digest ? { neighbourhoodDigest: digest } : {}),
+            });
+            // Only the check on that download needs the digest.
+            neighbourhoodDigest = undefined;
             return lookup;
           });
           getLate = loadOnce(async () => {
@@ -398,9 +422,9 @@ export function createRouterWorkerHandler(
           const transitNetwork =
             railEngine !== null
               ? initResult.transitNetwork
-              : demoEngine.getTransitNetwork?.();
+              : getDemoEngine().getTransitNetwork?.();
           const getExtras = (): SnapshotExtras => {
-            const areaFigures = (railEngine ?? demoEngine).getAreaFigures?.();
+            const areaFigures = (railEngine ?? getDemoEngine()).getAreaFigures?.();
             return {
               hasCycles: railEngine ? railEngine.hasCycles : true,
               hasCrime: railEngine ? railEngine.hasCrime : true,
@@ -442,7 +466,13 @@ export function createRouterWorkerHandler(
               listedPlaces = await loadingPlaces;
               if (generation !== initGeneration || !railEngine) return;
               extras = undefined;
-              snapshots = dropRouterFiles(loaded);
+              neighbourhoodDigest = digestNeighbourhood(
+                loaded.neighbourhoodBytes,
+              );
+              snapshots = {
+                ...dropRouterFiles(loaded),
+                neighbourhoodBytes: undefined,
+              };
               try {
                 railEngine = railEngine.atWalkSpeed(walkSpeed, loaded);
               } catch (error) {
@@ -476,7 +506,7 @@ export function createRouterWorkerHandler(
               generation,
               baseUrl,
               bindings,
-              files,
+              { ...files, neighbourhoodBytes: undefined },
               railEngine,
             );
           }
