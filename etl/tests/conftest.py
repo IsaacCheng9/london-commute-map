@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 from h3.api import basic_int as h3_int
 
-from commute_etl import neighbourhood, nhs
-from commute_etl.places import Place, PlaceTable
+# Cap Polars to one thread per pytest worker; tiny test DataFrames otherwise
+# thrash an N-core Rayon pool in kernel futex wakeups.
+os.environ.setdefault("POLARS_MAX_THREADS", "1")
+
+from commute_etl import neighbourhood, nhs  # noqa: E402
+from commute_etl.places import Place, PlaceTable  # noqa: E402
 
 
 def _row(width: int, cells: dict[int, str]) -> str:
@@ -62,6 +68,13 @@ class NhsFiles:
         self.practices.write_text(practices, encoding="utf-8")
         self.branches.write_text(branches, encoding="utf-8")
         self.hospitals.write_text(_HOSPITAL_HEADER + hospitals, encoding="cp1252")
+
+
+@pytest.fixture(autouse=True)
+def _no_sleep(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip retry sleeps unless a test opts into real wall-clock waits."""
+    if request.node.get_closest_marker("real_sleep") is None:
+        monkeypatch.setattr(time, "sleep", lambda _seconds: None)
 
 
 @pytest.fixture(autouse=True)

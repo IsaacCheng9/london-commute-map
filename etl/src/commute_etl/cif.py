@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
-from pyproj import Transformer
 
+from commute_etl.crs import osgb_to_wgs84
 from commute_etl.rents import _is_same_file, _parse_iso_date
 from commute_etl.tfl import _write_parquet_atomic
 from commute_etl.timetable import MAX_STOP_TIME_MINS
@@ -325,7 +325,7 @@ def _parse_msn_records(
         station_id = f"crs:{rec.crs}" if rec.crs is not None else f"tiploc:{rec.tiploc}"
         grouped[station_id].append(rec)
 
-    to_wgs84 = Transformer.from_crs("EPSG:27700", "EPSG:4326", always_xy=True)
+    to_wgs84 = osgb_to_wgs84()
     tiploc_to_station: dict[str, StationInfo] = {}
     crs_to_station: dict[str, StationInfo] = {}
 

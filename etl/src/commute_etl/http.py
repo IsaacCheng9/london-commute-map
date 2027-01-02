@@ -98,7 +98,7 @@ def request_with_retry(
     max_retries: int = 3,
     base_backoff_s: float = 0.5,
     max_backoff_s: float = 30.0,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], None] | None = None,
     jitter: Callable[[float], float] = _default_jitter,
     now: Callable[[], datetime] | None = None,
     **request_kwargs: Any,
@@ -140,6 +140,7 @@ def request_with_retry(
         raise ValueError("max_backoff_s must be non-negative")
 
     clock = now if now is not None else lambda: datetime.now(UTC)
+    wait = sleep if sleep is not None else time.sleep
 
     for attempt in range(max_retries + 1):
         try:
@@ -148,7 +149,7 @@ def request_with_retry(
             if attempt == max_retries:
                 raise
             delay = _compute_delay(attempt, base_backoff_s, max_backoff_s, None, jitter)
-            sleep(delay)
+            wait(delay)
             continue
 
         if response.status_code in RETRYABLE_STATUS_CODES:
@@ -165,7 +166,7 @@ def request_with_retry(
                 retry_after_s,
                 jitter,
             )
-            sleep(delay)
+            wait(delay)
             continue
 
         response.raise_for_status()

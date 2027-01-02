@@ -1,6 +1,8 @@
 """Unit tests for the prepared road and rail noise and flood risk summary."""
 
+import gzip
 import io
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -10,9 +12,9 @@ import httpx
 import pytest
 from h3.api import basic_int as h3_int
 from PIL import Image
-from pyproj import Transformer
 
 from commute_etl import noise_flood
+from commute_etl.crs import wgs84_to_osgb
 from commute_etl.noise_flood import (
     NO_DATA,
     load_noise_flood,
@@ -212,8 +214,14 @@ def test_prepare_writes_each_layer_in_the_right_place(
     summary = load_noise_flood(path)
     assert len(summary) == count > 60
     assert list(tmp_path.iterdir()) == [path]
+    # Mutating a returned mapping must not pollute the stat-keyed cache.
+    first_cell = next(iter(summary))
+    summary[first_cell] = (99, 99)
+    fresh = load_noise_flood(path)
+    assert fresh[first_cell] != (99, 99)
+    summary = fresh
 
-    to_grid = Transformer.from_crs(4326, 27700, always_xy=True)
+    to_grid = wgs84_to_osgb()
     checked = dict.fromkeys(_EXPECTED, 0)
     for cell, reading in summary.items():
         lat, lon = h3_int.cell_to_latlng(cell)
@@ -306,6 +314,33 @@ def test_interrupted_write_keeps_the_old_file(
 def test_stored_summary_matches_known_places(tmp_path: Path) -> None:
     """Check the stored file against places with a well-known answer."""
     assert load_noise_flood(tmp_path / "missing.csv.gz") == {}
+    sample = tmp_path / "sample.csv.gz"
+    sample.write_bytes(
+        gzip.compress(b"hex_h3,noise_db,flood_pct\n89194ad3203ffff,55,10\n", mtime=0)
+    )
+    assert load_noise_flood(sample) == {0x89194AD3203FFFF: (55, 10)}
+    # Atomic replacement changes the inode even when mtime is unchanged.
+    old_stat = sample.stat()
+    replacement = tmp_path / "replacement.csv.gz"
+    replacement.write_bytes(
+        gzip.compress(b"hex_h3,noise_db,flood_pct\n89194ad3203ffff,62,25\n", mtime=0)
+    )
+    os.utime(replacement, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+    replacement.replace(sample)
+    assert load_noise_flood(sample) == {0x89194AD3203FFFF: (62, 25)}
+    # In-place overwrite with an explicit mtime advance and larger payload.
+    sample.write_bytes(
+        gzip.compress(
+            b"hex_h3,noise_db,flood_pct\n89194ad3203ffff,70,40\n89194ad3207ffff,45,0\n",
+            mtime=0,
+        )
+    )
+    new_mtime_ns = sample.stat().st_mtime_ns + 1_000_000_000
+    os.utime(sample, ns=(old_stat.st_atime_ns, new_mtime_ns))
+    assert load_noise_flood(sample) == {
+        0x89194AD3203FFFF: (70, 40),
+        0x89194AD3207FFFF: (45, 0),
+    }
     summary = load_noise_flood()
     assert len(summary) > 40_000
     for noise, flood in summary.values():

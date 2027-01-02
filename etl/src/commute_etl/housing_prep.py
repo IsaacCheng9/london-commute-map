@@ -480,7 +480,7 @@ def download_file(
     max_backoff_s: float = 30.0,
     chunk_size: int = DEFAULT_DOWNLOAD_CHUNK_BYTES,
     client: httpx.Client | None = None,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], None] | None = None,
     jitter: Callable[[float], float] = _default_jitter,
     now: Callable[[], datetime] | None = None,
     max_bytes: int | None = None,
@@ -549,6 +549,7 @@ def download_file(
         )
 
     clock = now if now is not None else lambda: datetime.now(UTC)
+    wait = sleep if sleep is not None else time.sleep
     owns_client = client is None
     active_client = (
         httpx.Client(
@@ -587,7 +588,7 @@ def download_file(
                             jitter,
                         )
                         check_deadline(delay)
-                        sleep(delay)
+                        wait(delay)
                         continue
 
                     response.raise_for_status()
@@ -625,7 +626,7 @@ def download_file(
                     jitter,
                 )
                 check_deadline(delay)
-                sleep(delay)
+                wait(delay)
                 continue
     finally:
         if owns_client:

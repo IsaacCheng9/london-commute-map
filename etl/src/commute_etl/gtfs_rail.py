@@ -491,6 +491,154 @@ def _train_calls(tables: dict[str, pl.DataFrame], services: set[str]) -> pl.Data
     return calls
 
 
+def _running_services_by_day(
+    tables: dict[str, pl.DataFrame], days: Collection[date]
+) -> dict[date, set[str]]:
+    """Find the running service IDs for each covered date in one pass.
+
+    Args:
+        tables: Feed tables from `_read_feed`.
+        days: Dates to check.
+
+    Returns:
+        Mapping from each covered date in `days` to its active service IDs.
+    """
+    periods = list(
+        tables["feed_info"]
+        .select("feed_start_date", "feed_end_date")
+        .drop_nulls()
+        .iter_rows()
+    )
+    if not periods:
+        return {}
+    covered_days = [
+        day
+        for day in days
+        if any(
+            start <= day and end >= day + timedelta(days=1) for start, end in periods
+        )
+    ]
+    if not covered_days:
+        return {}
+
+    by_weekday: list[list[tuple[str, str, str]]] = [[] for _ in range(7)]
+    for row in (
+        tables["calendar"]
+        .select("service_id", "start_date", "end_date", *_WEEKDAYS)
+        .iter_rows()
+    ):
+        service_id, start_date, end_date = row[0], row[1], row[2]
+        for weekday_idx in range(7):
+            if row[3 + weekday_idx] == "1":
+                by_weekday[weekday_idx].append((service_id, start_date, end_date))
+
+    added_by_date: defaultdict[str, set[str]] = defaultdict(set)
+    removed_by_date: defaultdict[str, set[str]] = defaultdict(set)
+    for service_id, day_key, kind in (
+        tables["calendar_dates"]
+        .select("service_id", "date", "exception_type")
+        .iter_rows()
+    ):
+        if kind == _ADDED:
+            added_by_date[day_key].add(service_id)
+        elif kind == _REMOVED:
+            removed_by_date[day_key].add(service_id)
+
+    running: dict[date, set[str]] = {}
+    for day in covered_days:
+        key = day.strftime("%Y%m%d")
+        services = {
+            service_id
+            for service_id, start_date, end_date in by_weekday[day.weekday()]
+            if start_date <= key <= end_date
+        }
+        if key in added_by_date:
+            services |= added_by_date[key]
+        if key in removed_by_date:
+            services -= removed_by_date[key]
+        running[day] = services
+    return running
+
+
+def count_trains_batch(
+    archive: Path,
+    days: Collection[date],
+    checks: Sequence[tuple[bool, int]],
+) -> list[dict[date, int]]:
+    """Count trains across `(london_only, saturday_window)` checks in one read.
+
+    Reads and validates the GTFS zip once, then computes per-date train counts
+    for each requested `(london_only, saturday_window)` combination.
+
+    Args:
+        archive: GTFS zip file.
+        days: Dates to count.
+        checks: Sequence of `(london_only, saturday_window)` pairs.
+
+    Returns:
+        List of `{date: count}` mappings aligned with `checks`.
+
+    Raises:
+        ValueError: If the feed is damaged.
+    """
+    tables = _read_feed(archive)
+    running = _running_services_by_day(tables, days)
+    all_services: set[str] = set()
+    for services in running.values():
+        all_services |= services
+    stations = _match_stations(tables["stops"], None)
+    all_calls = _train_calls(tables, all_services)
+
+    # Group trips once per station filter (all stations vs London-only).
+    trains_by_scope: dict[bool, pl.DataFrame] = {}
+    all_day_counts_by_scope: dict[bool, dict[str, int]] = {}
+    for london_only in {lo for lo, _ in checks}:
+        counted = [
+            stop_id
+            for stop_id, station in stations.items()
+            if not london_only or in_london(station.lat, station.lon)
+        ]
+        trains = (
+            all_calls.filter(pl.col("station").is_in(counted))
+            .group_by("trip_id", "service_id")
+            .agg(
+                calls=pl.len(),
+                first=pl.col("departure").min(),
+                last=pl.col("departure").max(),
+            )
+            .filter(pl.col("calls") > 1)
+        )
+        trains_by_scope[london_only] = trains
+        all_day_counts_by_scope[london_only] = dict(
+            trains.group_by("service_id").len().iter_rows()
+        )
+
+    sat_counts_cache: dict[tuple[bool, int], dict[str, int]] = {}
+    results: list[dict[date, int]] = []
+    for london_only, saturday_window in checks:
+        key = (london_only, saturday_window)
+        if key not in sat_counts_cache:
+            start, end = next(w[2:] for w in WINDOWS if w[0] == saturday_window)
+            in_window = trains_by_scope[london_only].filter(
+                pl.col("last") >= start, pl.col("first") <= end
+            )
+            sat_counts_cache[key] = dict(
+                in_window.group_by("service_id").len().iter_rows()
+            )
+        all_day_counts = all_day_counts_by_scope[london_only]
+        sat_counts = sat_counts_cache[key]
+        counts: dict[date, int] = {}
+        for day in days:
+            services = running.get(day)
+            if not services:
+                counts[day] = 0
+                continue
+            by_service = sat_counts if day.weekday() == 5 else all_day_counts
+            counts[day] = sum(by_service.get(sid, 0) for sid in services)
+        results.append(counts)
+    return results
+
+
 def count_trains(
     archive: Path,
     days: Collection[date],
@@ -516,34 +664,7 @@ def count_trains(
     Raises:
         ValueError: If the feed is damaged.
     """
-    tables = _read_feed(archive)
-    running = {
-        day: _running_services(tables, day) if _covers(tables, day) else set[str]()
-        for day in days
-    }
-    stations = _match_stations(tables["stops"], None)
-    counted = [
-        stop_id
-        for stop_id, station in stations.items()
-        if not london_only or in_london(station.lat, station.lon)
-    ]
-    calls = _train_calls(tables, set().union(*running.values())).filter(
-        pl.col("station").is_in(counted)
-    )
-    trains = calls.group_by("trip_id", "service_id").agg(
-        calls=pl.len(),
-        first=pl.col("departure").min(),
-        last=pl.col("departure").max(),
-    )
-    trains = trains.filter(pl.col("calls") > 1)
-    start, end = next(w[2:] for w in WINDOWS if w[0] == saturday_window)
-    in_window = trains.filter(pl.col("last") >= start, pl.col("first") <= end)
-    return {
-        day: (in_window if day.weekday() == 5 else trains)
-        .filter(pl.col("service_id").is_in(list(services)))
-        .height
-        for day, services in running.items()
-    }
+    return count_trains_batch(archive, days, [(london_only, saturday_window)])[0]
 
 
 def read_change_mins(

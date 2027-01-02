@@ -120,6 +120,7 @@ def _build(
     latest_sale: date,
     published: Path | None,
     published_month: str,
+    min_sales: int | None = None,
 ) -> str:
     """Build and check `out_path`, and describe its sources."""
     folder = sales[0].parent
@@ -146,7 +147,8 @@ def _build(
         prepare_ppd(part, raw_path=path, since_date=since, postcodes_path=postcodes)
         parts.append(pl.read_parquet(part))
     sold = pl.concat(parts).filter(pl.col("Date of Transfer") <= latest_sale)
-    if sold.height < _MIN_SALES:
+    required_sales = _MIN_SALES if min_sales is None else min_sales
+    if sold.height < required_sales:
         raise ValueError(f"only {sold.height:,} sales since {since}")
     sold.write_parquet(prices)
 
@@ -173,6 +175,7 @@ def build_newest_rents(
     published_month: str,
     today: date,
     client: httpx.Client | None = None,
+    min_sales: int | None = None,
 ) -> str:
     """Build rents and sold prices for every area in and around London.
 
@@ -186,6 +189,8 @@ def build_newest_rents(
             or an empty string.
         today: Reference UTC date.
         client: Optional client to download with.
+        min_sales: Optional minimum number of sales required in the window
+            (defaults to `_MIN_SALES`).
 
     Returns:
         A description of the sources for `manifest.json`.
@@ -208,4 +213,5 @@ def build_newest_rents(
                 latest_sale,
                 published,
                 published_month,
+                min_sales,
             ).result()

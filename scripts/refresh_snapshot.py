@@ -18,7 +18,6 @@ import os
 import re
 import sys
 import tempfile
-import time
 import zipfile
 import zlib
 from collections import defaultdict
@@ -55,7 +54,7 @@ from commute_etl.delays import (
     _resolve_tabular_files,
 )
 from commute_etl.env import load_dotenv
-from commute_etl.gtfs_rail import count_trains
+from commute_etl.gtfs_rail import count_trains, count_trains_batch
 from commute_etl.housing_prep import (
     DEFAULT_DOWNLOAD_TIMEOUT_S,
     DEFAULT_USER_AGENT,
@@ -324,7 +323,7 @@ def download_file(
     base_backoff_s: float = 1.0,
     max_backoff_s: float = 30.0,
     timeout_s: float = DEFAULT_DOWNLOAD_TIMEOUT_S,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], None] | None = None,
     jitter: Callable[[float], float] = _default_jitter,
     now: Callable[[], datetime] | None = None,
     max_bytes: int | None = None,
@@ -555,12 +554,10 @@ def _ordinary_rail_dates(rail_feed: Path, today: date) -> set[date]:
     days = [today + timedelta(days=offset) for offset in reach]
     # Sundays are never used, so leave them out.
     ordinary = {day for day in days if day.weekday() < 6}
-    for london_only, window in product(
-        (False, True), (WINDOW_SATURDAY_LATE, WINDOW_SATURDAY_AFTERNOON)
-    ):
-        trains = count_trains(
-            rail_feed, days, london_only=london_only, saturday_window=window
-        )
+    checks = list(
+        product((False, True), (WINDOW_SATURDAY_LATE, WINDOW_SATURDAY_AFTERNOON))
+    )
+    for trains in count_trains_batch(rail_feed, days, checks):
         for weekdays in (range(5), (5,)):
             group = {day: n for day, n in trains.items() if day.weekday() in weekdays}
             enough = max(1, _ORDINARY_RAIL_SHARE * max(group.values()))
