@@ -66,6 +66,10 @@ export interface RouterWorkerDeps {
 }
 
 const AREA_PLACES_TIMEOUT_MS = 3000;
+const RIDE_QUIET_MS = 10;
+const BACKUPS_QUIET_MS = 10;
+
+const nextTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 interface WasmInitResult {
   readonly source: EngineSource;
@@ -142,6 +146,7 @@ export function createRouterWorkerHandler(
   let busEngine: WasmEngine | null = null;
   let initGeneration = 0;
   let walkSpeed: WalkSpeed = "normal";
+  let walkSpeedGeneration = 0;
   let extras: Promise<void> | undefined;
   let engineError: unknown;
   let latestIsochrone = 0;
@@ -150,12 +155,92 @@ export function createRouterWorkerHandler(
     | { readonly engine: unknown; readonly key: string; readonly routes: AreaRoutes }
     | undefined;
   let latestQuickTrips = 0;
+  let quickTripsActive = 0;
+  let quickTripsIdleWaiters: (() => void)[] = [];
+  let activeQuickTrips:
+    | {
+        readonly engine: WasmEngine;
+        readonly speedGen: number;
+        readonly key: string;
+        requestId: number;
+        h3Indexes: readonly string[];
+        readonly done: Promise<void>;
+      }
+    | undefined;
   let ridesTimed = 0;
+  let rideQuietTimer: ReturnType<typeof setTimeout> | undefined;
+  let rideQuietWaiters: (() => void)[] = [];
   let latestByTime = 0;
   let latestTravel = 0;
   let latestBackups = 0;
   /** Requests under way, apart from any for backups. */
   let othersActive = 0;
+  let othersIdleWaiters: (() => void)[] = [];
+  let backupsQuietTimer: ReturnType<typeof setTimeout> | undefined;
+  let backupsQuietWaiters: ((quiet: boolean) => void)[] = [];
+
+  const wakeQuickTripsWaiters = () => {
+    const waiters = quickTripsIdleWaiters;
+    quickTripsIdleWaiters = [];
+    for (const wake of waiters) wake();
+  };
+  const waitForQuickTrips = () =>
+    quickTripsActive === 0
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => quickTripsIdleWaiters.push(resolve));
+
+  const clearRideQuiet = () => {
+    if (rideQuietTimer !== undefined) {
+      clearTimeout(rideQuietTimer);
+      rideQuietTimer = undefined;
+    }
+    const waiters = rideQuietWaiters;
+    rideQuietWaiters = [];
+    for (const wake of waiters) wake();
+  };
+  const bumpRideQuiet = () => {
+    if (rideQuietTimer === undefined) return;
+    clearTimeout(rideQuietTimer);
+    rideQuietTimer = setTimeout(clearRideQuiet, RIDE_QUIET_MS);
+  };
+  const waitForRidesQuiet = () =>
+    new Promise<void>((resolve) => {
+      rideQuietWaiters.push(resolve);
+      if (rideQuietTimer === undefined) {
+        rideQuietTimer = setTimeout(clearRideQuiet, RIDE_QUIET_MS);
+      }
+    });
+
+  const wakeOthersIdle = () => {
+    const waiters = othersIdleWaiters;
+    othersIdleWaiters = [];
+    for (const wake of waiters) wake();
+  };
+  const waitForOthersIdle = () =>
+    othersActive === 0
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => othersIdleWaiters.push(resolve));
+
+  const finishBackupsQuiet = (quiet: boolean) => {
+    if (backupsQuietTimer !== undefined) {
+      clearTimeout(backupsQuietTimer);
+      backupsQuietTimer = undefined;
+    }
+    const waiters = backupsQuietWaiters;
+    backupsQuietWaiters = [];
+    for (const wake of waiters) wake(quiet);
+  };
+  const clearBackupsQuiet = () => finishBackupsQuiet(false);
+  const waitForBackupsQuiet = () =>
+    new Promise<boolean>((resolve) => {
+      backupsQuietWaiters.push(resolve);
+      if (backupsQuietTimer === undefined) {
+        backupsQuietTimer = setTimeout(
+          () => finishBackupsQuiet(true),
+          BACKUPS_QUIET_MS,
+        );
+      }
+    });
   let snapshotNotice: string | undefined;
   let snapshotModes: readonly string[] | undefined;
   let drives: AccessTable | undefined;
@@ -296,6 +381,9 @@ export function createRouterWorkerHandler(
         },
       );
       busEngine = nextBusEngine;
+      if (areaRoutes && areaRoutes.engine !== busEngine) {
+        areaRoutes = undefined;
+      }
       deps.postMessage({
         type: "BUSES_READY",
         available: true,
@@ -333,22 +421,40 @@ export function createRouterWorkerHandler(
 
   return async (message: WorkerRequest): Promise<void> => {
     if (message.type === "SET_WALK_SPEED") {
+      if (message.walkSpeed === walkSpeed) return;
       walkSpeed = message.walkSpeed;
+      walkSpeedGeneration += 1;
       // These belong to an engine that nothing uses at the new speed.
       areaRoutes = undefined;
+      clearRideQuiet();
+      wakeQuickTripsWaiters();
       return;
     }
     if (message.type === "DROP_BACKUPS") {
       latestBackups = 0;
+      wakeOthersIdle();
+      clearBackupsQuiet();
       return;
     }
-    if (message.type === "BACKUPS") latestBackups = message.requestId;
-    else othersActive += 1;
+    if (message.type === "BACKUPS") {
+      latestBackups = message.requestId;
+      wakeOthersIdle();
+      clearBackupsQuiet();
+    } else {
+      othersActive += 1;
+      clearBackupsQuiet();
+    }
     try {
       const { requestId: isochroneId = 0, isTrial = false } =
         message.type === "COMPUTE_ISOCHRONE" ? message.payload : {};
       latestIsochrone = isochroneId || latestIsochrone;
-      if (isochroneId && !isTrial) latestByTime = latestBackups = 0;
+      if (isochroneId && !isTrial) {
+        latestByTime = latestBackups = latestTravel = 0;
+        areaRoutes = undefined;
+        wakeQuickTripsWaiters();
+        wakeOthersIdle();
+        clearBackupsQuiet();
+      }
       const awaitsExtras = extras && needsExtras(message);
       const awaitsDrives =
         railEngine && !drives && usesWay(message, "drive");
@@ -364,6 +470,8 @@ export function createRouterWorkerHandler(
         case "INIT": {
           const generation = ++initGeneration;
           busEngine = null;
+          areaRoutes = undefined;
+          latestTravel = 0;
           extras = undefined;
           const initResult = await tryInitWasmEngine(message.config);
           if (generation !== initGeneration) {
@@ -530,9 +638,11 @@ export function createRouterWorkerHandler(
 
         case "AREA_TRAVEL": {
           const { requestId, request, options } = message;
+          const speedGen = walkSpeedGeneration;
           const engine = selectEngine(request);
           const key = JSON.stringify(request);
           latestTravel = requestId;
+          wakeQuickTripsWaiters();
           // Keep the routes, so new office days or railcards only need prices.
           if (areaRoutes?.engine !== engine || areaRoutes.key !== key) {
             if (!engine.areaRoutes) throw new Error("Area routes unavailable.");
@@ -541,13 +651,40 @@ export function createRouterWorkerHandler(
               const search = engine.searchAreaRoutes(request);
               let step = search.next();
               for (; !step.done; step = search.next()) {
-                // Answer clicks in between, and stop once out of date.
-                await new Promise((resolve) => setTimeout(resolve));
+                // Answer clicks and quick trips in between, and stop once out of date.
+                await nextTurn();
+                while (
+                  quickTripsActive > 0 &&
+                  requestId === latestTravel &&
+                  speedGen === walkSpeedGeneration
+                ) {
+                  await waitForQuickTrips();
+                }
                 if (requestId !== latestTravel) return;
                 // A new speed replaces the engine, even if it then changes back.
-                if (engine !== railEngine && engine !== busEngine) return;
+                if (
+                  speedGen !== walkSpeedGeneration ||
+                  (engine !== railEngine && engine !== busEngine)
+                ) {
+                  return;
+                }
               }
               routes = step.value;
+              await nextTurn();
+              while (
+                quickTripsActive > 0 &&
+                requestId === latestTravel &&
+                speedGen === walkSpeedGeneration
+              ) {
+                await waitForQuickTrips();
+              }
+              if (requestId !== latestTravel) return;
+              if (
+                speedGen !== walkSpeedGeneration ||
+                (engine !== railEngine && engine !== busEngine)
+              ) {
+                return;
+              }
             } else routes = engine.areaRoutes(request);
             areaRoutes = { engine, key, routes };
           }
@@ -590,26 +727,96 @@ export function createRouterWorkerHandler(
 
         case "QUICK_TRIPS": {
           const { requestId, accessMode, maxAccessMins, places } = message;
+          const speedGen = walkSpeedGeneration;
           const engine = selectEngine(message);
           latestQuickTrips = requestId;
           if (engine instanceof WasmEngine) {
-            for (const _ of engine.searchQuickTrips(
-              accessMode,
-              maxAccessMins,
-              places,
-            )) {
-              // Answer any click or new setting between searches. After timing
-              // a ride, give the page long enough to ask about the next one.
-              for (let seen = -1, wait = 0; seen !== ridesTimed; wait = 10) {
-                seen = ridesTimed;
-                await new Promise((resolve) => setTimeout(resolve, wait));
+            const key = JSON.stringify([accessMode, maxAccessMins, places]);
+            // Continue an in-flight search for the same places instead of
+            // restarting from preset 0 when the user clicks another area.
+            if (
+              activeQuickTrips &&
+              activeQuickTrips.engine === engine &&
+              activeQuickTrips.speedGen === speedGen &&
+              activeQuickTrips.key === key
+            ) {
+              activeQuickTrips.requestId = requestId;
+              activeQuickTrips.h3Indexes = message.h3Indexes;
+              await activeQuickTrips.done;
+              return;
+            }
+            clearRideQuiet();
+            let finish!: () => void;
+            const done = new Promise<void>((resolve) => {
+              finish = resolve;
+            });
+            const job = {
+              engine,
+              speedGen,
+              key,
+              requestId,
+              h3Indexes: message.h3Indexes,
+              done,
+            };
+            activeQuickTrips = job;
+            quickTripsActive += 1;
+            try {
+              for (const _ of engine.searchQuickTrips(
+                accessMode,
+                maxAccessMins,
+                places,
+              )) {
+                // Answer any click or new setting between searches. After timing
+                // a ride, wait briefly for follow-up rides in the same burst.
+                const ridesBefore = ridesTimed;
+                await nextTurn();
+                if (job.requestId !== latestQuickTrips) return;
+                if (
+                  speedGen !== walkSpeedGeneration ||
+                  (engine !== railEngine && engine !== busEngine)
+                ) {
+                  return;
+                }
+                if (ridesTimed !== ridesBefore) {
+                  await waitForRidesQuiet();
+                  // The page has already given up on a request it replaced.
+                  if (job.requestId !== latestQuickTrips) return;
+                  // A new speed replaces the engine, even if it then changes back.
+                  if (
+                    speedGen !== walkSpeedGeneration ||
+                    (engine !== railEngine && engine !== busEngine)
+                  ) {
+                    return;
+                  }
+                }
               }
-              // The page has already given up on a request it replaced.
-              if (requestId !== latestQuickTrips) return;
-              // A new speed replaces the engine, even if it then changes back.
-              if (engine !== railEngine && engine !== busEngine) return;
+              const quickTrips = Object.fromEntries(
+                job.h3Indexes.map((id) => [
+                  id,
+                  engine.quickCheckTrips(id, accessMode, maxAccessMins, places),
+                ]),
+              );
+              deps.postMessage({
+                type: "QUICK_TRIPS_RESULT",
+                requestId: job.requestId,
+                quickTrips,
+              });
+              return;
+            } catch (error) {
+              deps.postMessage({
+                type: "ERROR",
+                requestId: job.requestId,
+                message: error instanceof Error ? error.message : String(error),
+              });
+              return;
+            } finally {
+              if (activeQuickTrips === job) activeQuickTrips = undefined;
+              quickTripsActive -= 1;
+              if (quickTripsActive === 0) wakeQuickTripsWaiters();
+              finish();
             }
           }
+          clearRideQuiet();
           const quickTrips = Object.fromEntries(
             message.h3Indexes.map((id) => [
               id,
@@ -627,23 +834,52 @@ export function createRouterWorkerHandler(
           );
           const figures = engine?.timeRide(args) ?? [];
           ridesTimed += 1;
+          bumpRideQuiet();
           deps.postMessage({ type: "RIDE_TIMING_RESULT", requestId, figures });
           return;
         }
 
         case "COMMUTE_BY_TIME": {
           const { requestId, h3Index, request } = message;
+          const speedGen = walkSpeedGeneration;
           const engine = selectEngine(request);
           if (!(engine instanceof WasmEngine)) throw new Error("No timetable.");
           latestByTime = requestId;
+          wakeQuickTripsWaiters();
+          while (
+            quickTripsActive > 0 &&
+            requestId === latestByTime &&
+            speedGen === walkSpeedGeneration
+          ) {
+            await waitForQuickTrips();
+          }
+          if (requestId !== latestByTime) return;
+          if (
+            speedGen !== walkSpeedGeneration ||
+            (engine !== railEngine && engine !== busEngine)
+          ) {
+            return;
+          }
           const searches = engine.commuteByTime(h3Index, request);
           let step = searches.next();
           for (; !step.done; step = searches.next()) {
-            // Answer other requests in between, and stop once out of date.
-            await new Promise((resolve) => setTimeout(resolve));
+            // Answer clicks and quick trips in between, and stop once out of date.
+            await nextTurn();
+            while (
+              quickTripsActive > 0 &&
+              requestId === latestByTime &&
+              speedGen === walkSpeedGeneration
+            ) {
+              await waitForQuickTrips();
+            }
             if (requestId !== latestByTime) return;
             // A new speed replaces the engine, even if it then changes back.
-            if (engine !== railEngine && engine !== busEngine) return;
+            if (
+              speedGen !== walkSpeedGeneration ||
+              (engine !== railEngine && engine !== busEngine)
+            ) {
+              return;
+            }
           }
           const times = step.value;
           const edgeMins = engine.findTimetableEdge(request.trip);
@@ -658,10 +894,13 @@ export function createRouterWorkerHandler(
           for (;;) {
             // Let everything else finish first, and give the page long enough
             // to ask for more.
-            do {
-              await new Promise((resolve) => setTimeout(resolve, 10));
+            while (othersActive > 0) {
+              await waitForOthersIdle();
               if (requestId !== latestBackups) return;
-            } while (othersActive > 0);
+            }
+            const quiet = await waitForBackupsQuiet();
+            if (requestId !== latestBackups) return;
+            if (!quiet || othersActive > 0) continue;
             engine ??= selectEngine(request);
             if (!(engine instanceof WasmEngine)) throw new Error("No timetable.");
             // A new speed replaces the engine, even if it then changes back.
@@ -720,7 +959,10 @@ export function createRouterWorkerHandler(
         message: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      if (message.type !== "BACKUPS") othersActive -= 1;
+      if (message.type !== "BACKUPS") {
+        othersActive -= 1;
+        if (othersActive === 0) wakeOthersIdle();
+      }
     }
   };
 }
