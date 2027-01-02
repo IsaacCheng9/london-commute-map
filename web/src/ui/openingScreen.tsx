@@ -93,11 +93,17 @@ function Questions({ filters, isChosen, onSkip, onShowMap }: QuestionsProps) {
         )}
         <details className="opening-screen__more">
           <summary className="opening-screen__more-toggle">
-            <span className="opening-screen__more-title">
-              Set limits or station access (optional)
+            <span className="opening-screen__more-copy">
+              <span className="opening-screen__more-title">
+                Set limits or station access (optional)
+              </span>
+              <span className="opening-screen__more-summary">
+                {summariseOptions(state)}
+              </span>
             </span>
-            <span className="opening-screen__more-summary">
-              {summariseOptions(state)}
+            <span className="opening-screen__more-cue" aria-hidden="true">
+              <span className="opening-screen__more-cue-edit">Edit</span>
+              <span className="opening-screen__more-cue-done">Done</span>
             </span>
           </summary>
           <div className="opening-screen__more-body">

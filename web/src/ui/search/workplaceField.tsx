@@ -2,6 +2,8 @@
 import { useEffect, useRef } from "react";
 import { hubToPinInput, OFFICE_HUBS, type PinInput } from "../../worker/types";
 import { classNames } from "../classNames";
+import { formatHubLinesTitle, getHubLines } from "./hubLines";
+import "./hubLines.css";
 import { Feedback, handleKey, inputProps, Suggestions } from "./searchBox";
 import type { WorkplaceSearch, WorkplaceSlot } from "./workplaceSearch";
 
@@ -173,19 +175,37 @@ export function WorkplaceField({
       {(showsHubs || (isOpen && !search.text)) && (
         <div className="work-field__choices">
           <div className="hub-grid">
-            {OFFICE_HUBS.map((hub) => (
-              <button
-                key={hub.id}
-                type="button"
-                className={classNames(
-                  "hub-chip",
-                  pin?.hubId === hub.id && "is-active",
-                )}
-                onClick={() => search.choose(hubToPinInput(hub))}
-              >
-                {hub.shortName}
-              </button>
-            ))}
+            {OFFICE_HUBS.map((hub) => {
+              const lines = getHubLines(hub.id);
+              return (
+                <button
+                  key={hub.id}
+                  type="button"
+                  className={classNames(
+                    "hub-chip",
+                    lines.length > 0 && "hub-chip--with-lines",
+                    pin?.hubId === hub.id && "is-active",
+                  )}
+                  title={formatHubLinesTitle(hub.name, lines)}
+                  onClick={() => search.choose(hubToPinInput(hub))}
+                >
+                  {lines.length > 0 && (
+                    <span className="hub-chip__dots" aria-hidden="true">
+                      {lines.map((entry) => (
+                        <span
+                          key={entry.tagClass}
+                          className="hub-chip__dot"
+                          aria-hidden="true"
+                          data-line={entry.name}
+                          style={{ backgroundColor: entry.colour }}
+                        />
+                      ))}
+                    </span>
+                  )}
+                  <span className="hub-chip__label">{hub.shortName}</span>
+                </button>
+              );
+            })}
           </div>
           {onPick && (
             <button

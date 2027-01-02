@@ -53,6 +53,10 @@ body:has(.opening-screen[open]) .maplibregl-ctrl-bottom-right {
   margin-top: 10px;
 }
 
+.opening-screen .hub-chip--with-lines {
+  padding-inline: 10px;
+}
+
 .opening-screen__more {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
@@ -67,12 +71,12 @@ body:has(.opening-screen[open]) .maplibregl-ctrl-bottom-right {
 }
 
 .opening-screen__more-toggle {
-  display: grid;
-  grid-template-columns: 1fr auto;
+  display: flex;
   align-items: center;
-  gap: 2px 12px;
+  justify-content: space-between;
+  gap: 12px;
   min-height: 44px;
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-radius: inherit;
   list-style: none;
   cursor: pointer;
@@ -92,26 +96,14 @@ body:has(.opening-screen[open]) .maplibregl-ctrl-bottom-right {
   outline-offset: 2px;
 }
 
-.opening-screen__more-toggle::after {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  width: 8px;
-  height: 8px;
-  margin-right: 2px;
-  border-right: 1.75px solid var(--ink-secondary);
-  border-bottom: 1.75px solid var(--ink-secondary);
-  transform: translateY(-2px) rotate(45deg);
-  transition: transform 140ms ease;
-  content: "";
-}
-
 .opening-screen__more[open] > .opening-screen__more-toggle {
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 
-.opening-screen__more[open] > .opening-screen__more-toggle::after {
-  grid-row: 1;
-  transform: translateY(2px) rotate(-135deg);
+.opening-screen__more-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
 .opening-screen__more-title {
@@ -130,6 +122,42 @@ body:has(.opening-screen[open]) .maplibregl-ctrl-bottom-right {
 
 .opening-screen__more[open] .opening-screen__more-summary {
   display: none;
+}
+
+.opening-screen__more-cue {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border: 1px solid rgba(11, 110, 110, 0.24);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--accent-primary);
+  font-size: var(--text-note);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+.opening-screen__more-toggle:hover .opening-screen__more-cue {
+  border-color: var(--accent-primary);
+}
+
+.opening-screen__more[open] .opening-screen__more-cue {
+  background: var(--accent-primary-soft);
+  border-color: rgba(11, 110, 110, 0.3);
+}
+
+.opening-screen__more-cue-done,
+.opening-screen__more[open] .opening-screen__more-cue-edit {
+  display: none;
+}
+
+.opening-screen__more[open] .opening-screen__more-cue-done {
+  display: inline;
 }
 
 .opening-screen__more-body {
